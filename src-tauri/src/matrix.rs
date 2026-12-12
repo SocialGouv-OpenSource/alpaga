@@ -28,17 +28,27 @@ use matrix_sdk::{
         },
     },
     ruma::{
-        EventId, OwnedServerName, RoomId, RoomOrAliasId, ServerName, UserId,
-        api::client::{receipt::create_receipt::v3::ReceiptType, state::get_state_event_for_key},
+        EventEncryptionAlgorithm, EventId, OwnedServerName, RoomId, RoomOrAliasId, RoomVersionId, ServerName,
+        UserId,
+        api::client::{
+            discovery::get_capabilities,
+            receipt::create_receipt::v3::ReceiptType,
+            room::create_room::{self, v3::RoomPreset},
+            state::get_state_event_for_key,
+        },
         events::{
-            StateEventType,
+            InitialStateEvent, StateEventType,
             key::verification::{VerificationMethod, cancel::CancelCode},
             room::{
-                join_rules::JoinRule,
+                encryption::RoomEncryptionEventContent,
+                history_visibility::{HistoryVisibility, RoomHistoryVisibilityEventContent},
+                join_rules::{AllowRule, JoinRule, RoomJoinRulesEventContent},
                 message::{MessageType, RoomMessageEventContent},
             },
+            space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
         },
         room::{JoinRuleSummary, RoomType},
+        serde::Raw,
     },
     utils::UrlOrQuery,
 };
@@ -338,7 +348,7 @@ impl MatrixService {
             .unwrap_or_else(|| localpart(&user_id));
         *self.me.lock().unwrap() = Some(Me { user_id, display_name });
         let tasks = vec![
-            tauri::async_runtime::spawn(self.clone().rooms_task(sync.clone(), spaces.clone())),
+            tauri::async_runtime::spawn(self.clone().rooms_task(client.clone(), sync.clone(), spaces.clone())),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().session_watch_task(client.clone())),
         ];
@@ -683,7 +693,7 @@ impl MatrixService {
 
     // ----------------------------------------------------------------- salons
 
-    async fn rooms_task(self: Arc<Self>, sync: Arc<SyncService>, spaces: Arc<SpaceService>) {
+    async fn rooms_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>, spaces: Arc<SpaceService>) {
         let service = sync.room_list_service();
         let all = match service.all_rooms().await {
             Ok(list) => list,
@@ -712,14 +722,14 @@ impl MatrixService {
                     },
                 }
             }
-            let update = self.build_rooms_update(&spaces, &rooms).await;
+            let update = self.build_rooms_update(&client, &spaces, &rooms).await;
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
         }
         drop(controller);
     }
 
-    async fn build_rooms_update(&self, spaces: &SpaceService, rooms: &Vector<RoomListItem>) -> RoomsUpdate {
+    async fn build_rooms_update(&self, client: &Client, spaces: &SpaceService, rooms: &Vector<RoomListItem>) -> RoomsUpdate {
         let filters = spaces.space_filters().await;
         let mut teams = Vec::new();
         let mut membership: HashMap<String, Vec<String>> = HashMap::new();
@@ -734,6 +744,7 @@ impl MatrixService {
                     id: space_id.clone(),
                     name: filter.space_room.display_name.clone(),
                     member_count: filter.space_room.num_joined_members,
+                    can_add_channels: can_add_channels(client, &filter.space_room.room_id).await,
                 });
                 team_of_subspaces = Some(space_id.clone());
                 space_id
@@ -861,6 +872,83 @@ impl MatrixService {
         let target: &RoomOrAliasId = <&RoomOrAliasId>::from(&*room_id);
         client.join_room_by_id_or_alias(target, &servers).await.context("impossible de rejoindre ce canal")?;
         Ok(())
+    }
+
+    /// Crée un canal avec les réglages du client officiel Tchap (tchap-web-v4,
+    /// `createTchapRoom.ts`) : chiffré, historique visible à partir de l'arrivée,
+    /// règle d'accès Tchap (externes ou non), rangé dans l'équipe et ouvert à ses
+    /// membres, ou sur invitation.
+    pub async fn create_channel(&self, input: NewChannel) -> Result<String> {
+        let client = self.client().await?;
+        let name = input.name.trim();
+        if name.is_empty() {
+            return Err(anyhow!("Donnez un nom au canal."));
+        }
+        let me = client.user_id().context("non connecté")?.to_owned();
+        let server = me.server_name().to_owned();
+        let space = match &input.team_id {
+            Some(id) => {
+                let space = client.get_room(&RoomId::parse(id)?).context("équipe introuvable")?;
+                if !can_add_channels(&client, space.room_id()).await {
+                    return Err(anyhow!("Seuls les administrateurs de l'équipe peuvent y ajouter un canal."));
+                }
+                Some(space)
+            }
+            None => None,
+        };
+        let team_only = space.is_some() && input.access == "team";
+
+        // Règle d'accès Tchap : « restricted » ferme le canal aux externes,
+        // « unrestricted » le leur ouvre (le serveur interdit ensuite de revenir en arrière).
+        let rule = if input.external { "unrestricted" } else { "restricted" };
+        let mut initial_state = vec![
+            Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({
+                "type": ACCESS_RULES_EVENT,
+                "state_key": "",
+                "content": { "rule": rule },
+            }))?),
+            InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::new(
+                EventEncryptionAlgorithm::MegolmV1AesSha2,
+            ))
+            .to_raw_any(),
+            InitialStateEvent::with_empty_state_key(RoomHistoryVisibilityEventContent::new(HistoryVisibility::Invited))
+                .to_raw_any(),
+        ];
+        let mut room_version = None;
+        if let Some(space) = &space {
+            let mut parent = SpaceParentEventContent::new(vec![server.clone()]);
+            parent.canonical = true;
+            initial_state.push(InitialStateEvent::new(space.room_id().to_owned(), parent).to_raw_any());
+            if team_only {
+                let allow = vec![AllowRule::room_membership(space.room_id().to_owned())];
+                initial_state
+                    .push(InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::restricted(allow)).to_raw_any());
+                room_version = restricted_room_version(&client).await?;
+            }
+        }
+        if !team_only {
+            initial_state
+                .push(InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::new(JoinRule::Invite)).to_raw_any());
+        }
+
+        let mut request = create_room::v3::Request::new();
+        request.name = Some(name.to_owned());
+        request.topic = Some(input.topic.trim().to_owned()).filter(|t| !t.is_empty());
+        request.preset = Some(RoomPreset::PrivateChat);
+        request.creation_content =
+            Some(Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({ "m.federate": true }))?));
+        request.initial_state = initial_state;
+        request.room_version = room_version;
+        let room = client.create_room(request).await.context("le serveur a refusé la création du canal")?;
+        let room_id = room.room_id().to_owned();
+
+        if let Some(space) = space {
+            space
+                .send_state_event_for_key(&room_id, SpaceChildEventContent::new(vec![server]))
+                .await
+                .with_context(|| format!("le canal « {name} » a été créé, mais n'a pas pu être rangé dans l'équipe"))?;
+        }
+        Ok(room_id.to_string())
     }
 
     pub async fn leave(&self, room_id: String) -> Result<()> {
@@ -1022,6 +1110,40 @@ impl MatrixService {
         timeline.mark_as_read(ReceiptType::Read).await.context("accusé de lecture")?;
         Ok(())
     }
+}
+
+/// L'utilisateur peut-il ranger un canal dans cet espace (droit d'y envoyer
+/// `m.space.child`) ? Sur Tchap, seuls les administrateurs le peuvent par défaut.
+/// Droits pas encore connus : on laisse essayer, le serveur tranchera.
+async fn can_add_channels(client: &Client, space_id: &RoomId) -> bool {
+    let (Some(space), Some(me)) = (client.get_room(space_id), client.user_id()) else {
+        return true;
+    };
+    match space.power_levels().await {
+        Ok(levels) => levels.user_can_send_state(me, StateEventType::SpaceChild),
+        Err(_) => true,
+    }
+}
+
+/// Version de salon à demander pour un canal ouvert aux membres d'une équipe
+/// (règle d'entrée « restricted », versions 8 et suivantes). `None` : la version
+/// par défaut du serveur convient.
+async fn restricted_room_version(client: &Client) -> Result<Option<RoomVersionId>> {
+    let versions = client
+        .send(get_capabilities::v3::Request::new())
+        .await
+        .context("lecture des capacités du serveur")?
+        .capabilities
+        .room_versions;
+    let supports_restricted = |v: &RoomVersionId| v.as_str().parse::<u32>().is_ok_and(|n| n >= 8);
+    if supports_restricted(&versions.default) {
+        return Ok(None);
+    }
+    [RoomVersionId::V10, RoomVersionId::V9, RoomVersionId::V8]
+        .into_iter()
+        .find(|v| versions.available.contains_key(v))
+        .map(Some)
+        .context("ce serveur ne permet pas d'ouvrir un canal aux membres d'une équipe")
 }
 
 /// Raison d'annulation d'une vérification, en clair.

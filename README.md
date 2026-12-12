@@ -32,7 +32,8 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Repère « externes autorisés » (règle d’accès Tchap) | ✅ |
 | Recherche, mentions, vue « Fils » | ⚠️ limitées aux messages déjà chargés sur l’appareil |
 | Messages enregistrés | ⚠️ gardés sur l’appareil, pas encore synchronisés |
-| Création de canaux conforme aux règles Tchap | 🔜 |
+| Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
+| Inviter des personnes dans un canal | 🔜 (depuis Tchap en attendant) |
 | Pièces jointes et images (passage par l’antivirus de Tchap) | 🔜 |
 | Notifications système, mode sombre, mentions avec autocomplétion | 🔜 |
 | Index de recherche complet, salons chiffrés compris | 🔜 |

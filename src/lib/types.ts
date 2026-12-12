@@ -12,6 +12,8 @@ export interface Team {
   id: string;
   name: string;
   memberCount: number;
+  /** L’utilisateur peut y ranger un nouveau canal (sur Tchap : les administrateurs de l’espace). */
+  canAddChannels: boolean;
 }
 
 /** `team` : ouvert aux membres de l'espace ; `invite` : sur invitation ; `forum` : public. */

@@ -1,6 +1,6 @@
 //! Données envoyées à l'interface (sérialisées en JSON, champs en camelCase).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// État de la session, piloté par le moteur Matrix.
 #[derive(Clone, Debug, Serialize)]
@@ -57,6 +57,23 @@ pub struct Team {
     pub id: String,
     pub name: String,
     pub member_count: u64,
+    /// L'utilisateur peut y ranger un nouveau canal (droit d'envoyer `m.space.child` ;
+    /// sur Tchap, réservé par défaut aux administrateurs de l'espace).
+    pub can_add_channels: bool,
+}
+
+/// Formulaire « Nouveau canal ».
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewChannel {
+    /// Équipe (espace Tchap) où ranger le canal ; `None` : hors équipe.
+    pub team_id: Option<String>,
+    pub name: String,
+    pub topic: String,
+    /// `team` : ouvert aux membres de l'équipe ; `invite` : sur invitation.
+    pub access: String,
+    /// Ouvert aux externes (règle Tchap `unrestricted`, définitive).
+    pub external: bool,
 }
 
 /// Un canal = un salon (ou une conversation directe).

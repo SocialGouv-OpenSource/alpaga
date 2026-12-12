@@ -37,6 +37,7 @@ export function createTauriBackend(): Backend {
     browse: (spaceId) => invoke<BrowseItem[]>("browse", { spaceId }),
     join: (roomId, via) => invoke("join", { roomId, via }),
     leave: (roomId) => invoke("leave", { roomId }),
+    createChannel: (input) => invoke<string>("create_channel", { input }),
     setBadge: (count) => getCurrentWindow().setBadgeCount(count > 0 ? count : undefined),
     async on(handlers) {
       const unlisten = await Promise.all([

@@ -7,7 +7,7 @@ mod storage;
 use std::sync::Arc;
 
 use matrix::MatrixService;
-use model::{BrowseItem, RoomsUpdate, SessionState};
+use model::{BrowseItem, NewChannel, RoomsUpdate, SessionState};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
 
@@ -130,6 +130,11 @@ async fn join(service: Service<'_>, room_id: String, via: Vec<String>) -> Result
 }
 
 #[tauri::command]
+async fn create_channel(service: Service<'_>, input: NewChannel) -> Result<String, String> {
+    service.create_channel(input).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn leave(service: Service<'_>, room_id: String) -> Result<(), String> {
     service.leave(room_id).await.map_err(fail)
 }
@@ -202,6 +207,7 @@ pub fn run() {
             mark_read,
             browse,
             join,
+            create_channel,
             leave,
         ])
         .run(tauri::generate_context!())

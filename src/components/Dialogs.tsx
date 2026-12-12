@@ -279,30 +279,29 @@ export function BrowseDialog() {
 export function CreateChannelDialog() {
   const teamId = useStore((s) => s.teamId);
   const team = useStore((s) => railTeams(s.teams, s.channels).find((t) => t.id === s.teamId)?.name ?? "");
+  // Sur Tchap, seuls les administrateurs d’un espace peuvent y ranger un canal.
+  const allowed = useStore((s) => s.teams.find((t) => t.id === s.teamId)?.canAddChannels ?? true);
+  const inTeam = teamId !== "" && teamId !== OTHER_TEAM;
   const [name, setName] = useState("");
   const [topic, setTopic] = useState("");
-  const [access, setAccess] = useState<"team" | "invite">("team");
+  const [choice, setChoice] = useState<"team" | "invite">("team");
+  const access = inTeam ? choice : "invite";
   const [external, setExternal] = useState(false);
   const [busy, setBusy] = useState(false);
   const available = canCreateChannels();
-  const slug = name
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, "-")
-    .replace(/[^\p{L}\p{N}_-]/gu, "");
-  const valid = slug.length >= 2;
+  const ready = name.trim().length > 0 && available && allowed && !busy;
 
   const submit = async () => {
-    if (!valid || !available || busy) return;
+    if (!ready) return;
     setBusy(true);
-    await createChannel({ teamId: teamId === OTHER_TEAM ? null : teamId, name: slug, topic: topic.trim(), access, external });
+    await createChannel({ teamId: inTeam ? teamId : null, name: name.trim(), topic: topic.trim(), access, external });
     setBusy(false);
   };
 
   return (
     <Overlay label="Nouveau canal" top={56}>
       <div className="dialog">
-        <DialogHead title="Nouveau canal" sub={teamId === OTHER_TEAM ? "Hors équipe" : `Dans l’équipe ${team}`} />
+        <DialogHead title="Nouveau canal" sub={inTeam ? `Dans l’équipe ${team}` : "Hors équipe"} />
         <form
           className="dialog-body"
           onSubmit={(e) => {
@@ -313,9 +312,15 @@ export function CreateChannelDialog() {
           {!available && (
             <div className="note warn">
               <IconAlert />
+              <span>La création de canaux n’est pas disponible ici. Créez le canal depuis Tchap : il apparaîtra ici.</span>
+            </div>
+          )}
+          {available && !allowed && (
+            <div className="note warn">
+              <IconAlert />
               <span>
-                La création de canaux arrive dans une prochaine version : elle doit appliquer les règles d’accès de Tchap
-                (externes, chiffrement). En attendant, créez le canal depuis Tchap : il apparaîtra ici automatiquement.
+                Seuls les administrateurs de l’équipe {team} peuvent y ajouter un canal. Demandez-leur de le créer ou de
+                vous donner ce droit.
               </span>
             </div>
           )}
@@ -329,7 +334,8 @@ export function CreateChannelDialog() {
               value={name}
               autoFocus
               autoComplete="off"
-              placeholder="ex. : projet-atlas"
+              maxLength={100}
+              placeholder="ex. : Projet Atlas"
               onChange={(e) => setName(e.target.value)}
             />
           </div>
@@ -346,47 +352,56 @@ export function CreateChannelDialog() {
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
-          <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
-            <legend className="label" style={{ padding: 0 }}>
-              Qui peut le rejoindre ?
-            </legend>
-            <label className={`choice${access === "team" ? " on" : ""}`}>
-              <input type="radio" name="access" checked={access === "team"} onChange={() => setAccess("team")} />
-              <span>
-                <span className="choice-title">Toute l’équipe</span>
-                <span className="choice-desc">
-                  Visible dans « Parcourir les canaux ». Les membres de {team || "l’équipe"} le rejoignent en un clic, sans
-                  invitation.
+          {inTeam ? (
+            <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
+              <legend className="label" style={{ padding: 0 }}>
+                Qui peut le rejoindre ?
+              </legend>
+              <label className={`choice${access === "team" ? " on" : ""}`}>
+                <input type="radio" name="access" checked={access === "team"} onChange={() => setChoice("team")} />
+                <span>
+                  <span className="choice-title">Toute l’équipe</span>
+                  <span className="choice-desc">
+                    Visible dans « Parcourir les canaux ». Les membres de {team || "l’équipe"} le rejoignent en un clic,
+                    sans invitation.
+                  </span>
                 </span>
-              </span>
-            </label>
-            <label className={`choice${access === "invite" ? " on" : ""}`}>
-              <input type="radio" name="access" checked={access === "invite"} onChange={() => setAccess("invite")} />
-              <span>
-                <span className="choice-title">Sur invitation</span>
-                <span className="choice-desc">Invisible pour les autres membres. Vous invitez chaque personne.</span>
-              </span>
-            </label>
-          </fieldset>
+              </label>
+              <label className={`choice${access === "invite" ? " on" : ""}`}>
+                <input type="radio" name="access" checked={access === "invite"} onChange={() => setChoice("invite")} />
+                <span>
+                  <span className="choice-title">Sur invitation</span>
+                  <span className="choice-desc">
+                    Invisible pour les autres membres. Pour l’instant, invitez les personnes depuis Tchap.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+          ) : (
+            <p className="field-hint" style={{ margin: 0 }}>
+              Hors équipe, un canal est sur invitation. Pour l’instant, invitez les personnes depuis Tchap.
+            </p>
+          )}
           <label className="choice" style={{ border: "none", padding: 0 }}>
             <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />
             <span>
               <span className="choice-title">Autoriser les invités externes</span>
               <span className="choice-desc">
-                Prestataires et partenaires, invités nommément. Les messages restent chiffrés.
+                Prestataires et partenaires, invités nommément. Les messages restent chiffrés. Ce choix est définitif :
+                Tchap ne permet pas de refermer ensuite le canal aux externes.
               </span>
             </span>
           </label>
           <div className="note">
             <IconLock size={14} />
-            <span>Chiffré de bout en bout. Un forum ouvert à tout Tchap reste possible depuis les options avancées.</span>
+            <span>Chiffré de bout en bout. Les nouveaux membres voient les messages publiés à partir de leur arrivée.</span>
           </div>
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
             </button>
-            <button type="submit" className="btn btn-primary" disabled={!valid || !available || busy}>
-              Créer le canal
+            <button type="submit" className="btn btn-primary" disabled={!ready}>
+              {busy ? "Création…" : "Créer le canal"}
             </button>
           </div>
         </form>

@@ -27,9 +27,9 @@ const PEOPLE: Record<string, string> = {
 };
 
 const TEAMS: Team[] = [
-  { id: "!dn:demo", name: "Direction du numérique", memberCount: 186 },
-  { id: "!atlas:demo", name: "Projet Atlas", memberCount: 34 },
-  { id: "!dev:demo", name: "Communauté dev", memberCount: 152 },
+  { id: "!dn:demo", name: "Direction du numérique", memberCount: 186, canAddChannels: true },
+  { id: "!atlas:demo", name: "Projet Atlas", memberCount: 34, canAddChannels: true },
+  { id: "!dev:demo", name: "Communauté dev", memberCount: 152, canAddChannels: false },
 ];
 
 type Seed = Partial<Channel> & Pick<Channel, "id" | "name" | "kind">;
