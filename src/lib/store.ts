@@ -1,0 +1,636 @@
+// État de l'application et actions. Un seul magasin, lu avec useStore().
+
+import { useSyncExternalStore } from "react";
+import { createDemoBackend } from "./demo";
+import { errorText } from "./format";
+import { isTauri } from "./links";
+import { createTauriBackend } from "./tauri";
+import type {
+  Backend,
+  BrowseItem,
+  Channel,
+  Message,
+  NewChannel,
+  RoomsUpdate,
+  SessionState,
+  Team,
+  TimelineUpdate,
+  VerificationUpdate,
+} from "./types";
+
+/** Équipe virtuelle pour les salons rangés dans aucun espace. */
+export const OTHER_TEAM = "__autres__";
+
+export type Rhs =
+  | null
+  | { kind: "thread"; roomId: string; rootId: string }
+  | { kind: "search" }
+  | { kind: "mentions" }
+  | { kind: "saved" };
+export type Modal = null | "switcher" | "browse" | "create";
+
+export interface TimelineState {
+  items: Message[];
+  atStart: boolean;
+  loading: boolean;
+  error?: string;
+}
+
+export interface SavedMessage {
+  key: string;
+  roomId: string;
+  threadRoot: string | null;
+  sender: string;
+  senderName: string;
+  body: string;
+  ts: number;
+}
+
+export interface RailTeam {
+  id: string;
+  name: string;
+  memberCount: number | null;
+}
+
+export interface State {
+  mode: "tauri" | "demo";
+  session: SessionState;
+  teams: Team[];
+  channels: Channel[];
+  external: Record<string, boolean | null>;
+  timelines: Record<string, TimelineState>;
+  teamId: string;
+  teamChosen: boolean;
+  channelId: string | null;
+  lastChannel: Record<string, string>;
+  view: "channel" | "threads";
+  rhs: Rhs;
+  modal: Modal;
+  collapsed: Record<string, boolean>;
+  drafts: Record<string, string>;
+  saved: SavedMessage[];
+  threadSeen: Record<string, number>;
+  showRecovery: boolean;
+  /** Vérification depuis un autre appareil en cours (null : aucune). */
+  verification: VerificationUpdate | null;
+  toast: string | null;
+}
+
+const SAVED_KEY = "causerie.saved";
+const COLLAPSED_KEY = "causerie.collapsed";
+const THREADS_KEY = "causerie.threadSeen";
+
+/** Les fils mis à jour avant le lancement de l'application ne sont pas « nouveaux ». */
+export const SESSION_START = Date.now();
+
+function load<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function persist(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Stockage local indisponible : l'état reste en mémoire.
+  }
+}
+
+let backend: Backend = isTauri() ? createTauriBackend() : createDemoBackend();
+let unbind: (() => void) | null = null;
+let pendingOpen: string | null = null;
+
+let state: State = {
+  mode: backend.mode,
+  session: { kind: "loading" },
+  teams: [],
+  channels: [],
+  external: {},
+  timelines: {},
+  teamId: "",
+  teamChosen: false,
+  channelId: null,
+  lastChannel: {},
+  view: "channel",
+  rhs: null,
+  modal: null,
+  collapsed: load(COLLAPSED_KEY, {}),
+  drafts: {},
+  saved: load(SAVED_KEY, []),
+  threadSeen: load(THREADS_KEY, {}),
+  showRecovery: false,
+  verification: null,
+  toast: null,
+};
+
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export const getState = () => state;
+
+export function setState(patch: Partial<State> | ((s: State) => Partial<State>)) {
+  state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
+  listeners.forEach((listener) => listener());
+}
+
+export function useStore<T>(selector: (s: State) => T): T {
+  return useSyncExternalStore(subscribe, () => selector(state));
+}
+
+export const tlKey = (roomId: string, threadRoot: string | null) => (threadRoot ? `${roomId}|${threadRoot}` : roomId);
+
+// ------------------------------------------------------------------ dérivés
+
+const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
+export const byName = (a: Channel, b: Channel) => collator.compare(a.name, b.name);
+export const byRecency = (a: Channel, b: Channel) => a.order - b.order;
+export const isDirect = (c: Channel) => c.kind === "dm" || c.kind === "group";
+
+export function railTeams(teams: Team[], channels: Channel[]): RailTeam[] {
+  const list: RailTeam[] = teams.map((t) => ({ id: t.id, name: t.name, memberCount: t.memberCount }));
+  const orphans = channels.some((c) => c.teamIds.length === 0 && !isDirect(c));
+  if (orphans || list.length === 0)
+    list.push({ id: OTHER_TEAM, name: teams.length ? "Autres canaux" : "Mes canaux", memberCount: null });
+  return list;
+}
+
+/** Les conversations directes apparaissent dans toutes les équipes. */
+export function inTeam(c: Channel, teamId: string) {
+  if (isDirect(c)) return true;
+  return teamId === OTHER_TEAM ? c.teamIds.length === 0 : c.teamIds.includes(teamId);
+}
+
+function firstChannel(channels: Channel[], teamId: string): Channel | undefined {
+  const candidates = channels.filter((c) => inTeam(c, teamId) && !c.invited);
+  return candidates.filter((c) => !isDirect(c)).sort(byName)[0] ?? candidates.sort(byRecency)[0];
+}
+
+export const channelTitle = (c: Channel) => (isDirect(c) ? c.name : `#${c.name}`);
+
+export function teamLabel(s: State, c: Channel): string {
+  if (isDirect(c)) return c.kind === "dm" ? "Message direct" : "Groupe";
+  const team = s.teams.find((t) => c.teamIds.includes(t.id));
+  return team?.name ?? "Hors équipe";
+}
+
+export const isExternal = (s: State, c: Channel) => s.external[c.id] ?? c.external;
+
+/** Tous les messages chargés sur cet appareil, sans doublons. */
+export function loadedMessages(s: State): { roomId: string; threadRoot: string | null; m: Message }[] {
+  const seen = new Set<string>();
+  const out: { roomId: string; threadRoot: string | null; m: Message }[] = [];
+  for (const [key, timeline] of Object.entries(s.timelines)) {
+    const [roomId, threadRoot = null] = key.split("|");
+    for (const m of timeline.items) {
+      const id = m.eventId ?? m.id;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const root = threadRoot && m.eventId !== threadRoot ? threadRoot : null;
+      out.push({ roomId, threadRoot: root, m });
+    }
+  }
+  return out;
+}
+
+export interface ThreadEntry {
+  roomId: string;
+  root: Message;
+  fresh: boolean;
+}
+
+/** Fils connus (canaux consultés), du plus récent au plus ancien. */
+export function knownThreads(s: State): ThreadEntry[] {
+  const out: ThreadEntry[] = [];
+  for (const [key, timeline] of Object.entries(s.timelines)) {
+    if (key.includes("|")) continue;
+    for (const m of timeline.items) {
+      if (!m.thread || !m.eventId) continue;
+      const latest = m.thread.latestTs ?? m.ts;
+      out.push({ roomId: key, root: m, fresh: latest > (s.threadSeen[m.eventId] ?? SESSION_START) });
+    }
+  }
+  return out.sort((a, b) => (b.root.thread?.latestTs ?? b.root.ts) - (a.root.thread?.latestTs ?? a.root.ts));
+}
+
+// ---------------------------------------------------------------- événements
+
+function onSession(session: SessionState) {
+  setState((s) => ({
+    session,
+    showRecovery: session.kind === "ready" && !session.verified ? s.showRecovery : false,
+    verification:
+      session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
+  }));
+  if (session.kind === "loggedOut") {
+    updateBadge([]);
+    setState({
+      teams: [],
+      channels: [],
+      timelines: {},
+      external: {},
+      channelId: null,
+      teamId: "",
+      teamChosen: false,
+      rhs: null,
+      modal: null,
+    });
+  }
+}
+
+let lastBadge = -1;
+function updateBadge(channels: Channel[]) {
+  const count = channels.reduce((n, c) => n + (isDirect(c) && (c.unread || c.mentions) ? Math.max(1, c.mentions) : c.mentions), 0);
+  if (count === lastBadge || !backend.setBadge) return;
+  lastBadge = count;
+  // Windows n'a pas de pastille numérique : l'appel échoue sans conséquence.
+  void backend.setBadge(count).catch(() => {});
+}
+
+function onRooms(update: RoomsUpdate) {
+  setState({ teams: update.teams, channels: update.channels });
+  updateBadge(update.channels);
+  if (pendingOpen && update.channels.some((c) => c.id === pendingOpen && !c.invited)) {
+    const id = pendingOpen;
+    pendingOpen = null;
+    void openChannel(id, true);
+    return;
+  }
+  ensureSelection();
+}
+
+let markTimer: number | undefined;
+function markReadSoon(roomId: string) {
+  window.clearTimeout(markTimer);
+  markTimer = window.setTimeout(() => void backend.markRead(roomId).catch(() => {}), 800);
+}
+
+export function markCurrentRead() {
+  const s = state;
+  const current = s.channels.find((c) => c.id === s.channelId);
+  if (current && !current.invited && (current.unread || current.mentions) && s.view === "channel") {
+    markReadSoon(current.id);
+  }
+}
+
+function onTimeline(update: TimelineUpdate) {
+  const key = tlKey(update.roomId, update.threadRoot);
+  setState((s) => ({
+    timelines: { ...s.timelines, [key]: { items: update.items, atStart: update.atStart, loading: false } },
+  }));
+  if (!update.threadRoot && update.roomId === state.channelId && state.view === "channel" && document.hasFocus()) {
+    markReadSoon(update.roomId);
+  }
+}
+
+function ensureSelection() {
+  const s = state;
+  const teams = railTeams(s.teams, s.channels);
+  const known = teams.some((t) => t.id === s.teamId);
+  const teamId = known && (s.teamChosen || s.teamId !== OTHER_TEAM) ? s.teamId : teams[0].id;
+  if (teamId !== s.teamId) setState({ teamId });
+  const current = s.channels.find((c) => c.id === s.channelId);
+  if (current && inTeam(current, teamId)) return;
+  const remembered = s.channels.find((c) => c.id === s.lastChannel[teamId] && inTeam(c, teamId));
+  const pick = remembered ?? firstChannel(s.channels, teamId);
+  if (pick) void openChannel(pick.id);
+}
+
+async function bind() {
+  unbind?.();
+  unbind = await backend.on({
+    session: onSession,
+    rooms: onRooms,
+    timeline: onTimeline,
+    roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
+    verification: (update) => setState({ verification: update }),
+  });
+}
+
+// ------------------------------------------------------------------ actions
+
+let toastTimer: number | undefined;
+export function notify(message: string) {
+  setState({ toast: message });
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => setState({ toast: null }), 6000);
+}
+
+export async function boot() {
+  await bind();
+  try {
+    onSession(await backend.sessionState());
+    const rooms = await backend.roomsSnapshot();
+    if (rooms.channels.length || rooms.teams.length) onRooms(rooms);
+    // Démo : tous les canaux sont chargés, pour que fils, mentions et recherche soient complets.
+    if (backend.mode === "demo") rooms.channels.forEach((c) => void backend.timelineOpen(c.id, null));
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+function switchBackend(next: Backend) {
+  unbind?.();
+  unbind = null;
+  backend = next;
+  setState({
+    mode: next.mode,
+    session: { kind: "loading" },
+    teams: [],
+    channels: [],
+    timelines: {},
+    external: {},
+    teamId: "",
+    teamChosen: false,
+    channelId: null,
+    lastChannel: {},
+    view: "channel",
+    rhs: null,
+    modal: null,
+    drafts: {},
+  });
+}
+
+export async function enterDemo() {
+  switchBackend(createDemoBackend());
+  await boot();
+}
+
+export async function login(homeserver: string) {
+  try {
+    await backend.login(homeserver);
+  } catch {
+    // L'erreur s'affiche via l'état de session.
+  }
+}
+
+export const cancelLogin = () => void backend.cancelLogin().catch(() => {});
+
+export async function recover(key: string): Promise<boolean> {
+  try {
+    await backend.recover(key);
+    setState({ showRecovery: false });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function skipRecovery() {
+  cancelVerification();
+  setState({ showRecovery: false });
+  void backend.skipRecovery().catch(() => {});
+}
+
+const verificationFailed = (e: unknown) => setState({ verification: { stage: "cancelled", reason: errorText(e) } });
+
+/** Demande à un autre appareil (Tchap sur le téléphone…) de vérifier cette session. */
+export function startVerification() {
+  setState({ verification: { stage: "requested" } });
+  backend.verificationStart().catch(verificationFailed);
+}
+
+/** « Ils correspondent ». */
+export function confirmVerification() {
+  backend.verificationConfirm().catch(verificationFailed);
+}
+
+/** « Ils ne correspondent pas ». */
+export function rejectVerification() {
+  backend.verificationMismatch().catch(verificationFailed);
+}
+
+/** Abandon : retour au choix de la méthode. */
+export function cancelVerification() {
+  if (!state.verification) return;
+  const running = state.verification.stage !== "cancelled";
+  setState({ verification: null });
+  if (running) void backend.verificationCancel().catch(() => {});
+}
+
+export async function logout() {
+  if (state.mode === "demo") {
+    if (isTauri()) {
+      switchBackend(createTauriBackend());
+      await boot();
+    } else {
+      onSession({ kind: "loggedOut", error: null });
+    }
+    return;
+  }
+  await backend.logout().catch((e) => notify(errorText(e)));
+}
+
+export function selectTeam(teamId: string) {
+  setState({ teamChosen: true });
+  if (teamId === state.teamId) return;
+  setState({ teamId, view: "channel" });
+  const remembered = state.channels.find((c) => c.id === state.lastChannel[teamId] && inTeam(c, teamId));
+  const pick = remembered ?? firstChannel(state.channels, teamId);
+  if (pick) void openChannel(pick.id);
+  else setState({ channelId: null });
+}
+
+const EMPTY_TIMELINE: TimelineState = { items: [], atStart: false, loading: false };
+
+function setTimeline(key: string, patch: Partial<TimelineState>) {
+  setState((s) => {
+    const current: TimelineState | undefined = s.timelines[key];
+    return { timelines: { ...s.timelines, [key]: { ...(current ?? EMPTY_TIMELINE), ...patch } } };
+  });
+}
+
+/** Ouvre un canal ; `byUser` : choix explicite (garde l'équipe affichée). */
+export async function openChannel(roomId: string, byUser = false) {
+  const s = state;
+  const channel = s.channels.find((c) => c.id === roomId);
+  const teamId = channel && !inTeam(channel, s.teamId) ? (channel.teamIds[0] ?? OTHER_TEAM) : s.teamId;
+  const previous = s.channelId;
+  const staleThread = s.rhs?.kind === "thread" && s.rhs.roomId !== roomId ? s.rhs : null;
+  if (staleThread) void backend.timelineClose(staleThread.roomId, staleThread.rootId).catch(() => {});
+  setState((st) => ({
+    teamId,
+    teamChosen: st.teamChosen || byUser,
+    channelId: roomId,
+    view: "channel",
+    modal: null,
+    lastChannel: { ...st.lastChannel, [teamId]: roomId },
+    rhs: staleThread ? null : st.rhs,
+  }));
+  if (previous && previous !== roomId && backend.mode === "tauri") {
+    void backend.timelineClose(previous, null).catch(() => {});
+  }
+  if (!channel || channel.invited) return;
+  const key = tlKey(roomId, null);
+  if (!state.timelines[key]) setTimeline(key, { loading: true });
+  try {
+    await backend.timelineOpen(roomId, null);
+  } catch (e) {
+    setTimeline(key, { loading: false, error: errorText(e) });
+  }
+  if (channel.unread || channel.mentions) void backend.markRead(roomId).catch(() => {});
+}
+
+function markThreadSeen(rootId: string) {
+  setState((s) => {
+    const threadSeen = { ...s.threadSeen, [rootId]: Date.now() };
+    persist(THREADS_KEY, threadSeen);
+    return { threadSeen };
+  });
+}
+
+export async function openThread(roomId: string, rootId: string) {
+  const previous = state.rhs;
+  if (previous?.kind === "thread" && (previous.roomId !== roomId || previous.rootId !== rootId)) {
+    void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
+  }
+  if (state.channelId !== roomId) await openChannel(roomId, true);
+  setState({ rhs: { kind: "thread", roomId, rootId } });
+  markThreadSeen(rootId);
+  const key = tlKey(roomId, rootId);
+  if (!state.timelines[key]) setTimeline(key, { loading: true });
+  try {
+    await backend.timelineOpen(roomId, rootId);
+  } catch (e) {
+    setTimeline(key, { loading: false, error: errorText(e) });
+  }
+}
+
+export function closeRhs() {
+  const previous = state.rhs;
+  if (previous?.kind === "thread") void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
+  setState({ rhs: null });
+}
+
+export function openPanel(kind: "search" | "mentions" | "saved") {
+  if (state.rhs?.kind === kind) return closeRhs();
+  closeRhs();
+  setState({ rhs: { kind } });
+}
+
+export const showThreads = () => setState({ view: "threads" });
+export const openModal = (modal: Modal) => setState({ modal });
+export const closeModal = () => setState({ modal: null });
+
+export function toggleSection(id: string) {
+  setState((s) => {
+    const collapsed = { ...s.collapsed, [id]: !s.collapsed[id] };
+    persist(COLLAPSED_KEY, collapsed);
+    return { collapsed };
+  });
+}
+
+export function setDraft(key: string, value: string) {
+  setState((s) => ({ drafts: { ...s.drafts, [key]: value } }));
+}
+
+export async function send(roomId: string, threadRoot: string | null, body: string) {
+  const text = body.trim();
+  if (!text) return;
+  const key = tlKey(roomId, threadRoot);
+  setDraft(key, "");
+  try {
+    await backend.sendMessage(roomId, threadRoot, text);
+    if (threadRoot) markThreadSeen(threadRoot);
+  } catch (e) {
+    setDraft(key, text);
+    notify(`Message non envoyé : ${errorText(e)}`);
+  }
+}
+
+const paginating = new Set<string>();
+export async function loadOlder(roomId: string, threadRoot: string | null) {
+  const key = tlKey(roomId, threadRoot);
+  const timeline = state.timelines[key];
+  if (!timeline || timeline.atStart || timeline.loading || paginating.has(key)) return;
+  paginating.add(key);
+  try {
+    if (await backend.timelinePaginate(roomId, threadRoot)) setTimeline(key, { atStart: true });
+  } catch (e) {
+    notify(errorText(e));
+  } finally {
+    paginating.delete(key);
+  }
+}
+
+const strip = (key: string) => key.replace(/️/g, "");
+
+export function react(roomId: string, threadRoot: string | null, message: Message, key = "👍") {
+  if (!message.eventId) return;
+  // Réutilise la variante déjà présente (avec ou sans sélecteur de variante).
+  const existing = message.reactions.find((r) => strip(r.key) === strip(key));
+  const reaction = existing?.key ?? key;
+  void backend.toggleReaction(roomId, threadRoot, message.eventId, reaction).catch((e) => notify(errorText(e)));
+}
+
+export const savedKey = (m: Message) => m.eventId ?? m.id;
+
+export function toggleSaved(roomId: string, threadRoot: string | null, m: Message) {
+  setState((s) => {
+    const key = savedKey(m);
+    const saved = s.saved.some((x) => x.key === key)
+      ? s.saved.filter((x) => x.key !== key)
+      : [{ key, roomId, threadRoot, sender: m.sender, senderName: m.senderName, body: m.body, ts: m.ts }, ...s.saved];
+    persist(SAVED_KEY, saved);
+    return { saved };
+  });
+}
+
+export function removeSaved(key: string) {
+  setState((s) => {
+    const saved = s.saved.filter((x) => x.key !== key);
+    persist(SAVED_KEY, saved);
+    return { saved };
+  });
+}
+
+export const browseTeam = (teamId: string): Promise<BrowseItem[]> => backend.browse(teamId);
+
+export async function joinChannel(roomId: string, via: string[]): Promise<boolean> {
+  try {
+    await backend.join(roomId, via);
+    pendingOpen = roomId;
+    const already = state.channels.find((c) => c.id === roomId && !c.invited);
+    if (already) {
+      pendingOpen = null;
+      void openChannel(roomId, true);
+    }
+    return true;
+  } catch (e) {
+    notify(errorText(e));
+    return false;
+  }
+}
+
+export async function declineInvite(roomId: string) {
+  try {
+    await backend.leave(roomId);
+    setState({ channelId: null });
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+export const canCreateChannels = () => typeof backend.createChannel === "function";
+
+export async function createChannel(input: NewChannel): Promise<boolean> {
+  if (!backend.createChannel) return false;
+  try {
+    const id = await backend.createChannel(input);
+    pendingOpen = id;
+    setState({ modal: null });
+    return true;
+  } catch (e) {
+    notify(errorText(e));
+    return false;
+  }
+}

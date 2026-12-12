@@ -1,0 +1,316 @@
+// Écrans d'accueil : connexion, attente du navigateur, synchronisation, clé de récupération.
+
+import { useState, type ReactNode } from "react";
+import { isTauri } from "../lib/links";
+import { DEFAULT_SERVER, TCHAP_SERVERS } from "../lib/servers";
+import { sasLabel } from "../lib/sas";
+import {
+  cancelLogin,
+  cancelVerification,
+  confirmVerification,
+  enterDemo,
+  login,
+  recover,
+  rejectVerification,
+  setState,
+  skipRecovery,
+  startVerification,
+  useStore,
+} from "../lib/store";
+import type { VerificationUpdate } from "../lib/types";
+import { IconAlert } from "./icons";
+
+const SERVER_KEY = "causerie.server";
+
+function Brand() {
+  return (
+    <div className="brand">
+      <div className="brand-mark" aria-hidden="true">
+        C
+      </div>
+      <div>
+        <div className="brand-name">Causerie</div>
+        <div className="brand-sub">Client de bureau pour Tchap</div>
+      </div>
+    </div>
+  );
+}
+
+function Card({ children }: { children: ReactNode }) {
+  return (
+    <div className="welcome">
+      <div className="welcome-card">
+        <Brand />
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ErrorBox({ text }: { text?: string | null }) {
+  if (!text) return null;
+  return (
+    <div className="error" role="alert">
+      <IconAlert />
+      <span>{text}</span>
+    </div>
+  );
+}
+
+export function LoadingScreen({ text = "Ouverture de votre session…" }: { text?: string }) {
+  return (
+    <Card>
+      <div className="waiting">
+        <div className="spinner" />
+        <span>{text}</span>
+      </div>
+    </Card>
+  );
+}
+
+export function LoginScreen({ error }: { error?: string | null }) {
+  const [server, setServer] = useState(() => localStorage.getItem(SERVER_KEY) ?? DEFAULT_SERVER);
+  const desktop = isTauri();
+  return (
+    <Card>
+      <h1>Connexion</h1>
+      <p>Connectez-vous avec votre compte Tchap. La page de connexion s’ouvre dans votre navigateur.</p>
+      <form
+        className="welcome-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          localStorage.setItem(SERVER_KEY, server);
+          void login(server);
+        }}
+      >
+        <div>
+          <label htmlFor="server" className="label">
+            Votre serveur Tchap
+          </label>
+          <select id="server" className="field" value={server} onChange={(e) => setServer(e.target.value)}>
+            {TCHAP_SERVERS.map((s) => (
+              <option key={s.url} value={s.url}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <ErrorBox text={error} />
+        {!desktop && (
+          <div className="note warn">
+            <IconAlert />
+            <span>Dans un navigateur, seule la démo est disponible. La connexion passe par l’application de bureau.</span>
+          </div>
+        )}
+        <button type="submit" className="btn btn-primary" disabled={!desktop}>
+          Se connecter
+        </button>
+      </form>
+      <div className="welcome-alt">
+        <span>Envie de voir l’interface d’abord ?</span>
+        <button type="button" className="btn-link" onClick={() => void enterDemo()}>
+          Mode démo
+        </button>
+      </div>
+    </Card>
+  );
+}
+
+export function WaitingBrowser({ homeserver }: { homeserver: string }) {
+  const name = TCHAP_SERVERS.find((s) => s.url === homeserver)?.name ?? homeserver;
+  return (
+    <Card>
+      <h1>Connexion en cours</h1>
+      <p>
+        Terminez la connexion dans la page qui vient de s’ouvrir dans votre navigateur (serveur {name}). À la fin,
+        acceptez d’ouvrir Causerie.
+      </p>
+      <div className="waiting">
+        <div className="spinner" />
+        <span>En attente du navigateur…</span>
+      </div>
+      <div className="welcome-form">
+        <button type="button" className="btn btn-secondary" onClick={cancelLogin}>
+          Annuler
+        </button>
+      </div>
+    </Card>
+  );
+}
+
+function Waiting({ text }: { text: string }) {
+  return (
+    <div className="waiting">
+      <div className="spinner" />
+      <span>{text}</span>
+    </div>
+  );
+}
+
+/** Saisie de la clé de récupération du compte Tchap. */
+function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => void }) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="welcome-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!key.trim()) return;
+        setBusy(true);
+        await recover(key);
+        setBusy(false);
+      }}
+    >
+      <div>
+        <label htmlFor="recovery" className="label">
+          Clé de récupération ou phrase de sécurité
+        </label>
+        <input
+          id="recovery"
+          className="field"
+          type="password"
+          value={key}
+          autoFocus
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="EsTc …"
+          onChange={(e) => setKey(e.target.value)}
+        />
+        <p className="field-hint">
+          Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par « Es » :
+          cherchez-la dans vos fichiers ou votre gestionnaire de mots de passe.
+        </p>
+      </div>
+      <ErrorBox text={error} />
+      <button type="submit" className="btn btn-primary" disabled={!key.trim() || busy}>
+        {busy ? "Vérification…" : "Vérifier cette session"}
+      </button>
+      <button type="button" className="btn btn-secondary" onClick={onBack}>
+        Retour
+      </button>
+    </form>
+  );
+}
+
+/** Étapes de la vérification depuis un autre appareil. */
+function VerificationSteps({ update }: { update: VerificationUpdate }) {
+  switch (update.stage) {
+    case "requested":
+    case "accepted":
+      return (
+        <div className="welcome-form">
+          <Waiting
+            text={update.stage === "requested" ? "En attente de votre autre appareil…" : "Préparation de la comparaison…"}
+          />
+          <p className="welcome-hint">
+            Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur : une demande de vérification s’y affiche.
+            Acceptez-la.
+          </p>
+          <button type="button" className="btn btn-secondary" onClick={cancelVerification}>
+            Annuler
+          </button>
+        </div>
+      );
+    case "emojis":
+      return (
+        <div className="welcome-form">
+          <p className="welcome-hint">Votre autre appareil affiche-t-il les mêmes emojis, dans le même ordre ?</p>
+          <ol className="sas-emojis" aria-label="Emojis à comparer">
+            {update.emojis.map((emoji, i) => (
+              <li key={i}>
+                <span className="sas-symbol" aria-hidden="true">
+                  {emoji.symbol}
+                </span>
+                <span className="sas-label">{sasLabel(emoji)}</span>
+              </li>
+            ))}
+          </ol>
+          <button type="button" className="btn btn-primary" onClick={confirmVerification}>
+            Ils correspondent
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={rejectVerification}>
+            Ils ne correspondent pas
+          </button>
+        </div>
+      );
+    case "confirmed":
+      return (
+        <div className="welcome-form">
+          <Waiting text="En attente de la confirmation sur l’autre appareil…" />
+          <button type="button" className="btn btn-secondary" onClick={cancelVerification}>
+            Annuler
+          </button>
+        </div>
+      );
+    case "done":
+      return <Waiting text="Session vérifiée. Récupération de vos messages…" />;
+    case "cancelled":
+      return (
+        <div className="welcome-form">
+          <ErrorBox text={update.reason} />
+          <button type="button" className="btn btn-primary" onClick={startVerification}>
+            Réessayer
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={cancelVerification}>
+            Retour
+          </button>
+        </div>
+      );
+  }
+}
+
+/** Deux façons de vérifier : un autre appareil (le plus simple) ou la clé. */
+function VerifySession({ error, onLater }: { error?: string | null; onLater: () => void }) {
+  const verification = useStore((s) => s.verification);
+  const [withKey, setWithKey] = useState(!!error);
+  if (verification) return <VerificationSteps update={verification} />;
+  if (withKey) return <RecoveryForm error={error} onBack={() => setWithKey(false)} />;
+  return (
+    <div className="welcome-form">
+      <button type="button" className="btn btn-primary" onClick={startVerification}>
+        Vérifier avec un autre appareil
+      </button>
+      <button type="button" className="btn btn-secondary" onClick={() => setWithKey(true)}>
+        Saisir ma clé de récupération
+      </button>
+      <button type="button" className="btn-link welcome-later" onClick={onLater}>
+        Plus tard
+      </button>
+    </div>
+  );
+}
+
+const VERIFY_INTRO =
+  "Pour lire vos messages chiffrés sur cet ordinateur, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre téléphone, par exemple), ou avec la clé de récupération de votre compte.";
+
+export function RecoveryScreen({ error }: { error?: string | null }) {
+  return (
+    <Card>
+      <h1>Vérifiez cette session</h1>
+      <p>{VERIFY_INTRO}</p>
+      <VerifySession error={error} onLater={skipRecovery} />
+    </Card>
+  );
+}
+
+/** Même vérification, ouverte plus tard depuis l'application (session non vérifiée). */
+export function RecoveryDialog() {
+  const show = useStore((s) => s.showRecovery && s.session.kind === "ready" && !s.session.verified);
+  if (!show) return null;
+  return (
+    <div className="overlay">
+      <div className="welcome-card" role="dialog" aria-modal="true" aria-label="Vérifier cette session">
+        <Brand />
+        <h1 style={{ margin: "0 0 6px", fontSize: 18 }}>Vérifiez cette session</h1>
+        <p style={{ margin: "0 0 18px", color: "var(--muted)" }}>{VERIFY_INTRO}</p>
+        <VerifySession
+          onLater={() => {
+            cancelVerification();
+            setState({ showRecovery: false });
+          }}
+        />
+      </div>
+    </div>
+  );
+}

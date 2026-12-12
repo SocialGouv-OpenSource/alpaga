@@ -1,0 +1,308 @@
+// Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
+
+import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { formatDay, formatRelative, formatTime, plural, sameDay, stripReplyFallback } from "../lib/format";
+import { Markdown } from "../lib/markdown";
+import { react, savedKey, setState, toggleSaved, useStore } from "../lib/store";
+import type { Message } from "../lib/types";
+import { IconBookmark, IconFile, IconLock, IconReply, IconThumb } from "./icons";
+import { Avatar } from "./ui";
+
+const GROUP_WINDOW = 5 * 60 * 1000;
+
+type Row =
+  | { type: "day"; key: string; ts: number }
+  | { type: "system"; key: string; items: Message[] }
+  | { type: "msg"; key: string; m: Message; grouped: boolean };
+
+/** `after` : horodatage du message qui précède la liste (racine d'un fil), pour éviter un séparateur inutile. */
+export function buildRows(items: Message[], after?: number): Row[] {
+  const rows: Row[] = [];
+  let prev: Message | null = null;
+  for (const m of items) {
+    const reference = prev?.ts ?? after;
+    if (reference === undefined || !sameDay(reference, m.ts)) rows.push({ type: "day", key: `day-${m.id}`, ts: m.ts });
+    if (m.kind === "membership") {
+      const last = rows[rows.length - 1];
+      if (last?.type === "system") last.items.push(m);
+      else rows.push({ type: "system", key: m.id, items: [m] });
+    } else {
+      const grouped =
+        !!prev &&
+        prev.kind !== "membership" &&
+        prev.sender === m.sender &&
+        sameDay(prev.ts, m.ts) &&
+        m.ts - prev.ts < GROUP_WINDOW &&
+        !prev.thread;
+      rows.push({ type: "msg", key: m.id, m, grouped });
+    }
+    prev = m;
+  }
+  return rows;
+}
+
+function SystemLine({ items }: { items: Message[] }) {
+  const shown = items.slice(0, 3).map((m) => m.body);
+  const more = items.length - shown.length;
+  return (
+    <div className="msg-system">
+      {shown.join(" · ")}
+      {more > 0 && ` · et ${plural(more, "autre changement", "autres changements")}`}
+    </div>
+  );
+}
+
+const FILE_LABEL: Record<string, string> = { image: "Image", file: "Fichier", video: "Vidéo", audio: "Audio" };
+
+function MessageContent({ m }: { m: Message }) {
+  const verified = useStore((s) => s.session.kind !== "ready" || s.session.verified);
+  switch (m.kind) {
+    case "utd":
+      return (
+        <div className="msg-notice">
+          <IconLock size={14} />
+          <span>
+            {m.body}
+            {!verified && (
+              <>
+                {" "}
+                <button type="button" className="btn-link" onClick={() => setState({ showRecovery: true })}>
+                  Saisir la clé de récupération
+                </button>
+              </>
+            )}
+          </span>
+        </div>
+      );
+    case "redacted":
+      return <div className="msg-notice">{m.body}</div>;
+    case "image":
+    case "file":
+    case "video":
+    case "audio":
+      return (
+        <div className="msg-file" title="Aperçu et téléchargement : bientôt disponibles">
+          <IconFile />
+          <span className="ellipsis">{m.body}</span>
+          <small>{FILE_LABEL[m.kind]}</small>
+        </div>
+      );
+    case "emote":
+      return (
+        <div className="md">
+          <em>
+            {m.senderName} {m.body}
+          </em>
+        </div>
+      );
+    case "notice":
+      return (
+        <div style={{ color: "var(--text-2)" }}>
+          <Markdown text={m.body} />
+        </div>
+      );
+    default:
+      return <Markdown text={stripReplyFallback(m.body)} />;
+  }
+}
+
+interface ItemProps {
+  m: Message;
+  grouped: boolean;
+  roomId: string;
+  threadRoot: string | null;
+  avatarSize: number;
+  onOpenThread?: (m: Message) => void;
+}
+
+export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpenThread }: ItemProps) {
+  const saved = useStore((s) => s.saved.some((x) => x.key === savedKey(m)));
+  const canAct = !!m.eventId && m.kind !== "redacted";
+  const classes = ["msg", grouped && "grouped", m.highlighted && "highlight", m.sendState === "sending" && "pending"]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <div className={classes}>
+      <div className="msg-gutter" style={{ width: avatarSize }}>
+        {grouped ? <time>{formatTime(m.ts)}</time> : <Avatar id={m.sender} name={m.senderName} size={avatarSize} />}
+      </div>
+      <div className="msg-body">
+        {!grouped && (
+          <div className="msg-meta">
+            <span className="msg-name">{m.senderName}</span>
+            <span className="msg-time">{formatTime(m.ts)}</span>
+            {m.edited && <span className="msg-time">(modifié)</span>}
+            {saved && (
+              <span className="msg-flag">
+                <IconBookmark size={12} />
+                Enregistré
+              </span>
+            )}
+          </div>
+        )}
+        <MessageContent m={m} />
+        {m.sendState && (
+          <div className={`msg-state ${m.sendState}`}>
+            {m.sendState === "sending" ? "Envoi…" : "Échec de l’envoi"}
+          </div>
+        )}
+        {m.reactions.length > 0 && (
+          <div className="reactions">
+            {m.reactions.map((r) => (
+              <button
+                key={r.key}
+                type="button"
+                className={`reaction${r.mine ? " mine" : ""}`}
+                title={r.mine ? "Retirer votre réaction" : "Ajouter cette réaction"}
+                aria-pressed={r.mine}
+                onClick={() => react(roomId, threadRoot, m, r.key)}
+              >
+                <span>{r.key}</span>
+                {r.count}
+              </button>
+            ))}
+          </div>
+        )}
+        {m.thread && onOpenThread && (
+          <button type="button" className="thread-link" onClick={() => onOpenThread(m)}>
+            <IconReply size={14} />
+            <span className="thread-count">{plural(m.thread.count, "réponse", "réponses")}</span>
+            <span className="thread-last">
+              {m.thread.latestTs ? `Dernière réponse ${formatRelative(m.thread.latestTs)}` : ""}
+              {m.thread.latestSender ? ` · ${m.thread.latestSender}` : ""}
+            </span>
+          </button>
+        )}
+      </div>
+      {canAct && (
+        <div className="acts">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="J’approuve"
+            title="J’approuve"
+            onClick={() => react(roomId, threadRoot, m)}
+          >
+            <IconThumb />
+          </button>
+          {onOpenThread && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Répondre dans le fil"
+              title="Répondre dans le fil"
+              onClick={() => onOpenThread(m)}
+            >
+              <IconReply />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`icon-btn${saved ? " on" : ""}`}
+            aria-label={saved ? "Retirer des enregistrés" : "Enregistrer"}
+            title={saved ? "Retirer des enregistrés" : "Enregistrer"}
+            aria-pressed={saved}
+            onClick={() => toggleSaved(roomId, threadRoot, m)}
+          >
+            <IconBookmark />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ListProps {
+  roomId: string;
+  threadRoot: string | null;
+  items: Message[];
+  avatarSize?: number;
+  after?: number;
+  onOpenThread?: (m: Message) => void;
+}
+
+export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread }: ListProps) {
+  return (
+    <>
+      {buildRows(items, after).map((row) => (
+        <Fragment key={row.key}>
+          {row.type === "day" && (
+            <div className="day" role="separator">
+              <span>{formatDay(row.ts)}</span>
+            </div>
+          )}
+          {row.type === "system" && <SystemLine items={row.items} />}
+          {row.type === "msg" && (
+            <MessageItem
+              m={row.m}
+              grouped={row.grouped}
+              roomId={roomId}
+              threadRoot={threadRoot}
+              avatarSize={avatarSize}
+              onOpenThread={onOpenThread}
+            />
+          )}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/**
+ * Zone défilante ancrée en bas (comme une messagerie) : charger l'historique
+ * ne fait pas sauter l'affichage.
+ */
+export function BottomScroller({
+  children,
+  resetKey,
+  onNearTop,
+}: {
+  children: ReactNode;
+  resetKey: string;
+  onNearTop: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  const check = () => {
+    const el = ref.current;
+    if (!el) return;
+    const fromTop = el.scrollHeight - el.clientHeight - Math.abs(el.scrollTop);
+    if (fromTop < 400) onNearTop();
+  };
+
+  useLayoutEffect(() => {
+    if (ref.current) ref.current.scrollTop = 0;
+  }, [resetKey]);
+
+  // Tant que l'écran n'est pas rempli, on charge l'historique.
+  useEffect(check);
+
+  return (
+    <div className="scroller" ref={ref} onScroll={check}>
+      <div className="scroller-inner">{children}</div>
+    </div>
+  );
+}
+
+/** Zone défilante qui suit les nouveaux messages si l'on est déjà en bas (panneau du fil). */
+export function FollowScroller({ children, dep }: { children: ReactNode; dep: unknown }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [dep]);
+  return (
+    <div
+      className="rhs-list"
+      ref={ref}
+      style={{ padding: "12px 0" }}
+      onScroll={() => {
+        const el = ref.current;
+        if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+      }}
+    >
+      {children}
+    </div>
+  );
+}

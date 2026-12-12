@@ -1,0 +1,93 @@
+# Causerie
+
+Client de bureau pour **Tchap**, pour Mac et Windows. Il reprend l’organisation de Mattermost : des équipes, des canaux et des fils de discussion.
+
+> **Nom et identifiant provisoires.** « Causerie » et `fr.gouv.social.causerie` sont des noms de travail, à remplacer.
+>
+> **Application non officielle.** Causerie n’est pas éditée par la DINUM ni par l’équipe Tchap : c’est un client Matrix qui se connecte aux serveurs Tchap avec le compte de l’agent.
+
+## Pourquoi
+
+Les ministères sociaux passent de Mattermost à Tchap. Les clients officiels (Tchap, Element) n’offrent pas l’ergonomie d’équipe à laquelle les agents sont habitués. Causerie reprend ce modèle :
+
+- les **équipes** sont les espaces Tchap (barre de gauche) ;
+- les **canaux** sont les salons de l’espace (barre latérale) ;
+- les **fils de discussion** s’ouvrent dans un panneau à droite. La zone de saisie du fil est la même que celle du canal ;
+- les **messages directs** sont visibles depuis toutes les équipes ;
+- **Aller à… (Ctrl K / ⌘ K)** permet d’ouvrir un canal ou une personne au clavier.
+
+Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), le même que celui de l’application mobile Tchap. Il assure la synchronisation (sliding sync), le chiffrement de bout en bout et le stockage local chiffré.
+
+## Ce qui fonctionne
+
+| Fonction | État |
+| --- | --- |
+| Connexion Tchap : page du serveur ouverte dans le navigateur, jamais de mot de passe dans l’app | ✅ |
+| Session gardée dans le trousseau (macOS) ou le gestionnaire d’identifiants (Windows) | ✅ |
+| Vérification de la session depuis un autre appareil (comparaison d’emojis) ou avec la clé de récupération | ✅ |
+| Équipes (espaces), canaux, messages directs, invitations, favoris, basse priorité | ✅ |
+| Lecture, envoi en Markdown, réactions, accusés de lecture, non-lus et mentions | ✅ |
+| Fils de discussion : lecture et réponse | ✅ |
+| Parcourir les canaux d’une équipe et les rejoindre | ✅ |
+| Repère « externes autorisés » (règle d’accès Tchap) | ✅ |
+| Recherche, mentions, vue « Fils » | ⚠️ limitées aux messages déjà chargés sur l’appareil |
+| Messages enregistrés | ⚠️ gardés sur l’appareil, pas encore synchronisés |
+| Création de canaux conforme aux règles Tchap | 🔜 |
+| Pièces jointes et images (passage par l’antivirus de Tchap) | 🔜 |
+| Notifications système, mode sombre, mentions avec autocomplétion | 🔜 |
+| Index de recherche complet, salons chiffrés compris | 🔜 |
+
+Un **mode démo** (bouton sur l’écran de connexion) montre l’interface avec des données fictives, sans réseau.
+
+## Lancer en développement
+
+Prérequis : Node 20 ou plus, Rust stable (`rustup`). Sur Mac, les outils en ligne de commande Xcode.
+
+```bash
+npm install
+npm run tauri dev
+```
+
+Pour l’interface seule dans un navigateur, en mode démo :
+
+```bash
+npm run dev
+```
+
+Puis ouvrir http://localhost:1420.
+
+## Construire les installateurs
+
+Sur Mac :
+
+```bash
+npm run tauri build -- --bundles app,dmg
+```
+
+Le résultat se trouve dans `src-tauri/target/release/bundle/`.
+
+Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows à chaque push sur `main`. Le `.dmg` universel pour Mac (Apple Silicon et Intel) se construit pour une version (tag `v*`) ou sur demande, depuis l’onglet Actions (« Run workflow ») : sur un dépôt privé, les minutes macOS coûtent bien plus cher. Les installateurs sont joints à l’exécution, onglet « Artifacts ».
+
+Les installateurs ne sont **pas signés**. Au premier lancement, macOS Gatekeeper et Windows SmartScreen afficheront un avertissement. Pour un déploiement, il faudra un certificat Apple Developer ID (avec notarisation) et un certificat de signature de code Windows.
+
+## Architecture
+
+```
+src/                      Interface (React + TypeScript)
+  App.tsx                 Écrans selon l’état de session
+  components/             Barres, canal, fil, panneaux, fenêtres
+  lib/store.ts            État de l’application et actions
+  lib/tauri.ts            Pont vers le moteur Rust
+  lib/demo.ts             Moteur de démonstration
+src-tauri/src/            Moteur (Rust)
+  matrix.rs               Connexion, synchro, salons, timelines, fils
+  model.rs                Données échangées avec l’interface
+  storage.rs              Session dans le trousseau du système
+```
+
+## Sécurité
+
+- **Mot de passe.** L’application ne le voit jamais : la connexion se fait sur la page du serveur Tchap, dans le navigateur. À la fin, le navigateur rouvre l’application par son lien `fr.gouv.social.causerie://`, comme l’appli Tchap de bureau avec le sien ; un code aléatoire écarte tout lien qui ne vient pas de la connexion en cours. Le pare-feu de Tchap refuse les retours vers une adresse locale (`127.0.0.1`).
+- **Données locales.** La base locale (messages, clés de chiffrement) est chiffrée. Sa phrase de passe est aléatoire et rangée dans le trousseau du système, avec le jeton de session.
+- **Déconnexion.** Elle ferme la session sur le serveur et efface la base locale et le trousseau.
+- **Liens.** Ils s’ouvrent dans le navigateur du système, jamais dans l’application.

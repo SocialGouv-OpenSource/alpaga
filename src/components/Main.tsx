@@ -1,0 +1,227 @@
+// Zone principale : un canal (en-tête, messages, saisie) ou la vue « Fils de discussion ».
+
+import { useMemo } from "react";
+import { formatRelative, plainPreview, plural } from "../lib/format";
+import {
+  channelTitle,
+  declineInvite,
+  getState,
+  isDirect,
+  isExternal,
+  joinChannel,
+  knownThreads,
+  loadOlder,
+  openPanel,
+  openThread,
+  railTeams,
+  send,
+  setState,
+  teamLabel,
+  tlKey,
+  useStore,
+} from "../lib/store";
+import type { Channel } from "../lib/types";
+import { Composer } from "./Composer";
+import { IconAlert, IconLock, IconSearch, IconUsers } from "./icons";
+import { BottomScroller, MessageRows } from "./Messages";
+import { accessLabel, Avatar, channelIntro } from "./ui";
+
+function SessionBanner() {
+  const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
+  if (!unverified) return null;
+  return (
+    <div className="banner" role="status">
+      <IconAlert />
+      <span style={{ flex: 1 }}>
+        Session non vérifiée : l’historique chiffré peut rester illisible sur cet appareil.
+      </span>
+      <button type="button" className="btn-link" onClick={() => setState({ showRecovery: true })}>
+        Saisir la clé de récupération
+      </button>
+    </div>
+  );
+}
+
+function ChannelHeader({ c }: { c: Channel }) {
+  const external = useStore((s) => isExternal(s, c));
+  const direct = isDirect(c);
+  return (
+    <header className="head">
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+          <h1 className="ellipsis">{channelTitle(c)}</h1>
+          <span className={`chip${c.encrypted ? "" : " warn"}`}>
+            <IconLock size={12} />
+            {accessLabel(c, external)}
+          </span>
+        </div>
+        <div className="head-topic ellipsis">{c.topic || (direct ? "Conversation privée" : "Aucun objet défini")}</div>
+      </div>
+      {!direct && c.memberCount > 0 && (
+        <span className="head-members">
+          <IconUsers />
+          {plural(c.memberCount, "membre", "membres")}
+        </span>
+      )}
+      <button type="button" className="head-search" onClick={() => openPanel("search")}>
+        <IconSearch />
+        Rechercher
+      </button>
+    </header>
+  );
+}
+
+function InviteView({ c }: { c: Channel }) {
+  return (
+    <div className="invite">
+      <h2>Invitation à rejoindre {channelTitle(c)}</h2>
+      <p>{c.topic || "Vous avez été invité dans cette conversation."}</p>
+      <div className="actions">
+        <button type="button" className="btn btn-secondary" onClick={() => void declineInvite(c.id)}>
+          Refuser
+        </button>
+        <button type="button" className="btn btn-primary" onClick={() => void joinChannel(c.id, [])}>
+          Rejoindre
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ChannelView({ c }: { c: Channel }) {
+  const timeline = useStore((s) => s.timelines[tlKey(c.id, null)]);
+  const external = useStore((s) => isExternal(s, c));
+  const teamName = useStore((s) => {
+    const team = railTeams(s.teams, s.channels).find((t) => c.teamIds.includes(t.id));
+    return team?.name ?? "l’équipe";
+  });
+  const items = timeline?.items ?? [];
+  const atStart = timeline?.atStart ?? false;
+
+  return (
+    <>
+      <ChannelHeader c={c} />
+      <SessionBanner />
+      {c.invited ? (
+        <InviteView c={c} />
+      ) : (
+        <>
+          <BottomScroller resetKey={c.id} onNearTop={() => void loadOlder(c.id, null)}>
+            {atStart ? (
+              <div className="intro">
+                <div className="intro-title">
+                  {isDirect(c) ? `Conversation avec ${c.name}` : `Début de ${channelTitle(c)}`}
+                </div>
+                <p>{channelIntro(c, teamName, external)}</p>
+              </div>
+            ) : (
+              <div className="history-status">
+                {timeline?.error ? `Impossible de charger ce canal : ${timeline.error}` : "Chargement de l’historique…"}
+              </div>
+            )}
+            <MessageRows
+              roomId={c.id}
+              threadRoot={null}
+              items={items}
+              onOpenThread={(m) => m.eventId && void openThread(c.id, m.eventId)}
+            />
+          </BottomScroller>
+          <Composer
+            draftKey={tlKey(c.id, null)}
+            focusKey={c.id}
+            label={`Message dans ${channelTitle(c)}`}
+            placeholder={`Écrire dans ${channelTitle(c)}`}
+            onSend={(body) => void send(c.id, null, body)}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function ThreadsView() {
+  const timelines = useStore((s) => s.timelines);
+  const threadSeen = useStore((s) => s.threadSeen);
+  const threads = useMemo(() => knownThreads(getState()), [timelines, threadSeen]);
+  const channels = useStore((s) => s.channels);
+  const mode = useStore((s) => s.mode);
+  return (
+    <>
+      <header className="head" style={{ flexDirection: "column", alignItems: "flex-start", justifyContent: "center", gap: 0 }}>
+        <h1>Fils de discussion</h1>
+        <div className="head-topic">
+          {mode === "demo"
+            ? "Les fils de toutes vos équipes"
+            : "Les fils des canaux consultés sur cet appareil, du plus récent au plus ancien"}
+        </div>
+      </header>
+      <SessionBanner />
+      <div className="cards">
+        {threads.length === 0 && (
+          <p className="empty" style={{ padding: 0 }}>
+            Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici.
+          </p>
+        )}
+        {threads.map(({ roomId, root, fresh }) => {
+          const c = channels.find((x) => x.id === roomId);
+          if (!c || !root.thread || !root.eventId) return null;
+          const rootId = root.eventId;
+          return (
+            <button
+              key={rootId}
+              type="button"
+              className={`card${fresh ? " fresh" : ""}`}
+              onClick={() => void openThread(roomId, rootId)}
+            >
+              <span className="card-where">
+                {channelTitle(c)} · {teamLabel(getState(), c)}
+                {fresh && <span className="card-new">Nouvelles réponses</span>}
+              </span>
+              <span className="card-row">
+                <Avatar id={root.sender} name={root.senderName} size={28} />
+                <span style={{ display: "block", minWidth: 0 }}>
+                  <span style={{ display: "block", fontWeight: 700 }}>{root.senderName}</span>
+                  <span className="result-text">{plainPreview(root.body)}</span>
+                  <span className="card-meta">
+                    {plural(root.thread.count, "réponse", "réponses")}
+                    {root.thread.latestTs ? ` · dernière ${formatRelative(root.thread.latestTs)}` : ""}
+                    {root.thread.latestSender ? ` par ${root.thread.latestSender}` : ""}
+                  </span>
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+export function Main() {
+  const view = useStore((s) => s.view);
+  const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
+  const loaded = useStore((s) => s.channels.length > 0);
+  return (
+    <main className="main">
+      {view === "threads" ? (
+        <ThreadsView />
+      ) : channel ? (
+        <ChannelView key={channel.id} c={channel} />
+      ) : (
+        <div className="invite">
+          {loaded ? (
+            <>
+              <h2>Aucun canal sélectionné</h2>
+              <p>Choisissez un canal dans la liste, ou parcourez les canaux de l’équipe.</p>
+            </>
+          ) : (
+            <>
+              <div className="spinner" style={{ margin: "0 auto 16px" }} />
+              <p>Chargement de vos salons…</p>
+            </>
+          )}
+        </div>
+      )}
+    </main>
+  );
+}
