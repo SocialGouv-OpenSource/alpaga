@@ -1,6 +1,7 @@
 // Panneau de droite : fil de discussion, recherche, mentions, messages enregistrés, membres.
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useDrawer } from "../lib/drawer";
 import { usePanelFocus } from "../lib/focus";
 import { errorText, fold, formatTime, plainPreview, plural } from "../lib/format";
 import {
@@ -30,8 +31,10 @@ import { FollowScroller, MessageItem, MessageRows } from "./Messages";
 import { Avatar, EmptyState } from "./ui";
 
 function Panel({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
+  // Fenêtre très étroite : sous le tiroir ouvert, le panneau ne se lit ni ne s'atteint.
+  const drawer = useDrawer();
   return (
-    <aside className="rhs" aria-label={title}>
+    <aside className="rhs" aria-label={title} inert={drawer}>
       <div className="rhs-head">
         <div style={{ flex: 1, minWidth: 0 }}>
           <h2 className="rhs-title" tabIndex={-1}>

@@ -1,6 +1,8 @@
 // Zone principale : un canal (en-tête, messages, saisie) ou la vue « Fils de discussion ».
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
+import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatRelative, plainPreview, plural } from "../lib/format";
 import {
   channelTitle,
@@ -33,6 +35,7 @@ import {
   IconChevron,
   IconLink,
   IconLock,
+  IconMenu,
   IconPin,
   IconSearch,
   IconSettings,
@@ -375,7 +378,50 @@ function DirectDraftView({ person }: { person: Person }) {
   );
 }
 
+/**
+ * Fenêtre très étroite ou zoomée (#160) : le bouton ☰ ouvre la colonne des
+ * canaux en tiroir (drawer.ts). Caché au-delà de 600 px.
+ */
+function DrawerToggle() {
+  const open = useDrawer();
+  const ref = useRef<HTMLButtonElement>(null);
+  const shown = useRef(false);
+  useEffect(() => {
+    if (open) {
+      shown.current = true;
+      focusChannelList();
+      return;
+    }
+    if (!shown.current) return;
+    shown.current = false;
+    // Fenêtre élargie : la colonne reste à l'écran, et le focus avec elle.
+    if (!isNarrow()) return;
+    // Le focus était dans le tiroir : il va au contenu choisi (zone de saisie,
+    // sinon ce bouton), ou revient à ce bouton si l'on a refermé sans rien
+    // choisir. Un panneau de droite qui s'ouvre le prend ensuite de lui-même.
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.closest(".side")) return;
+    if (drawerClosedBy() === "choice") focusComposer();
+    else ref.current?.focus();
+  }, [open]);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className="icon-btn side-toggle"
+      aria-label="Liste des canaux"
+      title="Liste des canaux"
+      aria-expanded={open}
+      aria-controls="canaux"
+      onClick={() => (open ? closeDrawer() : openDrawer())}
+    >
+      <IconMenu size={18} />
+    </button>
+  );
+}
+
 export function Main() {
+  const drawer = useDrawer();
   const view = useStore((s) => s.view);
   const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
   const draft = useStore((s) => s.directDraft);
@@ -390,7 +436,8 @@ export function Main() {
           ? channelTitle(channel)
           : undefined;
   return (
-    <main className="main" aria-label={label}>
+    <main className="main" aria-label={label} inert={drawer}>
+      <DrawerToggle />
       {view === "threads" ? (
         <ThreadsView />
       ) : view === "direct" && draft ? (

@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
+import { closeOnRowChoice } from "../lib/drawer";
 import { colorFor, initials, plural } from "../lib/format";
 import {
   byName,
@@ -415,8 +416,11 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
     };
     const keys = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // Échap ferme le menu, et seulement lui : pas le tiroir ni le panneau (raccourci de App).
+        e.preventDefault();
         onClose();
         if (opener?.isConnected) opener.focus();
+        return;
       }
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       e.preventDefault();
@@ -425,11 +429,11 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
       items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
     };
     window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", keys);
+    document.addEventListener("keydown", keys);
     window.addEventListener("resize", onClose);
     return () => {
       window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", keys);
+      document.removeEventListener("keydown", keys);
       window.removeEventListener("resize", onClose);
     };
   }, [onClose, opener, menu.channelId]);
@@ -689,7 +693,7 @@ export function Sidebar() {
   ];
 
   return (
-    <nav className="side" aria-label="Canaux">
+    <nav className="side" id="canaux" aria-label="Canaux" onClick={closeOnRowChoice}>
       <div className="side-head">
         {team && team.memberCount !== null ? (
           <TeamMenu

@@ -5,6 +5,7 @@ import { Main } from "./components/Main";
 import { Sidebar, TeamRail } from "./components/Navigation";
 import { RightPanel } from "./components/RightPanel";
 import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "./components/Welcome";
+import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
 import { boot, closeModal, closeRhs, getState, markCurrentRead, openModal, useStore } from "./lib/store";
 
 function useShortcuts() {
@@ -18,6 +19,7 @@ function useShortcuts() {
         else openModal("switcher");
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         if (s.modal) closeModal();
+        else if (drawerOpen()) closeDrawer();
         else if (s.rhs) closeRhs();
       }
     };
@@ -42,7 +44,9 @@ function Toast() {
 
 export default function App() {
   const session = useStore((s) => s.session);
+  const drawer = useDrawer();
   useShortcuts();
+  useDrawerRules();
   useEffect(() => {
     void boot();
   }, []);
@@ -60,9 +64,11 @@ export default function App() {
       return <RecoveryScreen error={session.error} />;
     case "ready":
       return (
-        <div className="app">
+        <div className={drawer ? "app drawer-open" : "app"}>
           <TeamRail />
           <Sidebar />
+          {/* Fenêtre très étroite : un clic à côté du tiroir le referme. */}
+          {drawer && <div className="side-scrim" onClick={() => closeDrawer()} />}
           <Main />
           <RightPanel />
           <Modals />
