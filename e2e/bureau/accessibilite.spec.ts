@@ -1,0 +1,351 @@
+// Accessibilité du bureau (#137) : repères, noms, clavier et focus, fenêtres,
+// menus et panneaux. Windows (Chromium) et Mac (WebKit, avec la barre du haut).
+
+import type { Locator, Page } from "@playwright/test";
+import {
+  depuisLeDebut,
+  enAttente,
+  expect,
+  focusAuClavier,
+  focusDans,
+  focusSansIndication,
+  ouvrirDemo,
+  parcours,
+  quiALeFocus,
+  sansNom,
+  test,
+  zonesTraversees,
+} from "../outils";
+
+const canaux = (page: Page) => page.getByRole("navigation", { name: "Canaux" });
+const saisie = (page: Page) => page.getByRole("textbox", { name: "Message dans #général" });
+const surMac = (browserName: string) => browserName === "webkit" && process.platform === "darwin";
+
+test.describe("repères et noms", () => {
+  test("repères nommés : équipes, canaux, canal ouvert, régions d'annonce", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await expect(page.getByRole("navigation", { name: "Équipes" })).toBeVisible();
+    await expect(canaux(page)).toBeVisible();
+    const canal = page.getByRole("main", { name: "#général" });
+    await expect(canal).toBeVisible();
+    await expect(canal.getByRole("heading", { level: 1, name: "#général" })).toBeVisible();
+    if (depart.includes("mac")) await expect(page.getByRole("banner", { name: "Barre du haut" })).toBeVisible();
+    // Les régions d'annonce existent avant les annonces : un lecteur d'écran ne lit
+    // que ce qui s'y ajoute. Cachées à l'œil, elles restent dans l'arbre accessible.
+    await expect(page.getByRole("log", { name: "Messages qui arrivent" })).toHaveAttribute("aria-live", "polite");
+    await expect(page.getByRole("status").first()).toBeAttached();
+  });
+
+  test("rangées des canaux et des équipes : leur état est dit en mots", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const liste = canaux(page);
+    await expect(liste.getByRole("button", { name: /^équipe-produit, sur invitation, \d+ mentions?$/ })).toBeVisible();
+    await expect(liste.getByRole("button", { name: /^prestataires, sur invitation, externes autorisés$/ })).toBeVisible();
+    await expect(liste.getByRole("button", { name: "annonces, non lu", exact: true })).toBeVisible();
+    await expect(liste.getByRole("button", { name: "général", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(
+      page.getByRole("navigation", { name: "Équipes" }).getByRole("button", { name: /^Direction du numérique, \d+ mentions?$/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("aucun contrôle, image ni fenêtre sans nom", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    expect(await sansNom(page)).toEqual([]);
+  });
+});
+
+test.describe("clavier", () => {
+  test("au lancement, le focus est dans la zone de saisie du canal ouvert", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await expect(saisie(page)).toBeFocused();
+  });
+
+  test("liens d'évitement : premiers arrêts, vers la saisie puis vers les canaux", async ({ page, depart, suivant, precedent }) => {
+    await ouvrirDemo(page, depart);
+    await depuisLeDebut(page, precedent);
+    await page.keyboard.press(suivant);
+    const versSaisie = page.getByRole("link", { name: "Aller à la zone de saisie" });
+    await expect(versSaisie).toBeFocused();
+    await expect(versSaisie).toBeInViewport();
+    await page.keyboard.press("Enter");
+    await expect(saisie(page)).toBeFocused();
+
+    await depuisLeDebut(page, precedent);
+    await page.keyboard.press(suivant);
+    await page.keyboard.press(suivant);
+    const versCanaux = page.getByRole("link", { name: "Aller à la liste des canaux" });
+    await expect(versCanaux).toBeFocused();
+    await expect(versCanaux).toBeInViewport();
+    await page.keyboard.press("Enter");
+    await expect(canaux(page).getByRole("button", { name: "général", exact: true })).toBeFocused();
+  });
+
+  test("ordre du focus : il suit l'écran, sans piège, sur des éléments visibles", async ({ page, depart, suivant, precedent }) => {
+    await ouvrirDemo(page, depart);
+    await depuisLeDebut(page, precedent);
+    const { arrets, boucle } = await parcours(page, suivant);
+    expect(boucle, "Tab revient sur un élément déjà atteint avant de sortir de la page").toBe(false);
+    const barre = depart.includes("mac") ? ["barre du haut"] : [];
+    expect(zonesTraversees(arrets)).toEqual(["évitement", ...barre, "Équipes", "Canaux", "en-tête", "messages", "saisie"]);
+    expect(arrets.filter((a) => !a.visible).map((a) => a.quoi), "arrêts qui ne se voient pas").toEqual([]);
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(theme === "light" ? "thème clair" : "thème sombre", () => {
+      test.use({ colorScheme: theme });
+
+      test("chaque arrêt du focus se voit (RGAA 10.7)", async ({ page, depart, suivant, precedent }) => {
+        await ouvrirDemo(page, depart);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        await depuisLeDebut(page, precedent);
+        const { arrets } = await parcours(page, suivant);
+        expect(arrets.length).toBeGreaterThan(40);
+        expect(await focusSansIndication(page), "arrêts dont l'aspect ne change pas avec le focus").toEqual([]);
+      });
+    });
+  }
+
+  test.describe("Mac, « Navigation au clavier » coupée : Tab seul", () => {
+    test("il atteint la zone de saisie", async ({ page, depart, browserName }) => {
+      test.skip(!surMac(browserName), "réglage propre au Mac");
+      await ouvrirDemo(page, depart);
+      await depuisLeDebut(page, "Shift+Tab");
+      const { arrets } = await parcours(page, "Tab", 20);
+      expect(arrets.map((a) => a.zone)).toContain("saisie");
+    });
+
+    test("il ne sort pas d'une fenêtre (#172)", async ({ page, depart, browserName }) => {
+      test.skip(!surMac(browserName), "réglage propre au Mac");
+      enAttente("#172");
+      await ouvrirDemo(page, depart);
+      await page.getByRole("button", { name: "Parcourir les canaux", exact: true }).click();
+      const fenetre = page.getByRole("dialog", { name: "Parcourir les canaux" });
+      await expect(fenetre).toBeVisible();
+      for (const touche of ["Tab", "Shift+Tab"]) {
+        for (let i = 0; i < 4; i++) {
+          await page.keyboard.press(touche);
+          expect(await focusDans(fenetre), `après ${i + 1} × ${touche}, le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+        }
+      }
+    });
+  });
+});
+
+/** Ouvre au clavier ce que montre `bouton`. */
+async function ouvrirAuClavier(page: Page, bouton: Locator, suivant: string, precedent: string) {
+  await focusAuClavier(page, bouton, suivant, precedent);
+  await page.keyboard.press("Enter");
+}
+
+/** Tab et Maj+Tab restent dans la fenêtre, quel que soit le nombre d'appuis. */
+async function focusGarde(page: Page, fenetre: Locator, suivant: string, precedent: string) {
+  for (const touche of [suivant, precedent]) {
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press(touche);
+      expect(await focusDans(fenetre), `après ${i + 1} × ${touche}, le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+    }
+  }
+}
+
+test.describe("fenêtres ouvertes au clavier : focus dedans, gardé, rendu à la fermeture", () => {
+  const FENETRES: [string, (page: Page) => Locator][] = [
+    ["Parcourir les canaux", (page) => page.getByRole("button", { name: "Parcourir les canaux", exact: true })],
+    ["Nouveau canal", (page) => page.getByRole("button", { name: "Nouveau canal", exact: true })],
+    ["Nouveau message", (page) => page.getByRole("button", { name: "Nouveau message", exact: true })],
+    ["Visio du canal", (page) => page.getByRole("button", { name: "Visio", exact: true })],
+  ];
+
+  for (const [nom, ouvreur] of FENETRES) {
+    test(`« ${nom} »`, async ({ page, depart, suivant, precedent }) => {
+      await ouvrirDemo(page, depart);
+      const bouton = ouvreur(page);
+      await ouvrirAuClavier(page, bouton, suivant, precedent);
+      const fenetre = page.getByRole("dialog", { name: nom });
+      await expect(fenetre).toBeVisible();
+      expect(await focusDans(fenetre)).toBe(true);
+      expect(await sansNom(fenetre)).toEqual([]);
+      await focusGarde(page, fenetre, suivant, precedent);
+      await page.keyboard.press("Escape");
+      await expect(fenetre).toBeHidden();
+      await expect(bouton).toBeFocused();
+    });
+  }
+
+  test("« Aller à… », au raccourci ⌘ K ou Ctrl K depuis la zone de saisie", async ({ page, depart, suivant, precedent }) => {
+    await ouvrirDemo(page, depart);
+    await saisie(page).focus();
+    await page.keyboard.press("ControlOrMeta+k");
+    const fenetre = page.getByRole("dialog", { name: "Aller à un canal, une personne ou une équipe" });
+    await expect(fenetre).toBeVisible();
+    await expect(fenetre.getByRole("combobox")).toBeFocused();
+    expect(await sansNom(fenetre)).toEqual([]);
+    await focusGarde(page, fenetre, suivant, precedent);
+    await page.keyboard.press("Escape");
+    await expect(fenetre).toBeHidden();
+    await expect(saisie(page)).toBeFocused();
+  });
+
+  // Fenêtres ouvertes depuis un menu : le focus revient au bouton du menu.
+  const PAR_UN_MENU: [string, (page: Page) => Locator][] = [
+    ["Notifications", (page) => page.getByRole("button", { name: "Mon compte", exact: true })],
+    ["Apparence", (page) => page.getByRole("button", { name: "Mon compte", exact: true })],
+    ["Inviter des personnes", (page) => page.getByRole("main").getByRole("button", { name: "#général", exact: true })],
+  ];
+
+  for (const [nom, ouvreur] of PAR_UN_MENU) {
+    test(`« ${nom} », depuis un menu`, async ({ page, depart, suivant, precedent }) => {
+      await ouvrirDemo(page, depart);
+      const bouton = ouvreur(page);
+      await ouvrirAuClavier(page, bouton, suivant, precedent);
+      await page.getByRole("menuitem", { name: nom, exact: true }).focus();
+      await page.keyboard.press("Enter");
+      const fenetre = page.getByRole("dialog", { name: nom });
+      await expect(fenetre).toBeVisible();
+      expect(await focusDans(fenetre)).toBe(true);
+      expect(await sansNom(fenetre)).toEqual([]);
+      await focusGarde(page, fenetre, suivant, precedent);
+      await page.keyboard.press("Escape");
+      await expect(fenetre).toBeHidden();
+      await expect(bouton).toBeFocused();
+    });
+  }
+});
+
+test.describe("menus ouverts au clavier", () => {
+  interface Menu {
+    nom: string;
+    ouvreur: (page: Page) => Locator;
+    /** Écarts connus, avec leur ticket : l'essai concerné attend sa correction. */
+    ecarts?: { fleches?: string; tab?: string };
+  }
+  const MENUS: Menu[] = [
+    { nom: "Créer", ouvreur: (page) => canaux(page).getByRole("button", { name: "Créer", exact: true }) },
+    {
+      nom: "Équipe Direction du numérique",
+      ouvreur: (page) => canaux(page).getByRole("button", { name: /^Direction du numérique/ }),
+    },
+    {
+      nom: "Section Migration Mattermost",
+      ouvreur: (page) => page.getByRole("button", { name: "Options de la section Migration Mattermost" }),
+      ecarts: { fleches: "#172" },
+    },
+    {
+      nom: "Ranger général",
+      ouvreur: (page) => page.getByRole("button", { name: "Ranger général", exact: true }),
+      ecarts: { tab: "#172" },
+    },
+    { nom: "Canal #général", ouvreur: (page) => page.getByRole("main").getByRole("button", { name: "#général", exact: true }) },
+    { nom: "Actions du message", ouvreur: (page) => page.getByRole("button", { name: "Plus d’actions" }).first() },
+    { nom: "La Suite numérique", ouvreur: (page) => page.getByRole("button", { name: "La Suite numérique", exact: true }) },
+  ];
+
+  const CHOIX = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]';
+
+  /** Ouvre le menu au clavier ; rend le menu et le bouton. */
+  async function ouvrirMenu(page: Page, menu: Menu, suivant: string, precedent: string) {
+    const bouton = menu.ouvreur(page);
+    await expect(bouton).toHaveAttribute("aria-expanded", "false");
+    await ouvrirAuClavier(page, bouton, suivant, precedent);
+    const liste = page.getByRole("menu", { name: menu.nom });
+    await expect(liste).toBeVisible();
+    await expect(bouton).toHaveAttribute("aria-expanded", "true");
+    return { liste, bouton };
+  }
+
+  for (const menu of MENUS) {
+    test.describe(`« ${menu.nom} »`, () => {
+      test("focus sur le choix coché ou le premier, Échap rend le focus au bouton", async ({ page, depart, suivant, precedent }) => {
+        await ouvrirDemo(page, depart);
+        const { liste, bouton } = await ouvrirMenu(page, menu, suivant, precedent);
+        expect(await sansNom(liste)).toEqual([]);
+        const coche = liste.locator('[aria-checked="true"]');
+        await expect((await coche.count()) ? coche : liste.locator(CHOIX).first()).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(liste).toBeHidden();
+        await expect(bouton).toBeFocused();
+        await expect(bouton).toHaveAttribute("aria-expanded", "false");
+      });
+
+      test(`↓ et ↑ passent d'un choix actif à l'autre${menu.ecarts?.fleches ? ` (${menu.ecarts.fleches})` : ""}`, async ({
+        page,
+        depart,
+        suivant,
+        precedent,
+      }) => {
+        if (menu.ecarts?.fleches) enAttente(menu.ecarts.fleches);
+        await ouvrirDemo(page, depart);
+        const { liste } = await ouvrirMenu(page, menu, suivant, precedent);
+        const actifs = liste.locator(`:is(${CHOIX}):not(:disabled)`);
+        test.skip((await actifs.count()) < 2, "un seul choix");
+        await actifs.first().focus();
+        await page.keyboard.press("ArrowDown");
+        await expect(actifs.nth(1)).toBeFocused();
+        await page.keyboard.press("ArrowUp");
+        await expect(actifs.first()).toBeFocused();
+      });
+
+      test(`Tab ferme le menu et passe à la suite${menu.ecarts?.tab ? ` (${menu.ecarts.tab})` : ""}`, async ({
+        page,
+        depart,
+        suivant,
+        precedent,
+      }) => {
+        if (menu.ecarts?.tab) enAttente(menu.ecarts.tab);
+        await ouvrirDemo(page, depart);
+        // Ce qui suit le bouton quand le menu est fermé.
+        await focusAuClavier(page, menu.ouvreur(page), suivant, precedent);
+        await page.keyboard.press(suivant);
+        await page.evaluate(() => document.activeElement?.setAttribute("data-essai-suite", ""));
+        const { liste } = await ouvrirMenu(page, menu, suivant, precedent);
+        await page.keyboard.press(suivant);
+        await expect(liste).toBeHidden();
+        await expect(page.locator("[data-essai-suite]")).toBeFocused();
+      });
+    });
+  }
+
+  test("« Mon compte » : focus sur le premier choix, Échap rend le focus", async ({ page, depart, suivant, precedent }) => {
+    await ouvrirDemo(page, depart);
+    const bouton = page.getByRole("button", { name: "Mon compte", exact: true });
+    await ouvrirAuClavier(page, bouton, suivant, precedent);
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    expect(await sansNom(menu)).toEqual([]);
+    await expect(menu.getByRole("menuitem").first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(bouton).toBeFocused();
+  });
+
+  test("« Mon compte » : le menu porte un nom, comme les autres (#172)", async ({ page, depart }) => {
+    enAttente("#172");
+    await ouvrirDemo(page, depart);
+    await page.getByRole("button", { name: "Mon compte", exact: true }).click();
+    await expect(page.getByRole("menu", { name: /\S/ })).toBeVisible();
+  });
+});
+
+test.describe("panneau de droite ouvert au clavier : focus dedans, rendu à la fermeture", () => {
+  const PANNEAUX: [string, (page: Page) => Locator][] = [
+    ["Membres", (page) => page.getByRole("button", { name: /^Membres du canal/ })],
+    ["Recherche", (page) => page.getByRole("button", { name: "Rechercher dans les messages", exact: true })],
+    ["Fil de discussion", (page) => page.getByRole("button", { name: "Répondre dans le fil" }).first()],
+    ["Mentions récentes", (page) => canaux(page).getByRole("button", { name: /^Mentions/ })],
+    ["Messages enregistrés", (page) => canaux(page).getByRole("button", { name: "Enregistrés", exact: true })],
+  ];
+
+  for (const [nom, ouvreur] of PANNEAUX) {
+    test(`« ${nom} »`, async ({ page, depart, suivant, precedent }) => {
+      await ouvrirDemo(page, depart);
+      const bouton = ouvreur(page);
+      await ouvrirAuClavier(page, bouton, suivant, precedent);
+      const panneau = page.getByRole("complementary", { name: nom });
+      await expect(panneau).toBeVisible();
+      expect(await focusDans(panneau), `le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+      expect(await sansNom(panneau)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(panneau).toBeHidden();
+      await expect(bouton).toBeFocused();
+    });
+  }
+});

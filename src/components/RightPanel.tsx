@@ -30,13 +30,16 @@ import { FollowScroller, MessageItem, MessageRows } from "./Messages";
 import { Avatar, EmptyState } from "./ui";
 
 function Panel({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
+  // Sur le téléphone, le panneau est un écran à lui seul (onglet ou couche) :
+  // son titre est le h1. Sur le bureau, il vient après le h1 du canal.
+  const Title = IS_MOBILE ? "h1" : "h2";
   return (
     <aside className="rhs" aria-label={title}>
       <div className="rhs-head">
         <div style={{ flex: 1, minWidth: 0 }}>
-          <h2 className="rhs-title" tabIndex={-1}>
+          <Title className="rhs-title" tabIndex={-1}>
             {title}
-          </h2>
+          </Title>
           <div className="rhs-sub ellipsis">{sub}</div>
         </div>
         <button

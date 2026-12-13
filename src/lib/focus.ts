@@ -137,4 +137,14 @@ export function usePanelFocus(key: string | null) {
       giveBack(outsidePanel, outsideMenus);
     }
   }, [key]);
+  // Sur le téléphone, le panneau est une couche qui disparaît avec son contenu :
+  // le focus revient aussi quand il se démonte.
+  useEffect(
+    () => () => {
+      if (!open.current) return;
+      open.current = false;
+      giveBack(outsidePanel, outsideMenus);
+    },
+    [],
+  );
 }
