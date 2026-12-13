@@ -246,6 +246,25 @@ pub struct RoomSettings {
     pub can_edit_topic: bool,
 }
 
+/// Écran « Mon compte » : ce que le serveur permet de changer, et les réglages
+/// du compte. Le nom et l'avatar viennent de l'état de la session.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    /// Tchap déduit le nom de l'adresse e-mail et en refuse la modification.
+    pub can_set_name: bool,
+    pub can_set_avatar: bool,
+    /// Inscrit sur la liste rouge : introuvable dans l'annuaire Tchap
+    /// (`None` : le serveur n'a pas répondu).
+    pub red_list: Option<bool>,
+    /// Page de compte du serveur (mot de passe, adresses, appareils), dans le navigateur.
+    pub account_url: Option<String>,
+    /// Pages qu'elle sait ouvrir directement (`org.matrix.profile`…).
+    pub account_actions: Vec<String>,
+    /// Lien qui ouvre une conversation avec soi (signature mail).
+    pub permalink: String,
+}
+
 /// Personne trouvée dans l'annuaire Tchap, ou par son adresse e-mail.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

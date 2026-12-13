@@ -6,12 +6,14 @@ import {
   browseTeam,
   byRecency,
   canCreateChannels,
+  changeAvatar,
   channelTitle,
   closeModal,
   createChannel,
   getState,
   invitePerson,
   joinChannel,
+  loadAccount,
   loadMembers,
   loadNotificationPrefs,
   loadRoomSettings,
@@ -19,15 +21,30 @@ import {
   openToExternals,
   OTHER_TEAM,
   railTeams,
+  removeAvatar,
   saveNotificationPrefs,
+  saveRedList,
   saveRoomSettings,
   searchPeople,
   sendTestNotification,
   teamLabel,
   useStore,
 } from "../lib/store";
-import type { BrowseItem, Channel, Members, NotificationPrefs, Person, RoomSettings } from "../lib/types";
-import { IconAlert, IconClose, IconGrid, IconHash, IconLock, IconSearch } from "./icons";
+import { copyRich, copyText } from "../lib/clipboard";
+import { openExternal } from "../lib/links";
+import { signatureHtml, signatureText } from "../lib/signature";
+import type { Account, BrowseItem, Channel, Members, NotificationPrefs, Person, RoomSettings } from "../lib/types";
+import { AvatarCropper } from "./AvatarCropper";
+import {
+  IconAlert,
+  IconClose,
+  IconCopy,
+  IconExternal,
+  IconGrid,
+  IconHash,
+  IconLock,
+  IconSearch,
+} from "./icons";
 import { IS_MAC } from "./Navigation";
 import { Avatar, AvatarImage, ChannelIcon } from "./ui";
 
@@ -856,6 +873,296 @@ export function NotificationsDialog() {
   );
 }
 
+// ---------------------------------------------------------------- Mon compte
+
+/** Pages de la page de compte Tchap qui s’ouvrent directement (MSC4191). */
+const ACCOUNT_PAGES = [
+  {
+    action: "org.matrix.profile",
+    title: "Mot de passe et adresses e-mail",
+    desc: "Changer de mot de passe, voir les adresses de votre compte.",
+  },
+  {
+    action: "org.matrix.devices_list",
+    title: "Appareils connectés",
+    desc: "Voir où votre compte est ouvert, déconnecter un appareil perdu.",
+  },
+];
+
+function accountPage(account: Account, action: string | null): string | null {
+  if (!account.accountUrl) return null;
+  try {
+    const url = new URL(account.accountUrl);
+    if (action) url.searchParams.set("action", action);
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Mon compte : photo, liste rouge, page de compte Tchap et signature mail. */
+export function AccountDialog() {
+  const session = useStore((s) => s.session);
+  const mode = useStore((s) => s.mode);
+  const [account, setAccount] = useState<Account | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [savingRedList, setSavingRedList] = useState(false);
+  const [copied, setCopied] = useState<"id" | "signature" | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const preview = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    loadAccount().then(
+      (loaded) => alive && setAccount(loaded),
+      (e) => alive && setLoadError(errorText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Échap pendant le recadrage : l’annule sans fermer la fenêtre.
+  useEffect(() => {
+    if (!photo) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (!busy) setPhoto(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [photo, busy]);
+
+  // L’aperçu de la signature ne s’ouvre pas : ses liens sortent du parcours au clavier.
+  useEffect(() => {
+    preview.current?.querySelectorAll("a").forEach((a) => (a.tabIndex = -1));
+  }, [account]);
+
+  if (session.kind !== "ready") return null;
+
+  const flash = (what: "id" | "signature") => {
+    setCopied(what);
+    window.setTimeout(() => setCopied((c) => (c === what ? null : c)), 2000);
+  };
+  const upload = (data: Uint8Array, mime: string) => {
+    setBusy(true);
+    setError(null);
+    changeAvatar(data, mime).then(
+      () => {
+        setPhoto(null);
+        setBusy(false);
+      },
+      (e) => {
+        setError(errorText(e));
+        setBusy(false);
+      },
+    );
+  };
+  const remove = () => {
+    setBusy(true);
+    setError(null);
+    removeAvatar().then(
+      () => setBusy(false),
+      (e) => {
+        setError(errorText(e));
+        setBusy(false);
+      },
+    );
+  };
+  const toggleRedList = (hidden: boolean) => {
+    if (!account) return;
+    const before = account.redList;
+    setAccount({ ...account, redList: hidden });
+    setSavingRedList(true);
+    setError(null);
+    saveRedList(hidden).then(
+      () => setSavingRedList(false),
+      (e) => {
+        setAccount((a) => a && { ...a, redList: before });
+        setError(errorText(e));
+        setSavingRedList(false);
+      },
+    );
+  };
+  const copyId = () => {
+    copyText(session.userId).then(
+      () => flash("id"),
+      (e) => setError(errorText(e)),
+    );
+  };
+  const copySignature = () => {
+    if (!account) return;
+    copyRich(signatureHtml(account.permalink), signatureText(account.permalink), preview.current).then(
+      () => flash("signature"),
+      (e) => setError(errorText(e)),
+    );
+  };
+
+  const pages = account ? ACCOUNT_PAGES.filter((p) => account.accountActions.includes(p.action)) : [];
+  const anyPage = account && pages.length === 0 ? accountPage(account, null) : null;
+  return (
+    <Overlay label="Mon compte" top={56}>
+      <div className="dialog">
+        <DialogHead title="Mon compte" sub={mode === "demo" ? "Mode démo : données fictives" : "Votre profil Tchap"} />
+        <div className="dialog-body">
+          {photo ? (
+            <AvatarCropper
+              file={photo}
+              busy={busy}
+              onCancel={() => setPhoto(null)}
+              onDone={upload}
+              onError={(message) => {
+                setError(message);
+                setPhoto(null);
+              }}
+            />
+          ) : (
+            <div className="account-profile">
+              <Avatar id={session.userId} name={session.displayName} size={72} avatar={session.avatar} />
+              <div className="account-who">
+                <div className="account-name">{session.displayName}</div>
+                {account && !account.canSetName && (
+                  <div className="account-hint">Nom tiré de votre adresse e-mail par Tchap, non modifiable.</div>
+                )}
+                <div className="account-id">
+                  <span className="ellipsis" title={session.userId}>
+                    {session.userId}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={copyId}
+                    aria-label="Copier l’identifiant"
+                    title="Copier l’identifiant"
+                  >
+                    {copied === "id" ? <span aria-hidden="true">✓</span> : <IconCopy size={14} />}
+                  </button>
+                </div>
+                {account?.canSetAvatar && (
+                  <div className="account-photo">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={busy}
+                      onClick={() => picker.current?.click()}
+                    >
+                      {session.avatar ? "Changer la photo" : "Ajouter une photo"}
+                    </button>
+                    {session.avatar && (
+                      <button type="button" className="btn btn-link btn-sm" disabled={busy} onClick={remove}>
+                        Retirer
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          <input
+            ref={picker}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) {
+                setError(null);
+                setPhoto(file);
+              }
+            }}
+          />
+          {error && <p className="row-error">{error}</p>}
+          {loadError && <p className="row-error">{loadError}</p>}
+          {!account && !loadError && <p className="field-hint">Chargement…</p>}
+
+          {account && (
+            <section className="account-section">
+              <h3>Annuaire</h3>
+              <label className={`choice${account.redList ? " on" : ""}${account.redList === null ? " off" : ""}`}>
+                <input
+                  type="checkbox"
+                  checked={!!account.redList}
+                  disabled={account.redList === null || savingRedList}
+                  onChange={(e) => toggleRedList(e.target.checked)}
+                />
+                <span>
+                  <span className="choice-title">Liste rouge : ne pas apparaître dans l’annuaire</span>
+                  <span className="choice-desc">
+                    {account.redList === null
+                      ? "Réglage illisible pour le moment : réessayez plus tard."
+                      : "Les autres utilisateurs de Tchap ne vous trouveront plus en cherchant votre nom."}
+                  </span>
+                </span>
+              </label>
+            </section>
+          )}
+
+          {account?.accountUrl && (
+            <section className="account-section">
+              <h3>Compte Tchap</h3>
+              {pages.map((page) => (
+                <button
+                  key={page.action}
+                  type="button"
+                  className="account-link"
+                  onClick={() => openExternal(accountPage(account, page.action) ?? "")}
+                >
+                  <span>
+                    <span className="choice-title">{page.title}</span>
+                    <span className="choice-desc">{page.desc}</span>
+                  </span>
+                  <IconExternal />
+                </button>
+              ))}
+              {anyPage && (
+                <button type="button" className="account-link" onClick={() => openExternal(anyPage)}>
+                  <span>
+                    <span className="choice-title">Page de compte Tchap</span>
+                    <span className="choice-desc">Mot de passe, adresses e-mail, appareils connectés.</span>
+                  </span>
+                  <IconExternal />
+                </button>
+              )}
+              <p className="field-hint">S’ouvre dans votre navigateur.</p>
+            </section>
+          )}
+
+          {account && (
+            <section className="account-section">
+              <h3>Signature mail</h3>
+              <p className="field-hint account-lead">
+                À coller dans la signature de votre messagerie : vos correspondants vous écrivent sur Tchap d’un clic.
+              </p>
+              <div
+                ref={preview}
+                className="signature-preview"
+                aria-label="Aperçu de la signature"
+                onClickCapture={(e) => e.preventDefault()}
+                dangerouslySetInnerHTML={{ __html: signatureHtml(account.permalink) }}
+              />
+              <button type="button" className="btn btn-secondary btn-sm" onClick={copySignature}>
+                {copied === "signature" ? "Signature copiée ✓" : "Copier la signature"}
+              </button>
+            </section>
+          )}
+
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <span className="grow" />
+            <button type="button" className="btn btn-primary" onClick={closeModal}>
+              Terminé
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 export function Modals() {
   const modal = useStore((s) => s.modal);
   if (modal === "switcher") return <QuickSwitcher />;
@@ -864,5 +1171,6 @@ export function Modals() {
   if (modal === "invite") return <InviteDialog />;
   if (modal === "settings") return <RoomSettingsDialog />;
   if (modal === "notifications") return <NotificationsDialog />;
+  if (modal === "account") return <AccountDialog />;
   return null;
 }

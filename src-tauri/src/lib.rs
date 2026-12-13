@@ -10,7 +10,7 @@ mod storage;
 use std::sync::Arc;
 
 use matrix::MatrixService;
-use model::{BrowseItem, Members, NewChannel, Person, RoomSettings, RoomsUpdate, SessionState};
+use model::{Account, BrowseItem, Members, NewChannel, Person, RoomSettings, RoomsUpdate, SessionState};
 use notifications::{Alerts, NotificationPrefs};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -190,6 +190,27 @@ async fn update_room_settings(
 }
 
 #[tauri::command]
+async fn account(service: Service<'_>) -> Result<Account, String> {
+    service.account().await.map_err(fail)
+}
+
+/// Photo déjà recadrée par l'interface (JPEG, PNG ou WebP).
+#[tauri::command]
+async fn set_avatar(service: Service<'_>, data: Vec<u8>, mime: String) -> Result<String, String> {
+    service.set_avatar(data, mime).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn remove_avatar(service: Service<'_>) -> Result<(), String> {
+    service.remove_avatar().await.map_err(fail)
+}
+
+#[tauri::command]
+async fn set_red_list(service: Service<'_>, hidden: bool) -> Result<(), String> {
+    service.set_red_list(hidden).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn leave(service: Service<'_>, room_id: String) -> Result<(), String> {
     service.leave(room_id).await.map_err(fail)
 }
@@ -313,6 +334,10 @@ pub fn run() {
             room_settings,
             update_room_settings,
             leave,
+            account,
+            set_avatar,
+            remove_avatar,
+            set_red_list,
             notification_prefs,
             set_notification_prefs,
             test_notification,

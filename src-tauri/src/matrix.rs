@@ -37,7 +37,7 @@ use matrix_sdk::{
         api::client::{
             account::request_openid_token,
             discovery::get_capabilities,
-            media::get_content_thumbnail::v3::Method,
+            media::{create_content, get_content_thumbnail::v3::Method},
             membership::Invite3pidInit,
             receipt::create_receipt::v3::ReceiptType,
             room::{
@@ -124,6 +124,10 @@ const THREADS_FETCHED: u32 = 50;
 /// Serveur d'identité de Tchap, celui du client web officiel (`config.json`) :
 /// il relie une adresse e-mail à un compte et envoie les invitations par e-mail.
 const IDENTITY_SERVER: &str = "matrix.agent.tchap.gouv.fr";
+
+/// Donnée de compte de la « liste rouge » de Tchap (`{"hide_profile": true}`) :
+/// le serveur retire alors le compte de l'annuaire.
+const HIDE_PROFILE_EVENT: &str = "im.vector.hide_profile";
 
 struct TimelineHandle {
     timeline: Arc<Timeline>,
@@ -791,6 +795,116 @@ impl MatrixService {
 
     async fn client(&self) -> Result<Client> {
         Ok(self.active.lock().await.as_ref().context("non connecté")?.client.clone())
+    }
+
+    // ------------------------------------------------------------------ compte
+
+    /// Réglages du compte, avec ce que le serveur permet d'y changer. Au passage,
+    /// le nom et l'avatar du menu suivent un changement fait ailleurs.
+    pub async fn account(&self) -> Result<Account> {
+        let client = self.client().await?;
+        let user_id = client.user_id().context("non connecté")?.to_owned();
+        let name = client.account().get_display_name().await.ok().flatten();
+        if let Ok(avatar) = client.account().get_avatar_url().await {
+            self.show_me(name, avatar.map(|url| url.to_string()));
+        }
+        // Sans réponse du serveur, rien n'est proposé qu'il pourrait refuser.
+        let capabilities = client.homeserver_capabilities();
+        let can_set_name = capabilities.can_change_displayname().await.unwrap_or(false);
+        let can_set_avatar = capabilities.can_change_avatar().await.unwrap_or(false);
+        let red_list = match client.account().fetch_account_data(HIDE_PROFILE_EVENT.into()).await {
+            Ok(raw) => Some(raw.is_some_and(|raw| hides_profile(raw.json().get()))),
+            Err(e) => {
+                tracing::warn!("liste rouge illisible : {e}");
+                None
+            }
+        };
+        let (account_url, account_actions) = match client.oauth().cached_server_metadata().await {
+            Ok(metadata) => (
+                metadata.account_management_uri.map(|url| url.to_string()),
+                metadata.account_management_actions_supported.iter().map(|a| a.as_str().to_owned()).collect(),
+            ),
+            Err(e) => {
+                tracing::warn!("page de compte introuvable : {e}");
+                (None, Vec::new())
+            }
+        };
+        Ok(Account {
+            permalink: permalink_for(&user_id),
+            can_set_name,
+            can_set_avatar,
+            red_list,
+            account_url,
+            account_actions,
+        })
+    }
+
+    /// Nouvelle photo de profil, déjà recadrée et réduite par l'interface.
+    pub async fn set_avatar(&self, data: Vec<u8>, mime: String) -> Result<String> {
+        if !matches!(mime.as_str(), "image/jpeg" | "image/png" | "image/webp") {
+            return Err(anyhow!("Format d'image non pris en charge."));
+        }
+        let client = self.client().await?;
+        if let Ok(max) = client.load_or_fetch_max_upload_size().await
+            && data.len() as u64 > u64::from(max)
+        {
+            return Err(anyhow!("Image trop lourde : {} Mo au plus.", u64::from(max) / 1_048_576));
+        }
+        let mut request = create_content::v3::Request::new(data);
+        request.content_type = Some(mime);
+        let uploaded = client.send(request).await.context("Tchap a refusé l'image")?;
+        client
+            .account()
+            .set_avatar_url(Some(&uploaded.content_uri))
+            .await
+            .context("Tchap a refusé la nouvelle photo")?;
+        let avatar = uploaded.content_uri.to_string();
+        self.show_me(None, Some(avatar.clone()));
+        Ok(avatar)
+    }
+
+    pub async fn remove_avatar(&self) -> Result<()> {
+        let client = self.client().await?;
+        client.account().set_avatar_url(None).await.context("Tchap a refusé le retrait de la photo")?;
+        self.show_me(None, None);
+        Ok(())
+    }
+
+    /// Liste rouge de Tchap : le compte n'apparaît plus dans l'annuaire.
+    pub async fn set_red_list(&self, hidden: bool) -> Result<()> {
+        let client = self.client().await?;
+        let content = Raw::new(&serde_json::json!({ "hide_profile": hidden }))?.cast_unchecked();
+        client
+            .account()
+            .set_account_data_raw(HIDE_PROFILE_EVENT.into(), content)
+            .await
+            .context("Tchap a refusé le changement")?;
+        Ok(())
+    }
+
+    /// Nom (s'il est donné) et avatar du menu du compte, s'ils ont changé.
+    fn show_me(&self, display_name: Option<String>, avatar: Option<String>) {
+        let me = {
+            let mut me = self.me.lock().unwrap();
+            let Some(me) = me.as_mut() else { return };
+            let display_name = display_name.unwrap_or_else(|| me.display_name.clone());
+            if me.display_name == display_name && me.avatar == avatar {
+                return;
+            }
+            me.display_name = display_name;
+            me.avatar = avatar;
+            me.clone()
+        };
+        let verified = match &*self.state.lock().unwrap() {
+            SessionState::Ready { verified, .. } => *verified,
+            _ => return,
+        };
+        self.set_state(SessionState::Ready {
+            user_id: me.user_id,
+            display_name: me.display_name,
+            avatar: me.avatar,
+            verified,
+        });
     }
 
     // ----------------------------------------------------------------- salons
@@ -1886,6 +2000,24 @@ fn localpart(user_id: &str) -> String {
     user_id.trim_start_matches('@').split(':').next().unwrap_or(user_id).to_owned()
 }
 
+/// Lien qui ouvre une conversation avec ce compte : le client web Tchap pour
+/// un compte Tchap (comme sa signature mail), matrix.to ailleurs.
+fn permalink_for(user_id: &UserId) -> String {
+    if user_id.server_name().as_str().ends_with(".tchap.gouv.fr") {
+        format!("https://tchap.gouv.fr/#/user/{user_id}")
+    } else {
+        format!("https://matrix.to/#/{user_id}")
+    }
+}
+
+/// Contenu de la donnée de compte « liste rouge » : `{"hide_profile": true}`.
+fn hides_profile(json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|content| content.get("hide_profile")?.as_bool())
+        .unwrap_or(false)
+}
+
 /// Nom lisible tiré d'un identifiant Tchap, en attendant le vrai nom :
 /// `@prenom.nom-domaine.gouv.fr:serveur` donne « Prenom Nom ». L'identifiant
 /// Tchap reprend l'adresse e-mail, `@` remplacé par `-`.
@@ -2090,6 +2222,25 @@ mod tests {
         for (user_id, expected) in cases {
             assert_eq!(fallback_name(user_id), expected, "{user_id}");
         }
+    }
+
+    #[test]
+    fn permalink_opens_tchap_for_tchap_accounts() {
+        let tchap = UserId::parse("@camille.durand-sg.social.gouv.fr:agent.social.tchap.gouv.fr").unwrap();
+        assert_eq!(
+            permalink_for(&tchap),
+            "https://tchap.gouv.fr/#/user/@camille.durand-sg.social.gouv.fr:agent.social.tchap.gouv.fr"
+        );
+        let other = UserId::parse("@alice:matrix.org").unwrap();
+        assert_eq!(permalink_for(&other), "https://matrix.to/#/@alice:matrix.org");
+    }
+
+    #[test]
+    fn red_list_content() {
+        assert!(hides_profile(r#"{"hide_profile": true}"#));
+        assert!(!hides_profile(r#"{"hide_profile": false}"#));
+        assert!(!hides_profile("{}"));
+        assert!(!hides_profile(r#"{"hide_profile": "oui"}"#));
     }
 
     #[test]

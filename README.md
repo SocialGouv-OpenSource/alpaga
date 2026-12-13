@@ -37,6 +37,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
 | Notifications système (Mac et Windows) : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal | ✅ |
 | Fenêtre fermée, Causerie reste ouverte : pastille sur l’icône (Dock, barre des tâches) et icône dans la barre des menus (Mac) ou près de l’horloge (Windows) | ✅ |
+| Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
 | Pièces jointes et images (passage par l’antivirus de Tchap) | 🔜 |
 | Mode sombre, mentions avec autocomplétion | 🔜 |
 | Index de recherche complet, salons chiffrés compris | 🔜 |
@@ -103,3 +104,4 @@ src-tauri/src/            Moteur (Rust)
 - **Données locales.** La base locale (messages, clés de chiffrement) est chiffrée. Sa phrase de passe est aléatoire et rangée dans le trousseau du système, avec le jeton de session.
 - **Déconnexion.** Elle ferme la session sur le serveur et efface la base locale et le trousseau.
 - **Liens.** Ils s’ouvrent dans le navigateur du système, jamais dans l’application.
+- **Images.** L’interface n’affiche que les images servies par l’application elle-même (avatars passés par le moteur, photos choisies sur l’ordinateur), plus le logo publié par Tchap dans l’aperçu de la signature mail. Une nouvelle photo de profil est recadrée et réduite sur l’ordinateur : seule l’image recadrée part vers Tchap.

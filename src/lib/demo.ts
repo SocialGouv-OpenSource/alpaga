@@ -1,6 +1,7 @@
 // Moteur de démonstration : mêmes écrans, données fictives, aucun réseau.
 
 import type {
+  Account,
   Backend,
   BackendEvents,
   BrowseItem,
@@ -311,6 +312,9 @@ export function createDemoBackend(): Backend {
   const replies = seedReplies();
   let counter = 0;
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true };
+  // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
+  const photos = new Map<string, string>();
+  let redList = false;
 
   const later = (fn: () => void) => window.setTimeout(fn, 0);
   const snapshot = () => ({ teams: TEAMS.map((t) => ({ ...t })), channels: channels.map((c) => ({ ...c })) });
@@ -365,7 +369,8 @@ export function createDemoBackend(): Backend {
 
   return {
     mode: "demo",
-    avatarSrc: (mxc) => (mxc.startsWith("mxc://demo/") ? demoAvatar(mxc.slice("mxc://demo/".length)) : null),
+    avatarSrc: (mxc) =>
+      photos.get(mxc) ?? (mxc.startsWith("mxc://demo/") ? demoAvatar(mxc.slice("mxc://demo/".length)) : null),
     sessionState: async () => session,
     roomsSnapshot: async () => snapshot(),
     login: async () => {},
@@ -383,7 +388,8 @@ export function createDemoBackend(): Backend {
       handlers?.verification({ stage: "confirmed" });
       step(1200, () => handlers?.verification({ stage: "done" }));
       step(2400, () => {
-        session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
+        const avatar = session.kind === "ready" ? session.avatar : null;
+        session = { kind: "ready", userId: ME, displayName: "Vous", avatar, verified: true };
         handlers?.session(session);
       });
     },
@@ -596,6 +602,38 @@ export function createDemoBackend(): Backend {
     },
     // La démo tourne dans un navigateur : pas de notification système.
     testNotification: async () => {},
+    account: async (): Promise<Account> => {
+      if (session.kind !== "ready") throw new Error("non connecté");
+      await pause(200);
+      return {
+        canSetName: false,
+        canSetAvatar: true,
+        redList,
+        // Comme sur Tchap : la page de compte s’ouvre dans le navigateur.
+        accountUrl: "https://auth.agent.social.tchap.gouv.fr/account/",
+        accountActions: ["org.matrix.profile", "org.matrix.devices_list"],
+        permalink: `https://matrix.to/#/${ME}`,
+      };
+    },
+    setAvatar: async (data, mime) => {
+      if (session.kind !== "ready") throw new Error("non connecté");
+      await pause(500);
+      const mxc = `mxc://demo/photo-${++counter}`;
+      photos.set(mxc, URL.createObjectURL(new Blob([data.slice()], { type: mime })));
+      session = { ...session, avatar: mxc };
+      later(() => handlers?.session(session));
+      return mxc;
+    },
+    removeAvatar: async () => {
+      if (session.kind !== "ready") throw new Error("non connecté");
+      await pause(300);
+      session = { ...session, avatar: null };
+      later(() => handlers?.session(session));
+    },
+    setRedList: async (hidden) => {
+      await pause(300);
+      redList = hidden;
+    },
     setActiveRoom: async () => {},
     on: async (next) => {
       handlers = next;

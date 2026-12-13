@@ -3,6 +3,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  Account,
   Backend,
   BrowseItem,
   Members,
@@ -58,6 +59,11 @@ export function createTauriBackend(): Backend {
     notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
     testNotification: () => invoke("test_notification"),
+    account: () => invoke<Account>("account"),
+    // Tableau d’octets : le moteur le reçoit en `Vec<u8>`.
+    setAvatar: (data, mime) => invoke<string>("set_avatar", { data: Array.from(data), mime }),
+    removeAvatar: () => invoke("remove_avatar"),
+    setRedList: (hidden) => invoke("set_red_list", { hidden }),
     setActiveRoom: (roomId) => invoke("set_active_room", { roomId }),
     async on(handlers) {
       const unlisten = await Promise.all([

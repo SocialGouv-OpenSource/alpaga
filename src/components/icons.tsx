@@ -199,3 +199,25 @@ export const IconListOrdered = ({ size }: P) => (
     <path d="M10 6h11M10 12h11M10 18h11M4 6h1v4M4 10h2M6 18H4c0-1 2-2 2-3s-1-1.5-2-1" />
   </Icon>
 );
+
+export const IconUser = ({ size }: P) => (
+  <Icon size={size}>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" />
+  </Icon>
+);
+
+export const IconCopy = ({ size }: P) => (
+  <Icon size={size}>
+    <rect x="9" y="9" width="12" height="12" rx="2" />
+    <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+  </Icon>
+);
+
+/** Lien qui s’ouvre dans le navigateur. */
+export const IconExternal = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M14 4h6v6M20 4 10 14" />
+    <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
+  </Icon>
+);

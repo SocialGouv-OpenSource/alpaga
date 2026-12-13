@@ -172,6 +172,21 @@ export interface RoomSettings {
   canEditTopic: boolean;
 }
 
+/** Écran « Mon compte » : ce que le serveur permet de changer, et les réglages du compte. */
+export interface Account {
+  /** Tchap déduit le nom de l’adresse e-mail et en refuse la modification. */
+  canSetName: boolean;
+  canSetAvatar: boolean;
+  /** Liste rouge : introuvable dans l’annuaire (null : le serveur n’a pas répondu). */
+  redList: boolean | null;
+  /** Page de compte du serveur (mot de passe, adresses, appareils). */
+  accountUrl: string | null;
+  /** Pages qu’elle sait ouvrir directement (`org.matrix.profile`…). */
+  accountActions: string[];
+  /** Lien qui ouvre une conversation avec soi (signature mail). */
+  permalink: string;
+}
+
 /** Personne trouvée dans l’annuaire Tchap ou par adresse e-mail (userId nul : pas encore de compte). */
 export interface Person {
   userId: string | null;
@@ -257,6 +272,11 @@ export interface Backend {
   notificationPrefs(): Promise<NotificationPrefs>;
   setNotificationPrefs(prefs: NotificationPrefs): Promise<void>;
   testNotification(): Promise<void>;
+  account(): Promise<Account>;
+  /** Photo déjà recadrée ; rend sa nouvelle adresse `mxc://`. */
+  setAvatar(data: Uint8Array, mime: string): Promise<string>;
+  removeAvatar(): Promise<void>;
+  setRedList(hidden: boolean): Promise<void>;
   /** Canal à l’écran : pas de notification pour lui tant que la fenêtre a le focus. */
   setActiveRoom(roomId: string | null): Promise<void>;
   /** Création de canal (absente d’un moteur qui ne la gère pas). */

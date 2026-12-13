@@ -37,6 +37,7 @@ import {
   IconSearch,
   IconSettings,
   IconThreads,
+  IconUser,
   IconUserPlus,
   IconUsers,
 } from "./icons";
@@ -112,6 +113,18 @@ function UserMenu() {
               {mode === "demo" ? "Mode démo : données fictives" : session.userId}
             </div>
           </div>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false);
+              openModal("account");
+            }}
+          >
+            <IconUser />
+            Mon compte
+          </button>
           {!session.verified && mode === "tauri" && (
             <button
               type="button"

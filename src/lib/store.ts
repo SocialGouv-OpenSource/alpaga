@@ -6,6 +6,7 @@ import { errorText, fold } from "./format";
 import { isTauri } from "./links";
 import { createTauriBackend } from "./tauri";
 import type {
+  Account,
   Backend,
   BrowseItem,
   Channel,
@@ -33,7 +34,7 @@ export type Rhs =
   | { kind: "mentions" }
   | { kind: "saved" }
   | { kind: "members"; scope: "channel" | "team" };
-export type Modal = null | "switcher" | "browse" | "create" | "invite" | "settings" | "notifications";
+export type Modal = null | "switcher" | "browse" | "create" | "invite" | "settings" | "notifications" | "account";
 
 export interface TimelineState {
   items: Message[];
@@ -716,6 +717,25 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
 export const sendTestNotification = (): Promise<void> => backend.testNotification();
+
+export const loadAccount = (): Promise<Account> => backend.account();
+export const saveRedList = (hidden: boolean): Promise<void> => backend.setRedList(hidden);
+
+/** Nouvelle photo de profil ; le menu du compte la montre aussitôt. */
+export async function changeAvatar(data: Uint8Array, mime: string): Promise<string> {
+  const avatar = await backend.setAvatar(data, mime);
+  showMyAvatar(avatar);
+  return avatar;
+}
+
+export async function removeAvatar(): Promise<void> {
+  await backend.removeAvatar();
+  showMyAvatar(null);
+}
+
+function showMyAvatar(avatar: string | null) {
+  setState((s) => (s.session.kind === "ready" ? { session: { ...s.session, avatar } } : {}));
+}
 
 /** Enregistre le nom et la description ; l’écran suit sans attendre la synchronisation. */
 export async function saveRoomSettings(roomId: string, name: string, topic: string): Promise<string | null> {

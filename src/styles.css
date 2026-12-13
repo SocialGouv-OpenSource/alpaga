@@ -1673,6 +1673,148 @@ button.head-members.on {
   font-size: 13px;
   color: var(--muted);
 }
+
+/* Mon compte */
+.account-profile {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 4px 0;
+}
+.account-who {
+  min-width: 0;
+  flex: 1;
+}
+.account-name {
+  font-size: 16px;
+  font-weight: 700;
+}
+.account-hint {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.account-id {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--text-2);
+  min-width: 0;
+}
+.account-photo {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.account-section h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.account-section .field-hint {
+  margin: 8px 0 0;
+}
+.account-section .account-lead {
+  margin: 0 0 10px;
+}
+.account-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.account-link + .account-link {
+  margin-top: 8px;
+}
+.account-link:hover {
+  background: var(--code);
+}
+.account-link .icon {
+  flex: none;
+  color: var(--muted);
+}
+.signature-preview {
+  margin-bottom: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  overflow-x: auto;
+}
+.signature-preview a {
+  cursor: default;
+}
+/* Recadrage d’une photo de profil */
+.cropper-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+.cropper {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #1b2230;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.cropper:active {
+  cursor: grabbing;
+}
+.cropper:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.cropper img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  max-width: none;
+  pointer-events: none;
+}
+/* Hors du cercle, la photo est voilée : c’est ce qui sera coupé à l’affichage. */
+.cropper-mask {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 240px rgba(27, 34, 48, 0.6);
+  pointer-events: none;
+}
+.cropper-zoom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.cropper-zoom input {
+  width: 180px;
+}
+.cropper-hint {
+  margin: 0;
+  text-align: center;
+}
+.cropper-actions {
+  display: flex;
+  gap: 8px;
+}
 .label {
   display: block;
   font-weight: 600;
