@@ -68,9 +68,9 @@ function ChannelHeader({ c }: { c: Channel }) {
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
           {direct ? <h1 className="ellipsis">{channelTitle(c)}</h1> : <ChannelMenu c={c} />}
-          <span className={`chip${c.encrypted ? "" : " warn"}`}>
+          <span className={`chip${c.encrypted ? "" : " warn"}`} title={accessLabel(c, external)}>
             <IconLock size={12} />
-            {accessLabel(c, external)}
+            <span className="chip-text">{accessLabel(c, external)}</span>
           </span>
         </div>
         <div className="head-topic ellipsis">{c.topic || (direct ? "Conversation privée" : "Aucun objet défini")}</div>
