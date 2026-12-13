@@ -2,12 +2,15 @@
 # Windows (.msi et .exe) et macOS universel (Apple Silicon et Intel, .dmg).
 # Ces builds coûtent cher : sur un dépôt privé d'un compte gratuit, GitHub offre 2 000 minutes
 # par mois, et une minute Windows en compte deux, une minute Mac dix. Ils ne tournent donc que :
-# - pour une version (tag v*) : les deux plateformes, puis le job « publication » ;
+# - pour une version (tag v*) : Windows seulement, puis le job « publication ». L'app Mac de la
+#   version se construit sur un Mac avec outils/version-mac.sh, qui économise environ
+#   240 minutes par version ;
 # - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie.
 # Ni les PR ni les envois sur main ne lancent ce workflow.
-# Sur un tag v*, le job « publication » dépose ensuite les installateurs, sous des noms
-# stables, dans une version en brouillon du dépôt public alpaga-website, à relire puis
-# publier (secret ALPAGA_WEBSITE_TOKEN ; README, « Publier une version »).
+# Sur un tag v*, le job « publication » dépose ensuite les installateurs Windows, sous des noms
+# stables, dans une version en brouillon du dépôt public alpaga-website ; outils/version-mac.sh
+# y ajoute le .dmg. Le brouillon est à relire puis publier (secret ALPAGA_WEBSITE_TOKEN ;
+# README, « Publier une version »).
 name: Build
 
 on:
@@ -70,8 +73,9 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/*.exe
 
+  # Sur demande seulement : l'app Mac d'une version se construit sur un Mac (outils/version-mac.sh).
   macos:
-    if: github.event_name == 'push' || inputs.plateforme != 'windows'
+    if: github.event_name == 'workflow_dispatch' && inputs.plateforme != 'windows'
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -120,12 +124,13 @@ jobs:
           if-no-files-found: error
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
 
-  # Sur un tag v*, une fois les deux builds réussis : version en brouillon dans le dépôt public
-  # alpaga-website, invisible du public tant qu'elle n'est pas publiée. Un seul job la crée, donc
-  # pas de course entre les builds ; si ce job échoue, « Re-run failed jobs » ne relance que lui.
+  # Sur un tag v*, une fois le build Windows réussi : version en brouillon dans le dépôt public
+  # alpaga-website, invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si
+  # ce job échoue, « Re-run failed jobs » ne relance que lui. outils/version-mac.sh y ajoute
+  # ensuite le .dmg construit sur un Mac.
   publication:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macos]
+    needs: [windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -155,7 +160,6 @@ jobs:
             fi
             cp "$trouves" "publication/$2"
           }
-          copier '*.dmg' Alpaga-macOS.dmg
           copier '*.msi' Alpaga-Windows-x64.msi
           copier '*-setup.exe' Alpaga-Windows-x64-setup.exe
           ls -l publication
