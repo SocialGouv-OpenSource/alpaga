@@ -92,11 +92,7 @@ async fn timeline_close(service: Service<'_>, room_id: String, thread_root: Opti
 }
 
 #[tauri::command]
-async fn timeline_paginate(
-    service: Service<'_>,
-    room_id: String,
-    thread_root: Option<String>,
-) -> Result<bool, String> {
+async fn timeline_paginate(service: Service<'_>, room_id: String, thread_root: Option<String>) -> Result<bool, String> {
     service.inner().clone().timeline_paginate(room_id, thread_root).await.map_err(fail)
 }
 
@@ -448,6 +444,8 @@ pub fn run() {
             set_notification_prefs,
             test_notification,
             set_active_room,
+            matrix::threads::threads_participated,
+            matrix::threads::threads_refresh,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")

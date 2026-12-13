@@ -8,6 +8,7 @@ import type {
   BrowseItem,
   Members,
   NotificationPrefs,
+  ParticipatedUpdate,
   Person,
   PinsUpdate,
   RoomMeta,
@@ -75,6 +76,8 @@ export function createTauriBackend(): Backend {
     removeAvatar: () => invoke("remove_avatar"),
     setRedList: (hidden) => invoke("set_red_list", { hidden }),
     setActiveRoom: (roomId) => invoke("set_active_room", { roomId }),
+    threadsParticipated: () => invoke<ParticipatedUpdate>("threads_participated"),
+    threadsRefresh: (roomId) => invoke("threads_refresh", { roomId }),
     async on(handlers) {
       const unlisten = await Promise.all([
         listen<SessionState>("session", (e) => handlers.session(e.payload)),
@@ -84,6 +87,7 @@ export function createTauriBackend(): Backend {
         listen<RoomMeta>("room-meta", (e) => handlers.roomMeta(e.payload)),
         listen<VerificationUpdate>("verification", (e) => handlers.verification(e.payload)),
         listen<string>("open-room", (e) => handlers.openRoom(e.payload)),
+        listen<ParticipatedUpdate>("participated-threads", (e) => handlers.participatedThreads(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());
     },

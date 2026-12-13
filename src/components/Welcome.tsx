@@ -20,15 +20,15 @@ import {
 } from "../lib/store";
 import type { VerificationUpdate } from "../lib/types";
 import { IconAlert } from "./icons";
+import coucou from "../mobile/mascotte/coucou.webp";
+import icone from "../mobile/mascotte/icone.webp";
 
 const SERVER_KEY = "alpaga.server";
 
 function Brand() {
   return (
     <div className="brand">
-      <div className="brand-mark" aria-hidden="true">
-        A
-      </div>
+      <img className="brand-mark" src={icone} width={44} height={44} alt="" draggable={false} />
       <div>
         <div className="brand-name">Alpaga</div>
         <div className="brand-sub">{IS_MOBILE ? "Client mobile pour Tchap" : "Client de bureau pour Tchap"}</div>
@@ -41,6 +41,8 @@ function Card({ children }: { children: ReactNode }) {
   return (
     <div className="welcome">
       <div className="welcome-card">
+        {/* Sur ordinateur, la mascotte se penche par-dessus le bord de la carte. */}
+        {!IS_MOBILE && <img className="welcome-peek" src={coucou} alt="" draggable={false} />}
         <Brand />
         {children}
       </div>

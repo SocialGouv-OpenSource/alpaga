@@ -144,14 +144,15 @@ xcrun simctl install booted src-tauri/gen/apple/build/arm64-sim/Alpaga.app && xc
 
 Les journaux Rust d’Android vont dans logcat : `adb logcat -s alpaga`.
 
-Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.json` et `src-tauri/tauri.android.conf.json` ; les ajouts à l’`Info.plist` d’iOS (barre d’état claire, autorisations appareil photo et photos pour la photo de profil), dans `src-tauri/Info.ios.plist` ; les projets Xcode et Android Studio générés, dans `src-tauri/gen/`. Le projet Android a été retouché à la main après `tauri android init` ; ne pas relancer `init` sans reporter ces retouches :
+Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.json` et `src-tauri/tauri.android.conf.json` ; les ajouts à l’`Info.plist` d’iOS (barre d’état qui suit l’apparence du téléphone, autorisations appareil photo et photos pour la photo de profil), dans `src-tauri/Info.ios.plist` ; les projets Xcode et Android Studio générés, dans `src-tauri/gen/`. Le projet Android a été retouché à la main après `tauri android init` ; ne pas relancer `init` sans reporter ces retouches :
 
-- `MainActivity.kt` : barre d’état aux icônes claires ; marges des barres du système et hauteur du clavier transmises à la page (`window.AlpagaAndroid`), car la WebView ne les donne pas en affichage bord à bord ; bouton Retour qui ferme la page du dessus puis met Alpaga en arrière-plan sans le quitter ;
+- `MainActivity.kt` : barre d’état qui suit l’apparence du téléphone ; marges des barres du système et hauteur du clavier transmises à la page (`window.AlpagaAndroid`), car la WebView ne les donne pas en affichage bord à bord ; bouton Retour qui ferme la page du dessus puis met Alpaga en arrière-plan sans le quitter ;
 - `app/build.gradle.kts` : composant Java de `rustls-platform-verifier` (vérification des certificats des serveurs par Android), à la version de Cargo.lock ;
 - `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ;
-- `res/mipmap-*` et `res/drawable/` : icône adaptative (bulle blanche sur dégradé bleu).
+- `res/mipmap-*` et `res/drawable/` : icône adaptative (l’alpaga sur dégradé violet) ;
+- `res/values*/colors.xml` et `themes.xml` : fond de lancement blanc, ou `#161b24` en sombre, comme l’écran d’attente de la page.
 
-Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, bulle blanche sur dégradé bleu, sans les marges de l’icône du bureau, enregistrée sans couche de transparence comme l’exige l’App Store) et l’écran de lancement aux couleurs de la page de connexion (`LaunchScreen.storyboard`).
+Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, l’alpaga sur dégradé violet, sans les marges de l’icône du bureau, enregistrée sans couche de transparence comme l’exige l’App Store) et l’écran de lancement : l’icône d’Alpaga au centre, sur fond blanc ou `#161b24` en sombre, comme l’écran d’attente de la page (`LaunchScreen.storyboard`, avec `LaunchIcon` et `LaunchBackground` dans `Assets.xcassets`).
 
 ### TestFlight
 
@@ -197,13 +198,13 @@ APPLE_SIGNING_IDENTITY="Apple Development: Prénom Nom (ÉQUIPE)" npm run tauri 
 
 Un certificat « Apple Development » s’obtient avec un identifiant Apple, depuis Xcode (Réglages, Comptes, Gérer les certificats). Il ne sert qu’au développement : pour distribuer l’app, il faut un Developer ID et la notarisation.
 
-Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows à chaque push sur `main`. Le `.dmg` universel pour Mac (Apple Silicon et Intel) se construit pour une version (tag `v*`) ou sur demande, depuis l’onglet Actions (« Run workflow ») : sur un dépôt privé, les minutes macOS coûtent bien plus cher. Les installateurs sont joints à l’exécution, onglet « Artifacts » ; pour une version, le job `publication` les dépose aussi dans une version en brouillon du dépôt public `alpaga-website` (voir « Publier une version »).
+Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows, et le `.dmg` universel pour Mac (Apple Silicon et Intel). Pour une version (tag `v*`), il ne construit que Windows : l’app Mac de la version se construit sur un Mac, avec `outils/version-mac.sh` (voir « Publier une version »). Sur demande, depuis l’onglet Actions (« Run workflow »), il construit `windows`, `macos` ou `toutes`. Ni les PR ni les push sur `main` ne le lancent. Sur un dépôt privé d’un compte gratuit, GitHub offre en effet 2 000 minutes par mois, et une minute Windows en compte deux, une minute Mac dix. Un build Windows coûte ainsi de 45 à 90 minutes, un build Mac environ 250. Les installateurs sont joints à l’exécution, onglet « Artifacts ». Pour une version, le job `publication` dépose aussi ceux de Windows dans une version en brouillon du dépôt public `alpaga-website`.
 
-Les installateurs du workflow ne sont **pas signés** par un certificat. Le workflow signe l’app Mac « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`) : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper et Windows SmartScreen affichent donc un avertissement (voir « Installer une version de test »). La signature Developer ID et la notarisation viendront plus tard, avec le compte Apple Developer de la DNUM ; pour Windows, il faudra un certificat de signature de code.
+Les installateurs ne sont **pas signés** par un certificat. L’app Mac est signée « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`), par le workflow comme par `outils/version-mac.sh` : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper et Windows SmartScreen affichent donc un avertissement (voir « Installer une version de test »). La signature Developer ID et la notarisation viendront plus tard, avec le compte Apple Developer de la DNUM ; pour Windows, il faudra un certificat de signature de code.
 
 ## Publier une version
 
-Les installateurs sont publiés dans le dépôt public [`alpaga-website`](https://github.com/gary-van-woerkens/alpaga-website), celui du site ; le dépôt `alpaga` reste privé et n’a pas de versions. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour Mac et Windows. Si les deux builds réussissent, le job `publication` crée dans `alpaga-website` une version en brouillon, invisible du public, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`.
+Les installateurs sont publiés dans le dépôt public [`alpaga-website`](https://github.com/gary-van-woerkens/alpaga-website), celui du site ; le dépôt `alpaga` reste privé et n’a pas de versions. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour Windows. Si elle réussit, le job `publication` crée dans `alpaga-website` une version en brouillon, invisible du public, avec `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. L’app Mac se construit sur un Mac : `outils/version-mac.sh` ajoute `Alpaga-macOS.dmg` au brouillon.
 
 ### Une fois pour toutes : le jeton de publication
 
@@ -245,7 +246,16 @@ Par exemple, pour la version 0.2.0 :
 
    Le workflow vérifie d’abord que le tag correspond à la version de `src-tauri/tauri.conf.json` ; sinon, il s’arrête avant de construire.
 
-3. Quand le job `publication` a fini (onglet Actions ; le build du Mac est le plus long), relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/gary-van-woerkens/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Relire les notes, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
+3. Construire l’app Mac sur un Mac, depuis une copie sans changements au commit du tag. La cible Intel de Rust s’installe une fois pour toutes (`rustup target add x86_64-apple-darwin`) :
+
+   ```bash
+   git checkout v0.2.0
+   outils/version-mac.sh v0.2.0
+   ```
+
+   Le script construit le `.dmg` universel, signé « ad hoc » comme en CI. Il le vérifie : signature, deux architectures, version du tag, macOS 11 au minimum. Puis il le dépose dans le brouillon, sous le nom `Alpaga-macOS.dmg`. Si le job `publication` n’a pas encore créé le brouillon, le script s’arrête après les vérifications : le relancer avec `--deposer` une fois le job fini (`outils/version-mac.sh v0.2.0 --deposer`).
+
+4. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/gary-van-woerkens/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Relire les notes, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
 
 Les liens du site (`releases/latest/download/…`) mènent à la dernière version **publiée** : jamais à un brouillon ni à une préversion (« Set as a pre-release »). Tant que le brouillon n’est pas publié, ils restent sur la version précédente, ou ne mènent à rien avant la première.
 
