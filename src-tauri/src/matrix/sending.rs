@@ -2,9 +2,10 @@
 //! trois essais passés, le SDK met en pause la file du salon : plus rien n'en
 //! part, ni message, ni modification, ni suppression, ni réaction. Il compte sur
 //! l'app pour la relancer. Le moteur la relance :
-//! - quand la synchronisation (re)part : au démarrage, ce qui renvoie aussi ce
-//!   qui restait en file, et au retour du serveur après une coupure (mode hors
-//!   ligne de la synchronisation) ;
+//! - quand la synchronisation tourne de nouveau sans erreur depuis 2 s : au
+//!   démarrage, ce qui renvoie aussi ce qui restait en file, et au retour du
+//!   serveur après une coupure (mode hors ligne de la synchronisation). Les 2 s
+//!   écartent une synchronisation qui échoue et repart en boucle ;
 //! - après un délai qui double à chaque nouvel échec (5 s, puis jusqu'à 1 min),
 //!   pour une coupure trop courte pour arrêter la synchronisation ;
 //! - à chaque envoi de l'utilisateur dans le salon.
@@ -24,6 +25,8 @@ use super::{Arc, MatrixService};
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 /// Délai le plus long entre deux relances.
 const LAST_RETRY: Duration = Duration::from_secs(60);
+/// Synchronisation sans erreur depuis ce temps : le serveur répond de nouveau.
+const SYNC_STABLE: Duration = Duration::from_secs(2);
 
 /// Relance la file du salon, si elle est en pause, avant un envoi de l'utilisateur.
 pub(super) fn wake(room: &Room) {
@@ -40,6 +43,8 @@ impl MatrixService {
         let mut updates = client.send_queue().subscribe();
         let mut states = sync.state();
         let mut state = Some(states.get());
+        // Fin des 2 s de synchronisation sans erreur, tant qu'elle tourne.
+        let mut stable_at: Option<Instant> = None;
         let mut running = false;
         let mut delay = FIRST_RETRY;
         let mut retry: Option<Instant> = None;
@@ -47,13 +52,14 @@ impl MatrixService {
             if let Some(current) = state.take() {
                 let now_running = matches!(current, State::Running);
                 if now_running && !running {
-                    client.send_queue().set_enabled(true).await;
-                    delay = FIRST_RETRY;
-                    retry = None;
+                    stable_at = Some(Instant::now() + SYNC_STABLE);
+                } else if !now_running {
+                    stable_at = None;
                 }
                 running = now_running;
             }
             let retry_at = retry;
+            let stable = stable_at;
             tokio::select! {
                 next = states.next() => match next {
                     Some(next) => state = Some(next),
@@ -72,17 +78,26 @@ impl MatrixService {
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return,
                 },
-                () = async move {
-                    match retry_at {
-                        Some(at) => tokio::time::sleep_until(at).await,
-                        None => std::future::pending().await,
-                    }
-                } => {
+                () = wait_until(stable) => {
+                    stable_at = None;
+                    delay = FIRST_RETRY;
+                    retry = None;
+                    client.send_queue().set_enabled(true).await;
+                }
+                () = wait_until(retry_at) => {
                     retry = None;
                     client.send_queue().set_enabled(true).await;
                 }
             }
         }
+    }
+}
+
+/// Attend l'instant donné ; sans instant, jamais.
+async fn wait_until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 
