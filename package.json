@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "verifier": "bash outils/verifier.sh",
-    "test": "tsc -p tsconfig.test.json && vitest run"
+    "test": "tsc -p tsconfig.test.json && vitest run",
+    "test:navigateurs": "tsc -p tsconfig.e2e.json && npm run build && playwright test"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",
@@ -19,6 +20,7 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@tauri-apps/cli": "^2",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
