@@ -13,3 +13,10 @@ APNS_KEY_ID = "N2DM27T956"
 
 # La clé elle-même (.p8) est un secret, jamais dans le dépôt :
 #   npx wrangler secret put APNS_KEY < AuthKey_XXXXXXXXXX.p8
+
+# Journaux gardés quelques jours par Cloudflare (Workers Logs, offre gratuite) :
+# les appels du serveur Matrix se relisent après coup dans le tableau de bord,
+# sans `wrangler tail` ouvert au bon moment. La passerelle n'y écrit ni jeton
+# d'appareil ni identifiant Matrix.
+[observability]
+enabled = true
