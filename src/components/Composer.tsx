@@ -2,9 +2,19 @@
 // Barre de mise en forme à la Mattermost : le texte reste du Markdown, que le
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
-import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { quotePreview } from "../lib/format";
-import { cancelEdit, editLast, saveEdit, setDraft, setEditText, useStore } from "../lib/store";
+import { mentionLabel, mentionQuery } from "../lib/mentions";
+import {
+  addMention,
+  cancelEdit,
+  editLast,
+  loadMentionable,
+  saveEdit,
+  setDraft,
+  setEditText,
+  useStore,
+} from "../lib/store";
 import { IS_MOBILE } from "../mobile/platform";
 import {
   IconAt,
@@ -19,6 +29,7 @@ import {
   IconQuote,
   IconSend,
 } from "./icons";
+import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
 import { IS_MAC } from "./Navigation";
 
 interface Props {
@@ -28,7 +39,7 @@ interface Props {
   onSend?: (body: string) => void;
   /** Donne le focus quand cette valeur change (changement de canal, ouverture d'un fil). */
   focusKey?: string;
-  /** Timeline de la zone de saisie : permet de modifier ses messages (flèche du haut). */
+  /** Timeline de la zone de saisie : mentions des membres du canal, modification de ses messages (flèche du haut). */
   roomId?: string;
   threadRoot?: string | null;
   /** Modification sur place d'un message, au bureau : la zone de saisie remplace son texte. */
@@ -66,6 +77,33 @@ export function Composer({
   const ref = useRef<HTMLTextAreaElement>(null);
   const id = useId();
 
+  // Mentions (#22) : liste des membres quand un « @ » en début de mot précède le curseur.
+  const [cursor, setCursor] = useState(0);
+  const [focused, setFocused] = useState(false);
+  /** Début de la mention fermée par Échap : la liste ne revient qu’avec une autre. */
+  const [dismissed, setDismissed] = useState<number | null>(null);
+  const [selected, setSelected] = useState(0);
+  const token = roomId && focused && cursor >= 0 ? mentionQuery(value, cursor) : null;
+  const { options, direct } = useMentionOptions(roomId, token ? token.query : null);
+  const open = !!token && dismissed !== token.start && options.length > 0;
+  const active = Math.min(selected, options.length - 1);
+  const listId = `${id}-mentions`;
+  const mentioning = !!token;
+
+  useEffect(() => setSelected(0), [token?.start, token?.query]);
+  useEffect(() => {
+    if (dismissed !== null && token?.start !== dismissed) setDismissed(null);
+  }, [token?.start, dismissed]);
+  useEffect(() => {
+    if (roomId && mentioning) void loadMentionable(roomId);
+  }, [roomId, mentioning]);
+  useEffect(() => {
+    if (open) document.getElementById(mentionOptionId(listId, active))?.scrollIntoView({ block: "nearest" });
+  }, [open, active, listId]);
+
+  /** Curseur dans le texte ; -1 pendant une sélection, qui n’ouvre pas la liste. */
+  const track = (el: HTMLTextAreaElement) => setCursor(el.selectionStart === el.selectionEnd ? el.selectionEnd : -1);
+
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -86,6 +124,7 @@ export function Composer({
     if (inPlace) el.closest(".msg")?.scrollIntoView({ block: "nearest" });
     el.focus({ preventScroll: inPlace });
     el.setSelectionRange(el.value.length, el.value.length);
+    setCursor(el.value.length);
   }, [editedId, inPlace]);
 
   const selection = () => {
@@ -95,6 +134,7 @@ export function Composer({
 
   const replace = (next: string, start: number, end = start) => {
     setValue(next);
+    setCursor(start === end ? start : -1);
     requestAnimationFrame(() => {
       ref.current?.focus();
       ref.current?.setSelectionRange(start, end);
@@ -161,6 +201,23 @@ export function Composer({
     replace(value.slice(0, a) + text + value.slice(b), a + text.length);
   };
 
+  /** Bouton « @ » : ouvre la liste, en début de mot. */
+  const mention = () => {
+    const { a } = selection();
+    insert(a > 0 && !/\s/.test(value[a - 1]) ? " @" : "@");
+  };
+
+  /** La mention choisie remplace ce qui est tapé depuis « @ » (le mot entier), suivie d’une espace. */
+  const choose = (option: MentionOption) => {
+    if (!token) return;
+    const label = option.kind === "room" ? "@room" : mentionLabel(option.name);
+    const rest = value.slice(cursor);
+    const tail = rest.slice(/^[\p{L}\p{N}_.-]*/u.exec(rest)?.[0].length ?? 0);
+    const next = `${value.slice(0, token.start)}${label}${tail.startsWith(" ") ? "" : " "}${tail}`;
+    if (option.kind === "person") addMention(draftKey, { label, userId: option.userId }, !!editing);
+    replace(next, token.start + label.length + 1);
+  };
+
   const cancel = () => {
     cancelEdit(draftKey);
     if (inPlace) backToComposer(draftKey);
@@ -177,6 +234,26 @@ export function Composer({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    const plain = !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
+    if (open) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setSelected((active + (e.key === "ArrowDown" ? 1 : options.length - 1)) % options.length);
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && plain && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        choose(options[active]);
+        return;
+      }
+      if (e.key === "Escape") {
+        // Ferme la liste seulement : ni la modification ni le fil.
+        e.preventDefault();
+        e.stopPropagation();
+        if (token) setDismissed(token.start);
+        return;
+      }
+    }
     if (e.key === "Escape" && editing) {
       // Échap annule la modification, sans fermer le fil (raccourci global de App).
       e.preventDefault();
@@ -185,7 +262,6 @@ export function Composer({
       return;
     }
     // Flèche du haut dans une zone vide : modifier son dernier message, comme dans Mattermost.
-    const plain = !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
     if (e.key === "ArrowUp" && plain && !value && !editing && !inPlace && roomId) {
       if (editLast(roomId, threadRoot)) e.preventDefault();
       return;
@@ -218,6 +294,17 @@ export function Composer({
   return (
     <div className="composer-wrap">
       <div className="composer" data-draft={inPlace ? undefined : draftKey}>
+        {open && token && (
+          <MentionList
+            id={listId}
+            options={options}
+            selected={active}
+            query={token.query}
+            direct={direct}
+            onHover={setSelected}
+            onChoose={choose}
+          />
+        )}
         {editing && !inPlace && (
           <div className="composer-context">
             <IconPen size={16} />
@@ -244,7 +331,20 @@ export function Composer({
           rows={2}
           value={value}
           placeholder={editing ? undefined : placeholder}
-          onChange={(e) => setValue(e.target.value)}
+          aria-autocomplete={roomId ? "list" : undefined}
+          aria-expanded={roomId ? open : undefined}
+          aria-controls={open ? listId : undefined}
+          aria-activedescendant={open ? mentionOptionId(listId, active) : undefined}
+          onChange={(e) => {
+            setValue(e.target.value);
+            track(e.target);
+          }}
+          onSelect={(e) => track(e.currentTarget)}
+          onFocus={(e) => {
+            setFocused(true);
+            track(e.currentTarget);
+          }}
+          onBlur={() => setFocused(false)}
           onKeyDown={onKeyDown}
         />
         {/* Les boutons ne prennent pas le focus : la saisie le garde, et sur
@@ -334,7 +434,7 @@ export function Composer({
                 className="icon-btn"
                 aria-label="Mentionner quelqu’un"
                 title="Mentionner quelqu’un"
-                onClick={() => insert("@")}
+                onClick={mention}
               >
                 <IconAt />
               </button>

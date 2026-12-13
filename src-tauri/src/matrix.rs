@@ -96,6 +96,7 @@ use crate::{
     storage::{self, StoredSession},
 };
 
+pub(crate) mod compose;
 pub(crate) mod edits;
 pub(crate) mod threads;
 
@@ -1585,7 +1586,7 @@ impl MatrixService {
             }
         };
         let room_id = room.room_id().to_string();
-        self.send_message(room_id.clone(), None, body).await?;
+        self.send_message(room_id.clone(), None, body, None).await?;
         Ok(room_id)
     }
 
@@ -1640,6 +1641,7 @@ impl MatrixService {
             direct,
             can_open_to_externals: !external_allowed && !direct && !forum && may_change_rule,
             my_role: levels.as_ref().map_or("member", |l| role_of(l.for_user(&me))),
+            can_mention_room: levels.as_ref().is_some_and(|l| l.user_can_trigger_room_notification(&me)),
         })
     }
 
@@ -2340,14 +2342,17 @@ impl MatrixService {
         timeline.paginate_backwards(40).await.context("chargement de l'historique")
     }
 
+    /// Envoie un message tapé en Markdown, avec ses mentions (voir `compose`).
     pub async fn send_message(
         self: Arc<Self>,
         room_id: String,
         thread_root: Option<String>,
         body: String,
+        mentions: Option<compose::OutgoingMentions>,
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        timeline.send(RoomMessageEventContent::text_markdown(body).into()).await.context("envoi du message")?;
+        let content = compose::message_content(body, mentions)?.with_relation(None);
+        timeline.send(content.into()).await.context("envoi du message")?;
         Ok(())
     }
 
