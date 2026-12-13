@@ -238,6 +238,15 @@ export const IconContrast = ({ size }: P) => (
   </Icon>
 );
 
+/** À propos d’Alpaga. */
+export const IconInfo = ({ size }: P) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5" />
+    <path d="M12 7.5h.01" />
+  </Icon>
+);
+
 /** Choix en cours dans un menu. */
 export const IconCheck = ({ size }: P) => (
   <Icon size={size}>
@@ -249,6 +258,20 @@ export const IconCheck = ({ size }: P) => (
 export const IconFolder = ({ size }: P) => (
   <Icon size={size}>
     <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.5h7.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z" />
+  </Icon>
+);
+
+export const IconArrowLeft = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M19 12H5" />
+    <path d="m11 6-6 6 6 6" />
+  </Icon>
+);
+
+export const IconArrowRight = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M5 12h14" />
+    <path d="m13 6 6 6-6 6" />
   </Icon>
 );
 

@@ -158,9 +158,16 @@ impl Alerts {
     pub fn session_started(&self, known: HashSet<String>) {
         *self.session.lock().unwrap() = Some(Session { started: Instant::now(), started_ms: now_ms(), known });
         // Téléphone : les bannières demandent l'accord de la personne, une fois.
+        // L'appel attend sa réponse : posé à part, il ne retarde pas la
+        // synchronisation, qui démarre juste après.
         #[cfg(mobile)]
-        if let Err(e) = self.app.notification().request_permission() {
-            tracing::warn!("autorisation des notifications non demandée : {e}");
+        {
+            let app = self.app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(e) = app.notification().request_permission() {
+                    tracing::warn!("autorisation des notifications non demandée : {e}");
+                }
+            });
         }
         // Mac : de même, macOS ne pose la question qu'une fois.
         #[cfg(target_os = "macos")]
@@ -237,7 +244,7 @@ impl Alerts {
                 }
             }
         };
-        tracing::info!(%room_id, highlight, direct = targets > 0, "bannière");
+        tracing::debug!(%room_id, highlight, direct = targets > 0, "bannière");
         self.show(&title, &body, Some(&room_id), self.prefs().sound);
     }
 
@@ -329,6 +336,8 @@ impl Alerts {
     }
 
     /// Pastille : mentions et messages privés en attente.
+    // Linux, seulement pour les vérifications de la CI : aucune pastille après le `return`.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(clippy::needless_return))]
     pub fn set_badge(&self, count: u32) {
         let previous = self.badge.lock().unwrap().replace(count);
         if previous == Some(count) {
@@ -355,10 +364,9 @@ impl Alerts {
                     n => format!("Alpaga : {n} messages pour vous"),
                 };
                 let _ = tray.set_tooltip(Some(tooltip));
-                if (previous.unwrap_or(0) > 0) != (count > 0)
-                    && let Some(base) = self.app.default_window_icon()
-                {
-                    let icon = if count > 0 { icons::with_dot(base) } else { base.clone() };
+                if (previous.unwrap_or(0) > 0) != (count > 0) {
+                    let base = tray_icon(&self.app);
+                    let icon = if count > 0 { icons::with_dot(&base) } else { base };
                     let _ = tray.set_icon(Some(icon));
                 }
             }
@@ -373,22 +381,20 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quitter Alpaga", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
-    let builder = TrayIconBuilder::with_id(TRAY).tooltip("Alpaga").menu(&menu).on_menu_event(|app, event| {
-        match event.id().as_ref() {
-            "open" => crate::show_main(app),
-            "quit" => app.exit(0),
-            _ => {}
-        }
+    let builder = TrayIconBuilder::with_id(TRAY).tooltip("Alpaga").menu(&menu).on_menu_event(|app, event| match event
+        .id()
+        .as_ref()
+    {
+        "open" => crate::show_main(app),
+        "quit" => app.exit(0),
+        _ => {}
     });
     #[cfg(target_os = "macos")]
     let builder = builder.icon_templated(icons::menu_bar());
     #[cfg(not(target_os = "macos"))]
     let builder = {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
-        let builder = match app.default_window_icon() {
-            Some(icon) => builder.icon(icon.clone()),
-            None => builder,
-        };
+        let builder = builder.icon(tray_icon(app));
         // Clic gauche : la fenêtre ; clic droit : le menu.
         builder.show_menu_on_left_click(false).on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
@@ -398,6 +404,14 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     };
     builder.build(app)?;
     Ok(())
+}
+
+/// Icône près de l'horloge : 16 px sur un écran à 100 %, 32 px sur un écran
+/// agrandi, que Windows réduit au besoin.
+#[cfg(all(desktop, not(target_os = "macos")))]
+fn tray_icon(app: &AppHandle) -> tauri::image::Image<'static> {
+    let scale = app.get_webview_window("main").and_then(|window| window.scale_factor().ok());
+    icons::tray(scale.is_some_and(|scale| scale > 1.0))
 }
 
 /// Nombre de la pastille : les mentions, plus les messages privés en attente.
@@ -505,14 +519,20 @@ mod tests {
     fn banner_texts() {
         let says = || What::Says("On se voit ?".to_owned());
         assert_eq!(compose(says(), "Julie", "DNU", true, false, true), ("Julie".into(), "On se voit ?".into()));
-        assert_eq!(compose(says(), "Julie", "DNU", false, true, true), ("DNU".into(), "Julie\u{a0}: On se voit ?".into()));
+        assert_eq!(
+            compose(says(), "Julie", "DNU", false, true, true),
+            ("DNU".into(), "Julie\u{a0}: On se voit ?".into())
+        );
         assert_eq!(compose(says(), "Julie", "DNU", false, true, false), ("DNU".into(), "Julie vous mentionne".into()));
         assert_eq!(compose(says(), "Julie", "DNU", true, false, false), ("Julie".into(), "Nouveau message".into()));
         assert_eq!(
             compose(What::Does("a envoyé une image".into()), "Julie", "DNU", false, false, true),
             ("DNU".into(), "Julie a envoyé une image".into())
         );
-        assert_eq!(compose(What::Hidden, "Julie", "DNU", false, false, true), ("DNU".into(), "Nouveau message de Julie".into()));
+        assert_eq!(
+            compose(What::Hidden, "Julie", "DNU", false, false, true),
+            ("DNU".into(), "Nouveau message de Julie".into())
+        );
     }
 }
 
@@ -564,7 +584,8 @@ mod mac {
                 tracing::info!("notifications désactivées dans les Réglages Système");
             }
         });
-        UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(options, &done);
+        UNUserNotificationCenter::currentNotificationCenter()
+            .requestAuthorizationWithOptions_completionHandler(options, &done);
     }
 
     pub fn show(title: &str, body: &str, room_id: Option<&str>, sound: bool) {
@@ -580,14 +601,16 @@ mod mac {
             content.setSound(Some(&UNNotificationSound::defaultSound()));
         }
         let id = format!("alpaga-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
+        let request =
+            UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
         let done = RcBlock::new(|error: *mut NSError| {
             // SAFETY: comme plus haut.
             if let Some(error) = unsafe { error.as_ref() } {
                 tracing::warn!("notification impossible : {}", error.localizedDescription());
             }
         });
-        UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, Some(&*done));
+        UNUserNotificationCenter::currentNotificationCenter()
+            .addNotificationRequest_withCompletionHandler(&request, Some(&*done));
     }
 
     pub fn listen_clicks(app: &AppHandle) {

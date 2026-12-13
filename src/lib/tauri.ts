@@ -10,6 +10,7 @@ import type {
   NotificationPrefs,
   ParticipatedUpdate,
   Person,
+  RoomRights,
   PinsUpdate,
   RoomMeta,
   RoomSettings,
@@ -44,6 +45,9 @@ export function createTauriBackend(): Backend {
     sendMessage: (roomId, threadRoot, body) => invoke("send_message", { roomId, threadRoot, body }),
     toggleReaction: (roomId, threadRoot, eventId, key) =>
       invoke("toggle_reaction", { roomId, threadRoot, eventId, key }),
+    editMessage: (roomId, threadRoot, eventId, body) => invoke("message_edit", { roomId, threadRoot, eventId, body }),
+    redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
+    roomRights: (roomId) => invoke<RoomRights>("room_rights", { roomId }),
     pinLink: (roomId, url, title, replace) => invoke<string>("pin_link", { roomId, url, title, replace }),
     setPinned: (roomId, eventId, pinned) => invoke("set_pinned", { roomId, eventId, pinned }),
     markRead: (roomId, threadRoot) => invoke("mark_read", { roomId, threadRoot: threadRoot ?? null }),

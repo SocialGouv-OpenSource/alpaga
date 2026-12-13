@@ -216,7 +216,7 @@ function message(id: string, who: string, at: string, body: string, reactions: [
     html: null,
     kind: "text",
     own: who === "me",
-    highlighted: body.includes("@vous"),
+    highlighted: body.includes("@vous") || body.includes("@room"),
     edited: false,
     reactions: reactions.map(([key, count]) => ({ key, count, mine: false })),
     thread: null,
@@ -307,7 +307,10 @@ function seedMessages(): Record<string, Message[]> {
       message("i1", "kb", "08:47", "Pic d’erreurs 502 sur l’API de prise de rendez-vous depuis 8 h 40.\n```\nupstream timed out (110: Connection timed out) while reading response header\n```"),
       message("i2", "kb", "11:30", "Retour à la normale. Merci à tous pour la réactivité.", [["✅", 6]]),
     ],
-    general: [message("g1", "nh", "08:30", "Rappel : séminaire de direction le 18 décembre. Programme dans #annonces.")],
+    general: [
+      message("g1", "nh", "08:30", "@room rappel : séminaire de direction le 18 décembre. Programme dans #annonces."),
+      message("g2", "kb", "08:42", "@vous tu nous fais le point sur la bascule Tchap au séminaire ?"),
+    ],
     annonces: [
       message("a1", "jm", "08:00", "À partir du 5 janvier, Tchap devient la messagerie de la direction. Mattermost passera en lecture seule le même jour."),
     ],
@@ -538,6 +541,34 @@ export function createDemoBackend(): Backend {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
+    },
+    editMessage: async (roomId, threadRoot, eventId, body) => {
+      const target = findMessage(roomId, eventId);
+      if (!target) throw new Error("message introuvable");
+      Object.assign(target, { body, html: null, edited: true });
+      later(() => {
+        emitTimeline(roomId, null);
+        if (threadRoot) emitTimeline(roomId, threadRoot);
+      });
+    },
+    redactMessage: async (roomId, threadRoot, eventId) => {
+      const target = findMessage(roomId, eventId);
+      if (!target) throw new Error("message introuvable");
+      Object.assign(target, { kind: "redacted", body: "Message supprimé", html: null, reactions: [], edited: false });
+      later(() => {
+        emitTimeline(roomId, null);
+        if (threadRoot) emitTimeline(roomId, threadRoot);
+      });
+    },
+    // Comme sur Tchap : chacun supprime ses messages, les administrateurs ceux des autres.
+    roomRights: async (roomId) => {
+      let admin = false;
+      try {
+        admin = myRoleIn(place(roomId).seats) === "admin";
+      } catch {
+        // Salon inconnu de la démo.
+      }
+      return { canRedactOwn: true, canRedactOthers: admin };
     },
     pinLink: async (roomId, url, title, replace) => {
       const sent: Message = {

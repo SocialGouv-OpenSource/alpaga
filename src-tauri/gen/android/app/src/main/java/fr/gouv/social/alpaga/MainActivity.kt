@@ -9,19 +9,22 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
-  private val bridge = InsetsBridge()
+  private val bridge = PageBridge()
 
   // Retour géré ici : wry fermerait l'activité, et l'app avec, une fois
   // l'historique de la page épuisé.
   override val handleBackNavigation: Boolean = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    // Les en-têtes d’Alpaga sont sombres dans les deux thèmes : heure et
-    // icônes de la barre d'état toujours en clair.
-    enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
+    // Les en-têtes d’Alpaga suivent le thème (blanc et gris en clair, sombres
+    // en sombre) : heure et icônes de la barre d'état en foncé ou en clair
+    // selon l’apparence du téléphone, puis selon le thème choisi dans Alpaga
+    // (`PageBridge.systemBars`).
+    enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
   }
 
@@ -59,11 +62,27 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  /** Lu par la page : `window.AlpagaAndroid.insets()`, en pixels CSS. */
-  class InsetsBridge {
+  /** Appelé par la page : `window.AlpagaAndroid`. */
+  inner class PageBridge {
     @Volatile var json = "{\"top\":0,\"right\":0,\"bottom\":0,\"left\":0,\"ime\":false}"
 
+    /** Marges des barres du système et clavier, en pixels CSS. */
     @JavascriptInterface
     fun insets(): String = json
+
+    /**
+     * Thème choisi dans Alpaga, qui peut différer de celui du téléphone :
+     * icônes des barres du système (heure, batterie, navigation) foncées sur
+     * le thème clair, claires sur le sombre.
+     */
+    @JavascriptInterface
+    fun systemBars(dark: Boolean) {
+      runOnUiThread {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+          isAppearanceLightStatusBars = !dark
+          isAppearanceLightNavigationBars = !dark
+        }
+      }
+    }
   }
 }

@@ -23,8 +23,9 @@ dist-ssr
 *.sln
 *.sw?
 
-# Claude Code (réglages locaux)
+# Claude Code (réglages locaux et worktrees des sessions)
 .claude/settings.local.json
+.claude/worktrees/
 
 # Signature macOS : demandes de certificat, certificats et clés restent hors du dépôt
 *.certSigningRequest
@@ -32,3 +33,17 @@ dist-ssr
 *.p12
 *.pem
 *.key
+
+# Autres secrets : clé APNs (.p8), certificats Windows, clés de signature Android,
+# profils Apple, variables d'environnement et état local de wrangler (Cloudflare)
+*.p8
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*
+!.env.example
+.dev.vars
+.wrangler/

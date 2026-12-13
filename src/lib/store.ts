@@ -3,9 +3,9 @@
 import { useSyncExternalStore } from "react";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
-import { errorText, fold } from "./format";
+import { errorText, fold, stripReplyFallback } from "./format";
 import { isTauri, openExternal } from "./links";
-import { isExternalUser, isPermalinkTo, nameFromId, roomPermalink, type Permalink } from "./permalinks";
+import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
 import { createTauriBackend } from "./tauri";
 import type {
   Account,
@@ -22,6 +22,7 @@ import type {
   ParticipatedUpdate,
   PinsUpdate,
   Placement,
+  RoomRights,
   RoomSettings,
   RoomsUpdate,
   Section,
@@ -62,7 +63,34 @@ export type Modal =
   /** Visio du canal `modalRoom` : l’épingler, la changer, la retirer. */
   | "visio"
   /** Nouveau signet (lien épinglé) dans le canal `modalRoom`. */
-  | "bookmark";
+  | "bookmark"
+  /** Confirmation de la suppression du message `deleting`. */
+  | "delete-message"
+  /** À propos d’Alpaga : version et site public. */
+  | "about";
+
+/** Message en cours de modification dans une zone de saisie. */
+export interface Editing {
+  roomId: string;
+  threadRoot: string | null;
+  eventId: string;
+  /** Texte de départ : rien n’est envoyé s’il n’a pas changé. */
+  original: string;
+  text: string;
+}
+
+/** Message à supprimer, en attente de confirmation. */
+export interface Deleting {
+  roomId: string;
+  threadRoot: string | null;
+  eventId: string;
+  own: boolean;
+  sender: string;
+  senderName: string;
+  senderAvatar: string | null;
+  ts: number;
+  body: string;
+}
 
 export interface TimelineState {
   items: Message[];
@@ -124,6 +152,11 @@ export interface State {
   modalRoom: string | null;
   collapsed: Record<string, boolean>;
   drafts: Record<string, string>;
+  /** Modification en cours, par zone de saisie (clé de timeline). Hors des brouillons : elle ne survit pas à un redémarrage. */
+  editing: Record<string, Editing>;
+  deleting: Deleting | null;
+  /** Droits de suppression par canal, lus à son ouverture. */
+  rights: Record<string, RoomRights>;
   saved: SavedMessage[];
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
@@ -198,6 +231,9 @@ let state: State = {
   modalRoom: null,
   collapsed: load(COLLAPSED_KEY, {}),
   drafts: {},
+  editing: {},
+  deleting: null,
+  rights: {},
   saved: load(SAVED_KEY, []),
   showRecovery: false,
   verification: null,
@@ -458,6 +494,9 @@ function onSession(session: SessionState) {
       directDraft: null,
       rhs: null,
       modal: null,
+      editing: {},
+      deleting: null,
+      rights: {},
       participated: [],
       participatedLoading: false,
       threadsRead: {},
@@ -622,6 +661,9 @@ function switchBackend(next: Backend) {
     rhs: null,
     modal: null,
     drafts: {},
+    editing: {},
+    deleting: null,
+    rights: {},
     participated: [],
     participatedLoading: false,
     threadsRead: {},
@@ -749,6 +791,7 @@ export async function openChannel(roomId: string, byUser = false) {
   } catch (e) {
     setTimeline(key, { loading: false, error: errorText(e) });
   }
+  void loadRights(roomId);
   if (channel.unread || channel.mentions) void backend.markRead(roomId).catch(() => {});
 }
 
@@ -824,6 +867,105 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     setDraft(key, text);
     notify(`Message non envoyé : ${errorText(e)}`);
   }
+}
+
+// ---------------------------------------------------------------- modifier et supprimer
+
+/** Ses messages texte déjà partis : les seuls qu’on peut modifier. */
+export const canEdit = (m: Message) => m.own && !!m.eventId && !m.sendState && (m.kind === "text" || m.kind === "emote");
+
+/** Le sien, ou celui d’un autre pour un modérateur. Droits pas encore lus : seulement le sien. */
+export function canDelete(s: State, roomId: string, m: Message) {
+  if (!m.eventId || m.sendState || m.kind === "redacted" || m.kind === "membership") return false;
+  const rights = s.rights[roomId];
+  return m.own ? (rights?.canRedactOwn ?? true) : !!rights?.canRedactOthers;
+}
+
+export async function loadRights(roomId: string) {
+  try {
+    const rights = await backend.roomRights(roomId);
+    setState((s) => ({ rights: { ...s.rights, [roomId]: rights } }));
+  } catch {
+    // Droits illisibles : on garde la règle par défaut (seulement ses messages).
+  }
+}
+
+/** Le message passe dans la zone de saisie de sa timeline, le brouillon attend à côté. */
+export function startEdit(roomId: string, threadRoot: string | null, m: Message) {
+  if (!canEdit(m) || !m.eventId) return;
+  const key = tlKey(roomId, threadRoot);
+  const original = stripReplyFallback(m.body);
+  const editing: Editing = { roomId, threadRoot, eventId: m.eventId, original, text: original };
+  setState((s) => ({ editing: { ...s.editing, [key]: editing } }));
+}
+
+/** Flèche du haut dans une zone de saisie vide : son dernier message, comme dans Mattermost. */
+export function editLast(roomId: string, threadRoot: string | null): boolean {
+  const items = state.timelines[tlKey(roomId, threadRoot)]?.items ?? [];
+  const last = [...items].reverse().find(canEdit);
+  if (!last) return false;
+  startEdit(roomId, threadRoot, last);
+  return true;
+}
+
+export function setEditText(key: string, text: string) {
+  setState((s) => (s.editing[key] ? { editing: { ...s.editing, [key]: { ...s.editing[key], text } } } : {}));
+}
+
+export function cancelEdit(key: string) {
+  setState((s) => {
+    if (!s.editing[key]) return {};
+    const editing = { ...s.editing };
+    delete editing[key];
+    return { editing };
+  });
+}
+
+/** Un texte vide ne supprime pas le message : la suppression passe par sa confirmation. */
+export async function saveEdit(key: string) {
+  const edit = state.editing[key];
+  const text = edit?.text.trim();
+  if (!edit || !text) return;
+  cancelEdit(key);
+  if (text === edit.original.trim()) return;
+  try {
+    await backend.editMessage(edit.roomId, edit.threadRoot, edit.eventId, text);
+  } catch (e) {
+    // Le texte revient dans la zone de saisie, pour réessayer.
+    setState((s) => ({ editing: { ...s.editing, [key]: { ...edit, text } } }));
+    notify(`Modification non enregistrée : ${errorText(e)}`);
+  }
+}
+
+export function askDelete(roomId: string, threadRoot: string | null, m: Message) {
+  if (!m.eventId) return;
+  const deleting: Deleting = {
+    roomId,
+    threadRoot,
+    eventId: m.eventId,
+    own: m.own,
+    sender: m.sender,
+    senderName: m.senderName,
+    senderAvatar: m.senderAvatar,
+    ts: m.ts,
+    body: stripReplyFallback(m.body),
+  };
+  setState({ deleting, modal: "delete-message", modalRoom: roomId });
+}
+
+/** Supprime le message confirmé ; rend l’erreur à afficher, ou null. */
+export async function confirmDelete(): Promise<string | null> {
+  const target = state.deleting;
+  if (!target) return null;
+  try {
+    await backend.redactMessage(target.roomId, target.threadRoot, target.eventId);
+  } catch (e) {
+    return errorText(e);
+  }
+  // Un message supprimé pendant qu’on le modifiait : la modification s’arrête.
+  Object.entries(state.editing).forEach(([key, edit]) => edit.eventId === target.eventId && cancelEdit(key));
+  setState({ deleting: null, modal: null, modalRoom: null });
+  return null;
 }
 
 const paginating = new Set<string>();
@@ -1271,17 +1413,57 @@ export async function copyChannelLink(roomId: string) {
   }
 }
 
+export async function copyMessageText(m: Message) {
+  try {
+    await copyText(stripReplyFallback(m.body));
+    notify("Texte copié.");
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+export async function copyMessageLink(roomId: string, eventId: string) {
+  try {
+    await copyText(messagePermalink(roomId, eventId));
+    notify("Lien du message copié : collé dans un document, il ouvre le message dans Tchap.");
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+/** Nom des auteurs des messages chargés, calculé une fois par état des fils. */
+const senderNames = new WeakMap<Record<string, TimelineState>, Map<string, string>>();
+
+/**
+ * Nom d’une personne citée par un lien : celui qu’elle porte dans les messages
+ * chargés (son nom de membre, comme dans Element), sinon celui tiré de son
+ * identifiant. Jamais le texte du lien : n’importe qui pourrait y écrire
+ * « Directeur général » en pointant sur son propre compte. Ni le nom d’une
+ * conversation à deux, que celui qui l’a créée peut choisir.
+ */
+export function personName(s: State, userId: string): string {
+  let names = senderNames.get(s.timelines);
+  if (!names) {
+    names = new Map();
+    for (const timeline of Object.values(s.timelines)) {
+      for (const m of timeline.items) names.set(m.sender, m.senderName);
+    }
+    senderNames.set(s.timelines, names);
+  }
+  return names.get(userId) || nameFromId(userId);
+}
+
 /**
  * Lien vers une conversation ou une personne Tchap, cliqué dans un message :
  * il s’ouvre dans Alpaga quand c’est possible, sinon dans Tchap (navigateur).
  */
-export function openPermalink(target: Permalink, href: string, name?: string) {
+export function openPermalink(target: Permalink, href: string) {
   if (target.kind === "user") {
     const me = state.session.kind === "ready" ? state.session.userId : null;
     if (target.id === me) return;
     void messagePerson({
       userId: target.id,
-      name: name?.trim() || nameFromId(target.id),
+      name: personName(state, target.id),
       avatar: null,
       email: null,
       external: isExternalUser(target.id),

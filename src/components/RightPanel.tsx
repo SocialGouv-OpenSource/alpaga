@@ -10,6 +10,7 @@ import {
   loadMembers,
   openChannel,
   openModal,
+  openPanel,
   removeMember,
   setMemberRole,
   openThread,
@@ -23,9 +24,9 @@ import {
 import type { Member, MemberRole, Members, Message } from "../lib/types";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
-import { IconClose, IconLock, IconMore } from "./icons";
+import { IconClose, IconLock, IconMore, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows } from "./Messages";
-import { Avatar } from "./ui";
+import { Avatar, EmptyState } from "./ui";
 
 function Panel({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
   return (
@@ -144,6 +145,8 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
       <Composer
         draftKey={tlKey(roomId, rootId)}
         focusKey={rootId}
+        roomId={roomId}
+        threadRoot={rootId}
         label="Répondre dans le fil"
         placeholder="Répondre dans le fil…"
         onSend={(body) => void send(roomId, rootId, body)}
@@ -154,8 +157,31 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
 
 // ---------------------------------------------------------------- recherche
 
+/** Texte à chercher demandé ailleurs (« Aller à… »), repris par le panneau qui s'ouvre. */
+let asked = "";
+const ASK = "alpaga-search";
+
+/** Ouvre la recherche dans les messages sur `text` (ou la met à jour si elle est ouverte). */
+export function searchMessages(text: string) {
+  asked = text;
+  if (getState().rhs?.kind !== "search") openPanel("search");
+  window.dispatchEvent(new CustomEvent<string>(ASK, { detail: text }));
+}
+
 export function SearchPanel() {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => {
+    const text = asked;
+    asked = "";
+    return text;
+  });
+  useEffect(() => {
+    const onAsk = (e: Event) => {
+      asked = "";
+      setQuery((e as CustomEvent<string>).detail);
+    };
+    window.addEventListener(ASK, onAsk);
+    return () => window.removeEventListener(ASK, onAsk);
+  }, []);
   const timelines = useStore((s) => s.timelines);
   const mode = useStore((s) => s.mode);
   const results = useMemo(() => {
@@ -206,7 +232,7 @@ export function SearchPanel() {
             query={query.trim()}
           />
         ))}
-        {!short && results.length === 0 && <p className="empty">Aucun message ne correspond.</p>}
+        {!short && results.length === 0 && <EmptyState pose="perplexe">Aucun message ne correspond.</EmptyState>}
       </div>
     </Panel>
   );
@@ -261,7 +287,7 @@ export function MentionsPanel() {
           />
         ))}
         {mentioned.length === 0 && unreadRooms.length === 0 && (
-          <p className="empty">Personne ne vous a mentionné récemment.</p>
+          <EmptyState pose="coucou">Personne ne vous a mentionné récemment.</EmptyState>
         )}
       </div>
     </Panel>
@@ -300,11 +326,11 @@ function SavedPanel() {
           />
         ))}
         {saved.length === 0 && (
-          <p className="empty">
+          <EmptyState pose="cafe">
             {IS_MOBILE
               ? "Appuyez longuement sur un message, puis « Enregistrer », pour le retrouver ici."
               : "Survolez un message et cliquez sur le signet pour le retrouver ici."}
-          </p>
+          </EmptyState>
         )}
       </div>
     </Panel>
@@ -489,9 +515,11 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
               <button
                 type="button"
                 className="btn btn-primary members-invite"
+                title="Inviter des personnes dans ce canal"
                 onClick={() => openModal("invite", roomId)}
               >
-                Inviter des personnes
+                <IconUserPlus size={16} />
+                Inviter
               </button>
             )}
             {info && !info.canInvite && (

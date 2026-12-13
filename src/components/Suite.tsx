@@ -91,12 +91,12 @@ function LinkCard({ card }: { card: Card }) {
       </div>
       <button
         type="button"
-        className={`btn btn-sm ${service.id === "visio" ? "btn-primary" : "btn-secondary"}`}
+        className={`btn btn-sm btn-icon ${service.id === "visio" ? "btn-primary" : "btn-secondary"}`}
         aria-label={`${service.action} : ${title}`}
-        title={`${card.href} (navigateur)`}
+        title={`${service.action} : ${card.href} (navigateur)`}
         onClick={() => openExternal(card.href)}
       >
-        {service.action}
+        {service.id === "visio" ? <IconVideo size={16} /> : <IconExternal size={16} />}
       </button>
     </div>
   );
@@ -157,9 +157,7 @@ export function VisioButton({ c }: { c: Channel }) {
         title={`Rejoindre la salle ${room} (navigateur)`}
         onClick={() => openExternal(visio.href)}
       >
-        <IconVideo size={16} />
-        <span className="head-visio-long">Rejoindre la visio</span>
-        <span className="head-visio-short">Visio</span>
+        <IconVideo size={17} />
       </button>
       <button
         type="button"
