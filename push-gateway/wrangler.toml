@@ -1,0 +1,15 @@
+# Passerelle de notifications push d'Alpaga, sur Cloudflare Workers (offre gratuite).
+# Déploiement : voir README.md dans ce dossier.
+name = "alpaga-push"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+APNS_TEAM_ID = "76GBKHVK25"
+APNS_TOPIC = "fr.gouv.social.alpaga"
+# Identifiant de la clé APNs (Key ID, affiché dans le compte développeur Apple).
+APNS_KEY_ID = "N2DM27T956"
+
+# La clé elle-même (.p8) est un secret, jamais dans le dépôt :
+#   npx wrangler secret put APNS_KEY < AuthKey_XXXXXXXXXX.p8

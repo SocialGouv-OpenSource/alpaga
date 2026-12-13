@@ -91,6 +91,8 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
 use url::Url;
 
+#[cfg(target_os = "ios")]
+use crate::push;
 use crate::{
     model::*,
     notifications::{self, Alerts},
@@ -479,12 +481,15 @@ impl MatrixService {
             .unwrap_or_else(|| localpart(&user_id));
         let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
         *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
-        let tasks = vec![
+        #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
+        let mut tasks = vec![
             tauri::async_runtime::spawn(self.clone().rooms_task(client.clone(), sync.clone(), spaces.clone())),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().session_watch_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
         ];
+        #[cfg(target_os = "ios")]
+        tasks.push(tauri::async_runtime::spawn(self.clone().push_task(client.clone())));
         *self.active.lock().await =
             Some(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
         Ok(())
@@ -497,6 +502,34 @@ impl MatrixService {
         let sync = self.active.lock().await.as_ref().map(|active| active.sync.clone());
         if let Some(sync) = sync {
             sync.start().await;
+        }
+    }
+
+    /// iPhone : déclare au serveur l'abonnement aux notifications push dès
+    /// qu'Apple a donné le jeton de l'appareil, et de nouveau s'il change.
+    #[cfg(target_os = "ios")]
+    async fn push_task(self: Arc<Self>, client: Client) {
+        if push::GATEWAY_URL.is_empty() {
+            return;
+        }
+        push::register(&self.app);
+        let mut token = push::token();
+        loop {
+            let pushkey = token.borrow_and_update().clone();
+            if let Some(pushkey) = pushkey {
+                match push::set_pusher(&client, pushkey, device_name()).await {
+                    Ok(()) => tracing::info!("notifications push activées"),
+                    Err(e) => {
+                        tracing::warn!("abonnement aux notifications non déclaré : {e:#}");
+                        // Nouvel essai dans une minute, ou dès que le jeton change.
+                        let _ = tokio::time::timeout(Duration::from_secs(60), token.changed()).await;
+                        continue;
+                    }
+                }
+            }
+            if token.changed().await.is_err() {
+                return;
+            }
         }
     }
 
@@ -876,6 +909,8 @@ impl MatrixService {
         }
         storage::clear();
         self.alerts.session_ended();
+        #[cfg(target_os = "ios")]
+        push::session_ended();
         *self.me.lock().unwrap() = None;
         *self.rooms.lock().unwrap() = RoomsUpdate::default();
         self.access_rules.lock().unwrap().clear();

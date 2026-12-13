@@ -81,6 +81,7 @@ dependencies = [
  "ndk-context",
  "objc2",
  "objc2-foundation",
+ "objc2-ui-kit",
  "objc2-user-notifications",
  "paranoid-android",
  "rustls-platform-verifier",

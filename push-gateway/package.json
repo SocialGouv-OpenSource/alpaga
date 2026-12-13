@@ -1,0 +1,12 @@
+{
+  "name": "alpaga-push-gateway",
+  "private": true,
+  "description": "Passerelle de notifications push d'Alpaga (API Push Gateway de Matrix vers APNs), sur Cloudflare Workers.",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "logs": "wrangler tail"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}

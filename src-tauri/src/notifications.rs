@@ -281,6 +281,11 @@ impl Alerts {
     }
 
     fn show(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool) {
+        // iPhone hors du premier plan : le push prévient déjà, une bannière d'ici ferait doublon.
+        #[cfg(target_os = "ios")]
+        if crate::push::delivers_in_background() {
+            return;
+        }
         #[cfg(target_os = "macos")]
         if mac::available() {
             mac::show(title, body, room_id, sound);
@@ -306,7 +311,8 @@ impl Alerts {
     }
 
     pub fn test(&self) {
-        self.show("Alpaga", "Les notifications fonctionnent sur cet ordinateur.", None, self.prefs().sound);
+        let here = if cfg!(mobile) { "ce téléphone" } else { "cet ordinateur" };
+        self.show("Alpaga", &format!("Les notifications fonctionnent sur {here}."), None, self.prefs().sound);
     }
 
     /// La fenêtre a été fermée : Alpaga reste ouvert pour prévenir. Sous
