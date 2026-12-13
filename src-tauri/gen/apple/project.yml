@@ -42,6 +42,8 @@ targets:
         buildPhase: resources
         type: folder
       - path: LaunchScreen.storyboard
+    # Tauri complète cet Info.plist à chaque build (version, Info.ios.plist, liens).
+    # xcodegen le réécrit d'après ces propriétés : le reprendre de git ensuite.
     info:
       path: alpaga_iOS/Info.plist
       properties:
@@ -59,8 +61,16 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         CFBundleShortVersionString: 0.1.0
         CFBundleVersion: "0.1.0"
+    # xcodegen réécrit ce fichier d'après ces propriétés.
     entitlements:
       path: alpaga_iOS/alpaga_iOS.entitlements
+      properties:
+        aps-environment: development
+        # Partagés avec l'extension de notification : le dossier de la base locale
+        # (app_group.rs) et le groupe de trousseau de la session. Ce groupe de
+        # trousseau est celui que l'app utilisait déjà, sous son propre identifiant.
+        com.apple.security.application-groups: [group.fr.gouv.social.alpaga]
+        keychain-access-groups: [$(AppIdentifierPrefix)fr.gouv.social.alpaga]
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full
@@ -85,6 +95,9 @@ targets:
       - sdk: Security.framework
       - sdk: UIKit.framework
       - sdk: WebKit.framework
+      # Extension de notification, rangée dans PlugIns/ de l'app.
+      - target: alpaga_NotificationService
+        embed: true
     preBuildScripts:
       - script: |
           npm run -- tauri ios xcode-script -v --platform "${PLATFORM_DISPLAY_NAME:?}" --sdk-root "${SDKROOT:?}" --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration "${CONFIGURATION:?}" ${FORCE_COLOR} ${ARCHS:?}
@@ -93,3 +106,55 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+
+  # Extension de notification (NotificationService/) : remplace « Nouveau message »
+  # par l'expéditeur, le canal et le texte. Sa bibliothèque Rust est dans
+  # src-tauri/notifications, construite par xcode.sh.
+  alpaga_NotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationService
+    # Ceux de l'app : sa base locale, dans le groupe d'apps, et sa session, dans
+    # son groupe de trousseau.
+    entitlements:
+      path: NotificationService/NotificationService.entitlements
+      properties:
+        com.apple.security.application-groups: [group.fr.gouv.social.alpaga]
+        keychain-access-groups: [$(AppIdentifierPrefix)fr.gouv.social.alpaga]
+    settings:
+      base:
+        PRODUCT_NAME: AlpagaNotifications
+        PRODUCT_BUNDLE_IDENTIFIER: fr.gouv.social.alpaga.notifications
+        DEVELOPMENT_TEAM: 76GBKHVK25
+        INFOPLIST_FILE: NotificationService/Info.plist
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: NotificationService/AlpagaNotifications.h
+        ENABLE_BITCODE: false
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+        ARCHS: [arm64]
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+        LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION)
+        OTHER_LDFLAGS: $(inherited) -lalpaga_notifications
+    dependencies:
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+    preBuildScripts:
+      - script: |
+          "${SRCROOT:?}/../../notifications/xcode.sh"
+        name: Build Rust Code (notifications)
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libalpaga_notifications.a
+    postBuildScripts:
+      - script: |
+          # Apple veut pour l'extension les numéros de version de l'app, que Tauri
+          # écrit dans son Info.plist avant chaque build.
+          app="${SRCROOT:?}/alpaga_iOS/Info.plist"
+          extension="${TARGET_BUILD_DIR:?}/${INFOPLIST_PATH:?}"
+          for cle in CFBundleShortVersionString CFBundleVersion; do
+            valeur=$(/usr/libexec/PlistBuddy -c "Print :$cle" "$app")
+            /usr/libexec/PlistBuddy -c "Set :$cle $valeur" "$extension"
+          done
+        name: Versions de l'app
+        basedOnDependencyAnalysis: false

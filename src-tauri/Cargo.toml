@@ -13,6 +13,11 @@ edition = "2024"
 name = "alpaga_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# iPhone : l'extension de notification (gen/apple/NotificationService) a sa propre
+# bibliothèque, qui partage Cargo.lock et le dossier target avec l'app.
+[workspace]
+members = ["notifications"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

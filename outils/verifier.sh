@@ -16,8 +16,8 @@ MANIFESTE=src-tauri/Cargo.toml
 etape() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 etape "Moteur : formatage (cargo fmt --check)"
-if ! cargo fmt --manifest-path "$MANIFESTE" --check; then
-  echo "Le moteur n'est pas formaté : lancer « cargo fmt --manifest-path $MANIFESTE », puis recommencer." >&2
+if ! cargo fmt --manifest-path "$MANIFESTE" --all --check; then
+  echo "Le moteur n'est pas formaté : lancer « cargo fmt --manifest-path $MANIFESTE --all », puis recommencer." >&2
   exit 1
 fi
 
@@ -53,9 +53,11 @@ if [ -n "$(npm pkg get scripts.test:navigateurs | tr -d '{}"\n ')" ]; then
 fi
 
 etape "Moteur : clippy, avertissements refusés"
-cargo clippy --manifest-path "$MANIFESTE" --all-targets --locked -- -D warnings
+# --workspace : aussi la bibliothèque de l'extension de notification de l'iPhone
+# (src-tauri/notifications), vide hors des plateformes d'Apple.
+cargo clippy --manifest-path "$MANIFESTE" --workspace --all-targets --locked -- -D warnings
 
 etape "Moteur : tests"
-cargo test --manifest-path "$MANIFESTE" --locked
+cargo test --manifest-path "$MANIFESTE" --workspace --locked
 
 printf '\n\033[1mTout est bon.\033[0m\n'

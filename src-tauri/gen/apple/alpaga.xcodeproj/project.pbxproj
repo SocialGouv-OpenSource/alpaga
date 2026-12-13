@@ -8,8 +8,10 @@
 
 /* Begin PBXBuildFile section */
 		01D32E1BDF9EC691C9DDFDD6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 209E2BF4F28927AAD140FF15 /* Assets.xcassets */; };
+		0251DAF492578240804696F0 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 13809EB6B28569C5C20BCF49 /* SystemConfiguration.framework */; };
 		0327B25EF6870D027015520E /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 554746363191FFDA46D294ED /* assets */; };
 		2E1621E238E7820B10B3F3D6 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 908244762BF7CFC551AB628F /* WebKit.framework */; };
+		39CF1C4DC177E6E836429BBE /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F54F6058A6ABC1A52186AEA /* NotificationService.swift */; };
 		44208FFFD102F927067B5C5B /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5BC81E194962CFF25853E901 /* Metal.framework */; };
 		75A6BE22D267C3F4ABC95190 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BBE16B520888DAD10B3F4739 /* UIKit.framework */; };
 		7F040286036E2F6F62F4FAB0 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4F28D292947FCFC1ADA835FA /* MetalKit.framework */; };
@@ -18,22 +20,56 @@
 		A140EA6265F7DC3BE7B81CC7 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BADF9C1F829BEA8696E39C6B /* Security.framework */; };
 		B42A051116A5B503D3B88AC7 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 95D95B8D41803CC60DC1B0DD /* LaunchScreen.storyboard */; };
 		BEF47BAA6C830DC1AAB4A9D6 /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 802FBF81803A541421401E4F /* libapp.a */; };
+		C673489D71E8B0AA4EADBE36 /* alpaga_NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 12DFDCDECC08E26351064BFD /* alpaga_NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		CA2D0D5A23DA56EBDA5F6672 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = A53721D4880140E6265FDD49 /* main.mm */; };
+		D18818F646008F35E6B726C3 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BADF9C1F829BEA8696E39C6B /* Security.framework */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		400D21424ACABF4649D3C4C5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 29A176ABB6538A582454F748 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 85CB4E1DBE75A7C834F99591;
+			remoteInfo = alpaga_NotificationService;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		48B86E02A6E2A832CBDB75BB /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C673489D71E8B0AA4EADBE36 /* alpaga_NotificationService.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		12DFDCDECC08E26351064BFD /* alpaga_NotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = alpaga_NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		13809EB6B28569C5C20BCF49 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		13A67B02C5E5D1DA73AEE0D0 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 		1495FE9D84316E9B25909EDE /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
 		209E2BF4F28927AAD140FF15 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		24F48ED98BA3089BE7EE35D6 /* storage.rs */ = {isa = PBXFileReference; path = storage.rs; sourceTree = "<group>"; };
 		27FB2323D674D46ABD01BCF9 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
+		2B56048D81FEF02475BE1FEF /* sending.rs */ = {isa = PBXFileReference; path = sending.rs; sourceTree = "<group>"; };
+		2D9980AE868501CDF8CC3B0D /* apercu.rs */ = {isa = PBXFileReference; path = apercu.rs; sourceTree = "<group>"; };
 		3CA3107A6F562AF47E413679 /* model.rs */ = {isa = PBXFileReference; path = model.rs; sourceTree = "<group>"; };
 		3ED474C265A7010E25033122 /* sections.rs */ = {isa = PBXFileReference; path = sections.rs; sourceTree = "<group>"; };
 		460EAC5C8070236DF7CA8243 /* media.rs */ = {isa = PBXFileReference; path = media.rs; sourceTree = "<group>"; };
 		492BAA36A0D988F7A8C1E665 /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
+		4E5EFC915B6A95651A7F4216 /* push.rs */ = {isa = PBXFileReference; path = push.rs; sourceTree = "<group>"; };
 		4F28D292947FCFC1ADA835FA /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
+		4F54F6058A6ABC1A52186AEA /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		54378AC6157C09993BD5AF27 /* AlpagaNotifications.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AlpagaNotifications.h; sourceTree = "<group>"; };
 		554746363191FFDA46D294ED /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
 		5BC81E194962CFF25853E901 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		665239FF0D06C12BF0C77382 /* edits.rs */ = {isa = PBXFileReference; path = edits.rs; sourceTree = "<group>"; };
 		76EDF5D0D7569B0D6EDE35E7 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		782EFADAB6CBF21B784229B8 /* alpaga_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = alpaga_iOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7CF21FD6A151BD9B3D86ABB5 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
@@ -42,14 +78,29 @@
 		84AA254172D899755021B65D /* icons.rs */ = {isa = PBXFileReference; path = icons.rs; sourceTree = "<group>"; };
 		908244762BF7CFC551AB628F /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		95D95B8D41803CC60DC1B0DD /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
+		9CC98354290DE204536F018B /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
 		A53721D4880140E6265FDD49 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
 		BADF9C1F829BEA8696E39C6B /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		BBE16B520888DAD10B3F4739 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
 		BDD0786C949F2C71C02765C3 /* matrix.rs */ = {isa = PBXFileReference; path = matrix.rs; sourceTree = "<group>"; };
+		C13BD9DBD6709B5B8EB65382 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		C41CBC7190FEEBA2CBA02998 /* appearance.rs */ = {isa = PBXFileReference; path = appearance.rs; sourceTree = "<group>"; };
+		CBD1A66AA48E873360B9D9F1 /* app_group.rs */ = {isa = PBXFileReference; path = app_group.rs; sourceTree = "<group>"; };
 		CCD6B1720C7149B316B33450 /* alpaga_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = alpaga_iOS.entitlements; sourceTree = "<group>"; };
+		D3FEEADC22B9549EBF40FEC4 /* compose.rs */ = {isa = PBXFileReference; path = compose.rs; sourceTree = "<group>"; };
+		DA688003078029229C666EBA /* threads.rs */ = {isa = PBXFileReference; path = threads.rs; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		2CBE54EDA626085E841F2AE7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D18818F646008F35E6B726C3 /* Security.framework in Frameworks */,
+				0251DAF492578240804696F0 /* SystemConfiguration.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D5C641DEB0313D2FAE98D3E0 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -71,6 +122,9 @@
 		003036378599D7DEC4EAAC1A /* src */ = {
 			isa = PBXGroup;
 			children = (
+				2D9980AE868501CDF8CC3B0D /* apercu.rs */,
+				CBD1A66AA48E873360B9D9F1 /* app_group.rs */,
+				C41CBC7190FEEBA2CBA02998 /* appearance.rs */,
 				84AA254172D899755021B65D /* icons.rs */,
 				492BAA36A0D988F7A8C1E665 /* lib.rs */,
 				27FB2323D674D46ABD01BCF9 /* main.rs */,
@@ -78,8 +132,10 @@
 				460EAC5C8070236DF7CA8243 /* media.rs */,
 				3CA3107A6F562AF47E413679 /* model.rs */,
 				83659BC0C3237C8CFB057972 /* notifications.rs */,
+				4E5EFC915B6A95651A7F4216 /* push.rs */,
 				3ED474C265A7010E25033122 /* sections.rs */,
 				24F48ED98BA3089BE7EE35D6 /* storage.rs */,
+				51AB3811963DFB49585D9816 /* matrix */,
 			);
 			name = src;
 			path = ../../src;
@@ -100,6 +156,17 @@
 			path = Sources;
 			sourceTree = "<group>";
 		};
+		51AB3811963DFB49585D9816 /* matrix */ = {
+			isa = PBXGroup;
+			children = (
+				D3FEEADC22B9549EBF40FEC4 /* compose.rs */,
+				665239FF0D06C12BF0C77382 /* edits.rs */,
+				2B56048D81FEF02475BE1FEF /* sending.rs */,
+				DA688003078029229C666EBA /* threads.rs */,
+			);
+			path = matrix;
+			sourceTree = "<group>";
+		};
 		5D7B883FAC64298CFE5BD077 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
@@ -109,6 +176,7 @@
 				4F28D292947FCFC1ADA835FA /* MetalKit.framework */,
 				13A67B02C5E5D1DA73AEE0D0 /* QuartzCore.framework */,
 				BADF9C1F829BEA8696E39C6B /* Security.framework */,
+				13809EB6B28569C5C20BCF49 /* SystemConfiguration.framework */,
 				BBE16B520888DAD10B3F4739 /* UIKit.framework */,
 				908244762BF7CFC551AB628F /* WebKit.framework */,
 			);
@@ -123,6 +191,7 @@
 				95D95B8D41803CC60DC1B0DD /* LaunchScreen.storyboard */,
 				BB2399FAC0045645707F55EB /* alpaga_iOS */,
 				1560AE2FF5CBF60A787EB10D /* Externals */,
+				C3126B114D2AB7BA462B848D /* NotificationService */,
 				38F494A60B290B29CA7D2174 /* Sources */,
 				003036378599D7DEC4EAAC1A /* src */,
 				5D7B883FAC64298CFE5BD077 /* Frameworks */,
@@ -137,6 +206,17 @@
 				76EDF5D0D7569B0D6EDE35E7 /* Info.plist */,
 			);
 			path = alpaga_iOS;
+			sourceTree = "<group>";
+		};
+		C3126B114D2AB7BA462B848D /* NotificationService */ = {
+			isa = PBXGroup;
+			children = (
+				54378AC6157C09993BD5AF27 /* AlpagaNotifications.h */,
+				C13BD9DBD6709B5B8EB65382 /* Info.plist */,
+				9CC98354290DE204536F018B /* NotificationService.entitlements */,
+				4F54F6058A6ABC1A52186AEA /* NotificationService.swift */,
+			);
+			path = NotificationService;
 			sourceTree = "<group>";
 		};
 		C3557557B9F0DFC078A09CFF /* bindings */ = {
@@ -160,6 +240,7 @@
 			isa = PBXGroup;
 			children = (
 				782EFADAB6CBF21B784229B8 /* alpaga_iOS.app */,
+				12DFDCDECC08E26351064BFD /* alpaga_NotificationService.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -175,10 +256,12 @@
 				8B0ED6F58C03E489494E33E6 /* Sources */,
 				AF12063732795096EA04C59E /* Resources */,
 				D5C641DEB0313D2FAE98D3E0 /* Frameworks */,
+				48B86E02A6E2A832CBDB75BB /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				7389EB879D77BF9CA40F54F5 /* PBXTargetDependency */,
 			);
 			name = alpaga_iOS;
 			packageProductDependencies = (
@@ -186,6 +269,26 @@
 			productName = alpaga_iOS;
 			productReference = 782EFADAB6CBF21B784229B8 /* alpaga_iOS.app */;
 			productType = "com.apple.product-type.application";
+		};
+		85CB4E1DBE75A7C834F99591 /* alpaga_NotificationService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E504C62E475EA911D10411D7 /* Build configuration list for PBXNativeTarget "alpaga_NotificationService" */;
+			buildPhases = (
+				A6F2978A66AFA96DA280564C /* Build Rust Code (notifications) */,
+				1FB8099FEDF523CB6046E705 /* Sources */,
+				2CBE54EDA626085E841F2AE7 /* Frameworks */,
+				E4B2A7353686D42246C6EBE6 /* Versions de l'app */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = alpaga_NotificationService;
+			packageProductDependencies = (
+			);
+			productName = alpaga_NotificationService;
+			productReference = 12DFDCDECC08E26351064BFD /* alpaga_NotificationService.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -197,6 +300,9 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					480D8B8E765AB3628E4BCAB3 = {
+						DevelopmentTeam = 76GBKHVK25;
+					};
+					85CB4E1DBE75A7C834F99591 = {
 						DevelopmentTeam = 76GBKHVK25;
 					};
 				};
@@ -216,6 +322,7 @@
 			projectRoot = "";
 			targets = (
 				480D8B8E765AB3628E4BCAB3 /* alpaga_iOS */,
+				85CB4E1DBE75A7C834F99591 /* alpaga_NotificationService */,
 			);
 		};
 /* End PBXProject section */
@@ -255,9 +362,56 @@
 			shellPath = /bin/sh;
 			shellScript = "npm run -- tauri ios xcode-script -v --platform \"${PLATFORM_DISPLAY_NAME:?}\" --sdk-root \"${SDKROOT:?}\" --framework-search-paths \"${FRAMEWORK_SEARCH_PATHS:?}\" --header-search-paths \"${HEADER_SEARCH_PATHS:?}\" --gcc-preprocessor-definitions \"${GCC_PREPROCESSOR_DEFINITIONS:-}\" --configuration \"${CONFIGURATION:?}\" ${FORCE_COLOR} ${ARCHS:?}\n";
 		};
+		A6F2978A66AFA96DA280564C /* Build Rust Code (notifications) */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Rust Code (notifications)";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/Externals/arm64/${CONFIGURATION}/libalpaga_notifications.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${SRCROOT:?}/../../notifications/xcode.sh\"\n";
+		};
+		E4B2A7353686D42246C6EBE6 /* Versions de l'app */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Versions de l'app";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# Apple veut pour l'extension les numéros de version de l'app, que Tauri\n# écrit dans son Info.plist avant chaque build.\napp=\"${SRCROOT:?}/alpaga_iOS/Info.plist\"\nextension=\"${TARGET_BUILD_DIR:?}/${INFOPLIST_PATH:?}\"\nfor cle in CFBundleShortVersionString CFBundleVersion; do\n  valeur=$(/usr/libexec/PlistBuddy -c \"Print :$cle\" \"$app\")\n  /usr/libexec/PlistBuddy -c \"Set :$cle $valeur\" \"$extension\"\ndone\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		1FB8099FEDF523CB6046E705 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				39CF1C4DC177E6E836429BBE /* NotificationService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8B0ED6F58C03E489494E33E6 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -268,7 +422,43 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		7389EB879D77BF9CA40F54F5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 85CB4E1DBE75A7C834F99591 /* alpaga_NotificationService */;
+			targetProxy = 400D21424ACABF4649D3C4C5 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		08109B42A83808E567DE7B1B /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = (
+					arm64,
+				);
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				DEVELOPMENT_TEAM = 76GBKHVK25;
+				ENABLE_BITCODE = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION)";
+				OTHER_LDFLAGS = "$(inherited) -lalpaga_notifications";
+				PRODUCT_BUNDLE_IDENTIFIER = fr.gouv.social.alpaga.notifications;
+				PRODUCT_NAME = AlpagaNotifications;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = NotificationService/AlpagaNotifications.h;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = debug;
+		};
 		4098CA7C4DBF4C46C3315FA7 /* release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -298,6 +488,34 @@
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
+			};
+			name = release;
+		};
+		44D8A66DEE2016911259B9A5 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = (
+					arm64,
+				);
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				DEVELOPMENT_TEAM = 76GBKHVK25;
+				ENABLE_BITCODE = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION)";
+				OTHER_LDFLAGS = "$(inherited) -lalpaga_notifications";
+				PRODUCT_BUNDLE_IDENTIFIER = fr.gouv.social.alpaga.notifications;
+				PRODUCT_NAME = AlpagaNotifications;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = NotificationService/AlpagaNotifications.h;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = release;
 		};
@@ -469,6 +687,15 @@
 			buildConfigurations = (
 				4F66A05875594A75042A973F /* debug */,
 				4098CA7C4DBF4C46C3315FA7 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		E504C62E475EA911D10411D7 /* Build configuration list for PBXNativeTarget "alpaga_NotificationService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				08109B42A83808E567DE7B1B /* debug */,
+				44D8A66DEE2016911259B9A5 /* release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = debug;

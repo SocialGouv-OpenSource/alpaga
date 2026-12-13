@@ -91,7 +91,7 @@ jobs:
           components: clippy, rustfmt
 
       - name: Formatage (cargo fmt)
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: Bibliothèques système de Tauri
         run: |
@@ -106,7 +106,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        # --workspace : aussi la bibliothèque de l'extension de notification de l'iPhone,
+        # vide sous Linux.
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Tests
-        run: cargo test --locked
+        run: cargo test --workspace --locked

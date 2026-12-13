@@ -10,6 +10,7 @@ mod matrix;
 mod media;
 mod model;
 mod notifications;
+mod preview;
 #[cfg(target_os = "ios")]
 mod push;
 mod sections;

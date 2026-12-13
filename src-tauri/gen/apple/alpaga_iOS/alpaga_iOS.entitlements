@@ -4,9 +4,6 @@
 <dict>
 	<key>aps-environment</key>
 	<string>development</string>
-	<!-- Partagés avec l'extension de notification : le dossier de la base locale
-	     (app_group.rs) et le groupe de trousseau de la session. Ce groupe de
-	     trousseau est celui que l'app utilisait déjà, sous son propre identifiant. -->
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.fr.gouv.social.alpaga</string>

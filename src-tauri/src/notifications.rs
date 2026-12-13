@@ -15,13 +15,7 @@ use matrix_sdk::{
     deserialized_responses::RawAnySyncOrStrippedTimelineEvent,
     ruma::{
         UserId,
-        events::{
-            AnyStrippedStateEvent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
-            room::{
-                member::MembershipState,
-                message::{MessageType, Relation},
-            },
-        },
+        events::{AnyStrippedStateEvent, AnySyncTimelineEvent, room::member::MembershipState},
         push::Action,
         serde::Raw,
     },
@@ -39,6 +33,7 @@ use tauri_plugin_notification::NotificationExt;
 #[cfg(desktop)]
 use crate::icons;
 use crate::model::RoomsUpdate;
+use crate::preview;
 
 #[cfg(desktop)]
 const TRAY: &str = "main";
@@ -84,15 +79,6 @@ struct Session {
     started_ms: u64,
     /// Salons connus au lancement : leurs invitations ne sont pas nouvelles.
     known: HashSet<String>,
-}
-
-/// Ce que dit un message, pour sa bannière.
-enum What {
-    Says(String),
-    /// « a envoyé une image », ou le texte d'un /me.
-    Does(String),
-    /// Contenu illisible : message chiffré dont la clé manque encore.
-    Hidden,
 }
 
 pub struct Alerts {
@@ -214,7 +200,7 @@ impl Alerts {
                 if event.sender() == room.own_user_id() || !self.fresh(event.origin_server_ts().0.into()) {
                     return;
                 }
-                let Some(what) = describe(&event) else { return };
+                let Some(what) = preview::describe(&event) else { return };
                 // Un message ordinaire de canal ne fait que la pastille, sauf
                 // règle posée par la personne (mot-clé, « tous les messages »).
                 if !(highlight || loud || targets > 0 || chosen_by_user(&room, raw).await) {
@@ -224,7 +210,7 @@ impl Alerts {
                     return;
                 }
                 let sender = member_name(&room, event.sender()).await;
-                compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
+                preview::compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
             }
             RawAnySyncOrStrippedTimelineEvent::Stripped(raw) => {
                 let Ok(AnyStrippedStateEvent::RoomMember(member)) = raw.deserialize() else { return };
@@ -236,12 +222,8 @@ impl Alerts {
                     return;
                 }
                 let inviter = member_name(&room, &member.sender).await;
-                if member.content.is_direct == Some(true) {
-                    (inviter, "Vous invite à une conversation privée".to_owned())
-                } else {
-                    let place = if room.is_space() { "cette équipe" } else { "ce canal" };
-                    (room_name(&room).await, format!("{inviter} vous invite à rejoindre {place}"))
-                }
+                let direct = member.content.is_direct == Some(true);
+                preview::invitation(&inviter, &room_name(&room).await, direct, room.is_space())
             }
         };
         tracing::debug!(%room_id, highlight, direct = targets > 0, "bannière");
@@ -442,58 +424,6 @@ async fn chosen_by_user(room: &Room, event: &Raw<AnySyncTimelineEvent>) -> bool 
     rules.get_match(event, &context).await.is_some_and(|rule| !rule.is_server_default())
 }
 
-fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
-    let AnySyncTimelineEvent::MessageLike(event) = event else { return None };
-    let what = match event {
-        AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(message)) => {
-            // Modification d'un message déjà signalé.
-            if matches!(message.content.relates_to, Some(Relation::Replacement(_))) {
-                return None;
-            }
-            match &message.content.msgtype {
-                MessageType::Image(_) => What::Does("a envoyé une image".to_owned()),
-                MessageType::Video(_) => What::Does("a envoyé une vidéo".to_owned()),
-                MessageType::Audio(_) => What::Does("a envoyé un message audio".to_owned()),
-                MessageType::File(_) => What::Does("a envoyé un fichier".to_owned()),
-                MessageType::Location(_) => What::Does("a partagé une position".to_owned()),
-                MessageType::Emote(emote) => What::Does(clean(&emote.body)),
-                other => What::Says(clean(other.body())),
-            }
-        }
-        AnySyncMessageLikeEvent::Sticker(_) => What::Does("a envoyé un autocollant".to_owned()),
-        AnySyncMessageLikeEvent::RoomEncrypted(_) => What::Hidden,
-        _ => return None,
-    };
-    Some(match what {
-        What::Says(text) | What::Does(text) if text.is_empty() => What::Hidden,
-        what => what,
-    })
-}
-
-/// Texte sur une ligne, sans la citation d'une réponse, coupé s'il est long.
-fn clean(body: &str) -> String {
-    let body = match body.split_once("\n\n") {
-        Some((quote, reply)) if quote.starts_with("> <") && quote.lines().all(|line| line.starts_with('>')) => reply,
-        _ => body,
-    };
-    let text = body.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.chars().count() > 200 { format!("{}…", text.chars().take(199).collect::<String>()) } else { text }
-}
-
-/// Titre et texte de la bannière d'un message.
-fn compose(what: What, sender: &str, room: &str, one_to_one: bool, highlight: bool, preview: bool) -> (String, String) {
-    let title = if one_to_one { sender } else { room };
-    let body = match what {
-        What::Says(text) if preview && one_to_one => text,
-        What::Says(text) if preview => format!("{sender}\u{a0}: {text}"),
-        What::Does(action) if preview => format!("{sender} {action}"),
-        _ if one_to_one => "Nouveau message".to_owned(),
-        _ if highlight => format!("{sender} vous mentionne"),
-        _ => format!("Nouveau message de {sender}"),
-    };
-    (title.to_owned(), body)
-}
-
 async fn member_name(room: &Room, user_id: &UserId) -> String {
     match room.get_member_no_sync(user_id).await {
         Ok(Some(member)) => member.name().to_owned(),
@@ -507,39 +437,6 @@ async fn room_name(room: &Room) -> String {
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reply_quote_is_dropped() {
-        assert_eq!(clean("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), "Oui, à 14 h");
-        assert_eq!(clean("> une vraie citation\n\nma réponse"), "> une vraie citation ma réponse");
-        assert_eq!(clean("  plusieurs\n lignes  "), "plusieurs lignes");
-        assert_eq!(clean(&"a".repeat(300)).chars().count(), 200);
-    }
-
-    #[test]
-    fn banner_texts() {
-        let says = || What::Says("On se voit ?".to_owned());
-        assert_eq!(compose(says(), "Julie", "DNU", true, false, true), ("Julie".into(), "On se voit ?".into()));
-        assert_eq!(
-            compose(says(), "Julie", "DNU", false, true, true),
-            ("DNU".into(), "Julie\u{a0}: On se voit ?".into())
-        );
-        assert_eq!(compose(says(), "Julie", "DNU", false, true, false), ("DNU".into(), "Julie vous mentionne".into()));
-        assert_eq!(compose(says(), "Julie", "DNU", true, false, false), ("Julie".into(), "Nouveau message".into()));
-        assert_eq!(
-            compose(What::Does("a envoyé une image".into()), "Julie", "DNU", false, false, true),
-            ("DNU".into(), "Julie a envoyé une image".into())
-        );
-        assert_eq!(
-            compose(What::Hidden, "Julie", "DNU", false, false, true),
-            ("DNU".into(), "Nouveau message de Julie".into())
-        );
-    }
 }
 
 /// Mac : bannières par UNUserNotificationCenter. Le greffon de Tauri passe par
