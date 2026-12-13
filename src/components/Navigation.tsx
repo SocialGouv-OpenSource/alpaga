@@ -241,7 +241,7 @@ function TeamMenu({ teamId, name, sub }: { teamId: string; name: string; sub: st
 
 // ---------------------------------------------------------------- canaux
 
-interface SidebarSection {
+export interface SidebarSection {
   id: string;
   label: string;
   items: Channel[];
@@ -256,7 +256,7 @@ interface SidebarSection {
  * Favoris en tête, Basse priorité en bas, et entre les deux, dans l’ordre
  * enregistré, les sections personnelles, Canaux et Messages directs.
  */
-function buildSections(channels: Channel[], teamId: string, sections: Section[], order: string[], teams: Team[]) {
+export function buildSections(channels: Channel[], teamId: string, sections: Section[], order: string[], teams: Team[]) {
   const visible = channels.filter((c) => inTeam(c, teamId));
   const invites = visible.filter((c) => c.invited);
   const custom = new Map(sections.map((x) => [x.id, x]));

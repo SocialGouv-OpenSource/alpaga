@@ -1,0 +1,249 @@
+// Feuilles d’actions (bas de l’écran) : message (appui long), canal, équipe.
+
+import { useState, type ReactNode } from "react";
+import {
+  IconBookmark,
+  IconCheck,
+  IconCopy,
+  IconFolder,
+  IconGrid,
+  IconPlus,
+  IconReply,
+  IconSettings,
+  IconUserPlus,
+  IconUsers,
+} from "../components/icons";
+import { copyText } from "../lib/clipboard";
+import { errorText, plainPreview } from "../lib/format";
+import {
+  canCreateChannels,
+  channelTitle,
+  getState,
+  isDirect,
+  notify,
+  openMembers,
+  openModal,
+  openChannel,
+  openThread,
+  placeChannel,
+  react,
+  savedKey,
+  sectionOrderOf,
+  toggleSaved,
+  tlKey,
+  useStore,
+} from "../lib/store";
+import type { Channel, Message, Section } from "../lib/types";
+import { closeSheet, useNav, type Sheet } from "./nav";
+import { IS_ANDROID } from "./platform";
+
+/** Android 13 et plus confirme lui-même chaque copie. */
+const SYSTEM_COPY_FEEDBACK = IS_ANDROID && Number(/Android (\d+)/.exec(navigator.userAgent)?.[1] ?? 0) >= 13;
+
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
+
+function Action({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="m-sheet-item"
+      onClick={() => {
+        closeSheet();
+        onClick();
+      }}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+}
+
+/** Le message visé, dans la timeline de la couche (fil) ou, à défaut, du canal. */
+function findMessage(roomId: string, threadRoot: string | null, id: string): { m: Message; threadRoot: string | null } | null {
+  const s = getState();
+  const inLayer = s.timelines[tlKey(roomId, threadRoot)]?.items.find((m) => m.id === id);
+  if (inLayer) return { m: inLayer, threadRoot };
+  const inChannel = s.timelines[tlKey(roomId, null)]?.items.find((m) => m.id === id);
+  return inChannel ? { m: inChannel, threadRoot: null } : null;
+}
+
+function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> }) {
+  // Suit les mises à jour (réactions) tant que la feuille est ouverte.
+  useStore((s) => s.timelines);
+  const found = findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId);
+  const saved = useStore((s) => (found ? s.saved.some((x) => x.key === savedKey(found.m)) : false));
+  if (!found) return null;
+  const { m, threadRoot } = found;
+  const canAct = !!m.eventId && m.kind !== "redacted";
+  return (
+    <>
+      <div className="m-sheet-preview">
+        <strong>{m.senderName}</strong>
+        <span className="ellipsis">{plainPreview(m.body)}</span>
+      </div>
+      {canAct && (
+        <div className="m-sheet-reactions" role="group" aria-label="Réagir">
+          {QUICK_REACTIONS.map((key) => {
+            const mine = m.reactions.some((r) => r.mine && r.key.replace(/️/g, "") === key.replace(/️/g, ""));
+            return (
+              <button
+                key={key}
+                type="button"
+                className={`m-sheet-emoji${mine ? " mine" : ""}`}
+                aria-label={mine ? `Retirer ${key}` : `Réagir ${key}`}
+                aria-pressed={mine}
+                onClick={() => {
+                  closeSheet();
+                  react(sheet.roomId, threadRoot, m, key);
+                }}
+              >
+                {key}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {canAct && !sheet.threadRoot && m.eventId && (
+        <Action icon={<IconReply size={20} />} label="Répondre dans le fil" onClick={() => void openThread(sheet.roomId, m.eventId as string)} />
+      )}
+      {m.body && (
+        <Action
+          icon={<IconCopy size={20} />}
+          label="Copier le texte"
+          onClick={() =>
+            copyText(m.body).then(
+              () => SYSTEM_COPY_FEEDBACK || notify("Texte copié."),
+              (e) => notify(errorText(e)),
+            )
+          }
+        />
+      )}
+      {canAct && (
+        <Action
+          icon={<IconBookmark size={20} />}
+          label={saved ? "Retirer des enregistrés" : "Enregistrer"}
+          onClick={() => toggleSaved(sheet.roomId, threadRoot, m)}
+        />
+      )}
+    </>
+  );
+}
+
+/** Où ranger un canal, dans l’ordre de la liste : Favoris, sections et Canaux, Basse priorité. */
+function placeChoices(c: Channel, sections: Section[], order: string[]) {
+  const current = c.favourite
+    ? "fav"
+    : c.section && sections.some((x) => x.id === c.section)
+      ? c.section
+      : c.lowPriority
+        ? "low"
+        : "none";
+  const home = isDirect(c) ? "Messages directs" : "Canaux";
+  const names = new Map(sections.map((x) => [x.id, x.name]));
+  const middle = order.flatMap((id) => {
+    if (id === "channels") return isDirect(c) ? [] : [{ id: "none", label: home }];
+    if (id === "dms") return isDirect(c) ? [{ id: "none", label: home }] : [];
+    const name = names.get(id);
+    return name ? [{ id, label: name }] : [];
+  });
+  return { current, choices: [{ id: "fav", label: "Favoris" }, ...middle, { id: "low", label: "Basse priorité" }] };
+}
+
+function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean }) {
+  const c = useStore((s) => s.channels.find((x) => x.id === roomId));
+  const sections = useStore((s) => s.sections);
+  const order = useStore(sectionOrderOf);
+  const [placing, setPlacing] = useState(false);
+  if (!c) return null;
+  const { current, choices } = placeChoices(c, sections, order);
+  const label = choices.find((x) => x.id === current)?.label ?? "";
+  if (placing)
+    return (
+      <>
+        <div className="m-sheet-title">Ranger {channelTitle(c)} dans</div>
+        {choices.map((choice) => (
+          <button
+            key={choice.id}
+            type="button"
+            className="m-sheet-item"
+            role="menuitemradio"
+            aria-checked={choice.id === current}
+            onClick={() => {
+              closeSheet();
+              if (choice.id !== current) void placeChannel(c.id, choice.id);
+            }}
+          >
+            <span className="m-sheet-check">{choice.id === current && <IconCheck size={18} />}</span>
+            {choice.label}
+          </button>
+        ))}
+        <Action icon={<IconPlus size={20} />} label="Nouvelle section…" onClick={() => openModal("new-section", c.id)} />
+      </>
+    );
+  // Depuis la liste, le canal n’est pas ouvert : les membres s’affichent une fois dedans.
+  const members = () => (fromList ? void openChannel(c.id, true).then(() => openMembers("channel", false)) : openMembers("channel", false));
+  return (
+    <>
+      <div className="m-sheet-title">{channelTitle(c)}</div>
+      {c.topic && <p className="m-sheet-topic">{c.topic}</p>}
+      {!c.invited && (
+        <button type="button" className="m-sheet-item" onClick={() => setPlacing(true)}>
+          <IconFolder size={20} />
+          <span className="m-sheet-grow">Ranger dans…</span>
+          <span className="m-sheet-value">{label}</span>
+        </button>
+      )}
+      {!c.invited && (
+        <Action icon={<IconUsers size={20} />} label={isDirect(c) ? "Participants" : "Membres du canal"} onClick={members} />
+      )}
+      {!isDirect(c) && !c.invited && (
+        <Action icon={<IconUserPlus size={20} />} label="Inviter des personnes" onClick={() => openModal("invite", c.id)} />
+      )}
+      {!c.invited && (
+        <Action
+          icon={<IconSettings size={20} />}
+          label={isDirect(c) ? "Paramètres" : "Paramètres du canal"}
+          onClick={() => openModal("settings", c.id)}
+        />
+      )}
+    </>
+  );
+}
+
+function TeamSheet({ teamId }: { teamId: string }) {
+  const team = useStore((s) => s.teams.find((t) => t.id === teamId));
+  if (!team) return null;
+  return (
+    <>
+      <div className="m-sheet-title">{team.name}</div>
+      <Action icon={<IconGrid size={20} />} label="Parcourir les canaux" onClick={() => openModal("browse")} />
+      {canCreateChannels() && <Action icon={<IconPlus size={20} />} label="Créer un canal" onClick={() => openModal("create")} />}
+      <Action icon={<IconUserPlus size={20} />} label="Inviter des personnes" onClick={() => openModal("invite", teamId)} />
+      <Action icon={<IconUsers size={20} />} label="Membres de l’équipe" onClick={() => openMembers("team", false)} />
+      <Action icon={<IconSettings size={20} />} label="Paramètres de l’équipe" onClick={() => openModal("settings", teamId)} />
+    </>
+  );
+}
+
+export function ActionSheet() {
+  const sheet = useNav((n) => n.sheet);
+  if (!sheet) return null;
+  return (
+    <div
+      className="m-sheet-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) closeSheet();
+      }}
+    >
+      <div className="m-sheet" role="menu">
+        <div className="m-sheet-grip" aria-hidden="true" />
+        {sheet.kind === "message" && <MessageSheet sheet={sheet} />}
+        {sheet.kind === "channel" && <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} />}
+        {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
+        <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
+          Annuler
+        </button>
+      </div>
+    </div>
+  );
+}

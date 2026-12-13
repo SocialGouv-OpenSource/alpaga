@@ -28,15 +28,19 @@ use matrix_sdk::{
     sync::Notification,
 };
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager};
+#[cfg(desktop)]
 use tauri::{
-    AppHandle, Emitter, Manager,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
 };
 use tauri_plugin_notification::NotificationExt;
 
-use crate::{icons, model::RoomsUpdate};
+#[cfg(desktop)]
+use crate::icons;
+use crate::model::RoomsUpdate;
 
+#[cfg(desktop)]
 const TRAY: &str = "main";
 /// Un message envoyé juste avant le lancement mérite encore sa bannière.
 const BEFORE_START_MS: u64 = 60_000;
@@ -153,6 +157,11 @@ impl Alerts {
     /// Début d'une synchronisation : ce qui la précède n'est pas signalé.
     pub fn session_started(&self, known: HashSet<String>) {
         *self.session.lock().unwrap() = Some(Session { started: Instant::now(), started_ms: now_ms(), known });
+        // Téléphone : les bannières demandent l'accord de la personne, une fois.
+        #[cfg(mobile)]
+        if let Err(e) = self.app.notification().request_permission() {
+            tracing::warn!("autorisation des notifications non demandée : {e}");
+        }
     }
 
     pub fn session_ended(&self) {
@@ -348,6 +357,7 @@ impl Alerts {
 }
 
 /// Icône près de l'horloge (Windows) ou dans la barre des menus (Mac).
+#[cfg(desktop)]
 pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Ouvrir Alpaga", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;

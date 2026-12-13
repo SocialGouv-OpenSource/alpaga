@@ -1,5 +1,6 @@
 //! Alpaga : client desktop pour Tchap, à l'ergonomie de Mattermost.
 
+#[cfg(desktop)]
 mod icons;
 mod matrix;
 mod media;
@@ -280,6 +281,10 @@ fn set_active_room(alerts: Notifications<'_>, room_id: Option<String>) {
 /// Remet la fenêtre au premier plan (retour du navigateur, second lancement,
 /// clic sur une notification ou sur l'icône de la barre des menus).
 pub(crate) fn show_main(app: &AppHandle) {
+    // Téléphone : le système ramène lui-même l'app au premier plan.
+    #[cfg(mobile)]
+    let _ = app;
+    #[cfg(desktop)]
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -287,15 +292,42 @@ pub(crate) fn show_main(app: &AppHandle) {
     }
 }
 
+/// Android : reqwest vérifie les certificats avec `rustls-platform-verifier`,
+/// qui interroge le système en Java. Il doit connaître la machine virtuelle et
+/// le contexte de l'app avant la première connexion ; sans quoi la connexion
+/// au serveur échoue. Le composant Java est ajouté par Gradle
+/// (`org.rustls:rustls-platform-verifier`, dans `gen/android/app/build.gradle.kts`).
+#[cfg(target_os = "android")]
+fn init_android_tls() {
+    let ctx = ndk_context::android_context();
+    // SAFETY : tao a rempli ndk-context au lancement de l'activité, avec la
+    // machine virtuelle et une référence globale au contexte de l'application,
+    // valables tant que le processus vit. `JObject` ne libère pas la référence.
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+    let result = vm.attach_current_thread(|env| {
+        let context = unsafe { jni::objects::JObject::from_raw(env, ctx.context().cast()) };
+        rustls_platform_verifier::android::init_with_env(env, context)
+    });
+    if let Err(e) = result {
+        tracing::error!("vérification des certificats indisponible : {e}");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("alpaga_lib=info,matrix_sdk=warn"));
+    #[cfg(not(target_os = "android"))]
+    tracing_subscriber::fmt().with_env_filter(filter).init();
+    // Android : la sortie standard n'est lue par personne ; les journaux vont dans logcat.
+    #[cfg(target_os = "android")]
     tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("alpaga_lib=info,matrix_sdk=warn")),
-        )
+        .with_env_filter(filter)
+        .with_ansi(false)
+        .with_writer(paranoid_android::AndroidLogMakeWriter::new("alpaga".into()))
         .init();
 
+    #[cfg_attr(mobile, allow(unused_mut))]
     let mut builder = tauri::Builder::default();
     // Une seule instance : un second lancement, ou sous Windows le lien de
     // retour de connexion, est transmis à l'instance déjà ouverte.
@@ -312,8 +344,16 @@ pub fn run() {
             let alerts = Arc::new(Alerts::new(app.handle().clone()));
             app.manage(alerts.clone());
             alerts.listen_clicks();
+            #[cfg(desktop)]
             if let Err(e) = notifications::tray(app.handle()) {
                 tracing::warn!("icône de la barre des menus indisponible : {e}");
+            }
+            // Android : la session est rangée dans le dossier privé de l'app,
+            // et les certificats des serveurs sont vérifiés par le système.
+            #[cfg(target_os = "android")]
+            {
+                storage::set_dir(app.path().app_data_dir()?);
+                init_android_tls();
             }
             let service = Arc::new(MatrixService::new(app.handle().clone(), alerts));
             app.manage(service.clone());
@@ -398,6 +438,12 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
                 show_main(_app);
+            }
+            // Téléphone : au retour au premier plan, la synchronisation reprend.
+            #[cfg(mobile)]
+            if let tauri::RunEvent::Resumed = _event {
+                let service = _app.state::<Arc<MatrixService>>().inner().clone();
+                tauri::async_runtime::spawn(async move { service.resume_sync().await });
             }
         });
 }

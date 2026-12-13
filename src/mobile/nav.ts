@@ -1,0 +1,45 @@
+// État propre à l’interface mobile : onglet affiché et feuille d’actions.
+// Le canal ouvert, le fil et les fenêtres restent dans le magasin commun (store.ts).
+
+import { useSyncExternalStore } from "react";
+
+export type Tab = "home" | "threads" | "mentions" | "search" | "account";
+
+/** Feuille d’actions qui monte du bas de l’écran. */
+export type Sheet =
+  | { kind: "message"; roomId: string; threadRoot: string | null; messageId: string }
+  | { kind: "channel"; roomId: string; fromList?: boolean }
+  | { kind: "team"; teamId: string };
+
+interface MobileState {
+  tab: Tab;
+  sheet: Sheet | null;
+}
+
+let state: MobileState = { tab: "home", sheet: null };
+const listeners = new Set<() => void>();
+
+function set(patch: Partial<MobileState>) {
+  state = { ...state, ...patch };
+  listeners.forEach((listener) => listener());
+}
+
+export const getNav = () => state;
+
+export function useNav<T>(selector: (s: MobileState) => T): T {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => selector(state),
+  );
+}
+
+export const setTab = (tab: Tab) => set({ tab });
+export const openSheet = (sheet: Sheet) => set({ sheet });
+export function closeSheet() {
+  set({ sheet: null });
+  // Le message ou le canal surligné pendant l’appui long redevient normal.
+  document.querySelectorAll(".pressed").forEach((el) => el.classList.remove("pressed"));
+}

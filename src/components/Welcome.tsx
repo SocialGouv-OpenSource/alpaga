@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { isTauri } from "../lib/links";
+import { IS_MOBILE } from "../mobile/platform";
 import { DEFAULT_SERVER, TCHAP_SERVERS } from "../lib/servers";
 import { sasLabel } from "../lib/sas";
 import {
@@ -30,7 +31,7 @@ function Brand() {
       </div>
       <div>
         <div className="brand-name">Alpaga</div>
-        <div className="brand-sub">Client de bureau pour Tchap</div>
+        <div className="brand-sub">{IS_MOBILE ? "Client mobile pour Tchap" : "Client de bureau pour Tchap"}</div>
       </div>
     </div>
   );
@@ -204,12 +205,28 @@ function VerificationSteps({ update }: { update: VerificationUpdate }) {
             text={update.stage === "requested" ? "En attente de votre autre appareil…" : "Préparation de la comparaison…"}
           />
           <p className="welcome-hint">
-            Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur : une demande de vérification s’y affiche.
+            {IS_MOBILE
+              ? "Ouvrez Tchap sur votre ordinateur ou sur un autre téléphone : une demande de vérification s’y affiche."
+              : "Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur : une demande de vérification s’y affiche."}{" "}
             Acceptez-la.
           </p>
           <button type="button" className="btn btn-secondary" onClick={cancelVerification}>
             Annuler
           </button>
+          {update.stage === "requested" && (
+            <>
+              {/* Un appareil qui ne connaît pas encore cette session (Tchap resté
+                  en arrière-plan sur un téléphone) ignore la demande : une fois
+                  Tchap ouvert là-bas, la renvoyer suffit. */}
+              <p className="welcome-hint">
+                Rien ne s’affiche ? Laissez Tchap ouvert sur l’autre appareil quelques secondes, puis renvoyez la
+                demande.
+              </p>
+              <button type="button" className="btn-link welcome-later" onClick={startVerification}>
+                Renvoyer la demande
+              </button>
+            </>
+          )}
         </div>
       );
     case "emojis":
@@ -281,8 +298,9 @@ function VerifySession({ error, onLater }: { error?: string | null; onLater: () 
   );
 }
 
-const VERIFY_INTRO =
-  "Pour lire vos messages chiffrés sur cet ordinateur, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre téléphone, par exemple), ou avec la clé de récupération de votre compte.";
+const VERIFY_INTRO = IS_MOBILE
+  ? "Pour lire vos messages chiffrés sur ce téléphone, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre ordinateur, par exemple), ou avec la clé de récupération de votre compte."
+  : "Pour lire vos messages chiffrés sur cet ordinateur, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre téléphone, par exemple), ou avec la clé de récupération de votre compte.";
 
 export function RecoveryScreen({ error }: { error?: string | null }) {
   return (

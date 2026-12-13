@@ -12,7 +12,7 @@ use std::{
         Arc, Mutex as StdMutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, anyhow};
@@ -481,6 +481,16 @@ impl MatrixService {
         Ok(())
     }
 
+    /// Retour au premier plan (téléphone) : relance la synchronisation que le
+    /// système a pu couper pendant que l'app était en arrière-plan.
+    #[cfg_attr(desktop, allow(dead_code))]
+    pub async fn resume_sync(&self) {
+        let sync = self.active.lock().await.as_ref().map(|active| active.sync.clone());
+        if let Some(sync) = sync {
+            sync.start().await;
+        }
+    }
+
     /// Suit l'état de vérification de la session : sans vérification, les
     /// autres appareils n'envoient plus les clés des nouveaux messages.
     async fn verification_task(self: Arc<Self>, client: Client) {
@@ -595,8 +605,19 @@ impl MatrixService {
     /// Demande à un autre appareil déjà connecté (Tchap sur le téléphone, par
     /// exemple) de confirmer cette session, par comparaison d'emojis.
     pub async fn verification_start(self: Arc<Self>) -> Result<()> {
-        let client = self.client().await?;
         self.verification_cancel().await;
+        let request = self.send_verification_request().await?;
+        self.verification_busy.store(true, Ordering::Relaxed);
+        self.emit_verification(VerificationUpdate::Requested);
+        let task = tauri::async_runtime::spawn(self.clone().verification_flow(request));
+        self.verifying.lock().unwrap().task = Some(task);
+        Ok(())
+    }
+
+    /// Envoie la demande à nos autres appareils : ceux que notre identité a
+    /// signés (les sessions non vérifiées ne la reçoivent pas).
+    async fn send_verification_request(&self) -> Result<VerificationRequest> {
+        let client = self.client().await?;
         let user_id = client.user_id().context("non connecté")?.to_owned();
         let encryption = client.encryption();
         let identity = match encryption.get_user_identity(&user_id).await? {
@@ -604,29 +625,39 @@ impl MatrixService {
             None => encryption.request_user_identity(&user_id).await?,
         }
         .context("Votre compte n'a pas encore de clés de chiffrement : utilisez la clé de récupération.")?;
+        if tracing::enabled!(tracing::Level::DEBUG)
+            && let Ok(devices) = encryption.get_user_devices(&user_id).await
+        {
+            for device in devices.devices() {
+                tracing::debug!(
+                    device = %device.device_id(),
+                    name = device.display_name().unwrap_or("?"),
+                    signed = device.is_cross_signed_by_owner(),
+                    "appareil du compte"
+                );
+            }
+        }
         let request = identity
             .request_verification_with_methods(vec![VerificationMethod::SasV1])
             .await
             .context("envoi de la demande de vérification")?;
-        self.verification_busy.store(true, Ordering::Relaxed);
-        *self.verifying.lock().unwrap() = Verifying { request: Some(request.clone()), ..Default::default() };
-        self.emit_verification(VerificationUpdate::Requested);
-        let task = tauri::async_runtime::spawn(self.clone().verification_flow(request));
-        self.verifying.lock().unwrap().task = Some(task);
-        Ok(())
+        self.verifying.lock().unwrap().request = Some(request.clone());
+        Ok(request)
     }
 
     /// Suit la demande, puis la comparaison d'emojis. Les deux appareils
     /// peuvent lancer la comparaison en même temps : le protocole n'en garde
     /// qu'une (celle de l'appareil à l'identifiant le plus petit) et la demande
     /// passe alors à celle-là, qu'il faut accepter si c'est celle de l'autre.
-    async fn verification_flow(self: Arc<Self>, request: VerificationRequest) {
+    async fn verification_flow(self: Arc<Self>, mut request: VerificationRequest) {
         enum Next {
             Request(Option<VerificationRequestState>),
             Sas(Option<SasState>),
         }
         let mut request_changes = Box::pin(request.changes());
         let mut request_state = Some(request.state());
+        let mut sent_at = Instant::now();
+        let mut resent = false;
         let mut sas: Option<SasVerification> = None;
         let mut sas_changes: Option<SasChanges> = None;
         let mut sas_state: Option<SasState> = None;
@@ -664,7 +695,31 @@ impl MatrixService {
                     }
                 },
                 Some(VerificationRequestState::Done) => return self.verification_succeeded().await,
-                Some(VerificationRequestState::Cancelled(info)) => return self.verification_failed(cancel_reason(&info)),
+                Some(VerificationRequestState::Cancelled(info)) => {
+                    // Un appareil qui garde une demande précédente restée sans suite
+                    // (l'app fermée pendant l'attente) annule l'ancienne et la
+                    // nouvelle dès qu'il reçoit celle-ci, sans que personne ait rien
+                    // refusé. L'ancienne étant alors annulée partout, on renvoie la
+                    // demande, une fois.
+                    let automatic = matches!(info.cancel_code(), CancelCode::User)
+                        && !info.cancelled_by_us()
+                        && sent_at.elapsed() < Duration::from_secs(5);
+                    if !started && !resent && automatic {
+                        resent = true;
+                        tracing::info!("demande annulée aussitôt par un autre appareil : nouvel envoi");
+                        match self.send_verification_request().await {
+                            Ok(fresh) => {
+                                request = fresh;
+                                request_changes = Box::pin(request.changes());
+                                request_state = Some(request.state());
+                                sent_at = Instant::now();
+                                continue;
+                            }
+                            Err(e) => return self.verification_failed(format!("{e:#}")),
+                        }
+                    }
+                    return self.verification_failed(cancel_reason(&info));
+                }
                 _ => {}
             }
             match sas_state.take() {
@@ -2241,6 +2296,8 @@ fn device_name() -> String {
         "macos" => "Mac",
         "windows" => "Windows",
         "linux" => "Linux",
+        "ios" => "iOS",
+        "android" => "Android",
         other => other,
     };
     format!("Alpaga ({os})")

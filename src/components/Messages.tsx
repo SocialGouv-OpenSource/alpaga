@@ -165,7 +165,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   // Les lecteurs se placent à droite de la dernière ligne (fil ou réactions).
   const readers = m.readersCount > 0 ? <Readers m={m} /> : null;
   return (
-    <div className={classes}>
+    <div className={classes} data-id={m.id}>
       <div className="msg-gutter" style={{ width: avatarSize }}>
         {grouped ? <time>{formatTime(m.ts)}</time> : <Avatar id={m.sender} name={m.senderName} size={avatarSize} avatar={m.senderAvatar} />}
       </div>

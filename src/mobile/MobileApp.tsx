@@ -1,0 +1,380 @@
+// Alpaga sur téléphone : onglets en bas, canal et fil en pleine page par-dessus.
+// Même moteur et même magasin que le bureau ; les fenêtres (inviter, paramètres,
+// compte…) sont celles du bureau, affichées en plein écran.
+
+import { useEffect, useMemo, type ReactNode } from "react";
+import { Modals } from "../components/Dialogs";
+import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
+import { RightPanel } from "../components/RightPanel";
+import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
+import {
+  boot,
+  closeChannel,
+  closeModal,
+  closeRhs,
+  getState,
+  knownThreads,
+  markCurrentRead,
+  setAutoOpen,
+  setState,
+  useStore,
+} from "../lib/store";
+import { AccountTab, MentionsTab, SearchTab, ThreadsTab } from "./Tabs";
+import { ChannelScreen } from "./ChannelScreen";
+import { Home } from "./Home";
+import { IconChats } from "./icons";
+import { closeSheet, getNav, openSheet, setTab, useNav, type Tab } from "./nav";
+import { ActionSheet } from "./Sheets";
+import "./mobile.css";
+
+/** Android : marges du système et clavier, donnés par MainActivity (pixels CSS). */
+interface AndroidInsets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+  ime: boolean;
+}
+const androidBridge = (window as { AlpagaAndroid?: { insets(): string } }).AlpagaAndroid;
+
+/**
+ * Hauteur visible : le clavier réduit la zone utile. Sur iOS, la page ne se
+ * redimensionne pas d’elle-même ; on suit `visualViewport`. Sur Android, la
+ * page s’affiche sous les barres du système : l’activité donne leurs marges et
+ * raccourcit la page quand le clavier s’ouvre.
+ */
+function useViewportHeight() {
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const root = document.documentElement;
+    // Hauteur sans clavier, relevée quand aucun champ n’a le focus : selon la
+    // version d’iOS, la page entière rétrécit avec le clavier, pas seulement
+    // la zone visible.
+    let full = window.innerHeight;
+    const update = () => {
+      const active = document.activeElement;
+      const editing = active instanceof HTMLElement && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
+      if (!editing) full = window.innerHeight;
+      let ime = false;
+      if (androidBridge) {
+        const insets = JSON.parse(androidBridge.insets()) as AndroidInsets;
+        root.style.setProperty("--sat", `${insets.top}px`);
+        root.style.setProperty("--sar", `${insets.right}px`);
+        root.style.setProperty("--sab", `${insets.bottom}px`);
+        root.style.setProperty("--sal", `${insets.left}px`);
+        ime = insets.ime;
+      }
+      root.style.setProperty("--app-h", `${vv.height}px`);
+      // Clavier ouvert : la barre d’onglets et la marge de la barre d’accueil s’effacent.
+      root.classList.toggle("keyboard", ime || (editing && full - vv.height > 120));
+      if (vv.offsetTop) window.scrollTo(0, 0);
+    };
+    // Pendant l’animation du clavier, iOS peut omettre le dernier « resize » :
+    // un nouveau relevé peu après la prise de focus rattrape la hauteur finale.
+    const timers: number[] = [];
+    const settle = () => {
+      timers.forEach(clearTimeout);
+      timers.length = 0;
+      for (const delay of [150, 400, 800]) timers.push(window.setTimeout(update, delay));
+    };
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    window.addEventListener("alpaga-insets", update);
+    document.addEventListener("focusin", settle);
+    document.addEventListener("focusout", update);
+    return () => {
+      timers.forEach(clearTimeout);
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+      window.removeEventListener("alpaga-insets", update);
+      document.removeEventListener("focusin", settle);
+      document.removeEventListener("focusout", update);
+    };
+  }, []);
+}
+
+/** Retour au premier plan : le canal affiché est lu. */
+function useResumeRead() {
+  useEffect(() => {
+    const onVisible = () => document.visibilityState === "visible" && markCurrentRead();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", markCurrentRead);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", markCurrentRead);
+    };
+  }, []);
+}
+
+/** Couches ouvertes, de la plus profonde à celle du dessus. */
+function useDepth(): number {
+  const tab = useNav((n) => n.tab);
+  const sheet = useNav((n) => n.sheet);
+  const channelOpen = useStore((s) => s.channelId !== null);
+  const layer = useStore((s) => isLayer(s.rhs));
+  const modal = useStore((s) => s.modal !== null || s.showRecovery);
+  return [tab !== "home", channelOpen, layer, modal, sheet !== null].filter(Boolean).length;
+}
+
+/** Ferme la couche du dessus (bouton Retour d’Android, geste retour). */
+function closeTop() {
+  const s = getState();
+  if (getNav().sheet) closeSheet();
+  else if (s.showRecovery) setState({ showRecovery: false });
+  else if (s.modal) closeModal();
+  else if (isLayer(s.rhs)) closeRhs();
+  else if (s.channelId) closeChannel();
+  else if (getNav().tab !== "home") setTab("home");
+}
+
+/**
+ * Bouton Retour d’Android : chaque couche ouverte ajoute une entrée à
+ * l’historique de la page ; revenir en arrière ferme la couche du dessus.
+ */
+function useBackButton(depth: number) {
+  useEffect(() => {
+    const onPop = () => {
+      // Retour provoqué par une couche fermée à l’écran : rien d’autre à fermer.
+      if (skip > 0) {
+        skip--;
+        return;
+      }
+      pushed = Math.max(0, pushed - 1);
+      closeTop();
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  useEffect(() => {
+    if (depth > pushed) {
+      for (; pushed < depth; pushed++) history.pushState({ alpaga: pushed + 1 }, "");
+    } else if (depth < pushed) {
+      // Une couche fermée à l’écran retire ses entrées (un seul événement popstate).
+      skip++;
+      history.go(depth - pushed);
+      pushed = depth;
+    }
+  }, [depth]);
+}
+let pushed = 0;
+let skip = 0;
+
+/**
+ * Appui long : sur un message, ses actions (réagir, répondre, copier,
+ * enregistrer) ; sur un canal de la liste, les siennes (membres, rangement…).
+ */
+function useLongPress() {
+  useEffect(() => {
+    let timer: number | undefined;
+    let start: { x: number; y: number } | null = null;
+    // Le doigt levé après un appui long ne doit pas, en plus, ouvrir le canal.
+    let swallowClick = false;
+
+    const cancel = () => {
+      window.clearTimeout(timer);
+      timer = undefined;
+      start = null;
+    };
+    const press = (target: HTMLElement): (() => void) | null => {
+      const row = target.closest<HTMLElement>("[data-sheet-room]");
+      if (row?.dataset.sheetRoom) {
+        const roomId = row.dataset.sheetRoom;
+        return () => {
+          row.classList.add("pressed");
+          openSheet({ kind: "channel", roomId, fromList: true });
+        };
+      }
+      const msg = target.closest<HTMLElement>(".msg[data-id]");
+      if (!msg || target.closest("button, a, input, textarea, .spoiler")) return null;
+      const layer = msg.closest<HTMLElement>("[data-room]");
+      if (!layer?.dataset.room) return null;
+      return () => {
+        msg.classList.add("pressed");
+        openSheet({
+          kind: "message",
+          roomId: layer.dataset.room ?? "",
+          threadRoot: layer.dataset.thread || null,
+          messageId: msg.dataset.id ?? "",
+        });
+      };
+    };
+    const down = (e: PointerEvent) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      const action = press(e.target as HTMLElement);
+      if (!action) return;
+      start = { x: e.clientX, y: e.clientY };
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        swallowClick = true;
+        navigator.vibrate?.(10);
+        action();
+      }, 450);
+    };
+    const move = (e: PointerEvent) => {
+      if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) cancel();
+    };
+    const click = (e: MouseEvent) => {
+      if (!swallowClick) return;
+      swallowClick = false;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const up = () => {
+      cancel();
+      // Pas de clic après un appui long sur un élément sans clic : on oublie.
+      window.setTimeout(() => (swallowClick = false), 400);
+    };
+    // Android ouvre un menu contextuel sur appui long : la feuille le remplace.
+    const menu = (e: Event) => {
+      if ((e.target as HTMLElement).closest?.(".msg[data-id], [data-sheet-room]")) e.preventDefault();
+    };
+    document.addEventListener("pointerdown", down);
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", cancel);
+    document.addEventListener("click", click, true);
+    document.addEventListener("contextmenu", menu);
+    return () => {
+      cancel();
+      document.removeEventListener("pointerdown", down);
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", cancel);
+      document.removeEventListener("click", click, true);
+      document.removeEventListener("contextmenu", menu);
+    };
+  }, []);
+}
+
+/** Fil, membres, enregistrés : pleine page par-dessus le reste. Recherche et mentions sont des onglets. */
+function isLayer(rhs: ReturnType<typeof getState>["rhs"]) {
+  return rhs !== null && rhs.kind !== "search" && rhs.kind !== "mentions";
+}
+
+function Toast() {
+  const toast = useStore((s) => s.toast);
+  if (!toast) return null;
+  return (
+    <div className="toast" role="status">
+      {toast}
+    </div>
+  );
+}
+
+function TabBar() {
+  const tab = useNav((n) => n.tab);
+  const channels = useStore((s) => s.channels);
+  const timelines = useStore((s) => s.timelines);
+  const threadSeen = useStore((s) => s.threadSeen);
+  const unreadChats = channels.filter((c) => (c.unread || c.invited) && !c.lowPriority).length;
+  const mentions = channels.reduce((n, c) => n + c.mentions, 0);
+  const freshThreads = useMemo(
+    () => knownThreads(getState()).filter((t) => t.fresh).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [timelines, threadSeen],
+  );
+  const items: { id: Tab; label: string; icon: ReactNode; badge?: number; dot?: boolean }[] = [
+    { id: "home", label: "Canaux", icon: <IconChats />, dot: unreadChats > 0 },
+    { id: "threads", label: "Fils", icon: <IconThreads size={22} />, badge: freshThreads },
+    { id: "mentions", label: "Mentions", icon: <IconAt size={22} />, badge: mentions },
+    { id: "search", label: "Rechercher", icon: <IconSearch size={22} /> },
+    { id: "account", label: "Compte", icon: <IconUser size={22} /> },
+  ];
+  return (
+    <nav className="m-tabbar" aria-label="Sections">
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          className="m-tab"
+          aria-current={tab === item.id ? "page" : undefined}
+          onClick={() => setTab(item.id)}
+        >
+          <span className="m-tab-icon">
+            {item.icon}
+            {item.badge ? <span className="m-tab-badge">{item.badge > 99 ? "99+" : item.badge}</span> : null}
+            {!item.badge && item.dot ? <span className="m-tab-dot" /> : null}
+          </span>
+          <span className="m-tab-label">{item.label}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function TabPage() {
+  const tab = useNav((n) => n.tab);
+  switch (tab) {
+    case "home":
+      return <Home />;
+    case "threads":
+      return <ThreadsTab />;
+    case "mentions":
+      return <MentionsTab />;
+    case "search":
+      return <SearchTab />;
+    case "account":
+      return <AccountTab />;
+  }
+}
+
+function RhsLayer() {
+  const rhs = useStore((s) => s.rhs);
+  if (!isLayer(rhs) || !rhs) return null;
+  const room = rhs.kind === "thread" ? rhs.roomId : "";
+  const thread = rhs.kind === "thread" ? rhs.rootId : "";
+  return (
+    <div className="m-layer m-rhs" data-room={room || undefined} data-thread={thread}>
+      <RightPanel />
+    </div>
+  );
+}
+
+function Shell() {
+  const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
+  const depth = useDepth();
+  useBackButton(depth);
+  useLongPress();
+  return (
+    <div className="m-app">
+      <div className="m-page">
+        <TabPage />
+      </div>
+      <TabBar />
+      {channel && <ChannelScreen key={channel.id} c={channel} />}
+      <RhsLayer />
+      <Modals />
+      <RecoveryDialog />
+      <ActionSheet />
+      <Toast />
+    </div>
+  );
+}
+
+export default function MobileApp() {
+  const session = useStore((s) => s.session);
+  useViewportHeight();
+  useResumeRead();
+  useEffect(() => {
+    setAutoOpen(false);
+    void boot();
+  }, []);
+
+  switch (session.kind) {
+    case "loading":
+      return <LoadingScreen />;
+    case "loggedOut":
+      return <LoginScreen error={session.error} />;
+    case "loggingIn":
+      return <WaitingBrowser homeserver={session.homeserver} />;
+    case "syncing":
+      return <LoadingScreen text="Synchronisation de vos salons…" />;
+    case "needsRecovery":
+      return <RecoveryScreen error={session.error} />;
+    case "ready":
+      return <Shell />;
+  }
+}
+

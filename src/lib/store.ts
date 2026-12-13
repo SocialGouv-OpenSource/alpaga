@@ -148,6 +148,8 @@ export function avatarSrc(mxc: string | null | undefined): string | undefined {
 }
 let unbind: (() => void) | null = null;
 let pendingOpen: string | null = null;
+/** Bureau : un canal est toujours ouvert. Mobile : l’accueil est la liste des canaux. */
+let autoOpen = true;
 
 let state: State = {
   mode: backend.mode,
@@ -362,6 +364,7 @@ function ensureSelection() {
   if (teamId !== s.teamId) setState({ teamId });
   // Une conversation directe en préparation reste à l’écran.
   if (s.view === "direct") return;
+  if (!autoOpen) return;
   const current = s.channels.find((c) => c.id === s.channelId);
   if (current && inTeam(current, teamId)) return;
   const remembered = s.channels.find((c) => c.id === s.lastChannel[teamId] && inTeam(c, teamId));
@@ -510,6 +513,7 @@ export function selectTeam(teamId: string) {
   setState({ teamChosen: true });
   if (teamId === state.teamId) return;
   setState({ teamId, view: "channel" });
+  if (!autoOpen) return;
   const remembered = state.channels.find((c) => c.id === state.lastChannel[teamId] && inTeam(c, teamId));
   const pick = remembered ?? firstChannel(state.channels, teamId);
   if (pick) void openChannel(pick.id);
@@ -1012,4 +1016,19 @@ export async function sendFirstMessage(body: string) {
     setState({ directSending: false });
     notify("Message envoyé : la conversation apparaîtra dans Messages directs.");
   }, 20000);
+}
+
+// ------------------------------------------------------------------ mobile
+
+/** Mobile : aucun canal n’est ouvert d’office (à appeler avant boot()). */
+export function setAutoOpen(value: boolean) {
+  autoOpen = value;
+}
+
+/** Mobile : retour à la liste des canaux. */
+export function closeChannel() {
+  const s = state;
+  if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
+  if (s.channelId && backend.mode === "tauri") void backend.timelineClose(s.channelId, null).catch(() => {});
+  setState({ channelId: null });
 }

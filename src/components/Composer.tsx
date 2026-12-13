@@ -16,6 +16,9 @@ interface Props {
   focusKey?: string;
 }
 
+/** Écran tactile : Entrée va à la ligne (bouton Envoyer) et le clavier ne s’ouvre pas d’office. */
+const TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
+
 /** Raccourci affiché dans les infobulles, selon le système. */
 const keys = (mac: string, other: string) => (IS_MAC ? mac : other);
 
@@ -32,7 +35,7 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
   }, [value]);
 
   useEffect(() => {
-    if (focusKey !== undefined) ref.current?.focus();
+    if (focusKey !== undefined && !TOUCH) ref.current?.focus();
   }, [focusKey]);
 
   const selection = () => {
@@ -113,7 +116,7 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !TOUCH) {
       e.preventDefault();
       send();
       return;
@@ -153,7 +156,14 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
           onChange={(e) => setDraft(draftKey, e.target.value)}
           onKeyDown={onKeyDown}
         />
-        <div className="composer-bar" role="toolbar" aria-label="Mise en forme">
+        {/* Les boutons ne prennent pas le focus : la saisie le garde, et sur
+            téléphone le clavier reste ouvert au lieu de se fermer sous le doigt. */}
+        <div
+          className="composer-bar"
+          role="toolbar"
+          aria-label="Mise en forme"
+          onMouseDown={(e) => e.preventDefault()}
+        >
           <button
             type="button"
             className="icon-btn fmt bold"
