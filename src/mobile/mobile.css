@@ -128,11 +128,20 @@ html.mobile :focus-visible {
   flex-direction: column;
   padding: 0 8px;
 }
+/* Titre de l’écran (h1) : entoure le bouton de l’en-tête, sans changer son aspect. */
+.m-head-h {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  margin: 0;
+  font: inherit;
+}
 .m-head-title {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
+  margin: 0;
   font-size: 17px;
   font-weight: 700;
   line-height: 1.3;
@@ -367,6 +376,10 @@ html.keyboard .m-tabbar {
 .m-banner .icon {
   flex: none;
   margin-top: 2px;
+}
+.m-section-h {
+  margin: 0;
+  font: inherit;
 }
 .m-section-head {
   display: flex;
