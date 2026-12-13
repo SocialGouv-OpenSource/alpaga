@@ -17,13 +17,13 @@ npm audit
 cargo audit --file src-tauri/Cargo.lock
 ```
 
-- [ ] `npm run verifier` : formatage, types et build de l’interface, tests de l’interface, essais dans Chromium et WebKit (accessibilité, parcours du bureau en mode démo), clippy, tests du moteur. Playwright demande une fois par machine ses navigateurs : `npx playwright install --only-shell chromium webkit`.
+- [ ] `npm run verifier` : formatage, types et build de l’interface, tests de l’interface, essais dans Chromium et WebKit en mode démo (accessibilité, parcours du bureau, non-régression des bugs corrigés), clippy, tests du moteur. Playwright demande une fois par machine ses navigateurs : `npx playwright install --only-shell chromium webkit`.
 - [ ] `npm audit` et `cargo audit` : aucune dépendance connue comme vulnérable, ou chaque vulnérabilité traitée. `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`.
 - [ ] Dernier audit du lundi (workflow « Vérifications ») vert, ou vulnérabilités traitées.
 
 Pas de workflow « Vérifications » lancé à chaque version : une exécution coûte une dizaine de minutes de CI, pour rien de plus qu’en local. Le build Windows du tag vérifie déjà la construction dans un environnement propre, et l’audit tourne chaque lundi.
 
-Le parcours du bureau en mode démo (#116) vérifie l’interface seule, sans le moteur Rust, Tchap ni la fenêtre native : il ne remplace aucune case de la partie manuelle. À venir : le parcours du téléphone (#117), la non-régression des bugs corrigés (#118), et les tests du moteur avec un faux serveur Matrix (#42), qui retireront des cases de la partie manuelle.
+Le parcours du bureau (#116) et la non-régression des bugs corrigés (#118), en mode démo, vérifient l’interface seule, sans le moteur Rust, Tchap ni la fenêtre native : ils ne remplacent aucune case de la partie manuelle. À venir : le parcours du téléphone (#117), et les tests du moteur avec un faux serveur Matrix (#42), qui retireront des cases de la partie manuelle.
 
 ## Ce qui reste à faire à la main
 
@@ -50,6 +50,7 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (
 ### Messages
 
 - [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
+- [ ] Réseau coupé, un message envoyé reste « en cours d’envoi » ; le réseau rétabli, il part sans relancer l’app, et les messages suivants aussi.
 - [ ] Une réaction et une réponse dans un fil apparaissent des deux côtés.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
