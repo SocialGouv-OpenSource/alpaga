@@ -64,6 +64,68 @@ npm run dev
 
 Puis ouvrir http://localhost:1420.
 
+## Version mobile (iOS et Android)
+
+Même moteur Rust et même logique (`src/lib/store.ts`) que sur le bureau ; seule l’interface change, dans `src/mobile/` :
+
+- onglets en bas : **Canaux**, **Fils**, **Mentions**, **Rechercher**, **Compte** ;
+- les équipes en colonne à gauche de la liste des canaux, s’il y en a plusieurs ;
+- le canal, puis le fil, s’ouvrent en pleine page ; la zone de saisie est la même que sur le bureau ;
+- **appui long sur un message** : réagir, répondre dans le fil, copier le texte, enregistrer ;
+- les fenêtres du bureau (inviter, paramètres, mon compte, notifications…) s’affichent en plein écran ;
+- le bouton Retour d’Android ferme la page du dessus.
+
+Pour la voir dans un navigateur, en mode démo : `npm run dev`, puis http://localhost:1420/?mobile (ou un affichage « téléphone » des outils de développement).
+
+Prérequis :
+
+- **iOS** : Xcode (App Store), puis `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`, `sudo xcodebuild -runFirstLaunch` et `xcodebuild -downloadPlatform iOS` (simulateur) ; CocoaPods (`brew install cocoapods`) ; `rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios`.
+- **Android** : JDK 17, SDK Android avec le NDK, et les variables `JAVA_HOME`, `ANDROID_HOME`, `NDK_HOME` ; `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`.
+
+```bash
+npm run tauri ios dev
+```
+
+```bash
+npm run tauri android dev
+```
+
+Sans serveur de développement (interface intégrée à l’APK), puis installation dans l’émulateur :
+
+```bash
+npm run tauri android build -- --debug --apk --target aarch64
+```
+
+```bash
+adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+```
+
+Même chose pour le simulateur iOS (l’app est dans `src-tauri/gen/apple/build/arm64-sim/`) :
+
+```bash
+npm run tauri ios build -- --debug --target aarch64-sim
+```
+
+```bash
+xcrun simctl install booted src-tauri/gen/apple/build/arm64-sim/Alpaga.app && xcrun simctl launch booted fr.gouv.social.alpaga
+```
+
+Les journaux Rust d’Android vont dans logcat : `adb logcat -s alpaga`.
+
+Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.json` et `src-tauri/tauri.android.conf.json` ; les ajouts à l’`Info.plist` d’iOS (barre d’état claire, autorisations appareil photo et photos pour la photo de profil), dans `src-tauri/Info.ios.plist` ; les projets Xcode et Android Studio générés, dans `src-tauri/gen/`. Le projet Android a été retouché à la main après `tauri android init` ; ne pas relancer `init` sans reporter ces retouches :
+
+- `MainActivity.kt` : barre d’état aux icônes claires ; marges des barres du système et hauteur du clavier transmises à la page (`window.AlpagaAndroid`), car la WebView ne les donne pas en affichage bord à bord ; bouton Retour qui ferme la page du dessus puis met Alpaga en arrière-plan sans le quitter ;
+- `app/build.gradle.kts` : composant Java de `rustls-platform-verifier` (vérification des certificats des serveurs par Android), à la version de Cargo.lock ;
+- `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ;
+- `res/mipmap-*` et `res/drawable/` : icône adaptative (bulle blanche sur dégradé bleu).
+
+Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, bulle blanche sur dégradé bleu, sans les marges de l’icône du bureau) et l’écran de lancement aux couleurs de la page de connexion (`LaunchScreen.storyboard`).
+
+Limites actuelles :
+
+- **Notifications** : seulement quand l’app tourne. Les notifications « push », app fermée, demandent une passerelle (Sygnal) et des clés Apple (APNs) et Google (FCM) propres à Alpaga : celles de Tchap sont liées à l’app officielle.
+- **Session sur Android** : `keyring` n’a pas de trousseau Android ; la session est rangée dans le dossier privé de l’app. Ce dossier est exclu des sauvegardes en ligne et des transferts vers un autre téléphone (`res/xml/data_extraction_rules.xml` et `backup_rules.xml` du projet Android). Il reste à la chiffrer avec une clé du Keystore Android. Sur iOS, elle est dans le trousseau.
+
 ## Construire les installateurs
 
 Sur Mac :

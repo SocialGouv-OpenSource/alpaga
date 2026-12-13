@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- iOS : fusionné par Tauri dans l'Info.plist du projet Xcode généré. -->
+<plist version="1.0">
+<dict>
+	<!-- Les en-têtes de l'app sont sombres dans les deux thèmes : heure et batterie en clair. -->
+	<key>UIStatusBarStyle</key>
+	<string>UIStatusBarStyleLightContent</string>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<false/>
+	<!-- Photo de profil : le sélecteur d'iOS propose l'appareil photo et la photothèque. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Alpaga utilise l'appareil photo pour prendre votre photo de profil.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Alpaga accède à vos photos pour choisir votre photo de profil.</string>
+</dict>
+</plist>

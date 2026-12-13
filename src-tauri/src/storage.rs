@@ -10,6 +10,9 @@
 //! Signée par un certificat d'Apple, elle garde la même identité d'une
 //! compilation à l'autre : les ouvertures suivantes n'ont plus rien à demander.
 
+// Android : la session passe par un fichier (module `android`), le reste ne sert pas.
+#![cfg_attr(target_os = "android", allow(unreachable_code, unused_imports))]
+
 use anyhow::Result;
 use keyring::Entry;
 use matrix_sdk::authentication::matrix::MatrixSession;
@@ -30,6 +33,8 @@ pub struct StoredSession {
 }
 
 pub fn load() -> Result<Option<StoredSession>> {
+    #[cfg(target_os = "android")]
+    return android::load();
     let entry = Entry::new(SERVICE, ACCOUNT)?;
     #[cfg(target_os = "macos")]
     {
@@ -61,6 +66,8 @@ pub fn load() -> Result<Option<StoredSession>> {
 
 pub fn save(session: &StoredSession) -> Result<()> {
     let json = serde_json::to_string(session)?;
+    #[cfg(target_os = "android")]
+    return android::save(&json);
     // macOS : un élément existant garderait l'autorisation de l'app qui l'a
     // créé ; on le remplace pour qu'il appartienne à celle-ci.
     #[cfg(target_os = "macos")]
@@ -70,6 +77,8 @@ pub fn save(session: &StoredSession) -> Result<()> {
 }
 
 pub fn clear() {
+    #[cfg(target_os = "android")]
+    android::clear();
     // macOS : suppression sans lecture, donc sans fenêtre, quelle que soit
     // la version qui a créé l'élément.
     #[cfg(target_os = "macos")]
@@ -176,3 +185,55 @@ pub fn random_hex(bytes: usize) -> Result<String> {
     getrandom::fill(&mut buf).map_err(|e| anyhow::anyhow!("aléa indisponible : {e}"))?;
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
+
+/// Android : `keyring` n'y a pas de trousseau. La session est un fichier du
+/// dossier privé de l'app (`/data/data/<identifiant>/`), que seuls l'app et le
+/// système peuvent lire ; la sauvegarde Android en est exclue
+/// (`android:allowBackup="false"`). Étape suivante : le chiffrer avec une clé
+/// du Keystore Android, comme le fait l'app Tchap.
+#[cfg(target_os = "android")]
+mod android {
+    use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, path::PathBuf, sync::OnceLock};
+
+    use anyhow::{Context, Result};
+
+    use super::StoredSession;
+
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+
+    /// Dossier de données de l'app, donné au lancement.
+    pub fn set_dir(dir: PathBuf) {
+        let _ = DIR.set(dir);
+    }
+
+    fn path() -> Result<PathBuf> {
+        Ok(DIR.get().context("dossier de données inconnu")?.join("session.json"))
+    }
+
+    pub fn load() -> Result<Option<StoredSession>> {
+        match fs::read_to_string(path()?) {
+            Ok(json) => Ok(Some(serde_json::from_str(&json)?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn save(json: &str) -> Result<()> {
+        let path = path()?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path)?;
+        file.write_all(json.as_bytes())?;
+        Ok(())
+    }
+
+    pub fn clear() {
+        if let Ok(path) = path() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use android::set_dir;

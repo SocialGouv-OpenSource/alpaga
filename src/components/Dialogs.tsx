@@ -50,6 +50,7 @@ import {
   IconLock,
   IconSearch,
 } from "./icons";
+import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
 import { Avatar, AvatarImage, ChannelIcon } from "./ui";
 
@@ -846,7 +847,7 @@ export function AppearanceDialog() {
   return (
     <Overlay label="Apparence" top={56}>
       <div className="dialog">
-        <DialogHead title="Apparence" sub="Sur cet ordinateur" />
+        <DialogHead title="Apparence" sub={IS_MOBILE ? "Sur ce téléphone" : "Sur cet ordinateur"} />
         <div className="dialog-body">
           <div className="theme-options" role="radiogroup" aria-label="Thème">
             {THEMES.map((t) => (
@@ -917,11 +918,17 @@ export function NotificationsDialog() {
   };
 
   const off = !prefs?.enabled;
-  const settingsPath = IS_MAC ? "Réglages Système, puis Notifications" : "Paramètres, Système, puis Notifications";
+  const settingsPath = IS_MOBILE
+    ? IS_ANDROID
+      ? "Paramètres, Applications, puis Alpaga"
+      : "Réglages, puis Notifications"
+    : IS_MAC
+      ? "Réglages Système, puis Notifications"
+      : "Paramètres, Système, puis Notifications";
   return (
     <Overlay label="Notifications" top={56}>
       <div className="dialog">
-        <DialogHead title="Notifications" sub="Sur cet ordinateur" />
+        <DialogHead title="Notifications" sub={IS_MOBILE ? "Sur ce téléphone" : "Sur cet ordinateur"} />
         <div className="dialog-body">
           <label className={`choice${prefs?.enabled ? " on" : ""}`}>
             <input
@@ -933,8 +940,8 @@ export function NotificationsDialog() {
             <span>
               <span className="choice-title">Me prévenir des messages qui me concernent</span>
               <span className="choice-desc">
-                Messages privés, mentions et mots-clés, même fenêtre fermée. Rien pour le canal que vous avez sous les
-                yeux.
+                Messages privés, mentions et mots-clés{IS_MOBILE ? "" : ", même fenêtre fermée"}. Rien pour le canal que
+                vous avez sous les yeux.
               </span>
             </span>
           </label>
@@ -965,14 +972,23 @@ export function NotificationsDialog() {
               les messages » prévient à chaque message.
             </span>
           </div>
-          <div className="note">
-            <span>
-              Fermer la fenêtre ne quitte pas Alpaga. Pour le quitter :{" "}
-              {IS_MAC
-                ? "menu Alpaga, puis « Quitter Alpaga » (⌘Q)."
-                : "clic droit sur son icône près de l’horloge, puis « Quitter Alpaga »."}
-            </span>
-          </div>
+          {IS_MOBILE ? (
+            <div className="note">
+              <span>
+                Sur téléphone, Alpaga prévient tant qu’il est ouvert ou vient de passer en arrière-plan : les
+                notifications app fermée ne sont pas encore disponibles.
+              </span>
+            </div>
+          ) : (
+            <div className="note">
+              <span>
+                Fermer la fenêtre ne quitte pas Alpaga. Pour le quitter :{" "}
+                {IS_MAC
+                  ? "menu Alpaga, puis « Quitter Alpaga » (⌘Q)."
+                  : "clic droit sur son icône près de l’horloge, puis « Quitter Alpaga »."}
+              </span>
+            </div>
+          )}
           {error && <p className="row-error">{error}</p>}
           {tested && (
             <p className="field-hint" style={{ margin: 0 }}>

@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile",
+  "description": "Téléphone : le plugin de notification vérifie l'autorisation depuis la page au démarrage",
+  "platforms": ["iOS", "android"],
+  "windows": ["main"],
+  "permissions": ["notification:allow-is-permission-granted"]
+}

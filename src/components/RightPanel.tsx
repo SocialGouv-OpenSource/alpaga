@@ -21,6 +21,7 @@ import {
   type State,
 } from "../lib/store";
 import type { Member, MemberRole, Members, Message } from "../lib/types";
+import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import { IconClose, IconLock, IconMore } from "./icons";
 import { FollowScroller, MessageItem, MessageRows } from "./Messages";
@@ -153,7 +154,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
 
 // ---------------------------------------------------------------- recherche
 
-function SearchPanel() {
+export function SearchPanel() {
   const [query, setQuery] = useState("");
   const timelines = useStore((s) => s.timelines);
   const mode = useStore((s) => s.mode);
@@ -213,7 +214,7 @@ function SearchPanel() {
 
 // ---------------------------------------------------------------- mentions
 
-function MentionsPanel() {
+export function MentionsPanel() {
   const timelines = useStore((s) => s.timelines);
   const channels = useStore((s) => s.channels);
   const mentioned = useMemo(
@@ -299,7 +300,11 @@ function SavedPanel() {
           />
         ))}
         {saved.length === 0 && (
-          <p className="empty">Survolez un message et cliquez sur le signet pour le retrouver ici.</p>
+          <p className="empty">
+            {IS_MOBILE
+              ? "Appuyez longuement sur un message, puis « Enregistrer », pour le retrouver ici."
+              : "Survolez un message et cliquez sur le signet pour le retrouver ici."}
+          </p>
         )}
       </div>
     </Panel>
