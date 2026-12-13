@@ -99,6 +99,8 @@ pub(crate) mod compose;
 pub(crate) mod edits;
 mod host;
 #[cfg(test)]
+mod messages_tests;
+#[cfg(test)]
 mod session_tests;
 pub(crate) mod threads;
 

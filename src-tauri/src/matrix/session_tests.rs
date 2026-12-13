@@ -3,7 +3,8 @@
 //! connexion et lien de retour, annulation, reprise, jeton refusé,
 //! déconnexion. Sans réseau ni navigateur, et jamais le vrai trousseau : le
 //! faux hôte garde la session en mémoire, et chaque test a son propre dossier
-//! de bases, temporaire.
+//! de bases, temporaire. Le banc d'essai sert aussi aux tests de l'envoi des
+//! messages (`messages_tests`).
 
 use std::{
     fs,
@@ -88,15 +89,15 @@ impl Host for FakeHost {
 }
 
 /// Un service neuf, ce que voit son faux hôte, et son dossier de données.
-struct Bench {
-    service: Arc<MatrixService>,
+pub(super) struct Bench {
+    pub(super) service: Arc<MatrixService>,
     seen: Arc<Seen>,
     /// Dossier de données temporaire, supprimé à la fin du test.
     root: PathBuf,
 }
 
 impl Bench {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = std::env::temp_dir().join(format!("alpaga-essai-{}", random_hex(8).unwrap()));
         fs::create_dir_all(root.join("stores")).unwrap();
         let seen = Arc::new(Seen::default());
@@ -119,7 +120,7 @@ impl Bench {
         names
     }
 
-    fn add_store(&self, name: &str) {
+    pub(super) fn add_store(&self, name: &str) {
         fs::create_dir_all(self.stores_dir().join(name)).unwrap();
     }
 
@@ -128,7 +129,7 @@ impl Bench {
     }
 
     /// Une session « dans le trousseau », pour l'utilisateur du faux serveur.
-    fn store_session(&self, homeserver: &str, store_id: &str) {
+    pub(super) fn store_session(&self, homeserver: &str, store_id: &str) {
         *self.seen.session.lock().unwrap() = Some(StoredSession {
             homeserver: homeserver.to_owned(),
             session: MatrixSession { meta: mock_session_meta(), tokens: mock_session_tokens() },
@@ -181,12 +182,12 @@ impl Drop for Bench {
 }
 
 /// Utilisateur des sessions du faux serveur.
-fn user_id() -> String {
+pub(super) fn user_id() -> String {
     mock_session_meta().user_id.to_string()
 }
 
 /// Session ouverte pour cet utilisateur : synchronisation lancée.
-fn open_for(state: &SessionState, user: &str) -> bool {
+pub(super) fn open_for(state: &SessionState, user: &str) -> bool {
     matches!(
         state,
         SessionState::Syncing { user_id } | SessionState::Ready { user_id, .. } | SessionState::NeedsRecovery { user_id, .. }
