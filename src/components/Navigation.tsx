@@ -223,20 +223,23 @@ function TeamMenu({ teamId, name, sub }: { teamId: string; name: string; sub: st
   };
   return (
     <div ref={ref} className="team-menu">
-      <button
-        type="button"
-        className="side-team"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title="Gérer l’équipe"
-        onClick={() => setOpen(!open)}
-      >
-        <span className="side-title team-name">
-          <span className="ellipsis">{name}</span>
-          <IconChevron />
-        </span>
-        <span className="side-sub ellipsis">{sub}</span>
-      </button>
+      {/* Titre de la colonne : il entoure le bouton du menu, comme le nom du canal (h1). */}
+      <h2 className="side-h">
+        <button
+          type="button"
+          className="side-team"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          title="Gérer l’équipe"
+          onClick={() => setOpen(!open)}
+        >
+          <span className="side-title team-name">
+            <span className="ellipsis">{name}</span>
+            <IconChevron />
+          </span>
+          <span className="side-sub ellipsis">{sub}</span>
+        </button>
+      </h2>
       {open && (
         <div className="menu menu-team" role="menu" aria-label={`Équipe ${name}`}>
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("invite", teamId))}>
@@ -704,7 +707,7 @@ export function Sidebar() {
           />
         ) : (
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div className="side-title ellipsis">{team?.name ?? "Alpaga"}</div>
+            <h2 className="side-title ellipsis">{team?.name ?? "Alpaga"}</h2>
             <div className="side-sub">Salons rangés dans aucun espace</div>
           </div>
         )}
@@ -740,15 +743,17 @@ export function Sidebar() {
           return (
             <div className="section" key={section.id}>
               <div className="section-head">
-                <button
-                  type="button"
-                  className="section-toggle"
-                  aria-expanded={open}
-                  onClick={() => toggleSection(section.id)}
-                >
-                  <IconChevron />
-                  <span className="ellipsis">{section.label}</span>
-                </button>
+                <h3 className="section-h">
+                  <button
+                    type="button"
+                    className="section-toggle"
+                    aria-expanded={open}
+                    onClick={() => toggleSection(section.id)}
+                  >
+                    <IconChevron />
+                    <span className="ellipsis">{section.label}</span>
+                  </button>
+                </h3>
                 {section.add && (
                   <button
                     type="button"

@@ -35,6 +35,23 @@ if [ -n "$(npm pkg get scripts.test | tr -d '{}"\n ')" ]; then
   npm test
 fi
 
+# Accessibilité dans Chromium et WebKit, sur le build qui vient d'être fait (#137).
+if [ -n "$(npm pkg get scripts.test:navigateurs | tr -d '{}"\n ')" ]; then
+  etape "Interface : accessibilité dans Chromium et WebKit (Playwright)"
+  if [ ! -d node_modules/@playwright/test ]; then
+    echo "Playwright n'est pas installé dans cette copie : lancer « npm install », puis recommencer." >&2
+    exit 1
+  fi
+  manquants=$(npx playwright install --dry-run --only-shell chromium webkit |
+    sed -n 's/^ *Install location: *//p' | while read -r dossier; do [ -d "$dossier" ] || echo "$dossier"; done)
+  if [ -n "$manquants" ]; then
+    echo "Navigateurs de Playwright absents : lancer « npx playwright install --only-shell chromium webkit » (une fois par machine), puis recommencer." >&2
+    exit 1
+  fi
+  npx tsc -p tsconfig.e2e.json
+  npx playwright test
+fi
+
 etape "Moteur : clippy, avertissements refusés"
 cargo clippy --manifest-path "$MANIFESTE" --all-targets --locked -- -D warnings
 
