@@ -1,0 +1,222 @@
+# Accessibilité : auto-évaluation RGAA 4.1.2
+
+Grille d’Alpaga au 13 décembre 2026, sur `main` (5418969). Cette version comprend :
+- le zoom à 200 % et les animations réduites (#161) ;
+- les titres et les écrans recouverts inertes sur le téléphone (#170) ;
+- les contrastes (#171) ;
+- les essais d’accessibilité (#175).
+
+Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172).
+
+C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle sert à suivre les corrections et à préparer la [déclaration d’accessibilité](declaration.md). Les passages avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)) la confirmeront ou la corrigeront.
+
+## Résultat
+
+| | Critères |
+|---|---|
+| Conformes (C) | 51 |
+| Non conformes (NC) | 12 |
+| Non applicables (NA) | 42 |
+| À vérifier sur appareil (AV) | 1 |
+
+**Taux de conformité : 81 %** (51 critères conformes sur 63 évalués). Avec le critère à vérifier, il sera de 80 % ou de 81 %. Alpaga est donc **partiellement conforme** (de 50 % à 99 %).
+
+Le taux suit la méthode du RGAA :
+- un critère est conforme s’il l’est sur tous les écrans de l’échantillon où il s’applique ;
+- un seul écran en échec suffit à le rendre non conforme ;
+- il n’est non applicable que s’il l’est partout.
+
+Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux approcherait 100 % ; il restera à le confirmer avec les lecteurs d’écran.
+
+| Non-conformité | Critères | Suite |
+|---|---|---|
+| Liens du texte des messages distingués par la couleur seule | 3.1, 10.6 | #180 |
+| Téléphone : actions d’un message seulement par appui long | 7.1, 7.3 | #180 |
+| Nombre de résultats d’une recherche non annoncé | 7.5 | #174 |
+| Titre de la page identique sur tous les écrans | 8.6 | #180 |
+| Pas de zone principale (`main`) sur le téléphone ni à la connexion | 9.2 | #180 |
+| Listes non balisées (canaux, équipes, messages, résultats, membres) | 9.3 | #180 |
+| Fenêtre étroite (320 px) : des contrôles sortent de l’écran | 10.11 | #160 (PR #173) |
+| Barre d’actions au survol d’un message : recouvre le texte, Échap ne la masque pas | 10.13 | #180 |
+| Zone de saisie : étiquette masquée, seul le texte indicatif se voit | 11.1 | #180 |
+| « Nouveau canal » : le nom obligatoire n’est pas signalé | 11.10 | #180 |
+
+## Méthode
+
+**Échantillon** : les écrans du ticket, sur le bureau et le téléphone.
+
+| Bureau | Téléphone |
+|---|---|
+| Connexion | Connexion |
+| Canal ouvert, avec la colonne et « Aller à… » | Canaux (liste) |
+| Fil de discussion | Canal ouvert |
+| Recherche | Fil de discussion |
+| Paramètres : Notifications, Apparence, Mon compte | Recherche |
+| | Compte |
+
+**Relevés** :
+- **Essais automatiques** de `e2e/`, sur le mode démo. Ils tournent dans Chromium, pour Windows et Android, et dans WebKit, pour le Mac et l’iPhone. Ils vérifient :
+  - les noms et les rôles ;
+  - les repères ;
+  - l’ordre et la visibilité du focus ;
+  - les fenêtres, menus et panneaux au clavier ;
+  - les écrans du téléphone.
+- **Relevé par script**, sur chaque écran de l’échantillon :
+  - type de document, langue et titre ;
+  - identifiants en double, références ARIA et éléments interactifs imbriqués ;
+  - titres, repères et listes ;
+  - images et champs de formulaire ;
+  - liens des messages, espacement du texte (10.12), barre d’actions au survol et fenêtre de 320 px.
+- **Contrastes** : relevé de DESIGN dans Chromium, en clair et en sombre, puis corrections (#30, #171).
+- **Lecture du code**, pour ce que l’écran ne montre pas : gestion du focus, raccourcis, annonces, orientation.
+
+**Limites** :
+- Aucun lecteur d’écran n’a été utilisé : ce que l’on entend se vérifie avec le [protocole](lecteurs-ecran.md), à la recette.
+- La vraie app n’a pas été mesurée, seulement le build dans les moteurs de navigateur. Sont donc concernées WKWebView, WebView2 et la WebView d’Android.
+- Le mode démo ne montre qu’un état par écran, avec des données fictives.
+- Le code n’est pas passé au validateur du W3C (8.2) : seuls les points ci-dessus ont été vérifiés.
+
+**Hors champ** : les contenus envoyés par les utilisateurs (messages, fichiers, images, liens), contenus de tiers. Hors champ aussi : la page de connexion de Tchap, ouverte dans le navigateur, et les services externes (visioconférence, La Suite numérique).
+
+## Grille
+
+### 1. Images
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 1.1 Alternative des images porteuses d’information | C | Les images d’information ont un nom, par exemple « Lu par … » pour les lecteurs d’un message. Aucune `img` sans `alt`, aucun `role="img"` sans nom. |
+| 1.2 Images de décoration ignorées | C | Avatars (`aria-hidden`), icônes SVG (`aria-hidden="true"`), images des salons (`alt=""`) : rien n’est exposé. |
+| 1.3 Alternative pertinente | C | Les noms donnent l’information de l’image : personnes qui ont lu, état du canal porté par la rangée. |
+| 1.4, 1.5 CAPTCHA | NA | Aucun CAPTCHA. |
+| 1.6, 1.7 Description détaillée | NA | Aucune image complexe. |
+| 1.8 Images texte | NA | Aucune image de texte. |
+| 1.9 Légendes d’images | NA | Aucune image légendée. |
+
+### 2. Cadres
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 2.1, 2.2 Titre de cadre | NA | Aucun `iframe`. |
+
+### 3. Couleurs
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 3.1 Information pas seulement par la couleur | **NC** | Liens du texte des messages : distingués par leur seule couleur, à 2,5:1 du texte en clair et 1,8:1 en sombre (3:1 attendu). Le survol ne change que la couleur. Le reste est conforme : rangée ouverte (filet, #171), onglet actif du téléphone (trait, #171), non-lus (gras et pastille chiffrée). → #180 |
+| 3.2 Contraste du texte | C | Mesuré dans Chromium, en clair et en sombre, après corrections (#30, #171) : plus aucun texte sous 4,5:1. Les couleurs sont les mêmes dans WebKit ; restent à regarder à la recette les contrôles natifs de WebKit. |
+| 3.3 Contraste des composants et éléments graphiques | C | Bords des champs à 3:1 au moins (#171), focus de 3,4 à 5,6:1, icônes au-dessus de 3:1. |
+
+### 4. Multimédia
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 4.1 à 4.13 | NA | L’interface n’a ni vidéo, ni son, ni média. Les médias envoyés par les utilisateurs sont des contenus de tiers. Les sons des notifications sont ceux du système. |
+
+### 5. Tableaux
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 5.1 à 5.8 | NA | Aucun tableau dans l’interface. Les tableaux écrits dans les messages sont des contenus de tiers, rendus avec leurs en-têtes (`th`). |
+
+### 6. Liens
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 6.1 Lien explicite | C | Liens d’évitement et liens de l’interface explicites par eux-mêmes. |
+| 6.2 Lien avec intitulé | C | Aucun lien sans nom (essais automatiques). |
+
+### 7. Scripts
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 7.1 Compatibles avec les technologies d’assistance | **NC** | Les fenêtres, menus, onglets, la liste « Aller à… » et le panneau de droite exposent rôle, nom et état ; le menu « Mon compte » a un nom depuis #172. Un écart : sur le téléphone, un message ouvre ses actions par appui long, sans rôle ni indication pour les lecteurs d’écran (#180). |
+| 7.2 Alternative pertinente | NA | Aucun script n’a d’alternative. |
+| 7.3 Contrôlables au clavier et au pointeur | **NC** | Tout se fait au clavier sur le bureau. Depuis #172, ↓ et ↑ atteignent aussi les choix indisponibles d’un menu, sans s’y bloquer, et Tab ferme le menu « Ranger ». Une exception : sur le téléphone, les actions d’un message n’ont aucun accès au clavier, la barre d’actions y est masquée (#180). |
+| 7.4 Changement de contexte | C | Aucun changement de contexte sans action de l’utilisateur : choisir un serveur ou un thème ne fait rien d’autre. |
+| 7.5 Messages de statut | **NC** | Annoncés :<br>- les messages qui arrivent (#155) ;<br>- les bandeaux (`role="status"`) ;<br>- les erreurs (`role="alert"`).<br>Pas annoncé : le nombre de résultats d’une recherche (#174). |
+
+### 8. Éléments obligatoires
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 8.1 Type de document | C | `<!doctype html>`. |
+| 8.2 Code valide | C | Sur chaque écran : aucun identifiant en double, aucune référence ARIA cassée, aucun élément interactif dans un autre. Le validateur du W3C n’a pas été passé. |
+| 8.3, 8.4 Langue par défaut | C | `lang="fr"`. |
+| 8.5 Titre de page | C | « Alpaga ». |
+| 8.6 Titre pertinent | **NC** | Le titre reste « Alpaga » sur tous les écrans : il ne dit pas où l’on est, par exemple « #général – Alpaga ». → #180 |
+| 8.7, 8.8 Changements de langue | NA | Interface en français seulement. Les messages en d’autres langues sont des contenus de tiers. |
+| 8.9 Balises pas seulement pour la présentation | C | Titres, listes et citations des messages sont sémantiques. |
+| 8.10 Sens de lecture | NA | Aucun texte de droite à gauche dans l’interface. |
+
+### 9. Structuration
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 9.1 Titres | C | Depuis #170 :<br>- bureau : équipe en h2, sections en h3, canal en h1, panneau en h2 ;<br>- téléphone : un h1 par écran, sections en h2. |
+| 9.2 Structure du document | **NC** | Le bureau a ses repères : « Équipes » et « Canaux » en `nav`, le canal en `main` (un seul), le panneau en `aside`, et la barre du haut en `header` sur Mac. Deux manques : le téléphone n’a pas de `main` (les écrans sont des `section`), et l’écran de connexion non plus, sur le bureau comme sur le téléphone. → #180 |
+| 9.3 Listes | **NC** | Les suites visuelles ne sont pas des listes : rangées de la colonne et du téléphone, équipes, messages, résultats, membres. Seules les listes écrites dans les messages le sont. → #180 |
+| 9.4 Citations | C | Les citations des messages sont des `blockquote`. |
+
+### 10. Présentation
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 10.1 Feuilles de styles | C | Toute la présentation est en CSS. |
+| 10.2 Contenu présent sans CSS | C | Aucune information portée par une image de fond ou un contenu généré : les icônes sont des SVG en ligne, les filets sont décoratifs et doublés par `aria-current`. |
+| 10.3 Compréhensible sans CSS | C | L’ordre du document suit l’écran. |
+| 10.4 Texte à 200 % | AV | Bureau : conforme depuis #161 (⌘ + et Ctrl +, rien de coupé à 200 % dans une fenêtre de 1280 × 800). Téléphone : à vérifier sur appareil, avec la taille du texte du système (cases du protocole). |
+| 10.5 Couleurs de fond et de police | C | Couleurs de texte et de fond déclarées ensemble, par les variables du thème. Vérification partielle. |
+| 10.6 Liens visibles | **NC** | Les liens du texte des messages ne sont ni soulignés ni assez contrastés avec le texte (voir 3.1). → #180 |
+| 10.7 Focus visible | C | Contour à chaque arrêt, en clair et en sombre, dans Chromium et WebKit (essais automatiques). |
+| 10.8 Contenus cachés | C | Depuis #170, les écrans recouverts du téléphone sont inertes. Les zones réservées aux lecteurs d’écran (`sr-only`) ont vocation à être lues. |
+| 10.9, 10.10 Forme, taille ou position | C | Aucune information portée par la seule forme, taille ou position : l’état d’une rangée est aussi dans son nom. |
+| 10.11 Pas de double défilement à 320 px | **NC** | Bureau dans une fenêtre de 320 px : 34 contrôles sortent de l’écran, sans défilement pour les atteindre. Le téléphone tient en 320 px. → #160, PR #173 (la colonne en tiroir) |
+| 10.12 Espacement du texte | C | Avec l’espacement du critère, rien ne se chevauche. Seuls deux textes de la colonne de plus passent en points de suspension : le sous-titre de l’équipe et un nom de message direct. Leur contenu reste dans l’en-tête du canal et dans le nom de la rangée. |
+| 10.13 Contenus au survol ou au focus | **NC** | La barre d’actions d’un message (164 × 36 px) recouvre la fin de sa première ligne, et Échap ne la masque pas. → #180 |
+| 10.14 Contenus en CSS atteignables | C | La barre d’actions apparaît aussi au focus (`:focus-within`), et chaque arrêt du focus est visible (essais). |
+
+### 11. Formulaires
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 11.1 Étiquette | **NC** | Tous les champs ont un nom. Mais la zone de saisie du canal et celle du fil ont une étiquette masquée, et seul leur texte indicatif se voit : il faut un `title` ou un texte visible (test 11.1.3). → #180 |
+| 11.2 Étiquette pertinente | C | « Message dans #canal », « Votre serveur Tchap », « Rechercher dans les messages »… |
+| 11.3 Étiquettes cohérentes | C | Mêmes étiquettes pour les mêmes fonctions, sur le bureau et le téléphone. |
+| 11.4 Étiquette accolée | C | Étiquettes visibles au-dessus des champs, à côté des cases. |
+| 11.5 à 11.7 Regroupements et légendes | C | « Accès » de « Nouveau canal » en `fieldset` et `legend`, thème en `radiogroup` nommé. Les cases de Notifications sont nommées par la fenêtre. |
+| 11.8 Listes de choix | C | Liste des serveurs Tchap de même nature, sans groupes à faire. |
+| 11.9 Intitulé des boutons | C | Aucun bouton sans nom, et les noms suivent les intitulés visibles. |
+| 11.10 Contrôle de saisie | **NC** | Le nom de « Nouveau canal » est obligatoire sans être signalé (ni `required`, ni mention), et le bouton « Créer » reste grisé sans explication. Les droits manquants, eux, sont expliqués. → #180 |
+| 11.11 Suggestions de correction | C | Les seuls refus (droits manquants) disent quoi faire. |
+| 11.12 Données modifiables ou récupérables | C | Un message envoyé se modifie, et sa suppression est confirmée dans une fenêtre d’alerte. |
+| 11.13 Finalité des champs | NA | Aucun champ de l’échantillon ne recueille de données personnelles : la connexion se fait sur la page de Tchap. |
+
+### 12. Navigation
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 12.1 Deux systèmes de navigation | C | Colonne des canaux, « Aller à… » (⌘ K) et recherche. |
+| 12.2 Menus à la même place | C | Colonne, en-tête et onglets du téléphone ne bougent pas. |
+| 12.3, 12.4 Plan du site | NA | Pas de plan du site : 12.1 est rempli autrement. |
+| 12.5 Recherche atteignable de façon identique | C | Bouton de l’en-tête du canal sur le bureau, onglet « Rechercher » sur le téléphone. |
+| 12.6 Zones atteignables ou évitables | C | Repères nommés sur le bureau. Sur le téléphone : onglets en `nav`, écrans nommés, titres. |
+| 12.7 Lien d’évitement | C | Liens d’évitement sur le bureau. Sur le téléphone, le contenu vient en premier et les onglets à la fin : il n’y a rien à éviter. |
+| 12.8 Ordre de tabulation | C | Ordre cohérent sur le bureau (essais). Dans une fenêtre, Tab fait le tour de ses contrôles sans en sortir, y compris sur Mac avec « Navigation au clavier » coupée (#172). |
+| 12.9 Pas de piège au clavier | C | Aucun piège (essais). |
+| 12.10 Raccourcis d’une seule touche | C | Les seules touches seules (+, − et flèches) agissent dans le recadrage d’une photo, quand il a le focus. |
+| 12.11 Contenus additionnels atteignables au clavier | C | Menus, listes et panneaux s’ouvrent et se parcourent au clavier (essais). |
+
+### 13. Consultation
+
+| Critère | Résultat | Constat |
+|---|---|---|
+| 13.1 Limites de temps | NA | Aucune limite de temps. Les bandeaux qui disparaissent n’ont pas d’action. |
+| 13.2 Nouvelle fenêtre | C | Le navigateur ne s’ouvre que sur une action de l’utilisateur : connexion, lien. |
+| 13.3, 13.4 Documents bureautiques | NA | L’interface n’en propose pas. Les fichiers envoyés sont des contenus de tiers. |
+| 13.5, 13.6 Contenus cryptiques | C | Les emojis des réactions sont des caractères Unicode, lus par leur nom. Le bouton dit aussi le nombre et l’état (`aria-pressed`). À confirmer avec les lecteurs d’écran. |
+| 13.7 Flashs | NA | Aucun flash. |
+| 13.8 Contenus en mouvement | C | Seul l’indicateur de chargement tourne. Les animations sont réduites quand le système le demande (#161). |
+| 13.9 Orientation | C | Portrait et paysage, sur l’iPhone comme sur Android. |
+| 13.10 Gestes complexes | NA | Aucun geste à plusieurs doigts ni à trajectoire. Le retour par glissement est un geste du système, doublé par « Retour ». |
+| 13.11 Actions au pointeur annulables | C | Les boutons agissent au relâchement. L’appui long ouvre une feuille, que « Annuler » ferme. |
+| 13.12 Mouvement de l’appareil | NA | Aucune fonction par mouvement. |
