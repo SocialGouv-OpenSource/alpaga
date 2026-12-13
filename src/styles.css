@@ -9,6 +9,9 @@
   --line: #e3e5e8;
   --line-soft: #eef0f2;
   --field: #cdd1d6;
+  /* Bord des champs de saisie : 3:1 contre leur fond (RGAA 3.3). --field reste
+     pour les citations, les pointillés et les boutons secondaires. */
+  --field-edge: #878d96;
   --chip: #eff1f3;
   --hover: #eff0f2;
   --msg-hover: #f7f8f9;
@@ -105,6 +108,7 @@
   --line: #2a3242;
   --line-soft: #222937;
   --field: #3a4456;
+  --field-edge: #6b7589;
   --chip: #252d3b;
   --hover: #222a37;
   --msg-hover: #1b212c;
@@ -512,7 +516,7 @@ button:disabled {
   width: 100%;
   height: 38px;
   padding: 0 12px;
-  border: 1px solid var(--field);
+  border: 1px solid var(--field-edge);
   border-radius: 8px;
   background: var(--surface);
 }
@@ -774,8 +778,22 @@ button:disabled {
   font-weight: 600;
 }
 .srow.active {
+  position: relative;
   background: var(--side-active);
   color: var(--side-strong);
+}
+/* Ce qui est ouvert : un filet violet à gauche, en plus du fond, qui ne se
+   distingue de la colonne qu'à 1,2:1 (RGAA 3.3). Couleur des liens : 4,3:1 au
+   moins sur le fond de la rangée, en clair comme en sombre. */
+.srow.active::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--link);
 }
 .srow.muted {
   opacity: 0.7;
@@ -1453,7 +1471,7 @@ button.head-members.on {
 .composer {
   container-type: inline-size;
   position: relative;
-  border: 1px solid var(--field);
+  border: 1px solid var(--field-edge);
   border-radius: 10px;
   background: var(--surface);
 }
