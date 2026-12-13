@@ -3320,7 +3320,12 @@ button.head-members.on {
   font: inherit;
   color: var(--text-2);
 }
-/* Téléphone : lignes plus hautes pour le doigt, pas d’aide au clavier. */
+/* Téléphone : lignes plus hautes pour le doigt, pas d’aide au clavier. La liste tient
+   entre l’en-tête et la zone de saisie, qui mesure la place (--mention-max, #164). */
+html.mobile .mention-list {
+  max-height: min(380px, var(--mention-max, 60vh));
+  overscroll-behavior: contain;
+}
 html.mobile .mention-option {
   min-height: 48px;
 }
