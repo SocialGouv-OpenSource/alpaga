@@ -60,6 +60,17 @@ Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation pa
 - **Liens Tchap.** Un lien vers un canal dont on est membre, ou vers une personne, s’ouvre dans Alpaga ; sinon dans Tchap web. Dans un document ou un courriel, ces liens ouvrent Tchap web : seuls ceux cliqués dans Alpaga ouvrent Alpaga.
 - **Pas encore.** Créer une salle Visio depuis Alpaga demande l’API de Visio, réservée aux applications enregistrées auprès de la DINUM. En attendant, la fenêtre « Visio du canal » ouvre Visio pour créer la salle, puis on y colle son lien.
 
+## Identité visuelle
+
+- **Mascotte** : un alpaga blasé, en plusieurs poses communes au bureau et au mobile (`src/mobile/mascotte/`, en WebP) :
+  - `icone` à côté du nom d’Alpaga sur les écrans d’accueil, dans « À propos d’Alpaga » et sur l’écran d’attente du mobile ;
+  - `coucou` penché par-dessus la carte de connexion, sur ordinateur ;
+  - `cafe`, `casque`, `coucou` et `perplexe` dans les états vides, au-dessus de la phrase qui dit quoi faire (`EmptyState`, dans `src/components/ui.tsx`).
+- **Couleurs** : thème clair blanc et gris. L’accent violet de l’icône, `#7044c8` en clair et `#7a54dc` en sombre (`--primary`, dans `src/styles.css`), marque les liens, la sélection et le focus. Les boutons principaux restent bleus pour le moment (`--btn`).
+- **Icône de l’app** : l’alpaga sur un carré violet, dans toutes les tailles et formats du Mac et de Windows (`src-tauri/icons/`).
+- **Barre des menus (Mac) et zone de notification (Windows)** : l’alpaga de profil, dessiné dans `src-tauri/icons/tray/profil.svg` et embarqué en images brutes RGBA (`src-tauri/src/icons.rs`). Les PNG voisins servent seulement à voir ces images.
+- **Téléphones** : icônes et écran de lancement, voir [Version mobile](#version-mobile-ios-et-android).
+
 ## Installer une version de test
 
 Les installateurs se téléchargent sur le [site d’Alpaga](https://gary-van-woerkens.github.io/alpaga-website/) ou sur la [page des versions](https://github.com/gary-van-woerkens/alpaga-website/releases) du dépôt public `alpaga-website`, sans compte GitHub.
@@ -204,7 +215,7 @@ Le build apparaît dans App Store Connect, onglet TestFlight, après quelques mi
 Limites actuelles :
 
 - **Notifications** : seulement quand l’app tourne. Les notifications « push », app fermée, demandent une passerelle (Sygnal) et des clés Apple (APNs) et Google (FCM) propres à Alpaga : celles de Tchap sont liées à l’app officielle.
-- **Session sur Android** : `keyring` n’a pas de trousseau Android ; la session est rangée dans le dossier privé de l’app. Ce dossier est exclu des sauvegardes en ligne et des transferts vers un autre téléphone (`res/xml/data_extraction_rules.xml` et `backup_rules.xml` du projet Android). Il reste à la chiffrer avec une clé du Keystore Android. Sur iOS, elle est dans le trousseau.
+- **Session sur Android** : `keyring` n’a pas de trousseau Android. La session est chiffrée (AES-256-GCM) avec une clé du Keystore Android, créée dans le téléphone, dans sa puce de sécurité quand il en a une, et qui n’en sort pas (`SessionCipher.kt` dans le projet Android). Le fichier chiffré est rangé dans le dossier privé de l’app, exclu des sauvegardes en ligne et des transferts vers un autre téléphone (`res/xml/data_extraction_rules.xml` et `backup_rules.xml` du projet Android). Une session enregistrée en clair par une version précédente est chiffrée à la première ouverture. Sur iOS, elle est dans le trousseau.
 
 ## Construire les installateurs
 
@@ -269,7 +280,15 @@ Par exemple, pour la version 0.2.0 :
    git log v0.1.1..HEAD --format=%b | grep '^Pour les agents'
    ```
 
-2. Committer, pousser sur `main`, puis poser le tag et le pousser :
+2. Committer et pousser sur `main`. Sur ce commit, passer la partie automatique de la [recette](docs/recette.md) :
+
+   ```bash
+   npm run verifier
+   npm audit
+   cargo audit --file src-tauri/Cargo.lock
+   ```
+
+   Tout doit passer avant le tag, qui lance un build Windows de 45 à 60 minutes du quota de CI. `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag et le pousser :
 
    ```bash
    git tag v0.2.0
@@ -287,7 +306,9 @@ Par exemple, pour la version 0.2.0 :
 
    Le script construit le `.dmg` universel, signé « ad hoc » comme en CI. Il le vérifie : signature, deux architectures, version du tag, macOS 11 au minimum. Puis il le dépose dans le brouillon, sous le nom `Alpaga-macOS.dmg`. Si le job `publication` n’a pas encore créé le brouillon, le script s’arrête après les vérifications : le relancer avec `--deposer` une fois le job fini (`outils/version-mac.sh v0.2.0 --deposer`).
 
-4. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/gary-van-woerkens/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
+4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs du brouillon et les builds de test du téléphone : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
+
+5. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/gary-van-woerkens/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
 
 Les liens du site (`releases/latest/download/…`) mènent à la dernière version **publiée** : jamais à un brouillon ni à une préversion (« Set as a pre-release »). Tant que le brouillon n’est pas publié, ils restent sur la version précédente, ou ne mènent à rien avant la première.
 
