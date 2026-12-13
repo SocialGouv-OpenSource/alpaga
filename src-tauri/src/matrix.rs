@@ -84,8 +84,7 @@ use matrix_sdk_ui::{
     },
 };
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_opener::OpenerExt;
+use tauri::AppHandle;
 use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
 use url::Url;
 
@@ -97,7 +96,12 @@ use crate::{
 };
 
 pub(crate) mod edits;
+mod host;
+#[cfg(test)]
+mod session_tests;
 pub(crate) mod threads;
+
+use host::Host;
 
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
 /// renvoie vers `fr.gouv.social.alpaga://sso?…`, comme l'appli Tchap de
@@ -182,7 +186,8 @@ struct Me {
 }
 
 pub struct MatrixService {
-    app: AppHandle,
+    /// L'app autour du service : Tauri, ou un faux dans les tests (voir [`Host`]).
+    app: Box<dyn Host>,
     state: StdMutex<SessionState>,
     active: AsyncMutex<Option<Active>>,
     me: StdMutex<Option<Me>>,
@@ -205,8 +210,8 @@ pub struct MatrixService {
     verification_busy: AtomicBool,
     /// Jeton du serveur d'identité de Tchap (recherche et invitation par e-mail).
     identity: AsyncMutex<Option<String>>,
-    /// Bannières, pastille et icône de la barre des menus.
-    alerts: Arc<Alerts>,
+    /// Bannières, pastille et icône de la barre des menus (aucune dans les tests).
+    alerts: Option<Arc<Alerts>>,
     /// Noms connus (identifiant → nom) : le SDK ne garde pas les fiches de
     /// membres jointes à l'historique, il ne connaît donc pas tous les auteurs
     /// ni tous les lecteurs.
@@ -234,6 +239,11 @@ pub struct MatrixService {
 
 impl MatrixService {
     pub fn new(app: AppHandle, alerts: Arc<Alerts>) -> Self {
+        Self::with_host(Box::new(app), Some(alerts))
+    }
+
+    /// Le service avec un autre hôte que Tauri : un faux, dans les tests.
+    fn with_host(app: Box<dyn Host>, alerts: Option<Arc<Alerts>>) -> Self {
         Self {
             app,
             alerts,
@@ -279,7 +289,7 @@ impl MatrixService {
     }
 
     fn stores_root(&self) -> Result<PathBuf> {
-        Ok(self.app.path().app_data_dir().context("dossier de données introuvable")?.join("stores"))
+        Ok(self.app.data_dir()?.join("stores"))
     }
 
     async fn build_client(homeserver: &str, dir: &Path, passphrase: &str) -> Result<Client> {
@@ -301,7 +311,7 @@ impl MatrixService {
     /// Au démarrage : reprend la session enregistrée, s'il y en a une.
     pub async fn restore(self: Arc<Self>) {
         self.set_state(SessionState::Loading);
-        let stored = match storage::load() {
+        let stored = match self.app.load_session() {
             Ok(Some(stored)) => stored,
             Ok(None) => {
                 self.cleanup_stores(None);
@@ -319,7 +329,7 @@ impl MatrixService {
         self.cleanup_stores(Some(&stored.store_id));
         if let Err(e) = self.clone().resume(stored).await {
             tracing::warn!("reprise de session impossible : {e:#}");
-            storage::clear();
+            self.app.clear_session();
             self.set_state(SessionState::LoggedOut {
                 error: Some("Votre session a expiré. Reconnectez-vous.".into())
             });
@@ -376,7 +386,8 @@ impl MatrixService {
             return Err(e);
         }
         let session = client.matrix_auth().session().context("session absente après la connexion")?;
-        storage::save(&StoredSession { homeserver, session, passphrase, store_id })
+        self.app
+            .save_session(&StoredSession { homeserver, session, passphrase, store_id })
             .context("enregistrement de la session dans le trousseau")?;
         self.start(client, dir).await
     }
@@ -388,7 +399,7 @@ impl MatrixService {
             client.matrix_auth().get_sso_login_url(&redirect, None).await.context("adresse de la page de connexion")?;
         let (callback, received) = oneshot::channel();
         *self.sso_wait.lock().unwrap() = Some(SsoWait { state, callback });
-        self.app.opener().open_url(url, None::<&str>).context("ouverture du navigateur")?;
+        self.app.open_browser(&url)?;
         let callback = tokio::select! {
             res = received => res.map_err(|_| anyhow!("Connexion interrompue."))?,
             _ = cancel.notified() => return Err(anyhow!("Connexion annulée.")),
@@ -438,17 +449,18 @@ impl MatrixService {
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
         // Bannières : le SDK évalue chaque événement reçu avec les règles de
         // notification du compte (mentions, mots-clés, salons en sourdine).
-        self.alerts.session_started(client.rooms().iter().map(|room| room.room_id().to_string()).collect());
-        let alerts = self.alerts.clone();
-        client
-            .register_notification_handler(move |notification, room, _| {
-                let alerts = alerts.clone();
-                async move {
-                    // Hors du traitement de la synchronisation, qui attend les gestionnaires.
-                    tauri::async_runtime::spawn(async move { alerts.on_notification(notification, room).await });
-                }
-            })
-            .await;
+        if let Some(alerts) = self.alerts.clone() {
+            alerts.session_started(client.rooms().iter().map(|room| room.room_id().to_string()).collect());
+            client
+                .register_notification_handler(move |notification, room, _| {
+                    let alerts = alerts.clone();
+                    async move {
+                        // Hors du traitement de la synchronisation, qui attend les gestionnaires.
+                        tauri::async_runtime::spawn(async move { alerts.on_notification(notification, room).await });
+                    }
+                })
+                .await;
+        }
         // Sections de la barre latérale : Tchap web les change dans les réglages
         // du compte et dans les étiquettes des salons.
         let refresh = self.rooms_refresh.clone();
@@ -876,8 +888,10 @@ impl MatrixService {
             drop(active);
             let _ = std::fs::remove_dir_all(&dir);
         }
-        storage::clear();
-        self.alerts.session_ended();
+        self.app.clear_session();
+        if let Some(alerts) = &self.alerts {
+            alerts.session_ended();
+        }
         *self.me.lock().unwrap() = None;
         *self.rooms.lock().unwrap() = RoomsUpdate::default();
         self.access_rules.lock().unwrap().clear();
@@ -1055,7 +1069,9 @@ impl MatrixService {
                 }
             }
             let update = self.build_rooms_update(&client, &spaces, &rooms).await;
-            self.alerts.set_badge(notifications::badge_count(&update));
+            if let Some(alerts) = &self.alerts {
+                alerts.set_badge(notifications::badge_count(&update));
+            }
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
         }

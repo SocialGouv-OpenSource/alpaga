@@ -35,6 +35,11 @@ keyring = { version = "3", features = ["apple-native", "windows-native"] }
 tauri-plugin-deep-link = "2"
 tauri-plugin-notification = "2"
 
+# Tests du moteur seulement (accord de l'utilisateur du 2026-12-13) : faux
+# serveur Matrix de matrix-sdk, sans réseau. Le résolveur de l'édition 2024
+# garde cette option hors de l'app livrée (`cargo tree -e features,no-dev`).
+[dev-dependencies]
+matrix-sdk = { version = "0.20", features = ["testing"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
