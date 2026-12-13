@@ -2,7 +2,7 @@
 // et comment.
 
 import { describe, expect, it } from "vitest";
-import { arrivalPlace, arrivals, arrivalsText, channelRowLabel, firstLook, teamRowLabel } from "./a11y";
+import { arrivalPlace, arrivals, arrivalsText, channelRowLabel, firstLook, pageTitle, sessionScreen, teamRowLabel } from "./a11y";
 import type { Channel, Message } from "./types";
 
 const NOW = Date.UTC(2026, 11, 13, 9, 0);
@@ -163,5 +163,18 @@ describe("noms des rangées", () => {
     expect(teamRowLabel("Projet Atlas", 0, false)).toBe("Projet Atlas");
     expect(teamRowLabel("Projet Atlas", 0, true)).toBe("Projet Atlas, non lu");
     expect(teamRowLabel("Projet Atlas", 1, true)).toBe("Projet Atlas, 1 mention");
+  });
+});
+
+describe("titre de la page (RGAA 8.6)", () => {
+  it("l’écran, puis l’app ; l’app seule sans écran", () => {
+    expect(pageTitle("#général")).toBe("#général – Alpaga");
+    expect(pageTitle(undefined)).toBe("Alpaga");
+  });
+  it("les écrans sans session ont le titre de leur h1", () => {
+    expect(sessionScreen("loggedOut")).toBe("Connexion");
+    expect(sessionScreen("loggingIn")).toBe("Connexion en cours");
+    expect(sessionScreen("needsRecovery")).toBe("Vérifiez cette session");
+    expect(sessionScreen("loading")).toBeUndefined();
   });
 });

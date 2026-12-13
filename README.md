@@ -125,7 +125,7 @@ Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie
 
 - le formatage du moteur (`cargo fmt --check`, selon `src-tauri/rustfmt.toml` : lignes de 120 caractères au plus ; `cargo fmt --manifest-path src-tauri/Cargo.toml` le corrige) ;
 - l’interface : types (`tsc`) et build (Vite), puis ses tests (`npm test`) ;
-- les essais dans Chromium et WebKit, sur ce build en mode démo (`npx playwright test`, essais dans `e2e/`) : l’accessibilité (rôles et noms accessibles, ordre et visibilité du focus, fenêtres et menus au clavier), le parcours du bureau (canal, message, fil, « Mes fils », recherche, « Aller à… », thèmes) et la non-régression des bugs corrigés, sur le bureau et le téléphone (un essai par bug visible dans la démo, liste en tête de `e2e/commun/non-regression.spec.ts`). Ils demandent une fois par machine les navigateurs de Playwright :
+- les essais dans Chromium et WebKit, sur ce build en mode démo (`npx playwright test`, essais dans `e2e/`) : l’accessibilité (rôles et noms accessibles, ordre et visibilité du focus, fenêtres et menus au clavier), le parcours du bureau (canal, message, fil, « Mes fils », recherche, « Aller à… », thèmes), celui du téléphone (équipe, canal, message, fil, onglets Fils, Mentions et Rechercher, thèmes, bouton Retour et retour du système) et la non-régression des bugs corrigés, sur le bureau et le téléphone (un essai par bug visible dans la démo, liste en tête de `e2e/commun/non-regression.spec.ts`). Ils demandent une fois par machine les navigateurs de Playwright :
 
   ```bash
   npx playwright install --only-shell chromium webkit

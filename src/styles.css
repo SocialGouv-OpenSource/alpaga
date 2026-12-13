@@ -590,6 +590,15 @@ button:disabled {
   height: 20px;
   border-radius: 10px;
 }
+/* Liste pour les lecteurs d'écran (RGAA 9.3) dans une colonne flex : elle en reprend
+   la disposition, rien ne change à l'écran. */
+.flex-list {
+  display: flex;
+  flex-direction: inherit;
+  align-items: inherit;
+  gap: inherit;
+  flex: none;
+}
 .rail-spacer {
   flex: 1;
 }

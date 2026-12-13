@@ -20,6 +20,17 @@ export function channelRowLabel(c: Channel, external: boolean | null): string {
   return parts.join(", ");
 }
 
+/** Titre de la fenêtre (RGAA 8.6) : l’écran affiché, puis l’app. « #général – Alpaga ». */
+export const pageTitle = (screen?: string) => (screen ? `${screen} – Alpaga` : "Alpaga");
+
+/** Écran sans session : son titre, celui de son h1. */
+export function sessionScreen(kind: string): string | undefined {
+  if (kind === "loggedOut") return "Connexion";
+  if (kind === "loggingIn") return "Connexion en cours";
+  if (kind === "needsRecovery") return "Vérifiez cette session";
+  return undefined;
+}
+
 /** Une équipe du rail : « Projet Atlas, non lu », « Direction du numérique, 3 mentions ». */
 export function teamRowLabel(name: string, mentions: number, unread: boolean): string {
   if (mentions > 0) return `${name}, ${plural(mentions, "mention", "mentions")}`;

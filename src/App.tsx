@@ -5,8 +5,9 @@ import { Main } from "./components/Main";
 import { Sidebar, TeamRail } from "./components/Navigation";
 import { RightPanel } from "./components/RightPanel";
 import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "./components/Welcome";
+import { pageTitle, sessionScreen } from "./lib/a11y";
 import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
-import { boot, closeModal, closeRhs, getState, markCurrentRead, openModal, useStore } from "./lib/store";
+import { boot, closeModal, closeRhs, getState, mainLabel, markCurrentRead, openModal, useStore } from "./lib/store";
 
 function useShortcuts() {
   useEffect(() => {
@@ -42,11 +43,20 @@ function Toast() {
   );
 }
 
+/** Titre de la fenêtre : l’écran affiché, « #général – Alpaga » (RGAA 8.6). */
+function usePageTitle() {
+  const screen = useStore((s) => (s.session.kind === "ready" ? mainLabel(s) : sessionScreen(s.session.kind)));
+  useEffect(() => {
+    document.title = pageTitle(screen);
+  }, [screen]);
+}
+
 export default function App() {
   const session = useStore((s) => s.session);
   const drawer = useDrawer();
   useShortcuts();
   useDrawerRules();
+  usePageTitle();
   useEffect(() => {
     void boot();
   }, []);

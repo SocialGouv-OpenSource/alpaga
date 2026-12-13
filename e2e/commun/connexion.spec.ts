@@ -34,3 +34,19 @@ test("écran de connexion : titre, champ nommé, retour à la démo", async ({ p
   }
   await expect(page.getByRole("log", { name: "Messages qui arrivent" })).toBeAttached();
 });
+
+test("écran de connexion : titre de la fenêtre et zone principale (#194)", async ({ page, depart, isMobile }) => {
+  await ouvrirDemo(page, depart);
+  await expect(page).toHaveTitle(isMobile ? "Canaux – Alpaga" : "#général – Alpaga");
+  if (isMobile) {
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: /^Compte/ }).tap();
+    await page.getByRole("button", { name: "Quitter la démo" }).tap();
+  } else {
+    await page.getByRole("button", { name: "Mon compte", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Quitter la démo" }).click();
+  }
+  await expect(page).toHaveTitle("Connexion – Alpaga");
+  const main = page.getByRole("main");
+  await expect(main).toHaveCount(1);
+  await expect(main.getByRole("heading", { level: 1, name: "Connexion" })).toBeVisible();
+});
