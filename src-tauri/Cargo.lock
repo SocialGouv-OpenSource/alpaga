@@ -71,6 +71,7 @@ name = "alpaga"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "block2",
  "futures-util",
  "getrandom 0.4.4",
  "jni 0.22.4",
@@ -78,6 +79,9 @@ dependencies = [
  "matrix-sdk",
  "matrix-sdk-ui",
  "ndk-context",
+ "objc2",
+ "objc2-foundation",
+ "objc2-user-notifications",
  "paranoid-android",
  "rustls-platform-verifier",
  "serde",
@@ -3913,7 +3917,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags",
+ "block2",
  "objc2",
+ "objc2-core-location",
  "objc2-foundation",
 ]
 

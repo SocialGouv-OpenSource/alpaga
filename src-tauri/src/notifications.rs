@@ -162,6 +162,9 @@ impl Alerts {
         if let Err(e) = self.app.notification().request_permission() {
             tracing::warn!("autorisation des notifications non demandée : {e}");
         }
+        // Mac : de même, macOS ne pose la question qu'une fois.
+        #[cfg(target_os = "macos")]
+        mac::request_permission();
     }
 
     pub fn session_ended(&self) {
@@ -173,6 +176,8 @@ impl Alerts {
 
     /// Un clic sur une bannière ramène Alpaga et ouvre le canal concerné.
     pub fn listen_clicks(&self) {
+        #[cfg(target_os = "macos")]
+        mac::listen_clicks(&self.app);
         let app = self.app.clone();
         let _ = self.app.notification().on_action(move |action| {
             if action.action_id() != "tap" {
@@ -276,6 +281,11 @@ impl Alerts {
     }
 
     fn show(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool) {
+        #[cfg(target_os = "macos")]
+        if mac::available() {
+            mac::show(title, body, room_id, sound);
+            return;
+        }
         let mut builder = self.app.notification().builder().title(title).body(body);
         if let Some(room_id) = room_id {
             builder = builder.extra("roomId", room_id);
@@ -504,4 +514,143 @@ mod tests {
         );
         assert_eq!(compose(What::Hidden, "Julie", "DNU", false, false, true), ("DNU".into(), "Nouveau message de Julie".into()));
     }
+}
+
+/// Mac : bannières par UNUserNotificationCenter. Le greffon de Tauri passe par
+/// NSUserNotificationCenter, abandonné par Apple : macOS n'affiche plus ses
+/// bannières. Hors du paquet `.app` (`tauri dev`), le greffon reste utilisé.
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    };
+
+    use block2::{DynBlock, RcBlock};
+    use objc2::{
+        AllocAnyThread, DefinedClass, define_class, msg_send,
+        rc::Retained,
+        runtime::{Bool, ProtocolObject},
+    };
+    use objc2_foundation::{NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationDefaultActionIdentifier,
+        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSound,
+        UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    };
+    use tauri::{AppHandle, Emitter};
+
+    /// Alpaga tourne depuis son paquet `.app`. Sans paquet,
+    /// UNUserNotificationCenter arrête le processus.
+    pub fn available() -> bool {
+        static AVAILABLE: OnceLock<bool> = OnceLock::new();
+        *AVAILABLE.get_or_init(|| {
+            let bundle = NSBundle::mainBundle();
+            bundle.bundleIdentifier().is_some() && bundle.bundlePath().to_string().ends_with(".app")
+        })
+    }
+
+    /// Bannières, sons et pastille : macOS pose la question une seule fois.
+    pub fn request_permission() {
+        if !available() {
+            return;
+        }
+        let options = UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge;
+        let done = RcBlock::new(|granted: Bool, error: *mut NSError| {
+            // SAFETY: macOS passe une erreur valide pendant l'appel, ou un pointeur nul.
+            if let Some(error) = unsafe { error.as_ref() } {
+                tracing::warn!("notifications refusées par macOS : {}", error.localizedDescription());
+            } else if !granted.as_bool() {
+                tracing::info!("notifications désactivées dans les Réglages Système");
+            }
+        });
+        UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(options, &done);
+    }
+
+    pub fn show(title: &str, body: &str, room_id: Option<&str>, sound: bool) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(title));
+        content.setBody(&NSString::from_str(body));
+        if let Some(room_id) = room_id {
+            // Les bannières d'un canal se regroupent, et le clic retrouve le canal.
+            content.setThreadIdentifier(&NSString::from_str(room_id));
+        }
+        if sound {
+            content.setSound(Some(&UNNotificationSound::defaultSound()));
+        }
+        let id = format!("alpaga-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
+        let done = RcBlock::new(|error: *mut NSError| {
+            // SAFETY: comme plus haut.
+            if let Some(error) = unsafe { error.as_ref() } {
+                tracing::warn!("notification impossible : {}", error.localizedDescription());
+            }
+        });
+        UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, Some(&*done));
+    }
+
+    pub fn listen_clicks(app: &AppHandle) {
+        if !available() {
+            return;
+        }
+        let delegate = Delegate::alloc().set_ivars(Ivars { app: app.clone() });
+        // SAFETY: init de NSObject, sur un objet tout juste alloué.
+        let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
+        UNUserNotificationCenter::currentNotificationCenter().setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        // macOS ne garde du délégué qu'une référence faible : il vit autant qu'Alpaga.
+        std::mem::forget(delegate);
+    }
+
+    pub struct Ivars {
+        app: AppHandle,
+    }
+
+    define_class!(
+        // SAFETY: NSObject n'impose rien à ses sous-classes, et Delegate
+        // n'implémente pas Drop.
+        #[unsafe(super(NSObject))]
+        #[name = "AlpagaNotificationDelegate"]
+        #[ivars = Ivars]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            // Alpaga au premier plan : la bannière s'affiche quand même. Le
+            // canal sous les yeux de la personne est écarté avant.
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(
+                &self,
+                _center: &UNUserNotificationCenter,
+                _notification: &UNNotification,
+                handler: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+            ) {
+                handler.call((UNNotificationPresentationOptions::Banner
+                    | UNNotificationPresentationOptions::List
+                    | UNNotificationPresentationOptions::Sound,));
+            }
+
+            // Un clic sur une bannière ramène Alpaga et ouvre le canal concerné.
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            fn did_receive(
+                &self,
+                _center: &UNUserNotificationCenter,
+                response: &UNNotificationResponse,
+                handler: &DynBlock<dyn Fn()>,
+            ) {
+                // SAFETY: constante de UserNotifications, valide tout le long du processus.
+                let default_action = unsafe { UNNotificationDefaultActionIdentifier };
+                if response.actionIdentifier().isEqualToString(default_action) {
+                    let app = &self.ivars().app;
+                    crate::show_main(app);
+                    let room_id = response.notification().request().content().threadIdentifier().to_string();
+                    if !room_id.is_empty() {
+                        let _ = app.emit("open-room", room_id);
+                    }
+                }
+                handler.call(());
+            }
+        }
+    );
 }

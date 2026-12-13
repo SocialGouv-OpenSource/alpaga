@@ -47,6 +47,14 @@ strip = true
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
+# Mac : bannières par UNUserNotificationCenter (notifications.rs). Le greffon de
+# notification de Tauri passe par NSUserNotificationCenter, que macOS n'affiche plus.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-user-notifications = "0.3"
+block2 = "0.6"
+
 # Android : les journaux Rust vont dans logcat (`adb logcat -s alpaga`) ;
 # la vérification des certificats de reqwest passe par le système (Java).
 [target.'cfg(target_os = "android")'.dependencies]
