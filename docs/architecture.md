@@ -80,8 +80,8 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 
 ### Ajouter une commande
 
-1. La méthode dans `MatrixService` (`matrix.rs`), et ses types dans `model.rs` s’il en faut.
-2. La fonction `#[tauri::command]` dans `lib.rs`, ajoutée à `generate_handler!`.
+1. La méthode dans `MatrixService` : dans `matrix.rs`, ou dans un module de `matrix/` pour un domaine à part (comme `edits.rs`). Ses types vont dans `model.rs` s’il en faut.
+2. La fonction `#[tauri::command]`, dans `lib.rs` ou à côté de la méthode dans son module, puis ajoutée à `generate_handler!` dans `lib.rs`.
 3. Le type dans `src/lib/types.ts`, la méthode dans l’interface `Backend`, puis dans `src/lib/tauri.ts` et dans `src/lib/demo.ts` : la démo doit garder les mêmes écrans.
 4. Pas de nouvelle permission Tauri : les commandes de l’app n’en demandent pas. Une permission de greffon se discute dans la PR (voir `src-tauri/capabilities/`).
 
