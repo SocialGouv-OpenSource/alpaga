@@ -177,7 +177,15 @@ impl Bench {
 
 impl Drop for Bench {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
+        // Une tâche de fond du moteur peut encore écrire dans une base pendant
+        // la suppression, et y recréer un fichier : on recommence jusqu'à ce
+        // que le dossier ait disparu.
+        for _ in 0..20 {
+            if fs::remove_dir_all(&self.root).is_ok() || !self.root.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 
