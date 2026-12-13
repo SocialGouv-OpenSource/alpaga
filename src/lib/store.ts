@@ -626,6 +626,7 @@ async function bind() {
     verification: (update) => setState({ verification: update }),
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
+    notice: notify,
   });
 }
 
