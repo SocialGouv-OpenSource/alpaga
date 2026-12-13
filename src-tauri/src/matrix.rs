@@ -1367,6 +1367,55 @@ impl MatrixService {
         Ok(room_id.to_string())
     }
 
+    // ------------------------------------------------- conversations directes
+
+    /// Conversation directe déjà ouverte avec cette personne, s'il y en a une.
+    pub async fn direct_room(&self, user_id: String) -> Result<Option<String>> {
+        let client = self.client().await?;
+        let user = UserId::parse(&user_id).context("identifiant Tchap invalide")?;
+        Ok(find_direct(&client, &user).map(|room| room.room_id().to_string()))
+    }
+
+    /// Premier message à une personne, comme Element : dans la conversation
+    /// directe qui existe déjà, sinon dans une nouvelle, créée pour ce message
+    /// (chiffrée, historique visible à partir de l'invitation ; le serveur Tchap
+    /// y pose lui-même la règle d'accès « direct »). Rend son identifiant.
+    pub async fn start_direct(self: Arc<Self>, user_id: String, body: String) -> Result<String> {
+        let body = body.trim().to_owned();
+        if body.is_empty() {
+            return Err(anyhow!("Écrivez un message."));
+        }
+        let client = self.client().await?;
+        let user = UserId::parse(&user_id).context("identifiant Tchap invalide")?;
+        if client.user_id() == Some(&*user) {
+            return Err(anyhow!("C'est votre propre compte."));
+        }
+        let room = match find_direct(&client, &user) {
+            Some(room) => room,
+            None => {
+                let mut request = create_room::v3::Request::new();
+                request.invite = vec![user.clone()];
+                request.is_direct = true;
+                request.preset = Some(RoomPreset::TrustedPrivateChat);
+                request.initial_state = vec![
+                    InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::new(
+                        EventEncryptionAlgorithm::MegolmV1AesSha2,
+                    ))
+                    .to_raw_any(),
+                    InitialStateEvent::with_empty_state_key(RoomHistoryVisibilityEventContent::new(
+                        HistoryVisibility::Invited,
+                    ))
+                    .to_raw_any(),
+                ];
+                // Le SDK note aussi la conversation comme directe (`m.direct`).
+                client.create_room(request).await.context("Tchap a refusé de créer la conversation")?
+            }
+        };
+        let room_id = room.room_id().to_string();
+        self.send_message(room_id.clone(), None, body).await?;
+        Ok(room_id)
+    }
+
     // ---------------------------------------------------------------- membres
 
     /// Membres d'un canal ou d'une équipe (présents et invités) et droits de
@@ -2057,6 +2106,17 @@ fn looks_like_email(term: &str) -> bool {
     term.split_once('@').is_some_and(|(local, domain)| {
         !local.is_empty() && domain.contains('.') && !local.contains([' ', ':']) && !domain.contains(['@', ':', ' '])
     })
+}
+
+/// Conversation directe à deux avec cette personne, comme Element
+/// (`findDMForUser`) : rejointe, notée directe avec elle seule, où elle est
+/// présente ou invitée ; la plus récente s'il y en a plusieurs. Un salon dont
+/// les effectifs ne sont pas encore connus (0) compte aussi.
+fn find_direct(client: &Client, user: &UserId) -> Option<Room> {
+    client
+        .get_dm_rooms(user)
+        .filter(|room| matches!(room.active_members_count(), 0 | 2))
+        .max_by_key(|room| room.recency_stamp())
 }
 
 /// Contenu de la règle d'accès Tchap d'un salon (`im.vector.room.access_rules`).

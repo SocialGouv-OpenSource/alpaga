@@ -44,6 +44,7 @@ import {
   IconHome,
   IconKey,
   IconLogout,
+  IconMessage,
   IconMore,
   IconPen,
   IconPlus,
@@ -244,7 +245,8 @@ interface SidebarSection {
   id: string;
   label: string;
   items: Channel[];
-  canAdd?: boolean;
+  /** Bouton « + » de l’en-tête : nouveau canal ou nouveau message. */
+  add?: "channel" | "message";
   /** Section personnelle : elle se renomme, se déplace et se supprime. */
   custom?: boolean;
 }
@@ -277,8 +279,8 @@ function buildSections(channels: Channel[], teamId: string, sections: Section[],
   }
   const middle = order.flatMap((id): SidebarSection[] => {
     const items = groups.get(id) ?? [];
-    if (id === "channels") return [{ id, label: "Canaux", items: items.sort(byName), canAdd: true }];
-    if (id === "dms") return [{ id, label: "Messages directs", items: items.sort(byRecency) }];
+    if (id === "channels") return [{ id, label: "Canaux", items: items.sort(byName), add: "channel" as const }];
+    if (id === "dms") return [{ id, label: "Messages directs", items: items.sort(byRecency), add: "message" as const }];
     const section = custom.get(id);
     // Vide, une section ne se montre que dans l’équipe où elle a été créée, comme dans Element.
     if (!section || (!items.length && sectionHome(section, teams) !== teamId)) return [];
@@ -289,7 +291,7 @@ function buildSections(channels: Channel[], teamId: string, sections: Section[],
     { id: "fav", label: "Favoris", items: (groups.get("fav") ?? []).sort(byName) },
     ...middle,
     { id: "low", label: "Basse priorité", items: (groups.get("low") ?? []).sort(byName) },
-  ].filter((section) => section.items.length > 0 || section.id === "channels" || section.custom);
+  ].filter((section) => section.items.length > 0 || section.add || section.custom);
 }
 
 /** Menu « … » d’un canal, ou clic droit : où le ranger. */
@@ -584,6 +586,10 @@ function NewMenu() {
       </button>
       {open && (
         <div className="menu menu-pop" role="menu" aria-label="Créer" style={{ left: pos.left, top: pos.top }}>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("new-message"))}>
+            <IconMessage />
+            Nouveau message…
+          </button>
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("create"))}>
             <IconHash />
             Nouveau canal…
@@ -714,13 +720,13 @@ export function Sidebar() {
                   <IconChevron />
                   <span className="ellipsis">{section.label}</span>
                 </button>
-                {section.canAdd && (
+                {section.add && (
                   <button
                     type="button"
                     className="section-add"
-                    aria-label="Nouveau canal"
-                    title="Nouveau canal"
-                    onClick={() => openModal("create")}
+                    aria-label={section.add === "channel" ? "Nouveau canal" : "Nouveau message"}
+                    title={section.add === "channel" ? "Nouveau canal" : "Nouveau message"}
+                    onClick={() => openModal(section.add === "channel" ? "create" : "new-message")}
                   >
                     <IconPlus />
                   </button>
@@ -740,9 +746,11 @@ export function Sidebar() {
                 <div className="side-empty">
                   {section.custom
                     ? "Section vide : rangez-y un canal avec son bouton « … »."
-                    : s.channels.length
-                      ? "Aucun canal rejoint ici."
-                      : "Chargement des salons…"}
+                    : !s.channels.length
+                      ? "Chargement des salons…"
+                      : section.add === "message"
+                        ? "Aucune conversation : « + » pour écrire à quelqu’un."
+                        : "Aucun canal rejoint ici."}
                 </div>
               )}
             </div>

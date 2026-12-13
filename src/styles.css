@@ -2277,3 +2277,23 @@ button.head-members.on {
 .menu-item.menu-danger {
   color: var(--danger-text);
 }
+
+/* Personnes de l’annuaire : « Aller à… » et « Nouveau message » */
+.switch-note {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.browse-label {
+  padding: 4px 20px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.switch-group {
+  padding: 10px 10px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}

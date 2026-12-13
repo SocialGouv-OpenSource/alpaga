@@ -297,6 +297,13 @@ export interface Backend {
   setActiveRoom(roomId: string | null): Promise<void>;
   /** Création de canal (absente d’un moteur qui ne la gère pas). */
   createChannel?(input: NewChannel): Promise<string>;
+  /** Conversation directe déjà ouverte avec cette personne (à deux), s’il y en a une. */
+  directRoom(userId: string): Promise<string | null>;
+  /**
+   * Premier message à une personne : dans la conversation directe existante,
+   * sinon dans une nouvelle, créée pour ce message comme dans Element. Rend son identifiant.
+   */
+  startDirect(userId: string, body: string): Promise<string>;
   /** Nouvelle section dans une équipe (null : hors espace), avec des canaux à y ranger ; rend son identifiant. */
   createSection(name: string, teamId: string | null, roomIds: string[]): Promise<string>;
   renameSection(id: string, name: string): Promise<void>;

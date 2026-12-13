@@ -5,6 +5,7 @@ import { formatRelative, plainPreview, plural } from "../lib/format";
 import {
   channelTitle,
   declineInvite,
+  directKey,
   getState,
   isDirect,
   isExternal,
@@ -17,12 +18,13 @@ import {
   openThread,
   railTeams,
   send,
+  sendFirstMessage,
   setState,
   teamLabel,
   tlKey,
   useStore,
 } from "../lib/store";
-import type { Channel } from "../lib/types";
+import type { Channel, Person } from "../lib/types";
 import { Composer } from "./Composer";
 import { IconAlert, IconChevron, IconLock, IconSearch, IconSettings, IconUserPlus, IconUsers } from "./icons";
 import { BottomScroller, MessageRows } from "./Messages";
@@ -271,14 +273,64 @@ function MembersButton({ count }: { count: number }) {
   );
 }
 
+/**
+ * Conversation directe pas encore créée, comme dans Element : elle n’existe
+ * qu’au premier message, que le moteur envoie en la créant.
+ */
+function DirectDraftView({ person }: { person: Person }) {
+  const sending = useStore((s) => s.directSending);
+  const key = directKey(person.userId ?? person.name);
+  return (
+    <>
+      <header className="head">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <h1 className="ellipsis">{person.name}</h1>
+            {person.external && (
+              <span className="ext-tag" title="Externe">
+                EXT
+              </span>
+            )}
+          </div>
+          <div className="head-topic ellipsis">Nouvelle conversation privée</div>
+        </div>
+      </header>
+      <SessionBanner />
+      <BottomScroller resetKey={key} onNearTop={() => {}}>
+        <div className="intro">
+          <div style={{ marginBottom: 12 }}>
+            <Avatar id={person.userId ?? person.name} name={person.name} size={56} avatar={person.avatar} />
+          </div>
+          <div className="intro-title">Conversation avec {person.name}</div>
+          <p>
+            {sending
+              ? "Création de la conversation…"
+              : `Votre premier message crée la conversation : elle sera chiffrée, et ${person.name} recevra une invitation.`}
+          </p>
+        </div>
+      </BottomScroller>
+      <Composer
+        draftKey={key}
+        focusKey={key}
+        label={`Message à ${person.name}`}
+        placeholder={`Écrire à ${person.name}`}
+        onSend={(body) => void sendFirstMessage(body)}
+      />
+    </>
+  );
+}
+
 export function Main() {
   const view = useStore((s) => s.view);
   const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
+  const draft = useStore((s) => s.directDraft);
   const loaded = useStore((s) => s.channels.length > 0);
   return (
     <main className="main">
       {view === "threads" ? (
         <ThreadsView />
+      ) : view === "direct" && draft ? (
+        <DirectDraftView key={draft.userId} person={draft} />
       ) : channel ? (
         <ChannelView key={channel.id} c={channel} />
       ) : (

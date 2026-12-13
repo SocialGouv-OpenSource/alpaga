@@ -47,6 +47,8 @@ export function createTauriBackend(): Backend {
     join: (roomId, via) => invoke("join", { roomId, via }),
     leave: (roomId) => invoke("leave", { roomId }),
     createChannel: (input) => invoke<string>("create_channel", { input }),
+    directRoom: (userId) => invoke<string | null>("direct_room", { userId }),
+    startDirect: (userId, body) => invoke<string>("start_direct", { userId, body }),
     createSection: (name, teamId, roomIds) => invoke<string>("create_section", { name, teamId, roomIds }),
     renameSection: (id, name) => invoke("rename_section", { id, name }),
     deleteSection: (id) => invoke("delete_section", { id }),

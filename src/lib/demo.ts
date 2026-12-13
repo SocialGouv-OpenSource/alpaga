@@ -625,6 +625,29 @@ export function createDemoBackend(): Backend {
       later(emitRooms);
       return id;
     },
+    directRoom: async (userId) => channels.find((c) => c.kind === "dm" && c.peer === userId && !c.invited)?.id ?? null,
+    // Comme Element : la conversation n’existe qu’au premier message.
+    startDirect: async (userId, body) => {
+      await pause(500);
+      let c = channels.find((x) => x.kind === "dm" && x.peer === userId && !x.invited);
+      if (!c) {
+        const person = DIRECTORY.find((p) => p.userId === userId);
+        c = channel({ id: `dm-new-${++counter}`, peer: userId, name: person?.name ?? userId, kind: "dm" });
+        channels.push(c);
+        messages[c.id] = [];
+      }
+      // La plus récente en tête des messages directs.
+      for (const x of channels) if (x.kind === "dm" || x.kind === "group") x.order += 1;
+      c.order = 0;
+      const sent: Message = { ...message(`me${++counter}`, "me", "00:00", body.trim()), ts: Date.now(), highlighted: false };
+      messages[c.id].push(sent);
+      const id = c.id;
+      later(() => {
+        emitRooms();
+        emitTimeline(id, null);
+      });
+      return id;
+    },
     // Latence simulée : l’écran montre le changement avant la confirmation.
     createSection: async (name, teamId, roomIds) => {
       await pause(300);

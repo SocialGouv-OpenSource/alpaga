@@ -19,6 +19,7 @@ import {
   loadMembers,
   loadNotificationPrefs,
   loadRoomSettings,
+  messagePerson,
   openChannel,
   openToExternals,
   OTHER_TEAM,
@@ -82,6 +83,55 @@ function DialogHead({ title, sub }: { title: string; sub: string }) {
   );
 }
 
+// ---------------------------------------------------------------- annuaire
+
+/** Recherche dans l’annuaire Tchap, 350 ms après la dernière frappe, dès 2 caractères. */
+function usePeopleSearch(query: string) {
+  const [results, setResults] = useState<Person[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const term = query.trim();
+    if (term.length < 2) {
+      setResults(null);
+      setError(null);
+      setSearching(false);
+      return;
+    }
+    let alive = true;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      searchPeople(term).then(
+        (found) => {
+          if (!alive) return;
+          setResults(found);
+          setError(null);
+          setSearching(false);
+        },
+        (e) => {
+          if (!alive) return;
+          setResults(null);
+          setError(errorText(e));
+          setSearching(false);
+        },
+      );
+    }, 350);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [query]);
+
+  return { results, searching, error };
+}
+
+/** Ce que l’on sait d’une personne trouvée, sous son nom. */
+function personInfo(p: Person, noAccount: string) {
+  if (!p.userId) return noAccount;
+  return p.email ? "Compte Tchap trouvé pour cette adresse" : p.userId;
+}
+
 // ---------------------------------------------------------------- Aller à…
 
 function score(c: Channel, q: string): number {
@@ -92,13 +142,16 @@ function score(c: Channel, q: string): number {
   return name.includes(q) ? 1 : 0;
 }
 
+type SwitchItem = { kind: "channel"; c: Channel } | { kind: "person"; p: Person };
+
 export function QuickSwitcher() {
   const channels = useStore((s) => s.channels);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLDivElement>(null);
+  const people = usePeopleSearch(query);
 
-  const items = useMemo(() => {
+  const rooms = useMemo(() => {
     const q = fold(query.trim());
     return channels
       .map((c) => ({ c, score: score(c, q) }))
@@ -114,12 +167,31 @@ export function QuickSwitcher() {
       .map((x) => x.c);
   }, [channels, query]);
 
+  // Puis les personnes de l’annuaire, comme dans Element ; une conversation
+  // déjà listée ne revient pas en double.
+  const persons = useMemo(() => {
+    const listed = new Set(rooms.filter((c) => c.kind === "dm").map((c) => c.peer));
+    return (people.results ?? []).filter((p) => p.userId && !listed.has(p.userId)).slice(0, 8);
+  }, [people.results, rooms]);
+
+  const items: SwitchItem[] = useMemo(
+    () => [
+      ...rooms.map((c) => ({ kind: "channel" as const, c })),
+      ...persons.map((p) => ({ kind: "person" as const, p })),
+    ],
+    [rooms, persons],
+  );
+  const lookingUp = query.trim().length >= 2;
+
   useEffect(() => setIndex(0), [query]);
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
   }, [index]);
 
-  const pick = (c: Channel | undefined) => c && void openChannel(c.id, true);
+  const pick = (item: SwitchItem | undefined) => {
+    if (item?.kind === "channel") void openChannel(item.c.id, true);
+    else if (item?.kind === "person") void messagePerson(item.p);
+  };
 
   return (
     <Overlay label="Aller à un canal ou une personne" top={96}>
@@ -162,27 +234,60 @@ export function QuickSwitcher() {
           </button>
         </div>
         <div className="switch-list" id="switch-list" role="listbox" ref={list}>
-          {items.map((c, i) => (
-            <button
-              key={c.id}
-              id={`switch-${i}`}
-              data-index={i}
-              type="button"
-              role="option"
-              aria-selected={i === index}
-              className={`switch-item${c.unread || c.mentions ? " unread" : ""}`}
-              onMouseMove={() => setIndex(i)}
-              onClick={() => pick(c)}
-            >
-              <ChannelIcon channel={c} />
-              <span className="ellipsis" style={{ flex: 1 }}>
-                {channelTitle(c)}
-              </span>
-              {c.mentions > 0 && <span className="badge">{c.mentions}</span>}
-              <span className="switch-team">{teamLabel(getState(), c)}</span>
-            </button>
-          ))}
-          {items.length === 0 && <p className="empty">Aucun résultat.</p>}
+          {items.map((item, i) => [
+            // Intitulé avant la première personne de l’annuaire.
+            i === rooms.length && (
+              <div key="people" className="switch-group" role="presentation">
+                Personnes de l’annuaire Tchap
+              </div>
+            ),
+            item.kind === "channel" ? (
+              <button
+                key={item.c.id}
+                id={`switch-${i}`}
+                data-index={i}
+                type="button"
+                role="option"
+                aria-selected={i === index}
+                className={`switch-item${item.c.unread || item.c.mentions ? " unread" : ""}`}
+                onMouseMove={() => setIndex(i)}
+                onClick={() => pick(item)}
+              >
+                <ChannelIcon channel={item.c} />
+                <span className="ellipsis" style={{ flex: 1 }}>
+                  {channelTitle(item.c)}
+                </span>
+                {item.c.mentions > 0 && <span className="badge">{item.c.mentions}</span>}
+                <span className="switch-team">{teamLabel(getState(), item.c)}</span>
+              </button>
+            ) : (
+              <button
+                key={`person:${item.p.userId}`}
+                id={`switch-${i}`}
+                data-index={i}
+                type="button"
+                role="option"
+                aria-selected={i === index}
+                className="switch-item"
+                onMouseMove={() => setIndex(i)}
+                onClick={() => pick(item)}
+              >
+                <Avatar id={item.p.userId ?? item.p.name} name={item.p.name} size={20} avatar={item.p.avatar} />
+                <span className="ellipsis" style={{ flex: 1 }}>
+                  {item.p.name}
+                </span>
+                {item.p.external && (
+                  <span className="ext-tag" title="Externe">
+                    EXT
+                  </span>
+                )}
+                <span className="switch-team">Écrire</span>
+              </button>
+            ),
+          ])}
+          {lookingUp && people.searching && <p className="switch-note">Recherche dans l’annuaire Tchap…</p>}
+          {lookingUp && !people.searching && people.error && <p className="switch-note">{people.error}</p>}
+          {items.length === 0 && !(lookingUp && people.searching) && <p className="empty">Aucun résultat.</p>}
         </div>
         <div className="switch-foot">Flèches pour naviguer · Entrée pour ouvrir · Échap pour fermer</div>
       </div>
@@ -459,9 +564,7 @@ export function InviteDialog() {
   const place = isTeam ? "cette équipe" : "ce canal";
   const [info, setInfo] = useState<Members | null>(null);
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<Person[] | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { results, searching, error } = usePeopleSearch(query);
   // Par personne : "busy", "done" ou le message d’erreur de Tchap.
   const [rows, setRows] = useState<Record<string, string>>({});
   const [opening, setOpening] = useState<"idle" | "confirm" | "busy">("idle");
@@ -477,38 +580,6 @@ export function InviteDialog() {
       alive = false;
     };
   }, [roomId]);
-
-  useEffect(() => {
-    const term = query.trim();
-    if (term.length < 2) {
-      setResults(null);
-      setError(null);
-      setSearching(false);
-      return;
-    }
-    let alive = true;
-    setSearching(true);
-    const timer = window.setTimeout(() => {
-      searchPeople(term).then(
-        (found) => {
-          if (!alive) return;
-          setResults(found);
-          setError(null);
-          setSearching(false);
-        },
-        (e) => {
-          if (!alive) return;
-          setResults(null);
-          setError(errorText(e));
-          setSearching(false);
-        },
-      );
-    }, 350);
-    return () => {
-      alive = false;
-      window.clearTimeout(timer);
-    };
-  }, [query]);
 
   const known = new Map((info?.members ?? []).map((m) => [m.userId, m]));
   const closedToExternals = (p: Person) => p.external && !(info?.externalAllowed ?? false);
@@ -616,11 +687,7 @@ export function InviteDialog() {
                       )}
                     </div>
                     <div className="browse-info ellipsis">
-                      {!p.userId
-                        ? "Pas encore de compte Tchap : l’invitation partira par e-mail"
-                        : p.email
-                          ? "Compte Tchap trouvé pour cette adresse"
-                          : p.userId}
+                      {personInfo(p, "Pas encore de compte Tchap : l’invitation partira par e-mail")}
                     </div>
                     {state && state !== "busy" && state !== "done" && <div className="row-error">{state}</div>}
                   </div>
@@ -1229,9 +1296,112 @@ export function Modals() {
   if (modal === "notifications") return <NotificationsDialog />;
   if (modal === "appearance") return <AppearanceDialog />;
   if (modal === "account") return <AccountDialog />;
-  if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog />;
+  if (modal === "new-message") return <NewMessageDialog />;
+  if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   return null;
+}
+
+// ---------------------------------------------------------------- nouveau message
+
+/**
+ * Nouveau message à une personne de l’annuaire Tchap. Comme dans Element, la
+ * conversation à deux qui existe déjà s’ouvre ; sinon elle sera créée au
+ * premier message.
+ */
+export function NewMessageDialog() {
+  const channels = useStore((s) => s.channels);
+  const [query, setQuery] = useState("");
+  const { results, searching, error } = usePeopleSearch(query);
+  const directs = useMemo(
+    () => channels.filter((c) => c.kind === "dm" && !c.invited && c.peer).sort(byRecency),
+    [channels],
+  );
+  const typing = query.trim().length >= 2;
+  // Sans recherche : les conversations récentes.
+  const people: Person[] = typing
+    ? (results ?? [])
+    : directs.slice(0, 8).map((c) => ({ userId: c.peer, name: c.name, avatar: c.avatar, email: null, external: false }));
+  const open = new Set(directs.map((c) => c.peer));
+  const first = people.find((p) => p.userId);
+
+  return (
+    <Overlay label="Nouveau message" top={72}>
+      <div className="dialog dialog-wide">
+        <DialogHead title="Nouveau message" sub="Conversation privée avec une personne de l’annuaire Tchap" />
+        <form
+          style={{ padding: "0 20px 12px" }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (first) void messagePerson(first);
+          }}
+        >
+          <label htmlFor="message-q" className="sr-only">
+            Nom ou adresse e-mail
+          </label>
+          <input
+            id="message-q"
+            className="field"
+            type="search"
+            value={query}
+            autoFocus
+            autoComplete="off"
+            placeholder="Nom ou adresse e-mail"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <p className="field-hint" style={{ margin: "6px 0 0" }}>
+            Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez son adresse e-mail. La conversation est
+            créée à l’envoi du premier message.
+          </p>
+        </form>
+        <div className="browse-list">
+          {!typing && people.length > 0 && <div className="browse-label">Conversations récentes</div>}
+          {searching && (
+            <div className="history-status">
+              <div className="spinner" style={{ margin: "8px auto" }} />
+            </div>
+          )}
+          {typing && error && !searching && <p className="empty">{error}</p>}
+          {typing && results && results.length === 0 && !searching && (
+            <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
+          )}
+          {!searching &&
+            people.map((p) => {
+              const key = personKey(p);
+              return (
+                <div className="browse-row" key={key}>
+                  <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="ellipsis" style={{ fontWeight: 700 }}>
+                      {p.name}
+                      {p.external && (
+                        <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
+                          EXT
+                        </span>
+                      )}
+                    </div>
+                    <div className="browse-info ellipsis">
+                      {personInfo(p, "Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail")}
+                    </div>
+                  </div>
+                  {p.userId && (
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => void messagePerson(p)}>
+                      {open.has(p.userId) ? "Ouvrir" : "Écrire"}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+        <div className="dialog-foot">
+          <span className="grow">Les conversations directes sont chiffrées.</span>
+          <button type="button" className="btn btn-secondary" onClick={closeModal}>
+            Fermer
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
 }
 
 // ---------------------------------------------------------------- sections

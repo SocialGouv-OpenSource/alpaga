@@ -275,3 +275,10 @@ export const IconTrash = ({ size }: P) => (
     <path d="M9 7V4h6v3" />
   </Icon>
 );
+
+/** Message direct : une bulle. */
+export const IconMessage = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />
+  </Icon>
+);

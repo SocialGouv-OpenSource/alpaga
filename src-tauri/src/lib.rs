@@ -141,6 +141,16 @@ async fn create_channel(service: Service<'_>, input: NewChannel) -> Result<Strin
 }
 
 #[tauri::command]
+async fn direct_room(service: Service<'_>, user_id: String) -> Result<Option<String>, String> {
+    service.direct_room(user_id).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn start_direct(service: Service<'_>, user_id: String, body: String) -> Result<String, String> {
+    service.inner().clone().start_direct(user_id, body).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn create_section(
     service: Service<'_>,
     name: String,
@@ -356,6 +366,8 @@ pub fn run() {
             browse,
             join,
             create_channel,
+            direct_room,
+            start_direct,
             create_section,
             rename_section,
             delete_section,

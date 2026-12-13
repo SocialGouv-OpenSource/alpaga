@@ -46,6 +46,8 @@ export type Modal =
   | "notifications"
   | "appearance"
   | "account"
+  /** Nouveau message à une personne de l’annuaire. */
+  | "new-message"
   /** Nouvelle section ; `modalRoom` : canal à y ranger. */
   | "new-section"
   /** `modalRoom` : la section visée. */
@@ -92,7 +94,12 @@ export interface State {
   teamChosen: boolean;
   channelId: string | null;
   lastChannel: Record<string, string>;
-  view: "channel" | "threads";
+  /** `direct` : conversation directe pas encore créée (`directDraft`). */
+  view: "channel" | "threads" | "direct";
+  /** Personne à qui écrire : la conversation sera créée au premier message, comme dans Element. */
+  directDraft: Person | null;
+  /** Premier message en cours d’envoi : un second attendrait la conversation. */
+  directSending: boolean;
   rhs: Rhs;
   modal: Modal;
   /** Canal ou équipe visé par « Inviter » et « Paramètres » (null : le canal ouvert). */
@@ -156,6 +163,8 @@ let state: State = {
   channelId: null,
   lastChannel: {},
   view: "channel",
+  directDraft: null,
+  directSending: false,
   rhs: null,
   modal: null,
   modalRoom: null,
@@ -302,6 +311,8 @@ function onSession(session: SessionState) {
       channelId: null,
       teamId: "",
       teamChosen: false,
+      view: "channel",
+      directDraft: null,
       rhs: null,
       modal: null,
     });
@@ -349,6 +360,8 @@ function ensureSelection() {
   const known = teams.some((t) => t.id === s.teamId);
   const teamId = known && (s.teamChosen || s.teamId !== OTHER_TEAM) ? s.teamId : firstTeam(teams)!.id;
   if (teamId !== s.teamId) setState({ teamId });
+  // Une conversation directe en préparation reste à l’écran.
+  if (s.view === "direct") return;
   const current = s.channels.find((c) => c.id === s.channelId);
   if (current && inTeam(current, teamId)) return;
   const remembered = s.channels.find((c) => c.id === s.lastChannel[teamId] && inTeam(c, teamId));
@@ -415,6 +428,8 @@ function switchBackend(next: Backend) {
     channelId: null,
     lastChannel: {},
     view: "channel",
+    directDraft: null,
+    directSending: false,
     rhs: null,
     modal: null,
     drafts: {},
@@ -523,6 +538,8 @@ export async function openChannel(roomId: string, byUser = false) {
     teamChosen: st.teamChosen || byUser,
     channelId: roomId,
     view: "channel",
+    directDraft: null,
+    directSending: false,
     modal: null,
     lastChannel: { ...st.lastChannel, [teamId]: roomId },
     rhs: staleThread ? null : st.rhs,
@@ -930,4 +947,69 @@ export async function moveSection(id: string, shown: string[], step: -1 | 1) {
   order.splice(step < 0 ? at : at + 1, 0, id);
   const failure = await changeLayout(state.sections, order, () => backend.setSectionOrder(order));
   if (failure) notify(`Déplacement impossible : ${failure}`);
+}
+
+// ------------------------------------------------- conversations directes
+
+/** Brouillon d’une conversation directe pas encore créée. */
+export const directKey = (userId: string) => `direct:${userId}`;
+
+/**
+ * Écrire à une personne, comme dans Element : la conversation à deux qui
+ * existe déjà s’ouvre ; sinon un brouillon, et la conversation ne sera créée
+ * qu’au premier message.
+ */
+export async function messagePerson(person: Person) {
+  const userId = person.userId;
+  if (!userId) return;
+  let existing: string | null = null;
+  try {
+    existing = await backend.directRoom(userId);
+  } catch {
+    // Le premier message la retrouvera de toute façon.
+  }
+  if (existing && state.channels.some((c) => c.id === existing)) {
+    await openChannel(existing, true);
+    return;
+  }
+  const rhs = state.rhs;
+  if (rhs?.kind === "thread") void backend.timelineClose(rhs.roomId, rhs.rootId).catch(() => {});
+  setState({
+    view: "direct",
+    directDraft: person,
+    modal: null,
+    modalRoom: null,
+    // Le panneau d’un canal (fil, membres) ne concerne pas ce brouillon.
+    rhs: rhs?.kind === "thread" || rhs?.kind === "members" ? null : rhs,
+  });
+}
+
+/** Premier message : crée la conversation (ou retrouve celle qui existe), puis l’ouvre. */
+export async function sendFirstMessage(body: string) {
+  const person = state.directDraft;
+  const text = body.trim();
+  if (!person?.userId || !text || state.directSending) return;
+  const key = directKey(person.userId);
+  setDraft(key, "");
+  // Jusqu’à l’ouverture de la conversation : un second message en créerait une autre.
+  setState({ directSending: true });
+  let roomId: string;
+  try {
+    roomId = await backend.startDirect(person.userId, text);
+  } catch (e) {
+    setDraft(key, text);
+    setState({ directSending: false });
+    notify(`Message non envoyé : ${errorText(e)}`);
+    return;
+  }
+  if (state.channels.some((c) => c.id === roomId && !c.invited)) {
+    void openChannel(roomId, true);
+    return;
+  }
+  pendingOpen = roomId;
+  window.setTimeout(() => {
+    if (state.view !== "direct" || state.directDraft !== person || !state.directSending) return;
+    setState({ directSending: false });
+    notify("Message envoyé : la conversation apparaîtra dans Messages directs.");
+  }, 20000);
 }
