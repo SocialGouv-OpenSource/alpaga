@@ -51,7 +51,8 @@ Deux permissions ont été retirées :
 
 ### Commandes du moteur
 
-L'interface dispose de 46 commandes.
+L'interface dispose de 48 commandes, dont les deux de « Mes fils » (#59).
+
 - **Identifiants.** Ceux des salons, des messages et des personnes passent par les types de Matrix (`RoomId::parse`, `EventId::parse`, `UserId::parse`) avant tout usage. Le serveur vérifie ensuite les droits.
 - **Fichiers.** Aucune commande ne lit ni n'écrit un fichier choisi par la page.
 - **Liens épinglés.** Seulement en `https:` ou `http:`. Le titre et l'adresse sont échappés dans le HTML envoyé (test : `pinned_link_title_cannot_inject_html`).
