@@ -2508,3 +2508,37 @@ button.head-members.on {
   font-size: 12px;
   color: var(--muted);
 }
+
+/* Bascule entre deux ou trois vues (« Mes fils » / « Tous les fils ») : boutons
+   accolés dans un cadre fin, le choix actif en violet pâle. */
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.segmented button {
+  height: 26px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.segmented button:hover {
+  background: var(--msg-hover);
+  color: var(--text-2);
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--primary-soft);
+  color: var(--link-hover);
+}
+.segmented button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
