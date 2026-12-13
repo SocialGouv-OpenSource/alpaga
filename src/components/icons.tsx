@@ -261,6 +261,20 @@ export const IconFolder = ({ size }: P) => (
   </Icon>
 );
 
+export const IconArrowLeft = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M19 12H5" />
+    <path d="m11 6-6 6 6 6" />
+  </Icon>
+);
+
+export const IconArrowRight = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M5 12h14" />
+    <path d="m13 6 6 6-6 6" />
+  </Icon>
+);
+
 export const IconArrowUp = ({ size }: P) => (
   <Icon size={size}>
     <path d="M12 19V5" />

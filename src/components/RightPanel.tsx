@@ -10,6 +10,7 @@ import {
   loadMembers,
   openChannel,
   openModal,
+  openPanel,
   removeMember,
   setMemberRole,
   openThread,
@@ -154,8 +155,31 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
 
 // ---------------------------------------------------------------- recherche
 
+/** Texte à chercher demandé ailleurs (« Aller à… »), repris par le panneau qui s'ouvre. */
+let asked = "";
+const ASK = "alpaga-search";
+
+/** Ouvre la recherche dans les messages sur `text` (ou la met à jour si elle est ouverte). */
+export function searchMessages(text: string) {
+  asked = text;
+  if (getState().rhs?.kind !== "search") openPanel("search");
+  window.dispatchEvent(new CustomEvent<string>(ASK, { detail: text }));
+}
+
 export function SearchPanel() {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => {
+    const text = asked;
+    asked = "";
+    return text;
+  });
+  useEffect(() => {
+    const onAsk = (e: Event) => {
+      asked = "";
+      setQuery((e as CustomEvent<string>).detail);
+    };
+    window.addEventListener(ASK, onAsk);
+    return () => window.removeEventListener(ASK, onAsk);
+  }, []);
   const timelines = useStore((s) => s.timelines);
   const mode = useStore((s) => s.mode);
   const results = useMemo(() => {
