@@ -20,7 +20,7 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 # Alpaga : marges système lues par la page (window.AlpagaAndroid).
--keepclassmembers class fr.gouv.social.alpaga.MainActivity$InsetsBridge {
+-keepclassmembers class fr.gouv.social.alpaga.MainActivity$PageBridge {
    @android.webkit.JavascriptInterface public <methods>;
 }
 

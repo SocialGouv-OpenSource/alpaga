@@ -237,7 +237,7 @@ impl Alerts {
                 }
             }
         };
-        tracing::info!(%room_id, highlight, direct = targets > 0, "bannière");
+        tracing::debug!(%room_id, highlight, direct = targets > 0, "bannière");
         self.show(&title, &body, Some(&room_id), self.prefs().sound);
     }
 
