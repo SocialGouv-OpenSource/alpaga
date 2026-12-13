@@ -21,6 +21,7 @@ import {
   send,
   sendFirstMessage,
   setState,
+  setThreadsFilter,
   teamLabel,
   tlKey,
   useStore,
@@ -153,23 +154,48 @@ function ChannelView({ c }: { c: Channel }) {
 function ThreadsView() {
   const timelines = useStore((s) => s.timelines);
   const channels = useStore((s) => s.channels);
-  const threads = useMemo(() => knownThreads(getState()), [timelines, channels]);
+  const participated = useStore((s) => s.participated);
+  const threadsRead = useStore((s) => s.threadsRead);
+  const filter = useStore((s) => s.threadsFilter);
+  const loading = useStore((s) => s.participatedLoading);
+  const threads = useMemo(
+    () => knownThreads(getState()),
+    [timelines, channels, participated, threadsRead, filter],
+  );
   const mode = useStore((s) => s.mode);
+  const mine = filter === "mine";
   return (
     <>
-      <header className="head" style={{ flexDirection: "column", alignItems: "flex-start", justifyContent: "center", gap: 0 }}>
-        <h1>Fils de discussion</h1>
-        <div className="head-topic">
-          {mode === "demo"
-            ? "Les fils de toutes vos équipes"
-            : "Les fils des canaux consultés sur cet appareil, du plus récent au plus ancien"}
+      <header className="head">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <h1>Fils de discussion</h1>
+          <div className="head-topic">
+            {mine
+              ? "Les fils où vous avez participé, dans tous vos canaux"
+              : mode === "demo"
+                ? "Les fils de toutes vos équipes"
+                : "Les fils des canaux consultés sur cet appareil et ceux où vous avez participé"}
+            {loading && " · recherche en cours…"}
+          </div>
+        </div>
+        <div className="segmented" role="group" aria-label="Fils affichés" style={{ flex: "none" }}>
+          <button type="button" aria-pressed={mine} onClick={() => setThreadsFilter("mine")}>
+            Mes fils
+          </button>
+          <button type="button" aria-pressed={!mine} onClick={() => setThreadsFilter("all")}>
+            Tous les fils
+          </button>
         </div>
       </header>
       <SessionBanner />
       <div className="cards">
         {threads.length === 0 && (
           <p className="empty" style={{ padding: 0 }}>
-            Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici.
+            {loading
+              ? "Recherche des fils dans vos canaux…"
+              : mine
+                ? "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici."
+                : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
           </p>
         )}
         {threads.map(({ roomId, root, fresh }) => {

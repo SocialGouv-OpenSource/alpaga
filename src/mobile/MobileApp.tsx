@@ -267,12 +267,15 @@ function TabBar() {
   const tab = useNav((n) => n.tab);
   const channels = useStore((s) => s.channels);
   const timelines = useStore((s) => s.timelines);
+  const participated = useStore((s) => s.participated);
+  const threadsRead = useStore((s) => s.threadsRead);
+  const threadsFilter = useStore((s) => s.threadsFilter);
   const unreadChats = channels.filter((c) => (c.unread || c.invited) && !c.lowPriority).length;
   const mentions = channels.reduce((n, c) => n + c.mentions, 0);
   const freshThreads = useMemo(
     () => knownThreads(getState()).filter((t) => t.fresh).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels],
+    [timelines, channels, participated, threadsRead, threadsFilter],
   );
   const items: { id: Tab; label: string; icon: ReactNode; badge?: number; dot?: boolean }[] = [
     { id: "home", label: "Canaux", icon: <IconChats />, dot: unreadChats > 0 },

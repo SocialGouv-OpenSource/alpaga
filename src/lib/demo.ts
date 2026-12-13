@@ -12,6 +12,7 @@ import type {
   Message,
   NewChannel,
   NotificationPrefs,
+  ParticipatedThread,
   Person,
   Placement,
   RoomSettings,
@@ -160,7 +161,7 @@ const DEV = ["!dev:demo"];
 
 function joinedChannels(): Channel[] {
   return [
-    channel({ id: "produit", teamIds: DN, name: "équipe-produit", kind: "invite", favourite: true, unread: true, mentions: 2, topic: "Roadmap, démos et arbitrages produit", memberCount: 9 }),
+    channel({ id: "produit", teamIds: DN, name: "équipe-produit", kind: "invite", favourite: true, unread: true, mentions: 2, unreadThreads: ["$p1"], topic: "Roadmap, démos et arbitrages produit", memberCount: 9 }),
     channel({ id: "migration", teamIds: DN, name: "migration-tchap", kind: "team", section: MIGRATION, topic: "Bascule Mattermost → Tchap : planning, questions, entraide", memberCount: 42 }),
     channel({ id: "support", teamIds: DN, name: "support-utilisateurs", kind: "team", section: MIGRATION, unread: true, topic: "Questions des agents sur leurs outils", memberCount: 64 }),
     channel({ id: "general", teamIds: DN, name: "général", kind: "team", topic: "Informations de la direction", memberCount: 186, aliases: ["#general:demo"] }),
@@ -314,6 +315,7 @@ function seedMessages(): Record<string, Message[]> {
     "atlas-dev": [message("x1", "lp", "09:48", "Revue de code ouverte sur le module d’import. Qui peut regarder avant midi ?")],
     "dev-front": [
       message("f1", "tg", "10:12", "Retour d’expérience jeudi sur les tests d’accessibilité automatisés, 30 minutes en visio."),
+      message("f2", "me", "10:40", "Quelqu’un a déjà essayé un lecteur d’écran sur la nouvelle barre latérale ?"),
     ],
   };
 }
@@ -327,8 +329,18 @@ function seedReplies(): Record<string, Message[]> {
       message("m1r4", "nh", "10:02", "Je relaie aux équipes régionales."),
     ],
     $p1: [
+      message("p1r0", "me", "09:01", "Je ne serai pas là vendredi, mais je peux aider à préparer la démo."),
       message("p1r1", "tg", "09:05", "Je peux m’en charger si la maquette est prête jeudi."),
       message("p1r2", "sm", "09:10", "@vous tu peux relire la maquette avant jeudi ?"),
+    ],
+    // Fils où « Vous » avez répondu ou que vous avez lancés : la vue « Mes fils ».
+    $x1: [
+      message("x1r1", "me", "09:55", "Je regarde après le point de 10 h."),
+      message("x1r2", "lp", "11:20", "Merci pour la relecture, les deux remarques sont corrigées."),
+    ],
+    $f2: [
+      message("f2r1", "tg", "10:52", "Oui, avec VoiceOver : les sections sont bien annoncées."),
+      message("f2r2", "me", "10:55", "Parfait, merci !"),
     ],
     $i1: [
       message("i1r1", "lp", "08:52", "Le pod redémarre en boucle, je regarde."),
@@ -410,6 +422,21 @@ export function createDemoBackend(): Backend {
 
   function findRoot(roomId: string, eventId: string): Message | undefined {
     return messages[roomId]?.find((m) => m.eventId === eventId);
+  }
+
+  // « Mes fils » : comme le serveur, les fils lancés par vous ou où vous avez
+  // répondu. Celui-ci a des réponses après votre dernier accusé de lecture.
+  const unreadByReceipt = new Set(["$x1"]);
+  function participated(): ParticipatedThread[] {
+    return Object.entries(messages).flatMap(([roomId, list]) =>
+      list
+        .filter((m) => m.eventId && replies[m.eventId]?.length && (m.own || replies[m.eventId].some((r) => r.own)))
+        .map((m) => ({
+          roomId,
+          root: { ...m, thread: threadInfo(m.eventId) },
+          unread: unreadByReceipt.has(m.eventId!),
+        })),
+    );
   }
 
   function emitTimeline(roomId: string, threadRoot: string | null) {
@@ -533,7 +560,15 @@ export function createDemoBackend(): Backend {
       later(() => emitPins(roomId));
     },
     markRead: async (roomId, threadRoot) => {
-      if (threadRoot) return;
+      if (threadRoot) {
+        unreadByReceipt.delete(threadRoot);
+        const holder = channels.find((c) => c.id === roomId && c.unreadThreads.includes(threadRoot));
+        if (holder) {
+          holder.unreadThreads = holder.unreadThreads.filter((id) => id !== threadRoot);
+          later(emitRooms);
+        }
+        return;
+      }
       const target = channels.find((c) => c.id === roomId);
       if (target && (target.unread || target.mentions)) {
         target.unread = false;
@@ -783,6 +818,14 @@ export function createDemoBackend(): Backend {
       redList = hidden;
     },
     setActiveRoom: async () => {},
+    // Comme le moteur : la liste arrive un peu après, le temps de parcourir les salons.
+    threadsParticipated: async () => {
+      window.setTimeout(() => handlers?.participatedThreads({ items: participated(), loading: false }), 700);
+      return { items: [], loading: true };
+    },
+    threadsRefresh: async () => {
+      later(() => handlers?.participatedThreads({ items: participated(), loading: false }));
+    },
     on: async (next) => {
       handlers = next;
       return () => {

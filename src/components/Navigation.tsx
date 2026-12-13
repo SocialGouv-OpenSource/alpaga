@@ -616,6 +616,9 @@ export function Sidebar() {
   const rhs = useStore((st) => st.rhs);
   const collapsed = useStore((st) => st.collapsed);
   const timelines = useStore((st) => st.timelines);
+  const participated = useStore((st) => st.participated);
+  const threadsRead = useStore((st) => st.threadsRead);
+  const threadsFilter = useStore((st) => st.threadsFilter);
   const customSections = useStore((st) => st.sections);
   const sectionOrder = useStore(sectionOrderOf);
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
@@ -636,7 +639,7 @@ export function Sidebar() {
   const freshThreads = useMemo(
     () => knownThreads(getState()).filter((t) => t.fresh).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels],
+    [timelines, channels, participated, threadsRead, threadsFilter],
   );
   const s = { channels, channelId, view, rhs, collapsed };
   const quick = [
