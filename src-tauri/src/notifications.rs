@@ -355,10 +355,9 @@ impl Alerts {
                     n => format!("Alpaga : {n} messages pour vous"),
                 };
                 let _ = tray.set_tooltip(Some(tooltip));
-                if (previous.unwrap_or(0) > 0) != (count > 0)
-                    && let Some(base) = self.app.default_window_icon()
-                {
-                    let icon = if count > 0 { icons::with_dot(base) } else { base.clone() };
+                if (previous.unwrap_or(0) > 0) != (count > 0) {
+                    let base = tray_icon(&self.app);
+                    let icon = if count > 0 { icons::with_dot(&base) } else { base };
                     let _ = tray.set_icon(Some(icon));
                 }
             }
@@ -385,10 +384,7 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(not(target_os = "macos"))]
     let builder = {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
-        let builder = match app.default_window_icon() {
-            Some(icon) => builder.icon(icon.clone()),
-            None => builder,
-        };
+        let builder = builder.icon(tray_icon(app));
         // Clic gauche : la fenêtre ; clic droit : le menu.
         builder.show_menu_on_left_click(false).on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
@@ -398,6 +394,14 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     };
     builder.build(app)?;
     Ok(())
+}
+
+/// Icône près de l'horloge : 16 px sur un écran à 100 %, 32 px sur un écran
+/// agrandi, que Windows réduit au besoin.
+#[cfg(all(desktop, not(target_os = "macos")))]
+fn tray_icon(app: &AppHandle) -> tauri::image::Image<'static> {
+    let scale = app.get_webview_window("main").and_then(|window| window.scale_factor().ok());
+    icons::tray(scale.is_some_and(|scale| scale > 1.0))
 }
 
 /// Nombre de la pastille : les mentions, plus les messages privés en attente.

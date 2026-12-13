@@ -42,6 +42,7 @@ import {
   IconGrid,
   IconHash,
   IconHome,
+  IconInfo,
   IconKey,
   IconLogout,
   IconMessage,
@@ -79,8 +80,8 @@ export function TeamRail() {
           <button
             key={t.id}
             type="button"
-            className="rail-team"
-            style={{ background: t.id === OTHER_TEAM ? "#3B4A66" : colorFor(t.id) }}
+            className={t.id === OTHER_TEAM ? "rail-team home" : "rail-team"}
+            style={t.id === OTHER_TEAM ? undefined : { background: colorFor(t.id) }}
             aria-pressed={t.id === teamId}
             aria-label={`${t.name}${mentions ? `, ${plural(mentions, "mention", "mentions")}` : unread ? ", non lu" : ""}`}
             title={t.name}
@@ -179,6 +180,18 @@ function UserMenu() {
           >
             <IconContrast />
             Apparence
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false);
+              openModal("about");
+            }}
+          >
+            <IconInfo />
+            À propos d’Alpaga
           </button>
           <button
             type="button"
@@ -616,6 +629,9 @@ export function Sidebar() {
   const rhs = useStore((st) => st.rhs);
   const collapsed = useStore((st) => st.collapsed);
   const timelines = useStore((st) => st.timelines);
+  const participated = useStore((st) => st.participated);
+  const threadsRead = useStore((st) => st.threadsRead);
+  const threadsFilter = useStore((st) => st.threadsFilter);
   const customSections = useStore((st) => st.sections);
   const sectionOrder = useStore(sectionOrderOf);
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
@@ -636,7 +652,7 @@ export function Sidebar() {
   const freshThreads = useMemo(
     () => knownThreads(getState()).filter((t) => t.fresh).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels],
+    [timelines, channels, participated, threadsRead, threadsFilter],
   );
   const s = { channels, channelId, view, rhs, collapsed };
   const quick = [
