@@ -2,7 +2,8 @@
 //
 // Les serveurs Tchap appellent `POST /_matrix/push/v1/notify` (API « Push
 // Gateway » de Matrix) pour chaque message qui concerne une personne abonnée.
-// La passerelle réveille alors le téléphone par Apple (APNs).
+// La passerelle réveille alors le téléphone : par Apple (APNs) pour un iPhone,
+// par Google (Firebase Cloud Messaging, FCM) pour Android.
 //
 // Les abonnements sont au format `event_id_only` : le serveur n'envoie que les
 // identifiants du salon et du message et le nombre de non-lus, jamais le texte
@@ -17,6 +18,12 @@ interface Env {
   APNS_TEAM_ID: string;
   /** Identifiant de l'app iOS (bundle id). */
   APNS_TOPIC: string;
+  /**
+   * Clé du compte de service du projet Firebase (contenu du fichier JSON),
+   * secret : `wrangler secret put FCM_SERVICE_ACCOUNT`. Sans elle, les
+   * notifications pour Android sont ignorées.
+   */
+  FCM_SERVICE_ACCOUNT?: string;
 }
 
 /** Applications servies, par identifiant de pusher : serveur d'Apple à joindre. */
@@ -26,6 +33,9 @@ const APPS: Record<string, string> = {
   // App installée depuis Xcode.
   "fr.gouv.social.alpaga.ios.dev": "api.sandbox.push.apple.com",
 };
+
+/** App Android, servie par FCM : un seul serveur pour toutes les versions. */
+const FCM_APP = "fr.gouv.social.alpaga.android";
 
 interface Device {
   app_id: string;
@@ -69,9 +79,9 @@ export default {
     );
     // Échec passager : le serveur renverra la notification plus tard.
     if (outcomes.some(({ outcome }) => outcome === "retry")) {
-      return error(502, "M_UNKNOWN", "Apple n'a pas pu être joint, réessayez.");
+      return error(502, "M_UNKNOWN", "Apple ou Google n'a pas pu être joint, réessayez.");
     }
-    // Jetons refusés par Apple : le serveur supprime ces abonnements.
+    // Jetons refusés par Apple ou Google : le serveur supprime ces abonnements.
     const rejected = outcomes.filter(({ outcome }) => outcome === "rejected").map(({ device }) => device.pushkey);
     return Response.json({ rejected });
   },
@@ -82,6 +92,7 @@ function error(status: number, errcode: string, message: string): Response {
 }
 
 async function deliver(env: Env, notification: Notification, device: Device): Promise<Outcome> {
+  if (device.app_id === FCM_APP) return deliverFcm(env, notification, device);
   const host = APPS[device.app_id];
   if (!host || typeof device.pushkey !== "string" || !/^[0-9a-f]{16,200}$/i.test(device.pushkey)) {
     return "rejected";
@@ -162,6 +173,130 @@ async function providerToken(env: Env, renew: boolean): Promise<string> {
   const token = `${header}.${claims}.${base64url(new Uint8Array(signature))}`;
   cached = { token, issuedAt: now };
   return token;
+}
+
+interface ServiceAccount {
+  project_id: string;
+  client_email: string;
+  private_key: string;
+}
+
+/** Réponse d'erreur de l'API FCM v1 : seuls les détails servent. */
+interface FcmError {
+  error?: { details?: { errorCode?: string; fieldViolations?: { field?: string }[] }[] };
+}
+
+async function deliverFcm(env: Env, notification: Notification, device: Device): Promise<Outcome> {
+  if (typeof device.pushkey !== "string" || !/^[\w:-]{20,512}$/.test(device.pushkey)) {
+    return "rejected";
+  }
+  const account = serviceAccount(env);
+  if (!account) return "sent";
+  // Message de données seulement : l'app écrit elle-même la notification, et
+  // pourra y mettre l'auteur et le texte. Sans message, le serveur signale
+  // seulement un changement du nombre de non-lus.
+  const data: Record<string, string> = { unread: String(notification.counts?.unread ?? 0) };
+  if (notification.room_id) data.room_id = notification.room_id;
+  if (notification.event_id) data.event_id = notification.event_id;
+  const priority = notification.event_id && notification.prio !== "low" ? "HIGH" : "NORMAL";
+  const body = JSON.stringify({ message: { token: device.pushkey, data, android: { priority } } });
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let response: Response;
+    try {
+      const token = await accessToken(account, attempt > 0);
+      if (!token) return "sent";
+      response = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body,
+      });
+    } catch (e) {
+      console.log(`Google injoignable (${device.app_id}) : ${e}`);
+      return "retry";
+    }
+    if (response.ok) return "sent";
+    const details = ((await response.json().catch(() => ({}))) as FcmError).error?.details ?? [];
+    const code = details.find((detail) => detail.errorCode)?.errorCode ?? "";
+    console.log(`FCM ${response.status} ${code} (${device.app_id})`);
+    // Jeton d'accès expiré ou révoqué : un nouveau, une fois.
+    if (response.status === 401 && attempt === 0) continue;
+    // Jeton d'appareil périmé, invalide ou d'un autre projet Firebase.
+    const badToken = details.some((detail) => detail.fieldViolations?.some(({ field }) => field === "message.token"));
+    if (badToken || code === "UNREGISTERED" || code === "SENDER_ID_MISMATCH") return "rejected";
+    return response.status === 429 || response.status >= 500 ? "retry" : "sent";
+  }
+  return "retry";
+}
+
+function serviceAccount(env: Env): ServiceAccount | null {
+  try {
+    const account = JSON.parse(env.FCM_SERVICE_ACCOUNT ?? "null") as Partial<ServiceAccount> | null;
+    if (account?.project_id && account.client_email && account.private_key) return account as ServiceAccount;
+  } catch {
+    // Signalé ci-dessous.
+  }
+  console.log("FCM non configuré : clé du compte de service absente ou illisible");
+  return null;
+}
+
+// Jeton d'accès à FCM : un JWT signé avec la clé du compte de service (RS256)
+// s'échange auprès de Google contre un jeton valable une heure, gardé jusqu'à
+// cinq minutes de son expiration. `null` : clé illisible ou refusée par Google.
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+let access: { token: string; expiresAt: number; account: string } | null = null;
+let accountKey: { key: CryptoKey; pem: string } | null = null;
+
+async function accessToken(account: ServiceAccount, renew: boolean): Promise<string | null> {
+  const now = Math.floor(Date.now() / 1000);
+  if (!renew && access?.account === account.client_email && now < access.expiresAt - 5 * 60) {
+    return access.token;
+  }
+  if (accountKey?.pem !== account.private_key) {
+    try {
+      const key = await crypto.subtle.importKey(
+        "pkcs8",
+        pemToDer(account.private_key),
+        { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+        false,
+        ["sign"],
+      );
+      accountKey = { key, pem: account.private_key };
+    } catch (e) {
+      console.log(`clé du compte de service illisible : ${e}`);
+      return null;
+    }
+  }
+  const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claims = base64url(
+    JSON.stringify({
+      iss: account.client_email,
+      scope: "https://www.googleapis.com/auth/firebase.messaging",
+      aud: GOOGLE_TOKEN_URL,
+      iat: now,
+      exp: now + 3600,
+    }),
+  );
+  const signature = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    accountKey.key,
+    new TextEncoder().encode(`${header}.${claims}`),
+  );
+  const response = await fetch(GOOGLE_TOKEN_URL, {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: `${header}.${claims}.${base64url(new Uint8Array(signature))}`,
+    }),
+  });
+  if (response.status === 429 || response.status >= 500) throw new Error(`Google ${response.status}`);
+  if (!response.ok) {
+    console.log(`jeton d'accès FCM refusé par Google : ${response.status}`);
+    return null;
+  }
+  const { access_token, expires_in } = (await response.json()) as { access_token: string; expires_in: number };
+  access = { token: access_token, expiresAt: now + expires_in, account: account.client_email };
+  return access_token;
 }
 
 function pemToDer(pem: string): ArrayBuffer {
