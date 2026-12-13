@@ -58,6 +58,17 @@ Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation pa
 - **Liens Tchap.** Un lien vers un canal dont on est membre, ou vers une personne, s’ouvre dans Alpaga ; sinon dans Tchap web. Dans un document ou un courriel, ces liens ouvrent Tchap web : seuls ceux cliqués dans Alpaga ouvrent Alpaga.
 - **Pas encore.** Créer une salle Visio depuis Alpaga demande l’API de Visio, réservée aux applications enregistrées auprès de la DINUM. En attendant, la fenêtre « Visio du canal » ouvre Visio pour créer la salle, puis on y colle son lien.
 
+## Identité visuelle
+
+- **Mascotte** : un alpaga blasé, en plusieurs poses communes au bureau et au mobile (`src/mobile/mascotte/`, en WebP) :
+  - `icone` à côté du nom d’Alpaga sur les écrans d’accueil, dans « À propos d’Alpaga » et sur l’écran d’attente du mobile ;
+  - `coucou` penché par-dessus la carte de connexion, sur ordinateur ;
+  - `cafe`, `casque`, `coucou` et `perplexe` dans les états vides, au-dessus de la phrase qui dit quoi faire (`EmptyState`, dans `src/components/ui.tsx`).
+- **Couleurs** : thème clair blanc et gris. L’accent violet de l’icône, `#7044c8` en clair et `#7a54dc` en sombre (`--primary`, dans `src/styles.css`), marque les liens, la sélection et le focus. Les boutons principaux restent bleus pour le moment (`--btn`).
+- **Icône de l’app** : l’alpaga sur un carré violet, dans toutes les tailles et formats du Mac et de Windows (`src-tauri/icons/`).
+- **Barre des menus (Mac) et zone de notification (Windows)** : l’alpaga de profil, dessiné dans `src-tauri/icons/tray/profil.svg` et embarqué en images brutes RGBA (`src-tauri/src/icons.rs`). Les PNG voisins servent seulement à voir ces images.
+- **Téléphones** : icônes et écran de lancement, voir [Version mobile](#version-mobile-ios-et-android).
+
 ## Installer une version de test
 
 Les installateurs se téléchargent sur le [site d’Alpaga](https://gary-van-woerkens.github.io/alpaga-website/) ou sur la [page des versions](https://github.com/gary-van-woerkens/alpaga-website/releases) du dépôt public `alpaga-website`, sans compte GitHub.
