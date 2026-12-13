@@ -1,0 +1,55 @@
+// Ce que l'état garde sur le disque d'une session à l'autre (#101), sans
+// navigateur : stockage local en mémoire, et la démo pour moteur.
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getState, onSession } from "./store";
+
+const stored = vi.hoisted(() => {
+  const map = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => void map.set(key, value),
+    removeItem: (key: string) => void map.delete(key),
+  });
+  // Minuteries de la démo.
+  vi.stubGlobal("window", globalThis);
+  return map;
+});
+
+/** Liste des messages enregistrés d'avant #101, en clair dans la WebView. */
+const LEGACY = JSON.stringify([
+  {
+    key: "$ev1",
+    roomId: "!salon:example.org",
+    threadRoot: null,
+    sender: "@alice:example.org",
+    senderName: "Alice",
+    body: "Texte du message",
+    ts: 1,
+  },
+]);
+
+describe("ancienne liste des messages enregistrés", () => {
+  beforeEach(() => {
+    stored.clear();
+    stored.set("alpaga.saved", LEGACY);
+  });
+
+  it("reste tant que la session est rangée, même illisible (trousseau refusé)", () => {
+    onSession({ kind: "loggedOut", error: "Impossible de lire le trousseau : accès refusé", kept: true });
+    expect(stored.get("alpaga.saved")).toBe(LEGACY);
+  });
+
+  it("part quand aucune session n'est gardée", () => {
+    onSession({ kind: "loggedOut", error: "Votre session a expiré. Reconnectez-vous.", kept: false });
+    expect(stored.has("alpaga.saved")).toBe(false);
+  });
+
+  it("n'est ni lue ni effacée par la démo", async () => {
+    onSession({ kind: "ready", userId: "@vous:demo", displayName: "Vous", avatar: null, verified: true });
+    await vi.waitFor(() => expect(getState().session.kind).toBe("ready"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getState().saved).toEqual([]);
+    expect(stored.get("alpaga.saved")).toBe(LEGACY);
+  });
+});

@@ -1,6 +1,7 @@
 // Panneau de droite : fil de discussion, recherche, mentions, messages enregistrés, membres.
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { usePanelFocus } from "../lib/focus";
 import { errorText, fold, formatTime, plainPreview, plural } from "../lib/format";
 import {
   channelTitle,
@@ -33,7 +34,9 @@ function Panel({ title, sub, children }: { title: string; sub: string; children:
     <aside className="rhs" aria-label={title}>
       <div className="rhs-head">
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="rhs-title">{title}</div>
+          <h2 className="rhs-title" tabIndex={-1}>
+            {title}
+          </h2>
           <div className="rhs-sub ellipsis">{sub}</div>
         </div>
         <button
@@ -557,8 +560,17 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
   );
 }
 
+/** Change avec le contenu du panneau : le focus y entre à chaque fois. */
+function panelKey(rhs: State["rhs"]): string | null {
+  if (!rhs) return null;
+  if (rhs.kind === "thread") return `thread:${rhs.rootId}`;
+  if (rhs.kind === "members") return `members:${rhs.scope}`;
+  return rhs.kind;
+}
+
 export function RightPanel() {
   const rhs = useStore((s) => s.rhs);
+  usePanelFocus(panelKey(rhs));
   if (!rhs) return null;
   switch (rhs.kind) {
     case "thread":

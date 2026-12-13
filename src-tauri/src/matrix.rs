@@ -204,6 +204,9 @@ pub struct MatrixService {
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
     access_rules: StdMutex<HashMap<String, Option<bool>>>,
     stop_asking_recovery: AtomicBool,
+    /// Une session est rangée dans le trousseau, qui n'a pas pu être lu au
+    /// lancement : elle n'est ni ouverte ni effacée (voir `logged_out`).
+    session_kept: AtomicBool,
     /// Session vérifiée ici (clé ou emojis) : elle reste affichée comme
     /// vérifiée le temps que le serveur diffuse les signatures.
     verified_here: AtomicBool,
@@ -255,6 +258,7 @@ impl MatrixService {
             saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
             stop_asking_recovery: AtomicBool::new(false),
+            session_kept: AtomicBool::new(false),
             verified_here: AtomicBool::new(false),
             verifying: StdMutex::new(Verifying::default()),
             verification_busy: AtomicBool::new(false),
@@ -313,14 +317,14 @@ impl MatrixService {
             Ok(Some(stored)) => stored,
             Ok(None) => {
                 self.cleanup_stores(None);
-                self.set_state(SessionState::LoggedOut { error: None });
+                self.logged_out(None);
                 return;
             }
             Err(e) => {
                 tracing::warn!("trousseau illisible : {e:#}");
-                self.set_state(SessionState::LoggedOut {
-                    error: Some(format!("Impossible de lire le trousseau : {e}")),
-                });
+                // La session et sa base restent : elles reprendront quand l'accès sera accordé.
+                self.session_kept.store(true, Ordering::Relaxed);
+                self.logged_out(Some(format!("Impossible de lire le trousseau : {e}")));
                 return;
             }
         };
@@ -328,9 +332,8 @@ impl MatrixService {
         if let Err(e) = self.clone().resume(stored).await {
             tracing::warn!("reprise de session impossible : {e:#}");
             storage::clear();
-            self.set_state(SessionState::LoggedOut {
-                error: Some("Votre session a expiré. Reconnectez-vous.".into())
-            });
+            self.session_kept.store(false, Ordering::Relaxed);
+            self.logged_out(Some("Votre session a expiré. Reconnectez-vous.".into()));
         }
     }
 
@@ -366,7 +369,7 @@ impl MatrixService {
         *self.login_cancel.lock().unwrap() = None;
         if let Err(e) = &result {
             tracing::warn!("connexion échouée : {e:#}");
-            self.set_state(SessionState::LoggedOut { error: Some(format!("{e:#}")) });
+            self.logged_out(Some(format!("{e:#}")));
         }
         result
     }
@@ -386,6 +389,7 @@ impl MatrixService {
         let session = client.matrix_auth().session().context("session absente après la connexion")?;
         storage::save(&StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id })
             .context("enregistrement de la session dans le trousseau")?;
+        self.session_kept.store(false, Ordering::Relaxed);
         self.start(client, dir, passphrase).await
     }
 
@@ -886,6 +890,7 @@ impl MatrixService {
             let _ = std::fs::remove_dir_all(&dir);
         }
         storage::clear();
+        self.session_kept.store(false, Ordering::Relaxed);
         *self.saved_cipher.lock().await = None;
         self.alerts.session_ended();
         *self.me.lock().unwrap() = None;
@@ -903,7 +908,15 @@ impl MatrixService {
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
-        self.set_state(SessionState::LoggedOut { error });
+        self.logged_out(error);
+    }
+
+    /// Écran de connexion. Le trousseau est vide ou vient d'être effacé, sauf
+    /// s'il n'a pas pu être lu au lancement : la session rangée l'est toujours
+    /// (`kept`), et l'interface garde ce qu'elle a pour elle.
+    fn logged_out(&self, error: Option<String>) {
+        let kept = self.session_kept.load(Ordering::Relaxed);
+        self.set_state(SessionState::LoggedOut { error, kept });
     }
 
     async fn client(&self) -> Result<Client> {

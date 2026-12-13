@@ -1,6 +1,7 @@
 // Écrans d'accueil : connexion, attente du navigateur, synchronisation, clé de récupération.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { useDialogFocus } from "../lib/focus";
 import { isTauri } from "../lib/links";
 import { IS_MOBILE } from "../mobile/platform";
 import { DEFAULT_SERVER, TCHAP_SERVERS } from "../lib/servers";
@@ -317,10 +318,22 @@ export function RecoveryScreen({ error }: { error?: string | null }) {
 /** Même vérification, ouverte plus tard depuis l'application (session non vérifiée). */
 export function RecoveryDialog() {
   const show = useStore((s) => s.showRecovery && s.session.kind === "ready" && !s.session.verified);
-  if (!show) return null;
+  return show ? <RecoveryCard /> : null;
+}
+
+function RecoveryCard() {
+  const card = useRef<HTMLDivElement>(null);
+  useDialogFocus(card);
   return (
     <div className="overlay">
-      <div className="welcome-card" role="dialog" aria-modal="true" aria-label="Vérifier cette session">
+      <div
+        ref={card}
+        tabIndex={-1}
+        className="welcome-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Vérifier cette session"
+      >
         <Brand />
         <h1 style={{ margin: "0 0 6px", fontSize: 18 }}>Vérifiez cette session</h1>
         <p style={{ margin: "0 0 18px", color: "var(--muted)" }}>{VERIFY_INTRO}</p>

@@ -1,6 +1,7 @@
 // Barre des équipes (espaces Tchap) et barre latérale des canaux.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { colorFor, initials, plural } from "../lib/format";
 import {
   byName,
@@ -83,7 +84,7 @@ export function TeamRail() {
             className={t.id === OTHER_TEAM ? "rail-team home" : "rail-team"}
             style={t.id === OTHER_TEAM ? undefined : { background: colorFor(t.id) }}
             aria-pressed={t.id === teamId}
-            aria-label={`${t.name}${mentions ? `, ${plural(mentions, "mention", "mentions")}` : unread ? ", non lu" : ""}`}
+            aria-label={teamRowLabel(t.name, mentions, unread)}
             title={t.name}
             onClick={() => selectTeam(t.id)}
           >
@@ -116,7 +117,8 @@ function UserMenu() {
       <button
         type="button"
         className="rail-me"
-        aria-label="Mon compte"
+        aria-label={!session.verified && mode === "tauri" ? "Mon compte, session non vérifiée" : "Mon compte"}
+        aria-haspopup="menu"
         aria-expanded={open}
         title={session.displayName}
         onClick={() => setOpen(!open)}
@@ -347,6 +349,7 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
         type="button"
         className={classes}
         aria-current={active ? "page" : undefined}
+        aria-label={channelRowLabel(c, external)}
         onClick={() => openChannel(c.id, true)}
         title={c.topic || c.name}
       >
@@ -661,6 +664,7 @@ export function Sidebar() {
       label: "Fils de discussion",
       icon: <IconThreads />,
       count: freshThreads,
+      unread: plural(freshThreads, "fil non lu", "fils non lus"),
       active: s.view === "threads",
       onClick: showThreads,
     },
@@ -669,6 +673,7 @@ export function Sidebar() {
       label: "Mentions",
       icon: <IconAt />,
       count: mentionCount,
+      unread: plural(mentionCount, "non lue", "non lues"),
       active: s.rhs?.kind === "mentions",
       onClick: () => openPanel("mentions"),
     },
@@ -677,13 +682,14 @@ export function Sidebar() {
       label: "Enregistrés",
       icon: <IconBookmark />,
       count: 0,
+      unread: "",
       active: s.rhs?.kind === "saved",
       onClick: () => openPanel("saved"),
     },
   ];
 
   return (
-    <aside className="side" aria-label="Navigation">
+    <nav className="side" aria-label="Canaux">
       <div className="side-head">
         {team && team.memberCount !== null ? (
           <TeamMenu
@@ -713,6 +719,8 @@ export function Sidebar() {
             key={q.key}
             type="button"
             className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
+            aria-label={q.count > 0 ? `${q.label}, ${q.unread}` : undefined}
+            aria-current={q.key === "threads" && q.active ? "page" : undefined}
             onClick={q.onClick}
           >
             {q.icon}
@@ -781,6 +789,6 @@ export function Sidebar() {
           Parcourir les canaux
         </button>
       </div>
-    </aside>
+    </nav>
   );
 }

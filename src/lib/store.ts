@@ -500,7 +500,8 @@ function resetThreads() {
 
 // ---------------------------------------------------------------- événements
 
-function onSession(session: SessionState) {
+/** Changement d’état de la session, annoncé par le moteur (exportée pour les tests). */
+export function onSession(session: SessionState) {
   setState((s) => ({
     session,
     showRecovery: session.kind === "ready" && !session.verified ? s.showRecovery : false,
@@ -511,8 +512,9 @@ function onSession(session: SessionState) {
   if (session.kind === "loggedOut") {
     forgetAccount();
     forget(COLLAPSED_KEY);
-    // Ancienne liste en clair d'une session qui n'a pas pu la reprendre.
-    forget(LEGACY_SAVED_KEY);
+    // Ancienne liste en clair d'une session qui n'a pas pu la reprendre. Une
+    // session encore rangée (trousseau refusé) la reprendra au lancement suivant.
+    if (!session.kept) forget(LEGACY_SAVED_KEY);
     setState(emptyAccount());
   }
 }
@@ -1127,12 +1129,14 @@ function loadSaved() {
 /**
  * Liste de la session. Au premier lancement après #101, l’ancienne liste de la
  * WebView passe d’abord dans la base du compte, puis quitte le disque. Si la
- * reprise échoue, elle est retentée au lancement suivant ; la déconnexion
- * l’efface de toute façon.
+ * reprise échoue, elle est retentée au lancement suivant ; une fin de session
+ * l’efface de toute façon, sauf si la session reste rangée (`kept`).
  */
 async function readSaved(target: Backend): Promise<SavedMessage[]> {
+  // La démo ne touche pas à l’ancienne liste : elle appartient au compte.
+  if (target.mode !== "tauri") return target.savedList();
   const legacy = load<unknown>(LEGACY_SAVED_KEY, null);
-  if (target.mode === "tauri" && Array.isArray(legacy) && legacy.length > 0) {
+  if (Array.isArray(legacy) && legacy.length > 0) {
     try {
       const saved = await target.savedImport(legacy);
       forget(LEGACY_SAVED_KEY);

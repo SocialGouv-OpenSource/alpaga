@@ -2,7 +2,12 @@
 
 export type SessionState =
   | { kind: "loading" }
-  | { kind: "loggedOut"; error?: string | null }
+  /**
+   * `kept` : une session reste rangée dans le trousseau, illisible pour l’instant
+   * (accès refusé) ; elle reprendra au lancement suivant. Rien de ce que
+   * l’interface garde pour elle n’est effacé.
+   */
+  | { kind: "loggedOut"; error?: string | null; kept?: boolean }
   | { kind: "loggingIn"; homeserver: string }
   | { kind: "syncing"; userId: string }
   | { kind: "needsRecovery"; userId: string; error?: string | null }
