@@ -269,7 +269,15 @@ Par exemple, pour la version 0.2.0 :
    git log v0.1.1..HEAD --format=%b | grep '^Pour les agents'
    ```
 
-2. Committer, pousser sur `main`, puis poser le tag et le pousser :
+2. Committer et pousser sur `main`. Sur ce commit, passer la partie automatique de la [recette](docs/recette.md) :
+
+   ```bash
+   npm run verifier
+   npm audit
+   cargo audit --file src-tauri/Cargo.lock
+   ```
+
+   Tout doit passer avant le tag, qui lance un build Windows de 45 à 60 minutes du quota de CI. `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag et le pousser :
 
    ```bash
    git tag v0.2.0
@@ -287,7 +295,9 @@ Par exemple, pour la version 0.2.0 :
 
    Le script construit le `.dmg` universel, signé « ad hoc » comme en CI. Il le vérifie : signature, deux architectures, version du tag, macOS 11 au minimum. Puis il le dépose dans le brouillon, sous le nom `Alpaga-macOS.dmg`. Si le job `publication` n’a pas encore créé le brouillon, le script s’arrête après les vérifications : le relancer avec `--deposer` une fois le job fini (`outils/version-mac.sh v0.2.0 --deposer`).
 
-4. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/gary-van-woerkens/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
+4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs du brouillon et les builds de test du téléphone : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
+
+5. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/gary-van-woerkens/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
 
 Les liens du site (`releases/latest/download/…`) mènent à la dernière version **publiée** : jamais à un brouillon ni à une préversion (« Set as a pre-release »). Tant que le brouillon n’est pas publié, ils restent sur la version précédente, ou ne mènent à rien avant la première.
 
