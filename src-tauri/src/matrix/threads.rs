@@ -1,0 +1,441 @@
+//! « Mes fils » : les fils de discussion où l'utilisateur a participé, dans
+//! tous les salons rejoints. C'est le filtre « Mes fils » d'Element appliqué à
+//! tous les salons à la fois, comme la vue « Threads » de Mattermost.
+//!
+//! Le serveur les liste salon par salon (`GET /rooms/{id}/threads`, filtre
+//! `participated`) : une passe parcourt les salons rejoints, quelques-uns à la
+//! fois. Le résultat reste en mémoire, jamais sur le disque, car il contient
+//! le début des messages, déchiffrés. Un salon n'est redemandé que si son
+//! activité a changé depuis, ou au bout d'une demi-heure.
+
+use std::sync::atomic::{AtomicBool, AtomicU64};
+
+use matrix_sdk::{
+    deserialized_responses::TimelineEvent,
+    ruma::{
+        MilliSecondsSinceUnixEpoch,
+        api::client::threads::get_threads::v1::IncludeThreads,
+        events::{
+            AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+            receipt::{ReceiptThread, ReceiptType as ReceiptKind},
+        },
+    },
+};
+use serde::Serialize;
+use tauri::Emitter;
+
+use super::{
+    Arc, Client, Context, Duration, EventId, HashMap, HashSet, Instant, ListThreadsOptions, MatrixService, MessageType,
+    Ordering, Raw, Result, Room, RoomId, StdMutex, StreamExt, UserId, fallback_name,
+};
+use crate::model::{Message, ThreadInfo};
+
+/// Salons interrogés en même temps : la passe reste discrète pour le serveur.
+const PARALLEL: usize = 3;
+
+/// Fils demandés par salon, les plus récemment actifs d'abord.
+const PER_ROOM: u32 = 20;
+
+/// Au-delà, un salon sans activité nouvelle est quand même redemandé.
+const MAX_AGE: Duration = Duration::from_secs(30 * 60);
+
+/// Entre deux passes : rouvrir souvent la vue ne relance pas de requêtes. Les
+/// nouvelles réponses arrivent entre-temps salon par salon (`threads_refresh`).
+const MIN_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Pendant une passe, la liste est renvoyée à l'interface tous les N salons.
+const EMIT_EVERY: usize = 10;
+
+/// Fil où l'utilisateur a participé, avec sa racine.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParticipatedThread {
+    pub room_id: String,
+    pub root: Message,
+    /// Réponses plus récentes que le dernier accusé de lecture connu du fil.
+    pub unread: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParticipatedUpdate {
+    pub items: Vec<ParticipatedThread>,
+    /// Une passe est en cours : la liste peut encore s'allonger.
+    pub loading: bool,
+}
+
+struct RoomThreads {
+    /// Activité du salon (horodatage de la synchronisation) lors de la demande.
+    stamp: Option<u64>,
+    fetched: Instant,
+    threads: Vec<ParticipatedThread>,
+}
+
+/// Fils où l'utilisateur a participé, salon par salon (champ de `MatrixService`).
+#[derive(Default)]
+pub(super) struct Participated {
+    rooms: StdMutex<HashMap<String, RoomThreads>>,
+    running: AtomicBool,
+    /// Fin de la dernière passe complète.
+    last_pass: StdMutex<Option<Instant>>,
+    /// Change à chaque déconnexion : le résultat d'une passe lancée avant est jeté.
+    epoch: AtomicU64,
+}
+
+impl Participated {
+    /// À la déconnexion : plus rien ne reste en mémoire.
+    pub(super) fn clear(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.rooms.lock().unwrap().clear();
+        *self.last_pass.lock().unwrap() = None;
+        self.running.store(false, Ordering::SeqCst);
+    }
+
+    /// Une passe peut commencer : aucune en cours, et la dernière n'est pas trop proche.
+    fn start_pass(&self) -> bool {
+        let recent = self.last_pass.lock().unwrap().is_some_and(|end| end.elapsed() < MIN_INTERVAL);
+        !recent && !self.running.swap(true, Ordering::SeqCst)
+    }
+
+    /// Tous les fils connus, les plus récemment actifs d'abord.
+    fn items(&self) -> Vec<ParticipatedThread> {
+        let mut items: Vec<ParticipatedThread> =
+            self.rooms.lock().unwrap().values().flat_map(|room| room.threads.iter().cloned()).collect();
+        items.sort_by_key(|thread| std::cmp::Reverse(activity(thread)));
+        items
+    }
+}
+
+/// Dernière activité d'un fil : sa dernière réponse, sinon sa racine.
+fn activity(thread: &ParticipatedThread) -> u64 {
+    thread.root.thread.as_ref().and_then(|info| info.latest_ts).unwrap_or(thread.root.ts)
+}
+
+/// Ce qui, dans la liste d'un salon, change ce que montre l'interface.
+fn fingerprint(threads: &[ParticipatedThread]) -> Vec<(Option<&str>, u32, Option<u64>, bool)> {
+    threads
+        .iter()
+        .map(|thread| {
+            let info = thread.root.thread.as_ref();
+            (
+                thread.root.event_id.as_deref(),
+                info.map_or(0, |info| info.count),
+                info.and_then(|info| info.latest_ts),
+                thread.unread,
+            )
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn threads_participated(service: tauri::State<'_, Arc<MatrixService>>) -> Result<ParticipatedUpdate, String> {
+    service.inner().clone().participated_threads().await.map_err(crate::fail)
+}
+
+#[tauri::command]
+pub async fn threads_refresh(service: tauri::State<'_, Arc<MatrixService>>, room_id: String) -> Result<(), String> {
+    service.inner().clone().refresh_participated(room_id).await.map_err(crate::fail)
+}
+
+impl MatrixService {
+    /// Fils où l'utilisateur a participé, tels que connus maintenant. Lance au
+    /// besoin une passe sur les salons rejoints : la suite arrive par
+    /// l'événement `participated-threads`.
+    pub async fn participated_threads(self: Arc<Self>) -> Result<ParticipatedUpdate> {
+        let client = self.client().await?;
+        if self.participated.start_pass() {
+            let epoch = self.participated.epoch.load(Ordering::SeqCst);
+            tauri::async_runtime::spawn(self.clone().participated_pass(client, epoch));
+        }
+        let loading = self.participated.running.load(Ordering::SeqCst);
+        Ok(ParticipatedUpdate { items: self.participated.items(), loading })
+    }
+
+    /// Redemande tout de suite les fils d'un salon (réponse envoyée, fil lu,
+    /// nouvelle réponse), puis renvoie la liste si elle a changé.
+    pub async fn refresh_participated(self: Arc<Self>, room_id: String) -> Result<()> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon inconnu")?;
+        let epoch = self.participated.epoch.load(Ordering::SeqCst);
+        if self.fetch_participated(&room, epoch).await {
+            self.emit_participated();
+        }
+        Ok(())
+    }
+
+    /// Passe sur les salons rejoints dont la liste est absente ou dépassée,
+    /// les plus actifs d'abord.
+    async fn participated_pass(self: Arc<Self>, client: Client, epoch: u64) {
+        let mut due: Vec<Room> = {
+            let rooms = self.participated.rooms.lock().unwrap();
+            client
+                .joined_rooms()
+                .into_iter()
+                .filter(|room| !room.is_space())
+                .filter(|room| {
+                    rooms.get(room.room_id().as_str()).is_none_or(|known| {
+                        known.stamp != room.recency_stamp().map(u64::from) || known.fetched.elapsed() > MAX_AGE
+                    })
+                })
+                .collect()
+        };
+        due.sort_by_key(|room| std::cmp::Reverse(room.recency_stamp()));
+        let mut fetched = futures_util::stream::iter(due)
+            .map(|room| {
+                let this = self.clone();
+                async move { this.fetch_participated(&room, epoch).await }
+            })
+            .buffer_unordered(PARALLEL);
+        let mut done = 0;
+        let mut changed = false;
+        while let Some(room_changed) = fetched.next().await {
+            if self.participated.epoch.load(Ordering::SeqCst) != epoch {
+                return;
+            }
+            changed |= room_changed;
+            done += 1;
+            if changed && done % EMIT_EVERY == 0 {
+                self.emit_participated();
+                changed = false;
+            }
+        }
+        // Salons quittés depuis la passe précédente.
+        let joined: HashSet<String> = client.joined_rooms().iter().map(|room| room.room_id().to_string()).collect();
+        self.participated.rooms.lock().unwrap().retain(|room_id, _| joined.contains(room_id));
+        if self.participated.epoch.load(Ordering::SeqCst) == epoch {
+            *self.participated.last_pass.lock().unwrap() = Some(Instant::now());
+            self.participated.running.store(false, Ordering::SeqCst);
+            self.emit_participated();
+        }
+    }
+
+    /// Fils du salon où l'utilisateur a participé, d'après le serveur. Rend
+    /// `true` si la liste du salon a changé.
+    async fn fetch_participated(&self, room: &Room, epoch: u64) -> bool {
+        let stamp = room.recency_stamp().map(u64::from);
+        let options = ListThreadsOptions {
+            include_threads: IncludeThreads::Participated,
+            limit: Some(PER_ROOM.into()),
+            ..Default::default()
+        };
+        let roots = match room.list_threads(options).await {
+            Ok(roots) => roots.chunk,
+            Err(error) => {
+                tracing::debug!(%error, room_id = %room.room_id(), "fils où l'on a participé");
+                return false;
+            }
+        };
+        let mut threads = Vec::with_capacity(roots.len());
+        for event in &roots {
+            if let Some(thread) = self.participated_thread(room, event).await {
+                threads.push(thread);
+            }
+        }
+        if self.participated.epoch.load(Ordering::SeqCst) != epoch {
+            return false;
+        }
+        let mut rooms = self.participated.rooms.lock().unwrap();
+        let changed =
+            rooms.get(room.room_id().as_str()).is_none_or(|known| fingerprint(&known.threads) != fingerprint(&threads));
+        rooms.insert(room.room_id().to_string(), RoomThreads { stamp, fetched: Instant::now(), threads });
+        changed
+    }
+
+    /// Racine d'un fil telle que la liste du serveur la donne (déchiffrée par
+    /// le SDK quand il a la clé), avec le résumé du fil.
+    async fn participated_thread(&self, room: &Room, event: &TimelineEvent) -> Option<ParticipatedThread> {
+        let event_id = event.event_id()?.to_owned();
+        let sender = event.sender()?;
+        let summary = event.thread_summary()?;
+        let latest = event.bundled_latest_thread_event();
+        let own = room.own_user_id();
+        let (kind, body) = root_content(event.raw());
+        let (sender_name, sender_avatar) = self.person(room, &sender).await;
+        let latest_sender = match latest.as_ref().and_then(TimelineEvent::sender) {
+            Some(user) => Some(self.person(room, &user).await.0),
+            None => None,
+        };
+        let latest_ts = latest.as_ref().and_then(TimelineEvent::timestamp).map(|ts| u64::from(ts.0));
+        let unread = unread_by_receipts(room, own, &event_id, latest.as_ref()).await;
+        Some(ParticipatedThread {
+            room_id: room.room_id().to_string(),
+            unread,
+            root: Message {
+                id: event_id.to_string(),
+                event_id: Some(event_id.to_string()),
+                own: sender.as_str() == own.as_str(),
+                sender: sender.to_string(),
+                sender_name,
+                sender_avatar,
+                ts: event.timestamp().map_or(0, |ts| u64::from(ts.0)),
+                body,
+                html: None,
+                kind,
+                highlighted: false,
+                edited: false,
+                reactions: Vec::new(),
+                thread: Some(ThreadInfo { count: summary.num_replies, latest_ts, latest_sender }),
+                send_state: None,
+                readers: Vec::new(),
+                readers_count: 0,
+            },
+        })
+    }
+
+    /// Nom et avatar d'une personne : déjà connus, sinon sa fiche de membre
+    /// dans la base locale, sinon un nom tiré de son identifiant.
+    async fn person(&self, room: &Room, user: &UserId) -> (String, Option<String>) {
+        let name = self.names.lock().unwrap().get(user.as_str()).cloned();
+        let avatar = self.avatars.lock().unwrap().get(user.as_str()).cloned();
+        if let Some(name) = name {
+            return (name, avatar);
+        }
+        let member = room.get_member_no_sync(user).await.ok().flatten();
+        let member_name = member.as_ref().and_then(|m| m.display_name()).filter(|n| !n.is_empty()).map(str::to_owned);
+        let member_avatar = member.as_ref().and_then(|m| m.avatar_url()).map(|url| url.to_string());
+        if let Some(name) = &member_name {
+            self.names.lock().unwrap().insert(user.to_string(), name.clone());
+        }
+        if let Some(url) = &member_avatar {
+            self.avatars.lock().unwrap().insert(user.to_string(), url.clone());
+        }
+        (member_name.unwrap_or_else(|| fallback_name(user.as_str())), member_avatar.or(avatar))
+    }
+
+    fn emit_participated(&self) {
+        let loading = self.participated.running.load(Ordering::SeqCst);
+        let _ = self.app.emit("participated-threads", ParticipatedUpdate { items: self.participated.items(), loading });
+    }
+}
+
+/// Genre et texte d'une racine de fil, d'après l'événement (déjà déchiffré
+/// quand le SDK avait la clé).
+fn root_content(raw: &Raw<AnySyncTimelineEvent>) -> (&'static str, String) {
+    match raw.deserialize() {
+        Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(event))) => match event {
+            SyncMessageLikeEvent::Original(event) => {
+                let kind = match &event.content.msgtype {
+                    MessageType::Notice(_) => "notice",
+                    MessageType::Emote(_) => "emote",
+                    MessageType::Image(_) => "image",
+                    MessageType::File(_) => "file",
+                    MessageType::Video(_) => "video",
+                    MessageType::Audio(_) => "audio",
+                    _ => "text",
+                };
+                (kind, event.content.body().to_owned())
+            }
+            SyncMessageLikeEvent::Redacted(_) => ("redacted", "Message supprimé".to_owned()),
+        },
+        Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomEncrypted(_))) => {
+            ("utd", "Message chiffré : la clé n’est pas encore disponible sur cet appareil.".to_owned())
+        }
+        Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(_))) => {
+            ("other", "Autocollant".to_owned())
+        }
+        _ => ("other", "Message".to_owned()),
+    }
+}
+
+/// Le fil a des réponses plus récentes que le dernier accusé de lecture connu,
+/// propre au fil ou commun au salon. Sans accusé connu, ou si la dernière
+/// réponse est de soi, le fil passe pour lu : mieux vaut une pastille de moins
+/// qu'une pluie de pastilles sur de vieux fils.
+async fn unread_by_receipts(room: &Room, own: &UserId, root: &EventId, latest: Option<&TimelineEvent>) -> bool {
+    let Some(latest) = latest else { return false };
+    if latest.sender().is_some_and(|sender| sender.as_str() == own.as_str()) {
+        return false;
+    }
+    let Some(latest_ts) = latest.timestamp() else { return false };
+    let mut newest: Option<MilliSecondsSinceUnixEpoch> = None;
+    for thread in [ReceiptThread::Thread(root.to_owned()), ReceiptThread::Unthreaded] {
+        for kind in [ReceiptKind::Read, ReceiptKind::ReadPrivate] {
+            let Ok(Some((event_id, receipt))) = room.load_user_receipt(kind, &thread, own).await else { continue };
+            if latest.event_id() == Some(&*event_id) {
+                return false;
+            }
+            newest = newest.max(receipt.ts);
+        }
+    }
+    newest.is_some_and(|ts| ts < latest_ts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw(json: &str) -> Raw<AnySyncTimelineEvent> {
+        Raw::from_json_string(json.to_owned()).unwrap()
+    }
+
+    #[test]
+    fn root_text_and_kind() {
+        let text = raw(
+            r#"{"type":"m.room.message","event_id":"$a","sender":"@camille:example.org","origin_server_ts":1,"content":{"msgtype":"m.text","body":"Point d'étape jeudi ?"}}"#,
+        );
+        assert_eq!(root_content(&text), ("text", "Point d'étape jeudi ?".to_owned()));
+        let file = raw(
+            r#"{"type":"m.room.message","event_id":"$b","sender":"@camille:example.org","origin_server_ts":1,"content":{"msgtype":"m.file","body":"compte-rendu.pdf","url":"mxc://example.org/x"}}"#,
+        );
+        assert_eq!(root_content(&file).0, "file");
+        let locked = raw(
+            r#"{"type":"m.room.encrypted","event_id":"$c","sender":"@camille:example.org","origin_server_ts":1,"content":{"algorithm":"m.megolm.v1.aes-sha2","ciphertext":"x","device_id":"D","sender_key":"k","session_id":"s"}}"#,
+        );
+        assert_eq!(root_content(&locked).0, "utd");
+    }
+
+    fn thread(id: &str, latest: Option<u64>, ts: u64) -> ParticipatedThread {
+        ParticipatedThread {
+            room_id: "!r:example.org".to_owned(),
+            unread: false,
+            root: Message {
+                id: id.to_owned(),
+                event_id: Some(id.to_owned()),
+                sender: "@camille:example.org".to_owned(),
+                sender_name: "Camille".to_owned(),
+                sender_avatar: None,
+                ts,
+                body: String::new(),
+                html: None,
+                kind: "text",
+                own: false,
+                highlighted: false,
+                edited: false,
+                reactions: Vec::new(),
+                thread: Some(ThreadInfo { count: 1, latest_ts: latest, latest_sender: None }),
+                send_state: None,
+                readers: Vec::new(),
+                readers_count: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn most_recent_reply_first() {
+        let cache = Participated::default();
+        cache.rooms.lock().unwrap().insert(
+            "!r:example.org".to_owned(),
+            RoomThreads {
+                stamp: None,
+                fetched: Instant::now(),
+                threads: vec![thread("$old", Some(10), 1), thread("$new", Some(30), 2), thread("$root", None, 20)],
+            },
+        );
+        let order: Vec<_> = cache.items().into_iter().map(|t| t.root.id).collect();
+        assert_eq!(order, ["$new", "$root", "$old"]);
+        cache.clear();
+        assert!(cache.items().is_empty());
+    }
+
+    #[test]
+    fn fingerprint_sees_new_replies_and_reads() {
+        let before = vec![thread("$a", Some(10), 1)];
+        let mut after = before.clone();
+        assert_eq!(fingerprint(&before), fingerprint(&after));
+        after[0].root.thread.as_mut().unwrap().latest_ts = Some(20);
+        assert_ne!(fingerprint(&before), fingerprint(&after));
+        let mut read = before.clone();
+        read[0].unread = true;
+        assert_ne!(fingerprint(&before), fingerprint(&read));
+    }
+}
