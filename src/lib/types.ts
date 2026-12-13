@@ -212,6 +212,19 @@ export interface Members {
   /** L’utilisateur peut ouvrir le canal aux externes (définitif). */
   canOpenToExternals: boolean;
   myRole: MemberRole;
+  /** Droit de prévenir tout le canal par « @room » (modérateurs par défaut sur Tchap). */
+  canMentionRoom: boolean;
+}
+
+/**
+ * Mentions d’un message, comme Element : le texte brut garde « @Prénom Nom »,
+ * le Markdown envoyé à côté a les liens matrix.to, et l’événement le champ
+ * `m.mentions`, qui notifie les personnes citées (et tout le canal pour @room).
+ */
+export interface OutgoingMentions {
+  plain: string;
+  userIds: string[];
+  room: boolean;
 }
 
 /** Nom et description d’un canal ou d’une équipe, et droit de les modifier. */
@@ -306,10 +319,17 @@ export interface Backend {
   timelineOpen(roomId: string, threadRoot: string | null): Promise<void>;
   timelineClose(roomId: string, threadRoot: string | null): Promise<void>;
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
-  sendMessage(roomId: string, threadRoot: string | null, body: string): Promise<void>;
+  /** `body` est du Markdown ; avec des mentions, il porte leurs liens et `mentions` le texte brut. */
+  sendMessage(roomId: string, threadRoot: string | null, body: string, mentions?: OutgoingMentions | null): Promise<void>;
   toggleReaction(roomId: string, threadRoot: string | null, eventId: string, key: string): Promise<void>;
   /** Remplace le texte d’un de ses messages (Markdown), cherché dans le canal ou le fil `threadRoot`. */
-  editMessage(roomId: string, threadRoot: string | null, eventId: string, body: string): Promise<void>;
+  editMessage(
+    roomId: string,
+    threadRoot: string | null,
+    eventId: string,
+    body: string,
+    mentions?: OutgoingMentions | null,
+  ): Promise<void>;
   /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
   roomRights(roomId: string): Promise<RoomRights>;
