@@ -127,6 +127,20 @@ export function Composer({
     setCursor(el.value.length);
   }, [editedId, inPlace]);
 
+  // Téléphone : la modification se fait en bas, le message visé reste à l'écran. Le clavier
+  // qui s'ouvre raccourcit la liste, ancrée en bas : sans cela, il l'emporterait hors de vue.
+  useEffect(() => {
+    if (!editedId || inPlace) return;
+    const target = () => ref.current?.closest(".m-layer")?.querySelector<HTMLElement>(".msg.editing");
+    const list = target()?.closest<HTMLElement>(".scroller, .rhs-list");
+    if (!list) return;
+    const show = () => target()?.scrollIntoView({ block: "nearest" });
+    show();
+    const resized = new ResizeObserver(show);
+    resized.observe(list);
+    return () => resized.disconnect();
+  }, [editedId, inPlace]);
+
   const selection = () => {
     const el = ref.current;
     return { a: el?.selectionStart ?? value.length, b: el?.selectionEnd ?? value.length };
