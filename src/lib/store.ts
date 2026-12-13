@@ -18,6 +18,8 @@ import type {
   NewChannel,
   Person,
   NotificationPrefs,
+  ParticipatedThread,
+  ParticipatedUpdate,
   PinsUpdate,
   Placement,
   RoomSettings,
@@ -25,6 +27,7 @@ import type {
   Section,
   SessionState,
   Team,
+  ThreadInfo,
   TimelineUpdate,
   VerificationUpdate,
 } from "./types";
@@ -128,10 +131,22 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** Fils où l’utilisateur a participé, dans tous les salons rejoints (liste du serveur). */
+  participated: ParticipatedThread[];
+  /** Recherche de ces fils en cours, salon par salon. */
+  participatedLoading: boolean;
+  /** Fils affichés : ceux où l’on a participé (par défaut) ou tous ceux connus. */
+  threadsFilter: ThreadsFilter;
+  /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
+  threadsRead: Record<string, number>;
 }
+
+/** « Mes fils » (fils où l’on a participé, dans tous les salons) ou « Tous les fils ». */
+export type ThreadsFilter = "mine" | "all";
 
 const SAVED_KEY = "alpaga.saved";
 const COLLAPSED_KEY = "alpaga.collapsed";
+const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -188,6 +203,10 @@ let state: State = {
   verification: null,
   membersVersion: 0,
   toast: null,
+  participated: [],
+  participatedLoading: false,
+  threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
+  threadsRead: {},
 };
 
 const listeners = new Set<() => void>();
@@ -289,19 +308,130 @@ export interface ThreadEntry {
   fresh: boolean;
 }
 
-/** Fils connus (canaux consultés), du plus récent au plus ancien. */
-export function knownThreads(s: State): ThreadEntry[] {
+/**
+ * Fils de discussion : ceux où l’utilisateur a participé, dans tous les salons
+ * (« Mes fils », par défaut), ou tous ceux connus (`all`). Les fils des canaux
+ * consultés sur cet appareil sont à jour en direct ; la liste du serveur
+ * apporte ceux des autres salons. Nouvelles réponses en tête, puis du plus
+ * récent au plus ancien.
+ */
+export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
   // Réponses non lues d'après les accusés de lecture de chaque fil, comme dans Element.
   const unread = new Set(s.channels.flatMap((c) => c.unreadThreads));
-  const out: ThreadEntry[] = [];
+  const joined = new Set(s.channels.map((c) => c.id));
+  const byRoot = new Map<string, ThreadEntry>();
+  const mine = new Set<string>();
   for (const [key, timeline] of Object.entries(s.timelines)) {
-    if (key.includes("|")) continue;
+    const [roomId, threadRoot] = key.split("|");
+    if (threadRoot) {
+      // Fil ouvert qu'on a lancé ou où l'on a répondu.
+      if (timeline.items.some((m) => m.own)) mine.add(threadRoot);
+      continue;
+    }
     for (const m of timeline.items) {
       if (!m.thread || !m.eventId) continue;
-      out.push({ roomId: key, root: m, fresh: unread.has(m.eventId) });
+      byRoot.set(m.eventId, { roomId, root: m, fresh: unread.has(m.eventId) });
+      if (m.own) mine.add(m.eventId);
     }
   }
-  return out.sort((a, b) => (b.root.thread?.latestTs ?? b.root.ts) - (a.root.thread?.latestTs ?? a.root.ts));
+  for (const p of s.participated) {
+    const id = p.root.eventId;
+    if (!id || !joined.has(p.roomId)) continue;
+    mine.add(id);
+    const fresh = unread.has(id) || serverUnread(s, p);
+    const known = byRoot.get(id);
+    byRoot.set(
+      id,
+      known
+        ? { ...known, root: { ...known.root, thread: newerThread(known.root.thread, p.root.thread) }, fresh: known.fresh || fresh }
+        : { roomId: p.roomId, root: p.root, fresh },
+    );
+  }
+  const shown = [...byRoot.values()].filter((t) => filter === "all" || mine.has(t.root.eventId!));
+  const activity = (t: ThreadEntry) => t.root.thread?.latestTs ?? t.root.ts;
+  return shown.sort((a, b) => Number(b.fresh) - Number(a.fresh) || activity(b) - activity(a));
+}
+
+/** Réponses non lues d’après la liste du serveur, sauf si le fil a été lu ici depuis. */
+function serverUnread(s: State, p: ParticipatedThread): boolean {
+  if (!p.unread || !p.root.eventId) return false;
+  const readAt = s.threadsRead[p.root.eventId];
+  return readAt === undefined || readAt < (p.root.thread?.latestTs ?? 0);
+}
+
+/** Le plus récent de deux résumés d’un même fil (canal chargé, liste du serveur). */
+function newerThread(a: ThreadInfo | null, b: ThreadInfo | null): ThreadInfo | null {
+  if (!a || !b) return a ?? b;
+  const latest = (b.latestTs ?? 0) > (a.latestTs ?? 0) ? b : a;
+  return { ...latest, count: Math.max(a.count, b.count) };
+}
+
+export function setThreadsFilter(threadsFilter: ThreadsFilter) {
+  setState({ threadsFilter });
+  persist(THREADS_FILTER_KEY, threadsFilter);
+}
+
+/**
+ * Fils où l’utilisateur a participé, dans tous les salons : ce que le moteur
+ * sait déjà, puis la suite par l’événement `participatedThreads`. Le moteur ne
+ * redemande que les salons dont l’activité a changé.
+ */
+export async function refreshParticipated() {
+  try {
+    onParticipated(await backend.threadsParticipated());
+  } catch {
+    setState({ participatedLoading: false });
+  }
+}
+
+function onParticipated(update: ParticipatedUpdate) {
+  // Au début d'une recherche, une liste encore vide ne remplace pas la précédente.
+  setState((s) => ({
+    participated: update.loading && !update.items.length ? s.participated : update.items,
+    participatedLoading: update.loading,
+  }));
+}
+
+const threadTimers = new Map<string, number>();
+/** Redemande bientôt les fils d’un salon où l’on a participé (une fois pour plusieurs changements). */
+function refreshRoomThreadsSoon(roomId: string, delay = 2000) {
+  window.clearTimeout(threadTimers.get(roomId));
+  threadTimers.set(
+    roomId,
+    window.setTimeout(() => {
+      threadTimers.delete(roomId);
+      void backend.threadsRefresh(roomId).catch(() => {});
+    }, delay),
+  );
+}
+
+/** Fils non lus de chaque canal à la mise à jour précédente. */
+let lastUnreadThreads = new Map<string, string[]>();
+let participatedAsked = false;
+/**
+ * Première liste des salons : la recherche des fils où l’on a participé
+ * démarre. Ensuite, un canal qui gagne un fil non lu voit sa liste redemandée
+ * (dernière réponse, nombre de réponses).
+ */
+function followThreads(update: RoomsUpdate) {
+  if (state.session.kind !== "ready") return;
+  if (!participatedAsked && update.channels.length) {
+    participatedAsked = true;
+    void refreshParticipated();
+  }
+  const next = new Map(update.channels.map((c) => [c.id, c.unreadThreads] as const));
+  for (const [roomId, roots] of next) {
+    const before = lastUnreadThreads.get(roomId);
+    if (before && roots.some((root) => !before.includes(root))) refreshRoomThreadsSoon(roomId);
+  }
+  lastUnreadThreads = next;
+}
+
+function resetThreads() {
+  participatedAsked = false;
+  lastUnreadThreads = new Map();
+  threadTimers.forEach((timer) => window.clearTimeout(timer));
+  threadTimers.clear();
 }
 
 // ---------------------------------------------------------------- événements
@@ -328,12 +458,17 @@ function onSession(session: SessionState) {
       directDraft: null,
       rhs: null,
       modal: null,
+      participated: [],
+      participatedLoading: false,
+      threadsRead: {},
     });
+    resetThreads();
   }
 }
 
 function onRooms(update: RoomsUpdate) {
   setState(withPending(update));
+  followThreads(update);
   markOpenThreadRead();
   if (pendingOpen && update.channels.some((c) => c.id === pendingOpen && !c.invited)) {
     const id = pendingOpen;
@@ -353,6 +488,8 @@ function markReadSoon(roomId: string, threadRoot: string | null = null) {
     key,
     window.setTimeout(() => {
       markTimers.delete(key);
+      // Fil lu ici : sa pastille s'efface sans attendre la prochaine liste du serveur.
+      if (threadRoot) setState((s) => ({ threadsRead: { ...s.threadsRead, [threadRoot]: Date.now() } }));
       void backend.markRead(roomId, threadRoot).catch(() => {});
     }, 800),
   );
@@ -360,9 +497,13 @@ function markReadSoon(roomId: string, threadRoot: string | null = null) {
 
 /** Fil ouvert à droite et sous les yeux : ses réponses non lues deviennent lues. */
 function markOpenThreadRead() {
-  const { rhs, channels } = state;
+  const s = state;
+  const rhs = s.rhs;
   if (rhs?.kind !== "thread" || !document.hasFocus()) return;
-  if (channels.find((c) => c.id === rhs.roomId)?.unreadThreads.includes(rhs.rootId)) {
+  if (
+    s.channels.find((c) => c.id === rhs.roomId)?.unreadThreads.includes(rhs.rootId) ||
+    s.participated.some((p) => p.root.eventId === rhs.rootId && serverUnread(s, p))
+  ) {
     markReadSoon(rhs.roomId, rhs.rootId);
   }
 }
@@ -424,6 +565,7 @@ async function bind() {
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
     verification: (update) => setState({ verification: update }),
     openRoom: openFromNotification,
+    participatedThreads: onParticipated,
   });
 }
 
@@ -480,7 +622,11 @@ function switchBackend(next: Backend) {
     rhs: null,
     modal: null,
     drafts: {},
+    participated: [],
+    participatedLoading: false,
+    threadsRead: {},
   });
+  resetThreads();
 }
 
 export async function enterDemo() {
@@ -646,7 +792,10 @@ export function openMembers(scope: "channel" | "team", toggle = true) {
   setState({ rhs: { kind: "members", scope } });
 }
 
-export const showThreads = () => setState({ view: "threads" });
+export function showThreads() {
+  setState({ view: "threads" });
+  void refreshParticipated();
+}
 export const openModal = (modal: Modal, room: string | null = null) => setState({ modal, modalRoom: room });
 export const closeModal = () => setState({ modal: null, modalRoom: null });
 
@@ -669,6 +818,8 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   setDraft(key, "");
   try {
     await backend.sendMessage(roomId, threadRoot, text);
+    // Réponse dans un fil : il fait désormais partie de « Mes fils ».
+    if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
     setDraft(key, text);
     notify(`Message non envoyé : ${errorText(e)}`);

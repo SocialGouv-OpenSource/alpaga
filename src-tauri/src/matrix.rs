@@ -96,6 +96,8 @@ use crate::{
     storage::{self, StoredSession},
 };
 
+pub(crate) mod threads;
+
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
 /// renvoie vers `fr.gouv.social.alpaga://sso?…`, comme l'appli Tchap de
 /// bureau le fait avec son propre schéma. Le pare-feu de Tchap refuse les
@@ -225,6 +227,8 @@ pub struct MatrixService {
     /// Fils relevés dans les événements de chaque salon (racines) : le SDK
     /// compte leurs non-lus à part, sans savoir les lister.
     known_threads: StdMutex<HashMap<String, HashSet<OwnedEventId>>>,
+    /// Fils où l'utilisateur a participé, dans tous les salons (« Mes fils »).
+    participated: threads::Participated,
 }
 
 impl MatrixService {
@@ -254,6 +258,7 @@ impl MatrixService {
             thread_marks: StdMutex::new(HashMap::new()),
             threads_due: StdMutex::new(HashSet::new()),
             known_threads: StdMutex::new(HashMap::new()),
+            participated: threads::Participated::default(),
         }
     }
 
@@ -883,6 +888,7 @@ impl MatrixService {
         self.thread_marks.lock().unwrap().clear();
         self.threads_due.lock().unwrap().clear();
         self.known_threads.lock().unwrap().clear();
+        self.participated.clear();
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);

@@ -22,21 +22,26 @@ import { IconNext } from "./icons";
 export function ThreadsTab() {
   const timelines = useStore((s) => s.timelines);
   const channels = useStore((s) => s.channels);
-  const mode = useStore((s) => s.mode);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const threads = useMemo(() => knownThreads(getState()), [timelines, channels]);
+  const participated = useStore((s) => s.participated);
+  const threadsRead = useStore((s) => s.threadsRead);
+  const threadsFilter = useStore((s) => s.threadsFilter);
+  const threads = useMemo(
+    () => knownThreads(getState()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [timelines, channels, participated, threadsRead, threadsFilter],
+  );
   return (
     <section className="m-screen" aria-label="Fils de discussion">
       <header className="m-head">
         <div className="m-head-text">
           <span className="m-head-title">Fils de discussion</span>
           <span className="m-head-sub ellipsis">
-            {mode === "demo" ? "Les fils de toutes vos équipes" : "Les fils des canaux ouverts sur ce téléphone"}
+            Les fils où vous avez participé, dans tous vos canaux
           </span>
         </div>
       </header>
       <div className="m-scroll m-cards">
-        {threads.length === 0 && <p className="m-empty">Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici.</p>}
+        {threads.length === 0 && <p className="m-empty">Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.</p>}
         {threads.map(({ roomId, root, fresh }) => {
           const c = channels.find((x) => x.id === roomId);
           if (!c || !root.thread || !root.eventId) return null;
