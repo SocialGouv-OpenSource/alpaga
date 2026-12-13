@@ -50,6 +50,7 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (
 ### Messages
 
 - [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
+- [ ] Réseau coupé, un message envoyé reste « en cours d’envoi » ; le réseau rétabli, il part sans relancer l’app, et les messages suivants aussi.
 - [ ] Une réaction et une réponse dans un fil apparaissent des deux côtés.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
