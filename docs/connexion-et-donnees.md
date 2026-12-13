@@ -40,7 +40,7 @@ La session est un petit document JSON :
 
 **Au lancement**, le moteur lit la session, rouvre la même base avec la même phrase de passe et reprend la session. Si la reprise échoue, il efface la session et demande une nouvelle connexion (« Votre session a expiré »). Si le trousseau ne peut pas être lu, il n’efface rien et affiche « Impossible de lire le trousseau ».
 
-**Si le serveur refuse le jeton** (session fermée depuis un autre appareil, ou expirée), le moteur ferme la session locale comme une déconnexion, sans appeler le serveur.
+**Si le serveur refuse le jeton** (session fermée depuis un autre appareil, pour un appareil perdu par exemple, ou expirée), le moteur ferme la session locale comme une déconnexion, sans appeler le serveur : la base locale et la session du trousseau sont effacées, et l’écran de connexion affiche « Votre session a été fermée ». Le moteur suit ces refus dès la première requête de la session : un refus au lancement ferme aussi la session.
 
 ## Déconnexion
 
