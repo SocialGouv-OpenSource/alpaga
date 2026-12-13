@@ -266,7 +266,7 @@ function Toast() {
   );
 }
 
-function TabBar() {
+function TabBar({ covered }: { covered: boolean }) {
   const tab = useNav((n) => n.tab);
   const channels = useStore((s) => s.channels);
   const timelines = useStore((s) => s.timelines);
@@ -313,7 +313,7 @@ function TabBar() {
     },
   ];
   return (
-    <nav className="m-tabbar" aria-label="Sections">
+    <nav className="m-tabbar" aria-label="Sections" inert={covered}>
       {items.map((item) => (
         <button
           key={item.id}
@@ -365,16 +365,20 @@ function RhsLayer() {
 
 function Shell() {
   const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
+  const layer = useStore((s) => isLayer(s.rhs));
   const depth = useDepth();
   useBackButton(depth);
   useLongPress();
+  // Un écran recouvert par un autre devient inerte : le lecteur d’écran ne lit
+  // que celui du dessus (et ses titres), et Tab ne va plus dans ce qu’on ne voit pas.
+  const covered = channel !== undefined || layer;
   return (
     <div className="m-app">
-      <div className="m-page">
+      <div className="m-page" inert={covered}>
         <TabPage />
       </div>
-      <TabBar />
-      {channel && <ChannelScreen key={channel.id} c={channel} />}
+      <TabBar covered={covered} />
+      {channel && <ChannelScreen key={channel.id} c={channel} covered={layer} />}
       <RhsLayer />
       <Modals />
       <RecoveryDialog />

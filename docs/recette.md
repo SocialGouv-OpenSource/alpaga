@@ -17,13 +17,13 @@ npm audit
 cargo audit --file src-tauri/Cargo.lock
 ```
 
-- [ ] `npm run verifier` : formatage, types et build de l’interface, clippy, tests du moteur.
+- [ ] `npm run verifier` : formatage, types et build de l’interface, tests de l’interface, essais d’accessibilité dans Chromium et WebKit, clippy, tests du moteur. Les essais d’accessibilité demandent une fois par machine les navigateurs de Playwright : `npx playwright install --only-shell chromium webkit`.
 - [ ] `npm audit` et `cargo audit` : aucune dépendance connue comme vulnérable, ou chaque vulnérabilité traitée. `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`.
 - [ ] Dernier audit du lundi (workflow « Vérifications ») vert, ou vulnérabilités traitées.
 
 Pas de workflow « Vérifications » lancé à chaque version : une exécution coûte une dizaine de minutes de CI, pour rien de plus qu’en local. Le build Windows du tag vérifie déjà la construction dans un environnement propre, et l’audit tourne chaque lundi.
 
-À venir, et retirés alors de la partie manuelle : tests de l’interface (#43), parcours en mode démo sur le bureau et le téléphone (#44), tests du moteur avec un faux serveur Matrix (#42).
+À venir, et retirés alors de la partie manuelle : parcours en mode démo sur le bureau et le téléphone (#44), tests du moteur avec un faux serveur Matrix (#42).
 
 ## Ce qui reste à faire à la main
 
@@ -72,6 +72,10 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (
 
 - [ ] Thème clair, sombre et celui du système (menu du compte, Apparence) : textes lisibles, pas de couleur oubliée.
 - [ ] Mascotte sur la page de connexion, et icône de l’app à jour (Dock ou barre des tâches, écran d’accueil du téléphone).
+
+### Accessibilité
+
+- [ ] Le protocole des [essais avec les lecteurs d’écran](accessibilite/lecteurs-ecran.md), sur chaque plateforme : VoiceOver sur Mac, NVDA sur Windows, VoiceOver sur iPhone, TalkBack sur Android. Compter trois quarts d’heure par plateforme, en plus du reste.
 
 ### Déconnexion
 
