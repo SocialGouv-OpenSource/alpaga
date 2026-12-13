@@ -1,0 +1,7 @@
+{
+  // Tests de l'interface : npm test vérifie leurs types avant de les lancer.
+  // tsconfig.json les exclut : le build de l'app ne dépend pas de Vitest.
+  "extends": "./tsconfig.json",
+  "include": ["src"],
+  "exclude": []
+}
