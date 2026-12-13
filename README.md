@@ -316,6 +316,8 @@ Pour retirer un tag posé par erreur : `git push --delete origin v0.2.0`, `git t
 
 ## Architecture
 
+Détail du moteur, de l’interface et de la version mobile : [docs/architecture.md](docs/architecture.md).
+
 ```
 src/                      Interface (React + TypeScript)
   App.tsx                 Écrans selon l’état de session
