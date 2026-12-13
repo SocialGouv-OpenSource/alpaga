@@ -8,6 +8,8 @@ mod matrix;
 mod media;
 mod model;
 mod notifications;
+#[cfg(target_os = "ios")]
+mod push;
 mod sections;
 mod storage;
 
@@ -402,6 +404,13 @@ pub fn run() {
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.
         // On le quitte par le menu (⌘Q) ou par l'icône de la barre des menus.
         .on_window_event(|window, event| {
+            // iPhone : hors du premier plan, le push prend le relais des bannières.
+            #[cfg(target_os = "ios")]
+            match event {
+                tauri::WindowEvent::Suspended => push::set_foreground(false),
+                tauri::WindowEvent::Resumed => push::set_foreground(true),
+                _ => {}
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
             {
