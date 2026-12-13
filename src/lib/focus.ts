@@ -1,0 +1,137 @@
+// Clavier (RGAA, thème 12) : où va le focus quand une fenêtre ou le panneau de
+// droite s'ouvre et se ferme. Une fenêtre garde le focus (Tab boucle dedans) ;
+// en se fermant, elle le rend à ce qui l'avait avant, comme le panneau de droite.
+
+import { useEffect, useRef, type RefObject } from "react";
+
+const FOCUSABLE = [
+  "a[href]",
+  "button:not([disabled])",
+  'input:not([disabled]):not([type="hidden"])',
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
+
+/** Contrôles que Tab atteint dans `root`, dans l'ordre du document. */
+export function focusables(root: ParentNode): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => {
+    if (el.tabIndex < 0 || el.getClientRects().length === 0 || getComputedStyle(el).visibility === "hidden") {
+      return false;
+    }
+    // D'un groupe de boutons radio, Tab n'atteint que celui qui est coché.
+    if (el instanceof HTMLInputElement && el.type === "radio" && !el.checked && el.name) {
+      return !root.querySelector(`input[type="radio"][name="${CSS.escape(el.name)}"]:checked`);
+    }
+    return true;
+  });
+}
+
+// Derniers éléments qui ont eu le focus : hors des fenêtres ; hors des menus
+// aussi (un menu se ferme quand on y choisit une action) ; hors du panneau de
+// droite enfin. C'est là que le focus revient quand une fenêtre ou le panneau se
+// ferme : au bouton qui les a ouverts, au clavier, ou à la zone de saisie.
+let outsideDialogs: HTMLElement | null = null;
+let outsideMenus: HTMLElement | null = null;
+let outsidePanel: HTMLElement | null = null;
+
+if (typeof document !== "undefined") {
+  document.addEventListener("focusin", (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLElement) || el.closest('[aria-modal="true"]')) return;
+    outsideDialogs = el;
+    if (el.closest('[role="menu"]')) return;
+    outsideMenus = el;
+    if (!el.closest(".rhs")) outsidePanel = el;
+  });
+}
+
+/** Zone de saisie du canal ouvert ; à défaut, le premier contrôle du contenu. */
+export function focusComposer() {
+  const main = document.querySelector<HTMLElement>("main");
+  if (!main) return;
+  (main.querySelector<HTMLElement>(".composer[data-draft] textarea") ?? focusables(main)[0])?.focus();
+}
+
+/** Canal ouvert dans la colonne de gauche ; à défaut, le premier canal. */
+export function focusChannelList() {
+  const side = document.querySelector<HTMLElement>(".side");
+  if (!side) return;
+  (side.querySelector<HTMLElement>('[aria-current="page"]') ?? side.querySelector<HTMLElement>(".srow"))?.focus();
+}
+
+/** Le focus s'est perdu (l'élément qui l'avait a disparu) : il revient au premier élément encore là. */
+function giveBack(...candidates: (HTMLElement | null)[]) {
+  const active = document.activeElement;
+  if (active && active !== document.body) return;
+  const target = candidates.find((el) => el?.isConnected && el.getClientRects().length > 0);
+  if (target) target.focus();
+  else focusComposer();
+}
+
+/**
+ * Fenêtre modale : le focus y entre à l'ouverture (s'il n'y est pas déjà, par
+ * autoFocus), Tab et Maj+Tab bouclent dedans, et à la fermeture il revient à ce
+ * qui l'avait avant. Échap ferme la fenêtre : raccourci global de App sur le
+ * bureau, `onEscape` ailleurs (feuilles du téléphone).
+ */
+export function useDialogFocus(ref: RefObject<HTMLElement | null>, onEscape?: () => void) {
+  const escape = useRef(onEscape);
+  escape.current = onEscape;
+  useEffect(() => {
+    const shell = ref.current;
+    if (!shell) return;
+    if (!shell.contains(document.activeElement)) (focusables(shell)[0] ?? shell).focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === "Escape" && escape.current) {
+        e.preventDefault();
+        escape.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const items = focusables(shell);
+      const active = document.activeElement;
+      const inside = shell.contains(active);
+      if (items.length === 0) {
+        e.preventDefault();
+        shell.focus();
+      } else if (e.shiftKey ? active === items[0] || !inside : active === items[items.length - 1] || !inside) {
+        e.preventDefault();
+        (e.shiftKey ? items[items.length - 1] : items[0]).focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    // Le contenu change (étape suivante, « Ranger dans… ») et le bouton qui avait
+    // le focus disparaît : le focus reste dans la fenêtre au lieu de se perdre.
+    const keep = new MutationObserver(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body) (focusables(shell)[0] ?? shell).focus();
+    });
+    keep.observe(shell, { childList: true, subtree: true });
+    return () => {
+      keep.disconnect();
+      document.removeEventListener("keydown", onKey);
+      giveBack(outsideDialogs, outsideMenus);
+    };
+  }, [ref]);
+}
+
+/**
+ * Panneau de droite : à l'ouverture, le focus y entre (champ qui le prend de
+ * lui-même, sinon le titre) ; à la fermeture, il revient à ce qui l'avait avant.
+ * `key` change avec le contenu du panneau ; `null` quand il est fermé.
+ */
+export function usePanelFocus(key: string | null) {
+  const open = useRef(false);
+  useEffect(() => {
+    if (key) {
+      open.current = true;
+      const panel = document.querySelector<HTMLElement>(".rhs");
+      if (panel && !panel.contains(document.activeElement)) panel.querySelector<HTMLElement>(".rhs-title")?.focus();
+    } else if (open.current) {
+      open.current = false;
+      giveBack(outsidePanel, outsideMenus);
+    }
+  }, [key]);
+}
