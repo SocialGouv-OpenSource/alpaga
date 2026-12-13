@@ -116,7 +116,6 @@ test.describe("clavier", () => {
 
     test("il ne sort pas d'une fenêtre (#172)", async ({ page, depart, browserName }) => {
       test.skip(!surMac(browserName), "réglage propre au Mac");
-      enAttente("#172");
       await ouvrirDemo(page, depart);
       await page.getByRole("button", { name: "Parcourir les canaux", exact: true }).click();
       const fenetre = page.getByRole("dialog", { name: "Parcourir les canaux" });
@@ -227,12 +226,10 @@ test.describe("menus ouverts au clavier", () => {
     {
       nom: "Section Migration Mattermost",
       ouvreur: (page) => page.getByRole("button", { name: "Options de la section Migration Mattermost" }),
-      ecarts: { fleches: "#172" },
     },
     {
       nom: "Ranger général",
       ouvreur: (page) => page.getByRole("button", { name: "Ranger général", exact: true }),
-      ecarts: { tab: "#172" },
     },
     { nom: "Canal #général", ouvreur: (page) => page.getByRole("main").getByRole("button", { name: "#général", exact: true }) },
     { nom: "Actions du message", ouvreur: (page) => page.getByRole("button", { name: "Plus d’actions" }).first() },
@@ -318,7 +315,6 @@ test.describe("menus ouverts au clavier", () => {
   });
 
   test("« Mon compte » : le menu porte un nom, comme les autres (#172)", async ({ page, depart }) => {
-    enAttente("#172");
     await ouvrirDemo(page, depart);
     await page.getByRole("button", { name: "Mon compte", exact: true }).click();
     await expect(page.getByRole("menu", { name: /\S/ })).toBeVisible();

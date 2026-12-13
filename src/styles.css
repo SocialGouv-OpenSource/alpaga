@@ -2815,6 +2815,17 @@ button.head-members.on {
 .menu-item:disabled:hover {
   background: transparent;
 }
+/* Choix indisponible mais atteignable aux flèches (aria-disabled, #172) : seul son
+   contenu s’estompe, pour que le contour du focus garde tout son contraste. */
+.menu-item[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.menu-item[aria-disabled="true"] > * {
+  opacity: 0.45;
+}
+.menu-item[aria-disabled="true"]:hover {
+  background: transparent;
+}
 .menu-item.menu-danger {
   color: var(--danger-text);
 }

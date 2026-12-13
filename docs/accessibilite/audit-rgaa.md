@@ -6,18 +6,20 @@ Grille d’Alpaga au 13 décembre 2026, sur `main` (5418969). Cette version comp
 - les contrastes (#171) ;
 - les essais d’accessibilité (#175).
 
+Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172).
+
 C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle sert à suivre les corrections et à préparer la [déclaration d’accessibilité](declaration.md). Les passages avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)) la confirmeront ou la corrigeront.
 
 ## Résultat
 
 | | Critères |
 |---|---|
-| Conformes (C) | 50 |
-| Non conformes (NC) | 13 |
+| Conformes (C) | 51 |
+| Non conformes (NC) | 12 |
 | Non applicables (NA) | 42 |
 | À vérifier sur appareil (AV) | 1 |
 
-**Taux de conformité : 79 %** (50 critères conformes sur 63 évalués). Avec le critère à vérifier, il sera de 78 % ou de 80 %. Alpaga est donc **partiellement conforme** (de 50 % à 99 %).
+**Taux de conformité : 81 %** (51 critères conformes sur 63 évalués). Avec le critère à vérifier, il sera de 80 % ou de 81 %. Alpaga est donc **partiellement conforme** (de 50 % à 99 %).
 
 Le taux suit la méthode du RGAA :
 - un critère est conforme s’il l’est sur tous les écrans de l’échantillon où il s’applique ;
@@ -30,7 +32,6 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 |---|---|---|
 | Liens du texte des messages distingués par la couleur seule | 3.1, 10.6 | #180 |
 | Téléphone : actions d’un message seulement par appui long | 7.1, 7.3 | #180 |
-| Menus et fenêtres au clavier : quatre écarts | 7.1, 7.3, 12.8 | #172 |
 | Nombre de résultats d’une recherche non annoncé | 7.5 | #174 |
 | Titre de la page identique sur tous les écrans | 8.6 | #180 |
 | Pas de zone principale (`main`) sur le téléphone ni à la connexion | 9.2 | #180 |
@@ -128,9 +129,9 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 
 | Critère | Résultat | Constat |
 |---|---|---|
-| 7.1 Compatibles avec les technologies d’assistance | **NC** | Les fenêtres, menus, onglets, la liste « Aller à… » et le panneau de droite exposent rôle, nom et état. Deux écarts :<br>- le menu « Mon compte » n’a pas de nom (#172) ;<br>- sur le téléphone, un message ouvre ses actions par appui long, sans rôle ni indication pour les lecteurs d’écran (#180). |
+| 7.1 Compatibles avec les technologies d’assistance | **NC** | Les fenêtres, menus, onglets, la liste « Aller à… » et le panneau de droite exposent rôle, nom et état ; le menu « Mon compte » a un nom depuis #172. Un écart : sur le téléphone, un message ouvre ses actions par appui long, sans rôle ni indication pour les lecteurs d’écran (#180). |
 | 7.2 Alternative pertinente | NA | Aucun script n’a d’alternative. |
-| 7.3 Contrôlables au clavier et au pointeur | **NC** | Tout se fait au clavier sur le bureau. Trois exceptions :<br>- dans le menu d’une section, ↓ et ↑ restent bloqués sur un choix désactivé (#172) ;<br>- le menu « Ranger » reste ouvert quand Tab en sort (#172) ;<br>- sur le téléphone, les actions d’un message n’ont aucun accès au clavier : la barre d’actions y est masquée (#180). |
+| 7.3 Contrôlables au clavier et au pointeur | **NC** | Tout se fait au clavier sur le bureau. Depuis #172, ↓ et ↑ atteignent aussi les choix indisponibles d’un menu, sans s’y bloquer, et Tab ferme le menu « Ranger ». Une exception : sur le téléphone, les actions d’un message n’ont aucun accès au clavier, la barre d’actions y est masquée (#180). |
 | 7.4 Changement de contexte | C | Aucun changement de contexte sans action de l’utilisateur : choisir un serveur ou un thème ne fait rien d’autre. |
 | 7.5 Messages de statut | **NC** | Annoncés :<br>- les messages qui arrivent (#155) ;<br>- les bandeaux (`role="status"`) ;<br>- les erreurs (`role="alert"`).<br>Pas annoncé : le nombre de résultats d’une recherche (#174). |
 
@@ -200,7 +201,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 12.5 Recherche atteignable de façon identique | C | Bouton de l’en-tête du canal sur le bureau, onglet « Rechercher » sur le téléphone. |
 | 12.6 Zones atteignables ou évitables | C | Repères nommés sur le bureau. Sur le téléphone : onglets en `nav`, écrans nommés, titres. |
 | 12.7 Lien d’évitement | C | Liens d’évitement sur le bureau. Sur le téléphone, le contenu vient en premier et les onglets à la fin : il n’y a rien à éviter. |
-| 12.8 Ordre de tabulation | **NC** | Ordre cohérent sur le bureau (essais). Exception : sur Mac, avec « Navigation au clavier » coupée, Tab seul fait sortir le focus d’une fenêtre ouverte (#172). |
+| 12.8 Ordre de tabulation | C | Ordre cohérent sur le bureau (essais). Dans une fenêtre, Tab fait le tour de ses contrôles sans en sortir, y compris sur Mac avec « Navigation au clavier » coupée (#172). |
 | 12.9 Pas de piège au clavier | C | Aucun piège (essais). |
 | 12.10 Raccourcis d’une seule touche | C | Les seules touches seules (+, − et flèches) agissent dans le recadrage d’une photo, quand il a le focus. |
 | 12.11 Contenus additionnels atteignables au clavier | C | Menus, listes et panneaux s’ouvrent et se parcourent au clavier (essais). |

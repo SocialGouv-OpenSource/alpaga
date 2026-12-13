@@ -29,6 +29,16 @@ export function focusables(root: ParentNode): HTMLElement[] {
   });
 }
 
+/**
+ * Donne le focus au contrôle qui suit `el` dans l'ordre de Tab, sans compter ce
+ * qu'il y a dans `skip` (le menu qui se ferme). Sans suite, le focus reste sur `el`.
+ */
+export function focusAfter(el: HTMLElement, skip?: Element | null) {
+  const order = focusables(document).filter((x) => !skip?.contains(x));
+  const at = order.indexOf(el);
+  (at < 0 ? el : (order[at + 1] ?? el)).focus();
+}
+
 // Derniers éléments qui ont eu le focus : hors des fenêtres ; hors des menus
 // aussi (un menu se ferme quand on y choisit une action) ; hors du panneau de
 // droite enfin. C'est là que le focus revient quand une fenêtre ou le panneau se
@@ -101,17 +111,27 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, onEscape?: ()
         escape.current();
         return;
       }
-      if (e.key !== "Tab") return;
-      const items = focusables(shell);
+      if (e.key !== "Tab" || e.ctrlKey || e.metaKey) return;
       const active = document.activeElement;
-      const inside = shell.contains(active);
-      if (items.length === 0) {
-        e.preventDefault();
-        shell.focus();
-      } else if (e.shiftKey ? active === items[0] || !inside : active === items[items.length - 1] || !inside) {
-        e.preventDefault();
-        (e.shiftKey ? items[items.length - 1] : items[0]).focus();
-      }
+      // Une autre fenêtre, par-dessus ou dedans, a le focus : c'est elle qui le garde.
+      const modal = active?.closest('[aria-modal="true"]');
+      if (modal && modal !== shell) return;
+      // Chaque Tab passe par ici, pas seulement au bord de la fenêtre. Sur Mac, quand le
+      // réglage « Navigation au clavier » est coupé, WebKit ne va que de champ de texte en
+      // champ de texte : depuis le dernier, il faisait sortir de la fenêtre (#172).
+      e.preventDefault();
+      const items = focusables(shell);
+      const n = items.length;
+      if (n === 0) return shell.focus();
+      const at = items.indexOf(active as HTMLElement);
+      let next: number;
+      if (at >= 0) next = e.shiftKey ? (at - 1 + n) % n : (at + 1) % n;
+      else if (active && active !== shell && shell.contains(active)) {
+        // Le focus est sur un élément que Tab n'atteint pas (tabindex -1) : on repart de sa place.
+        const after = items.findIndex((el) => active.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+        next = e.shiftKey ? ((after < 0 ? n : after) - 1 + n) % n : Math.max(after, 0);
+      } else next = e.shiftKey ? n - 1 : 0;
+      items[next].focus();
     };
     document.addEventListener("keydown", onKey);
     // Le contenu change (étape suivante, « Ranger dans… ») et le bouton qui avait

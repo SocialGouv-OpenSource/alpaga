@@ -26,9 +26,9 @@ Alpaga est **partiellement conforme** avec le référentiel général d’améli
 
 ## Résultats des tests
 
-L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **79 % des critères du RGAA version 4.1.2 sont respectés** :
-- 50 critères conformes ;
-- 13 non conformes ;
+L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **81 % des critères du RGAA version 4.1.2 sont respectés** :
+- 51 critères conformes ;
+- 12 non conformes ;
 - 42 non applicables ;
 - 1 critère encore à vérifier sur téléphone.
 
@@ -40,11 +40,6 @@ Le détail est dans la grille d’évaluation : [lien vers la grille].
 
 - Les liens écrits dans les messages ne se distinguent du texte que par leur couleur, trop proche de celle du texte (critères 3.1 et 10.6).
 - Sur téléphone, les actions d’un message s’ouvrent seulement par un appui long : réagir, répondre, modifier, supprimer. Elles restent possibles avec VoiceOver et TalkBack (toucher deux fois et maintenir), mais rien ne signale qu’elles existent, et un clavier n’y accède pas (critères 7.1 et 7.3).
-- Au clavier, quatre écarts dans les menus et les fenêtres (critères 7.1, 7.3 et 12.8) :
-  - dans le menu d’une section, les flèches s’arrêtent sur un choix désactivé ;
-  - le menu « Ranger » reste ouvert après Tab ;
-  - le menu du compte n’a pas de nom ;
-  - sur Mac, quand la navigation au clavier du système est coupée, Tab seul peut faire sortir d’une fenêtre ouverte.
 - Le nombre de résultats d’une recherche n’est pas annoncé par les lecteurs d’écran (critère 7.5).
 - Le titre de la fenêtre reste « Alpaga » quel que soit l’écran (critère 8.6).
 - Sur téléphone et à la connexion, la zone principale de l’écran n’est pas balisée comme telle (critère 9.2).
