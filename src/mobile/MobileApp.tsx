@@ -6,7 +6,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { Modals } from "../components/Dialogs";
 import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
 import { RightPanel } from "../components/RightPanel";
-import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
+import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
 import {
   boot,
   closeChannel,
@@ -25,6 +25,7 @@ import { Home } from "./Home";
 import { IconChats } from "./icons";
 import { closeSheet, getNav, openSheet, setTab, useNav, type Tab } from "./nav";
 import { ActionSheet } from "./Sheets";
+import icone from "./mascotte/icone.webp";
 import "./mobile.css";
 
 /** Android : marges du système et clavier, donnés par MainActivity (pixels CSS). */
@@ -355,6 +356,22 @@ function Shell() {
   );
 }
 
+/**
+ * Ouverture et synchronisation : l’icône d’Alpaga au centre, à la place et à la
+ * taille de celle de l’écran de lancement (iOS et Android), qui s’efface sans saut.
+ */
+function SplashScreen({ text }: { text: string }) {
+  return (
+    <div className="m-splash" role="status">
+      <img className="m-splash-icon" src={icone} width={120} height={120} alt="" draggable={false} />
+      <div className="m-splash-wait">
+        <div className="spinner" />
+        <span>{text}</span>
+      </div>
+    </div>
+  );
+}
+
 export default function MobileApp() {
   const session = useStore((s) => s.session);
   useViewportHeight();
@@ -366,13 +383,13 @@ export default function MobileApp() {
 
   switch (session.kind) {
     case "loading":
-      return <LoadingScreen />;
+      return <SplashScreen text="Ouverture de votre session…" />;
     case "loggedOut":
       return <LoginScreen error={session.error} />;
     case "loggingIn":
       return <WaitingBrowser homeserver={session.homeserver} />;
     case "syncing":
-      return <LoadingScreen text="Synchronisation de vos salons…" />;
+      return <SplashScreen text="Synchronisation de vos salons…" />;
     case "needsRecovery":
       return <RecoveryScreen error={session.error} />;
     case "ready":
