@@ -81,6 +81,14 @@ function error(status: number, errcode: string, message: string): Response {
   return Response.json({ errcode, error: message }, { status });
 }
 
+/**
+ * Pour le journal : le type d'une erreur, sans son message, qui peut citer
+ * l'adresse appelée, `/3/device/<jeton>`, donc le jeton de l'appareil.
+ */
+function errorName(e: unknown): string {
+  return e instanceof Error ? e.name : typeof e;
+}
+
 async function deliver(env: Env, notification: Notification, device: Device): Promise<Outcome> {
   const host = APPS[device.app_id];
   if (!host || typeof device.pushkey !== "string" || !/^[0-9a-f]{16,200}$/i.test(device.pushkey)) {
@@ -120,7 +128,7 @@ async function deliver(env: Env, notification: Notification, device: Device): Pr
         body: JSON.stringify(payload),
       });
     } catch (e) {
-      console.log(`APNs injoignable (${device.app_id}) : ${e}`);
+      console.log(`APNs injoignable (${device.app_id}) : ${errorName(e)}`);
       return "retry";
     }
     if (response.ok) return "sent";
