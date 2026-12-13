@@ -175,7 +175,9 @@ body,
   z-index: 15;
   height: var(--topbar);
   display: grid;
-  grid-template-columns: 1fr minmax(0, 560px) 1fr;
+  /* Centré tant qu’il y a la place ; zoomé ou étroit, « Aller à… » commence
+     après les flèches au lieu de passer dessous. */
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 560px) minmax(12px, 1fr);
   align-items: center;
   gap: 12px;
   -webkit-user-select: none;
@@ -526,7 +528,6 @@ button:disabled {
   position: relative;
   display: flex;
   height: 100%;
-  min-height: 560px;
   background: var(--bg);
   overflow: hidden;
 }
@@ -1925,8 +1926,15 @@ button.head-members.on {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 80px 16px 16px;
+  padding: var(--overlay-top, 80px) 16px 16px;
   overflow-y: auto;
+}
+/* Fenêtre basse ou interface zoomée : la fenêtre monte en haut, pour que le
+   plus possible de son contenu se voie sans défiler. */
+@media (max-height: 520px) {
+  .overlay {
+    padding-top: 16px;
+  }
 }
 .dialog {
   width: 560px;
@@ -1999,7 +2007,8 @@ button.head-members.on {
   box-shadow: inset 0 -1px 0 var(--focus);
 }
 .switch-list {
-  max-height: 360px;
+  /* Fenêtre basse ou zoomée : la liste rétrécit, le champ reste visible. */
+  max-height: min(360px, calc(100vh - 150px));
   overflow-y: auto;
   padding: 6px;
 }
@@ -2579,6 +2588,47 @@ button.head-members.on {
   }
   .head-members {
     display: none;
+  }
+}
+/* Fenêtre étroite ou interface zoomée (200 % sur 1280 px : 640 px) : le badge
+   d’accès ne garde que son icône (texte lu par les lecteurs d’écran, et en
+   bulle au survol), pour laisser le nom du canal entier. */
+@media (max-width: 720px) {
+  .head {
+    gap: 10px;
+    padding: 0 12px 0 16px;
+  }
+  .head .chip {
+    flex: none;
+    width: 22px;
+    padding: 0;
+    justify-content: center;
+  }
+  .head .chip-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+/* Animations réduites quand le système le demande (RGAA 13.8), sur le bureau
+   comme sur le téléphone : glissements, fondus et rotations deviennent
+   immédiats. L’indicateur de chargement tourne encore, plus lentement :
+   arrêté, il ferait croire à un blocage. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .spinner {
+    animation-duration: 1.8s !important;
+    animation-iteration-count: infinite !important;
   }
 }
 .dialog-shell {
