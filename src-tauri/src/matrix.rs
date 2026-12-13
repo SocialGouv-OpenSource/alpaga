@@ -2330,7 +2330,7 @@ impl MatrixService {
 
     pub async fn timeline_paginate(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<bool> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        Ok(timeline.paginate_backwards(40).await.context("chargement de l'historique")?)
+        timeline.paginate_backwards(40).await.context("chargement de l'historique")
     }
 
     pub async fn send_message(

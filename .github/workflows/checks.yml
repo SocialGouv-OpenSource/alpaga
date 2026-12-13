@@ -1,0 +1,113 @@
+# Vérifications de chaque PR, et de chaque envoi sur main :
+# - interface : types (tsc) et build (Vite) ;
+# - moteur Rust : formatage (rustfmt), clippy et tests, seulement si src-tauri/ a changé.
+# Sous Linux, où une minute compte une fois (deux sous Windows, dix sous macOS). Les
+# installateurs, eux, viennent de build.yml.
+# Une PR qui ne touche que des fichiers Markdown n'est pas vérifiée.
+# Le dépôt privé ne permet pas d'exiger ces vérifications : les regarder avant de fusionner.
+name: Vérifications
+
+on:
+  pull_request:
+    paths-ignore: ["**.md"]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un nouvel envoi sur une PR annule ses vérifications en cours ; sur main, chaque envoi est vérifié.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  interface:
+    name: Interface
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Types et build (tsc, Vite)
+        run: npm run build
+
+  rust:
+    name: Moteur Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # Sans informations de débogage : compilation plus rapide, cache plus petit.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Tout l'historique, pour comparer avec la base (dépôt de quelques Mo).
+          fetch-depth: 0
+
+      # Base : premier parent du commit de fusion que GitHub prépare pour une PR, ou
+      # dernier commit de main avant l'envoi. Base introuvable, ou lancement à la main :
+      # tout est vérifié.
+      - name: Le moteur a-t-il changé ?
+        id: moteur
+        env:
+          AVANT: ${{ github.event.before }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base=$(git rev-parse HEAD^1) ;;
+            push) base=$AVANT ;;
+            *) base= ;;
+          esac
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null \
+            && git diff --quiet "$base" HEAD -- src-tauri .github/workflows/checks.yml; then
+            echo "change=non" >> "$GITHUB_OUTPUT"
+            echo "src-tauri/ n'a pas changé : vérifications Rust sautées." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "change=oui" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.moteur.outputs.change == 'oui'
+        with:
+          components: clippy, rustfmt
+
+      - name: Formatage (cargo fmt)
+        if: steps.moteur.outputs.change == 'oui'
+        working-directory: src-tauri
+        run: cargo fmt --check
+
+      - name: Bibliothèques système de Tauri
+        if: steps.moteur.outputs.change == 'oui'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+
+      # Seul main enregistre le cache ; les PR le relisent sans le remplacer.
+      - uses: swatinem/rust-cache@v2
+        if: steps.moteur.outputs.change == 'oui'
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Clippy
+        if: steps.moteur.outputs.change == 'oui'
+        working-directory: src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        if: steps.moteur.outputs.change == 'oui'
+        working-directory: src-tauri
+        run: cargo test --locked
