@@ -1,11 +1,15 @@
 // Logique du store, sans Tauri ni navigateur : équipes et canaux, fils et
-// « Mes fils », messages chargés, sections, puis un parcours en mode démo.
+// « Mes fils », messages chargés, sections, puis en mode démo un parcours et la
+// confirmation avant de supprimer un message.
 // Données fictives uniquement.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  askDelete,
   byName,
   channelTitle,
+  closeModal,
+  confirmDelete,
   DEFAULT_SECTION_ORDER,
   enterDemo,
   firstTeam,
@@ -237,5 +241,33 @@ describe("mode démo", () => {
     expect(getState().saved.map((x) => x.key)).toContain(savedKey(first));
     toggleSaved("migration", null, first);
     expect(getState().saved.map((x) => x.key)).not.toContain(savedKey(first));
+  });
+
+  it("supprime un message seulement après la confirmation", async () => {
+    await settle(enterDemo());
+    await settle(openChannel("migration", true));
+    const target = getState().timelines.migration?.items.find((m) => m.eventId && m.kind === "text");
+    if (!target?.eventId) throw new Error("aucun message à supprimer dans le canal de démo");
+    const kind = () => getState().timelines.migration?.items.find((m) => m.eventId === target.eventId)?.kind;
+
+    // La demande ouvre la fenêtre de confirmation, sans rien supprimer.
+    askDelete("migration", null, target);
+    expect(getState().modal).toBe("delete-message");
+    expect(getState().deleting?.eventId).toBe(target.eventId);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(kind()).toBe("text");
+
+    // « Annuler » : la fenêtre se ferme, le message reste.
+    closeModal();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(getState().modal).toBeNull();
+    expect(kind()).toBe("text");
+
+    // « Supprimer » : le message choisi est supprimé, et la fenêtre se ferme.
+    askDelete("migration", null, target);
+    expect(await settle(confirmDelete())).toBeNull();
+    expect(getState().modal).toBeNull();
+    expect(getState().deleting).toBeNull();
+    expect(kind()).toBe("redacted");
   });
 });
