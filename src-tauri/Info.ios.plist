@@ -13,5 +13,9 @@
 	<string>Alpaga utilise l'appareil photo pour prendre votre photo de profil.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Alpaga accède à vos photos pour choisir votre photo de profil.</string>
+	<!-- Chiffrement exempté, comme Element X : App Store Connect ne pose plus la question
+	     de conformité à chaque build, qui part directement aux testeurs TestFlight. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>
