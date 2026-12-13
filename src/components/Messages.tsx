@@ -5,6 +5,7 @@ import { formatDay, formatRelative, formatTime, frenchList, plural, sameDay, str
 import { RichBody, type MessageLink } from "../lib/markdown";
 import { react, savedKey, setPinned, setState, toggleSaved, useStore } from "../lib/store";
 import type { Message } from "../lib/types";
+import { IS_MOBILE } from "../mobile/platform";
 import { IconBookmark, IconFile, IconLock, IconPin, IconReply, IconThumb } from "./icons";
 import { LinkCards } from "./Suite";
 import { Avatar } from "./ui";
@@ -116,7 +117,8 @@ function MessageContent({ m }: { m: Message }) {
 
 /** Personnes arrêtées sur ce message : trois pastilles, les autres comptées. */
 function Readers({ m }: { m: Message }) {
-  const shown = m.readers.slice(0, 3);
+  // Sur téléphone, un seul avatar et « +N » : la place gardée à droite du texte reste petite.
+  const shown = m.readers.slice(0, IS_MOBILE ? 1 : 3);
   const more = m.readersCount - shown.length;
   const unnamed = m.readersCount - m.readers.length;
   const names = m.readers.map((r) => r.name);
