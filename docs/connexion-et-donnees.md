@@ -4,7 +4,7 @@ Comment Alpaga se connecte à Tchap, où il garde la session, ce qu’il écrit 
 
 ## Connexion
 
-Alpaga utilise la connexion SSO de Matrix (`m.login.sso`), comme l’appli Tchap de bureau : le mot de passe ne se tape que sur la page du serveur, dans le navigateur.
+Alpaga utilise la connexion SSO de Matrix (`m.login.sso`) : le mot de passe ne se tape que sur la page du serveur, dans le navigateur.
 
 1. L’agent choisit son serveur dans la liste de l’écran de connexion (`src/lib/servers.ts`, tirée de la configuration publique de tchap.gouv.fr). Le moteur refuse de se connecter si une session est déjà ouverte.
 2. Le moteur prépare une base locale neuve : un dossier `stores/<identifiant aléatoire>` et une phrase de passe aléatoire de 256 bits.
@@ -18,7 +18,7 @@ Alpaga utilise la connexion SSO de Matrix (`m.login.sso`), comme l’appli Tchap
 
 Si l’agent annule pendant l’attente du navigateur, ou si la connexion échoue, la base neuve est supprimée.
 
-**Pourquoi un schéma propre à l’app.** Le pare-feu de Tchap refuse les retours vers une adresse locale (`http://127.0.0.1:…`), la méthode habituelle des applications de bureau.
+**Pourquoi un schéma propre à l’app.** Le pare-feu de Tchap refuse les retours vers une adresse locale (`http://127.0.0.1:…`), la méthode habituelle des applications de bureau. L’appli Tchap de bureau revient elle aussi par son propre schéma.
 
 **Limite connue.** Un autre programme du poste qui déclarerait le même schéma pourrait recevoir le lien de retour, donc le `loginToken`. Le code `state` écarte les liens forgés, pas cette interception. C’est la limite commune des schémas propres à une app, que la connexion SSO de Matrix ne protège pas par PKCE. Pendant le développement, une copie d’`Alpaga.app` construite ailleurs peut ainsi capter le lien : la désenregistrer (`lsregister -u`), puis la supprimer.
 
@@ -38,7 +38,7 @@ La session est un petit document JSON :
 | iOS | Trousseau d’iOS. |
 | Android | Fichier `session.json` du dossier privé de l’app, lisible par l’app seule (droits `0600`), exclu des sauvegardes et des transferts entre téléphones. Il n’est pas encore chiffré par une clé du Keystore (#61). |
 
-**Au lancement**, le moteur lit la session, rouvre la même base avec la même phrase de passe et reprend la session. Si la reprise échoue, il efface la session et demande une nouvelle connexion (« Votre session a expiré »).
+**Au lancement**, le moteur lit la session, rouvre la même base avec la même phrase de passe et reprend la session. Si la reprise échoue, il efface la session et demande une nouvelle connexion (« Votre session a expiré »). Si le trousseau ne peut pas être lu, il n’efface rien et affiche « Impossible de lire le trousseau ».
 
 **Si le serveur refuse le jeton** (session fermée depuis un autre appareil, ou expirée), le moteur ferme la session locale comme une déconnexion, sans appeler le serveur.
 
@@ -96,7 +96,7 @@ Les journaux du moteur ne contiennent ni jeton, ni clé, ni texte de message (vo
 - **Par comparaison d’emojis**, avec un autre appareil connecté au compte (Tchap mobile ou web).
 - **Avec la clé de récupération** : elle débloque les secrets que le serveur garde chiffrés (signature croisée, sauvegarde des clés). La clé tapée passe au moteur, qui ne la garde pas.
 
-Tant que la session n’est pas vérifiée et que le compte a une récupération, Alpaga affiche l’écran de récupération ; « Plus tard » le passe jusqu’à la fin de la session.
+Tant que la session n’est pas vérifiée et que le compte a une récupération, Alpaga affiche l’écran de récupération ; « Plus tard » le ferme jusqu’au prochain lancement d’Alpaga.
 
 **Sauvegarde des clés.** Alpaga n’active pas de sauvegarde (`auto_enable_backups: false`). Quand un message ne se déchiffre pas, il cherche sa clé dans la sauvegarde existante du compte (`AfterDecryptionFailure`).
 
