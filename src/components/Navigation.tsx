@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { closeOnRowChoice } from "../lib/drawer";
+import { focusAfter } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
 import {
   byName,
@@ -127,7 +128,7 @@ function UserMenu() {
         <Avatar id={session.userId} name={session.displayName} size={36} avatar={session.avatar} />
       </button>
       {open && (
-        <div className="menu" role="menu">
+        <div className="menu" role="menu" aria-label="Mon compte">
           <div className="menu-head">
             <div style={{ fontWeight: 700 }}>{session.displayName}</div>
             <div className="ellipsis" style={{ fontSize: 12, color: "var(--muted)" }}>
@@ -425,11 +426,33 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
         if (opener?.isConnected) opener.focus();
         return;
       }
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-      e.preventDefault();
-      const items = [...(ref.current?.querySelectorAll<HTMLElement>(".menu-item") ?? [])];
+      if (e.key === "Tab") {
+        // Comme les autres menus (useMenu) : Tab le ferme et passe à ce qui suit le
+        // bouton « … », Maj+Tab revient au bouton (#172).
+        const inside = ref.current?.contains(document.activeElement);
+        onClose();
+        if (!inside || !opener?.isConnected) return;
+        e.preventDefault();
+        if (e.shiftKey) opener.focus();
+        else focusAfter(opener, ref.current);
+        return;
+      }
+      if (!ref.current?.contains(document.activeElement)) return;
+      const items = [...ref.current.querySelectorAll<HTMLElement>(".menu-item")];
       const at = items.indexOf(document.activeElement as HTMLElement);
-      items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+      const next =
+        e.key === "ArrowDown"
+          ? (at + 1) % items.length
+          : e.key === "ArrowUp"
+            ? (at <= 0 ? items.length : at) - 1
+            : e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? items.length - 1
+                : -1;
+      if (next < 0 || items.length === 0) return;
+      e.preventDefault();
+      items[next].focus();
     };
     window.addEventListener("mousedown", close);
     document.addEventListener("keydown", keys);
@@ -548,25 +571,27 @@ function SectionMenu({ id, name, shown }: { id: string; name: string; shown: str
             <IconPen />
             Renommer…
           </button>
+          {/* Indisponibles, Monter et Descendre restent atteignables aux flèches, comme le
+              recommande WAI-ARIA : un lecteur d'écran les annonce estompés (#172). */}
           <button
             type="button"
             role="menuitem"
             className="menu-item"
-            disabled={at <= 0}
-            onClick={pick(() => void moveSection(id, shown, -1))}
+            aria-disabled={at <= 0 || undefined}
+            onClick={at <= 0 ? undefined : pick(() => void moveSection(id, shown, -1))}
           >
             <IconArrowUp />
-            Monter
+            <span>Monter</span>
           </button>
           <button
             type="button"
             role="menuitem"
             className="menu-item"
-            disabled={at < 0 || at >= shown.length - 1}
-            onClick={pick(() => void moveSection(id, shown, 1))}
+            aria-disabled={at < 0 || at >= shown.length - 1 || undefined}
+            onClick={at < 0 || at >= shown.length - 1 ? undefined : pick(() => void moveSection(id, shown, 1))}
           >
             <IconArrowDown />
-            Descendre
+            <span>Descendre</span>
           </button>
           <div className="menu-sep" />
           <button

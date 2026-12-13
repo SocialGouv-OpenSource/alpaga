@@ -97,6 +97,32 @@ export function Composer({
   useEffect(() => {
     if (roomId && mentioning) void loadMentionable(roomId);
   }, [roomId, mentioning]);
+  // Téléphone : la liste tient entre l'en-tête de l'écran et la zone de saisie, et défile
+  // au-delà. Clavier ouvert, la place manque : sans cela, son haut, avec les premiers noms,
+  // sortirait de l'écran.
+  useLayoutEffect(() => {
+    const composer = ref.current?.closest<HTMLElement>(".composer");
+    const layer = composer?.closest<HTMLElement>(".m-layer");
+    if (!open || !composer || !layer) return;
+    const fit = () => {
+      const screen = layer.getBoundingClientRect().top;
+      const head = layer.querySelector(".m-head, .rhs-head")?.getBoundingClientRect().bottom ?? screen;
+      // 6 px entre la liste et la zone de saisie, 6 px au-dessus de la liste.
+      const limit = composer.getBoundingClientRect().top - 12;
+      // Sous l'en-tête. S'il y reste moins de 120 px (paysage, clavier ouvert), la liste passe
+      // par-dessus l'en-tête, sans dépasser le haut de l'écran.
+      const height = Math.max(limit - head, Math.min(120, limit - screen));
+      composer.style.setProperty("--mention-max", `${Math.round(height)}px`);
+    };
+    fit();
+    const resized = new ResizeObserver(fit);
+    resized.observe(layer);
+    resized.observe(composer);
+    return () => {
+      resized.disconnect();
+      composer.style.removeProperty("--mention-max");
+    };
+  }, [open]);
   useEffect(() => {
     if (open) document.getElementById(mentionOptionId(listId, active))?.scrollIntoView({ block: "nearest" });
   }, [open, active, listId]);
@@ -127,12 +153,29 @@ export function Composer({
     setCursor(el.value.length);
   }, [editedId, inPlace]);
 
+  // Téléphone : la modification se fait en bas, le message visé reste à l'écran. Le clavier
+  // qui s'ouvre raccourcit la liste, ancrée en bas : sans cela, il l'emporterait hors de vue.
+  useEffect(() => {
+    if (!editedId || inPlace) return;
+    const target = () => ref.current?.closest(".m-layer")?.querySelector<HTMLElement>(".msg.editing");
+    const list = target()?.closest<HTMLElement>(".scroller, .rhs-list");
+    if (!list) return;
+    const show = () => target()?.scrollIntoView({ block: "nearest" });
+    show();
+    const resized = new ResizeObserver(show);
+    resized.observe(list);
+    return () => resized.disconnect();
+  }, [editedId, inPlace]);
+
   const selection = () => {
     const el = ref.current;
     return { a: el?.selectionStart ?? value.length, b: el?.selectionEnd ?? value.length };
   };
 
   const replace = (next: string, start: number, end = start) => {
+    // Le focus tout de suite, pendant le geste : iOS n'ouvre le clavier qu'à cette condition.
+    // Sans cela, clavier fermé, le bouton « @ » n'ouvrait ni le clavier ni la liste des mentions.
+    ref.current?.focus({ preventScroll: true });
     setValue(next);
     setCursor(start === end ? start : -1);
     requestAnimationFrame(() => {

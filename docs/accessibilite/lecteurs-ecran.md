@@ -24,7 +24,9 @@ Copier les cases d’une plateforme dans le ticket de la version, puis cocher. U
 
 Ce que ces essais ne savent pas : ce que prononce le lecteur d’écran, ses gestes, l’annonce d’un vrai message qui arrive, et la vraie app (WKWebView, WebView2, Android WebView). C’est l’objet de ce protocole.
 
-Certains écarts connus ont un essai « en attente », qui passera avec leur correction : #170 (titres et écrans du téléphone), #172 (menus et fenêtres au clavier). `ESSAIS_EN_ATTENTE=1 npm run test:navigateurs` les lance aussi.
+Un écart connu peut avoir son essai « en attente » (`enAttente`, dans `e2e/outils.ts`), qui passera avec sa correction. `ESSAIS_EN_ATTENTE=1 npm run test:navigateurs` lance aussi ces essais.
+
+L’[auto-évaluation RGAA](audit-rgaa.md) recense les autres écarts connus ; un passage avec les lecteurs d’écran la confirme ou la corrige.
 
 ## Préparation
 
@@ -88,7 +90,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Réglage « Navigation au clavier » coupé (Réglages Système > Clavier) :
   - Tab va d’un champ de texte à l’autre (zone de saisie, champs de recherche) ;
   - Option + Tab atteint tous les contrôles ;
-  - écart connu : dans une fenêtre, Tab seul en fait sortir le focus une fois sur deux (#172).
+  - dans une fenêtre, Tab seul fait le tour de ses contrôles, boutons compris, sans en sortir (#172).
 - [ ] Réglage « Navigation au clavier » activé : Tab atteint tous les contrôles dans l’ordre de l’écran (liens d’évitement, barre du haut, équipes, colonne, en-tête du canal, messages, zone de saisie). Le contour du focus se voit, en clair et en sombre.
 - [ ] Zoom, avec #161 :
   - ⌘ + agrandit l’interface par pas de 20 %, ⌘ − la réduit, ⌘ 0 la remet à 100 % ; sur un clavier AZERTY, ⌘ 0 peut demander ⌘ Maj à ;
