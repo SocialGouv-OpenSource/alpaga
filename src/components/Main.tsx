@@ -42,7 +42,7 @@ import {
 } from "./icons";
 import { BottomScroller, MessageRows } from "./Messages";
 import { Bookmarks, VisioButton } from "./Suite";
-import { accessLabel, Avatar, channelIntro, useMenu } from "./ui";
+import { accessLabel, Avatar, channelIntro, EmptyState, useMenu } from "./ui";
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
@@ -190,13 +190,13 @@ function ThreadsView() {
       <SessionBanner />
       <div className="cards">
         {threads.length === 0 && (
-          <p className="empty" style={{ padding: 0 }}>
+          <EmptyState pose="casque">
             {loading
               ? "Recherche des fils dans vos canaux…"
               : mine
                 ? "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici."
                 : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
-          </p>
+          </EmptyState>
         )}
         {threads.map(({ roomId, root, fresh }) => {
           const c = channels.find((x) => x.id === roomId);
@@ -317,11 +317,12 @@ function MembersButton({ count }: { count: number }) {
       type="button"
       className={`head-members${open ? " on" : ""}`}
       aria-pressed={open}
-      title="Membres du canal et invitations"
+      aria-label={`Membres du canal : ${plural(count, "membre", "membres")}`}
+      title={`${plural(count, "membre", "membres")} : membres du canal et invitations`}
       onClick={() => openMembers("channel")}
     >
       <IconUsers />
-      {plural(count, "membre", "membres")}
+      {count.toLocaleString("fr-FR")}
     </button>
   );
 }
