@@ -269,6 +269,9 @@ pub struct Members {
     pub can_open_to_externals: bool,
     /// Rôle de l'utilisateur lui-même.
     pub my_role: &'static str,
+    /// Droit de prévenir tout le canal par « @room » (niveau `notifications.room`,
+    /// modérateurs par défaut sur Tchap).
+    pub can_mention_room: bool,
 }
 
 /// Nom et description d'un canal ou d'une équipe, et droit de les modifier.

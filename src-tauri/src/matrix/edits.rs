@@ -3,10 +3,14 @@
 //! Les deux passent par la timeline du SDK : elle montre le changement aussitôt
 //! (écho local), puis l'envoie par la file d'envoi du salon.
 
-use matrix_sdk::{room::edit::EditedContent, ruma::events::room::message::RoomMessageEventContentWithoutRelation};
+use matrix_sdk::room::edit::EditedContent;
 use serde::Serialize;
 
-use super::{Arc, Context, EventId, MatrixService, Result, RoomId, TimelineEventItemId, room_levels};
+use super::{
+    Arc, Context, EventId, MatrixService, Result, RoomId, TimelineEventItemId,
+    compose::{OutgoingMentions, message_content},
+    room_levels,
+};
 
 /// Ce que l'utilisateur peut supprimer dans un salon, d'après ses niveaux de pouvoir.
 #[derive(Clone, Debug, Serialize)]
@@ -25,8 +29,9 @@ pub async fn message_edit(
     thread_root: Option<String>,
     event_id: String,
     body: String,
+    mentions: Option<OutgoingMentions>,
 ) -> Result<(), String> {
-    service.inner().clone().edit_message(room_id, thread_root, event_id, body).await.map_err(crate::fail)
+    service.inner().clone().edit_message(room_id, thread_root, event_id, body, mentions).await.map_err(crate::fail)
 }
 
 #[tauri::command]
@@ -45,19 +50,21 @@ pub async fn room_rights(service: tauri::State<'_, Arc<MatrixService>>, room_id:
 }
 
 impl MatrixService {
-    /// Remplace le texte d'un de ses messages, en Markdown comme à l'envoi.
-    /// Le message est cherché dans la timeline où il est affiché : le canal,
-    /// ou le fil (`thread_root`).
+    /// Remplace le texte d'un de ses messages, en Markdown et avec ses mentions
+    /// comme à l'envoi. Le message est cherché dans la timeline où il est
+    /// affiché : le canal, ou le fil (`thread_root`). Le SDK ne notifie que les
+    /// personnes ajoutées par la modification.
     pub async fn edit_message(
         self: Arc<Self>,
         room_id: String,
         thread_root: Option<String>,
         event_id: String,
         body: String,
+        mentions: Option<OutgoingMentions>,
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         let item = TimelineEventItemId::EventId(EventId::parse(&event_id)?);
-        let content = EditedContent::RoomMessage(RoomMessageEventContentWithoutRelation::text_markdown(body));
+        let content = EditedContent::RoomMessage(message_content(body, mentions)?);
         timeline.edit(&item, content).await.context("modification du message")?;
         Ok(())
     }

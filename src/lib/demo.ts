@@ -77,10 +77,18 @@ type Seat = Omit<Member, "canChangeRole" | "canRemove">;
 /** Membres fictifs, créés à la première lecture de chaque canal ou équipe. */
 const roster: Record<string, Seat[]> = {};
 
-function seatsOf(id: string, count: number, myRole: MemberRole, withExternal: boolean): Seat[] {
+function seatsOf(
+  id: string,
+  count: number,
+  myRole: MemberRole,
+  withExternal: boolean,
+  peer: string | null = null,
+): Seat[] {
   if (!roster[id]) {
-    const others = Object.keys(PEOPLE)
-      .filter((p) => p !== "me")
+    // Message direct : le correspondant d’abord (la liste des membres et les mentions le montrent).
+    const first = peer?.match(/^@([^:]+):demo$/)?.[1];
+    const others = [first ?? "", ...Object.keys(PEOPLE)]
+      .filter((p, i, all) => p && p !== "me" && p in PEOPLE && all.indexOf(p) === i)
       .slice(0, Math.max(1, Math.min(6, count - 1)));
     roster[id] = [
       { userId: ME, name: "Vous", avatar: null, role: myRole, invited: false, external: false },
@@ -196,6 +204,29 @@ function browseOnlyChannels(): Channel[] {
 
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
+
+/**
+ * HTML d’un message envoyé avec des mentions, comme celui du moteur : les liens des
+ * personnes citées, les retours à la ligne et la mise en forme simple (gras,
+ * italique, barré, code). Il suffit à la démo.
+ */
+function mentionHtml(markdown: string): string {
+  const inline = (text: string) =>
+    escapeHtml(text)
+      .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+  let html = "";
+  let last = 0;
+  for (const link of markdown.matchAll(/\[((?:\\.|[^\]\\])*)\]\(<([^>]+)>\)/g)) {
+    const at = link.index ?? 0;
+    html += inline(markdown.slice(last, at));
+    html += `<a href="${escapeHtml(link[2])}">${escapeHtml(link[1].replace(/\\(.)/g, "$1"))}</a>`;
+    last = at + link[0].length;
+  }
+  return (html + inline(markdown.slice(last))).replace(/\n/g, "<br>");
+}
 
 function todayAt(hhmm: string): number {
   const [h, m] = hhmm.split(":").map(Number);
@@ -397,7 +428,13 @@ export function createDemoBackend(): Backend {
     if (team) return { team, channel: undefined, seats: seatsOf(roomId, team.memberCount, team.canAddChannels ? "admin" : "member", false) };
     const channel = channels.find((c) => c.id === roomId);
     if (!channel) throw new Error("salon introuvable");
-    const seats = seatsOf(roomId, channel.memberCount, channel.id === "annonces" ? "member" : "admin", !!channel.external);
+    const seats = seatsOf(
+      roomId,
+      channel.memberCount,
+      channel.id === "annonces" ? "member" : "admin",
+      !!channel.external,
+      channel.peer,
+    );
     return { team: undefined, channel, seats };
   };
   const myRoleIn = (seats: Seat[]) => seats.find((m) => m.userId === ME)?.role ?? "member";
@@ -514,9 +551,11 @@ export function createDemoBackend(): Backend {
     },
     timelineClose: async () => {},
     timelinePaginate: async () => true,
-    sendMessage: async (roomId, threadRoot, body) => {
+    sendMessage: async (roomId, threadRoot, body, mentions) => {
       const sent: Message = {
-        ...message(`me${++counter}`, "me", "00:00", body),
+        ...message(`me${++counter}`, "me", "00:00", mentions ? mentions.plain : body),
+        // Avec des mentions, comme le moteur : le texte brut garde « @Nom », le HTML a les liens.
+        html: mentions ? mentionHtml(body) : null,
         ts: Date.now(),
         highlighted: false,
       };
@@ -542,10 +581,14 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
-    editMessage: async (roomId, threadRoot, eventId, body) => {
+    editMessage: async (roomId, threadRoot, eventId, body, mentions) => {
       const target = findMessage(roomId, eventId);
       if (!target) throw new Error("message introuvable");
-      Object.assign(target, { body, html: null, edited: true });
+      Object.assign(target, {
+        body: mentions ? mentions.plain : body,
+        html: mentions ? mentionHtml(body) : null,
+        edited: true,
+      });
       later(() => {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
@@ -655,6 +698,8 @@ export function createDemoBackend(): Backend {
         direct,
         canOpenToExternals: !!channel && !direct && !channel.external && channel.kind !== "forum" && mine === "admin",
         myRole: mine,
+        // Comme sur Tchap : « @room » pour les modérateurs et les administrateurs.
+        canMentionRoom: mine !== "member",
       };
     },
     searchPeople: async (term): Promise<Person[]> => {
