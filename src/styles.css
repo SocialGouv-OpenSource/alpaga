@@ -647,6 +647,7 @@ button:disabled {
   gap: 8px;
 }
 .side-title {
+  margin: 0;
   color: var(--side-strong);
   font-size: 16px;
   font-weight: 700;
@@ -786,6 +787,18 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 2px;
+}
+/* Titres de la colonne (h2 l’équipe, h3 les sections) : ils entourent les
+   boutons sans changer leur aspect. Le h1 reste le canal, plus loin. */
+.side-h,
+.section-h {
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+}
+.section-h {
+  flex: 1;
+  display: flex;
 }
 .section-toggle {
   flex: 1;
@@ -1534,6 +1547,7 @@ button.head-members.on {
   text-align: center;
   padding: 40px 20px;
 }
+.invite h1,
 .invite h2 {
   margin: 0 0 6px;
   font-size: 20px;

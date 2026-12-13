@@ -137,23 +137,27 @@ export function Home() {
     <section className="m-screen" aria-label="Canaux">
       <header className="m-head">
         {realTeam ? (
-          <button
-            type="button"
-            className="m-head-team"
-            aria-haspopup="menu"
-            onClick={() => openSheet({ kind: "team", teamId: team.id })}
-          >
-            <span className="m-head-text">
-              <span className="m-head-title">
-                <span className="ellipsis">{team.name}</span>
-                <IconDown />
+          // Le titre de l’écran entoure le bouton du menu de l’équipe, comme
+          // le nom du canal sur le bureau.
+          <h1 className="m-head-h">
+            <button
+              type="button"
+              className="m-head-team"
+              aria-haspopup="menu"
+              onClick={() => openSheet({ kind: "team", teamId: team.id })}
+            >
+              <span className="m-head-text">
+                <span className="m-head-title">
+                  <span className="ellipsis">{team.name}</span>
+                  <IconDown />
+                </span>
+                <span className="m-head-sub ellipsis">{plural(team.memberCount ?? 0, "membre", "membres")}</span>
               </span>
-              <span className="m-head-sub ellipsis">{plural(team.memberCount ?? 0, "membre", "membres")}</span>
-            </span>
-          </button>
+            </button>
+          </h1>
         ) : (
           <div className="m-head-text m-head-team">
-            <span className="m-head-title ellipsis">{team?.name ?? "Alpaga"}</span>
+            <h1 className="m-head-title ellipsis">{team?.name ?? "Alpaga"}</h1>
             <span className="m-head-sub">Salons rangés dans aucun espace</span>
           </div>
         )}
@@ -176,15 +180,17 @@ export function Home() {
             const items = open ? section.items : section.items.filter((c) => c.unread || c.mentions || c.invited);
             return (
               <div className="m-section" key={section.id}>
-                <button
-                  type="button"
-                  className="m-section-head"
-                  aria-expanded={open}
-                  onClick={() => toggleSection(section.id)}
-                >
-                  <IconChevron size={12} />
-                  {section.label}
-                </button>
+                <h2 className="m-section-h">
+                  <button
+                    type="button"
+                    className="m-section-head"
+                    aria-expanded={open}
+                    onClick={() => toggleSection(section.id)}
+                  >
+                    <IconChevron size={12} />
+                    {section.label}
+                  </button>
+                </h2>
                 {items.map((c) => (
                   <Row key={c.id} c={c} />
                 ))}
