@@ -345,3 +345,29 @@ test.describe("panneau de droite ouvert au clavier : focus dedans, rendu à la f
     });
   }
 });
+
+test.describe("recherche", () => {
+  test("le nombre de résultats est annoncé : la région existe avant la recherche, et son texte suit les résultats (#174)", async ({
+    page,
+    depart,
+  }) => {
+    await ouvrirDemo(page, depart);
+    await page.getByRole("button", { name: "Rechercher dans les messages", exact: true }).click();
+    const panneau = page.getByRole("complementary", { name: "Recherche" });
+    const annonce = panneau.getByRole("status");
+    await expect(annonce).toBeAttached();
+    await expect(annonce).toHaveText("Tapez au moins deux caractères");
+    await page.keyboard.type("migration");
+    await expect(annonce).toHaveText(/^\d+ résultats?$/);
+    const n = await panneau.locator(".result").count();
+    expect(n).toBeGreaterThan(0);
+    await expect(annonce).toHaveText(`${n} ${n > 1 ? "résultats" : "résultat"}`);
+    await page.keyboard.type("zzz");
+    await expect(annonce).toHaveText("Aucun résultat");
+    // Une autre recherche, le même nombre : la région se vide à la frappe, puis le
+    // redit. Sans cela, rien ne changerait, et rien ne serait annoncé.
+    await page.keyboard.type("q");
+    await expect(annonce).toHaveText("");
+    await expect(annonce).toHaveText("Aucun résultat");
+  });
+});

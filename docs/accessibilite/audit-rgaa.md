@@ -6,7 +6,7 @@ Grille d’Alpaga au 13 décembre 2026, sur `main` (5418969). Cette version comp
 - les contrastes (#171) ;
 - les essais d’accessibilité (#175).
 
-Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172).
+Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nombre de résultats d’une recherche annoncé (#174).
 
 C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle sert à suivre les corrections et à préparer la [déclaration d’accessibilité](declaration.md). Les passages avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)) la confirmeront ou la corrigeront.
 
@@ -14,12 +14,12 @@ C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle ser
 
 | | Critères |
 |---|---|
-| Conformes (C) | 51 |
-| Non conformes (NC) | 12 |
+| Conformes (C) | 52 |
+| Non conformes (NC) | 11 |
 | Non applicables (NA) | 42 |
 | À vérifier sur appareil (AV) | 1 |
 
-**Taux de conformité : 81 %** (51 critères conformes sur 63 évalués). Avec le critère à vérifier, il sera de 80 % ou de 81 %. Alpaga est donc **partiellement conforme** (de 50 % à 99 %).
+**Taux de conformité : 83 %** (52 critères conformes sur 63 évalués). Avec le critère à vérifier, il sera de 81 % ou de 83 %. Alpaga est donc **partiellement conforme** (de 50 % à 99 %).
 
 Le taux suit la méthode du RGAA :
 - un critère est conforme s’il l’est sur tous les écrans de l’échantillon où il s’applique ;
@@ -32,7 +32,6 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 |---|---|---|
 | Liens du texte des messages distingués par la couleur seule | 3.1, 10.6 | #180 |
 | Téléphone : actions d’un message seulement par appui long | 7.1, 7.3 | #180 |
-| Nombre de résultats d’une recherche non annoncé | 7.5 | #174 |
 | Titre de la page identique sur tous les écrans | 8.6 | #180 |
 | Pas de zone principale (`main`) sur le téléphone ni à la connexion | 9.2 | #180 |
 | Listes non balisées (canaux, équipes, messages, résultats, membres) | 9.3 | #180 |
@@ -133,7 +132,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 7.2 Alternative pertinente | NA | Aucun script n’a d’alternative. |
 | 7.3 Contrôlables au clavier et au pointeur | **NC** | Tout se fait au clavier sur le bureau. Depuis #172, ↓ et ↑ atteignent aussi les choix indisponibles d’un menu, sans s’y bloquer, et Tab ferme le menu « Ranger ». Une exception : sur le téléphone, les actions d’un message n’ont aucun accès au clavier, la barre d’actions y est masquée (#180). |
 | 7.4 Changement de contexte | C | Aucun changement de contexte sans action de l’utilisateur : choisir un serveur ou un thème ne fait rien d’autre. |
-| 7.5 Messages de statut | **NC** | Annoncés :<br>- les messages qui arrivent (#155) ;<br>- les bandeaux (`role="status"`) ;<br>- les erreurs (`role="alert"`).<br>Pas annoncé : le nombre de résultats d’une recherche (#174). |
+| 7.5 Messages de statut | C | Annoncés :<br>- les messages qui arrivent (#155) ;<br>- les bandeaux (`role="status"`) ;<br>- les erreurs (`role="alert"`) ;<br>- le nombre de résultats d’une recherche, une fois la frappe posée (#174). |
 
 ### 8. Éléments obligatoires
 

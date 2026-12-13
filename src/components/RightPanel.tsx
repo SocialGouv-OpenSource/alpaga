@@ -30,7 +30,19 @@ import { IconClose, IconLock, IconMore, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows } from "./Messages";
 import { Avatar, EmptyState } from "./ui";
 
-function Panel({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
+interface PanelProps {
+  title: string;
+  sub: string;
+  /**
+   * Ce que la région d'annonce dit de `sub`. La région existe dès l'ouverture du panneau :
+   * un lecteur d'écran ne lit que ce qui y change. Avec elle, `sub` lui est caché, pour
+   * ne pas être lu deux fois.
+   */
+  status?: string;
+  children: ReactNode;
+}
+
+function Panel({ title, sub, status, children }: PanelProps) {
   // Sur le téléphone, le panneau est un écran à lui seul (onglet ou couche) :
   // son titre est le h1. Sur le bureau, il vient après le h1 du canal.
   const Title = IS_MOBILE ? "h1" : "h2";
@@ -43,7 +55,14 @@ function Panel({ title, sub, children }: { title: string; sub: string; children:
           <Title className="rhs-title" tabIndex={-1}>
             {title}
           </Title>
-          <div className="rhs-sub ellipsis">{sub}</div>
+          <div className="rhs-sub ellipsis" aria-hidden={status !== undefined || undefined}>
+            {sub}
+          </div>
+          {status !== undefined && (
+            <div className="sr-only" role="status">
+              {status}
+            </div>
+          )}
         </div>
         <button
           type="button"
@@ -166,6 +185,20 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
 
 // ---------------------------------------------------------------- recherche
 
+/**
+ * Ce que dit une région d'annonce : `text`, une fois que `query` et `text` n'ont plus
+ * changé depuis `delay` ms. La région se vide dès que `query` change : le même texte
+ * est donc dit de nouveau après une autre recherche (« Aucun résultat », deux fois).
+ */
+function useSettled(text: string, query: string, delay: number) {
+  const [said, setSaid] = useState<{ query: string; text: string }>();
+  useEffect(() => {
+    const timer = setTimeout(() => setSaid({ query, text }), delay);
+    return () => clearTimeout(timer);
+  }, [text, query, delay]);
+  return said?.query === query ? said.text : "";
+}
+
 /** Texte à chercher demandé ailleurs (« Aller à… »), repris par le panneau qui s'ouvre. */
 let asked = "";
 const ASK = "alpaga-search";
@@ -204,9 +237,17 @@ export function SearchPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, timelines]);
   const short = query.trim().length < 2;
+  const count = short
+    ? "Tapez au moins deux caractères"
+    : results.length
+      ? plural(results.length, "résultat", "résultats")
+      : "Aucun résultat";
+  // Annoncé quand la frappe se pose, pas à chaque lettre : le lecteur d'écran ne
+  // coupe pas la saisie, et ne dit que le dernier nombre (#174).
+  const spoken = useSettled(count, query, 1000);
 
   return (
-    <Panel title="Recherche" sub={short ? "Tapez au moins deux caractères" : plural(results.length, "résultat", "résultats")}>
+    <Panel title="Recherche" sub={count} status={spoken}>
       <div className="rhs-search">
         <label htmlFor="search">Rechercher dans les messages</label>
         <input
