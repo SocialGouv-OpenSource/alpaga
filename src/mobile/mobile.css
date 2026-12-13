@@ -484,6 +484,10 @@ html.mobile .msg.grouped {
   padding-top: 1px;
   padding-bottom: 1px;
 }
+/* Place des lecteurs : un avatar et « +N » sur téléphone (voir Readers), donc 44 px au lieu de 72. */
+html.mobile .msg-body {
+  padding-right: 44px;
+}
 html.mobile .msg:hover,
 html.mobile .msg:focus-within {
   background: transparent;
