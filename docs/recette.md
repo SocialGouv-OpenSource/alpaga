@@ -1,18 +1,33 @@
 # Recette avant chaque version
 
-À passer avant de poser le tag d’une version (voir « Publier une version » dans le README), sur le commit du tag. Compter une demi-heure par plateforme.
+Elle se passe en deux temps (voir « Publier une version » dans le README) :
+
+- **la partie automatique** en local, sur le commit de la version, avant de poser le tag : le tag lance un build Windows d’environ 25 minutes, que GitHub compte double, soit 45 à 60 minutes du quota de CI ;
+- **la partie à la main** avec les installateurs du brouillon et les builds de test du téléphone, avant de publier la version : les installateurs Windows n’existent qu’après le tag. Compter une demi-heure par plateforme.
 
 Copier la liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket ; la version attend sa correction, ou part avec une limite écrite dans les notes de version.
 
 ## Ce qui est automatique
 
-- [ ] `npm run verifier`, sur le commit du tag : formatage, types et build de l’interface, clippy, tests du moteur.
-- [ ] Workflow « Vérifications » lancé à la demande sur `main` : les mêmes vérifications sous Linux, et l’audit des dépendances. Il coûte une dizaine de minutes de CI : le lancer une fois par version, avec l’accord d’ALPAGA.
-- [ ] Dernier audit du lundi vert, ou vulnérabilités traitées.
+Sur le commit de la version, avant de poser le tag, en local :
+
+```bash
+npm run verifier
+npm audit
+cargo audit --file src-tauri/Cargo.lock
+```
+
+- [ ] `npm run verifier` : formatage, types et build de l’interface, clippy, tests du moteur.
+- [ ] `npm audit` et `cargo audit` : aucune dépendance connue comme vulnérable, ou chaque vulnérabilité traitée. `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`.
+- [ ] Dernier audit du lundi (workflow « Vérifications ») vert, ou vulnérabilités traitées.
+
+Pas de workflow « Vérifications » lancé à chaque version : une exécution coûte une dizaine de minutes de CI, pour rien de plus qu’en local. Le build Windows du tag vérifie déjà la construction dans un environnement propre, et l’audit tourne chaque lundi.
 
 À venir, et retirés alors de la partie manuelle : tests de l’interface (#43), parcours en mode démo sur le bureau et le téléphone (#44), tests du moteur avec un faux serveur Matrix (#42).
 
 ## Ce qui reste à faire à la main
+
+Après le tag, avant de publier : avec les installateurs du brouillon (`Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`) et les builds de test du téléphone. Le brouillon reste invisible du public tant qu’il n’est pas publié.
 
 **Préparation.** Un compte Tchap de test, pas un compte personnel. Un second compte, pour les messages directs et les notifications. Tchap web ouvert avec le compte de test, pour voir les deux côtés.
 
