@@ -220,7 +220,7 @@ async function deliverFcm(env: Env, notification: Notification, device: Device):
         body,
       });
     } catch (e) {
-      console.log(`Google injoignable (${device.app_id}) : ${e}`);
+      console.log(`Google injoignable (${device.app_id}) : ${errorName(e)}`);
       return "retry";
     }
     if (response.ok) return "sent";
@@ -271,7 +271,7 @@ async function accessToken(account: ServiceAccount, renew: boolean): Promise<str
       );
       accountKey = { key, pem: account.private_key };
     } catch (e) {
-      console.log(`clé du compte de service illisible : ${e}`);
+      console.log(`clé du compte de service illisible : ${errorName(e)}`);
       return null;
     }
   }
@@ -297,7 +297,10 @@ async function accessToken(account: ServiceAccount, renew: boolean): Promise<str
       assertion: `${header}.${claims}.${base64url(new Uint8Array(signature))}`,
     }),
   });
-  if (response.status === 429 || response.status >= 500) throw new Error(`Google ${response.status}`);
+  if (response.status === 429 || response.status >= 500) {
+    console.log(`jeton d'accès FCM : Google ${response.status}`);
+    throw new Error("Google indisponible");
+  }
   if (!response.ok) {
     console.log(`jeton d'accès FCM refusé par Google : ${response.status}`);
     return null;

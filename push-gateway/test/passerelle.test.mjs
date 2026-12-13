@@ -233,3 +233,46 @@ test("iPhone : toujours relayé par Apple", async () => {
   assert.equal(payload.aps.badge, 1);
   assert.equal(payload.event_id, "$m");
 });
+
+test("réseau coupé : 502, et le journal ne cite ni l'adresse ni la requête", async () => {
+  const worker = await passerelle();
+  // Le message d'erreur cite l'adresse et le corps de la requête, donc le jeton
+  // de l'appareil : le journal ne doit garder que le type de l'erreur.
+  const fauxGoogle = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === GOOGLE_TOKEN) return fauxGoogle(input, init);
+    throw new TypeError(`Network connection lost: ${input} ${init?.body ?? ""}`);
+  };
+  const iphone = { app_id: "fr.gouv.social.alpaga.ios.dev", pushkey: "ab".repeat(32) };
+  for (const device of [iphone, android("valide")]) {
+    const { status } = await notifier(worker, { event_id: "$m", room_id: "!s:essai", devices: [device] });
+    assert.equal(status, 502);
+  }
+  assert.deepEqual(journal, [
+    "APNs injoignable (fr.gouv.social.alpaga.ios.dev) : TypeError",
+    `Google injoignable (${ANDROID}) : TypeError`,
+  ]);
+});
+
+test("Android : Google ne donne pas de jeton d'accès (503), le serveur réessaiera", async () => {
+  const worker = await passerelle();
+  globalThis.fetch = async (input) => {
+    if (String(input) === GOOGLE_TOKEN) return new Response("", { status: 503 });
+    throw new Error(`adresse inattendue : ${input}`);
+  };
+  const { status } = await notifier(worker, { event_id: "$m", devices: [android("valide")] });
+  assert.equal(status, 502);
+  assert.match(journal.join("\n"), /jeton d'accès FCM : Google 503/);
+});
+
+test("Android : clé du compte de service refusée par Google, notification ignorée", async () => {
+  const worker = await passerelle();
+  globalThis.fetch = async (input) => {
+    if (String(input) === GOOGLE_TOKEN) return Response.json({ error: "invalid_grant" }, { status: 400 });
+    throw new Error(`adresse inattendue : ${input}`);
+  };
+  const { status, corps } = await notifier(worker, { event_id: "$m", devices: [android("valide")] });
+  assert.equal(status, 200);
+  assert.deepEqual(corps, { rejected: [] });
+  assert.match(journal.join("\n"), /refusé par Google : 400/);
+});
