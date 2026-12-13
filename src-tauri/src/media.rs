@@ -1,11 +1,14 @@
-//! Protocole `alpaga-media://` : la page demande les avatars à cette adresse,
-//! le moteur les sert depuis le cache du SDK ou le serveur Tchap. La page n'a
-//! ainsi jamais le jeton d'accès, et les images restent en cache d'une session
-//! à l'autre.
+//! Protocole `alpaga-media://` : la page demande les avatars et les images
+//! des messages à cette adresse, le moteur les sert depuis le cache du SDK ou
+//! le serveur Tchap. La page n'a ainsi jamais le jeton d'accès, ni les clés
+//! des fichiers chiffrés.
 //!
-//! Adresse : `alpaga-media://localhost/<serveur>%2F<identifiant>` (sous
-//! Windows : `http://alpaga-media.localhost/…`), construite par
-//! `convertFileSrc` côté page.
+//! Adresses (sous Windows : `http://alpaga-media.localhost/…`), construites
+//! par `convertFileSrc` côté page :
+//! - avatar : `alpaga-media://localhost/<serveur>%2F<identifiant>` ;
+//! - image d'un message : `alpaga-media://localhost/<identifiant de
+//!   l'événement>`, qui commence par `$` (`%24`), ce qu'un nom de serveur ne
+//!   fait jamais. Le moteur ne la sert qu'après le feu vert de l'antivirus.
 
 use std::sync::Arc;
 
@@ -24,18 +27,23 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
         responder.respond(empty(StatusCode::SERVICE_UNAVAILABLE));
         return;
     };
-    let target = media_path(request.uri().path());
+    let target = target(request.uri().path());
     tauri::async_runtime::spawn(async move {
         let response = match target {
             None => empty(StatusCode::BAD_REQUEST),
-            Some((server, media_id)) => match service.avatar(&server, &media_id).await {
-                Ok(bytes) => Response::builder()
-                    .header(header::CONTENT_TYPE, image_type(&bytes))
-                    .header(header::CACHE_CONTROL, "max-age=86400")
-                    .body(bytes)
-                    .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR)),
+            Some(Target::Avatar { server, media_id }) => match service.avatar(&server, &media_id).await {
+                Ok(bytes) => image(bytes, "max-age=86400"),
                 Err(error) => {
                     tracing::debug!("avatar indisponible : {error:#}");
+                    empty(StatusCode::NOT_FOUND)
+                }
+            },
+            // Image déchiffrée : jamais dans le cache du navigateur, qui
+            // l'écrirait en clair sur le disque. Celui du SDK est chiffré.
+            Some(Target::Message { event_id }) => match service.message_image(&event_id).await {
+                Ok(bytes) => image(bytes, "no-store"),
+                Err(error) => {
+                    tracing::debug!("image de message indisponible : {error:#}");
                     empty(StatusCode::NOT_FOUND)
                 }
             },
@@ -44,15 +52,46 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
     });
 }
 
+fn image(bytes: Vec<u8>, cache: &'static str) -> Response<Vec<u8>> {
+    Response::builder()
+        .header(header::CONTENT_TYPE, image_type(&bytes))
+        .header(header::CACHE_CONTROL, cache)
+        .body(bytes)
+        .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR))
+}
+
 fn empty(status: StatusCode) -> Response<Vec<u8>> {
     let mut response = Response::new(Vec::new());
     *response.status_mut() = status;
     response
 }
 
-/// `/<serveur>%2F<identifiant>` → (serveur, identifiant), caractères vérifiés.
-fn media_path(path: &str) -> Option<(String, String)> {
+#[derive(Debug, PartialEq)]
+enum Target {
+    Avatar {
+        server: String,
+        media_id: String,
+    },
+    /// Image du message qui porte cet identifiant d'événement.
+    Message {
+        event_id: String,
+    },
+}
+
+fn target(path: &str) -> Option<Target> {
     let decoded = percent_decode(path.trim_start_matches('/'))?;
+    if decoded.starts_with('$') {
+        // Le moteur vérifie l'identifiant (`EventId::parse`) et ne sert que
+        // les messages qu'il a affichés.
+        let ok = decoded.len() <= 255 && decoded.chars().all(|c| c.is_ascii_graphic());
+        return ok.then_some(Target::Message { event_id: decoded });
+    }
+    let (server, media_id) = media_path(&decoded)?;
+    Some(Target::Avatar { server, media_id })
+}
+
+/// `<serveur>/<identifiant>` → (serveur, identifiant), caractères vérifiés.
+fn media_path(decoded: &str) -> Option<(String, String)> {
     let (server, media_id) = decoded.split_once('/')?;
     let server_ok = !server.is_empty()
         && server.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'));
@@ -91,16 +130,30 @@ fn image_type(bytes: &[u8]) -> &'static str {
 mod tests {
     use super::*;
 
+    fn avatar(server: &str, media_id: &str) -> Option<Target> {
+        Some(Target::Avatar { server: server.to_owned(), media_id: media_id.to_owned() })
+    }
+
     #[test]
     fn media_addresses() {
         assert_eq!(
-            media_path("/agent.social.tchap.gouv.fr%2FAbCd_12-x"),
-            Some(("agent.social.tchap.gouv.fr".to_owned(), "AbCd_12-x".to_owned()))
+            target("/agent.social.tchap.gouv.fr%2FAbCd_12-x"),
+            avatar("agent.social.tchap.gouv.fr", "AbCd_12-x")
         );
-        assert_eq!(media_path("/localhost%3A8448%2Fabc"), Some(("localhost:8448".to_owned(), "abc".to_owned())));
-        assert_eq!(media_path("/serveur%2F..%2Fetc"), None);
-        assert_eq!(media_path("/sans-identifiant"), None);
-        assert_eq!(media_path("/%ZZ"), None);
+        assert_eq!(target("/localhost%3A8448%2Fabc"), avatar("localhost:8448", "abc"));
+        assert_eq!(target("/serveur%2F..%2Fetc"), None);
+        assert_eq!(target("/sans-identifiant"), None);
+        assert_eq!(target("/%ZZ"), None);
+    }
+
+    #[test]
+    fn message_image_addresses() {
+        // Identifiant d'événement des salons récents (base64 « URL ») ou
+        // anciens (base64 avec « / » et « + »), encodé par la page.
+        assert_eq!(target("/%24AbC-d_e"), Some(Target::Message { event_id: "$AbC-d_e".to_owned() }));
+        assert_eq!(target("/%24a%2Fb%2Bc"), Some(Target::Message { event_id: "$a/b+c".to_owned() }));
+        assert_eq!(target("/%24avec%20espace"), None);
+        assert_eq!(target(&format!("/%24{}", "a".repeat(255))), None);
     }
 
     #[test]

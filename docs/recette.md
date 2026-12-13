@@ -52,6 +52,8 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (
 - [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
 - [ ] Réseau coupé, un message envoyé reste « en cours d’envoi » ; le réseau rétabli, il part sans relancer l’app, et les messages suivants aussi.
 - [ ] Une réaction et une réponse dans un fil apparaissent des deux côtés.
+- [ ] Une image et un PDF envoyés depuis Tchap web, dans un canal chiffré puis dans un canal en clair : « Analyse antivirus… », puis l'image (avec sa légende) et la carte « PDF · taille ».
+- [ ] Le fichier de test EICAR envoyé depuis Tchap web arrive en carte rouge « Bloqué par l'antivirus de Tchap », sans aperçu.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
 - [ ] « Nouveau message » trouve le second compte dans l’annuaire et ouvre la conversation.

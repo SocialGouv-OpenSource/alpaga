@@ -107,3 +107,21 @@ test("thèmes clair et sombre, gardés d'un lancement à l'autre", async ({ page
   await fenetre.getByRole("radio", { name: /Clair/ }).check();
   await expect(html).toHaveAttribute("data-theme", "light");
 });
+
+test("pièces jointes : rien n'est montré avant le feu vert de l'antivirus", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await canaux(page).getByRole("button", { name: /^support-utilisateurs(,|$)/ }).click();
+  await expect(titre(page, "#support-utilisateurs")).toBeVisible();
+  const conversation = page.getByRole("main");
+  const carte = (nom: string) => conversation.locator(".attachment", { hasText: nom });
+
+  // L'export est encore en cours d'analyse quand le canal s'ouvre.
+  await expect(carte("export-canaux.csv")).toContainText("Analyse antivirus…");
+  // L'image, avec sa légende ; la carte du PDF, avec son type et sa taille.
+  await expect(conversation.getByRole("img", { name: "plan-de-bascule.png" })).toBeVisible();
+  await expect(conversation).toContainText("Le plan de bascule validé ce matin");
+  await expect(carte("fiche-premiers-pas.pdf")).toContainText("PDF · 1,2 Mo");
+  // Le classeur à macros est refusé : une carte rouge, sans aperçu.
+  await expect(carte("suivi-canaux.xlsm")).toHaveClass(/blocked/);
+  await expect(carte("suivi-canaux.xlsm")).toContainText("Bloqué par l’antivirus de Tchap");
+});

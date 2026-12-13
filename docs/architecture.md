@@ -24,7 +24,7 @@ flowchart LR
 
 ## Principes
 
-- **La page ne parle jamais à Tchap.** Tout appel réseau passe par le moteur : la page n’a ni le jeton d’accès ni les clés de chiffrement. Sa politique de sécurité (CSP, dans `tauri.conf.json`) ne lui permet d’appeler que le moteur (`connect-src ipc:`). Les images des avatars passent aussi par le moteur (protocole `alpaga-media`).
+- **La page ne parle jamais à Tchap.** Tout appel réseau passe par le moteur : la page n’a ni le jeton d’accès ni les clés de chiffrement. Sa politique de sécurité (CSP, dans `tauri.conf.json`) ne lui permet d’appeler que le moteur (`connect-src ipc:`). Les images des avatars et des messages passent aussi par le moteur (protocole `alpaga-media`).
 - **Le moteur est la source de vérité.** Il pousse l’état vers l’interface par des événements ; l’interface en garde une copie et la met en forme.
 - **Un seul contrat entre les deux.** L’interface appelle un objet `Backend` (`src/lib/types.ts`), servi soit par le vrai moteur (`src/lib/tauri.ts`), soit par le moteur de démonstration (`src/lib/demo.ts`), qui a les mêmes écrans et des données fictives, sans réseau.
 - **Comme Element.** Quand Tchap a déjà une convention (règles de notification, sections de la barre latérale, accusés de lecture des fils, liens épinglés), Alpaga reprend celle d’Element web ou d’Element X, pour que Tchap web montre la même chose.
@@ -37,11 +37,12 @@ flowchart LR
 | `matrix.rs` | `MatrixService`, le cœur : connexion, session, synchronisation, liste des salons groupés par espace, timelines, envoi, réactions, épinglés, membres, invitations, annuaire, compte, vérification de la session. |
 | `matrix/sending.rs` | Après une coupure : la synchronisation repart, sans boucler si le serveur la refuse, et les files d’envoi en pause sont relancées. |
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
+| `matrix/antivirus.rs` | Pièces jointes reçues : l’antivirus de Tchap (proxy `/_matrix/media_proxy/unstable/`) rend son verdict avant tout téléchargement. Les clés d’un fichier chiffré lui parviennent chiffrées pour lui seul. Seul un fichier déclaré sain est téléchargé et déchiffré par le SDK, qui le garde dans son cache chiffré. Les clés et les verdicts restent en mémoire, oubliés à la déconnexion. |
 | `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Le changement s’affiche aussitôt, puis part par la file d’envoi du salon ; le moteur attend la réponse du serveur. S’il refuse, la requête est annulée : le message redevient tel qu’il était, et l’interface affiche l’erreur. |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
 | `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
 | `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). |
-| `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur. |
+| `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur ; images des messages, après le feu vert de l’antivirus, jamais gardées dans le cache du navigateur (`no-store`). |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element web. |
 | `appearance.rs` | iPhone : la fenêtre suit le thème choisi dans Alpaga (`overrideUserInterfaceStyle` sur la fenêtre UIKit), barre d’état et clavier compris. Sans effet ailleurs ; Android règle sa barre d’état dans `MainActivity.kt`. |
 | `icons.rs` | Petites icônes dessinées à la volée (pastille de la barre des tâches de Windows, icône de la barre des menus du Mac). Bureau seulement. |
@@ -58,13 +59,14 @@ flowchart LR
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils » et les modifications, dans `matrix/threads.rs` et `matrix/edits.rs`. Il y en a 52 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils » et les modifications, dans `matrix/threads.rs` et `matrix/edits.rs`. Il y en a 53 :
 
 | Domaine | Commandes |
 | --- | --- |
 | Session | `session_state`, `rooms_snapshot`, `login`, `cancel_login`, `logout` |
 | Vérification et récupération | `recover`, `skip_recovery`, `verification_start`, `verification_confirm`, `verification_mismatch`, `verification_cancel` |
 | Conversation | `timeline_open`, `timeline_close`, `timeline_paginate`, `send_message`, `toggle_reaction`, `mark_read`, `set_active_room` |
+| Pièces jointes | `media_scan` |
 | Modifier et supprimer | `message_edit`, `message_redact`, `room_rights` |
 | Épinglés (visio, signets) | `pin_link`, `set_pinned` |
 | Fils | `threads_participated`, `threads_refresh` |

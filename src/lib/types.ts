@@ -94,6 +94,24 @@ export type MessageKind =
   | "membership"
   | "other";
 
+/**
+ * Pièce jointe d’une image, d’un fichier, d’une vidéo ou d’un son : ce que
+ * l’envoyeur en dit. Le fichier reste dans le moteur, qui le fait analyser
+ * par l’antivirus de Tchap avant de le télécharger (`mediaScan`, `mediaSrc`).
+ */
+export interface Attachment {
+  name: string;
+  /** Taille en octets. */
+  size: number | null;
+  mimetype: string | null;
+  /** Dimensions d’une image ou d’une vidéo, en pixels. */
+  width: number | null;
+  height: number | null;
+}
+
+/** Verdict de l’antivirus de Tchap sur une pièce jointe. */
+export type MediaVerdict = "clean" | "blocked";
+
 /** Personne dont le dernier accusé de lecture porte sur un message. */
 export interface Reader {
   userId: string;
@@ -112,6 +130,8 @@ export interface Message {
   /** Mise en forme HTML (titres, listes, tableaux, mentions…), nettoyée par le moteur. */
   html: string | null;
   kind: MessageKind;
+  /** Pièce jointe ; le corps est alors sa légende, s’il diffère du nom du fichier. */
+  attachment: Attachment | null;
   own: boolean;
   highlighted: boolean;
   edited: boolean;
@@ -306,6 +326,10 @@ export interface Backend {
   readonly mode: "tauri" | "demo";
   /** Adresse d’image d’un avatar `mxc://` (vignette servie par le moteur). */
   avatarSrc(mxc: string): string | null;
+  /** Adresse de l’image d’un message, à demander après le feu vert de l’antivirus. */
+  mediaSrc(eventId: string): string | null;
+  /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message affiché. */
+  mediaScan(eventId: string): Promise<MediaVerdict>;
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;

@@ -6,6 +6,7 @@ import type {
   Account,
   Backend,
   BrowseItem,
+  MediaVerdict,
   Members,
   NotificationPrefs,
   ParticipatedUpdate,
@@ -28,6 +29,10 @@ export function createTauriBackend(): Backend {
       const match = /^mxc:\/\/([^/]+)\/([^/?#]+)$/.exec(mxc);
       return match ? convertFileSrc(`${match[1]}/${match[2]}`, "alpaga-media") : null;
     },
+    // Même protocole : l’identifiant de l’événement commence par « $ », ce
+    // qu’un nom de serveur ne fait jamais.
+    mediaSrc: (eventId) => (eventId.startsWith("$") ? convertFileSrc(eventId, "alpaga-media") : null),
+    mediaScan: (eventId) => invoke<MediaVerdict>("media_scan", { eventId }),
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),
     login: (homeserver) => invoke("login", { homeserver }),
