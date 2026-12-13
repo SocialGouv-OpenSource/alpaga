@@ -318,6 +318,14 @@ impl MatrixService {
 
     async fn build_client(homeserver: &str, dir: &Path, passphrase: &str) -> Result<Client> {
         std::fs::create_dir_all(dir).context("création de la base locale")?;
+        // iPhone : le dossier de toutes les bases reste hors des sauvegardes. Une
+        // base d'avant cette version l'est à la reprise suivante de la session.
+        #[cfg(target_os = "ios")]
+        if let Some(stores) = dir.parent()
+            && let Err(e) = crate::backup::exclude(stores)
+        {
+            tracing::warn!("base locale incluse dans les sauvegardes : {e:#}");
+        }
         // Verrou entre processus : ce client tient la base sous le nom « main »
         // (valeur par défaut du SDK) ; l'extension de notification prend le sien.
         Client::builder()
