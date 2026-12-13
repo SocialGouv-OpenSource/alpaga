@@ -13,8 +13,8 @@ import {
   type ReactNode,
 } from "react";
 import { openExternal } from "./links";
-import { isPermalinkTo, nameFromId, parsePermalink } from "./permalinks";
-import { avatarSrc, channelTitle, openPermalink, useStore } from "./store";
+import { isPermalinkTo, parsePermalink } from "./permalinks";
+import { avatarSrc, channelTitle, openPermalink, personName, useStore } from "./store";
 
 /** Nœud de l'arbre : du texte, ou une balise connue. */
 export type RichNode = string | RichElement;
@@ -701,6 +701,10 @@ function colors(attrs: Record<string, string>): CSSProperties | undefined {
 /**
  * Personne ou canal Tchap cité : un clic ouvre la conversation dans Alpaga
  * (un canal dont on n'est pas membre s'ouvre dans Tchap, dans le navigateur).
+ *
+ * La pastille montre ce qu'Alpaga sait de sa cible, jamais le texte du lien,
+ * comme dans Element : sinon n'importe qui pourrait afficher « Directeur
+ * général » en pointant sur son propre compte.
  */
 function Pill({
   kind,
@@ -715,30 +719,35 @@ function Pill({
   bare: boolean;
   children: ReactNode;
 }) {
-  const known = useStore((s) => (!bare ? undefined : s.channels.find((c) => isPermalinkTo(c, { kind, id }))));
-  const label = known ? channelTitle(known) : kind === "user" ? nameFromId(id) : "Conversation Tchap";
-  // Nom affiché : celui du lien (souvent le nom de la personne), sinon celui qu'on connaît.
-  const shown = bare ? label : textOf(children).trim() || label;
+  const label = useStore((s) => {
+    if (kind === "user") return personName(s, id);
+    const known = s.channels.find((c) => isPermalinkTo(c, { kind, id }));
+    return known ? channelTitle(known) : null;
+  });
+  const open = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    openPermalink({ kind, id }, href);
+  };
+  // Canal dont on n'est pas membre, sous un texte de l'auteur : un lien
+  // ordinaire (ce texte, et l'adresse au survol), pas une pastille.
+  if (label === null && !bare) {
+    return (
+      <a href={href} title={href} rel="noreferrer noopener" onClick={open}>
+        {children}
+      </a>
+    );
+  }
+  const shown = label ?? "Conversation Tchap";
   return (
     <a
       className={`pill${kind === "room" ? " room" : ""}`}
       href={href}
-      title={kind === "user" ? `Écrire à ${shown}` : `Ouvrir ${shown}`}
-      onClick={(event) => {
-        event.preventDefault();
-        openPermalink({ kind, id }, href, kind === "user" ? shown : undefined);
-      }}
+      title={kind === "user" ? `Écrire à ${shown}\n${id}` : `Ouvrir ${shown}`}
+      onClick={open}
     >
-      {bare ? label : children}
+      {shown}
     </a>
   );
-}
-
-/** Texte d'éléments React simples (pour le nom d'une personne citée). */
-function textOf(children: ReactNode): string {
-  if (typeof children === "string" || typeof children === "number") return String(children);
-  if (Array.isArray(children)) return children.map(textOf).join("");
-  return "";
 }
 
 /** Texte masqué (« divulgâcheur ») : affiché au clic. */
