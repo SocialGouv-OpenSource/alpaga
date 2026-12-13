@@ -70,7 +70,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 8. **Chercher.**
    - Bureau : « Rechercher dans les messages » ouvre le panneau « Recherche », et le champ prend le focus. Sur le téléphone, c’est l’onglet « Rechercher ».
    - Chaque résultat est un bouton, lu avec son canal (« dans un fil » s’il y a lieu), son auteur, sa date et son texte. L’activer ouvre le message.
-   - Écart connu : le nombre de résultats s’affiche sous le titre sans être annoncé (#174).
+   - Le nombre de résultats, sous le titre, est annoncé quand la frappe se pose, une seconde après la dernière lettre : « 12 résultats », « Aucun résultat ». Il l’est de nouveau après une autre recherche, même s’il n’a pas changé. À l’ouverture, « Tapez au moins deux caractères » suit le nom du champ (#174).
 9. **Fenêtres et menus.**
    - Bureau : « Aller à… » (⌘ K, Ctrl K sous Windows) s’annonce comme une fenêtre nommée, et le focus est dans son champ. Échap la ferme et rend le focus.
    - Bureau : « Plus d’actions » sur un message ouvre un menu nommé. Les flèches passent d’un choix à l’autre, et Échap rend le focus au bouton.

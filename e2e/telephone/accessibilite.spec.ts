@@ -51,6 +51,19 @@ test("aucun contrôle, image ni fenêtre sans nom, dans chaque onglet et dans un
   expect(await sansNom(canal), "canal").toEqual([]);
 });
 
+test("recherche : le nombre de résultats est annoncé, et suit les résultats (#174)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: /^Rechercher$/ }).tap();
+  const panneau = page.getByRole("complementary", { name: "Recherche" });
+  const annonce = panneau.getByRole("status");
+  await expect(annonce).toHaveText("Tapez au moins deux caractères");
+  await panneau.getByRole("searchbox").fill("migration");
+  await expect(annonce).toHaveText(/^\d+ résultats?$/);
+  const n = await panneau.locator(".result").count();
+  expect(n).toBeGreaterThan(0);
+  await expect(annonce).toHaveText(`${n} ${n > 1 ? "résultats" : "résultat"}`);
+});
+
 test("écran d'un canal : retour, zone de saisie et mise en forme nommés", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const canal = await ouvrirGeneral(page);
