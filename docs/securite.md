@@ -1,0 +1,72 @@
+# Sécurité d'Alpaga : constats des revues
+
+Ce document rassemble les constats des revues de sécurité du code et de la configuration. Le résumé pour les utilisateurs est dans le README, section « Sécurité ».
+
+## Modèle de menace
+
+L'interface ne charge que ses propres fichiers : aucune page distante, aucun script venu du réseau. Le risque principal est donc un message piégé (HTML, Markdown, lien) qui réussirait à exécuter du code dans la page. Ce code pourrait appeler toutes les commandes du moteur : envoyer des messages, inviter, changer des rôles, se déconnecter.
+
+Deux défenses s'y opposent :
+1. **Le rendu des messages.** Aucun HTML reçu n'est injecté dans la page : il est converti en éléments React d'une liste blanche (revue : #36).
+2. **La CSP.** Elle n'autorise que les scripts de l'app, et la page ne peut rien envoyer sur le réseau.
+
+## Configuration Tauri (revue du 2026-12-13, #39)
+
+### Permissions de la page
+
+| Permission | Usage |
+| --- | --- |
+| `core:default` | Événements envoyés par le moteur (`listen`), lecture de l'état de la fenêtre |
+| `opener:allow-open-url`, limitée à `https:`, `http:` et `mailto:` | Liens des messages, ouverts dans le navigateur ou la messagerie du système (`openExternal`, qui accepte déjà ces trois schémas, et eux seuls) |
+| `core:window:allow-start-dragging` | Déplacement de la fenêtre par la barre de titre du Mac (`data-tauri-drag-region`) |
+| `core:window:allow-set-theme` | Thème clair, sombre ou du système (`theme.ts`) |
+| `notification:allow-is-permission-granted` (iOS et Android) | Le greffon de notification vérifie l'autorisation au démarrage |
+
+Deux permissions ont été retirées :
+- `opener:allow-reveal-item-in-dir`, comprise dans `opener:default` et jamais utilisée ;
+- `core:window:allow-set-badge-count` : le moteur pose la pastille lui-même, sans passer par la page.
+
+**Risque accepté.** `core:default` donne aussi à la page les commandes des menus et de l'icône de la barre des menus, que l'interface n'utilise pas. Réduire cette liste demanderait un essai complet de l'app, pour un gain faible : un script injecté aurait de toute façon accès aux commandes d'Alpaga.
+
+### CSP (`tauri.conf.json`)
+
+- **Scripts** : seulement ceux de l'app (`script-src 'self'`), plus les empreintes que Tauri ajoute pour les siens.
+- **Réseau** : seulement le pont vers le moteur (`connect-src ipc:`). La page n'a ni jeton d'accès ni moyen d'envoyer une requête.
+- **Images** : celles de l'app, `data:`, `blob:`, les avatars servis par le moteur (`alpaga-media:`), et le logo de Tchap pour l'aperçu de la signature mail.
+- **Styles en ligne** : autorisés (`'unsafe-inline'`). Un style injecté ne peut rien faire fuir, puisque les images, les polices et les connexions restent limitées.
+- **Ajouts du 2026-12-13** : `object-src 'none'`, `base-uri 'none'` et `form-action 'none'`. Aucun formulaire de l'app n'est réellement envoyé : chacun appelle `preventDefault`.
+- **En développement** (`devCsp: null`) : aucune CSP.
+- `withGlobalTauri` reste désactivé, et les outils de développement du navigateur sont absents des versions publiées.
+
+### Protocole `alpaga-media:`
+
+- **Rôle.** Le moteur sert les avatars depuis le cache du SDK ou depuis le serveur. La page n'a jamais le jeton d'accès.
+- **Adresse.** Elle est vérifiée caractère par caractère : nom du serveur, puis identifiant du média. Une adresse invalide reçoit une erreur 400.
+- **Type.** Il est déduit des premiers octets : PNG, JPEG, GIF ou WebP, sinon `application/octet-stream`. Jamais de SVG, donc jamais de script dans une image.
+- **Lecture.** La page peut afficher ces images, mais pas lire leur contenu : `alpaga-media:` est absent de `connect-src`.
+
+### Lien de retour de connexion
+
+À la fin de la connexion, le navigateur rouvre Alpaga par `fr.gouv.social.alpaga://sso?state=…`. Le moteur n'accepte que ce schéma, l'hôte `sso` et le code aléatoire de la connexion en cours. Ce code fait 128 bits, tirés de l'aléa du système, et ne sert qu'une fois. Tout autre lien est ignoré ; le journal note l'hôte, sans le reste de l'adresse. Les tests de ce contrôle font l'objet de #56.
+
+### Commandes du moteur
+
+L'interface dispose de 48 commandes, dont les deux de « Mes fils » (#59).
+
+- **Identifiants.** Ceux des salons, des messages et des personnes passent par les types de Matrix (`RoomId::parse`, `EventId::parse`, `UserId::parse`) avant tout usage. Le serveur vérifie ensuite les droits.
+- **Fichiers.** Aucune commande ne lit ni n'écrit un fichier choisi par la page.
+- **Liens épinglés.** Seulement en `https:` ou `http:`. Le titre et l'adresse sont échappés dans le HTML envoyé (test : `pinned_link_title_cannot_inject_html`).
+- **Serveur d'identité.** Son adresse est fixe : celui de Tchap. Une adresse e-mail n'y part que sous forme d'empreinte SHA-256, salée par le serveur.
+- **Serveur de connexion.** Il est choisi dans la liste des serveurs Tchap de l'écran de connexion (`servers.ts`). Le moteur ne revérifie pas ce choix, ce qui est sans conséquence : la commande est refusée quand une session est déjà ouverte. Le moteur ouvre la page de connexion du serveur dans le navigateur ; l'app ne voit jamais le mot de passe.
+
+## Secrets (revue du 2026-12-13, #38)
+
+Aucun secret dans l'historique : 33 commits, sur toutes les branches. Le `.gitignore` écarte les clés, les certificats, les profils Apple, les fichiers `.env` et `.dev.vars`, et le dossier `.wrangler/`.
+
+## Revues à venir
+
+- Rendu des messages : #36.
+- Journaux : #40.
+- Dépendances : #37.
+- CI : #51.
+- Passerelle push : #41.
