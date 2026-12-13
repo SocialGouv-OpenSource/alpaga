@@ -238,6 +238,15 @@ export const IconContrast = ({ size }: P) => (
   </Icon>
 );
 
+/** À propos d’Alpaga. */
+export const IconInfo = ({ size }: P) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5" />
+    <path d="M12 7.5h.01" />
+  </Icon>
+);
+
 /** Choix en cours dans un menu. */
 export const IconCheck = ({ size }: P) => (
   <Icon size={size}>

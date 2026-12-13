@@ -60,6 +60,8 @@ import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
 import { ServiceMark, useChannelLinks } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon } from "./ui";
+import icone from "../mobile/mascotte/icone.webp";
+import { version } from "../../package.json";
 
 function Overlay({ children, label, top = 80 }: { children: ReactNode; label: string; top?: number }) {
   return (
@@ -1355,7 +1357,50 @@ export function Modals() {
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
+  if (modal === "about") return <AboutDialog />;
   return null;
+}
+
+// ---------------------------------------------------------------- à propos
+
+const SITE = "https://gary-van-woerkens.github.io/alpaga-website/";
+const VERSIONS = "https://github.com/gary-van-woerkens/alpaga-website/releases";
+
+/** À propos d’Alpaga : la mascotte, la version, le site public. */
+function AboutDialog() {
+  return (
+    <Overlay label="À propos d’Alpaga" top={96}>
+      <div className="dialog about">
+        <button
+          type="button"
+          className="icon-btn icon-btn-lg about-close"
+          onClick={closeModal}
+          aria-label="Fermer"
+          title="Fermer"
+        >
+          <IconClose />
+        </button>
+        <img className="about-mark" src={icone} width={88} height={88} alt="" draggable={false} />
+        <h2>Alpaga</h2>
+        <p className="about-version">Version {version}</p>
+        <p className="about-text">
+          Client {IS_MOBILE ? "mobile" : "de bureau"} pour Tchap, organisé comme Mattermost : des équipes, des canaux et
+          des fils de discussion.
+        </p>
+        <p className="about-note">Application non officielle : Alpaga n’est édité ni par la DINUM ni par l’équipe Tchap.</p>
+        <div className="about-links">
+          <button type="button" className="btn btn-secondary" onClick={() => openExternal(SITE)}>
+            Site d’Alpaga
+            <IconExternal size={14} />
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => openExternal(VERSIONS)}>
+            Toutes les versions
+            <IconExternal size={14} />
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
 }
 
 // ---------------------------------------------------------------- nouveau message

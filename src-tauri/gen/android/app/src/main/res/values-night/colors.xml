@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fond de l’écran de lancement en sombre : celui de l’app (variable bg du thème sombre). -->
+    <color name="launch_background">#FF161B24</color>
+</resources>

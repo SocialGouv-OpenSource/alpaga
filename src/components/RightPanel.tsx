@@ -25,7 +25,7 @@ import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import { IconClose, IconLock, IconMore } from "./icons";
 import { FollowScroller, MessageItem, MessageRows } from "./Messages";
-import { Avatar } from "./ui";
+import { Avatar, EmptyState } from "./ui";
 
 function Panel({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
   return (
@@ -206,7 +206,7 @@ export function SearchPanel() {
             query={query.trim()}
           />
         ))}
-        {!short && results.length === 0 && <p className="empty">Aucun message ne correspond.</p>}
+        {!short && results.length === 0 && <EmptyState pose="perplexe">Aucun message ne correspond.</EmptyState>}
       </div>
     </Panel>
   );
@@ -261,7 +261,7 @@ export function MentionsPanel() {
           />
         ))}
         {mentioned.length === 0 && unreadRooms.length === 0 && (
-          <p className="empty">Personne ne vous a mentionné récemment.</p>
+          <EmptyState pose="coucou">Personne ne vous a mentionné récemment.</EmptyState>
         )}
       </div>
     </Panel>
@@ -300,11 +300,11 @@ function SavedPanel() {
           />
         ))}
         {saved.length === 0 && (
-          <p className="empty">
+          <EmptyState pose="cafe">
             {IS_MOBILE
               ? "Appuyez longuement sur un message, puis « Enregistrer », pour le retrouver ici."
               : "Survolez un message et cliquez sur le signet pour le retrouver ici."}
-          </p>
+          </EmptyState>
         )}
       </div>
     </Panel>

@@ -62,7 +62,9 @@ export type Modal =
   /** Visio du canal `modalRoom` : l’épingler, la changer, la retirer. */
   | "visio"
   /** Nouveau signet (lien épinglé) dans le canal `modalRoom`. */
-  | "bookmark";
+  | "bookmark"
+  /** À propos d’Alpaga : version et site public. */
+  | "about";
 
 export interface TimelineState {
   items: Message[];
