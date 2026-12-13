@@ -868,8 +868,12 @@ button.head-members.on {
   visibility: visible;
 }
 .msg-body {
+  position: relative;
   flex: 1;
   min-width: 0;
+  /* Place des lecteurs (.readers), gardée sur chaque message comme dans
+     Element : rien ne bouge quand quelqu'un lit. */
+  padding-right: 72px;
 }
 .msg-meta {
   display: flex;
@@ -1005,7 +1009,7 @@ button.head-members.on {
   font-size: 12px;
 }
 
-/* Dernière ligne d'un message : fil ou réactions à gauche, lecteurs à droite. */
+/* Dernière ligne d'un message : fil ou réactions. */
 .msg-foot {
   display: flex;
   align-items: center;
@@ -1015,13 +1019,22 @@ button.head-members.on {
 .msg-foot > .thread-link {
   min-width: 0;
 }
+/* Lecteurs : hors du flux, à droite, centrés sur la dernière ligne du message
+   (texte, réactions ou lien du fil), dans la place que garde .msg-body. */
 .readers {
   --ring: var(--bg);
-  margin: 4px 0 0 auto;
-  flex: none;
+  position: absolute;
+  right: -6px;
+  bottom: 2px;
   display: flex;
   align-items: center;
   cursor: default;
+}
+.msg-foot > .reactions + .readers {
+  bottom: 3px;
+}
+.msg-foot > .thread-link + .readers {
+  bottom: 6px;
 }
 .msg:hover .readers,
 .msg:focus-within .readers {
