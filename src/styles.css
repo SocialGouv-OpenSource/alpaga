@@ -51,6 +51,13 @@
   --accent-line: #b6a1e6;
   --primary-disabled: #c5b5ea;
   --primary-disabled-text: #fff;
+  /* Boutons d'action : le bleu d'avant, pour le moment (choix de l'utilisateur,
+     2026-12-13). Le violet reste pour ce qui est sélectionné, les liens et le focus.
+     Pour revenir au violet : --btn: var(--primary), etc. */
+  --btn: #2b5cd6;
+  --btn-hover: #1d45a8;
+  --btn-disabled: #9fb4e6;
+  --btn-disabled-text: #fff;
   --selected: #f6f3fd;
   --selected-line: #d3c6f2;
   /* Texte d’accent : compteurs, erreurs. */
@@ -129,6 +136,10 @@
   --accent-line: #5f47a8;
   --primary-disabled: #3a3160;
   --primary-disabled-text: #9a90b8;
+  --btn: #3a6be3;
+  --btn-hover: #2b5cd6;
+  --btn-disabled: #2c3c5e;
+  --btn-disabled-text: #8d9ab3;
   --selected: #221e38;
   --selected-line: #4a3c85;
 }
@@ -339,17 +350,22 @@ button:disabled {
 .btn-sm {
   height: 32px;
 }
+/* Bouton à icône seule : carré, avec infobulle (title) et aria-label. */
+.btn-icon {
+  width: 32px;
+  padding: 0;
+}
 .btn-primary {
   border: none;
-  background: var(--primary);
+  background: var(--btn);
   color: #fff;
 }
 .btn-primary:hover:not(:disabled) {
-  background: var(--primary-dark);
+  background: var(--btn-hover);
 }
 .btn-primary:disabled {
-  background: var(--primary-disabled);
-  color: var(--primary-disabled-text);
+  background: var(--btn-disabled);
+  color: var(--btn-disabled-text);
 }
 .btn-secondary {
   border: 1px solid var(--field);
@@ -2614,7 +2630,7 @@ button.head-members.on {
   height: 32px;
   border-radius: 8px;
   overflow: hidden;
-  background: var(--primary);
+  background: var(--btn);
 }
 .head-visio button {
   display: flex;
@@ -2626,13 +2642,10 @@ button.head-members.on {
   cursor: pointer;
 }
 .head-visio button:hover {
-  background: var(--primary-dark);
+  background: var(--btn-hover);
 }
 .head-visio-join {
-  gap: 6px;
-  padding: 0 10px 0 12px;
-  font-size: 13px;
-  font-weight: 600;
+  padding: 0 8px 0 10px;
 }
 .head-visio .head-visio-more {
   padding: 0 8px;
@@ -2640,17 +2653,6 @@ button.head-members.on {
 }
 .head-visio-more .icon {
   transform: rotate(90deg);
-}
-.head-visio-short {
-  display: none;
-}
-@media (max-width: 1180px) {
-  .head-visio-long {
-    display: none;
-  }
-  .head-visio-short {
-    display: inline;
-  }
 }
 /* Signets du canal : ses liens épinglés, sous l’en-tête, comme dans Mattermost. */
 .bookmarks {

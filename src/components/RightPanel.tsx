@@ -24,7 +24,7 @@ import {
 import type { Member, MemberRole, Members, Message } from "../lib/types";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
-import { IconClose, IconLock, IconMore } from "./icons";
+import { IconClose, IconLock, IconMore, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows } from "./Messages";
 import { Avatar, EmptyState } from "./ui";
 
@@ -513,9 +513,11 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
               <button
                 type="button"
                 className="btn btn-primary members-invite"
+                title="Inviter des personnes dans ce canal"
                 onClick={() => openModal("invite", roomId)}
               >
-                Inviter des personnes
+                <IconUserPlus size={16} />
+                Inviter
               </button>
             )}
             {info && !info.canInvite && (

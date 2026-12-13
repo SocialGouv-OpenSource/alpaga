@@ -317,11 +317,12 @@ function MembersButton({ count }: { count: number }) {
       type="button"
       className={`head-members${open ? " on" : ""}`}
       aria-pressed={open}
-      title="Membres du canal et invitations"
+      aria-label={`Membres du canal : ${plural(count, "membre", "membres")}`}
+      title={`${plural(count, "membre", "membres")} : membres du canal et invitations`}
       onClick={() => openMembers("channel")}
     >
       <IconUsers />
-      {plural(count, "membre", "membres")}
+      {count.toLocaleString("fr-FR")}
     </button>
   );
 }
