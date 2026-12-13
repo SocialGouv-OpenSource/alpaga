@@ -121,8 +121,7 @@ mod ios {
                 imp,
                 c"v@:@@".as_ptr(),
             );
-            let imp: Imp =
-                std::mem::transmute(did_fail as extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, &NSError));
+            let imp: Imp = std::mem::transmute(did_fail as extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, &NSError));
             ffi::class_addMethod(
                 class,
                 sel!(application:didFailToRegisterForRemoteNotificationsWithError:),
