@@ -1568,6 +1568,7 @@ button.head-members.on {
   border-bottom: 1px solid var(--line);
 }
 .rhs-title {
+  margin: 0;
   font-size: 15px;
   font-weight: 700;
 }
@@ -2533,7 +2534,13 @@ button.head-members.on {
   color: var(--text-2);
 }
 
-/* Message éphémère */
+/* Message éphémère, dans une région toujours en place (lecteurs d’écran) : hors
+   de la mise en page, sans contexte d’empilement, le toast garde son z-index. */
+.live-region {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
 .toast {
   position: fixed;
   left: 50%;

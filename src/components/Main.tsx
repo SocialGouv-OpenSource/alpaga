@@ -380,8 +380,17 @@ export function Main() {
   const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
   const draft = useStore((s) => s.directDraft);
   const loaded = useStore((s) => s.channels.length > 0);
+  // Nom du repère « contenu principal » : ce qui y est affiché.
+  const label =
+    view === "threads"
+      ? "Fils de discussion"
+      : view === "direct" && draft
+        ? draft.name
+        : channel
+          ? channelTitle(channel)
+          : undefined;
   return (
-    <main className="main">
+    <main className="main" aria-label={label}>
       {view === "threads" ? (
         <ThreadsView />
       ) : view === "direct" && draft ? (

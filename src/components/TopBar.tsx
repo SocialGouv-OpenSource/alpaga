@@ -53,7 +53,7 @@ export function TopBar({ simulated }: { simulated: boolean }) {
   const { canBack, canForward, go } = useHistory(ready);
 
   return (
-    <div className="topbar" data-tauri-drag-region="">
+    <header className="topbar" aria-label="Barre du haut" data-tauri-drag-region="">
       <div className="topbar-start" data-tauri-drag-region="">
         <div className="topbar-lights" data-tauri-drag-region="" aria-hidden="true">
           {simulated && (
@@ -102,6 +102,6 @@ export function TopBar({ simulated }: { simulated: boolean }) {
           <kbd>⌘ K</kbd>
         </button>
       )}
-    </div>
+    </header>
   );
 }
