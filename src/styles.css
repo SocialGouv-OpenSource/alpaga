@@ -112,7 +112,8 @@
   --mention-me: #6e5414;
   --mention-me-text: #ffe2a3;
   --code: #222a37;
-  --danger: #d64a3c;
+  /* Assez sombre pour le blanc des pastilles et du bouton Supprimer : 4,86:1. */
+  --danger: #cc3f31;
   --overlay: rgba(0, 0, 0, 0.55);
   --bg: #161b24;
   --surface: #1b212c;
@@ -316,6 +317,12 @@ button:disabled {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* Indications dans les champs : la couleur par défaut dépend du moteur et reste trop
+   pâle en sombre. --muted atteint 4,5:1 sur tous les fonds (RGAA 3.2). */
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
 .icon {
   flex: none;
 }
@@ -483,7 +490,7 @@ button:disabled {
   background: var(--surface);
 }
 .field:focus {
-  border-color: var(--primary);
+  border-color: var(--focus);
   outline: none;
   box-shadow: 0 0 0 3px var(--primary-ring);
 }
@@ -708,6 +715,8 @@ button:disabled {
   min-height: 0;
   overflow-y: auto;
   padding: 6px 8px 12px;
+  /* Le contour du focus reste entier quand une ligne arrive au bord. */
+  scroll-padding-block: 8px;
 }
 .side-scroll::-webkit-scrollbar {
   width: 8px;
@@ -1391,8 +1400,9 @@ button.head-members.on {
   border-radius: 10px;
   background: var(--surface);
 }
+/* Le bord prend la couleur du focus : 3:1 au moins autour de la zone de saisie (RGAA 10.7). */
 .composer:focus-within {
-  border-color: var(--accent-line);
+  border-color: var(--focus);
 }
 .composer textarea {
   display: block;
@@ -1945,8 +1955,10 @@ button.head-members.on {
 .switch-item.unread {
   font-weight: 700;
 }
+/* L’option active se voit au clavier : le fond seul ne suffit pas, surtout en sombre. */
 .switch-item[aria-selected="true"] {
   background: var(--primary-soft);
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 .switch-item .icon {
   color: var(--muted);
