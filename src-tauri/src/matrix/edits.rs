@@ -64,7 +64,12 @@ impl MatrixService {
 
     /// Supprime un message pour tout le monde (rédaction Matrix) : le sien ou,
     /// pour un modérateur, celui d'un autre.
-    pub async fn redact_message(self: Arc<Self>, room_id: String, thread_root: Option<String>, event_id: String) -> Result<()> {
+    pub async fn redact_message(
+        self: Arc<Self>,
+        room_id: String,
+        thread_root: Option<String>,
+        event_id: String,
+    ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         let item = TimelineEventItemId::EventId(EventId::parse(&event_id)?);
         timeline.redact(&item, None).await.context("suppression du message")?;
