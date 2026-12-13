@@ -364,7 +364,7 @@ pub fn run() {
             if let Err(e) = notifications::tray(app.handle()) {
                 tracing::warn!("icône de la barre des menus indisponible : {e}");
             }
-            // Android : la session est rangée dans le dossier privé de l'app,
+            // Android : la session est chiffrée dans le dossier privé de l'app,
             // et les certificats des serveurs sont vérifiés par le système.
             #[cfg(target_os = "android")]
             {
