@@ -1431,17 +1431,39 @@ export async function copyMessageLink(roomId: string, eventId: string) {
   }
 }
 
+/** Nom des auteurs des messages chargés, calculé une fois par état des fils. */
+const senderNames = new WeakMap<Record<string, TimelineState>, Map<string, string>>();
+
+/**
+ * Nom d’une personne citée par un lien : celui qu’elle porte dans les messages
+ * chargés (son nom de membre, comme dans Element), sinon celui tiré de son
+ * identifiant. Jamais le texte du lien : n’importe qui pourrait y écrire
+ * « Directeur général » en pointant sur son propre compte. Ni le nom d’une
+ * conversation à deux, que celui qui l’a créée peut choisir.
+ */
+export function personName(s: State, userId: string): string {
+  let names = senderNames.get(s.timelines);
+  if (!names) {
+    names = new Map();
+    for (const timeline of Object.values(s.timelines)) {
+      for (const m of timeline.items) names.set(m.sender, m.senderName);
+    }
+    senderNames.set(s.timelines, names);
+  }
+  return names.get(userId) || nameFromId(userId);
+}
+
 /**
  * Lien vers une conversation ou une personne Tchap, cliqué dans un message :
  * il s’ouvre dans Alpaga quand c’est possible, sinon dans Tchap (navigateur).
  */
-export function openPermalink(target: Permalink, href: string, name?: string) {
+export function openPermalink(target: Permalink, href: string) {
   if (target.kind === "user") {
     const me = state.session.kind === "ready" ? state.session.userId : null;
     if (target.id === me) return;
     void messagePerson({
       userId: target.id,
-      name: name?.trim() || nameFromId(target.id),
+      name: personName(state, target.id),
       avatar: null,
       email: null,
       external: isExternalUser(target.id),

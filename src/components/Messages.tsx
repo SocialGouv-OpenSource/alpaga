@@ -144,7 +144,8 @@ function MessageContent({ m }: { m: Message }) {
 
 /** Personnes arrêtées sur ce message : trois pastilles, les autres comptées. */
 function Readers({ m }: { m: Message }) {
-  const shown = m.readers.slice(0, 3);
+  // Sur téléphone, un seul avatar et « +N » : la place gardée à droite du texte reste petite.
+  const shown = m.readers.slice(0, IS_MOBILE ? 1 : 3);
   const more = m.readersCount - shown.length;
   const unnamed = m.readersCount - m.readers.length;
   const names = m.readers.map((r) => r.name);
