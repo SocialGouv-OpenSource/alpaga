@@ -38,7 +38,7 @@ La session est un petit document JSON :
 | iOS | Trousseau d’iOS. |
 | Android | Fichier `session.json` du dossier privé de l’app, lisible par l’app seule (droits `0600`), exclu des sauvegardes et des transferts entre téléphones. Il n’est pas encore chiffré par une clé du Keystore (#61). |
 
-**Au lancement**, le moteur lit la session, rouvre la même base avec la même phrase de passe et reprend la session. Si la reprise échoue, il efface la session et demande une nouvelle connexion (« Votre session a expiré »). Si le trousseau ne peut pas être lu, il n’efface rien et affiche « Impossible de lire le trousseau ».
+**Au lancement**, le moteur lit la session, rouvre la même base avec la même phrase de passe et reprend la session. Si la reprise échoue, il efface la session et demande une nouvelle connexion (« Votre session a expiré »). Si le trousseau ne peut pas être lu, il n’efface rien et affiche « Impossible de lire le trousseau » : la session reste rangée (`kept` dans l’état `loggedOut`) et reprendra au lancement suivant, une fois l’accès accordé. L’interface garde alors ce qu’elle a pour elle.
 
 **Si le serveur refuse le jeton** (session fermée depuis un autre appareil, ou expirée), le moteur ferme la session locale comme une déconnexion, sans appeler le serveur.
 
@@ -87,7 +87,7 @@ Ce n’est pas un chiffrement du fichier entier : la structure des tables, la ta
 
 L’interface garde quelques réglages dans le stockage local de sa WebView (clés `alpaga.*`) : thème, dernier serveur choisi, sections repliées, filtre des fils. Rien qui vienne des messages.
 
-Jusqu’à la version 0.2.0, elle y gardait aussi les messages enregistrés, en clair (`alpaga.saved`, #101). Au premier lancement suivant, avec une session ouverte, cette liste passe dans la base chiffrée du compte, pour les seuls salons dont il est membre (elle a pu être faite par un autre compte du poste), puis quitte la WebView. Sans session ouverte, ou à la déconnexion, elle est effacée.
+Jusqu’à la version 0.2.0, elle y gardait aussi les messages enregistrés, en clair (`alpaga.saved`, #101). Au premier lancement suivant, avec une session ouverte, cette liste passe dans la base chiffrée du compte, pour les seuls salons dont il est membre (elle a pu être faite par un autre compte du poste), puis quitte la WebView. Sans session rangée, ou à la déconnexion, elle est effacée ; si le trousseau n’a pas pu être lu, elle attend la reprise de la session.
 
 ### Journaux
 
