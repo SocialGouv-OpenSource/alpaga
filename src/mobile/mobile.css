@@ -500,6 +500,13 @@ html.mobile .msg:focus-within {
 html.mobile .msg.highlight {
   background: var(--highlight);
 }
+/* Message en cours de modification (#163) : surligné, avec le filet violet de
+   ce qui est choisi, pendant que la zone du bas le modifie. Il garde son texte :
+   on voit ce qu’on modifie. */
+html.mobile .msg.editing {
+  background: var(--selected);
+  box-shadow: inset 3px 0 0 var(--link);
+}
 html.mobile .msg.pressed {
   background: var(--hover);
 }
@@ -834,6 +841,11 @@ html.mobile .toast {
   border-radius: 16px 16px 0 0;
   background: var(--raised);
   animation: m-up 0.2s ease-out;
+  /* La feuille s’ouvre sous le doigt encore posé (appui long) : sans cela, iOS
+     sélectionne le texte du bouton qui s’y trouve et ouvre son menu Copier. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .m-sheet-grip {
   width: 36px;

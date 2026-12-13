@@ -2,6 +2,7 @@
 // droite s'ouvre et se ferme. Une fenêtre garde le focus (Tab boucle dedans) ;
 // en se fermant, elle le rend à ce qui l'avait avant, comme le panneau de droite.
 
+import { IS_MOBILE } from "../mobile/platform";
 import { useEffect, useRef, type RefObject } from "react";
 
 const FOCUSABLE = [
@@ -65,6 +66,8 @@ function giveBack(...candidates: (HTMLElement | null)[]) {
   const active = document.activeElement;
   if (active && active !== document.body) return;
   const target = candidates.find((el) => el?.isConnected && el.getClientRects().length > 0);
+  // Au doigt, rendre le focus à un champ de texte ouvrirait le clavier sans qu'on l'ait demandé.
+  if (IS_MOBILE && target?.matches("textarea, input, [contenteditable]")) return;
   if (target) target.focus();
   else focusComposer();
 }
