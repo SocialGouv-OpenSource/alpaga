@@ -1,39 +1,57 @@
-# Vérifications de chaque PR, et de chaque envoi sur main :
-# - interface : types (tsc) et build (Vite) ;
-# - moteur Rust : formatage (rustfmt), clippy et tests, seulement si src-tauri/ a changé.
-# Sous Linux, où une minute compte une fois (deux sous Windows, dix sous macOS). Les
-# installateurs, eux, viennent de build.yml.
-# Une PR qui ne touche que des fichiers Markdown n'est pas vérifiée.
-# Le dépôt privé ne permet pas d'exiger ces vérifications : les regarder avant de fusionner.
+# Vérifications du dépôt, sous Linux, où une minute compte une fois (deux sous Windows, dix
+# sous macOS) :
+# - à la demande (onglet Actions, « Run workflow ») : les mêmes vérifications que
+#   `npm run verifier`. Utile surtout pour le code propre à Linux, que clippy ne compile ni
+#   sur Mac ni sous Windows ;
+# - chaque lundi, et à chaque lancement à la demande : les dépendances connues comme
+#   vulnérables (npm audit, cargo audit), en moins d'une minute.
+# Les PR ne lancent pas ce workflow : les minutes de CI sont comptées. Chaque session lance
+# `npm run verifier` avant d'ouvrir une PR, et RELEASE avant de fusionner.
+# Actions épinglées par SHA, version en commentaire : une étiquette peut être déplacée.
 name: Vérifications
 
 on:
-  pull_request:
-    paths-ignore: ["**.md"]
-  push:
-    branches: [main]
-    paths-ignore: ["**.md"]
   workflow_dispatch:
+  schedule:
+    # Lundi à 6 h 23 UTC (7 h 23 à Paris l'hiver), hors de l'affluence des heures rondes.
+    - cron: "23 6 * * 1"
 
 permissions:
   contents: read
 
-# Un nouvel envoi sur une PR annule ses vérifications en cours ; sur main, chaque envoi est vérifié.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  interface:
-    name: Interface
+  audit:
+    name: Dépendances vulnérables
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      # npm audit lit package-lock.json : inutile d'installer les paquets.
+      - name: npm audit
+        run: npm audit
+
+      # Binaire publié par le projet RustSec, vérifié par l'action : pas de compilation.
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-audit
+
+      - name: cargo audit
+        run: cargo audit --file src-tauri/Cargo.lock
+
+  interface:
+    name: Interface
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -43,71 +61,52 @@ jobs:
       - name: Types et build (tsc, Vite)
         run: npm run build
 
+      # Comme outils/verifier.sh : dès que package.json déclare des tests (#43).
+      - name: Tests
+        run: |
+          if [ -n "$(npm pkg get scripts.test | tr -d '{}"\n ')" ]; then
+            npm test
+          else
+            echo "Pas encore de tests de l'interface."
+          fi
+
   rust:
     name: Moteur Rust
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
+    defaults:
+      run:
+        working-directory: src-tauri
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          # Tout l'historique, pour comparer avec la base (dépôt de quelques Mo).
-          fetch-depth: 0
 
-      # Base : premier parent du commit de fusion que GitHub prépare pour une PR, ou
-      # dernier commit de main avant l'envoi. Base introuvable, ou lancement à la main :
-      # tout est vérifié.
-      - name: Le moteur a-t-il changé ?
-        id: moteur
-        env:
-          AVANT: ${{ github.event.before }}
-        run: |
-          case "$GITHUB_EVENT_NAME" in
-            pull_request) base=$(git rev-parse HEAD^1) ;;
-            push) base=$AVANT ;;
-            *) base= ;;
-          esac
-          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null \
-            && git diff --quiet "$base" HEAD -- src-tauri .github/workflows/checks.yml; then
-            echo "change=non" >> "$GITHUB_OUTPUT"
-            echo "src-tauri/ n'a pas changé : vérifications Rust sautées." | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "change=oui" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: dtolnay/rust-toolchain@stable
-        if: steps.moteur.outputs.change == 'oui'
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
         with:
           components: clippy, rustfmt
 
       - name: Formatage (cargo fmt)
-        if: steps.moteur.outputs.change == 'oui'
-        working-directory: src-tauri
         run: cargo fmt --check
 
       - name: Bibliothèques système de Tauri
-        if: steps.moteur.outputs.change == 'oui'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
 
-      # Seul main enregistre le cache ; les PR le relisent sans le remplacer.
-      - uses: swatinem/rust-cache@v2
-        if: steps.moteur.outputs.change == 'oui'
+      # Seul un lancement sur main enregistre le cache ; les autres le relisent.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
-        if: steps.moteur.outputs.change == 'oui'
-        working-directory: src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Tests
-        if: steps.moteur.outputs.change == 'oui'
-        working-directory: src-tauri
         run: cargo test --locked
