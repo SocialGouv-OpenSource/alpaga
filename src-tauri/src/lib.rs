@@ -1,5 +1,7 @@
 //! Alpaga : client desktop pour Tchap, à l'ergonomie de Mattermost.
 
+#[cfg(target_os = "ios")]
+mod appearance;
 #[cfg(desktop)]
 mod icons;
 mod matrix;
@@ -294,6 +296,16 @@ fn set_active_room(alerts: Notifications<'_>, room_id: Option<String>) {
     alerts.set_active_room(room_id);
 }
 
+/// iPhone : la fenêtre suit le thème choisi dans Alpaga (`None` : celui du
+/// téléphone). Android règle sa barre d'état par son pont avec `MainActivity`.
+#[tauri::command]
+fn set_window_theme(app: AppHandle, theme: Option<tauri::Theme>) {
+    #[cfg(target_os = "ios")]
+    appearance::apply(&app, theme);
+    #[cfg(not(target_os = "ios"))]
+    let _ = (app, theme);
+}
+
 /// Remet la fenêtre au premier plan (retour du navigateur, second lancement,
 /// clic sur une notification ou sur l'icône de la barre des menus).
 pub(crate) fn show_main(app: &AppHandle) {
@@ -448,6 +460,7 @@ pub fn run() {
             set_notification_prefs,
             test_notification,
             set_active_room,
+            set_window_theme,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
         ])

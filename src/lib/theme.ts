@@ -1,4 +1,6 @@
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { isTauri } from "./links";
 
 /** Thème choisi : celui du système, ou clair ou sombre quel que soit le système. */
@@ -17,23 +19,30 @@ function saved(): ThemeChoice {
   }
 }
 
+/** Android : pont avec MainActivity. */
+const androidBridge = () => (window as { AlpagaAndroid?: { systemBars?(dark: boolean): void } }).AlpagaAndroid;
+
 /** Les styles lisent l’attribut data-theme de <html> : « light » ou « dark ». */
 function apply() {
   const dark = choice === "dark" || (choice === "system" && prefersDark.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  // Android : icônes des barres du système foncées sur le thème clair, claires sur le sombre.
+  androidBridge()?.systemBars?.(dark);
 }
 
 /**
  * La fenêtre suit le même thème : barre de titre de Windows, menus et boîtes
  * de dialogue du système. Sur Mac, le réglage vaut pour toute l’application.
+ * Sur iPhone : barre d’état, clavier et menus du système.
  */
 function applyToWindow() {
   if (!isTauri()) return;
-  getCurrentWindow()
-    .setTheme(choice === "system" ? null : choice)
-    .catch(() => {
-      // Le contenu suit déjà le thème choisi : seuls les éléments du système gardent le leur.
-    });
+  const theme = choice === "system" ? null : choice;
+  // iPhone : tao ne règle pas le thème, Alpaga s’en charge (appearance.rs).
+  const applied = IS_MOBILE && !IS_ANDROID ? invoke("set_window_theme", { theme }) : getCurrentWindow().setTheme(theme);
+  applied.catch(() => {
+    // Le contenu suit déjà le thème choisi : seuls les éléments du système gardent le leur.
+  });
 }
 
 export const themeChoice = () => choice;
