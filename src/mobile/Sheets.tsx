@@ -7,16 +7,21 @@ import {
   IconCopy,
   IconFolder,
   IconGrid,
+  IconPen,
   IconPlus,
   IconReply,
   IconSettings,
+  IconTrash,
   IconUserPlus,
   IconUsers,
 } from "../components/icons";
 import { copyText } from "../lib/clipboard";
-import { errorText, plainPreview } from "../lib/format";
+import { errorText, quotePreview } from "../lib/format";
 import {
+  askDelete,
   canCreateChannels,
+  canDelete,
+  canEdit,
   channelTitle,
   getState,
   isDirect,
@@ -29,6 +34,7 @@ import {
   react,
   savedKey,
   sectionOrderOf,
+  startEdit,
   toggleSaved,
   tlKey,
   useStore,
@@ -42,11 +48,11 @@ const SYSTEM_COPY_FEEDBACK = IS_ANDROID && Number(/Android (\d+)/.exec(navigator
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
 
-function Action({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+function Action({ icon, label, onClick, danger }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
   return (
     <button
       type="button"
-      className="m-sheet-item"
+      className={`m-sheet-item${danger ? " danger" : ""}`}
       onClick={() => {
         closeSheet();
         onClick();
@@ -72,6 +78,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   useStore((s) => s.timelines);
   const found = findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId);
   const saved = useStore((s) => (found ? s.saved.some((x) => x.key === savedKey(found.m)) : false));
+  const deletable = useStore((s) => (found ? canDelete(s, sheet.roomId, found.m) : false));
   if (!found) return null;
   const { m, threadRoot } = found;
   const canAct = !!m.eventId && m.kind !== "redacted";
@@ -79,7 +86,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
     <>
       <div className="m-sheet-preview">
         <strong>{m.senderName}</strong>
-        <span className="ellipsis">{plainPreview(m.body)}</span>
+        <span className="ellipsis">{quotePreview(m.body)}</span>
       </div>
       {canAct && (
         <div className="m-sheet-reactions" role="group" aria-label="Réagir">
@@ -118,11 +125,22 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           }
         />
       )}
+      {canEdit(m) && (
+        <Action icon={<IconPen size={20} />} label="Modifier" onClick={() => startEdit(sheet.roomId, threadRoot, m)} />
+      )}
       {canAct && (
         <Action
           icon={<IconBookmark size={20} />}
           label={saved ? "Retirer des enregistrés" : "Enregistrer"}
           onClick={() => toggleSaved(sheet.roomId, threadRoot, m)}
+        />
+      )}
+      {deletable && (
+        <Action
+          icon={<IconTrash size={20} />}
+          label="Supprimer"
+          danger
+          onClick={() => askDelete(sheet.roomId, threadRoot, m)}
         />
       )}
     </>

@@ -459,6 +459,9 @@ pub fn run() {
             set_window_theme,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
+            matrix::edits::message_edit,
+            matrix::edits::message_redact,
+            matrix::edits::room_rights,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")
