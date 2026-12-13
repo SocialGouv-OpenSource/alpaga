@@ -27,12 +27,13 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Vérification de la session depuis un autre appareil (comparaison d’emojis) ou avec la clé de récupération | ✅ |
 | Équipes (espaces), canaux, messages directs, invitations, favoris, basse priorité | ✅ |
 | Sections personnelles de la barre latérale (créer, renommer, monter ou descendre, supprimer ; ranger un canal par son bouton « … » ou un clic droit), au format d’Element : les mêmes que dans Tchap web | ✅ |
-| Lecture, envoi en Markdown, réactions, accusés de lecture, non-lus et mentions | ✅ |
+| Lecture, envoi en Markdown, réactions, accusés de lecture, non-lus et mentions, réponses des fils comprises (comme dans Element) | ✅ |
 | Nouveau message : chercher une personne dans l’annuaire Tchap (« Aller à… », ou « Nouveau message » dans le menu du crayon et le « + » de Messages directs) ; comme dans Element, la conversation à deux qui existe déjà s’ouvre, sinon elle n’est créée qu’au premier message | ✅ |
 | Fils de discussion : lecture et réponse | ✅ |
+| Vue « Fils de discussion » : « Mes fils », ceux où l’on a participé dans tous les salons, nouvelles réponses en tête ; ou « Tous les fils » | ✅ |
 | Parcourir les canaux d’une équipe et les rejoindre | ✅ |
 | Repère « externes autorisés » (règle d’accès Tchap) | ✅ |
-| Recherche, mentions, vue « Fils » | ⚠️ limitées aux messages déjà chargés sur l’appareil |
+| Recherche, mentions récentes, « Tous les fils » | ⚠️ limitées aux messages déjà chargés sur l’appareil |
 | Messages enregistrés | ⚠️ gardés sur l’appareil, pas encore synchronisés |
 | Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
@@ -43,6 +44,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Thème clair, sombre ou celui du système (menu du compte, Apparence) ; sur Mac, barre de titre aux couleurs de l’application | ✅ |
 | La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio du canal et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
 | Liens Tchap (`tchap.gouv.fr`, `matrix.to`) vers un canal ou une personne : ouverts dans Alpaga, aussi collés dans « Aller à… » ; « Copier le lien du canal » | ✅ |
+| Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android pas encore distribué |
 | Pièces jointes et images (passage par l’antivirus de Tchap) | 🔜 |
 | Mentions avec autocomplétion | 🔜 |
 | Index de recherche complet, salons chiffrés compris | 🔜 |
@@ -62,7 +64,9 @@ Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation pa
 
 Les installateurs se téléchargent sur le [site d’Alpaga](https://gary-van-woerkens.github.io/alpaga-website/) ou sur la [page des versions](https://github.com/gary-van-woerkens/alpaga-website/releases) du dépôt public `alpaga-website`, sans compte GitHub.
 
-Ils ne portent pas encore de signature reconnue par macOS ou Windows : au premier lancement, le système demande une confirmation.
+Les nouveautés de chaque version sont décrites dans les [notes de version](CHANGELOG.md).
+
+Les installateurs ne portent pas encore de signature reconnue par macOS ou Windows : au premier lancement, le système demande une confirmation.
 
 **Mac** (Apple Silicon ou Intel, macOS 11 ou plus) : télécharger `Alpaga-macOS.dmg`, l’ouvrir et glisser Alpaga dans Applications.
 
@@ -95,6 +99,32 @@ npm run dev
 ```
 
 Puis ouvrir http://localhost:1420.
+
+## Contribuer
+
+Le travail se suit dans les tickets du dépôt et sur le board du projet. Chaque tâche a son ticket, découpé en sous-tickets quand elle est grosse. Une branche part de `main` pour un seul ticket, et sa PR le ferme (« Closes #N »).
+
+Chaque PR lance le workflow « Vérifications » (`.github/workflows/checks.yml`), sous Linux :
+
+- **interface** : `npm run build`, qui vérifie les types (`tsc`) puis construit avec Vite ;
+- **moteur**, seulement si `src-tauri/` a changé : `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` et `cargo test`.
+
+Une PR qui ne change que des fichiers Markdown n’est pas vérifiée. Le dépôt, privé sur un compte gratuit, ne peut pas bloquer la fusion d’une PR en échec : ne fusionner qu’une PR verte.
+
+Les minutes de CI sont comptées : lancer les mêmes vérifications en local avant de pousser. `cargo fmt` met le moteur en forme selon `src-tauri/rustfmt.toml` (lignes de 120 caractères au plus).
+
+```bash
+npm run build
+cargo fmt --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --locked
+```
+
+clippy ne compile que le code du système où il tourne : une alerte propre à Linux peut n’apparaître que dans la CI.
+
+Une PR qui change quelque chose pour les agents ajoute sa ligne dans la section « À venir » des [notes de version](CHANGELOG.md).
+
+Ni nom de collègue, ni identifiant Matrix, ni nom de salon, ni secret dans le dépôt, les tickets ou les captures d’écran : le mode démo n’a que des données fictives.
 
 ## Version mobile (iOS et Android)
 
@@ -236,6 +266,8 @@ Par exemple, pour la version 0.2.0 :
 
    La première commande change `package.json` et `package-lock.json` ; la seconde reporte la version de `src-tauri/Cargo.toml` dans `src-tauri/Cargo.lock`, sans toucher aux dépendances.
 
+   Dans `CHANGELOG.md`, la section « À venir » prend le titre « 0.2.0 — » suivi de la date ; une nouvelle section « À venir », vide, s’ouvre au-dessus.
+
 2. Committer, pousser sur `main`, puis poser le tag et le pousser :
 
    ```bash
@@ -254,7 +286,7 @@ Par exemple, pour la version 0.2.0 :
 
    Le script construit le `.dmg` universel, signé « ad hoc » comme en CI. Il le vérifie : signature, deux architectures, version du tag, macOS 11 au minimum. Puis il le dépose dans le brouillon, sous le nom `Alpaga-macOS.dmg`. Si le job `publication` n’a pas encore créé le brouillon, le script s’arrête après les vérifications : le relancer avec `--deposer` une fois le job fini (`outils/version-mac.sh v0.2.0 --deposer`).
 
-4. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/gary-van-woerkens/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Relire les notes, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
+4. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/gary-van-woerkens/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
 
 Les liens du site (`releases/latest/download/…`) mènent à la dernière version **publiée** : jamais à un brouillon ni à une préversion (« Set as a pre-release »). Tant que le brouillon n’est pas publié, ils restent sur la version précédente, ou ne mènent à rien avant la première.
 
