@@ -3,6 +3,7 @@
 // en se fermant, elle le rend à ce qui l'avait avant, comme le panneau de droite.
 
 import { useEffect, useRef, type RefObject } from "react";
+import { closeDrawer, drawerOpen, isNarrow, openDrawer } from "./drawer";
 
 const FOCUSABLE = [
   "a[href]",
@@ -48,6 +49,12 @@ if (typeof document !== "undefined") {
 
 /** Zone de saisie du canal ouvert ; à défaut, le premier contrôle du contenu. */
 export function focusComposer() {
+  // Tiroir ouvert (fenêtre très étroite) : le contenu n'est plus inerte qu'au rendu suivant.
+  if (drawerOpen()) {
+    closeDrawer();
+    setTimeout(focusComposer);
+    return;
+  }
   const main = document.querySelector<HTMLElement>("main");
   if (!main) return;
   (main.querySelector<HTMLElement>(".composer[data-draft] textarea") ?? focusables(main)[0])?.focus();
@@ -55,6 +62,8 @@ export function focusComposer() {
 
 /** Canal ouvert dans la colonne de gauche ; à défaut, le premier canal. */
 export function focusChannelList() {
+  // Fenêtre très étroite : la colonne est un tiroir fermé, qui prend le focus en s'ouvrant.
+  if (isNarrow() && !drawerOpen()) return openDrawer();
   const side = document.querySelector<HTMLElement>(".side");
   if (!side) return;
   (side.querySelector<HTMLElement>('[aria-current="page"]') ?? side.querySelector<HTMLElement>(".srow"))?.focus();
@@ -134,4 +143,14 @@ export function usePanelFocus(key: string | null) {
       giveBack(outsidePanel, outsideMenus);
     }
   }, [key]);
+  // Sur le téléphone, le panneau est une couche qui disparaît avec son contenu :
+  // le focus revient aussi quand il se démonte.
+  useEffect(
+    () => () => {
+      if (!open.current) return;
+      open.current = false;
+      giveBack(outsidePanel, outsideMenus);
+    },
+    [],
+  );
 }

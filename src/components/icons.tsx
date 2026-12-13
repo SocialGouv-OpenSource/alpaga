@@ -29,6 +29,11 @@ export const IconSearch = ({ size }: P) => (
     <path d="m20 20-3.5-3.5" />
   </Icon>
 );
+export const IconMenu = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M4 6h16M4 12h16M4 18h16" />
+  </Icon>
+);
 export const IconHash = ({ size }: P) => (
   <Icon size={size}>
     <path d="M5 9h14M5 15h14M10 3 8 21M16 3l-2 18" />
