@@ -24,7 +24,9 @@ Copier les cases d’une plateforme dans le ticket de la version, puis cocher. U
 
 Ce que ces essais ne savent pas : ce que prononce le lecteur d’écran, ses gestes, l’annonce d’un vrai message qui arrive, et la vraie app (WKWebView, WebView2, Android WebView). C’est l’objet de ce protocole.
 
-Certains écarts connus ont un essai « en attente », qui passera avec leur correction : #170 (titres et écrans du téléphone), #172 (menus et fenêtres au clavier). `ESSAIS_EN_ATTENTE=1 npm run test:navigateurs` les lance aussi.
+Les écarts connus de #172 (menus et fenêtres au clavier) ont des essais « en attente », qui passeront avec leur correction. `ESSAIS_EN_ATTENTE=1 npm run test:navigateurs` les lance aussi.
+
+L’[auto-évaluation RGAA](audit-rgaa.md) recense les autres écarts connus ; un passage avec les lecteurs d’écran la confirme ou la corrige.
 
 ## Préparation
 

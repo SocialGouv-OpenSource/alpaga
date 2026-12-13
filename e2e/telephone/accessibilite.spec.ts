@@ -3,7 +3,7 @@
 // le focus. Un lecteur d'écran lit dans l'ordre de cet arbre, en balayant.
 
 import type { Page } from "@playwright/test";
-import { enAttente, expect, focusDans, ouvrirDemo, quiALeFocus, sansNom, test } from "../outils";
+import { expect, focusDans, ouvrirDemo, quiALeFocus, sansNom, test } from "../outils";
 
 const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
 
@@ -96,10 +96,8 @@ test("actions d'un message, à l'appui long : fenêtre nommée, focus dedans, An
   await expect(feuille).toBeHidden();
 });
 
-// Après #170 (titres, écrans recouverts inertes, focus sur le titre) : retirer `enAttente`.
 test.describe("écrans et titres (#170)", () => {
   test("l'écran recouvert par un canal n'est plus lu ni atteint", async ({ page, depart }) => {
-    enAttente("#170");
     await ouvrirDemo(page, depart);
     await ouvrirGeneral(page);
     const exposes = await page.evaluate(() =>
@@ -111,7 +109,6 @@ test.describe("écrans et titres (#170)", () => {
   });
 
   test("à l'ouverture d'un canal, le focus va à son titre", async ({ page, depart }) => {
-    enAttente("#170");
     await ouvrirDemo(page, depart);
     const canal = await ouvrirGeneral(page);
     const titre = canal.getByRole("heading", { level: 1 });
@@ -122,7 +119,6 @@ test.describe("écrans et titres (#170)", () => {
   });
 
   test("un seul titre de niveau 1 par écran", async ({ page, depart }) => {
-    enAttente("#170");
     await ouvrirDemo(page, depart);
     const h1 = () =>
       page.evaluate(
