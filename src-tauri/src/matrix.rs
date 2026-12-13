@@ -22,21 +22,19 @@ use futures_util::{
 };
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState, SessionChange, ThreadingSupport,
-    media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
-    room::ListThreadsOptions,
     encryption::{
         BackupDownloadStrategy, EncryptionSettings, VerificationState,
         backups::BackupState,
         recovery::RecoveryState,
         verification::{
-            CancelInfo, SasState, SasVerification, Verification, VerificationRequest,
-            VerificationRequestState,
+            CancelInfo, SasState, SasVerification, Verification, VerificationRequest, VerificationRequestState,
         },
     },
+    media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
+    room::ListThreadsOptions,
     ruma::{
         EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedServerName, OwnedUserId, RoomId,
-        RoomOrAliasId, RoomVersionId,
-        ServerName, UserId,
+        RoomOrAliasId, RoomVersionId, ServerName, UserId,
         api::client::{
             account::request_openid_token,
             discovery::get_capabilities,
@@ -52,7 +50,6 @@ use matrix_sdk::{
         events::{
             AnyGlobalAccountDataEvent, AnyRoomAccountDataEvent, InitialStateEvent, StateEventType,
             key::verification::{VerificationMethod, cancel::CancelCode},
-            tag::{TagInfo, TagName},
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
@@ -64,6 +61,7 @@ use matrix_sdk::{
                 power_levels::{RoomPowerLevels, UserPowerLevel},
             },
             space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
+            tag::{TagInfo, TagName},
         },
         room::{JoinRuleSummary, RoomType},
         serde::{
@@ -80,9 +78,9 @@ use matrix_sdk_ui::{
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
     sync_service::SyncService,
     timeline::{
-        EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, Profile, RoomExt,
-        Timeline, TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem,
-        TimelineItemContent, TimelineReadReceiptTracking, VirtualTimelineItem,
+        EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, Profile, RoomExt, Timeline, TimelineDetails,
+        TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking,
+        VirtualTimelineItem,
     },
 };
 use sha2::{Digest, Sha256};
@@ -323,7 +321,7 @@ impl MatrixService {
             tracing::warn!("reprise de session impossible : {e:#}");
             storage::clear();
             self.set_state(SessionState::LoggedOut {
-                error: Some("Votre session a expiré. Reconnectez-vous.".into()),
+                error: Some("Votre session a expiré. Reconnectez-vous.".into())
             });
         }
     }
@@ -386,11 +384,8 @@ impl MatrixService {
     async fn sso_login(&self, client: &Client, cancel: &Notify) -> Result<()> {
         let state = storage::random_hex(16)?;
         let redirect = format!("{URL_SCHEME}://sso?state={state}");
-        let url = client
-            .matrix_auth()
-            .get_sso_login_url(&redirect, None)
-            .await
-            .context("adresse de la page de connexion")?;
+        let url =
+            client.matrix_auth().get_sso_login_url(&redirect, None).await.context("adresse de la page de connexion")?;
         let (callback, received) = oneshot::channel();
         *self.sso_wait.lock().unwrap() = Some(SsoWait { state, callback });
         self.app.opener().open_url(url, None::<&str>).context("ouverture du navigateur")?;
@@ -438,9 +433,8 @@ impl MatrixService {
     async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf) -> Result<()> {
         let user_id = client.user_id().context("identifiant utilisateur inconnu")?.to_string();
         self.set_state(SessionState::Syncing { user_id: user_id.clone() });
-        let sync = Arc::new(
-            SyncService::builder(client.clone()).build().await.context("démarrage de la synchronisation")?,
-        );
+        let sync =
+            Arc::new(SyncService::builder(client.clone()).build().await.context("démarrage de la synchronisation")?);
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
         // Bannières : le SDK évalue chaque événement reçu avec les règles de
         // notification du compte (mentions, mots-clés, salons en sourdine).
@@ -476,13 +470,8 @@ impl MatrixService {
             }
         });
         sync.start().await;
-        let display_name = client
-            .account()
-            .get_display_name()
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| localpart(&user_id));
+        let display_name =
+            client.account().get_display_name().await.ok().flatten().unwrap_or_else(|| localpart(&user_id));
         let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
         *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
         let tasks = vec![
@@ -491,8 +480,7 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().session_watch_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
         ];
-        *self.active.lock().await =
-            Some(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
+        *self.active.lock().await = Some(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
         Ok(())
     }
 
@@ -550,8 +538,7 @@ impl MatrixService {
                 user_id: me.user_id,
                 display_name: me.display_name,
                 avatar: me.avatar,
-                verified: verification == VerificationState::Verified
-                    || self.verified_here.load(Ordering::Relaxed),
+                verified: verification == VerificationState::Verified || self.verified_here.load(Ordering::Relaxed),
             });
         }
     }
@@ -684,11 +671,18 @@ impl MatrixService {
                     self.emit_verification(VerificationUpdate::Accepted);
                     match request.start_sas().await {
                         Ok(Some(ours)) => match self.follow_sas(&ours).await {
-                            Ok((changes, state)) => (sas, sas_changes, sas_state) = (Some(ours), Some(changes), Some(state)),
-                            Err(e) => return self.verification_failed(format!("La comparaison n'a pas pu démarrer ({e:#}).")),
+                            Ok((changes, state)) => {
+                                (sas, sas_changes, sas_state) = (Some(ours), Some(changes), Some(state))
+                            }
+                            Err(e) => {
+                                return self
+                                    .verification_failed(format!("La comparaison n'a pas pu démarrer ({e:#})."));
+                            }
                         },
                         Ok(None) => {}
-                        Err(e) => return self.verification_failed(format!("La comparaison n'a pas pu démarrer ({e}).")),
+                        Err(e) => {
+                            return self.verification_failed(format!("La comparaison n'a pas pu démarrer ({e})."));
+                        }
                     }
                 }
                 Some(VerificationRequestState::Transitioned { verification, .. }) => match verification {
@@ -697,7 +691,9 @@ impl MatrixService {
                     // cas (le SDK dit « lancée par nous » pour les deux, car c'est
                     // nous qui avons envoyé la demande).
                     Verification::SasV1(kept) => match self.follow_sas(&kept).await {
-                        Ok((changes, state)) => (sas, sas_changes, sas_state) = (Some(kept), Some(changes), Some(state)),
+                        Ok((changes, state)) => {
+                            (sas, sas_changes, sas_state) = (Some(kept), Some(changes), Some(state))
+                        }
                         Err(e) => {
                             return self.verification_failed(format!("La comparaison n'a pas pu démarrer ({e:#})."));
                         }
@@ -1161,7 +1157,12 @@ impl MatrixService {
         (unread, mentions)
     }
 
-    async fn build_rooms_update(&self, client: &Client, spaces: &SpaceService, rooms: &Vector<RoomListItem>) -> RoomsUpdate {
+    async fn build_rooms_update(
+        &self,
+        client: &Client,
+        spaces: &SpaceService,
+        rooms: &Vector<RoomListItem>,
+    ) -> RoomsUpdate {
         let filters = spaces.space_filters().await;
         let mut teams = Vec::new();
         let mut membership: HashMap<String, Vec<String>> = HashMap::new();
@@ -1216,16 +1217,9 @@ impl MatrixService {
                 }
             };
             let counts = room.unread_notification_counts();
-            let name = room
-                .cached_display_name()
-                .map(|n| n.to_string())
-                .or_else(|| room.name())
-                .unwrap_or_else(|| id.clone());
-            let peer = if targets.len() == 1 {
-                targets.iter().next().map(|t| t.as_str().to_owned())
-            } else {
-                None
-            };
+            let name =
+                room.cached_display_name().map(|n| n.to_string()).or_else(|| room.name()).unwrap_or_else(|| id.clone());
+            let peer = if targets.len() == 1 { targets.iter().next().map(|t| t.as_str().to_owned()) } else { None };
             // Message direct sans avatar propre : celui de l'autre personne.
             let mut avatar = room.avatar_url().map(|url| url.to_string());
             if avatar.is_none()
@@ -1514,14 +1508,16 @@ impl MatrixService {
             initial_state.push(InitialStateEvent::new(space.room_id().to_owned(), parent).to_raw_any());
             if team_only {
                 let allow = vec![AllowRule::room_membership(space.room_id().to_owned())];
-                initial_state
-                    .push(InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::restricted(allow)).to_raw_any());
+                initial_state.push(
+                    InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::restricted(allow)).to_raw_any(),
+                );
                 room_version = restricted_room_version(&client).await?;
             }
         }
         if !team_only {
-            initial_state
-                .push(InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::new(JoinRule::Invite)).to_raw_any());
+            initial_state.push(
+                InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::new(JoinRule::Invite)).to_raw_any(),
+            );
         }
 
         let mut request = create_room::v3::Request::new();
@@ -1635,9 +1631,8 @@ impl MatrixService {
         // Tchap refuse toute invitation de plus dans une conversation privée.
         let direct = rule == Some("direct");
         let forum = matches!(room.join_rule(), Some(JoinRule::Public));
-        let may_change_rule = levels
-            .as_ref()
-            .is_some_and(|l| l.user_can_send_state(&me, StateEventType::from(ACCESS_RULES_EVENT)));
+        let may_change_rule =
+            levels.as_ref().is_some_and(|l| l.user_can_send_state(&me, StateEventType::from(ACCESS_RULES_EVENT)));
         Ok(Members {
             members,
             can_invite: !direct && levels.as_ref().is_none_or(|l| l.user_can_invite(&me)),
@@ -1659,9 +1654,7 @@ impl MatrixService {
             "member" => room.power_levels().await.context("lecture des droits")?.users_default,
             _ => return Err(anyhow!("rôle inconnu : {role}")),
         };
-        room.update_power_levels(vec![(&user_id, level)])
-            .await
-            .context("Tchap a refusé le changement de rôle")?;
+        room.update_power_levels(vec![(&user_id, level)]).await.context("Tchap a refusé le changement de rôle")?;
         Ok(())
     }
 
@@ -1753,9 +1746,11 @@ impl MatrixService {
             Err(error) => {
                 tracing::warn!("recherche par e-mail : {error:#}");
                 let localpart = email.replacen('@', "-", 1);
-                let in_directory = client.search_users(&localpart, 10).await.ok().and_then(|r| {
-                    r.results.into_iter().map(|u| u.user_id).find(|id| id.localpart() == localpart)
-                });
+                let in_directory = client
+                    .search_users(&localpart, 10)
+                    .await
+                    .ok()
+                    .and_then(|r| r.results.into_iter().map(|u| u.user_id).find(|id| id.localpart() == localpart));
                 match in_directory {
                     Some(user_id) => Some(user_id),
                     None => return Err(error.context("recherche par adresse e-mail impossible pour l'instant")),
@@ -2078,9 +2073,8 @@ impl MatrixService {
 
     async fn timeline(self: &Arc<Self>, room_id: &str, thread: Option<&str>) -> Result<Arc<Timeline>> {
         let key = Self::key(room_id, thread);
-        let existing = |guard: &Option<Active>| {
-            guard.as_ref().and_then(|a| a.timelines.get(&key).map(|h| h.timeline.clone()))
-        };
+        let existing =
+            |guard: &Option<Active>| guard.as_ref().and_then(|a| a.timelines.get(&key).map(|h| h.timeline.clone()));
         if let Some(timeline) = existing(&*self.active.lock().await) {
             return Ok(timeline);
         }
@@ -2232,12 +2226,10 @@ impl MatrixService {
     /// Renvoie la timeline ouverte d'un canal ou d'un fil, quand des noms ou
     /// des nombres de réponses sont arrivés entre-temps.
     async fn reemit(self: &Arc<Self>, room_id: &str, thread: Option<&str>) {
-        let timeline = self
-            .active
-            .lock()
-            .await
-            .as_ref()
-            .and_then(|active| active.timelines.get(&Self::key(room_id, thread)).map(|handle| handle.timeline.clone()));
+        let timeline =
+            self.active.lock().await.as_ref().and_then(|active| {
+                active.timelines.get(&Self::key(room_id, thread)).map(|handle| handle.timeline.clone())
+            });
         if let Some(timeline) = timeline {
             let items = timeline.items().await;
             self.emit_timeline(&timeline, thread, &items);
@@ -2345,15 +2337,17 @@ impl MatrixService {
 
     pub async fn timeline_paginate(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<bool> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        Ok(timeline.paginate_backwards(40).await.context("chargement de l'historique")?)
+        timeline.paginate_backwards(40).await.context("chargement de l'historique")
     }
 
-    pub async fn send_message(self: Arc<Self>, room_id: String, thread_root: Option<String>, body: String) -> Result<()> {
+    pub async fn send_message(
+        self: Arc<Self>,
+        room_id: String,
+        thread_root: Option<String>,
+        body: String,
+    ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        timeline
-            .send(RoomMessageEventContent::text_markdown(body).into())
-            .await
-            .context("envoi du message")?;
+        timeline.send(RoomMessageEventContent::text_markdown(body).into()).await.context("envoi du message")?;
         Ok(())
     }
 
@@ -2533,11 +2527,7 @@ async fn email_server(client: &Client, email: &str) -> Result<String> {
     let response = client.http_client().raw().get(url).send().await.context("serveur Tchap injoignable")?;
     let text = response.error_for_status().context("serveur Tchap")?.text().await?;
     let value: serde_json::Value = serde_json::from_str(&text).context("réponse illisible du serveur Tchap")?;
-    value
-        .get("hs")
-        .and_then(|h| h.as_str())
-        .map(str::to_owned)
-        .context("aucun serveur Tchap pour cette adresse")
+    value.get("hs").and_then(|h| h.as_str()).map(str::to_owned).context("aucun serveur Tchap pour cette adresse")
 }
 
 /// Niveaux de pouvoir d'un salon, tels que la synchro les a reçus. Sans eux,
@@ -2739,10 +2729,9 @@ fn map_event(
                     (kind, message.body().to_owned())
                 }
                 MsgLikeKind::Redacted => ("redacted", "Message supprimé".to_owned()),
-                MsgLikeKind::UnableToDecrypt(_) => (
-                    "utd",
-                    "Message chiffré : la clé n’est pas encore disponible sur cet appareil.".to_owned(),
-                ),
+                MsgLikeKind::UnableToDecrypt(_) => {
+                    ("utd", "Message chiffré : la clé n’est pas encore disponible sur cet appareil.".to_owned())
+                }
                 MsgLikeKind::Sticker(_) => ("other", "Autocollant".to_owned()),
                 MsgLikeKind::Poll(_) => ("other", "Sondage (bientôt pris en charge)".to_owned()),
                 _ => return None,
@@ -2809,11 +2798,7 @@ fn map_event(
         reactions: event
             .reactions()
             .iter()
-            .map(|(key, senders)| Reaction {
-                key: key.clone(),
-                count: senders.len(),
-                mine: senders.contains_key(own),
-            })
+            .map(|(key, senders)| Reaction { key: key.clone(), count: senders.len(), mine: senders.contains_key(own) })
             .collect(),
         thread,
         send_state,
@@ -2868,13 +2853,20 @@ mod tests {
         .unwrap();
         assert_eq!(bundled_thread_count(&root), Some(3));
         let plain: Raw<serde_json::Value> =
-            Raw::from_json_string(r#"{"type":"m.room.message","event_id":"$b","unsigned":{"age":12}}"#.to_owned()).unwrap();
+            Raw::from_json_string(r#"{"type":"m.room.message","event_id":"$b","unsigned":{"age":12}}"#.to_owned())
+                .unwrap();
         assert_eq!(bundled_thread_count(&plain), None);
     }
 
     #[test]
     fn pinned_link_title_cannot_inject_html() {
-        assert_eq!(escape_html(r#"Notes <b>"R&D"</b> d'équipe"#), "Notes &lt;b&gt;&quot;R&amp;D&quot;&lt;/b&gt; d&#39;équipe");
-        assert_eq!(escape_html("https://docs.numerique.gouv.fr/docs/a?b=1&c=2"), "https://docs.numerique.gouv.fr/docs/a?b=1&amp;c=2");
+        assert_eq!(
+            escape_html(r#"Notes <b>"R&D"</b> d'équipe"#),
+            "Notes &lt;b&gt;&quot;R&amp;D&quot;&lt;/b&gt; d&#39;équipe"
+        );
+        assert_eq!(
+            escape_html("https://docs.numerique.gouv.fr/docs/a?b=1&c=2"),
+            "https://docs.numerique.gouv.fr/docs/a?b=1&amp;c=2"
+        );
     }
 }
