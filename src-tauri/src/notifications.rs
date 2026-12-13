@@ -36,7 +36,7 @@ use tauri::{
 };
 use tauri_plugin_notification::NotificationExt;
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(desktop)]
 use crate::icons;
 use crate::model::RoomsUpdate;
 
