@@ -25,8 +25,8 @@ use serde::Serialize;
 use tauri::Emitter;
 
 use super::{
-    Arc, Client, Context, Duration, EventId, HashMap, HashSet, Instant, ListThreadsOptions, MatrixService,
-    MessageType, Ordering, Raw, Result, Room, RoomId, StdMutex, StreamExt, UserId, fallback_name,
+    Arc, Client, Context, Duration, EventId, HashMap, HashSet, Instant, ListThreadsOptions, MatrixService, MessageType,
+    Ordering, Raw, Result, Room, RoomId, StdMutex, StreamExt, UserId, fallback_name,
 };
 use crate::model::{Message, ThreadInfo};
 
@@ -235,9 +235,8 @@ impl MatrixService {
             return false;
         }
         let mut rooms = self.participated.rooms.lock().unwrap();
-        let changed = rooms
-            .get(room.room_id().as_str())
-            .is_none_or(|known| fingerprint(&known.threads) != fingerprint(&threads));
+        let changed =
+            rooms.get(room.room_id().as_str()).is_none_or(|known| fingerprint(&known.threads) != fingerprint(&threads));
         rooms.insert(room.room_id().to_string(), RoomThreads { stamp, fetched: Instant::now(), threads });
         changed
     }
