@@ -489,7 +489,7 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().session_watch_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
-            tauri::async_runtime::spawn(self.clone().send_queue_task(client.clone(), sync.clone())),
+            tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
         ];
         *self.active.lock().await = Some(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
         Ok(())

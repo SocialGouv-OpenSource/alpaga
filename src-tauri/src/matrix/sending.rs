@@ -1,11 +1,18 @@
-//! File d'envoi des salons (#159). Après une erreur réseau ou serveur (5xx),
-//! trois essais passés, le SDK met en pause la file du salon : plus rien n'en
-//! part, ni message, ni modification, ni suppression, ni réaction. Il compte sur
-//! l'app pour la relancer. Le moteur la relance :
-//! - quand la synchronisation tourne de nouveau sans erreur depuis 2 s : au
-//!   démarrage, ce qui renvoie aussi ce qui restait en file, et au retour du
-//!   serveur après une coupure (mode hors ligne de la synchronisation). Les 2 s
-//!   écartent une synchronisation qui échoue et repart en boucle ;
+//! Après une coupure (#159) : la synchronisation et la file d'envoi repartent.
+//!
+//! La synchronisation est en mode hors ligne : quand une requête échoue, elle
+//! attend que le serveur réponde de nouveau (`/versions`), puis repart. Si elle
+//! retombe aussitôt (moins de 2 s), le serveur répond mais refuse la
+//! synchronisation : le SDK la relancerait sans délai, en boucle, des
+//! centaines de fois par seconde. Le moteur l'arrête alors, et la relance après
+//! un délai qui double (5 s, puis jusqu'à 1 min).
+//!
+//! Après une erreur réseau ou serveur (5xx), trois essais passés, le SDK met
+//! en pause la file d'envoi du salon : plus rien n'en part, ni message, ni
+//! modification, ni suppression, ni réaction. Il compte sur l'app pour la
+//! relancer. Le moteur la relance :
+//! - quand la synchronisation tourne depuis 2 s sans erreur : au démarrage, ce
+//!   qui renvoie aussi ce qui restait en file, et au retour du serveur ;
 //! - après un délai qui double à chaque nouvel échec (5 s, puis jusqu'à 1 min),
 //!   pour une coupure trop courte pour arrêter la synchronisation ;
 //! - à chaque envoi de l'utilisateur dans le salon.
@@ -21,7 +28,7 @@ use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
 use super::{Arc, MatrixService};
 
-/// Premier délai avant de relancer une file en pause.
+/// Premier délai avant une relance.
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 /// Délai le plus long entre deux relances.
 const LAST_RETRY: Duration = Duration::from_secs(60);
@@ -37,29 +44,44 @@ pub(super) fn wake(room: &Room) {
 }
 
 impl MatrixService {
-    /// Relance les files en pause : voir le haut du module.
-    pub(super) async fn send_queue_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>) {
+    /// Après une coupure : voir le haut du module.
+    pub(super) async fn recovery_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>) {
         let mut errors = client.send_queue().subscribe_errors();
         let mut updates = client.send_queue().subscribe();
         let mut states = sync.state();
         let mut state = Some(states.get());
-        // Fin des 2 s de synchronisation sans erreur, tant qu'elle tourne.
+        // Depuis quand la synchronisation tourne ; fin de ses 2 premières secondes.
+        let mut running_since: Option<Instant> = None;
         let mut stable_at: Option<Instant> = None;
-        let mut running = false;
-        let mut delay = FIRST_RETRY;
-        let mut retry: Option<Instant> = None;
+        // Relance de la synchronisation arrêtée après une reprise ratée.
+        let mut sync_delay = FIRST_RETRY;
+        let mut sync_restart: Option<Instant> = None;
+        // Relance des files d'envoi en pause.
+        let mut queue_delay = FIRST_RETRY;
+        let mut queue_retry: Option<Instant> = None;
         loop {
-            if let Some(current) = state.take() {
-                let now_running = matches!(current, State::Running);
-                if now_running && !running {
-                    stable_at = Some(Instant::now() + SYNC_STABLE);
-                } else if !now_running {
+            match state.take() {
+                Some(State::Running) => {
+                    if running_since.is_none() {
+                        running_since = Some(Instant::now());
+                        stable_at = Some(Instant::now() + SYNC_STABLE);
+                    }
+                }
+                Some(State::Offline) if running_since.is_some_and(|since| since.elapsed() < SYNC_STABLE) => {
+                    // Reprise ratée aussitôt : arrêt, puis relance après un délai.
+                    tracing::warn!("synchronisation refusée dès sa reprise : nouvel essai dans {sync_delay:?}");
+                    running_since = None;
+                    stable_at = None;
+                    sync.stop().await;
+                    schedule(&mut sync_restart, &mut sync_delay);
+                }
+                Some(_) => {
+                    running_since = None;
                     stable_at = None;
                 }
-                running = now_running;
+                None => {}
             }
-            let retry_at = retry;
-            let stable = stable_at;
+            let (stable, queue_at, restart_at) = (stable_at, queue_retry, sync_restart);
             tokio::select! {
                 next = states.next() => match next {
                     Some(next) => state = Some(next),
@@ -67,26 +89,36 @@ impl MatrixService {
                 },
                 error = errors.recv() => match error {
                     // Une file vient de se mettre en pause.
-                    Ok(error) if error.is_recoverable => schedule(&mut retry, &mut delay),
+                    Ok(error) if error.is_recoverable => schedule(&mut queue_retry, &mut queue_delay),
                     Ok(_) => {}
-                    Err(RecvError::Lagged(_)) => schedule(&mut retry, &mut delay),
+                    Err(RecvError::Lagged(_)) => schedule(&mut queue_retry, &mut queue_delay),
                     Err(RecvError::Closed) => return,
                 },
                 update = updates.recv() => match update {
                     // Un envoi est passé : la prochaine coupure repart du premier délai.
-                    Ok(SendQueueUpdate { update: RoomSendQueueUpdate::SentEvent { .. }, .. }) => delay = FIRST_RETRY,
+                    Ok(SendQueueUpdate { update: RoomSendQueueUpdate::SentEvent { .. }, .. }) => {
+                        queue_delay = FIRST_RETRY;
+                    }
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return,
                 },
                 () = wait_until(stable) => {
                     stable_at = None;
-                    delay = FIRST_RETRY;
-                    retry = None;
+                    sync_delay = FIRST_RETRY;
+                    queue_delay = FIRST_RETRY;
+                    queue_retry = None;
                     client.send_queue().set_enabled(true).await;
                 }
-                () = wait_until(retry_at) => {
-                    retry = None;
+                () = wait_until(queue_at) => {
+                    queue_retry = None;
                     client.send_queue().set_enabled(true).await;
+                }
+                () = wait_until(restart_at) => {
+                    sync_restart = None;
+                    // Pas relancée entre-temps (retour au premier plan du téléphone).
+                    if matches!(sync.state().get(), State::Idle) {
+                        sync.start().await;
+                    }
                 }
             }
         }
