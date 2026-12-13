@@ -1282,46 +1282,6 @@ button.head-members.on {
   color: var(--muted);
   text-align: center;
 }
-/* Modification d'un de ses messages : bandeau en tête de la zone de saisie,
-   message visé mis en avant dans la liste. */
-.composer.is-editing {
-  border-color: var(--accent-line);
-}
-.composer-editing {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 6px 0 12px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--link-hover);
-}
-.composer-editing-hint {
-  font-weight: 400;
-  color: var(--muted);
-}
-.composer-editing .icon-btn {
-  margin-left: auto;
-  width: 24px;
-  height: 24px;
-}
-.msg.editing {
-  background: var(--primary-soft);
-}
-.msg.editing .readers {
-  --ring: var(--primary-soft);
-}
-/* Aperçu du message dans la confirmation de suppression : trois lignes au plus. */
-.delete-preview {
-  margin: 0 0 12px;
-  padding: 6px 12px;
-  border-left: 3px solid var(--line);
-  color: var(--muted);
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-}
 
 /* Invitation */
 .invite {
@@ -2581,4 +2541,133 @@ button.head-members.on {
 .segmented button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
+}
+
+/* =====================================================================
+   #21 Modifier et supprimer ses messages
+   Préparé par DESIGN : à ajouter à la fin de src/styles.css. Balisage de
+   référence : reference-maquette.tsx ; explications : LISEZ-MOI.md.
+   ===================================================================== */
+
+/* Menu « Plus d’actions » ouvert : le message garde son survol et sa barre. */
+.msg.menu-open {
+  background: var(--msg-hover);
+}
+.msg.menu-open .acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+.acts .icon-btn[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+/* Le menu : `.menu.menu-pop.msg-menu`, en position fixe sous le bouton « ⋯ », son bord
+   droit aligné sur celui du bouton (au-dessus du bouton s’il n’a pas la place dessous). */
+.menu.msg-menu {
+  width: 220px;
+}
+
+/* Modification sur place : la zone de saisie (même composant, en mode modification)
+   remplace le texte du message ; Échap annule, Entrée enregistre. */
+.msg.editing {
+  background: var(--selected);
+}
+.msg.editing .acts {
+  display: none;
+}
+.msg-edit {
+  margin: 4px 0 2px;
+}
+.msg-edit .composer-wrap {
+  padding: 0;
+}
+.msg-edit .composer textarea {
+  min-height: 40px;
+}
+.msg-edit .composer-bar .btn {
+  flex: none;
+}
+.msg-edit .composer-bar .btn + .btn {
+  margin-left: 4px;
+}
+
+/* Confirmation de la suppression : fenêtre étroite (role="alertdialog"), rappel du
+   message, bouton rouge ; le focus part sur « Annuler ». */
+.dialog.dialog-confirm {
+  width: 440px;
+}
+.dialog-confirm .dialog-body > p {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.confirm-quote {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--msg-hover);
+}
+.confirm-quote-body {
+  flex: 1;
+  min-width: 0;
+}
+.confirm-quote-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+.confirm-quote-meta strong {
+  font-weight: 700;
+}
+.confirm-quote-meta time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.confirm-quote-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+/* Téléphone : « Modifier » et « Supprimer » dans la feuille du message (appui long) ;
+   la modification se fait dans la zone de saisie du bas, sous un bandeau. */
+.m-sheet-item.danger {
+  color: var(--danger-text);
+}
+.composer-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px 6px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 13px;
+  color: var(--muted);
+}
+.composer-context > svg {
+  flex: none;
+  color: var(--primary);
+}
+.composer-context .ellipsis {
+  flex: 1;
+  min-width: 0;
+}
+.composer-context strong {
+  font-weight: 600;
+  color: var(--text);
+}
+/* Anneau des avatars de lecture : la couleur du fond du message. */
+.msg.menu-open .readers {
+  --ring: var(--msg-hover);
+}
+.msg.editing .readers {
+  --ring: var(--selected);
 }

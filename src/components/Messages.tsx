@@ -1,12 +1,14 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
-import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { formatDay, formatRelative, formatTime, frenchList, plural, sameDay, stripReplyFallback } from "../lib/format";
 import { RichBody, type MessageLink } from "../lib/markdown";
 import {
   askDelete,
   canDelete,
   canEdit,
+  copyMessageLink,
+  copyMessageText,
   react,
   savedKey,
   setPinned,
@@ -17,9 +19,23 @@ import {
   useStore,
 } from "../lib/store";
 import type { Message } from "../lib/types";
-import { IconBookmark, IconFile, IconLock, IconPen, IconPin, IconReply, IconThumb, IconTrash } from "./icons";
+import { IS_MOBILE } from "../mobile/platform";
+import { Composer } from "./Composer";
+import {
+  IconBookmark,
+  IconCopy,
+  IconFile,
+  IconLink,
+  IconLock,
+  IconMore,
+  IconPen,
+  IconPin,
+  IconReply,
+  IconThumb,
+  IconTrash,
+} from "./icons";
 import { LinkCards } from "./Suite";
-import { Avatar } from "./ui";
+import { Avatar, useMenu } from "./ui";
 
 const GROUP_WINDOW = 5 * 60 * 1000;
 
@@ -144,6 +160,120 @@ function Readers({ m }: { m: Message }) {
   );
 }
 
+/** Largeur du menu d’un message (`.msg-menu`). */
+const MSG_MENU_WIDTH = 220;
+
+/** Bouton « ⋯ » de la barre d’actions et son menu : modifier, copier le texte ou le lien, supprimer. */
+function MessageMenu({
+  m,
+  roomId,
+  threadRoot,
+  menu,
+}: {
+  m: Message;
+  roomId: string;
+  threadRoot: string | null;
+  menu: ReturnType<typeof useMenu>;
+}) {
+  const { open, setOpen, ref } = menu;
+  const deletable = useStore((s) => canDelete(s, roomId, m));
+  const editable = canEdit(m);
+  // Menu fixe, sous le bouton, bord droit aligné ; au-dessus s’il n’a pas la place dessous.
+  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const button = useRef<HTMLButtonElement>(null);
+  /** Ouvert au clavier : le focus va sur la première entrée. */
+  const byKeyboard = useRef(false);
+  const items = (editable ? 1 : 0) + (m.body ? 1 : 0) + (m.eventId ? 1 : 0) + (deletable ? 1 : 0);
+  const height = items * 36 + (deletable ? 9 : 0) + 14;
+
+  useEffect(() => {
+    if (!open) return;
+    if (byKeyboard.current) ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    // Échap ferme le menu, et seulement lui : ni le fil (raccourci global de App) ni une modification.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (ref.current?.contains(document.activeElement)) button.current?.focus();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, [open, ref, setOpen]);
+
+  const pick = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
+  const eventId = m.eventId;
+  return (
+    <div ref={ref}>
+      <button
+        ref={button}
+        type="button"
+        className="icon-btn"
+        aria-label="Plus d’actions"
+        title="Plus d’actions"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          const below = box.bottom + 4 + height < window.innerHeight - 8;
+          setPos({
+            left: Math.max(8, box.right - MSG_MENU_WIDTH),
+            top: below ? box.bottom + 4 : Math.max(8, box.top - 4 - height),
+          });
+          byKeyboard.current = e.detail === 0;
+          setOpen(!open);
+        }}
+      >
+        <IconMore />
+      </button>
+      {open && (
+        <div className="menu menu-pop msg-menu" role="menu" aria-label="Actions du message" style={pos}>
+          {editable && (
+            <button type="button" role="menuitem" className="menu-item" onClick={pick(() => startEdit(roomId, threadRoot, m))}>
+              <IconPen />
+              Modifier
+            </button>
+          )}
+          {m.body && (
+            <button type="button" role="menuitem" className="menu-item" onClick={pick(() => void copyMessageText(m))}>
+              <IconCopy />
+              Copier le texte
+            </button>
+          )}
+          {eventId && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={pick(() => void copyMessageLink(roomId, eventId))}
+            >
+              <IconLink />
+              Copier le lien
+            </button>
+          )}
+          {deletable && (
+            <>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item menu-danger"
+                onClick={pick(() => askDelete(roomId, threadRoot, m))}
+              >
+                <IconTrash />
+                Supprimer
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface ItemProps {
   m: Message;
   grouped: boolean;
@@ -162,14 +292,15 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   const pinned = useStore((s) => !!m.eventId && !!s.pins[roomId]?.items.some((p) => p.eventId === m.eventId));
   const canPin = useStore((s) => !!s.pins[roomId]?.canPin) && !!m.eventId && PINNABLE.has(m.kind);
   const canAct = !!m.eventId && m.kind !== "redacted";
-  const deletable = useStore((s) => canDelete(s, roomId, m));
   const editingThis = useStore((s) => !!m.eventId && s.editing[tlKey(roomId, threadRoot)]?.eventId === m.eventId);
+  const menu = useMenu();
   const classes = [
     "msg",
     grouped && "grouped",
     m.highlighted && "highlight",
     m.sendState === "sending" && "pending",
     editingThis && "editing",
+    menu.open && "menu-open",
   ]
     .filter(Boolean)
     .join(" ");
@@ -230,7 +361,14 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             )}
           </div>
         )}
-        <MessageContent m={m} />
+        {/* Sur téléphone, la modification se fait dans la zone de saisie du bas. */}
+        {editingThis && !IS_MOBILE ? (
+          <div className="msg-edit">
+            <Composer draftKey={tlKey(roomId, threadRoot)} label="Modifier le message" placeholder="" inPlace />
+          </div>
+        ) : (
+          <MessageContent m={m} />
+        )}
         {m.sendState && (
           <div className={`msg-state ${m.sendState}`}>
             {m.sendState === "sending" ? "Envoi…" : "Échec de l’envoi"}
@@ -288,28 +426,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
           >
             <IconBookmark />
           </button>
-          {canEdit(m) && (
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Modifier"
-              title="Modifier (flèche du haut dans une zone de saisie vide)"
-              onClick={() => startEdit(roomId, threadRoot, m)}
-            >
-              <IconPen />
-            </button>
-          )}
-          {deletable && (
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Supprimer"
-              title="Supprimer"
-              onClick={() => askDelete(roomId, threadRoot, m)}
-            >
-              <IconTrash />
-            </button>
-          )}
+          <MessageMenu m={m} roomId={roomId} threadRoot={threadRoot} menu={menu} />
         </div>
       )}
     </div>

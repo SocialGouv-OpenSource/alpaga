@@ -48,11 +48,11 @@ const SYSTEM_COPY_FEEDBACK = IS_ANDROID && Number(/Android (\d+)/.exec(navigator
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
 
-function Action({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+function Action({ icon, label, onClick, danger }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
   return (
     <button
       type="button"
-      className="m-sheet-item"
+      className={`m-sheet-item${danger ? " danger" : ""}`}
       onClick={() => {
         closeSheet();
         onClick();
@@ -125,6 +125,9 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           }
         />
       )}
+      {canEdit(m) && (
+        <Action icon={<IconPen size={20} />} label="Modifier" onClick={() => startEdit(sheet.roomId, threadRoot, m)} />
+      )}
       {canAct && (
         <Action
           icon={<IconBookmark size={20} />}
@@ -132,11 +135,13 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           onClick={() => toggleSaved(sheet.roomId, threadRoot, m)}
         />
       )}
-      {canEdit(m) && (
-        <Action icon={<IconPen size={20} />} label="Modifier" onClick={() => startEdit(sheet.roomId, threadRoot, m)} />
-      )}
       {deletable && (
-        <Action icon={<IconTrash size={20} />} label="Supprimer" onClick={() => askDelete(sheet.roomId, threadRoot, m)} />
+        <Action
+          icon={<IconTrash size={20} />}
+          label="Supprimer"
+          danger
+          onClick={() => askDelete(sheet.roomId, threadRoot, m)}
+        />
       )}
     </>
   );

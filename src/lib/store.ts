@@ -5,7 +5,7 @@ import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
 import { errorText, fold, stripReplyFallback } from "./format";
 import { isTauri, openExternal } from "./links";
-import { isExternalUser, isPermalinkTo, nameFromId, roomPermalink, type Permalink } from "./permalinks";
+import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
 import { createTauriBackend } from "./tauri";
 import type {
   Account,
@@ -83,7 +83,10 @@ export interface Deleting {
   threadRoot: string | null;
   eventId: string;
   own: boolean;
+  sender: string;
   senderName: string;
+  senderAvatar: string | null;
+  ts: number;
   body: string;
 }
 
@@ -939,7 +942,10 @@ export function askDelete(roomId: string, threadRoot: string | null, m: Message)
     threadRoot,
     eventId: m.eventId,
     own: m.own,
+    sender: m.sender,
     senderName: m.senderName,
+    senderAvatar: m.senderAvatar,
+    ts: m.ts,
     body: stripReplyFallback(m.body),
   };
   setState({ deleting, modal: "delete-message", modalRoom: roomId });
@@ -1400,6 +1406,24 @@ export async function copyChannelLink(roomId: string) {
   try {
     await copyText(roomPermalink(roomId));
     notify("Lien du canal copié : collé dans un document, il ouvre le canal dans Tchap.");
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+export async function copyMessageText(m: Message) {
+  try {
+    await copyText(stripReplyFallback(m.body));
+    notify("Texte copié.");
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+export async function copyMessageLink(roomId: string, eventId: string) {
+  try {
+    await copyText(messagePermalink(roomId, eventId));
+    notify("Lien du message copié : collé dans un document, il ouvre le message dans Tchap.");
   } catch (e) {
     notify(errorText(e));
   }

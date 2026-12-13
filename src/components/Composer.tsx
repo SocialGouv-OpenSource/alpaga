@@ -3,20 +3,35 @@
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
 import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { plainPreview } from "../lib/format";
 import { cancelEdit, editLast, saveEdit, setDraft, setEditText, useStore } from "../lib/store";
-import { IconAt, IconClip, IconClose, IconCode, IconLink, IconList, IconListOrdered, IconPen, IconQuote } from "./icons";
+import { IS_MOBILE } from "../mobile/platform";
+import {
+  IconAt,
+  IconCheck,
+  IconClip,
+  IconClose,
+  IconCode,
+  IconLink,
+  IconList,
+  IconListOrdered,
+  IconPen,
+  IconQuote,
+} from "./icons";
 import { IS_MAC } from "./Navigation";
 
 interface Props {
   draftKey: string;
   label: string;
   placeholder: string;
-  onSend: (body: string) => void;
+  onSend?: (body: string) => void;
   /** Donne le focus quand cette valeur change (changement de canal, ouverture d'un fil). */
   focusKey?: string;
   /** Timeline de la zone de saisie : permet de modifier ses messages (flèche du haut). */
   roomId?: string;
   threadRoot?: string | null;
+  /** Modification sur place d'un message, au bureau : la zone de saisie remplace son texte. */
+  inPlace?: boolean;
 }
 
 /** Écran tactile : Entrée va à la ligne (bouton Envoyer) et le clavier ne s’ouvre pas d’office. */
@@ -25,10 +40,26 @@ const TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)
 /** Raccourci affiché dans les infobulles, selon le système. */
 const keys = (mac: string, other: string) => (IS_MAC ? mac : other);
 
-export function Composer({ draftKey, label, placeholder, onSend, focusKey, roomId, threadRoot = null }: Props) {
+/** Fin d'une modification sur place : le focus revient à la zone de saisie du bas. */
+const backToComposer = (key: string) =>
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLTextAreaElement>(`.composer[data-draft="${CSS.escape(key)}"] textarea`)?.focus(),
+  );
+
+export function Composer({
+  draftKey,
+  label,
+  placeholder,
+  onSend,
+  focusKey,
+  roomId,
+  threadRoot = null,
+  inPlace = false,
+}: Props) {
   const draft = useStore((s) => s.drafts[draftKey] ?? "");
-  // Modification d'un de ses messages : son texte prend la place du brouillon, qui attend.
-  const editing = useStore((s) => s.editing[draftKey]);
+  // Modification d'un de ses messages : sur place au bureau ; sur téléphone, dans la zone
+  // du bas, où son texte prend la place du brouillon, qui attend.
+  const editing = useStore((s) => (inPlace || IS_MOBILE ? s.editing[draftKey] : undefined));
   const value = editing ? editing.text : draft;
   const setValue = (next: string) => (editing ? setEditText(draftKey, next) : setDraft(draftKey, next));
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -45,14 +76,16 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey, roomI
     if (focusKey !== undefined && !TOUCH) ref.current?.focus();
   }, [focusKey]);
 
-  // Modification qui commence : focus et curseur à la fin, au doigt aussi (on vient de la demander).
+  // Modification qui commence : focus et curseur à la fin, au doigt aussi (on vient de la
+  // demander). Sur place, le message vient à l'écran (flèche du haut).
   const editedId = editing?.eventId;
   useEffect(() => {
     const el = ref.current;
     if (!editedId || !el) return;
-    el.focus();
+    if (inPlace) el.closest(".msg")?.scrollIntoView({ block: "nearest" });
+    el.focus({ preventScroll: inPlace });
     el.setSelectionRange(el.value.length, el.value.length);
-  }, [editedId]);
+  }, [editedId, inPlace]);
 
   const selection = () => {
     const el = ref.current;
@@ -127,22 +160,32 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey, roomI
     replace(value.slice(0, a) + text + value.slice(b), a + text.length);
   };
 
+  const cancel = () => {
+    cancelEdit(draftKey);
+    if (inPlace) backToComposer(draftKey);
+  };
+
   const send = () => {
     if (!value.trim()) return;
-    if (editing) void saveEdit(draftKey);
-    else onSend(value);
+    if (editing) {
+      void saveEdit(draftKey);
+      if (inPlace) backToComposer(draftKey);
+    } else {
+      onSend?.(value);
+    }
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Escape" && editing) {
+      // Échap annule la modification, sans fermer le fil (raccourci global de App).
       e.preventDefault();
       e.stopPropagation();
-      cancelEdit(draftKey);
+      cancel();
       return;
     }
     // Flèche du haut dans une zone vide : modifier son dernier message, comme dans Mattermost.
     const plain = !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
-    if (e.key === "ArrowUp" && plain && !value && !editing && roomId) {
+    if (e.key === "ArrowUp" && plain && !value && !editing && !inPlace && roomId) {
       if (editLast(roomId, threadRoot)) e.preventDefault();
       return;
     }
@@ -173,21 +216,21 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey, roomI
 
   return (
     <div className="composer-wrap">
-      <div className={`composer${editing ? " is-editing" : ""}`}>
-        {editing && (
-          <div className="composer-editing">
-            <IconPen size={14} />
-            <span>Modification du message</span>
-            {!TOUCH && <span className="composer-editing-hint">Échap pour annuler</span>}
+      <div className="composer" data-draft={inPlace ? undefined : draftKey}>
+        {editing && !inPlace && (
+          <div className="composer-context">
+            <IconPen size={16} />
+            <strong>Modifier le message</strong>
+            <span className="ellipsis">{plainPreview(editing.original)}</span>
             <button
               type="button"
               className="icon-btn"
               aria-label="Annuler la modification"
-              title="Annuler (Échap)"
+              title="Annuler la modification"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => cancelEdit(draftKey)}
+              onClick={cancel}
             >
-              <IconClose size={14} />
+              <IconClose size={16} />
             </button>
           </div>
         )}
@@ -199,7 +242,7 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey, roomI
           ref={ref}
           rows={2}
           value={value}
-          placeholder={placeholder}
+          placeholder={editing ? undefined : placeholder}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={onKeyDown}
         />
@@ -238,9 +281,11 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey, roomI
           >
             S
           </button>
-          <button type="button" className="icon-btn fmt wide-only" aria-label="Titre" title="Titre" onClick={heading}>
-            H
-          </button>
+          {!inPlace && (
+            <button type="button" className="icon-btn fmt wide-only" aria-label="Titre" title="Titre" onClick={heading}>
+              H
+            </button>
+          )}
           <span className="bar-sep" aria-hidden="true" />
           <button
             type="button"
@@ -254,45 +299,78 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey, roomI
           <button type="button" className="icon-btn" aria-label="Code" title="Code" onClick={code}>
             <IconCode />
           </button>
-          <button type="button" className="icon-btn wide-only" aria-label="Citation" title="Citation" onClick={quote}>
-            <IconQuote />
-          </button>
+          {!inPlace && (
+            <button type="button" className="icon-btn wide-only" aria-label="Citation" title="Citation" onClick={quote}>
+              <IconQuote />
+            </button>
+          )}
           <button type="button" className="icon-btn" aria-label="Liste à puces" title="Liste à puces" onClick={bullets}>
             <IconList />
           </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Liste numérotée"
-            title="Liste numérotée"
-            onClick={numbers}
-          >
-            <IconListOrdered />
-          </button>
-          <span className="bar-sep" aria-hidden="true" />
-          <button
-            type="button"
-            className="icon-btn wide-only"
-            aria-label="Joindre un fichier (bientôt disponible)"
-            title="Pièces jointes : bientôt disponible"
-            disabled
-          >
-            <IconClip />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Mentionner quelqu’un"
-            title="Mentionner quelqu’un"
-            onClick={() => insert("@")}
-          >
-            <IconAt />
-          </button>
+          {!inPlace && (
+            <>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Liste numérotée"
+                title="Liste numérotée"
+                onClick={numbers}
+              >
+                <IconListOrdered />
+              </button>
+              <span className="bar-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="icon-btn wide-only"
+                aria-label="Joindre un fichier (bientôt disponible)"
+                title="Pièces jointes : bientôt disponible"
+                disabled
+              >
+                <IconClip />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Mentionner quelqu’un"
+                title="Mentionner quelqu’un"
+                onClick={() => insert("@")}
+              >
+                <IconAt />
+              </button>
+            </>
+          )}
           <span style={{ flex: 1 }} />
-          <span className="hint">Maj + Entrée : nouvelle ligne</span>
-          <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={!value.trim()}>
-            {editing ? "Enregistrer" : "Envoyer"}
-          </button>
+          {inPlace ? (
+            <>
+              <span className="hint">Échap pour annuler · Entrée pour enregistrer</span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={cancel}>
+                Annuler
+              </button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={!value.trim()}>
+                Enregistrer
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="hint">Maj + Entrée : nouvelle ligne</span>
+              {editing ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm btn-icon"
+                  aria-label="Enregistrer"
+                  title="Enregistrer"
+                  onClick={send}
+                  disabled={!value.trim()}
+                >
+                  <IconCheck size={16} />
+                </button>
+              ) : (
+                <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={!value.trim()}>
+                  Envoyer
+                </button>
+              )}
+            </>
+          )}
         </div>
       </div>
     </div>
