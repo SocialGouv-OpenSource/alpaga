@@ -223,3 +223,30 @@ export async function quiALeFocus(page: Page): Promise<string> {
     return `${el.tagName.toLowerCase()} « ${el.getAttribute("aria-label") || (el.textContent ?? "").trim().slice(0, 40)} »`;
   });
 }
+
+/**
+ * Listes mal formées (RGAA 9.3, WAI-ARIA) : un élément de liste hors d'une liste, une
+ * liste vide, ou une liste qui contient autre chose que des éléments. Toute la page.
+ */
+export async function listesMalFormees(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const decrire = (e: Element) => {
+      const classe = (e.getAttribute("class") ?? "").split(" ")[0];
+      return `${e.tagName.toLowerCase()}${classe ? `.${classe}` : ""} « ${(e.textContent ?? "").trim().slice(0, 30)} »`;
+    };
+    const estListe = (e: Element | null) =>
+      !!e && (e.getAttribute("role") === "list" || (!e.hasAttribute("role") && /^(UL|OL)$/.test(e.tagName)));
+    const estElement = (e: Element) =>
+      e.getAttribute("role") === "listitem" || (!e.hasAttribute("role") && e.tagName === "LI");
+    const fautes: string[] = [];
+    for (const item of document.querySelectorAll('[role="listitem"], li:not([role])')) {
+      if (!estListe(item.parentElement)) fautes.push(`élément hors d'une liste : ${decrire(item)}`);
+    }
+    for (const liste of document.querySelectorAll('[role="list"], ul:not([role]), ol:not([role])')) {
+      const enfants = [...liste.children].filter((e) => !/^(SCRIPT|TEMPLATE)$/.test(e.tagName));
+      if (!enfants.length) fautes.push(`liste vide : ${decrire(liste)}`);
+      for (const e of enfants) if (!estElement(e)) fautes.push(`dans une liste, autre chose qu'un élément : ${decrire(e)}`);
+    }
+    return fautes;
+  });
+}

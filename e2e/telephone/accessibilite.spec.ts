@@ -3,7 +3,7 @@
 // le focus. Un lecteur d'écran lit dans l'ordre de cet arbre, en balayant.
 
 import type { Page } from "@playwright/test";
-import { expect, focusDans, ouvrirDemo, quiALeFocus, sansNom, test } from "../outils";
+import { expect, focusDans, listesMalFormees, ouvrirDemo, quiALeFocus, sansNom, test } from "../outils";
 
 const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
 
@@ -148,5 +148,49 @@ test.describe("écrans et titres (#170)", () => {
     await onglets(page).getByRole("button", { name: /^Canaux/ }).tap();
     await ouvrirGeneral(page);
     expect(await h1(), "canal").toBe(1);
+  });
+});
+
+test.describe("structure (#194)", () => {
+  test("titre de la fenêtre : l'écran du dessus", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await expect(page).toHaveTitle("Canaux – Alpaga");
+    const canal = await ouvrirGeneral(page);
+    await expect(page).toHaveTitle("#général – Alpaga");
+    await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+    await expect(page).toHaveTitle("Canaux – Alpaga");
+    await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+    await expect(page).toHaveTitle("Compte – Alpaga");
+  });
+
+  test("une seule zone principale, qui contient l'écran du dessus", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const main = page.getByRole("main");
+    await expect(main).toHaveCount(1);
+    await expect(main.getByRole("region", { name: "Canaux" })).toBeVisible();
+    await ouvrirGeneral(page);
+    await expect(main).toHaveCount(1);
+    await expect(main.getByRole("region", { name: "#général" })).toBeVisible();
+    // Les onglets restent hors de la zone principale.
+    await expect(main.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
+  });
+
+  test("listes : équipes, canaux, messages, groupes du Compte", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const equipes = page.getByRole("navigation", { name: "Équipes" });
+    await expect(equipes.getByRole("listitem")).toHaveCount(await equipes.locator("button[aria-pressed]").count());
+    const general = page.getByRole("button", { name: "général", exact: true });
+    await expect(page.getByRole("list").getByRole("listitem").filter({ has: general })).toHaveCount(1);
+    expect(await listesMalFormees(page), "Canaux").toEqual([]);
+
+    const canal = await ouvrirGeneral(page);
+    await expect(canal.getByRole("list").first().getByRole("listitem").first()).toBeVisible();
+    expect(await listesMalFormees(page), "canal").toEqual([]);
+    await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+
+    await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+    const compte = page.getByRole("region", { name: "Compte" });
+    await expect(compte.getByRole("list").getByRole("listitem").filter({ hasText: "Notifications" })).toHaveCount(1);
+    expect(await listesMalFormees(page), "Compte").toEqual([]);
   });
 });

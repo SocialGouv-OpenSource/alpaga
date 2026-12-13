@@ -6,11 +6,13 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { Announcer } from "../components/Announcer";
 import { Modals } from "../components/Dialogs";
 import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
-import { RightPanel } from "../components/RightPanel";
+import { panelTitle, RightPanel } from "../components/RightPanel";
 import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
+import { pageTitle, sessionScreen } from "../lib/a11y";
 import { plural } from "../lib/format";
 import {
   boot,
+  channelTitle,
   closeChannel,
   closeModal,
   closeRhs,
@@ -20,6 +22,7 @@ import {
   setAutoOpen,
   setState,
   useStore,
+  type State,
 } from "../lib/store";
 import { AccountTab, MentionsTab, SearchTab, ThreadsTab } from "./Tabs";
 import { ChannelScreen } from "./ChannelScreen";
@@ -363,6 +366,31 @@ function RhsLayer() {
   );
 }
 
+const TAB_TITLES: Record<Tab, string> = {
+  home: "Canaux",
+  threads: "Fils de discussion",
+  mentions: "Mentions récentes",
+  search: "Recherche",
+  account: "Compte",
+};
+
+/** L'écran du dessus, celui dont le titre est lisible : couche, canal ouvert, sinon onglet. */
+function topScreen(s: State, tab: Tab): string | undefined {
+  if (s.session.kind !== "ready") return sessionScreen(s.session.kind);
+  if (s.rhs && isLayer(s.rhs)) return panelTitle(s.rhs);
+  const channel = s.channels.find((c) => c.id === s.channelId);
+  return channel ? channelTitle(channel) : TAB_TITLES[tab];
+}
+
+/** Titre de la fenêtre : l'écran du dessus, « #général – Alpaga » (RGAA 8.6). */
+function usePageTitle() {
+  const tab = useNav((n) => n.tab);
+  const screen = useStore((s) => topScreen(s, tab));
+  useEffect(() => {
+    document.title = pageTitle(screen);
+  }, [screen]);
+}
+
 function Shell() {
   const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
   const layer = useStore((s) => isLayer(s.rhs));
@@ -374,12 +402,16 @@ function Shell() {
   const covered = channel !== undefined || layer;
   return (
     <div className="m-app">
-      <div className="m-page" inert={covered}>
-        <TabPage />
-      </div>
+      {/* Un seul main, autour des écrans empilés (RGAA 9.2) : celui du dessus est le seul
+          lisible, les autres sont inertes. Les onglets, dessous, restent hors du main. */}
+      <main className="m-main">
+        <div className="m-page" inert={covered}>
+          <TabPage />
+        </div>
+        {channel && <ChannelScreen key={channel.id} c={channel} covered={layer} />}
+        <RhsLayer />
+      </main>
       <TabBar covered={covered} />
-      {channel && <ChannelScreen key={channel.id} c={channel} covered={layer} />}
-      <RhsLayer />
       <Modals />
       <RecoveryDialog />
       <ActionSheet />
@@ -407,6 +439,7 @@ function SplashScreen({ text }: { text: string }) {
 
 export default function MobileApp() {
   const session = useStore((s) => s.session);
+  usePageTitle();
   useViewportHeight();
   useResumeRead();
   useEffect(() => {

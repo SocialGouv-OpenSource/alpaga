@@ -9,6 +9,7 @@ import {
   focusAuClavier,
   focusDans,
   focusSansIndication,
+  listesMalFormees,
   ouvrirDemo,
   parcours,
   quiALeFocus,
@@ -369,5 +370,43 @@ test.describe("recherche", () => {
     await page.keyboard.type("q");
     await expect(annonce).toHaveText("");
     await expect(annonce).toHaveText("Aucun résultat");
+  });
+});
+
+test.describe("structure (#194)", () => {
+  test("titre de la fenêtre : ce qu'affiche la zone principale", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await expect(page).toHaveTitle("#général – Alpaga");
+    await canaux(page).getByRole("button", { name: /^Fils de discussion/ }).click();
+    await expect(page).toHaveTitle("Fils de discussion – Alpaga");
+    await canaux(page).getByRole("button", { name: "café", exact: true }).click();
+    await expect(page).toHaveTitle("#café – Alpaga");
+  });
+
+  test("listes : équipes, rangées de la colonne, messages, résultats, membres", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const equipes = page.getByRole("navigation", { name: "Équipes" });
+    // Une équipe par élément : les boutons qui basculent d'une équipe à l'autre.
+    await expect(equipes.getByRole("listitem")).toHaveCount(await equipes.locator("button[aria-pressed]").count());
+    // Chaque canal de la colonne est un élément d'une liste, celle de sa section.
+    for (const nom of ["général", "café", "migration-tchap"]) {
+      const rangee = page.getByRole("button", { name: new RegExp(`^${nom}(,|$)`) });
+      await expect(canaux(page).getByRole("list").getByRole("listitem").filter({ has: rangee })).toHaveCount(1);
+    }
+    // Les messages du canal : une liste par jour.
+    const messages = page.getByRole("main", { name: "#général" }).getByRole("list");
+    await expect(messages.first().getByRole("listitem").first()).toBeVisible();
+    expect(await listesMalFormees(page), "canal ouvert").toEqual([]);
+
+    await page.getByRole("button", { name: "Rechercher dans les messages", exact: true }).click();
+    await page.keyboard.type("migration");
+    const recherche = page.getByRole("complementary", { name: "Recherche" });
+    await expect(recherche.getByRole("list").getByRole("listitem")).toHaveCount(await recherche.locator(".result").count());
+    expect(await listesMalFormees(page), "recherche").toEqual([]);
+
+    await page.getByRole("main").getByRole("button", { name: /membres?$/ }).first().click();
+    const membres = page.getByRole("complementary", { name: "Membres" });
+    await expect(membres.getByRole("list", { name: /^\d+ membres?$/ }).getByRole("listitem").first()).toBeVisible();
+    expect(await listesMalFormees(page), "membres").toEqual([]);
   });
 });
