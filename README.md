@@ -58,6 +58,27 @@ Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation pa
 - **Liens Tchap.** Un lien vers un canal dont on est membre, ou vers une personne, s’ouvre dans Alpaga ; sinon dans Tchap web. Dans un document ou un courriel, ces liens ouvrent Tchap web : seuls ceux cliqués dans Alpaga ouvrent Alpaga.
 - **Pas encore.** Créer une salle Visio depuis Alpaga demande l’API de Visio, réservée aux applications enregistrées auprès de la DINUM. En attendant, la fenêtre « Visio du canal » ouvre Visio pour créer la salle, puis on y colle son lien.
 
+## Installer une version de test
+
+Les installateurs se téléchargent sur le [site d’Alpaga](https://gary-van-woerkens.github.io/alpaga-website/) ou sur la [page des versions](https://github.com/gary-van-woerkens/alpaga-website/releases) du dépôt public `alpaga-website`, sans compte GitHub.
+
+Ils ne portent pas encore de signature reconnue par macOS ou Windows : au premier lancement, le système demande une confirmation.
+
+**Mac** (Apple Silicon ou Intel, macOS 11 ou plus) : télécharger `Alpaga-macOS.dmg`, l’ouvrir et glisser Alpaga dans Applications.
+
+1. Lancer Alpaga : macOS refuse de l’ouvrir. Fermer le message, sans placer l’app dans la corbeille.
+2. Ouvrir Réglages Système > Confidentialité et sécurité (avant macOS 13 : Préférences Système > Sécurité et confidentialité > Général). En bas, sous « Sécurité », cliquer sur « Ouvrir quand même » en face d’Alpaga. Ce bouton s’affiche pendant environ une heure après la tentative d’ouverture.
+3. Confirmer si macOS le redemande, puis saisir le mot de passe d’ouverture de session et cliquer sur OK.
+
+Les lancements suivants se font normalement. Une nouvelle version demande les mêmes étapes puis, à son premier lancement, l’accès au trousseau pour reprendre la session Tchap : saisir le mot de passe d’ouverture de session et choisir « Toujours autoriser ».
+
+**Windows** (10 ou 11, 64 bits) : télécharger `Alpaga-Windows-x64-setup.exe`, qui installe Alpaga pour la session, sans droits d’administrateur (`Alpaga-Windows-x64.msi` l’installe pour tout le poste et demande ces droits). Si le navigateur signale un fichier peu téléchargé, le conserver depuis la liste des téléchargements.
+
+1. Lancer l’installateur : SmartScreen affiche « Windows a protégé votre ordinateur ».
+2. Cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
+
+Une nouvelle version demande les mêmes étapes.
+
 ## Lancer en développement
 
 Prérequis : Node 20 ou plus, Rust stable (`rustup`). Sur Mac, les outils en ligne de commande Xcode.
@@ -176,9 +197,59 @@ APPLE_SIGNING_IDENTITY="Apple Development: Prénom Nom (ÉQUIPE)" npm run tauri 
 
 Un certificat « Apple Development » s’obtient avec un identifiant Apple, depuis Xcode (Réglages, Comptes, Gérer les certificats). Il ne sert qu’au développement : pour distribuer l’app, il faut un Developer ID et la notarisation.
 
-Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows à chaque push sur `main`. Le `.dmg` universel pour Mac (Apple Silicon et Intel) se construit pour une version (tag `v*`) ou sur demande, depuis l’onglet Actions (« Run workflow ») : sur un dépôt privé, les minutes macOS coûtent bien plus cher. Les installateurs sont joints à l’exécution, onglet « Artifacts ».
+Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows à chaque push sur `main`. Le `.dmg` universel pour Mac (Apple Silicon et Intel) se construit pour une version (tag `v*`) ou sur demande, depuis l’onglet Actions (« Run workflow ») : sur un dépôt privé, les minutes macOS coûtent bien plus cher. Les installateurs sont joints à l’exécution, onglet « Artifacts » ; pour une version, le job `publication` les dépose aussi dans une version en brouillon du dépôt public `alpaga-website` (voir « Publier une version »).
 
-Les installateurs ne sont **pas signés**. Au premier lancement, macOS Gatekeeper et Windows SmartScreen afficheront un avertissement. Pour un déploiement, il faudra un certificat Apple Developer ID (avec notarisation) et un certificat de signature de code Windows.
+Les installateurs du workflow ne sont **pas signés** par un certificat. Le workflow signe l’app Mac « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`) : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper et Windows SmartScreen affichent donc un avertissement (voir « Installer une version de test »). La signature Developer ID et la notarisation viendront plus tard, avec le compte Apple Developer de la DNUM ; pour Windows, il faudra un certificat de signature de code.
+
+## Publier une version
+
+Les installateurs sont publiés dans le dépôt public [`alpaga-website`](https://github.com/gary-van-woerkens/alpaga-website), celui du site ; le dépôt `alpaga` reste privé et n’a pas de versions. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour Mac et Windows. Si les deux builds réussissent, le job `publication` crée dans `alpaga-website` une version en brouillon, invisible du public, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`.
+
+### Une fois pour toutes : le jeton de publication
+
+Le jeton que GitHub donne au workflow (`GITHUB_TOKEN`) n’écrit que dans le dépôt `alpaga`. Pour `alpaga-website`, il faut un jeton d’accès personnel « fine-grained », rangé dans le secret `ALPAGA_WEBSITE_TOKEN` du dépôt `alpaga` :
+
+1. Créer le jeton sur GitHub : Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token (https://github.com/settings/personal-access-tokens/new).
+   - Nom : par exemple « Alpaga, publication des versions ».
+   - Resource owner : `gary-van-woerkens`.
+   - Expiration : au choix. À l’échéance, régénérer le jeton et refaire l’étape 2.
+   - Repository access : « Only select repositories », puis `gary-van-woerkens/alpaga-website`.
+   - Permissions : **Contents** en « Read and write ». Metadata, en lecture seule, s’ajoute d’office.
+2. Copier le jeton, puis le ranger dans le secret, avec `gh` connecté au compte propriétaire du dépôt. La commande demande la valeur sans l’afficher :
+
+   ```bash
+   gh secret set ALPAGA_WEBSITE_TOKEN -R gary-van-woerkens/alpaga
+   ```
+
+Sans ce secret, le job `publication` échoue avec un message qui le dit. Les installateurs sont alors déjà construits : créer le secret, puis « Re-run failed jobs » ne relance que la publication.
+
+### À chaque version
+
+Par exemple, pour la version 0.2.0 :
+
+1. Monter la version à la main dans `src-tauri/tauri.conf.json` (c’est celle que portent les installateurs) et dans `src-tauri/Cargo.toml`, puis dans `package.json` et les fichiers de verrouillage :
+
+   ```bash
+   npm version 0.2.0 --no-git-tag-version
+   cargo update --workspace --manifest-path src-tauri/Cargo.toml
+   ```
+
+   La première commande change `package.json` et `package-lock.json` ; la seconde reporte la version de `src-tauri/Cargo.toml` dans `src-tauri/Cargo.lock`, sans toucher aux dépendances.
+
+2. Committer, pousser sur `main`, puis poser le tag et le pousser :
+
+   ```bash
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+   Le workflow vérifie d’abord que le tag correspond à la version de `src-tauri/tauri.conf.json` ; sinon, il s’arrête avant de construire.
+
+3. Quand le job `publication` a fini (onglet Actions ; le build du Mac est le plus long), relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/gary-van-woerkens/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Relire les notes, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
+
+Les liens du site (`releases/latest/download/…`) mènent à la dernière version **publiée** : jamais à un brouillon ni à une préversion (« Set as a pre-release »). Tant que le brouillon n’est pas publié, ils restent sur la version précédente, ou ne mènent à rien avant la première.
+
+Pour retirer un tag posé par erreur : `git push --delete origin v0.2.0`, `git tag -d v0.2.0`, puis supprimer le brouillon dans `alpaga-website` s’il existe.
 
 ## Architecture
 

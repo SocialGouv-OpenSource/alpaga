@@ -3,6 +3,9 @@
 # - macOS universel (Apple Silicon et Intel, .dmg) : pour une version (tag v*) ou sur demande
 #   (onglet Actions, « Run workflow ») : sur un dépôt privé, les minutes macOS coûtent bien
 #   plus cher que celles de Windows.
+# Sur un tag v*, le job « publication » dépose ensuite les installateurs, sous des noms
+# stables, dans une version en brouillon du dépôt public alpaga-website, à relire puis
+# publier (secret ALPAGA_WEBSITE_TOKEN ; README, « Publier une version »).
 name: Build
 
 on:
@@ -28,6 +31,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
+
+      - name: Vérifier que le tag correspond à la version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version de src-tauri/tauri.conf.json ($version)."
+            exit 1
+          fi
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -58,6 +71,16 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Vérifier que le tag correspond à la version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version de src-tauri/tauri.conf.json ($version)."
+            exit 1
+          fi
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -69,6 +92,12 @@ jobs:
       - run: npm ci
 
       - uses: tauri-apps/tauri-action@v0
+        env:
+          # Signature ad hoc de tout le bundle. Sans elle, un Mac Apple Silicon dit l'app
+          # téléchargée « endommagée », sans bouton « Ouvrir quand même ». Prime sur
+          # bundle.macOS.signingIdentity. La signature Developer ID et la notarisation
+          # viendront plus tard, avec le compte Apple Developer de la DNUM.
+          APPLE_SIGNING_IDENTITY: "-"
         with:
           args: --target universal-apple-darwin
 
@@ -77,3 +106,71 @@ jobs:
           name: alpaga-macos
           if-no-files-found: error
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+  # Sur un tag v*, une fois les deux builds réussis : version en brouillon dans le dépôt public
+  # alpaga-website, invisible du public tant qu'elle n'est pas publiée. Un seul job la crée, donc
+  # pas de course entre les builds ; si ce job échoue, « Re-run failed jobs » ne relance que lui.
+  publication:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    env:
+      DEPOT: gary-van-woerkens/alpaga-website
+    steps:
+      - name: Vérifier le secret ALPAGA_WEBSITE_TOKEN
+        env:
+          GH_TOKEN: ${{ secrets.ALPAGA_WEBSITE_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Secret ALPAGA_WEBSITE_TOKEN absent : jeton fine-grained limité à $DEPOT, Contents en lecture et écriture (README, « Publier une version »). Le créer, puis « Re-run failed jobs »."
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artefacts
+
+      - name: Donner aux installateurs leurs noms stables
+        run: |
+          mkdir publication
+          copier() { # copier <motif> <nom stable> : un seul fichier des artefacts doit correspondre
+            trouves=$(find artefacts -type f -name "$1")
+            if [ -z "$trouves" ] || [ "$(printf '%s\n' "$trouves" | wc -l)" -ne 1 ]; then
+              echo "::error::Il faut un seul fichier $1 dans les artefacts ; trouvé : $(printf '%s' "${trouves:-aucun}" | tr '\n' ' ')."
+              exit 1
+            fi
+            cp "$trouves" "publication/$2"
+          }
+          copier '*.dmg' Alpaga-macOS.dmg
+          copier '*.msi' Alpaga-Windows-x64.msi
+          copier '*-setup.exe' Alpaga-Windows-x64-setup.exe
+          ls -l publication
+
+      - name: Créer ou compléter la version en brouillon
+        env:
+          # GITHUB_TOKEN ne peut pas écrire dans un autre dépôt.
+          GH_TOKEN: ${{ secrets.ALPAGA_WEBSITE_TOKEN }}
+          NOTES: |
+            Version de test d’Alpaga, client de bureau pour Tchap. Application non officielle : Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap.
+
+            - **Mac** (Apple Silicon et Intel, macOS 11 ou plus) : `Alpaga-macOS.dmg`. L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».
+            - **Windows** (10 ou 11, 64 bits) : `Alpaga-Windows-x64-setup.exe`, qui s’installe sans droits d’administrateur (le `.msi` installe Alpaga pour tout le poste et demande ces droits). L’installateur n’est pas signé : dans l’avertissement de SmartScreen, cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
+
+            Site : https://gary-van-woerkens.github.io/alpaga-website/
+        run: |
+          # Un brouillon existant (job relancé) : on remplace ses fichiers. Une version déjà
+          # publiée : on n'y touche pas.
+          erreur="$RUNNER_TEMP/gh-release-view.txt"
+          if brouillon=$(gh release view "$GITHUB_REF_NAME" -R "$DEPOT" --json isDraft -q .isDraft 2>"$erreur"); then
+            if [ "$brouillon" != "true" ]; then
+              echo "::error::La version $GITHUB_REF_NAME est déjà publiée dans $DEPOT : rien n'est remplacé."
+              exit 1
+            fi
+            gh release upload "$GITHUB_REF_NAME" publication/* -R "$DEPOT" --clobber
+          elif grep -q "release not found" "$erreur"; then
+            gh release create "$GITHUB_REF_NAME" publication/* -R "$DEPOT" --draft \
+              --title "Alpaga $GITHUB_REF_NAME" --notes "$NOTES"
+          else
+            echo "::error::$DEPOT injoignable avec ALPAGA_WEBSITE_TOKEN : $(tr '\n' ' ' < "$erreur")"
+            exit 1
+          fi
