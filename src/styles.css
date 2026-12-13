@@ -1,44 +1,67 @@
 /* Alpaga : styles repris de la maquette validée (palette, tailles, espacements). */
 
+/* Thème clair : blanc et gris neutres, de la colonne des équipes au contenu ;
+   seul l’accent porte une couleur. */
 :root {
-  --text: #1b2230;
-  --text-2: #3b4659;
-  --muted: #5b6475;
-  --line: #e3e7ee;
-  --line-soft: #eef1f5;
-  --field: #c9d0db;
-  --primary: #2b5cd6;
-  --primary-dark: #1d45a8;
-  --primary-soft: #e8eefc;
-  --chip: #eef2f8;
-  --hover: #eef1f6;
-  --msg-hover: #f6f8fb;
+  --text: #1f2329;
+  --text-2: #3d434c;
+  --muted: #5f6672;
+  --line: #e3e5e8;
+  --line-soft: #eef0f2;
+  --field: #cdd1d6;
+  --chip: #eff1f3;
+  --hover: #eff0f2;
+  --msg-hover: #f7f8f9;
   --highlight: #fff6dd;
-  --code: #f3f5f8;
+  --mention-me: #ffdf8e;
+  --mention-me-text: #4d3300;
+  --code: #f3f4f6;
   --danger: #d23f31;
-  --rail: #141d2e;
-  --side: #1e2a3f;
-  --side-text: #b8c3d6;
-  --side-muted: #9aa8bf;
-  --side-hover: #2a3754;
-  --side-active: #33456b;
-  --side-line: #2c3a55;
-  --ext: #f2c46b;
-  --focus: #6c93f0;
-  --overlay: rgba(15, 22, 36, 0.5);
+  /* Colonne des équipes et barre latérale. */
+  /* Colonne des espaces et barre du haut : la couleur du contenu. Seule la
+     colonne des salons a une couleur à elle. */
+  --rail: var(--bg);
+  --side: #f3f4f6;
+  --side-text: #3d434c;
+  --side-muted: #5f6672;
+  --side-strong: #1f2329;
+  --side-hover: #e7e9ec;
+  --side-active: #dcdfe4;
+  --side-line: #e1e3e7;
+  --side-field: #fff;
+  --side-field-line: #d5d8dd;
+  --side-field-line-hover: #b4b9c1;
+  --rail-dot: #1f2329;
+  --toast: #1f2329;
+  --ext: #8a5a00;
+  --overlay: rgba(20, 22, 26, 0.45);
   /* Surfaces : fond du contenu, champs et cartes, fenêtres et menus. */
   --bg: #fff;
   --surface: #fff;
   --raised: #fff;
-  /* Texte d’accent : liens, compteurs, erreurs. */
-  --link: #2b5cd6;
-  --link-hover: #1d45a8;
-  --danger-text: #d23f31;
-  --accent-line: #8fa9e8;
-  --primary-disabled: #9fb4e6;
+  /* Accent violet de l’icône d’Alpaga : boutons, liens, sélection, focus. */
+  --primary: #7044c8;
+  --primary-dark: #5b34ad;
+  --primary-soft: #efe9fb;
+  --primary-ring: rgba(112, 68, 200, 0.2);
+  --focus: #9070e0;
+  --rail-ring: var(--primary);
+  --link: #7044c8;
+  --link-hover: #5b34ad;
+  --accent-line: #b6a1e6;
+  --primary-disabled: #c5b5ea;
   --primary-disabled-text: #fff;
-  --selected: #f5f8ff;
-  --selected-line: #bfd0f5;
+  /* Boutons d'action : le bleu d'avant, pour le moment (choix de l'utilisateur,
+     2026-12-13). Le violet reste pour ce qui est sélectionné, les liens et le focus.
+     Pour revenir au violet : --btn: var(--primary), etc. */
+  --btn: #2b5cd6;
+  --btn-hover: #1d45a8;
+  --btn-disabled: #9fb4e6;
+  --btn-disabled-text: #fff;
+  --selected: #f6f3fd;
+  --selected-line: #d3c6f2;
+  /* Texte d’accent : compteurs, erreurs. */
+  --danger-text: #d23f31;
   --warn-bg: #fdf1d8;
   --warn-text: #5c3e0a;
   --warn-chip-text: #7a5310;
@@ -58,37 +81,44 @@
 }
 
 /* Thème sombre : choisi dans Apparence, ou celui du système. src/lib/theme.ts
-   pose l’attribut avant le premier affichage. La colonne des équipes et des
-   canaux garde ses couleurs : elle est déjà sombre. */
+   pose l’attribut avant le premier affichage. */
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --rail: var(--bg);
+  --side: #1e2a3f;
+  --side-text: #b8c3d6;
+  --side-muted: #9aa8bf;
+  --side-strong: #fff;
+  --side-hover: #2a3754;
+  --side-active: #33456b;
+  --side-line: #2c3a55;
+  --side-field: #25324b;
+  --side-field-line: #34445f;
+  --side-field-line-hover: #4a5d82;
+  --rail-ring: #fff;
+  --rail-dot: #fff;
+  --toast: #141d2e;
+  --ext: #f2c46b;
   --text: #e3e7ee;
   --text-2: #c2c9d5;
   --muted: #939cac;
   --line: #2a3242;
   --line-soft: #222937;
   --field: #3a4456;
-  --primary: #3a6be3;
-  --primary-dark: #2b5cd6;
-  --primary-soft: #1e2a44;
   --chip: #252d3b;
   --hover: #222a37;
   --msg-hover: #1b212c;
   --highlight: #3a321c;
+  --mention-me: #6e5414;
+  --mention-me-text: #ffe2a3;
   --code: #222a37;
-  --danger: #d64a3c;
+  /* Assez sombre pour le blanc des pastilles et du bouton Supprimer : 4,86:1. */
+  --danger: #cc3f31;
   --overlay: rgba(0, 0, 0, 0.55);
   --bg: #161b24;
   --surface: #1b212c;
   --raised: #212836;
-  --link: #7ea3ff;
-  --link-hover: #a8c1ff;
   --danger-text: #ff8b7e;
-  --accent-line: #4a69b0;
-  --primary-disabled: #2c3c5e;
-  --primary-disabled-text: #8d9ab3;
-  --selected: #1c2740;
-  --selected-line: #36518c;
   --warn-bg: #3a2e14;
   --warn-text: #f1d089;
   --warn-chip-text: #f1d089;
@@ -96,6 +126,23 @@
   --mark: #6a5414;
   --error-bg: #3c1f1c;
   --error-text: #ffb0a6;
+  /* Accent violet, éclairci pour le fond sombre. */
+  --primary: #7a54dc;
+  --primary-dark: #6844c8;
+  --primary-soft: #2a2442;
+  --primary-ring: rgba(122, 84, 220, 0.35);
+  --focus: #9d80f0;
+  --link: #b9a0ff;
+  --link-hover: #d5c2ff;
+  --accent-line: #5f47a8;
+  --primary-disabled: #3a3160;
+  --primary-disabled-text: #9a90b8;
+  --btn: #3a6be3;
+  --btn-hover: #2b5cd6;
+  --btn-disabled: #2c3c5e;
+  --btn-disabled-text: #8d9ab3;
+  --selected: #221e38;
+  --selected-line: #4a3c85;
 }
 /* Avant le chargement du script : fond sombre si le système l’est, sans attendre. */
 @media (prefers-color-scheme: dark) {
@@ -114,23 +161,135 @@ body,
   margin: 0;
   height: 100%;
 }
-/* Mac : bande de la barre de titre, aux couleurs de la colonne des équipes. Les
-   boutons de la fenêtre y gardent leur place habituelle. */
-.mac-titlebar {
-  --titlebar: 32px;
+/* Barre du haut (Mac, TopBar.tsx) : transparente, elle laisse voir l'écran en
+   dessous ; dans l'app, la marge haute de .app lui donne la couleur du contenu. */
+.has-topbar {
+  --topbar: 40px;
 }
-.mac-titlebar body {
-  padding-top: var(--titlebar);
-  background: var(--rail);
-}
-.titlebar {
+.topbar {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  height: var(--titlebar);
-  background: var(--rail);
-  z-index: 50;
+  /* Sous les fenêtres modales (20), au-dessus du panneau de droite (10). */
+  z-index: 15;
+  height: var(--topbar);
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 560px) 1fr;
+  align-items: center;
+  gap: 12px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.topbar-start {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+/* Place des boutons de la fenêtre (trafficLightPosition : x 16, y 20). */
+.topbar-lights {
+  flex: none;
+  width: 84px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 17px;
+}
+/* Navigateur (?mac) : boutons dessinés, pour les maquettes. */
+.topbar-lights i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff5f57;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+}
+.topbar-lights i:nth-child(2) {
+  background: #febc2e;
+}
+.topbar-lights i:nth-child(3) {
+  background: #28c840;
+}
+.topbar-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.topbar-btn:hover:not(:disabled) {
+  background: var(--msg-hover);
+  color: var(--text-2);
+}
+.topbar-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.topbar-search {
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--side-field-line);
+  border-radius: 8px;
+  background: var(--side);
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.topbar-search span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar-search kbd {
+  flex: none;
+  font-family: inherit;
+  font-size: 11px;
+  border: 1px solid var(--side-field-line-hover);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+/* Avec la barre du haut, « Aller à… » y est : la colonne des salons ne le répète pas. */
+.has-topbar .side-jump {
+  display: none;
+}
+.topbar-search:hover,
+.topbar-search.on {
+  border-color: var(--side-field-line-hover);
+  color: var(--text-2);
+}
+.topbar-btn:focus-visible,
+.topbar-search:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.has-topbar .app {
+  padding-top: var(--topbar);
+}
+/* Sous la barre, la colonne des salons et le contenu forment un panneau, séparé
+   de la barre par un trait, au coin arrondi. */
+.has-topbar .side {
+  border-top: 1px solid var(--side-line);
+  border-top-left-radius: 12px;
+}
+.has-topbar .main,
+.has-topbar .rhs {
+  border-top: 1px solid var(--line);
 }
 body {
   overflow: hidden;
@@ -157,6 +316,12 @@ button:disabled {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+/* Indications dans les champs : la couleur par défaut dépend du moteur et reste trop
+   pâle en sombre. --muted atteint 4,5:1 sur tous les fonds (RGAA 3.2). */
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 .icon {
   flex: none;
@@ -192,17 +357,22 @@ button:disabled {
 .btn-sm {
   height: 32px;
 }
+/* Bouton à icône seule : carré, avec infobulle (title) et aria-label. */
+.btn-icon {
+  width: 32px;
+  padding: 0;
+}
 .btn-primary {
   border: none;
-  background: var(--primary);
+  background: var(--btn);
   color: #fff;
 }
 .btn-primary:hover:not(:disabled) {
-  background: var(--primary-dark);
+  background: var(--btn-hover);
 }
 .btn-primary:disabled {
-  background: var(--primary-disabled);
-  color: var(--primary-disabled-text);
+  background: var(--btn-disabled);
+  color: var(--btn-disabled-text);
 }
 .btn-secondary {
   border: 1px solid var(--field);
@@ -320,9 +490,9 @@ button:disabled {
   background: var(--surface);
 }
 .field:focus {
-  border-color: var(--primary);
+  border-color: var(--focus);
   outline: none;
-  box-shadow: 0 0 0 3px rgba(43, 92, 214, 0.18);
+  box-shadow: 0 0 0 3px var(--primary-ring);
 }
 
 /* ------------------------------------------------------------ disposition */
@@ -362,10 +532,15 @@ button:disabled {
   font-size: 14px;
   font-weight: 700;
 }
+/* Salons rangés dans aucun espace : une maison, aux couleurs de la colonne. */
+.rail-team.home {
+  background: var(--side-active);
+  color: var(--side-strong);
+}
 .rail-team[aria-pressed="true"] {
   box-shadow:
     0 0 0 2px var(--rail),
-    0 0 0 4px #fff;
+    0 0 0 4px var(--rail-ring);
 }
 .rail-dot {
   position: absolute;
@@ -374,7 +549,7 @@ button:disabled {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--rail-dot);
   border: 2px solid var(--rail);
 }
 .rail-badge {
@@ -433,6 +608,7 @@ button:disabled {
   width: 264px;
   flex: none;
   background: var(--side);
+  border-left: 1px solid var(--side-line);
   color: var(--side-text);
   display: flex;
   flex-direction: column;
@@ -445,7 +621,7 @@ button:disabled {
   gap: 8px;
 }
 .side-title {
-  color: #fff;
+  color: var(--side-strong);
   font-size: 16px;
   font-weight: 700;
 }
@@ -505,7 +681,7 @@ button:disabled {
   border: none;
   border-radius: 8px;
   background: var(--side-hover);
-  color: #fff;
+  color: var(--side-strong);
 }
 .side-square:hover {
   background: var(--side-active);
@@ -517,20 +693,20 @@ button:disabled {
   align-items: center;
   gap: 8px;
   padding: 0 10px;
-  border: 1px solid #34445f;
+  border: 1px solid var(--side-field-line);
   border-radius: 8px;
-  background: #25324b;
+  background: var(--side-field);
   color: var(--side-text);
   text-align: left;
 }
 .side-jump:hover {
-  border-color: #4a5d82;
+  border-color: var(--side-field-line-hover);
 }
 .side-jump kbd {
   font-family: inherit;
   font-size: 11px;
   color: var(--side-text);
-  border: 1px solid #42557a;
+  border: 1px solid var(--side-field-line-hover);
   border-radius: 4px;
   padding: 0 5px;
 }
@@ -539,12 +715,14 @@ button:disabled {
   min-height: 0;
   overflow-y: auto;
   padding: 6px 8px 12px;
+  /* Le contour du focus reste entier quand une ligne arrive au bord. */
+  scroll-padding-block: 8px;
 }
 .side-scroll::-webkit-scrollbar {
   width: 8px;
 }
 .side-scroll::-webkit-scrollbar-thumb {
-  background: #34445f;
+  background: var(--side-field-line);
   border-radius: 4px;
 }
 .srow {
@@ -562,15 +740,15 @@ button:disabled {
 }
 .srow:hover {
   background: var(--side-hover);
-  color: #fff;
+  color: var(--side-strong);
 }
 .srow.unread {
-  color: #fff;
+  color: var(--side-strong);
   font-weight: 600;
 }
 .srow.active {
   background: var(--side-active);
-  color: #fff;
+  color: var(--side-strong);
 }
 .srow.muted {
   opacity: 0.7;
@@ -620,7 +798,7 @@ button:disabled {
 }
 .section-add:hover {
   background: var(--side-hover);
-  color: #fff;
+  color: var(--side-strong);
 }
 .side-foot {
   flex: none;
@@ -629,7 +807,7 @@ button:disabled {
 }
 .side-foot .srow {
   height: 36px;
-  color: #fff;
+  color: var(--side-strong);
   border-radius: 8px;
 }
 .side-empty {
@@ -868,8 +1046,12 @@ button.head-members.on {
   visibility: visible;
 }
 .msg-body {
+  position: relative;
   flex: 1;
   min-width: 0;
+  /* Place des lecteurs (.readers), gardée sur chaque message comme dans
+     Element : rien ne bouge quand quelqu'un lit. */
+  padding-right: 72px;
 }
 .msg-meta {
   display: flex;
@@ -1005,7 +1187,7 @@ button.head-members.on {
   font-size: 12px;
 }
 
-/* Dernière ligne d'un message : fil ou réactions à gauche, lecteurs à droite. */
+/* Dernière ligne d'un message : fil ou réactions. */
 .msg-foot {
   display: flex;
   align-items: center;
@@ -1015,13 +1197,22 @@ button.head-members.on {
 .msg-foot > .thread-link {
   min-width: 0;
 }
+/* Lecteurs : hors du flux, à droite, centrés sur la dernière ligne du message
+   (texte, réactions ou lien du fil), dans la place que garde .msg-body. */
 .readers {
   --ring: var(--bg);
-  margin: 4px 0 0 auto;
-  flex: none;
+  position: absolute;
+  right: -6px;
+  bottom: 2px;
   display: flex;
   align-items: center;
   cursor: default;
+}
+.msg-foot > .reactions + .readers {
+  bottom: 3px;
+}
+.msg-foot > .thread-link + .readers {
+  bottom: 6px;
 }
 .msg:hover .readers,
 .msg:focus-within .readers {
@@ -1158,6 +1349,14 @@ button.head-members.on {
   color: var(--link-hover);
   font-weight: 600;
 }
+/* Mention écrite sans lien qui vous concerne : « @room » (tout le canal) ou votre nom.
+   Même famille que le surlignage du message, en plus soutenu ; les personnes citées
+   restent en violet. */
+.md .pill.me,
+.md .pill.everyone {
+  background: var(--mention-me);
+  color: var(--mention-me-text);
+}
 /* Texte masqué : un pavé uni jusqu'au clic. */
 .spoiler {
   border-radius: 4px;
@@ -1201,8 +1400,9 @@ button.head-members.on {
   border-radius: 10px;
   background: var(--surface);
 }
+/* Le bord prend la couleur du focus : 3:1 au moins autour de la zone de saisie (RGAA 10.7). */
 .composer:focus-within {
-  border-color: var(--accent-line);
+  border-color: var(--focus);
 }
 .composer textarea {
   display: block;
@@ -1522,6 +1722,81 @@ button.head-members.on {
   padding: 16px;
   color: var(--muted);
 }
+/* État vide : une pose de la mascotte au-dessus de la phrase. */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 32px 24px;
+  text-align: center;
+}
+.empty-state .empty {
+  max-width: 300px;
+  padding: 0;
+}
+.empty-art {
+  height: 112px;
+  width: auto;
+  user-select: none;
+}
+.empty-art.coucou {
+  height: 80px;
+}
+/* En sombre, le trait foncé de la mascotte se perd sur le fond (le « ? », les notes, la
+   vapeur du café) : liseré clair tout autour, comme un autocollant. */
+:root[data-theme="dark"] .empty-art {
+  filter: drop-shadow(2px 0 0 #f4f1fa) drop-shadow(-2px 0 0 #f4f1fa) drop-shadow(0 2px 0 #f4f1fa)
+    drop-shadow(0 -2px 0 #f4f1fa);
+}
+
+/* À propos d’Alpaga */
+.dialog.about {
+  position: relative;
+  width: 400px;
+  padding: 32px 32px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.about-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+.about-mark {
+  width: 88px;
+  height: 88px;
+  margin-bottom: 12px;
+  user-select: none;
+}
+.about h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.about-version {
+  margin: 2px 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.about-text {
+  margin: 0 0 10px;
+  color: var(--text-2);
+}
+.about-note {
+  margin: 0 0 20px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
 
 /* Vue « Fils de discussion » */
 .cards {
@@ -1680,8 +1955,10 @@ button.head-members.on {
 .switch-item.unread {
   font-weight: 700;
 }
+/* L’option active se voit au clavier : le fond seul ne suffit pas, surtout en sombre. */
 .switch-item[aria-selected="true"] {
   background: var(--primary-soft);
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 .switch-item .icon {
   color: var(--muted);
@@ -1795,13 +2072,22 @@ button.head-members.on {
   border-radius: 6px;
   overflow: hidden;
 }
+/* Couleurs fixes : chaque vignette montre son thème, quel que soit le thème en cours. */
 .tp-rail {
   width: 10px;
-  background: var(--rail);
+  background: #e6e8eb;
 }
 .tp-side {
   width: 28px;
-  background: var(--side);
+  background: #f3f4f6;
+  border-right: 1px solid #e1e3e7;
+}
+.theme-preview.dark .tp-rail {
+  background: #141d2e;
+}
+.theme-preview.dark .tp-side {
+  background: #1e2a3f;
+  border-right: none;
 }
 .tp-main {
   flex: 1;
@@ -1814,11 +2100,11 @@ button.head-members.on {
 .tp-main span {
   height: 5px;
   border-radius: 3px;
-  background: #dfe3ea;
+  background: #e3e5e8;
 }
 .tp-main span:first-child {
   width: 55%;
-  background: #5b6475;
+  background: #5f6672;
 }
 .tp-main span:last-child {
   width: 75%;
@@ -2014,22 +2300,48 @@ button.head-members.on {
 .welcome {
   height: 100%;
   display: flex;
-  align-items: center;
+  /* La carte se centre par ses marges : dans une fenêtre trop basse, elle
+     défile au lieu d’être coupée en haut. */
+  align-items: flex-start;
   justify-content: center;
-  background:
-    radial-gradient(circle at 20% 10%, rgba(43, 92, 214, 0.18), transparent 45%),
-    radial-gradient(circle at 85% 90%, rgba(122, 79, 214, 0.14), transparent 40%),
-    var(--rail);
-  padding: 24px;
+  background: var(--side);
+  /* En haut, la place de la mascotte penchée sur la carte. */
+  padding: 96px 24px 24px;
   overflow-y: auto;
 }
+/* Sur téléphone, l’accueil est en plein écran : ni halos ni carte (mobile.css). */
+:root[data-theme="dark"]:not(.mobile) .welcome {
+  background:
+    radial-gradient(circle at 20% 10%, rgba(122, 84, 220, 0.2), transparent 45%),
+    radial-gradient(circle at 85% 90%, rgba(122, 84, 220, 0.12), transparent 40%),
+    var(--rail);
+}
 .welcome-card {
+  position: relative;
   width: 440px;
   max-width: 100%;
+  margin: auto 0;
   background: var(--raised);
+  border: 1px solid var(--line);
   border-radius: 14px;
   padding: 32px 32px 28px;
+  box-shadow:
+    0 1px 2px rgba(20, 22, 26, 0.05),
+    0 16px 40px rgba(20, 22, 26, 0.08);
+}
+:root[data-theme="dark"]:not(.mobile) .welcome-card {
+  border-color: transparent;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+}
+/* La mascotte se penche : le rebord dessiné sous ses pattes se pose sur le bord haut de la carte. */
+.welcome-peek {
+  position: absolute;
+  top: -83px;
+  right: 40px;
+  width: 132px;
+  height: auto;
+  pointer-events: none;
+  user-select: none;
 }
 .brand {
   display: flex;
@@ -2037,17 +2349,12 @@ button.head-members.on {
   gap: 12px;
   margin-bottom: 20px;
 }
+/* Logo : l’icône de l’app, l’alpaga sur fond violet. */
 .brand-mark {
   width: 44px;
   height: 44px;
-  border-radius: 12px;
-  background: var(--primary);
-  color: #fff;
-  font-weight: 800;
-  font-size: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  flex: none;
+  user-select: none;
 }
 .brand-name {
   font-size: 22px;
@@ -2177,7 +2484,7 @@ button.head-members.on {
   max-width: min(560px, calc(100vw - 32px));
   padding: 10px 16px;
   border-radius: 10px;
-  background: var(--rail);
+  background: var(--toast);
   color: #fff;
   box-shadow: 0 12px 32px rgba(15, 22, 36, 0.3);
   font-size: 13px;
@@ -2187,7 +2494,7 @@ button.head-members.on {
 @media (max-width: 1180px) {
   .rhs {
     position: absolute;
-    top: 0;
+    top: var(--topbar, 0px);
     right: 0;
     bottom: 0;
     z-index: 10;
@@ -2240,8 +2547,8 @@ button.head-members.on {
 }
 .srow-more:hover,
 .srow-wrap.menu-open .srow-more {
-  background: rgba(255, 255, 255, 0.14);
-  color: #fff;
+  background: var(--side-active);
+  color: var(--side-strong);
 }
 .menu.menu-pop {
   bottom: auto;
@@ -2348,7 +2655,7 @@ button.head-members.on {
   height: 32px;
   border-radius: 8px;
   overflow: hidden;
-  background: var(--primary);
+  background: var(--btn);
 }
 .head-visio button {
   display: flex;
@@ -2360,13 +2667,10 @@ button.head-members.on {
   cursor: pointer;
 }
 .head-visio button:hover {
-  background: var(--primary-dark);
+  background: var(--btn-hover);
 }
 .head-visio-join {
-  gap: 6px;
-  padding: 0 10px 0 12px;
-  font-size: 13px;
-  font-weight: 600;
+  padding: 0 8px 0 10px;
 }
 .head-visio .head-visio-more {
   padding: 0 8px;
@@ -2374,17 +2678,6 @@ button.head-members.on {
 }
 .head-visio-more .icon {
   transform: rotate(90deg);
-}
-.head-visio-short {
-  display: none;
-}
-@media (max-width: 1180px) {
-  .head-visio-long {
-    display: none;
-  }
-  .head-visio-short {
-    display: inline;
-  }
 }
 /* Signets du canal : ses liens épinglés, sous l’en-tête, comme dans Mattermost. */
 .bookmarks {
@@ -2489,7 +2782,7 @@ button.head-members.on {
 .rail-suite:hover,
 .rail-suite[aria-expanded="true"] {
   background: var(--side-hover);
-  color: #fff;
+  color: var(--side-strong);
 }
 .menu-item.menu-item-tall {
   height: auto;
@@ -2507,4 +2800,182 @@ button.head-members.on {
 .menu-item-desc {
   font-size: 12px;
   color: var(--muted);
+}
+
+/* Bascule entre deux ou trois vues (« Mes fils » / « Tous les fils ») : boutons
+   accolés dans un cadre fin, le choix actif en violet pâle. */
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.segmented button {
+  height: 26px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.segmented button:hover {
+  background: var(--msg-hover);
+  color: var(--text-2);
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--primary-soft);
+  color: var(--link-hover);
+}
+.segmented button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* =====================================================================
+   #21 Modifier et supprimer ses messages
+   Préparé par DESIGN : à ajouter à la fin de src/styles.css. Balisage de
+   référence : reference-maquette.tsx ; explications : LISEZ-MOI.md.
+   ===================================================================== */
+
+/* Menu « Plus d’actions » ouvert : le message garde son survol et sa barre. */
+.msg.menu-open {
+  background: var(--msg-hover);
+}
+.msg.menu-open .acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+.acts .icon-btn[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+/* Le menu : `.menu.menu-pop.msg-menu`, en position fixe sous le bouton « ⋯ », son bord
+   droit aligné sur celui du bouton (au-dessus du bouton s’il n’a pas la place dessous). */
+.menu.msg-menu {
+  width: 220px;
+}
+
+/* Modification sur place : la zone de saisie (même composant, en mode modification)
+   remplace le texte du message ; Échap annule, Entrée enregistre. */
+.msg.editing {
+  background: var(--selected);
+}
+.msg.editing .acts {
+  display: none;
+}
+.msg-edit {
+  margin: 4px 0 2px;
+}
+.msg-edit .composer-wrap {
+  padding: 0;
+}
+.msg-edit .composer textarea {
+  min-height: 40px;
+}
+.msg-edit .composer-bar .btn {
+  flex: none;
+}
+.msg-edit .composer-bar .btn + .btn {
+  margin-left: 4px;
+}
+
+/* Confirmation de la suppression : fenêtre étroite (role="alertdialog"), rappel du
+   message, bouton rouge ; le focus part sur « Annuler ». */
+.dialog.dialog-confirm {
+  width: 440px;
+}
+.dialog-confirm .dialog-body > p {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.confirm-quote {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--msg-hover);
+}
+.confirm-quote-body {
+  flex: 1;
+  min-width: 0;
+}
+.confirm-quote-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+.confirm-quote-meta strong {
+  font-weight: 700;
+}
+.confirm-quote-meta time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.confirm-quote-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+/* Téléphone : « Modifier » et « Supprimer » dans la feuille du message (appui long) ;
+   la modification se fait dans la zone de saisie du bas, sous un bandeau. */
+.m-sheet-item.danger {
+  color: var(--danger-text);
+}
+.composer-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px 6px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 13px;
+  color: var(--muted);
+}
+.composer-context > svg {
+  flex: none;
+  color: var(--primary);
+}
+.composer-context .ellipsis {
+  flex: 1;
+  min-width: 0;
+}
+.composer-context strong {
+  font-weight: 600;
+  color: var(--text);
+}
+/* Modification sur place dans une zone étroite (panneau du fil) : Annuler et
+   Enregistrer passent ensemble à la ligne, à droite ; l'aide se coupe avant. */
+.msg-edit .composer-bar {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.msg-edit .composer-bar .hint {
+  flex: 1 1 0;
+  text-align: right;
+}
+.msg-edit-actions {
+  flex: none;
+  display: flex;
+  margin-left: auto;
+}
+/* Anneau des avatars de lecture : la couleur du fond du message. */
+.msg.menu-open .readers {
+  --ring: var(--msg-hover);
+}
+.msg.editing .readers {
+  --ring: var(--selected);
 }

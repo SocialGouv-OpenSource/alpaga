@@ -21,6 +21,7 @@ import {
   send,
   sendFirstMessage,
   setState,
+  setThreadsFilter,
   teamLabel,
   tlKey,
   useStore,
@@ -41,7 +42,7 @@ import {
 } from "./icons";
 import { BottomScroller, MessageRows } from "./Messages";
 import { Bookmarks, VisioButton } from "./Suite";
-import { accessLabel, Avatar, channelIntro, useMenu } from "./ui";
+import { accessLabel, Avatar, channelIntro, EmptyState, useMenu } from "./ui";
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
@@ -140,6 +141,7 @@ function ChannelView({ c }: { c: Channel }) {
           <Composer
             draftKey={tlKey(c.id, null)}
             focusKey={c.id}
+            roomId={c.id}
             label={`Message dans ${channelTitle(c)}`}
             placeholder={`Écrire dans ${channelTitle(c)}`}
             onSend={(body) => void send(c.id, null, body)}
@@ -153,24 +155,49 @@ function ChannelView({ c }: { c: Channel }) {
 function ThreadsView() {
   const timelines = useStore((s) => s.timelines);
   const channels = useStore((s) => s.channels);
-  const threads = useMemo(() => knownThreads(getState()), [timelines, channels]);
+  const participated = useStore((s) => s.participated);
+  const threadsRead = useStore((s) => s.threadsRead);
+  const filter = useStore((s) => s.threadsFilter);
+  const loading = useStore((s) => s.participatedLoading);
+  const threads = useMemo(
+    () => knownThreads(getState()),
+    [timelines, channels, participated, threadsRead, filter],
+  );
   const mode = useStore((s) => s.mode);
+  const mine = filter === "mine";
   return (
     <>
-      <header className="head" style={{ flexDirection: "column", alignItems: "flex-start", justifyContent: "center", gap: 0 }}>
-        <h1>Fils de discussion</h1>
-        <div className="head-topic">
-          {mode === "demo"
-            ? "Les fils de toutes vos équipes"
-            : "Les fils des canaux consultés sur cet appareil, du plus récent au plus ancien"}
+      <header className="head">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <h1>Fils de discussion</h1>
+          <div className="head-topic">
+            {mine
+              ? "Les fils où vous avez participé, dans tous vos canaux"
+              : mode === "demo"
+                ? "Les fils de toutes vos équipes"
+                : "Les fils des canaux consultés sur cet appareil et ceux où vous avez participé"}
+            {loading && " · recherche en cours…"}
+          </div>
+        </div>
+        <div className="segmented" role="group" aria-label="Fils affichés" style={{ flex: "none" }}>
+          <button type="button" aria-pressed={mine} onClick={() => setThreadsFilter("mine")}>
+            Mes fils
+          </button>
+          <button type="button" aria-pressed={!mine} onClick={() => setThreadsFilter("all")}>
+            Tous les fils
+          </button>
         </div>
       </header>
       <SessionBanner />
       <div className="cards">
         {threads.length === 0 && (
-          <p className="empty" style={{ padding: 0 }}>
-            Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici.
-          </p>
+          <EmptyState pose="casque">
+            {loading
+              ? "Recherche des fils dans vos canaux…"
+              : mine
+                ? "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici."
+                : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
+          </EmptyState>
         )}
         {threads.map(({ roomId, root, fresh }) => {
           const c = channels.find((x) => x.id === roomId);
@@ -291,11 +318,12 @@ function MembersButton({ count }: { count: number }) {
       type="button"
       className={`head-members${open ? " on" : ""}`}
       aria-pressed={open}
-      title="Membres du canal et invitations"
+      aria-label={`Membres du canal : ${plural(count, "membre", "membres")}`}
+      title={`${plural(count, "membre", "membres")} : membres du canal et invitations`}
       onClick={() => openMembers("channel")}
     >
       <IconUsers />
-      {plural(count, "membre", "membres")}
+      {count.toLocaleString("fr-FR")}
     </button>
   );
 }

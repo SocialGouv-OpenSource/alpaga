@@ -3,9 +3,9 @@
 import { useSyncExternalStore } from "react";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
-import { errorText, fold } from "./format";
+import { errorText, fold, stripReplyFallback } from "./format";
 import { isTauri, openExternal } from "./links";
-import { isExternalUser, isPermalinkTo, nameFromId, roomPermalink, type Permalink } from "./permalinks";
+import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
 import { createTauriBackend } from "./tauri";
 import type {
   Account,
@@ -18,13 +18,17 @@ import type {
   NewChannel,
   Person,
   NotificationPrefs,
+  ParticipatedThread,
+  ParticipatedUpdate,
   PinsUpdate,
   Placement,
+  RoomRights,
   RoomSettings,
   RoomsUpdate,
   Section,
   SessionState,
   Team,
+  ThreadInfo,
   TimelineUpdate,
   VerificationUpdate,
 } from "./types";
@@ -59,7 +63,34 @@ export type Modal =
   /** Visio du canal `modalRoom` : l’épingler, la changer, la retirer. */
   | "visio"
   /** Nouveau signet (lien épinglé) dans le canal `modalRoom`. */
-  | "bookmark";
+  | "bookmark"
+  /** Confirmation de la suppression du message `deleting`. */
+  | "delete-message"
+  /** À propos d’Alpaga : version et site public. */
+  | "about";
+
+/** Message en cours de modification dans une zone de saisie. */
+export interface Editing {
+  roomId: string;
+  threadRoot: string | null;
+  eventId: string;
+  /** Texte de départ : rien n’est envoyé s’il n’a pas changé. */
+  original: string;
+  text: string;
+}
+
+/** Message à supprimer, en attente de confirmation. */
+export interface Deleting {
+  roomId: string;
+  threadRoot: string | null;
+  eventId: string;
+  own: boolean;
+  sender: string;
+  senderName: string;
+  senderAvatar: string | null;
+  ts: number;
+  body: string;
+}
 
 export interface TimelineState {
   items: Message[];
@@ -121,6 +152,11 @@ export interface State {
   modalRoom: string | null;
   collapsed: Record<string, boolean>;
   drafts: Record<string, string>;
+  /** Modification en cours, par zone de saisie (clé de timeline). Hors des brouillons : elle ne survit pas à un redémarrage. */
+  editing: Record<string, Editing>;
+  deleting: Deleting | null;
+  /** Droits de suppression par canal, lus à son ouverture. */
+  rights: Record<string, RoomRights>;
   saved: SavedMessage[];
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
@@ -128,10 +164,22 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** Fils où l’utilisateur a participé, dans tous les salons rejoints (liste du serveur). */
+  participated: ParticipatedThread[];
+  /** Recherche de ces fils en cours, salon par salon. */
+  participatedLoading: boolean;
+  /** Fils affichés : ceux où l’on a participé (par défaut) ou tous ceux connus. */
+  threadsFilter: ThreadsFilter;
+  /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
+  threadsRead: Record<string, number>;
 }
+
+/** « Mes fils » (fils où l’on a participé, dans tous les salons) ou « Tous les fils ». */
+export type ThreadsFilter = "mine" | "all";
 
 const SAVED_KEY = "alpaga.saved";
 const COLLAPSED_KEY = "alpaga.collapsed";
+const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -183,11 +231,18 @@ let state: State = {
   modalRoom: null,
   collapsed: load(COLLAPSED_KEY, {}),
   drafts: {},
+  editing: {},
+  deleting: null,
+  rights: {},
   saved: load(SAVED_KEY, []),
   showRecovery: false,
   verification: null,
   membersVersion: 0,
   toast: null,
+  participated: [],
+  participatedLoading: false,
+  threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
+  threadsRead: {},
 };
 
 const listeners = new Set<() => void>();
@@ -289,19 +344,130 @@ export interface ThreadEntry {
   fresh: boolean;
 }
 
-/** Fils connus (canaux consultés), du plus récent au plus ancien. */
-export function knownThreads(s: State): ThreadEntry[] {
+/**
+ * Fils de discussion : ceux où l’utilisateur a participé, dans tous les salons
+ * (« Mes fils », par défaut), ou tous ceux connus (`all`). Les fils des canaux
+ * consultés sur cet appareil sont à jour en direct ; la liste du serveur
+ * apporte ceux des autres salons. Nouvelles réponses en tête, puis du plus
+ * récent au plus ancien.
+ */
+export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
   // Réponses non lues d'après les accusés de lecture de chaque fil, comme dans Element.
   const unread = new Set(s.channels.flatMap((c) => c.unreadThreads));
-  const out: ThreadEntry[] = [];
+  const joined = new Set(s.channels.map((c) => c.id));
+  const byRoot = new Map<string, ThreadEntry>();
+  const mine = new Set<string>();
   for (const [key, timeline] of Object.entries(s.timelines)) {
-    if (key.includes("|")) continue;
+    const [roomId, threadRoot] = key.split("|");
+    if (threadRoot) {
+      // Fil ouvert qu'on a lancé ou où l'on a répondu.
+      if (timeline.items.some((m) => m.own)) mine.add(threadRoot);
+      continue;
+    }
     for (const m of timeline.items) {
       if (!m.thread || !m.eventId) continue;
-      out.push({ roomId: key, root: m, fresh: unread.has(m.eventId) });
+      byRoot.set(m.eventId, { roomId, root: m, fresh: unread.has(m.eventId) });
+      if (m.own) mine.add(m.eventId);
     }
   }
-  return out.sort((a, b) => (b.root.thread?.latestTs ?? b.root.ts) - (a.root.thread?.latestTs ?? a.root.ts));
+  for (const p of s.participated) {
+    const id = p.root.eventId;
+    if (!id || !joined.has(p.roomId)) continue;
+    mine.add(id);
+    const fresh = unread.has(id) || serverUnread(s, p);
+    const known = byRoot.get(id);
+    byRoot.set(
+      id,
+      known
+        ? { ...known, root: { ...known.root, thread: newerThread(known.root.thread, p.root.thread) }, fresh: known.fresh || fresh }
+        : { roomId: p.roomId, root: p.root, fresh },
+    );
+  }
+  const shown = [...byRoot.values()].filter((t) => filter === "all" || mine.has(t.root.eventId!));
+  const activity = (t: ThreadEntry) => t.root.thread?.latestTs ?? t.root.ts;
+  return shown.sort((a, b) => Number(b.fresh) - Number(a.fresh) || activity(b) - activity(a));
+}
+
+/** Réponses non lues d’après la liste du serveur, sauf si le fil a été lu ici depuis. */
+function serverUnread(s: State, p: ParticipatedThread): boolean {
+  if (!p.unread || !p.root.eventId) return false;
+  const readAt = s.threadsRead[p.root.eventId];
+  return readAt === undefined || readAt < (p.root.thread?.latestTs ?? 0);
+}
+
+/** Le plus récent de deux résumés d’un même fil (canal chargé, liste du serveur). */
+function newerThread(a: ThreadInfo | null, b: ThreadInfo | null): ThreadInfo | null {
+  if (!a || !b) return a ?? b;
+  const latest = (b.latestTs ?? 0) > (a.latestTs ?? 0) ? b : a;
+  return { ...latest, count: Math.max(a.count, b.count) };
+}
+
+export function setThreadsFilter(threadsFilter: ThreadsFilter) {
+  setState({ threadsFilter });
+  persist(THREADS_FILTER_KEY, threadsFilter);
+}
+
+/**
+ * Fils où l’utilisateur a participé, dans tous les salons : ce que le moteur
+ * sait déjà, puis la suite par l’événement `participatedThreads`. Le moteur ne
+ * redemande que les salons dont l’activité a changé.
+ */
+export async function refreshParticipated() {
+  try {
+    onParticipated(await backend.threadsParticipated());
+  } catch {
+    setState({ participatedLoading: false });
+  }
+}
+
+function onParticipated(update: ParticipatedUpdate) {
+  // Au début d'une recherche, une liste encore vide ne remplace pas la précédente.
+  setState((s) => ({
+    participated: update.loading && !update.items.length ? s.participated : update.items,
+    participatedLoading: update.loading,
+  }));
+}
+
+const threadTimers = new Map<string, number>();
+/** Redemande bientôt les fils d’un salon où l’on a participé (une fois pour plusieurs changements). */
+function refreshRoomThreadsSoon(roomId: string, delay = 2000) {
+  window.clearTimeout(threadTimers.get(roomId));
+  threadTimers.set(
+    roomId,
+    window.setTimeout(() => {
+      threadTimers.delete(roomId);
+      void backend.threadsRefresh(roomId).catch(() => {});
+    }, delay),
+  );
+}
+
+/** Fils non lus de chaque canal à la mise à jour précédente. */
+let lastUnreadThreads = new Map<string, string[]>();
+let participatedAsked = false;
+/**
+ * Première liste des salons : la recherche des fils où l’on a participé
+ * démarre. Ensuite, un canal qui gagne un fil non lu voit sa liste redemandée
+ * (dernière réponse, nombre de réponses).
+ */
+function followThreads(update: RoomsUpdate) {
+  if (state.session.kind !== "ready") return;
+  if (!participatedAsked && update.channels.length) {
+    participatedAsked = true;
+    void refreshParticipated();
+  }
+  const next = new Map(update.channels.map((c) => [c.id, c.unreadThreads] as const));
+  for (const [roomId, roots] of next) {
+    const before = lastUnreadThreads.get(roomId);
+    if (before && roots.some((root) => !before.includes(root))) refreshRoomThreadsSoon(roomId);
+  }
+  lastUnreadThreads = next;
+}
+
+function resetThreads() {
+  participatedAsked = false;
+  lastUnreadThreads = new Map();
+  threadTimers.forEach((timer) => window.clearTimeout(timer));
+  threadTimers.clear();
 }
 
 // ---------------------------------------------------------------- événements
@@ -328,12 +494,20 @@ function onSession(session: SessionState) {
       directDraft: null,
       rhs: null,
       modal: null,
+      editing: {},
+      deleting: null,
+      rights: {},
+      participated: [],
+      participatedLoading: false,
+      threadsRead: {},
     });
+    resetThreads();
   }
 }
 
 function onRooms(update: RoomsUpdate) {
   setState(withPending(update));
+  followThreads(update);
   markOpenThreadRead();
   if (pendingOpen && update.channels.some((c) => c.id === pendingOpen && !c.invited)) {
     const id = pendingOpen;
@@ -353,6 +527,8 @@ function markReadSoon(roomId: string, threadRoot: string | null = null) {
     key,
     window.setTimeout(() => {
       markTimers.delete(key);
+      // Fil lu ici : sa pastille s'efface sans attendre la prochaine liste du serveur.
+      if (threadRoot) setState((s) => ({ threadsRead: { ...s.threadsRead, [threadRoot]: Date.now() } }));
       void backend.markRead(roomId, threadRoot).catch(() => {});
     }, 800),
   );
@@ -360,9 +536,13 @@ function markReadSoon(roomId: string, threadRoot: string | null = null) {
 
 /** Fil ouvert à droite et sous les yeux : ses réponses non lues deviennent lues. */
 function markOpenThreadRead() {
-  const { rhs, channels } = state;
+  const s = state;
+  const rhs = s.rhs;
   if (rhs?.kind !== "thread" || !document.hasFocus()) return;
-  if (channels.find((c) => c.id === rhs.roomId)?.unreadThreads.includes(rhs.rootId)) {
+  if (
+    s.channels.find((c) => c.id === rhs.roomId)?.unreadThreads.includes(rhs.rootId) ||
+    s.participated.some((p) => p.root.eventId === rhs.rootId && serverUnread(s, p))
+  ) {
     markReadSoon(rhs.roomId, rhs.rootId);
   }
 }
@@ -424,6 +604,7 @@ async function bind() {
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
     verification: (update) => setState({ verification: update }),
     openRoom: openFromNotification,
+    participatedThreads: onParticipated,
   });
 }
 
@@ -480,7 +661,14 @@ function switchBackend(next: Backend) {
     rhs: null,
     modal: null,
     drafts: {},
+    editing: {},
+    deleting: null,
+    rights: {},
+    participated: [],
+    participatedLoading: false,
+    threadsRead: {},
   });
+  resetThreads();
 }
 
 export async function enterDemo() {
@@ -603,6 +791,7 @@ export async function openChannel(roomId: string, byUser = false) {
   } catch (e) {
     setTimeline(key, { loading: false, error: errorText(e) });
   }
+  void loadRights(roomId);
   if (channel.unread || channel.mentions) void backend.markRead(roomId).catch(() => {});
 }
 
@@ -646,7 +835,10 @@ export function openMembers(scope: "channel" | "team", toggle = true) {
   setState({ rhs: { kind: "members", scope } });
 }
 
-export const showThreads = () => setState({ view: "threads" });
+export function showThreads() {
+  setState({ view: "threads" });
+  void refreshParticipated();
+}
 export const openModal = (modal: Modal, room: string | null = null) => setState({ modal, modalRoom: room });
 export const closeModal = () => setState({ modal: null, modalRoom: null });
 
@@ -669,10 +861,111 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   setDraft(key, "");
   try {
     await backend.sendMessage(roomId, threadRoot, text);
+    // Réponse dans un fil : il fait désormais partie de « Mes fils ».
+    if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
     setDraft(key, text);
     notify(`Message non envoyé : ${errorText(e)}`);
   }
+}
+
+// ---------------------------------------------------------------- modifier et supprimer
+
+/** Ses messages texte déjà partis : les seuls qu’on peut modifier. */
+export const canEdit = (m: Message) => m.own && !!m.eventId && !m.sendState && (m.kind === "text" || m.kind === "emote");
+
+/** Le sien, ou celui d’un autre pour un modérateur. Droits pas encore lus : seulement le sien. */
+export function canDelete(s: State, roomId: string, m: Message) {
+  if (!m.eventId || m.sendState || m.kind === "redacted" || m.kind === "membership") return false;
+  const rights = s.rights[roomId];
+  return m.own ? (rights?.canRedactOwn ?? true) : !!rights?.canRedactOthers;
+}
+
+export async function loadRights(roomId: string) {
+  try {
+    const rights = await backend.roomRights(roomId);
+    setState((s) => ({ rights: { ...s.rights, [roomId]: rights } }));
+  } catch {
+    // Droits illisibles : on garde la règle par défaut (seulement ses messages).
+  }
+}
+
+/** Le message passe dans la zone de saisie de sa timeline, le brouillon attend à côté. */
+export function startEdit(roomId: string, threadRoot: string | null, m: Message) {
+  if (!canEdit(m) || !m.eventId) return;
+  const key = tlKey(roomId, threadRoot);
+  const original = stripReplyFallback(m.body);
+  const editing: Editing = { roomId, threadRoot, eventId: m.eventId, original, text: original };
+  setState((s) => ({ editing: { ...s.editing, [key]: editing } }));
+}
+
+/** Flèche du haut dans une zone de saisie vide : son dernier message, comme dans Mattermost. */
+export function editLast(roomId: string, threadRoot: string | null): boolean {
+  const items = state.timelines[tlKey(roomId, threadRoot)]?.items ?? [];
+  const last = [...items].reverse().find(canEdit);
+  if (!last) return false;
+  startEdit(roomId, threadRoot, last);
+  return true;
+}
+
+export function setEditText(key: string, text: string) {
+  setState((s) => (s.editing[key] ? { editing: { ...s.editing, [key]: { ...s.editing[key], text } } } : {}));
+}
+
+export function cancelEdit(key: string) {
+  setState((s) => {
+    if (!s.editing[key]) return {};
+    const editing = { ...s.editing };
+    delete editing[key];
+    return { editing };
+  });
+}
+
+/** Un texte vide ne supprime pas le message : la suppression passe par sa confirmation. */
+export async function saveEdit(key: string) {
+  const edit = state.editing[key];
+  const text = edit?.text.trim();
+  if (!edit || !text) return;
+  cancelEdit(key);
+  if (text === edit.original.trim()) return;
+  try {
+    await backend.editMessage(edit.roomId, edit.threadRoot, edit.eventId, text);
+  } catch (e) {
+    // Le texte revient dans la zone de saisie, pour réessayer.
+    setState((s) => ({ editing: { ...s.editing, [key]: { ...edit, text } } }));
+    notify(`Modification non enregistrée : ${errorText(e)}`);
+  }
+}
+
+export function askDelete(roomId: string, threadRoot: string | null, m: Message) {
+  if (!m.eventId) return;
+  const deleting: Deleting = {
+    roomId,
+    threadRoot,
+    eventId: m.eventId,
+    own: m.own,
+    sender: m.sender,
+    senderName: m.senderName,
+    senderAvatar: m.senderAvatar,
+    ts: m.ts,
+    body: stripReplyFallback(m.body),
+  };
+  setState({ deleting, modal: "delete-message", modalRoom: roomId });
+}
+
+/** Supprime le message confirmé ; rend l’erreur à afficher, ou null. */
+export async function confirmDelete(): Promise<string | null> {
+  const target = state.deleting;
+  if (!target) return null;
+  try {
+    await backend.redactMessage(target.roomId, target.threadRoot, target.eventId);
+  } catch (e) {
+    return errorText(e);
+  }
+  // Un message supprimé pendant qu’on le modifiait : la modification s’arrête.
+  Object.entries(state.editing).forEach(([key, edit]) => edit.eventId === target.eventId && cancelEdit(key));
+  setState({ deleting: null, modal: null, modalRoom: null });
+  return null;
 }
 
 const paginating = new Set<string>();
@@ -1120,17 +1413,57 @@ export async function copyChannelLink(roomId: string) {
   }
 }
 
+export async function copyMessageText(m: Message) {
+  try {
+    await copyText(stripReplyFallback(m.body));
+    notify("Texte copié.");
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+export async function copyMessageLink(roomId: string, eventId: string) {
+  try {
+    await copyText(messagePermalink(roomId, eventId));
+    notify("Lien du message copié : collé dans un document, il ouvre le message dans Tchap.");
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+/** Nom des auteurs des messages chargés, calculé une fois par état des fils. */
+const senderNames = new WeakMap<Record<string, TimelineState>, Map<string, string>>();
+
+/**
+ * Nom d’une personne citée par un lien : celui qu’elle porte dans les messages
+ * chargés (son nom de membre, comme dans Element), sinon celui tiré de son
+ * identifiant. Jamais le texte du lien : n’importe qui pourrait y écrire
+ * « Directeur général » en pointant sur son propre compte. Ni le nom d’une
+ * conversation à deux, que celui qui l’a créée peut choisir.
+ */
+export function personName(s: State, userId: string): string {
+  let names = senderNames.get(s.timelines);
+  if (!names) {
+    names = new Map();
+    for (const timeline of Object.values(s.timelines)) {
+      for (const m of timeline.items) names.set(m.sender, m.senderName);
+    }
+    senderNames.set(s.timelines, names);
+  }
+  return names.get(userId) || nameFromId(userId);
+}
+
 /**
  * Lien vers une conversation ou une personne Tchap, cliqué dans un message :
  * il s’ouvre dans Alpaga quand c’est possible, sinon dans Tchap (navigateur).
  */
-export function openPermalink(target: Permalink, href: string, name?: string) {
+export function openPermalink(target: Permalink, href: string) {
   if (target.kind === "user") {
     const me = state.session.kind === "ready" ? state.session.userId : null;
     if (target.id === me) return;
     void messagePerson({
       userId: target.id,
-      name: name?.trim() || nameFromId(target.id),
+      name: personName(state, target.id),
       avatar: null,
       email: null,
       external: isExternalUser(target.id),

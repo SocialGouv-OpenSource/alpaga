@@ -55,6 +55,14 @@ objc2-foundation = "0.3"
 objc2-user-notifications = "0.3"
 block2 = "0.6"
 
+# iPhone : la fenêtre suit le thème choisi dans Alpaga (`appearance.rs`), et
+# abonnement aux notifications push d'Apple (APNs). Le jeton arrive par
+# l'AppDelegate d'UIKit, déclaré par tao, auquel on ajoute une méthode.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSError", "NSString"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIApplication", "UIResponder"] }
+
 # Android : les journaux Rust vont dans logcat (`adb logcat -s alpaga`) ;
 # la vérification des certificats de reqwest passe par le système (Java).
 [target.'cfg(target_os = "android")'.dependencies]
@@ -62,10 +70,3 @@ paranoid-android = "0.2"
 jni = { version = "0.22", default-features = false }
 ndk-context = "0.1"
 rustls-platform-verifier = "0.7"
-
-# iPhone : abonnement aux notifications push d'Apple (APNs). Le jeton arrive
-# par l'AppDelegate d'UIKit, déclaré par tao, auquel on ajoute une méthode.
-[target.'cfg(target_os = "ios")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSError", "NSString"] }
-objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIApplication", "UIResponder"] }

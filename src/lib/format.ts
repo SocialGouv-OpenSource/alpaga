@@ -93,3 +93,8 @@ export function plainPreview(body: string): string {
     .replace(/\n{2,}/g, "\n")
     .trim();
 }
+
+/** Rappel d’un message (modification, suppression) : aperçu où « [texte](adresse) » devient « texte ». */
+export function quotePreview(body: string): string {
+  return plainPreview(body).replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1");
+}

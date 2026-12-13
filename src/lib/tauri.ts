@@ -8,7 +8,9 @@ import type {
   BrowseItem,
   Members,
   NotificationPrefs,
+  ParticipatedUpdate,
   Person,
+  RoomRights,
   PinsUpdate,
   RoomMeta,
   RoomSettings,
@@ -43,6 +45,9 @@ export function createTauriBackend(): Backend {
     sendMessage: (roomId, threadRoot, body) => invoke("send_message", { roomId, threadRoot, body }),
     toggleReaction: (roomId, threadRoot, eventId, key) =>
       invoke("toggle_reaction", { roomId, threadRoot, eventId, key }),
+    editMessage: (roomId, threadRoot, eventId, body) => invoke("message_edit", { roomId, threadRoot, eventId, body }),
+    redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
+    roomRights: (roomId) => invoke<RoomRights>("room_rights", { roomId }),
     pinLink: (roomId, url, title, replace) => invoke<string>("pin_link", { roomId, url, title, replace }),
     setPinned: (roomId, eventId, pinned) => invoke("set_pinned", { roomId, eventId, pinned }),
     markRead: (roomId, threadRoot) => invoke("mark_read", { roomId, threadRoot: threadRoot ?? null }),
@@ -75,6 +80,8 @@ export function createTauriBackend(): Backend {
     removeAvatar: () => invoke("remove_avatar"),
     setRedList: (hidden) => invoke("set_red_list", { hidden }),
     setActiveRoom: (roomId) => invoke("set_active_room", { roomId }),
+    threadsParticipated: () => invoke<ParticipatedUpdate>("threads_participated"),
+    threadsRefresh: (roomId) => invoke("threads_refresh", { roomId }),
     async on(handlers) {
       const unlisten = await Promise.all([
         listen<SessionState>("session", (e) => handlers.session(e.payload)),
@@ -84,6 +91,7 @@ export function createTauriBackend(): Backend {
         listen<RoomMeta>("room-meta", (e) => handlers.roomMeta(e.payload)),
         listen<VerificationUpdate>("verification", (e) => handlers.verification(e.payload)),
         listen<string>("open-room", (e) => handlers.openRoom(e.payload)),
+        listen<ParticipatedUpdate>("participated-threads", (e) => handlers.participatedThreads(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());
     },

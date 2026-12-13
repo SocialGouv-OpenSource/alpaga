@@ -1,11 +1,14 @@
-//! Petites icônes dessinées à la volée : pastille de la barre des tâches de
-//! Windows et icône de la barre des menus du Mac.
+//! Petites icônes : la pastille de la barre des tâches de Windows, dessinée à
+//! la volée, et l'alpaga de profil de la barre des menus du Mac et de la zone
+//! de notification de Windows.
+//!
+//! L'alpaga vient de `icons/tray/profil.svg`, rendu en images brutes RGBA
+//! (pas de décodeur PNG à embarquer) ; les PNG voisins servent à les regarder.
 
 use tauri::image::Image;
 
 const RED: [u8; 3] = [0xd9, 0x2d, 0x20];
 const WHITE: [u8; 3] = [0xff, 0xff, 0xff];
-const BLACK: [u8; 3] = [0x00, 0x00, 0x00];
 
 /// Chiffres de 3 × 5 points (bit de gauche en premier), puis « + ».
 const GLYPHS: [[u8; 5]; 11] = [
@@ -55,23 +58,6 @@ fn disc(x: f32, y: f32, cx: f32, cy: f32, r: f32) -> bool {
     (x - cx).powi(2) + (y - cy).powi(2) <= r * r
 }
 
-fn rounded_rect(x: f32, y: f32, (x0, y0, x1, y1): (f32, f32, f32, f32), r: f32) -> bool {
-    if x < x0 || x > x1 || y < y0 || y > y1 {
-        return false;
-    }
-    let dx = x - x.clamp(x0 + r, x1 - r);
-    let dy = y - y.clamp(y0 + r, y1 - r);
-    dx * dx + dy * dy <= r * r
-}
-
-fn triangle(p: (f32, f32), a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> bool {
-    let side = |u: (f32, f32), v: (f32, f32)| (p.0 - v.0) * (u.1 - v.1) - (u.0 - v.0) * (p.1 - v.1);
-    let (d1, d2, d3) = (side(a, b), side(b, c), side(c, a));
-    let negative = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-    let positive = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-    !(negative && positive)
-}
-
 /// Pastille rouge avec le nombre (au-delà de 9 : « 9+ »), posée sur le
 /// bouton d'Alpaga dans la barre des tâches de Windows.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -80,11 +66,7 @@ pub fn count_badge(count: u32) -> Image<'static> {
     let mut rgba = vec![0; (SIZE * SIZE * 4) as usize];
     let center = SIZE as f32 / 2.0;
     paint(&mut rgba, SIZE, SIZE, RED, |x, y| disc(x, y, center, center, center));
-    let glyphs: Vec<&[u8; 5]> = if count > 9 {
-        vec![&GLYPHS[9], &GLYPHS[10]]
-    } else {
-        vec![&GLYPHS[count as usize]]
-    };
+    let glyphs: Vec<&[u8; 5]> = if count > 9 { vec![&GLYPHS[9], &GLYPHS[10]] } else { vec![&GLYPHS[count as usize]] };
     let scale = if glyphs.len() == 1 { 4.0 } else { 3.0 };
     let width = (glyphs.len() as f32 * 4.0 - 1.0) * scale;
     let (left, top) = (center - width / 2.0, center - 2.5 * scale);
@@ -101,8 +83,8 @@ pub fn count_badge(count: u32) -> Image<'static> {
     Image::new_owned(rgba, SIZE, SIZE)
 }
 
-/// L'icône de l'application, avec un point rouge en bas à droite : messages
-/// en attente (icône près de l'horloge de Windows).
+/// L'icône près de l'horloge, avec un point rouge en bas à droite : messages
+/// en attente (Windows).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn with_dot(base: &Image<'_>) -> Image<'static> {
     let (width, height) = (base.width(), base.height());
@@ -115,25 +97,36 @@ pub fn with_dot(base: &Image<'_>) -> Image<'static> {
     Image::new_owned(rgba, width, height)
 }
 
-/// Bulle de dialogue à deux lignes, comme l'icône de l'application, en noir
-/// sur transparent : le Mac l'adapte au thème de la barre des menus.
+/// L'alpaga de profil, en noir sur transparent : le Mac l'adapte au thème de
+/// la barre des menus. 32 × 44 px pour 16 × 22 pt, nets sur Retina ; la
+/// silhouette fait environ 16 pt de haut.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn menu_bar() -> Image<'static> {
-    const SIZE: u32 = 36;
-    let mut rgba = vec![0; (SIZE * SIZE * 4) as usize];
-    paint(&mut rgba, SIZE, SIZE, BLACK, |x, y| {
-        let body = rounded_rect(x, y, (2.5, 4.5, 33.5, 25.5), 6.5);
-        let tail = triangle((x, y), (7.0, 24.0), (15.5, 24.0), (5.5, 32.5));
-        let first = rounded_rect(x, y, (9.0, 10.5, 27.0, 13.5), 1.5);
-        let second = rounded_rect(x, y, (9.0, 16.5, 21.5, 19.5), 1.5);
-        (body || tail) && !first && !second
-    });
-    Image::new_owned(rgba, SIZE, SIZE)
+    Image::new(include_bytes!("../icons/tray/menu-bar-32x44.rgba"), 32, 44)
+}
+
+/// L'alpaga en blanc sur la tuile violette de l'icône, près de l'horloge :
+/// 16 px dessinés au pixel près pour un écran à 100 %, 32 px au-delà.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn tray(large: bool) -> Image<'static> {
+    if large {
+        Image::new(include_bytes!("../icons/tray/tray-32.rgba"), 32, 32)
+    } else {
+        Image::new(include_bytes!("../icons/tray/tray-16.rgba"), 16, 16)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Les images brutes ont bien la taille annoncée.
+    #[test]
+    fn raw_icons_match_their_size() {
+        for icon in [menu_bar(), tray(false), tray(true)] {
+            assert_eq!(icon.rgba().len(), (icon.width() * icon.height() * 4) as usize);
+        }
+    }
 
     /// Écrit les icônes en RGBA brut dans `$ALPAGA_ICON_DUMP`, pour les
     /// regarder (aucun effet sans la variable).
@@ -146,6 +139,10 @@ mod tests {
             ("badge-12", count_badge(12)),
             ("menu-bar", menu_bar()),
             ("dot", with_dot(&base)),
+            ("tray", tray(false)),
+            ("tray-dot", with_dot(&tray(false))),
+            ("tray-large", tray(true)),
+            ("tray-large-dot", with_dot(&tray(true))),
         ];
         for (name, icon) in icons {
             let path = format!("{dir}/{name}-{}x{}.rgba", icon.width(), icon.height());

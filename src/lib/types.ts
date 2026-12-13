@@ -135,12 +135,34 @@ export interface RoomMeta {
   external: boolean | null;
 }
 
+/** Fil où l’utilisateur a participé, d’après le serveur (tous les salons rejoints). */
+export interface ParticipatedThread {
+  roomId: string;
+  root: Message;
+  /** Réponses plus récentes que le dernier accusé de lecture connu du fil. */
+  unread: boolean;
+}
+
+export interface ParticipatedUpdate {
+  items: ParticipatedThread[];
+  /** Recherche en cours dans les salons : la liste peut encore s’allonger. */
+  loading: boolean;
+}
+
 /** Messages épinglés d’un canal : la visio du canal et ses signets. */
 export interface PinsUpdate {
   roomId: string;
   items: Message[];
   /** L’utilisateur peut épingler (sur Tchap, par défaut : les administrateurs du canal). */
   canPin: boolean;
+}
+
+/** Droits de suppression dans un canal, d’après ses niveaux de pouvoir Matrix. */
+export interface RoomRights {
+  /** Ses propres messages : presque partout, sauf dans un canal en lecture seule. */
+  canRedactOwn: boolean;
+  /** Les messages des autres : les modérateurs et les administrateurs. */
+  canRedactOthers: boolean;
 }
 
 export interface BrowseItem {
@@ -260,6 +282,8 @@ export interface BackendEvents {
   verification(update: VerificationUpdate): void;
   /** Clic sur une notification système : ouvrir ce canal. */
   openRoom(roomId: string): void;
+  /** Fils où l’utilisateur a participé (« Mes fils »), au fil de la recherche. */
+  participatedThreads(update: ParticipatedUpdate): void;
 }
 
 /** Ce que l'interface attend d'un moteur : Tchap réel (Tauri) ou démo. */
@@ -284,6 +308,11 @@ export interface Backend {
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
   sendMessage(roomId: string, threadRoot: string | null, body: string): Promise<void>;
   toggleReaction(roomId: string, threadRoot: string | null, eventId: string, key: string): Promise<void>;
+  /** Remplace le texte d’un de ses messages (Markdown), cherché dans le canal ou le fil `threadRoot`. */
+  editMessage(roomId: string, threadRoot: string | null, eventId: string, body: string): Promise<void>;
+  /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
+  redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
+  roomRights(roomId: string): Promise<RoomRights>;
   /**
    * Envoie un lien dans le canal et l’épingle (visio du canal, signet) ; rend
    * l’identifiant du message. `replace` : message épinglé qui laisse sa place.
@@ -334,6 +363,13 @@ export interface Backend {
   setSectionOrder(order: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
+  /**
+   * Fils où l’utilisateur a participé, dans tous les salons rejoints : ce qui
+   * est déjà connu, puis la suite par l’événement `participatedThreads`.
+   */
+  threadsParticipated(): Promise<ParticipatedUpdate>;
+  /** Redemande au serveur les fils d’un salon où l’utilisateur a participé. */
+  threadsRefresh(roomId: string): Promise<void>;
   /** Abonnement aux événements ; résolu une fois les écouteurs en place. */
   on(handlers: BackendEvents): Promise<() => void>;
 }
