@@ -3,7 +3,8 @@
   "bundle": {
     "iOS": {
       "developmentTeam": "76GBKHVK25",
-      "minimumSystemVersion": "16.0"
+      "minimumSystemVersion": "16.0",
+      "bundleVersion": "1"
     }
   },
   "plugins": {

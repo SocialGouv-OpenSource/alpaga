@@ -119,7 +119,28 @@ Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.j
 - `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ;
 - `res/mipmap-*` et `res/drawable/` : icône adaptative (bulle blanche sur dégradé bleu).
 
-Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, bulle blanche sur dégradé bleu, sans les marges de l’icône du bureau) et l’écran de lancement aux couleurs de la page de connexion (`LaunchScreen.storyboard`).
+Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, bulle blanche sur dégradé bleu, sans les marges de l’icône du bureau, enregistrée sans couche de transparence comme l’exige l’App Store) et l’écran de lancement aux couleurs de la page de connexion (`LaunchScreen.storyboard`).
+
+### TestFlight
+
+Une fois pour toutes :
+
+- dans Xcode, Réglages, Comptes : se connecter avec un identifiant Apple membre de l’équipe « Fabrique numerique des ministeres sociaux » (76GBKHVK25). Le premier build crée alors l’identifiant `fr.gouv.social.alpaga`, le certificat « Apple Distribution » et le profil de l’app ;
+- dans App Store Connect, Apps, « + », Nouvelle app : iOS, identifiant de lot `fr.gouv.social.alpaga`. Créer l’app demande le rôle Admin ou Gestionnaire d’apps.
+
+À chaque version, augmenter `bundleVersion` dans `src-tauri/tauri.ios.conf.json` (l’App Store refuse deux builds de même numéro), puis :
+
+```bash
+npm run tauri ios build -- --export-method app-store-connect
+```
+
+L’archive est dans `src-tauri/gen/apple/build/alpaga_iOS.xcarchive` et l’`.ipa` dans `src-tauri/gen/apple/build/arm64/`. Pour l’envoyer avec le compte connecté dans Xcode :
+
+```bash
+xcodebuild -exportArchive -archivePath src-tauri/gen/apple/build/alpaga_iOS.xcarchive -exportOptionsPlist src-tauri/ExportOptions.upload.plist -exportPath src-tauri/gen/apple/build/upload -allowProvisioningUpdates
+```
+
+Le build apparaît dans App Store Connect, onglet TestFlight, après quelques minutes de traitement. Il faut alors répondre à la question sur le chiffrement : l’app chiffre les messages (Olm et Megolm, algorithmes standard).
 
 Limites actuelles :
 
