@@ -194,6 +194,7 @@ html.keyboard .m-tabbar {
   display: none;
 }
 .m-tab {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -209,6 +210,20 @@ html.keyboard .m-tabbar {
 }
 .m-tab[aria-current="page"] {
   color: var(--link);
+}
+/* Onglet actif : un trait au-dessus de l’icône, pas seulement la couleur
+   (RGAA 3.1). Le même sur iOS et Android, comme le filet du canal ouvert sur
+   le bureau. */
+.m-tab[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 28px;
+  height: 3px;
+  margin-left: -14px;
+  border-radius: 0 0 3px 3px;
+  background: currentColor;
 }
 .m-tab-icon {
   position: relative;
