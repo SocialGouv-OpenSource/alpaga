@@ -373,12 +373,13 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quitter Alpaga", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
-    let builder = TrayIconBuilder::with_id(TRAY).tooltip("Alpaga").menu(&menu).on_menu_event(|app, event| {
-        match event.id().as_ref() {
-            "open" => crate::show_main(app),
-            "quit" => app.exit(0),
-            _ => {}
-        }
+    let builder = TrayIconBuilder::with_id(TRAY).tooltip("Alpaga").menu(&menu).on_menu_event(|app, event| match event
+        .id()
+        .as_ref()
+    {
+        "open" => crate::show_main(app),
+        "quit" => app.exit(0),
+        _ => {}
     });
     #[cfg(target_os = "macos")]
     let builder = builder.icon_templated(icons::menu_bar());
@@ -505,14 +506,20 @@ mod tests {
     fn banner_texts() {
         let says = || What::Says("On se voit ?".to_owned());
         assert_eq!(compose(says(), "Julie", "DNU", true, false, true), ("Julie".into(), "On se voit ?".into()));
-        assert_eq!(compose(says(), "Julie", "DNU", false, true, true), ("DNU".into(), "Julie\u{a0}: On se voit ?".into()));
+        assert_eq!(
+            compose(says(), "Julie", "DNU", false, true, true),
+            ("DNU".into(), "Julie\u{a0}: On se voit ?".into())
+        );
         assert_eq!(compose(says(), "Julie", "DNU", false, true, false), ("DNU".into(), "Julie vous mentionne".into()));
         assert_eq!(compose(says(), "Julie", "DNU", true, false, false), ("Julie".into(), "Nouveau message".into()));
         assert_eq!(
             compose(What::Does("a envoyé une image".into()), "Julie", "DNU", false, false, true),
             ("DNU".into(), "Julie a envoyé une image".into())
         );
-        assert_eq!(compose(What::Hidden, "Julie", "DNU", false, false, true), ("DNU".into(), "Nouveau message de Julie".into()));
+        assert_eq!(
+            compose(What::Hidden, "Julie", "DNU", false, false, true),
+            ("DNU".into(), "Nouveau message de Julie".into())
+        );
     }
 }
 
@@ -564,7 +571,8 @@ mod mac {
                 tracing::info!("notifications désactivées dans les Réglages Système");
             }
         });
-        UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(options, &done);
+        UNUserNotificationCenter::currentNotificationCenter()
+            .requestAuthorizationWithOptions_completionHandler(options, &done);
     }
 
     pub fn show(title: &str, body: &str, room_id: Option<&str>, sound: bool) {
@@ -580,14 +588,16 @@ mod mac {
             content.setSound(Some(&UNNotificationSound::defaultSound()));
         }
         let id = format!("alpaga-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
+        let request =
+            UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
         let done = RcBlock::new(|error: *mut NSError| {
             // SAFETY: comme plus haut.
             if let Some(error) = unsafe { error.as_ref() } {
                 tracing::warn!("notification impossible : {}", error.localizedDescription());
             }
         });
-        UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, Some(&*done));
+        UNUserNotificationCenter::currentNotificationCenter()
+            .addNotificationRequest_withCompletionHandler(&request, Some(&*done));
     }
 
     pub fn listen_clicks(app: &AppHandle) {

@@ -92,11 +92,7 @@ async fn timeline_close(service: Service<'_>, room_id: String, thread_root: Opti
 }
 
 #[tauri::command]
-async fn timeline_paginate(
-    service: Service<'_>,
-    room_id: String,
-    thread_root: Option<String>,
-) -> Result<bool, String> {
+async fn timeline_paginate(service: Service<'_>, room_id: String, thread_root: Option<String>) -> Result<bool, String> {
     service.inner().clone().timeline_paginate(room_id, thread_root).await.map_err(fail)
 }
 
