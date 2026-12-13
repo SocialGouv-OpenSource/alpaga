@@ -946,7 +946,7 @@ const THEMES: { id: ThemeChoice; name: string }[] = [
   { id: "dark", name: "Sombre" },
 ];
 
-/** Apparence : thème clair, sombre ou celui du système, propre à cet ordinateur. */
+/** Apparence : thème clair, sombre ou celui du système, propre à cet appareil. */
 export function AppearanceDialog() {
   const [choice, setChoice] = useState(themeChoice);
   const pick = (next: ThemeChoice) => {
@@ -978,8 +978,8 @@ export function AppearanceDialog() {
             ))}
           </div>
           <p className="field-hint" style={{ margin: 0 }}>
-            « Système » suit le réglage clair ou sombre de {IS_MAC ? "macOS" : "Windows"}, y compris quand il change au
-            fil de la journée.
+            « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
+            y compris quand il change au fil de la journée.
           </p>
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-primary" onClick={closeModal}>
