@@ -25,6 +25,8 @@ Pas de workflow « Vérifications » lancé à chaque version : une exécution c
 
 Les parcours du bureau (#116) et du téléphone (#117) et la non-régression des bugs corrigés (#118), en mode démo, vérifient l’interface seule, sans le moteur Rust, Tchap ni la fenêtre native. Sur le téléphone, ils ne remplacent pas un vrai appareil : clavier à l’écran, geste retour d’iOS, encoche. Ils ne retirent donc aucune case de la partie manuelle. À venir : les tests du moteur avec un faux serveur Matrix (#42), qui retireront des cases de la partie manuelle.
 
+Sur Mac, les essais dans les navigateurs comparent aussi les vues principales à des captures de référence (#119) : canal et fils de discussion sur le bureau, liste des canaux et canal sur le téléphone, en clair et en sombre. Ils repèrent un changement de l’aspect de ces vues, voulu ou non, sans dire s’il est réussi : ils ne retirent aucune case de la partie manuelle.
+
 ## Ce qui reste à faire à la main
 
 Après le tag, avant de publier : avec les installateurs du brouillon (`Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`) et les builds de test du téléphone. Le brouillon reste invisible du public tant qu’il n’est pas publié.
