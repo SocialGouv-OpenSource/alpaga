@@ -1,6 +1,6 @@
 [package]
 name = "alpaga"
-version = "0.1.0"
+version = "0.1.1"
 description = "Alpaga, client de bureau pour Tchap"
 edition = "2024"
 
