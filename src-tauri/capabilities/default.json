@@ -1,13 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Fenêtre principale : liens vers le navigateur, pastille de l'icône",
+  "description": "Fenêtre principale : liens vers le navigateur, pastille de l'icône, déplacement par la barre de titre (Mac)",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
     "opener:default",
-    "core:window:allow-set-badge-count"
+    "core:window:allow-set-badge-count",
+    "core:window:allow-start-dragging"
   ]
 }

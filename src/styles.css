@@ -26,14 +26,76 @@
   --ext: #f2c46b;
   --focus: #6c93f0;
   --overlay: rgba(15, 22, 36, 0.5);
+  /* Surfaces : fond du contenu, champs et cartes, fenêtres et menus. */
+  --bg: #fff;
+  --surface: #fff;
+  --raised: #fff;
+  /* Texte d’accent : liens, compteurs, erreurs. */
+  --link: #2b5cd6;
+  --link-hover: #1d45a8;
+  --danger-text: #d23f31;
+  --accent-line: #8fa9e8;
+  --primary-disabled: #9fb4e6;
+  --primary-disabled-text: #fff;
+  --selected: #f5f8ff;
+  --selected-line: #bfd0f5;
+  --warn-bg: #fdf1d8;
+  --warn-text: #5c3e0a;
+  --warn-chip-text: #7a5310;
+  --warn-line: #f3dfb0;
+  --mark: #ffe8a3;
+  --error-bg: #fdecea;
+  --error-text: #8a1f14;
+  color-scheme: light dark;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
   line-height: 1.45;
   color: var(--text);
-  background: #fff;
+  background: var(--bg);
   -webkit-font-smoothing: antialiased;
   font-feature-settings: "cv11", "ss01";
+}
+
+/* Thème sombre, selon le réglage du système. La colonne des équipes et des
+   canaux garde ses couleurs : elle est déjà sombre. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e3e7ee;
+    --text-2: #c2c9d5;
+    --muted: #939cac;
+    --line: #2a3242;
+    --line-soft: #222937;
+    --field: #3a4456;
+    --primary: #3a6be3;
+    --primary-dark: #2b5cd6;
+    --primary-soft: #1e2a44;
+    --chip: #252d3b;
+    --hover: #222a37;
+    --msg-hover: #1b212c;
+    --highlight: #3a321c;
+    --code: #222a37;
+    --danger: #d64a3c;
+    --overlay: rgba(0, 0, 0, 0.55);
+    --bg: #161b24;
+    --surface: #1b212c;
+    --raised: #212836;
+    --link: #7ea3ff;
+    --link-hover: #a8c1ff;
+    --danger-text: #ff8b7e;
+    --accent-line: #4a69b0;
+    --primary-disabled: #2c3c5e;
+    --primary-disabled-text: #8d9ab3;
+    --selected: #1c2740;
+    --selected-line: #36518c;
+    --warn-bg: #3a2e14;
+    --warn-text: #f1d089;
+    --warn-chip-text: #f1d089;
+    --warn-line: #5b4920;
+    --mark: #6a5414;
+    --error-bg: #3c1f1c;
+    --error-text: #ffb0a6;
+  }
 }
 
 * {
@@ -45,14 +107,32 @@ body,
   margin: 0;
   height: 100%;
 }
+/* Mac : bande de la barre de titre, aux couleurs de la colonne des équipes. Les
+   boutons de la fenêtre y gardent leur place habituelle. */
+.mac-titlebar {
+  --titlebar: 32px;
+}
+.mac-titlebar body {
+  padding-top: var(--titlebar);
+  background: var(--rail);
+}
+.titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--titlebar);
+  background: var(--rail);
+  z-index: 50;
+}
 body {
   overflow: hidden;
 }
 a {
-  color: var(--primary);
+  color: var(--link);
 }
 a:hover {
-  color: var(--primary-dark);
+  color: var(--link-hover);
 }
 button,
 input,
@@ -114,11 +194,12 @@ button:disabled {
   background: var(--primary-dark);
 }
 .btn-primary:disabled {
-  background: #9fb4e6;
+  background: var(--primary-disabled);
+  color: var(--primary-disabled-text);
 }
 .btn-secondary {
   border: 1px solid var(--field);
-  background: #fff;
+  background: var(--surface);
   color: var(--text);
 }
 .btn-secondary:hover:not(:disabled) {
@@ -132,7 +213,7 @@ button:disabled {
   border: none;
   background: none;
   padding: 0;
-  color: var(--primary);
+  color: var(--link);
   font-weight: 600;
 }
 .btn-link:hover {
@@ -229,7 +310,7 @@ button:disabled {
   padding: 0 12px;
   border: 1px solid var(--field);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface);
 }
 .field:focus {
   border-color: var(--primary);
@@ -242,9 +323,9 @@ button:disabled {
 .app {
   position: relative;
   display: flex;
-  height: 100vh;
+  height: 100%;
   min-height: 560px;
-  background: #fff;
+  background: var(--bg);
   overflow: hidden;
 }
 
@@ -309,7 +390,7 @@ button:disabled {
   bottom: 12px;
   z-index: 30;
   width: 280px;
-  background: #fff;
+  background: var(--raised);
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -641,8 +722,8 @@ button:disabled {
   font-weight: 500;
 }
 .chip.warn {
-  background: #fdf1d8;
-  color: #7a5310;
+  background: var(--warn-bg);
+  color: var(--warn-chip-text);
 }
 .head-members {
   flex: none;
@@ -693,13 +774,13 @@ button.head-members.on {
   align-items: center;
   gap: 10px;
   padding: 8px 20px;
-  background: #fdf1d8;
-  color: #5c3e0a;
+  background: var(--warn-bg);
+  color: var(--warn-text);
   font-size: 13px;
-  border-bottom: 1px solid #f3dfb0;
+  border-bottom: 1px solid var(--warn-line);
 }
 .banner .btn-link {
-  color: #5c3e0a;
+  color: var(--warn-text);
   text-decoration: underline;
 }
 
@@ -803,14 +884,14 @@ button.head-members.on {
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  color: var(--primary);
+  color: var(--link);
 }
 .msg-state {
   font-size: 12px;
   color: var(--muted);
 }
 .msg-state.failed {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .msg.pending .md {
   opacity: 0.6;
@@ -835,7 +916,7 @@ button.head-members.on {
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface);
   color: var(--text-2);
   max-width: 100%;
 }
@@ -849,7 +930,7 @@ button.head-members.on {
   display: flex;
   gap: 2px;
   padding: 2px;
-  background: #fff;
+  background: var(--raised);
   border: 1px solid var(--line);
   border-radius: 8px;
   box-shadow: 0 2px 8px rgba(20, 29, 46, 0.1);
@@ -866,7 +947,7 @@ button.head-members.on {
   height: 30px;
 }
 .acts .icon-btn.on {
-  color: var(--primary);
+  color: var(--link);
 }
 .reactions {
   display: flex;
@@ -892,7 +973,7 @@ button.head-members.on {
   background: var(--primary-soft);
 }
 .reaction:hover {
-  border-color: #8fa9e8;
+  border-color: var(--accent-line);
 }
 .thread-link {
   margin-top: 6px;
@@ -911,7 +992,7 @@ button.head-members.on {
 }
 .thread-count {
   white-space: nowrap;
-  color: var(--primary);
+  color: var(--link);
   font-weight: 600;
   font-size: 13px;
 }
@@ -931,7 +1012,7 @@ button.head-members.on {
   min-width: 0;
 }
 .readers {
-  --ring: #fff;
+  --ring: var(--bg);
   margin: 4px 0 0 auto;
   flex: none;
   display: flex;
@@ -1070,7 +1151,7 @@ button.head-members.on {
   padding: 0 6px;
   border-radius: 10px;
   background: var(--primary-soft);
-  color: var(--primary-dark);
+  color: var(--link-hover);
   font-weight: 600;
 }
 /* Texte masqué : un pavé uni jusqu'au clic. */
@@ -1114,10 +1195,10 @@ button.head-members.on {
   position: relative;
   border: 1px solid var(--field);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
 }
 .composer:focus-within {
-  border-color: #8fa9e8;
+  border-color: var(--accent-line);
 }
 .composer textarea {
   display: block;
@@ -1227,7 +1308,7 @@ button.head-members.on {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: #fff;
+  background: var(--bg);
 }
 .rhs-head {
   flex: none;
@@ -1311,7 +1392,7 @@ button.head-members.on {
   padding: 12px 16px;
   border: none;
   border-bottom: 1px solid var(--line-soft);
-  background: #fff;
+  background: var(--surface);
 }
 .result:hover {
   background: var(--msg-hover);
@@ -1336,7 +1417,8 @@ button.head-members.on {
   overflow-wrap: anywhere;
 }
 .result mark {
-  background: #ffe8a3;
+  background: var(--mark);
+  color: inherit;
   color: inherit;
   border-radius: 2px;
 }
@@ -1429,7 +1511,7 @@ button.head-members.on {
 .row-error {
   margin-top: 2px;
   font-size: 12px;
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .empty {
   margin: 0;
@@ -1455,14 +1537,14 @@ button.head-members.on {
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
 }
 .card:hover {
-  border-color: #8fa9e8;
+  border-color: var(--accent-line);
 }
 .card.fresh {
-  background: #f5f8ff;
-  border-color: #bfd0f5;
+  background: var(--selected);
+  border-color: var(--selected-line);
 }
 .card-where {
   display: flex;
@@ -1510,7 +1592,7 @@ button.head-members.on {
   width: 560px;
   max-width: 100%;
   border-radius: 12px;
-  background: #fff;
+  background: var(--raised);
   color: var(--text);
   box-shadow: 0 20px 50px rgba(15, 22, 36, 0.3);
   overflow: hidden;
@@ -1650,7 +1732,7 @@ button.head-members.on {
 }
 .choice.on {
   border-color: var(--primary);
-  background: #f5f8ff;
+  background: var(--selected);
 }
 .choice input {
   margin: 3px 0 0;
@@ -1731,7 +1813,7 @@ button.head-members.on {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -1753,6 +1835,7 @@ button.head-members.on {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: #fff;
+  color-scheme: light;
   overflow-x: auto;
 }
 .signature-preview a {
@@ -1839,13 +1922,13 @@ button.head-members.on {
   margin-top: 2px;
 }
 .note.warn {
-  background: #fdf1d8;
-  color: #5c3e0a;
+  background: var(--warn-bg);
+  color: var(--warn-text);
 }
 
 /* Écrans d'accueil (connexion, clé de récupération, synchronisation) */
 .welcome {
-  height: 100vh;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1859,7 +1942,7 @@ button.head-members.on {
 .welcome-card {
   width: 440px;
   max-width: 100%;
-  background: #fff;
+  background: var(--raised);
   border-radius: 14px;
   padding: 32px 32px 28px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
@@ -1914,8 +1997,8 @@ button.head-members.on {
   align-items: flex-start;
   padding: 10px 12px;
   border-radius: 8px;
-  background: #fdecea;
-  color: #8a1f14;
+  background: var(--error-bg);
+  color: var(--error-text);
   font-size: 13px;
 }
 .error .icon {
