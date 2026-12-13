@@ -17,7 +17,6 @@ use matrix_sdk::{
 };
 use matrix_sdk_ui::timeline::{EventTimelineItem, Timeline};
 use serde::Serialize;
-use tauri::Emitter;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 use super::{
@@ -169,7 +168,7 @@ impl MatrixService {
                 let task = tauri::async_runtime::spawn(async move {
                     if refused(&queue, &handle, &mut updates).await {
                         restore(&timeline, &handle, &event_id, &before).await;
-                        let _ = service.app.emit("notice", change.refused_later());
+                        service.notice(change.refused_later());
                     }
                 });
                 // Arrêté à la déconnexion, avec les autres tâches de la session.
