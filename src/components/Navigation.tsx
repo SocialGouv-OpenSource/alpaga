@@ -75,31 +75,35 @@ export function TeamRail() {
 
   return (
     <nav className="rail" aria-label="Équipes">
-      {rail.map((t) => {
-        const inside = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
-        const mentions = inside.reduce((n, c) => n + c.mentions, 0);
-        const unread = inside.some((c) => c.unread || c.invited);
-        return (
-          <button
-            key={t.id}
-            type="button"
-            className={t.id === OTHER_TEAM ? "rail-team home" : "rail-team"}
-            style={t.id === OTHER_TEAM ? undefined : { background: colorFor(t.id) }}
-            aria-pressed={t.id === teamId}
-            aria-label={teamRowLabel(t.name, mentions, unread)}
-            title={t.name}
-            onClick={() => selectTeam(t.id)}
-          >
-            {t.id === OTHER_TEAM ? <IconHome size={26} /> : initials(t.name)}
-            <AvatarImage avatar={t.avatar} />
-            {mentions > 0 ? (
-              <span className="badge rail-badge">{mentions}</span>
-            ) : (
-              unread && <span className="rail-dot" aria-hidden="true" />
-            )}
-          </button>
-        );
-      })}
+      {/* Une liste (RGAA 9.3) : un lecteur d'écran annonce le nombre d'équipes. */}
+      <div className="flex-list" role="list">
+        {rail.map((t) => {
+          const inside = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
+          const mentions = inside.reduce((n, c) => n + c.mentions, 0);
+          const unread = inside.some((c) => c.unread || c.invited);
+          return (
+            <div key={t.id} role="listitem">
+              <button
+                type="button"
+                className={t.id === OTHER_TEAM ? "rail-team home" : "rail-team"}
+                style={t.id === OTHER_TEAM ? undefined : { background: colorFor(t.id) }}
+                aria-pressed={t.id === teamId}
+                aria-label={teamRowLabel(t.name, mentions, unread)}
+                title={t.name}
+                onClick={() => selectTeam(t.id)}
+              >
+                {t.id === OTHER_TEAM ? <IconHome size={26} /> : initials(t.name)}
+                <AvatarImage avatar={t.avatar} />
+                {mentions > 0 ? (
+                  <span className="badge rail-badge">{mentions}</span>
+                ) : (
+                  unread && <span className="rail-dot" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          );
+        })}
+      </div>
       <span className="rail-spacer" />
       <SuiteMenu />
       <UserMenu />
@@ -341,6 +345,7 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   return (
     <div
       className={`srow-wrap${menuOpen ? " menu-open" : ""}`}
+      role="listitem"
       onContextMenu={(e) => {
         if (c.invited) return;
         e.preventDefault();
@@ -746,20 +751,23 @@ export function Sidebar() {
         </button>
       </div>
       <div className="side-scroll">
-        {quick.map((q) => (
-          <button
-            key={q.key}
-            type="button"
-            className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
-            aria-label={q.count > 0 ? `${q.label}, ${q.unread}` : undefined}
-            aria-current={q.key === "threads" && q.active ? "page" : undefined}
-            onClick={q.onClick}
-          >
-            {q.icon}
-            <span style={{ flex: 1 }}>{q.label}</span>
-            {q.count > 0 && <span className="badge">{q.count}</span>}
-          </button>
-        ))}
+        <div role="list">
+          {quick.map((q) => (
+            <div key={q.key} role="listitem">
+              <button
+                type="button"
+                className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
+                aria-label={q.count > 0 ? `${q.label}, ${q.unread}` : undefined}
+                aria-current={q.key === "threads" && q.active ? "page" : undefined}
+                onClick={q.onClick}
+              >
+                {q.icon}
+                <span style={{ flex: 1 }}>{q.label}</span>
+                {q.count > 0 && <span className="badge">{q.count}</span>}
+              </button>
+            </div>
+          ))}
+        </div>
         {sections.map((section) => {
           const open = !s.collapsed[section.id];
           const items = open
@@ -792,15 +800,19 @@ export function Sidebar() {
                 )}
                 {section.custom && <SectionMenu id={section.id} name={section.label} shown={shown} />}
               </div>
-              {items.map((c) => (
-                <ChannelRow
-                  key={c.id}
-                  c={c}
-                  active={s.view === "channel" && c.id === s.channelId}
-                  menuOpen={rowMenu?.channelId === c.id}
-                  onMenu={openRowMenu}
-                />
-              ))}
+              {items.length > 0 && (
+                <div role="list">
+                  {items.map((c) => (
+                    <ChannelRow
+                      key={c.id}
+                      c={c}
+                      active={s.view === "channel" && c.id === s.channelId}
+                      menuOpen={rowMenu?.channelId === c.id}
+                      onMenu={openRowMenu}
+                    />
+                  ))}
+                </div>
+              )}
               {open && section.items.length === 0 && (
                 <div className="side-empty">
                   {section.custom

@@ -48,6 +48,10 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
    - Titres, avec #170 :
      - sur le bureau, l’équipe, les sections de la colonne, puis le canal en titre de niveau 1 ;
      - sur le téléphone, un titre de niveau 1 par écran.
+   - Avec #194 :
+     - le repère « principal » est le canal sur le bureau, et l’écran du dessus sur le téléphone ;
+     - les listes annoncent leur nombre d’éléments : équipes, canaux d’une section, messages d’un jour, résultats, membres ;
+     - le titre de la fenêtre dit l’écran, par exemple « #général – Alpaga » : le lire avec la commande du lecteur d’écran qui donne le titre de la fenêtre.
 3. **Ouvrir un canal.**
    - La rangée est lue avec son état : « équipe-produit, sur invitation, 2 mentions », « annonces, non lu ».
    - Sur le bureau, le canal s’ouvre et le focus va dans sa zone de saisie (« Message dans #canal »).
