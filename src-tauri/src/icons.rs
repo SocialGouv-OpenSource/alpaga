@@ -66,11 +66,7 @@ pub fn count_badge(count: u32) -> Image<'static> {
     let mut rgba = vec![0; (SIZE * SIZE * 4) as usize];
     let center = SIZE as f32 / 2.0;
     paint(&mut rgba, SIZE, SIZE, RED, |x, y| disc(x, y, center, center, center));
-    let glyphs: Vec<&[u8; 5]> = if count > 9 {
-        vec![&GLYPHS[9], &GLYPHS[10]]
-    } else {
-        vec![&GLYPHS[count as usize]]
-    };
+    let glyphs: Vec<&[u8; 5]> = if count > 9 { vec![&GLYPHS[9], &GLYPHS[10]] } else { vec![&GLYPHS[count as usize]] };
     let scale = if glyphs.len() == 1 { 4.0 } else { 3.0 };
     let width = (glyphs.len() as f32 * 4.0 - 1.0) * scale;
     let (left, top) = (center - width / 2.0, center - 2.5 * scale);
