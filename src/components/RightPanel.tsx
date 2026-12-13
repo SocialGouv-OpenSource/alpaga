@@ -34,9 +34,9 @@ function Panel({ title, sub, children }: { title: string; sub: string; children:
     <aside className="rhs" aria-label={title}>
       <div className="rhs-head">
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="rhs-title" tabIndex={-1}>
+          <h2 className="rhs-title" tabIndex={-1}>
             {title}
-          </div>
+          </h2>
           <div className="rhs-sub ellipsis">{sub}</div>
         </div>
         <button

@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { Announcer } from "./components/Announcer";
 import { Modals } from "./components/Dialogs";
 import { Main } from "./components/Main";
 import { Sidebar, TeamRail } from "./components/Navigation";
@@ -31,10 +32,10 @@ function useShortcuts() {
 
 function Toast() {
   const toast = useStore((s) => s.toast);
-  if (!toast) return null;
+  // La région reste en place : un lecteur d’écran ne lit que ce qui s’y ajoute.
   return (
-    <div className="toast" role="status">
-      {toast}
+    <div className="live-region" role="status">
+      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }
@@ -67,6 +68,7 @@ export default function App() {
           <Modals />
           <RecoveryDialog />
           <Toast />
+          <Announcer />
         </div>
       );
   }
