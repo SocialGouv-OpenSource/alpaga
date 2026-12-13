@@ -201,10 +201,9 @@ mod android {
 
     use anyhow::{Context, Result};
     use jni::{
-        jni_sig, jni_str,
+        JavaVM, jni_sig, jni_str,
         objects::{JByteArray, JClassLoader, JObject, JValue},
         strings::JNIStr,
-        JavaVM,
     };
 
     use super::StoredSession;
@@ -284,16 +283,14 @@ mod android {
             let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
             // Classe de l'app : depuis un fil lancé par Rust, seul le chargeur
             // de classes de l'app la trouve.
-            let loader = env
-                .call_method(&context, jni_str!("getClassLoader"), jni_sig!(() -> JClassLoader), &[])?
-                .l()?;
+            let loader =
+                env.call_method(&context, jni_str!("getClassLoader"), jni_sig!(() -> JClassLoader), &[])?.l()?;
             let loader = env.cast_local::<JClassLoader>(loader)?;
             let name = env.new_string("fr.gouv.social.alpaga.SessionCipher")?;
             let class = loader.load_class(env, name)?;
             let input = env.byte_array_from_slice(input)?;
-            let output = env
-                .call_static_method(&class, method, jni_sig!((byte[]) -> byte[]), &[JValue::from(&input)])?
-                .l()?;
+            let output =
+                env.call_static_method(&class, method, jni_sig!((byte[]) -> byte[]), &[JValue::from(&input)])?.l()?;
             env.convert_byte_array(env.cast_local::<JByteArray>(output)?)
         });
         output.map_err(java_error)
