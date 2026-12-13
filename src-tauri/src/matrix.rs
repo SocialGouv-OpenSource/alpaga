@@ -615,6 +615,11 @@ impl MatrixService {
         let _ = self.app.emit("verification", update);
     }
 
+    /// Bandeau dans l'interface : un refus du serveur arrivé tard, par exemple.
+    fn notice(&self, message: &str) {
+        let _ = self.app.emit("notice", message);
+    }
+
     /// Demande à un autre appareil déjà connecté (Tchap sur le téléphone, par
     /// exemple) de confirmer cette session, par comparaison d'emojis.
     pub async fn verification_start(self: Arc<Self>) -> Result<()> {

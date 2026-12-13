@@ -37,7 +37,7 @@ flowchart LR
 | `matrix.rs` | `MatrixService`, le cœur : connexion, session, synchronisation, liste des salons groupés par espace, timelines, envoi, réactions, épinglés, membres, invitations, annuaire, compte, vérification de la session. |
 | `matrix/sending.rs` | Après une coupure : la synchronisation repart, sans boucler si le serveur la refuse, et les files d’envoi en pause sont relancées. |
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
-| `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Passe par la timeline du SDK : le changement s’affiche aussitôt, puis part par la file d’envoi du salon. |
+| `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Le changement s’affiche aussitôt, puis part par la file d’envoi du salon ; le moteur attend la réponse du serveur. S’il refuse, la requête est annulée : le message redevient tel qu’il était, et l’interface affiche l’erreur. |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
 | `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
 | `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). |
@@ -75,7 +75,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification` |
 | Apparence | `set_window_theme` (iPhone seulement) |
 
-Le moteur prévient l’interface par 8 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière) et `participated-threads` (« Mes fils »).
+Le moteur prévient l’interface par 9 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils ») et `notice` (bandeau, pour un refus du serveur arrivé tard).
 
 Les identifiants reçus de la page (salons, personnes, événements) sont relus par les types de `ruma` avant usage ; ce que la page envoie est traité comme non sûr (voir [`securite.md`](securite.md)).
 

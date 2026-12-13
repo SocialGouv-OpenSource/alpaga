@@ -2815,6 +2815,17 @@ button.head-members.on {
 .menu-item:disabled:hover {
   background: transparent;
 }
+/* Choix indisponible mais atteignable aux flèches (aria-disabled, #172) : seul son
+   contenu s’estompe, pour que le contour du focus garde tout son contraste. */
+.menu-item[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.menu-item[aria-disabled="true"] > * {
+  opacity: 0.45;
+}
+.menu-item[aria-disabled="true"]:hover {
+  background: transparent;
+}
 .menu-item.menu-danger {
   color: var(--danger-text);
 }
@@ -3320,7 +3331,12 @@ button.head-members.on {
   font: inherit;
   color: var(--text-2);
 }
-/* Téléphone : lignes plus hautes pour le doigt, pas d’aide au clavier. */
+/* Téléphone : lignes plus hautes pour le doigt, pas d’aide au clavier. La liste tient
+   entre l’en-tête et la zone de saisie, qui mesure la place (--mention-max, #164). */
+html.mobile .mention-list {
+  max-height: min(380px, var(--mention-max, 60vh));
+  overscroll-behavior: contain;
+}
 html.mobile .mention-option {
   min-height: 48px;
 }
