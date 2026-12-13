@@ -104,25 +104,21 @@ Puis ouvrir http://localhost:1420.
 
 Le travail se suit dans les tickets du dépôt et sur le board du projet. Chaque tâche a son ticket, découpé en sous-tickets quand elle est grosse. Une branche part de `main` pour un seul ticket, et sa PR le ferme (« Closes #N »).
 
-Chaque PR lance le workflow « Vérifications » (`.github/workflows/checks.yml`), sous Linux :
-
-- **interface** : `npm run build`, qui vérifie les types (`tsc`) puis construit avec Vite ;
-- **moteur**, seulement si `src-tauri/` a changé : `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` et `cargo test`.
-
-Une PR qui ne change que des fichiers Markdown n’est pas vérifiée. Le dépôt, privé sur un compte gratuit, ne peut pas bloquer la fusion d’une PR en échec : ne fusionner qu’une PR verte.
-
-Les minutes de CI sont comptées : lancer les mêmes vérifications en local avant de pousser. `cargo fmt` met le moteur en forme selon `src-tauri/rustfmt.toml` (lignes de 120 caractères au plus).
+Avant d’ouvrir une PR, lancer les vérifications en local ; RELEASE les relance avant de fusionner :
 
 ```bash
-npm run build
-cargo fmt --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml --locked
+npm run verifier
 ```
 
-clippy ne compile que le code du système où il tourne : une alerte propre à Linux peut n’apparaître que dans la CI.
+Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie :
 
-Une PR qui change quelque chose pour les agents ajoute sa ligne dans la section « À venir » des [notes de version](CHANGELOG.md).
+- le formatage du moteur (`cargo fmt --check`, selon `src-tauri/rustfmt.toml` : lignes de 120 caractères au plus ; `cargo fmt --manifest-path src-tauri/Cargo.toml` le corrige) ;
+- l’interface : types (`tsc`) et build (Vite), puis ses tests dès qu’ils existent (`npm test`) ;
+- le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test`.
+
+Les minutes de CI sont comptées : les PR ne lancent aucun workflow. Le workflow « Vérifications » (`.github/workflows/checks.yml`) fait les mêmes vérifications sous Linux, seulement à la demande (onglet Actions, « Run workflow »). clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Chaque lundi, il cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
+
+Une PR qui change ce que voient les agents le décrit pour eux, en une phrase simple, dans sa description. RELEASE la reprend dans le commit de fusion (ligne « Pour les agents : … »), puis rassemble ces lignes dans les [notes de version](CHANGELOG.md) à chaque version. Aucune PR ne modifie `CHANGELOG.md` : chaque fusion mettrait les suivantes en conflit.
 
 Ni nom de collègue, ni identifiant Matrix, ni nom de salon, ni secret dans le dépôt, les tickets ou les captures d’écran : le mode démo n’a que des données fictives.
 
@@ -266,7 +262,11 @@ Par exemple, pour la version 0.2.0 :
 
    La première commande change `package.json` et `package-lock.json` ; la seconde reporte la version de `src-tauri/Cargo.toml` dans `src-tauri/Cargo.lock`, sans toucher aux dépendances.
 
-   Dans `CHANGELOG.md`, la section « À venir » prend le titre « 0.2.0 — » suivi de la date ; une nouvelle section « À venir », vide, s’ouvre au-dessus.
+   Dans `CHANGELOG.md`, la section « À venir » prend le titre « 0.2.0 — » suivi de la date, avec les lignes « Pour les agents » des fusions faites depuis la version précédente ; une nouvelle section « À venir », vide, s’ouvre au-dessus. Ces lignes se retrouvent ainsi :
+
+   ```bash
+   git log v0.1.1..HEAD --format=%b | grep '^Pour les agents'
+   ```
 
 2. Committer, pousser sur `main`, puis poser le tag et le pousser :
 
