@@ -65,7 +65,9 @@ export type Modal =
   /** Nouveau signet (lien épinglé) dans le canal `modalRoom`. */
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
-  | "delete-message";
+  | "delete-message"
+  /** À propos d’Alpaga : version et site public. */
+  | "about";
 
 /** Message en cours de modification dans une zone de saisie. */
 export interface Editing {

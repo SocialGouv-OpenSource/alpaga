@@ -17,6 +17,7 @@ import {
   IconListOrdered,
   IconPen,
   IconQuote,
+  IconSend,
 } from "./icons";
 import { IS_MAC } from "./Navigation";
 
@@ -353,22 +354,16 @@ export function Composer({
           ) : (
             <>
               <span className="hint">Maj + Entrée : nouvelle ligne</span>
-              {editing ? (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm btn-icon"
-                  aria-label="Enregistrer"
-                  title="Enregistrer"
-                  onClick={send}
-                  disabled={!value.trim()}
-                >
-                  <IconCheck size={16} />
-                </button>
-              ) : (
-                <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={!value.trim()}>
-                  Envoyer
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn btn-primary btn-sm btn-icon"
+                aria-label={editing ? "Enregistrer" : "Envoyer"}
+                title={editing ? "Enregistrer" : "Envoyer"}
+                onClick={send}
+                disabled={!value.trim()}
+              >
+                {editing ? <IconCheck size={16} /> : <IconSend size={16} />}
+              </button>
             </>
           )}
         </div>
