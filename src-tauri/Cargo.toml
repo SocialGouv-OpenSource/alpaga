@@ -55,9 +55,10 @@ objc2-foundation = "0.3"
 objc2-user-notifications = "0.3"
 block2 = "0.6"
 
-# iPhone : la fenêtre suit le thème choisi dans Alpaga (`appearance.rs`), et
-# abonnement aux notifications push d'Apple (APNs). Le jeton arrive par
-# l'AppDelegate d'UIKit, déclaré par tao, auquel on ajoute une méthode.
+# iPhone : la fenêtre suit le thème choisi dans Alpaga (`appearance.rs`), le
+# dossier du groupe d'apps vient de Foundation (`app_group.rs`), et abonnement
+# aux notifications push d'Apple (APNs). Le jeton arrive par l'AppDelegate
+# d'UIKit, déclaré par tao, auquel on ajoute une méthode.
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSError", "NSString"] }
