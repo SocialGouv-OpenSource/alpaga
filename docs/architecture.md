@@ -35,8 +35,9 @@ flowchart LR
 | --- | --- |
 | `lib.rs` | Démarrage : journaux, greffons Tauri (lien de retour, ouverture des liens, notifications, instance unique sur le bureau), protocole `alpaga-media`, liste des commandes. Fermer la fenêtre la cache sans quitter Alpaga. |
 | `matrix.rs` | `MatrixService`, le cœur : connexion, session, synchronisation, liste des salons groupés par espace, timelines, envoi, réactions, épinglés, membres, invitations, annuaire, compte, vérification de la session. |
+| `matrix/sending.rs` | Après une coupure : la synchronisation repart, sans boucler si le serveur la refuse, et les files d’envoi en pause sont relancées. |
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
-| `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Passe par la timeline du SDK : le changement s’affiche aussitôt, puis part par la file d’envoi du salon. |
+| `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Le changement s’affiche aussitôt, puis part par la file d’envoi du salon ; le moteur attend la réponse du serveur. S’il refuse, la requête est annulée : le message redevient tel qu’il était, et l’interface affiche l’erreur. |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
 | `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
 | `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). |
@@ -48,7 +49,7 @@ flowchart LR
 ### Synchronisation
 
 - Le client Matrix (`matrix_sdk::Client`) est créé avec une base SQLite chiffrée, dans le dossier de données de l’app (`stores/<identifiant>`). Les fils de discussion y sont activés (`ThreadingSupport::Enabled`).
-- `SyncService` (matrix-sdk-ui) tient la synchronisation, en *sliding sync*. Sur téléphone, elle redémarre au retour au premier plan.
+- `SyncService` (matrix-sdk-ui) tient la synchronisation, en *sliding sync*. Sur téléphone, elle redémarre au retour au premier plan. Elle est en mode hors ligne : après une coupure, elle attend que le serveur réponde de nouveau, puis repart. Une file d’envoi mise en pause par une coupure repart avec elle (`matrix/sending.rs`).
 - `RoomListService` donne la liste des salons rejoints ; `SpaceService`, les espaces, qui deviennent les équipes. Le moteur regroupe les changements rapprochés (250 ms), recalcule la liste complète et l’envoie à l’interface (événement `rooms`). Elle part aussi dans la pastille des messages en attente.
 - Le salon ouvert reçoit un abonnement, comme dans Element X : sans lui, les messages épinglés n’arrivent pas.
 - Chaque canal ou fil ouvert a sa `Timeline` (matrix-sdk-ui). Le moteur la traduit en messages pour l’interface (événement `timeline`) ; l’historique se charge par 40 messages.
@@ -74,7 +75,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification` |
 | Apparence | `set_window_theme` (iPhone seulement) |
 
-Le moteur prévient l’interface par 8 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière) et `participated-threads` (« Mes fils »).
+Le moteur prévient l’interface par 9 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils ») et `notice` (bandeau, pour un refus du serveur arrivé tard).
 
 Les identifiants reçus de la page (salons, personnes, événements) sont relus par les types de `ruma` avant usage ; ce que la page envoie est traité comme non sûr (voir [`securite.md`](securite.md)).
 

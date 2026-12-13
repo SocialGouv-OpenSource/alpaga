@@ -34,7 +34,7 @@ export function ThreadsTab() {
     <section className="m-screen" aria-label="Fils de discussion">
       <header className="m-head">
         <div className="m-head-text">
-          <span className="m-head-title">Fils de discussion</span>
+          <h1 className="m-head-title">Fils de discussion</h1>
           <span className="m-head-sub ellipsis">
             Les fils où vous avez participé, dans tous vos canaux
           </span>
@@ -111,7 +111,7 @@ export function AccountTab() {
     <section className="m-screen" aria-label="Compte">
       <header className="m-head">
         <div className="m-head-text">
-          <span className="m-head-title">Compte</span>
+          <h1 className="m-head-title">Compte</h1>
         </div>
       </header>
       <div className="m-scroll">

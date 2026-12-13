@@ -128,11 +128,20 @@ html.mobile :focus-visible {
   flex-direction: column;
   padding: 0 8px;
 }
+/* Titre de l’écran (h1) : entoure le bouton de l’en-tête, sans changer son aspect. */
+.m-head-h {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  margin: 0;
+  font: inherit;
+}
 .m-head-title {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
+  margin: 0;
   font-size: 17px;
   font-weight: 700;
   line-height: 1.3;
@@ -194,6 +203,7 @@ html.keyboard .m-tabbar {
   display: none;
 }
 .m-tab {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -209,6 +219,20 @@ html.keyboard .m-tabbar {
 }
 .m-tab[aria-current="page"] {
   color: var(--link);
+}
+/* Onglet actif : un trait au-dessus de l’icône, pas seulement la couleur
+   (RGAA 3.1). Le même sur iOS et Android, comme le filet du canal ouvert sur
+   le bureau. */
+.m-tab[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 28px;
+  height: 3px;
+  margin-left: -14px;
+  border-radius: 0 0 3px 3px;
+  background: currentColor;
 }
 .m-tab-icon {
   position: relative;
@@ -352,6 +376,10 @@ html.keyboard .m-tabbar {
 .m-banner .icon {
   flex: none;
   margin-top: 2px;
+}
+.m-section-h {
+  margin: 0;
+  font: inherit;
 }
 .m-section-head {
   display: flex;
@@ -499,6 +527,13 @@ html.mobile .msg:focus-within {
 }
 html.mobile .msg.highlight {
   background: var(--highlight);
+}
+/* Message en cours de modification (#163) : surligné, avec le filet violet de
+   ce qui est choisi, pendant que la zone du bas le modifie. Il garde son texte :
+   on voit ce qu’on modifie. */
+html.mobile .msg.editing {
+  background: var(--selected);
+  box-shadow: inset 3px 0 0 var(--link);
 }
 html.mobile .msg.pressed {
   background: var(--hover);
@@ -834,6 +869,11 @@ html.mobile .toast {
   border-radius: 16px 16px 0 0;
   background: var(--raised);
   animation: m-up 0.2s ease-out;
+  /* La feuille s’ouvre sous le doigt encore posé (appui long) : sans cela, iOS
+     sélectionne le texte du bouton qui s’y trouve et ouvre son menu Copier. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .m-sheet-grip {
   width: 36px;

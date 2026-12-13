@@ -47,3 +47,7 @@ dist-ssr
 !.env.example
 .dev.vars
 .wrangler/
+
+# Essais dans les navigateurs (Playwright)
+/test-results/
+/playwright-report/

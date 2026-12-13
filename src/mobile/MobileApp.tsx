@@ -3,10 +3,12 @@
 // compte…) sont celles du bureau, affichées en plein écran.
 
 import { useEffect, useMemo, type ReactNode } from "react";
+import { Announcer } from "../components/Announcer";
 import { Modals } from "../components/Dialogs";
 import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
 import { RightPanel } from "../components/RightPanel";
 import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
+import { plural } from "../lib/format";
 import {
   boot,
   closeChannel,
@@ -256,21 +258,22 @@ function isLayer(rhs: ReturnType<typeof getState>["rhs"]) {
 
 function Toast() {
   const toast = useStore((s) => s.toast);
-  if (!toast) return null;
+  // La région reste en place : un lecteur d’écran ne lit que ce qui s’y ajoute.
   return (
-    <div className="toast" role="status">
-      {toast}
+    <div className="live-region" role="status">
+      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }
 
-function TabBar() {
+function TabBar({ covered }: { covered: boolean }) {
   const tab = useNav((n) => n.tab);
   const channels = useStore((s) => s.channels);
   const timelines = useStore((s) => s.timelines);
   const participated = useStore((s) => s.participated);
   const threadsRead = useStore((s) => s.threadsRead);
   const threadsFilter = useStore((s) => s.threadsFilter);
+  const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
   const unreadChats = channels.filter((c) => (c.unread || c.invited) && !c.lowPriority).length;
   const mentions = channels.reduce((n, c) => n + c.mentions, 0);
   const freshThreads = useMemo(
@@ -278,21 +281,46 @@ function TabBar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [timelines, channels, participated, threadsRead, threadsFilter],
   );
-  const items: { id: Tab; label: string; icon: ReactNode; badge?: number; dot?: boolean }[] = [
-    { id: "home", label: "Canaux", icon: <IconChats />, dot: unreadChats > 0 },
-    { id: "threads", label: "Fils", icon: <IconThreads size={22} />, badge: freshThreads },
-    { id: "mentions", label: "Mentions", icon: <IconAt size={22} />, badge: mentions },
+  // `spoken` : ce que disent la pastille ou le point, pour les lecteurs d’écran.
+  const items: { id: Tab; label: string; icon: ReactNode; badge?: number; dot?: boolean; spoken?: string }[] = [
+    {
+      id: "home",
+      label: "Canaux",
+      icon: <IconChats />,
+      dot: unreadChats > 0,
+      spoken: unreadChats > 0 ? "messages non lus" : undefined,
+    },
+    {
+      id: "threads",
+      label: "Fils",
+      icon: <IconThreads size={22} />,
+      badge: freshThreads,
+      spoken: freshThreads ? plural(freshThreads, "fil non lu", "fils non lus") : undefined,
+    },
+    {
+      id: "mentions",
+      label: "Mentions",
+      icon: <IconAt size={22} />,
+      badge: mentions,
+      spoken: mentions ? plural(mentions, "non lue", "non lues") : undefined,
+    },
     { id: "search", label: "Rechercher", icon: <IconSearch size={22} /> },
-    { id: "account", label: "Compte", icon: <IconUser size={22} /> },
+    {
+      id: "account",
+      label: "Compte",
+      icon: <IconUser size={22} />,
+      spoken: unverified ? "session non vérifiée" : undefined,
+    },
   ];
   return (
-    <nav className="m-tabbar" aria-label="Sections">
+    <nav className="m-tabbar" aria-label="Sections" inert={covered}>
       {items.map((item) => (
         <button
           key={item.id}
           type="button"
           className="m-tab"
           aria-current={tab === item.id ? "page" : undefined}
+          aria-label={item.spoken ? `${item.label}, ${item.spoken}` : undefined}
           onClick={() => setTab(item.id)}
         >
           <span className="m-tab-icon">
@@ -337,21 +365,26 @@ function RhsLayer() {
 
 function Shell() {
   const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
+  const layer = useStore((s) => isLayer(s.rhs));
   const depth = useDepth();
   useBackButton(depth);
   useLongPress();
+  // Un écran recouvert par un autre devient inerte : le lecteur d’écran ne lit
+  // que celui du dessus (et ses titres), et Tab ne va plus dans ce qu’on ne voit pas.
+  const covered = channel !== undefined || layer;
   return (
     <div className="m-app">
-      <div className="m-page">
+      <div className="m-page" inert={covered}>
         <TabPage />
       </div>
-      <TabBar />
-      {channel && <ChannelScreen key={channel.id} c={channel} />}
+      <TabBar covered={covered} />
+      {channel && <ChannelScreen key={channel.id} c={channel} covered={layer} />}
       <RhsLayer />
       <Modals />
       <RecoveryDialog />
       <ActionSheet />
       <Toast />
+      <Announcer />
     </div>
   );
 }

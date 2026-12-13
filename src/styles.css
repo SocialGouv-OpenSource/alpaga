@@ -9,6 +9,9 @@
   --line: #e3e5e8;
   --line-soft: #eef0f2;
   --field: #cdd1d6;
+  /* Bord des champs de saisie : 3:1 contre leur fond (RGAA 3.3). --field reste
+     pour les citations, les pointillés et les boutons secondaires. */
+  --field-edge: #878d96;
   --chip: #eff1f3;
   --hover: #eff0f2;
   --msg-hover: #f7f8f9;
@@ -105,6 +108,7 @@
   --line: #2a3242;
   --line-soft: #222937;
   --field: #3a4456;
+  --field-edge: #6b7589;
   --chip: #252d3b;
   --hover: #222a37;
   --msg-hover: #1b212c;
@@ -175,7 +179,9 @@ body,
   z-index: 15;
   height: var(--topbar);
   display: grid;
-  grid-template-columns: 1fr minmax(0, 560px) 1fr;
+  /* Centré tant qu’il y a la place ; zoomé ou étroit, « Aller à… » commence
+     après les flèches au lieu de passer dessous. */
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 560px) minmax(12px, 1fr);
   align-items: center;
   gap: 12px;
   -webkit-user-select: none;
@@ -510,7 +516,7 @@ button:disabled {
   width: 100%;
   height: 38px;
   padding: 0 12px;
-  border: 1px solid var(--field);
+  border: 1px solid var(--field-edge);
   border-radius: 8px;
   background: var(--surface);
 }
@@ -526,7 +532,6 @@ button:disabled {
   position: relative;
   display: flex;
   height: 100%;
-  min-height: 560px;
   background: var(--bg);
   overflow: hidden;
 }
@@ -646,6 +651,7 @@ button:disabled {
   gap: 8px;
 }
 .side-title {
+  margin: 0;
   color: var(--side-strong);
   font-size: 16px;
   font-weight: 700;
@@ -772,8 +778,22 @@ button:disabled {
   font-weight: 600;
 }
 .srow.active {
+  position: relative;
   background: var(--side-active);
   color: var(--side-strong);
+}
+/* Ce qui est ouvert : un filet violet à gauche, en plus du fond, qui ne se
+   distingue de la colonne qu'à 1,2:1 (RGAA 3.3). Couleur des liens : 4,3:1 au
+   moins sur le fond de la rangée, en clair comme en sombre. */
+.srow.active::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--link);
 }
 .srow.muted {
   opacity: 0.7;
@@ -785,6 +805,18 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 2px;
+}
+/* Titres de la colonne (h2 l’équipe, h3 les sections) : ils entourent les
+   boutons sans changer leur aspect. Le h1 reste le canal, plus loin. */
+.side-h,
+.section-h {
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+}
+.section-h {
+  flex: 1;
+  display: flex;
 }
 .section-toggle {
   flex: 1;
@@ -1439,7 +1471,7 @@ button.head-members.on {
 .composer {
   container-type: inline-size;
   position: relative;
-  border: 1px solid var(--field);
+  border: 1px solid var(--field-edge);
   border-radius: 10px;
   background: var(--surface);
 }
@@ -1518,6 +1550,13 @@ button.head-members.on {
     display: none;
   }
 }
+/* Saisie très étroite (fenêtre de 320 px, #160) : la barre passe sur deux
+   lignes plutôt que de couper « Envoyer ». */
+@container (max-width: 300px) {
+  .composer-bar {
+    flex-wrap: wrap;
+  }
+}
 .composer-disabled {
   padding: 14px 16px;
   border: 1px dashed var(--field);
@@ -1533,6 +1572,7 @@ button.head-members.on {
   text-align: center;
   padding: 40px 20px;
 }
+.invite h1,
 .invite h2 {
   margin: 0 0 6px;
   font-size: 20px;
@@ -1567,6 +1607,7 @@ button.head-members.on {
   border-bottom: 1px solid var(--line);
 }
 .rhs-title {
+  margin: 0;
   font-size: 15px;
   font-weight: 700;
 }
@@ -1873,12 +1914,15 @@ button.head-members.on {
 }
 .card-where {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   font-size: 12px;
   color: var(--muted);
 }
 .card-new {
+  flex: none;
+  white-space: nowrap;
   height: 18px;
   padding: 0 7px;
   border-radius: 9px;
@@ -1910,8 +1954,15 @@ button.head-members.on {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 80px 16px 16px;
+  padding: var(--overlay-top, 80px) 16px 16px;
   overflow-y: auto;
+}
+/* Fenêtre basse ou interface zoomée : la fenêtre monte en haut, pour que le
+   plus possible de son contenu se voie sans défiler. */
+@media (max-height: 520px) {
+  .overlay {
+    padding-top: 16px;
+  }
 }
 .dialog {
   width: 560px;
@@ -1984,7 +2035,8 @@ button.head-members.on {
   box-shadow: inset 0 -1px 0 var(--focus);
 }
 .switch-list {
-  max-height: 360px;
+  /* Fenêtre basse ou zoomée : la liste rétrécit, le champ reste visible. */
+  max-height: min(360px, calc(100vh - 150px));
   overflow-y: auto;
   padding: 6px;
 }
@@ -2524,7 +2576,13 @@ button.head-members.on {
   color: var(--text-2);
 }
 
-/* Message éphémère */
+/* Message éphémère, dans une région toujours en place (lecteurs d’écran) : hors
+   de la mise en page, sans contexte d’empilement, le toast garde son z-index. */
+.live-region {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
 .toast {
   position: fixed;
   left: 50%;
@@ -2558,6 +2616,130 @@ button.head-members.on {
   }
   .head-members {
     display: none;
+  }
+}
+/* Fenêtre étroite ou interface zoomée (200 % sur 1280 px : 640 px) : le badge
+   d’accès ne garde que son icône (texte lu par les lecteurs d’écran, et en
+   bulle au survol), pour laisser le nom du canal entier. */
+@media (max-width: 720px) {
+  .head {
+    gap: 10px;
+    padding: 0 12px 0 16px;
+  }
+  .head .chip {
+    flex: none;
+    width: 22px;
+    padding: 0;
+    justify-content: center;
+  }
+  .head .chip-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+/* Fenêtre très étroite ou zoomée (#160) : sous 600 px, soit la plus petite
+   fenêtre (960 px) à 200 %, la colonne des canaux devient un tiroir. Le bouton
+   ☰, en haut du contenu, l’ouvre par-dessus le canal ; la barre des équipes
+   reste à sa place (drawer.ts). */
+.side-toggle {
+  display: none;
+}
+.side-scrim {
+  position: absolute;
+  top: var(--topbar, 0px);
+  right: 0;
+  bottom: 0;
+  left: 64px;
+  z-index: 11;
+  background: var(--overlay);
+  animation: scrim-in 0.18s ease-out;
+}
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes side-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+}
+@media (max-width: 600px) {
+  html:not(.mobile) .side {
+    display: none;
+  }
+  html:not(.mobile) .app.drawer-open .side {
+    position: absolute;
+    top: var(--topbar, 0px);
+    bottom: 0;
+    left: 64px;
+    z-index: 12;
+    width: min(264px, calc(100% - 80px));
+    display: flex;
+    box-shadow: 12px 0 32px rgba(15, 22, 36, 0.24);
+    animation: side-in 0.18s ease-out;
+  }
+  html:not(.mobile) .main {
+    position: relative;
+  }
+  html:not(.mobile) .side-toggle {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    z-index: 1;
+    display: inline-flex;
+  }
+  /* En-tête sur une ligne, à droite du bouton ☰ : l’objet du canal se lit
+     aussi en haut du fil (« Début de… »). */
+  html:not(.mobile) .head {
+    height: 48px;
+    padding-left: 52px;
+  }
+  html:not(.mobile) .head-topic {
+    display: none;
+  }
+  /* Fils de discussion : « Mes fils / Tous les fils » passe sous le titre au
+     lieu de l’écraser. */
+  html:not(.mobile) .head:has(.segmented) {
+    display: grid;
+    justify-items: start;
+    row-gap: 6px;
+    height: auto;
+    min-height: 48px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  html:not(.mobile) .head:has(.segmented) > div:first-child {
+    min-height: 32px;
+    display: flex;
+    align-items: center;
+  }
+  /* Le panneau de droite laisse voir la barre des équipes, jusqu’à 320 px. */
+  html:not(.mobile) .rhs {
+    max-width: calc(100% - 64px);
+  }
+}
+/* Animations réduites quand le système le demande (RGAA 13.8), sur le bureau
+   comme sur le téléphone : glissements, fondus et rotations deviennent
+   immédiats. L’indicateur de chargement tourne encore, plus lentement :
+   arrêté, il ferait croire à un blocage. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .spinner {
+    animation-duration: 1.8s !important;
+    animation-iteration-count: infinite !important;
   }
 }
 .dialog-shell {
@@ -2631,6 +2813,17 @@ button.head-members.on {
   opacity: 0.45;
 }
 .menu-item:disabled:hover {
+  background: transparent;
+}
+/* Choix indisponible mais atteignable aux flèches (aria-disabled, #172) : seul son
+   contenu s’estompe, pour que le contour du focus garde tout son contraste. */
+.menu-item[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.menu-item[aria-disabled="true"] > * {
+  opacity: 0.45;
+}
+.menu-item[aria-disabled="true"]:hover {
   background: transparent;
 }
 .menu-item.menu-danger {
@@ -3138,7 +3331,12 @@ button.head-members.on {
   font: inherit;
   color: var(--text-2);
 }
-/* Téléphone : lignes plus hautes pour le doigt, pas d’aide au clavier. */
+/* Téléphone : lignes plus hautes pour le doigt, pas d’aide au clavier. La liste tient
+   entre l’en-tête et la zone de saisie, qui mesure la place (--mention-max, #164). */
+html.mobile .mention-list {
+  max-height: min(380px, var(--mention-max, 60vh));
+  overscroll-behavior: contain;
+}
 html.mobile .mention-option {
   min-height: 48px;
 }
