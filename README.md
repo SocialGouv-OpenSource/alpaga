@@ -274,3 +274,5 @@ src-tauri/src/            Moteur (Rust)
 - **Déconnexion.** Elle ferme la session sur le serveur et efface la base locale et le trousseau.
 - **Liens.** Les liens web s’ouvrent dans le navigateur du système, jamais dans l’application. Seuls les liens Tchap vers un canal ou une personne restent dans Alpaga, qui ouvre la conversation.
 - **Images.** L’interface n’affiche que les images servies par l’application elle-même (avatars passés par le moteur, photos choisies sur l’ordinateur), plus le logo publié par Tchap dans l’aperçu de la signature mail. Une nouvelle photo de profil est recadrée et réduite sur l’ordinateur : seule l’image recadrée part vers Tchap.
+
+Constats détaillés des revues de sécurité : [docs/securite.md](docs/securite.md).
