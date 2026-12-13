@@ -11,6 +11,8 @@ import {
   joinChannel,
   knownThreads,
   loadOlder,
+  openMembers,
+  openModal,
   openPanel,
   openThread,
   railTeams,
@@ -22,9 +24,9 @@ import {
 } from "../lib/store";
 import type { Channel } from "../lib/types";
 import { Composer } from "./Composer";
-import { IconAlert, IconLock, IconSearch, IconUsers } from "./icons";
+import { IconAlert, IconChevron, IconLock, IconSearch, IconSettings, IconUserPlus, IconUsers } from "./icons";
 import { BottomScroller, MessageRows } from "./Messages";
-import { accessLabel, Avatar, channelIntro } from "./ui";
+import { accessLabel, Avatar, channelIntro, useMenu } from "./ui";
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
@@ -49,7 +51,7 @@ function ChannelHeader({ c }: { c: Channel }) {
     <header className="head">
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-          <h1 className="ellipsis">{channelTitle(c)}</h1>
+          {direct ? <h1 className="ellipsis">{channelTitle(c)}</h1> : <ChannelMenu c={c} />}
           <span className={`chip${c.encrypted ? "" : " warn"}`}>
             <IconLock size={12} />
             {accessLabel(c, external)}
@@ -57,16 +59,8 @@ function ChannelHeader({ c }: { c: Channel }) {
         </div>
         <div className="head-topic ellipsis">{c.topic || (direct ? "Conversation privée" : "Aucun objet défini")}</div>
       </div>
-      {!direct && c.memberCount > 0 && (
-        <span className="head-members">
-          <IconUsers />
-          {plural(c.memberCount, "membre", "membres")}
-        </span>
-      )}
-      <button type="button" className="head-search" onClick={() => openPanel("search")}>
-        <IconSearch />
-        Rechercher
-      </button>
+      {!direct && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
+      <SearchButton />
     </header>
   );
 }
@@ -178,7 +172,7 @@ function ThreadsView() {
                 {fresh && <span className="card-new">Nouvelles réponses</span>}
               </span>
               <span className="card-row">
-                <Avatar id={root.sender} name={root.senderName} size={28} />
+                <Avatar id={root.sender} name={root.senderName} size={28} avatar={root.senderAvatar} />
                 <span style={{ display: "block", minWidth: 0 }}>
                   <span style={{ display: "block", fontWeight: 700 }}>{root.senderName}</span>
                   <span className="result-text">{plainPreview(root.body)}</span>
@@ -194,6 +188,86 @@ function ThreadsView() {
         })}
       </div>
     </>
+  );
+}
+
+/** Nombre de membres, qui ouvre le panneau « Membres » (liste et invitations). */
+/**
+ * Nom du canal, qui ouvre son menu comme dans Mattermost : inviter, membres
+ * (rôles, retraits) et paramètres. Chaque fenêtre dit ce que les droits de
+ * l'utilisateur permettent.
+ */
+function ChannelMenu({ c }: { c: Channel }) {
+  const { open, setOpen, ref } = useMenu();
+  const pick = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
+  return (
+    <div ref={ref} className="head-menu">
+      <h1>
+        <button
+          type="button"
+          className="head-name"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          title="Gérer le canal"
+          onClick={() => setOpen(!open)}
+        >
+          <span className="ellipsis">{channelTitle(c)}</span>
+          <IconChevron />
+        </button>
+      </h1>
+      {open && (
+        <div className="menu menu-channel" role="menu" aria-label={`Canal ${channelTitle(c)}`}>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("invite", c.id))}>
+            <IconUserPlus />
+            Inviter des personnes
+          </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openMembers("channel", false))}>
+            <IconUsers />
+            Membres du canal
+          </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("settings", c.id))}>
+            <IconSettings />
+            Paramètres du canal
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Recherche dans les messages : une loupe, pour laisser la place au titre. */
+function SearchButton() {
+  const open = useStore((s) => s.rhs?.kind === "search");
+  return (
+    <button
+      type="button"
+      className={`head-search${open ? " on" : ""}`}
+      aria-label="Rechercher dans les messages"
+      aria-pressed={open}
+      title="Rechercher dans les messages"
+      onClick={() => openPanel("search")}
+    >
+      <IconSearch size={18} />
+    </button>
+  );
+}
+
+function MembersButton({ count }: { count: number }) {
+  const open = useStore((s) => s.rhs?.kind === "members" && s.rhs.scope === "channel");
+  return (
+    <button
+      type="button"
+      className={`head-members${open ? " on" : ""}`}
+      aria-pressed={open}
+      title="Membres du canal et invitations"
+      onClick={() => openMembers("channel")}
+    >
+      <IconUsers />
+      {plural(count, "membre", "membres")}
+    </button>
   );
 }
 

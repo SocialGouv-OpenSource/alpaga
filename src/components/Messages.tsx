@@ -1,8 +1,8 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
 import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-import { formatDay, formatRelative, formatTime, plural, sameDay, stripReplyFallback } from "../lib/format";
-import { Markdown } from "../lib/markdown";
+import { formatDay, formatRelative, formatTime, frenchList, plural, sameDay, stripReplyFallback } from "../lib/format";
+import { RichBody } from "../lib/markdown";
 import { react, savedKey, setState, toggleSaved, useStore } from "../lib/store";
 import type { Message } from "../lib/types";
 import { IconBookmark, IconFile, IconLock, IconReply, IconThumb } from "./icons";
@@ -88,22 +88,34 @@ function MessageContent({ m }: { m: Message }) {
         </div>
       );
     case "emote":
-      return (
-        <div className="md">
-          <em>
-            {m.senderName} {m.body}
-          </em>
-        </div>
-      );
+      return <RichBody body={m.body} html={m.html} prefix={<em className="emote-who">* {m.senderName} </em>} />;
     case "notice":
       return (
         <div style={{ color: "var(--text-2)" }}>
-          <Markdown text={m.body} />
+          <RichBody body={m.body} html={m.html} />
         </div>
       );
     default:
-      return <Markdown text={stripReplyFallback(m.body)} />;
+      return <RichBody body={stripReplyFallback(m.body)} html={m.html} />;
   }
+}
+
+/** Personnes arrêtées sur ce message : trois pastilles, les autres comptées. */
+function Readers({ m }: { m: Message }) {
+  const shown = m.readers.slice(0, 3);
+  const more = m.readersCount - shown.length;
+  const unnamed = m.readersCount - m.readers.length;
+  const names = m.readers.map((r) => r.name);
+  if (unnamed > 0) names.push(plural(unnamed, "autre personne", "autres personnes"));
+  const label = `Lu par ${frenchList(names)}`;
+  return (
+    <div className="readers" role="img" aria-label={label} title={label}>
+      {more > 0 && <span className="readers-more">+{more}</span>}
+      {shown.map((r) => (
+        <Avatar key={r.userId} id={r.userId} name={r.name} size={18} avatar={r.avatar} />
+      ))}
+    </div>
+  );
 }
 
 interface ItemProps {
@@ -121,10 +133,41 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   const classes = ["msg", grouped && "grouped", m.highlighted && "highlight", m.sendState === "sending" && "pending"]
     .filter(Boolean)
     .join(" ");
+  const reactions =
+    m.reactions.length > 0 ? (
+      <div className="reactions">
+        {m.reactions.map((r) => (
+          <button
+            key={r.key}
+            type="button"
+            className={`reaction${r.mine ? " mine" : ""}`}
+            title={r.mine ? "Retirer votre réaction" : "Ajouter cette réaction"}
+            aria-pressed={r.mine}
+            onClick={() => react(roomId, threadRoot, m, r.key)}
+          >
+            <span>{r.key}</span>
+            {r.count}
+          </button>
+        ))}
+      </div>
+    ) : null;
+  const threadLink =
+    m.thread && onOpenThread ? (
+      <button type="button" className="thread-link" onClick={() => onOpenThread(m)}>
+        <IconReply size={14} />
+        <span className="thread-count">{plural(m.thread.count, "réponse", "réponses")}</span>
+        <span className="thread-last">
+          {m.thread.latestTs ? `Dernière réponse ${formatRelative(m.thread.latestTs)}` : ""}
+          {m.thread.latestSender ? ` · ${m.thread.latestSender}` : ""}
+        </span>
+      </button>
+    ) : null;
+  // Les lecteurs se placent à droite de la dernière ligne (fil ou réactions).
+  const readers = m.readersCount > 0 ? <Readers m={m} /> : null;
   return (
     <div className={classes}>
       <div className="msg-gutter" style={{ width: avatarSize }}>
-        {grouped ? <time>{formatTime(m.ts)}</time> : <Avatar id={m.sender} name={m.senderName} size={avatarSize} />}
+        {grouped ? <time>{formatTime(m.ts)}</time> : <Avatar id={m.sender} name={m.senderName} size={avatarSize} avatar={m.senderAvatar} />}
       </div>
       <div className="msg-body">
         {!grouped && (
@@ -146,32 +189,12 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             {m.sendState === "sending" ? "Envoi…" : "Échec de l’envoi"}
           </div>
         )}
-        {m.reactions.length > 0 && (
-          <div className="reactions">
-            {m.reactions.map((r) => (
-              <button
-                key={r.key}
-                type="button"
-                className={`reaction${r.mine ? " mine" : ""}`}
-                title={r.mine ? "Retirer votre réaction" : "Ajouter cette réaction"}
-                aria-pressed={r.mine}
-                onClick={() => react(roomId, threadRoot, m, r.key)}
-              >
-                <span>{r.key}</span>
-                {r.count}
-              </button>
-            ))}
+        {threadLink && reactions}
+        {(threadLink || reactions || readers) && (
+          <div className="msg-foot">
+            {threadLink ?? reactions}
+            {readers}
           </div>
-        )}
-        {m.thread && onOpenThread && (
-          <button type="button" className="thread-link" onClick={() => onOpenThread(m)}>
-            <IconReply size={14} />
-            <span className="thread-count">{plural(m.thread.count, "réponse", "réponses")}</span>
-            <span className="thread-last">
-              {m.thread.latestTs ? `Dernière réponse ${formatRelative(m.thread.latestTs)}` : ""}
-              {m.thread.latestSender ? ` · ${m.thread.latestSender}` : ""}
-            </span>
-          </button>
         )}
       </div>
       {canAct && (

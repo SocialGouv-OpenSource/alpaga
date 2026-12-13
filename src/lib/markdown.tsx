@@ -1,108 +1,788 @@
-// Rendu Markdown minimal et sûr : on construit des éléments React, jamais de HTML brut.
+// Mise en forme des messages, sans jamais injecter de HTML : le HTML reçu
+// (Tchap, Element…) comme le Markdown deviennent un arbre de balises d'une
+// liste blanche, rendu ensuite en éléments React.
 
-import { Fragment, type MouseEvent, type ReactNode } from "react";
+import {
+  createElement,
+  Fragment,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { openExternal } from "./links";
+import { avatarSrc } from "./store";
 
-const INLINE =
-  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|((?<![\w*])\*[^*\n]+\*(?![\w*]))|((?<![\w])_[^_\n]+_(?![\w]))|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"»])/g;
+/** Nœud de l'arbre : du texte, ou une balise connue. */
+export type RichNode = string | RichElement;
 
-const LIST_ITEM = /^\s*[-*•]\s+/;
-
-function onLinkClick(event: MouseEvent<HTMLAnchorElement>) {
-  event.preventDefault();
-  openExternal(event.currentTarget.href);
+export interface RichElement {
+  tag: string;
+  attrs?: Record<string, string>;
+  children: RichNode[];
 }
 
-function inline(text: string, key: string): ReactNode[] {
-  const out: ReactNode[] = [];
+const node = (tag: string, children: RichNode[] = [], attrs?: Record<string, string>): RichElement =>
+  attrs ? { tag, children, attrs } : { tag, children };
+
+/** Seuls ces liens s'ouvrent, dans le navigateur ou la messagerie du système. */
+const SAFE_URL = /^(?:https?:\/\/|mailto:)/i;
+
+// ------------------------------------------------------------ adresses web
+
+const URL_ANYWHERE = /https?:\/\/[^\s<>"]+/gi;
+const URL_HERE = /https?:\/\/[^\s<>"]+/iy;
+const AUTOLINK_HERE = /<((?:https?:\/\/|mailto:)[^\s<>]+)>/iy;
+
+const count = (text: string, ch: string) => text.split(ch).length - 1;
+
+/** Retire d'une adresse la ponctuation finale et les parenthèses fermantes orphelines. */
+function trimUrl(url: string): string {
+  let out = url;
+  for (;;) {
+    const trimmed = out.replace(/[.,;:!?'"»…]+$/, "");
+    if (trimmed.endsWith(")") && count(trimmed, "(") < count(trimmed, ")")) out = trimmed.slice(0, -1);
+    else return trimmed;
+  }
+}
+
+/** Texte où les adresses web deviennent des liens. */
+function linkify(text: string): RichNode[] {
+  const out: RichNode[] = [];
   let last = 0;
-  let index = 0;
-  for (const match of text.matchAll(INLINE)) {
+  for (const match of text.matchAll(URL_ANYWHERE)) {
     const start = match.index ?? 0;
+    if (start < last || (start > 0 && /[\w@/]/.test(text[start - 1]))) continue;
+    const url = trimUrl(match[0]);
     if (start > last) out.push(text.slice(last, start));
-    const token = match[0];
-    const k = `${key}-${index++}`;
-    if (match[1]) out.push(<code key={k}>{token.slice(1, -1)}</code>);
-    else if (match[2]) out.push(<strong key={k}>{token.slice(2, -2)}</strong>);
-    else if (match[3] || match[4]) out.push(<em key={k}>{token.slice(1, -1)}</em>);
-    else
-      out.push(
-        <a key={k} href={token} onClick={onLinkClick} rel="noreferrer noopener">
-          {token}
-        </a>,
-      );
-    last = start + token.length;
+    out.push(node("a", [url], { href: url }));
+    last = start + url.length;
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
 }
 
-export function Markdown({ text }: { text: string }) {
-  const lines = text.split("\n");
-  const blocks: ReactNode[] = [];
-  let i = 0;
-  let key = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (line.startsWith("```")) {
-      const code: string[] = [];
-      i++;
-      while (i < lines.length && !lines[i].startsWith("```")) code.push(lines[i++]);
-      i++;
-      blocks.push(
-        <pre key={key++}>
-          <code>{code.join("\n")}</code>
-        </pre>,
-      );
-    } else if (LIST_ITEM.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && LIST_ITEM.test(lines[i])) items.push(lines[i++].replace(LIST_ITEM, ""));
-      const k = key++;
-      blocks.push(
-        <ul key={k}>
-          {items.map((item, j) => (
-            <li key={j}>{inline(item, `${k}-${j}`)}</li>
-          ))}
-        </ul>,
-      );
-    } else if (line.startsWith(">")) {
-      const quote: string[] = [];
-      while (i < lines.length && lines[i].startsWith(">")) quote.push(lines[i++].replace(/^>\s?/, ""));
-      const k = key++;
-      blocks.push(
-        <blockquote key={k}>
-          {quote.map((q, j) => (
-            <Fragment key={j}>
-              {j > 0 && <br />}
-              {inline(q, `${k}-${j}`)}
-            </Fragment>
-          ))}
-        </blockquote>,
-      );
-    } else if (line.trim() === "") {
-      i++;
-    } else {
-      const paragraph: string[] = [];
-      while (
-        i < lines.length &&
-        lines[i].trim() !== "" &&
-        !lines[i].startsWith("```") &&
-        !LIST_ITEM.test(lines[i]) &&
-        !lines[i].startsWith(">")
-      )
-        paragraph.push(lines[i++]);
-      const k = key++;
-      blocks.push(
-        <p key={k}>
-          {paragraph.map((p, j) => (
-            <Fragment key={j}>
-              {j > 0 && <br />}
-              {inline(p, `${k}-${j}`)}
-            </Fragment>
-          ))}
-        </p>,
-      );
+// ------------------------------------------------------------ HTML reçu
+
+/** Balises écartées avec tout leur contenu. */
+const DROPPED = new Set([
+  "script",
+  "style",
+  "head",
+  "title",
+  "iframe",
+  "object",
+  "embed",
+  "svg",
+  "math",
+  "template",
+  "noscript",
+  "mx-reply",
+  "textarea",
+  "select",
+  "button",
+  "input",
+  "form",
+  "link",
+  "meta",
+  "base",
+  "audio",
+  "video",
+  "canvas",
+  "picture",
+  "source",
+  "map",
+]);
+
+/** Balises de la spécification Matrix gardées telles quelles ; les autres sont déballées. */
+const KEPT = new Set([
+  "p",
+  "div",
+  "br",
+  "hr",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "blockquote",
+  "ul",
+  "li",
+  "b",
+  "strong",
+  "i",
+  "em",
+  "u",
+  "s",
+  "del",
+  "sup",
+  "sub",
+  "code",
+  "pre",
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "caption",
+  "details",
+  "summary",
+]);
+
+/** Conteneurs où les blancs entre balises ne sont pas du texte. */
+const STRUCTURAL = new Set(["ul", "ol", "table", "thead", "tbody", "tfoot", "tr"]);
+
+const COLOR = /^#[0-9a-f]{6}$/i;
+const ALIGN = /^(?:left|center|right)$/;
+
+/** HTML d'un message (format `org.matrix.custom.html`) → arbre de balises autorisées. */
+export function parseHtml(html: string): RichNode[] {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  return walk(doc.body, false);
+}
+
+/** `raw` : dans un lien ou du code, le texte reste tel quel (blancs compris). */
+function walk(parent: Element, raw: boolean): RichNode[] {
+  const out: RichNode[] = [];
+  const structural = STRUCTURAL.has(parent.tagName.toLowerCase());
+  for (const child of Array.from(parent.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      const text = child.textContent ?? "";
+      if (!raw && !text.trim() && (structural || text.includes("\n"))) continue;
+      if (raw) out.push(text);
+      else out.push(...linkify(text));
+    } else if (child.nodeType === Node.ELEMENT_NODE) {
+      out.push(...element(child as Element, raw));
     }
   }
-  return <div className="md">{blocks}</div>;
+  return out;
+}
+
+function element(el: Element, raw: boolean): RichNode[] {
+  const name = el.tagName.toLowerCase();
+  if (DROPPED.has(name)) return [];
+  const tag = name === "strike" ? "s" : name === "font" ? "span" : name;
+  const children = walk(el, raw || tag === "a" || tag === "pre" || tag === "code");
+  switch (tag) {
+    case "a": {
+      const href = el.getAttribute("href")?.trim() ?? "";
+      const target = matrixTarget(href);
+      if (target) return [node("mention", children, target)];
+      return SAFE_URL.test(href) ? [node("a", children, { href })] : children;
+    }
+    case "img": {
+      const src = el.getAttribute("src") ?? "";
+      const alt = el.getAttribute("alt") ?? el.getAttribute("title") ?? "";
+      if (!src.startsWith("mxc://")) return alt ? [alt] : [];
+      const attrs: Record<string, string> = { src, alt };
+      const height = Number(el.getAttribute("height"));
+      if (height > 0) attrs.height = String(Math.min(height, 64));
+      return [node("img", [], attrs)];
+    }
+    case "span": {
+      const spoiler = el.getAttribute("data-mx-spoiler");
+      if (spoiler !== null) return [node("spoiler", children, { reason: spoiler })];
+      const attrs: Record<string, string> = {};
+      const color = el.getAttribute("data-mx-color") ?? el.getAttribute("color");
+      const bg = el.getAttribute("data-mx-bg-color");
+      if (color && COLOR.test(color)) attrs.color = color;
+      if (bg && COLOR.test(bg)) attrs.bg = bg;
+      return Object.keys(attrs).length ? [node("span", children, attrs)] : children;
+    }
+    case "ol": {
+      const start = el.getAttribute("start") ?? "";
+      return [node("ol", children, /^\d{1,9}$/.test(start) && Number(start) !== 1 ? { start } : undefined)];
+    }
+    case "th":
+    case "td": {
+      const align = (el.getAttribute("align") ?? (el as HTMLElement).style?.textAlign ?? "").toLowerCase();
+      return [node(tag, children, ALIGN.test(align) ? { align } : undefined)];
+    }
+    default:
+      return KEPT.has(tag) ? [node(tag, children)] : children;
+  }
+}
+
+/** Lien matrix.to vers une personne ou un salon : affiché en pastille, pas ouvert. */
+function matrixTarget(href: string): Record<string, string> | null {
+  const match = /^https:\/\/matrix\.to\/#\/([^/?#]+)/i.exec(href);
+  if (!match) return null;
+  let id: string;
+  try {
+    id = decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+  if (id.startsWith("@")) return { kind: "user", id };
+  if (id.startsWith("#") || id.startsWith("!")) return { kind: "room", id };
+  return null;
+}
+
+// ------------------------------------------------------------ Markdown : blocs
+
+const FENCE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const RULE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+const QUOTE = /^ {0,3}> ?/;
+const ITEM = /^( {0,3})([-+*]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
+const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const DELIMITER_ROW = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const INDENTED = /^ {4}/;
+
+/**
+ * Texte d'un message lu comme du Markdown, comme le font Element et Tchap :
+ * titres, listes (imbriquées, numérotées), citations, blocs de code, tableaux,
+ * séparateurs ; un retour à la ligne reste un retour à la ligne.
+ */
+export function parseMarkdown(text: string): RichNode[] {
+  const lines = text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/^[ \t]+/, (lead) => lead.replace(/\t/g, "    ")));
+  return blocks(lines);
+}
+
+const leading = (line: string) => line.length - line.trimStart().length;
+const unindent = (line: string, n: number) => line.replace(new RegExp(`^ {0,${n}}`), "");
+
+/** Ligne qui coupe un paragraphe (une liste numérotée seulement si elle commence à 1). */
+function interrupts(line: string): boolean {
+  if (FENCE.test(line) || ATX.test(line) || RULE.test(line) || QUOTE.test(line)) return true;
+  const item = ITEM.exec(line);
+  if (!item || !item[4]?.trim()) return false;
+  return !/^\d/.test(item[2]) || parseInt(item[2], 10) === 1;
+}
+
+function blocks(lines: string[]): RichNode[] {
+  const out: RichNode[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+    const fence = FENCE.exec(line);
+    if (fence) {
+      const [, indent, marker, lang] = fence;
+      const closing = new RegExp(`^ {0,3}${marker[0]}{${marker.length},}[ \\t]*$`);
+      const code: string[] = [];
+      i++;
+      while (i < lines.length && !closing.test(lines[i])) code.push(unindent(lines[i++], indent.length));
+      i++;
+      out.push(node("pre", [node("code", [code.join("\n")], lang ? { lang } : undefined)]));
+      continue;
+    }
+    const heading = ATX.exec(line);
+    if (heading) {
+      out.push(node(`h${heading[1].length}`, inline(heading[2] ?? "")));
+      i++;
+      continue;
+    }
+    if (RULE.test(line)) {
+      out.push(node("hr"));
+      i++;
+      continue;
+    }
+    if (QUOTE.test(line)) {
+      const inner: string[] = [];
+      while (i < lines.length && QUOTE.test(lines[i])) inner.push(lines[i++].replace(QUOTE, ""));
+      out.push(node("blockquote", blocks(inner)));
+      continue;
+    }
+    if (ITEM.test(line)) {
+      const [list, next] = listAt(lines, i);
+      out.push(list);
+      i = next;
+      continue;
+    }
+    if (isTableStart(lines, i)) {
+      const [table, next] = tableAt(lines, i);
+      out.push(table);
+      i = next;
+      continue;
+    }
+    if (INDENTED.test(line)) {
+      const code: string[] = [];
+      while (i < lines.length && (INDENTED.test(lines[i]) || !lines[i].trim())) code.push(lines[i++].slice(4));
+      while (code.length && !code[code.length - 1].trim()) code.pop();
+      out.push(node("pre", [node("code", [code.join("\n")])]));
+      continue;
+    }
+    // Paragraphe, ou titre souligné (=== ou ---).
+    const para: string[] = [];
+    let level = 0;
+    while (i < lines.length && lines[i].trim()) {
+      if (para.length && SETEXT.test(lines[i])) {
+        level = lines[i].trim().startsWith("=") ? 1 : 2;
+        i++;
+        break;
+      }
+      if (para.length && (interrupts(lines[i]) || isTableStart(lines, i))) break;
+      para.push(lines[i].trim());
+      i++;
+    }
+    out.push(node(level ? `h${level}` : "p", inline(para.join("\n"))));
+  }
+  return out;
+}
+
+/** Liste à puces ou numérotée ; les éléments plus indentés y sont imbriqués. */
+function listAt(lines: string[], start: number): [RichElement, number] {
+  const marker = ITEM.exec(lines[start])?.[2] ?? "-";
+  const ordered = /^\d/.test(marker);
+  const kind = ordered ? marker.slice(-1) : marker;
+  const sameList = (line: string) => {
+    const m = ITEM.exec(line);
+    if (!m || RULE.test(line)) return null;
+    return (ordered ? /^\d/.test(m[2]) && m[2].endsWith(kind) : m[2] === kind) ? m : null;
+  };
+  const items: RichNode[][] = [];
+  let loose = false;
+  let i = start;
+  for (let item = sameList(lines[i]); item; item = i < lines.length ? sameList(lines[i]) : null) {
+    const width = item[1].length + item[2].length + (item[3] ? Math.min(item[3].length, 4) : 1);
+    const body = [item[4] ?? ""];
+    i++;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) {
+        let j = i;
+        while (j < lines.length && !lines[j].trim()) j++;
+        if (j < lines.length && leading(lines[j]) >= width) {
+          for (; i < j; i++) body.push("");
+          loose = true;
+          continue;
+        }
+        if (j < lines.length && sameList(lines[j])) loose = true;
+        i = j;
+        break;
+      }
+      if (leading(line) >= width) {
+        body.push(line.slice(width));
+        i++;
+        continue;
+      }
+      if (ITEM.test(line) || interrupts(line)) break;
+      body.push(line.trim()); // suite du paragraphe, sans retrait
+      i++;
+    }
+    items.push(blocks(body));
+  }
+  // Liste serrée : le texte des éléments n'est pas mis en paragraphes.
+  const children = items.map((content) =>
+    node("li", loose ? content : content.flatMap((b) => (typeof b !== "string" && b.tag === "p" ? b.children : [b]))),
+  );
+  const startAt = ordered ? parseInt(marker, 10) : 1;
+  return [node(ordered ? "ol" : "ul", children, startAt !== 1 ? { start: String(startAt) } : undefined), i];
+}
+
+/** Cellules d'une ligne de tableau (barres échappées « \| » comprises). */
+function cells(line: string): string[] {
+  let row = line.trim();
+  if (row.startsWith("|")) row = row.slice(1);
+  if (row.endsWith("|") && !row.endsWith("\\|")) row = row.slice(0, -1);
+  return row.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+}
+
+function isTableStart(lines: string[], i: number): boolean {
+  const next = lines[i + 1];
+  if (!lines[i].includes("|") || next === undefined || !next.includes("|") || !DELIMITER_ROW.test(next)) return false;
+  return cells(lines[i]).length === cells(next).length;
+}
+
+function tableAt(lines: string[], start: number): [RichElement, number] {
+  const header = cells(lines[start]);
+  const aligns = cells(lines[start + 1]).map((d) =>
+    d.startsWith(":") && d.endsWith(":") ? "center" : d.endsWith(":") ? "right" : d.startsWith(":") ? "left" : "",
+  );
+  const row = (values: string[], tag: "th" | "td") =>
+    node(
+      "tr",
+      header.map((_, c) => node(tag, inline(values[c] ?? ""), aligns[c] ? { align: aligns[c] } : undefined)),
+    );
+  const body: RichElement[] = [];
+  let i = start + 2;
+  while (i < lines.length && lines[i].trim() && !interrupts(lines[i])) body.push(row(cells(lines[i++]), "td"));
+  const parts = [node("thead", [row(header, "th")])];
+  if (body.length) parts.push(node("tbody", body));
+  return [node("table", parts), i];
+}
+
+// ------------------------------------------------------------ Markdown : texte
+
+const ESCAPABLE = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
+const SPACE = /\s/;
+const PUNCT = /[\p{P}\p{S}]/u;
+const WORD = /[\p{L}\p{N}]/u;
+
+/** Longueur de la suite de caractères identiques qui commence en `i`. */
+function runAt(text: string, i: number): number {
+  let j = i;
+  while (j < text.length && text[j] === text[i]) j++;
+  return j - i;
+}
+
+/** Fin d'un code en ligne : la prochaine suite d'accents graves de même longueur. */
+function codeClose(text: string, from: number, run: number): number {
+  let j = from;
+  while (j < text.length) {
+    if (text[j] !== "`") {
+      j++;
+      continue;
+    }
+    const r = runAt(text, j);
+    if (r === run) return j;
+    j += r;
+  }
+  return -1;
+}
+
+/** `*`, `_` ou `~` qui peut ouvrir une mise en forme (règles de CommonMark). */
+function opens(text: string, i: number, run: number): boolean {
+  const before = i > 0 ? text[i - 1] : " ";
+  const after = i + run < text.length ? text[i + run] : " ";
+  if (SPACE.test(after)) return false;
+  const left = !PUNCT.test(after) || SPACE.test(before) || PUNCT.test(before);
+  return left && (text[i] !== "_" || !WORD.test(before));
+}
+
+function closes(text: string, j: number, run: number): boolean {
+  const before = j > 0 ? text[j - 1] : " ";
+  const after = j + run < text.length ? text[j + run] : " ";
+  if (SPACE.test(before)) return false;
+  const right = !PUNCT.test(before) || SPACE.test(after) || PUNCT.test(after);
+  return right && (text[j] !== "_" || !WORD.test(after));
+}
+
+/** Position du délimiteur fermant (`n` fois `c`), en sautant le code et les échappements. */
+function closeAt(text: string, from: number, c: string, n: number): number {
+  let j = from;
+  while (j < text.length) {
+    const ch = text[j];
+    if (ch === "\\") {
+      j += 2;
+      continue;
+    }
+    if (ch === "`") {
+      const r = runAt(text, j);
+      const end = codeClose(text, j + r, r);
+      j = end < 0 ? j + r : end + r;
+      continue;
+    }
+    if (ch !== c) {
+      j++;
+      continue;
+    }
+    const r = runAt(text, j);
+    if (r === n && j > from && closes(text, j, r)) return j;
+    j += r;
+  }
+  return -1;
+}
+
+/** Gras, italique, gras italique ou barré qui commence en `i`. */
+function emphasisAt(
+  text: string,
+  i: number,
+  run: number,
+  inLink: boolean,
+): { literal: string; span: RichElement; end: number } | null {
+  const c = text[i];
+  const open = i + run;
+  if (!opens(text, i, run)) return null;
+  if (c === "~") {
+    if (run !== 2) return null;
+    const close = closeAt(text, open, "~", 2);
+    return close < 0 ? null : { literal: "", span: node("del", inline(text.slice(open, close), inLink)), end: close + 2 };
+  }
+  for (let n = Math.min(run, 3); n >= 1; n--) {
+    const close = closeAt(text, open, c, n);
+    if (close < 0) continue;
+    const content = inline(text.slice(open, close), inLink);
+    const span = n === 3 ? node("strong", [node("em", content)]) : node(n === 2 ? "strong" : "em", content);
+    return { literal: text.slice(i, i + run - n), span, end: close + n };
+  }
+  return null;
+}
+
+/** `[texte](adresse "titre")` qui commence en `i` (sur le crochet ouvrant). */
+function linkAt(text: string, i: number): { label: string; href: string; end: number } | null {
+  let depth = 0;
+  let j = i;
+  for (; j < text.length; j++) {
+    const ch = text[j];
+    if (ch === "\\") j++;
+    else if (ch === "[") depth++;
+    else if (ch === "]" && --depth === 0) break;
+  }
+  if (j >= text.length || text[j + 1] !== "(") return null;
+  let k = j + 2;
+  let parens = 1;
+  for (; k < text.length; k++) {
+    const ch = text[k];
+    if (ch === "\\") k++;
+    else if (ch === "\n") return null;
+    else if (ch === "(") parens++;
+    else if (ch === ")" && --parens === 0) break;
+  }
+  if (k >= text.length) return null;
+  const target = /^\s*(?:<([^<>\n]*)>|(\S*))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$/.exec(text.slice(j + 2, k));
+  if (!target) return null;
+  return { label: text.slice(i + 1, j), href: target[1] ?? target[2] ?? "", end: k + 1 };
+}
+
+/** Mise en forme dans une ligne : code, liens, gras, italique, barré, adresses web. */
+function inline(text: string, inLink = false): RichNode[] {
+  const out: RichNode[] = [];
+  let buffer = "";
+  const push = (...nodes: RichNode[]) => {
+    if (buffer) out.push(buffer);
+    buffer = "";
+    out.push(...nodes);
+  };
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "\\" && i + 1 < text.length) {
+      if (text[i + 1] === "\n") {
+        push(node("br"));
+        i += 2;
+        continue;
+      }
+      if (ESCAPABLE.test(text[i + 1])) {
+        buffer += text[i + 1];
+        i += 2;
+        continue;
+      }
+    }
+    if (c === "\n") {
+      push(node("br"));
+      i++;
+      continue;
+    }
+    if (c === "`") {
+      const run = runAt(text, i);
+      const close = codeClose(text, i + run, run);
+      if (close < 0) {
+        buffer += text.slice(i, i + run);
+        i += run;
+        continue;
+      }
+      let code = text.slice(i + run, close).replace(/\n/g, " ");
+      if (/^ .*\S.* $/.test(code)) code = code.slice(1, -1);
+      push(node("code", [code]));
+      i = close + run;
+      continue;
+    }
+    if (!inLink && c === "<") {
+      AUTOLINK_HERE.lastIndex = i;
+      const auto = AUTOLINK_HERE.exec(text);
+      if (auto) {
+        push(node("a", [auto[1].replace(/^mailto:/i, "")], { href: auto[1] }));
+        i += auto[0].length;
+        continue;
+      }
+    }
+    if (!inLink && (c === "h" || c === "H") && (i === 0 || !/[\w@/]/.test(text[i - 1]))) {
+      URL_HERE.lastIndex = i;
+      const bare = URL_HERE.exec(text);
+      if (bare) {
+        const url = trimUrl(bare[0]);
+        push(node("a", [url], { href: url }));
+        i += url.length;
+        continue;
+      }
+    }
+    if (!inLink && (c === "[" || (c === "!" && text[i + 1] === "["))) {
+      const image = c === "!";
+      const link = linkAt(text, image ? i + 1 : i);
+      if (link) {
+        // Une image extérieure n'est jamais chargée : elle devient un lien.
+        const label = image ? [link.label || link.href] : inline(link.label, true);
+        if (SAFE_URL.test(link.href)) push(node("a", label.length ? label : [link.href], { href: link.href }));
+        else push(...label);
+        i = link.end;
+        continue;
+      }
+    }
+    if (c === "*" || c === "_" || c === "~") {
+      const run = runAt(text, i);
+      const found = emphasisAt(text, i, run, inLink);
+      if (found) {
+        buffer += found.literal;
+        push(found.span);
+        i = found.end;
+        continue;
+      }
+      buffer += text.slice(i, i + run);
+      i += run;
+      continue;
+    }
+    buffer += c;
+    i++;
+  }
+  if (buffer) out.push(buffer);
+  return out;
+}
+
+// ------------------------------------------------------------ rendu
+
+/** Balises rendues telles quelles ; les autres ont leur cas plus bas. */
+const PLAIN = new Set([
+  "p",
+  "div",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "blockquote",
+  "ul",
+  "li",
+  "b",
+  "strong",
+  "i",
+  "em",
+  "u",
+  "s",
+  "del",
+  "sup",
+  "sub",
+  "pre",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "caption",
+  "details",
+  "summary",
+]);
+
+function onLinkClick(event: MouseEvent<HTMLAnchorElement>) {
+  event.preventDefault();
+  openExternal(event.currentTarget.getAttribute("href") ?? "");
+}
+
+function colors(attrs: Record<string, string>): CSSProperties | undefined {
+  return attrs.color || attrs.bg ? { color: attrs.color, backgroundColor: attrs.bg } : undefined;
+}
+
+/** Texte masqué (« divulgâcheur ») : affiché au clic. */
+function Spoiler({ reason, children }: { reason?: string; children: ReactNode }) {
+  const [shown, setShown] = useState(false);
+  if (shown) return <span className="spoiler shown">{children}</span>;
+  const label = reason ? `Texte masqué (${reason}) : cliquer pour l’afficher` : "Texte masqué : cliquer pour l’afficher";
+  return (
+    <span
+      className="spoiler"
+      role="button"
+      tabIndex={0}
+      title={label}
+      aria-label={label}
+      onClick={() => setShown(true)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          setShown(true);
+        }
+      }}
+    >
+      {reason && <span className="spoiler-reason">{reason}</span>}
+      <span className="spoiler-text">{children}</span>
+    </span>
+  );
+}
+
+function render(nodes: RichNode[], key: string): ReactNode[] {
+  return nodes.map((n, index) => {
+    if (typeof n === "string") return n;
+    const k = `${key}.${index}`;
+    const a = n.attrs ?? {};
+    const inner = () => render(n.children, k);
+    switch (n.tag) {
+      case "br":
+        return <br key={k} />;
+      case "hr":
+        return <hr key={k} />;
+      case "img": {
+        const src = avatarSrc(a.src);
+        if (!src) return a.alt || null;
+        return (
+          <img
+            key={k}
+            className="md-emote"
+            src={src}
+            alt={a.alt}
+            title={a.alt || undefined}
+            style={a.height ? { height: Number(a.height) } : undefined}
+          />
+        );
+      }
+      case "a":
+        return (
+          <a key={k} href={a.href} title={a.href} rel="noreferrer noopener" onClick={onLinkClick}>
+            {inner()}
+          </a>
+        );
+      case "mention":
+        return (
+          <span key={k} className={`pill${a.kind === "room" ? " room" : ""}`} title={a.id}>
+            {inner()}
+          </span>
+        );
+      case "spoiler":
+        return (
+          <Spoiler key={k} reason={a.reason}>
+            {inner()}
+          </Spoiler>
+        );
+      case "span":
+        return (
+          <span key={k} style={colors(a)}>
+            {inner()}
+          </span>
+        );
+      case "code":
+        return <code key={k}>{inner()}</code>;
+      case "ol":
+        return (
+          <ol key={k} start={a.start ? Number(a.start) : undefined}>
+            {inner()}
+          </ol>
+        );
+      case "table":
+        return (
+          <div key={k} className="md-table">
+            <table>{inner()}</table>
+          </div>
+        );
+      case "th":
+      case "td":
+        return createElement(
+          n.tag,
+          { key: k, style: a.align ? { textAlign: a.align as CSSProperties["textAlign"] } : undefined },
+          inner(),
+        );
+      default:
+        return PLAIN.has(n.tag) ? createElement(n.tag, { key: k }, inner()) : <Fragment key={k}>{inner()}</Fragment>;
+    }
+  });
+}
+
+/**
+ * Corps d'un message : sa mise en forme HTML s'il en a une (envoyée par Tchap,
+ * Element ou Causerie), sinon son texte lu comme du Markdown.
+ */
+export function RichBody({ body, html, prefix }: { body: string; html?: string | null; prefix?: ReactNode }) {
+  const nodes = useMemo(() => (html ? parseHtml(html) : parseMarkdown(body)), [body, html]);
+  return (
+    <div className="md">
+      {prefix}
+      {render(nodes, "m")}
+    </div>
+  );
 }

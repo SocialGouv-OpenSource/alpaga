@@ -1,8 +1,11 @@
 // Zone de saisie unique : la même pour le canal et pour le fil de discussion.
+// Barre de mise en forme à la Mattermost : le texte reste du Markdown, que le
+// moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
 import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { setDraft, useStore } from "../lib/store";
-import { IconAt, IconClip, IconCode } from "./icons";
+import { IconAt, IconClip, IconCode, IconLink, IconList, IconListOrdered, IconQuote } from "./icons";
+import { IS_MAC } from "./Navigation";
 
 interface Props {
   draftKey: string;
@@ -12,6 +15,9 @@ interface Props {
   /** Donne le focus quand cette valeur change (changement de canal, ouverture d'un fil). */
   focusKey?: string;
 }
+
+/** Raccourci affiché dans les infobulles, selon le système. */
+const keys = (mac: string, other: string) => (IS_MAC ? mac : other);
 
 export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Props) {
   const value = useStore((s) => s.drafts[draftKey] ?? "");
@@ -29,6 +35,11 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
     if (focusKey !== undefined) ref.current?.focus();
   }, [focusKey]);
 
+  const selection = () => {
+    const el = ref.current;
+    return { a: el?.selectionStart ?? value.length, b: el?.selectionEnd ?? value.length };
+  };
+
   const replace = (next: string, start: number, end = start) => {
     setDraft(draftKey, next);
     requestAnimationFrame(() => {
@@ -37,24 +48,63 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
     });
   };
 
-  const wrap = (before: string, after = before) => {
-    const el = ref.current;
-    const a = el?.selectionStart ?? value.length;
-    const b = el?.selectionEnd ?? value.length;
-    replace(value.slice(0, a) + before + value.slice(a, b) + after + value.slice(b), a + before.length, b + before.length);
+  /** Entoure la sélection (gras, italique, barré, code) ; un second appel l'enlève. */
+  const wrap = (marker: string) => {
+    const { a, b } = selection();
+    const n = marker.length;
+    const around = value.slice(a - n, a) === marker && value.slice(b, b + n) === marker;
+    // « *texte* » dans « **texte** » : c'est du gras, pas de l'italique à retirer.
+    const longer = value[a - n - 1] === marker[0] || value[b + n] === marker[0];
+    if (around && !longer) {
+      replace(value.slice(0, a - n) + value.slice(a, b) + value.slice(b + n), a - n, b - n);
+      return;
+    }
+    replace(value.slice(0, a) + marker + value.slice(a, b) + marker + value.slice(b), a + n, b + n);
   };
 
   const code = () => {
-    const el = ref.current;
-    const selected = el ? value.slice(el.selectionStart, el.selectionEnd) : "";
-    if (selected.includes("\n")) wrap("```\n", "\n```");
-    else wrap("`");
+    const { a, b } = selection();
+    if (!value.slice(a, b).includes("\n")) return wrap("`");
+    const block = `\`\`\`\n${value.slice(a, b)}\n\`\`\``;
+    replace(value.slice(0, a) + block + value.slice(b), a + 4, a + block.length - 4);
   };
 
+  /** Lien : le texte choisi devient l'intitulé et l'adresse est à saisir (ou l'inverse). */
+  const link = () => {
+    const { a, b } = selection();
+    const selected = value.slice(a, b);
+    if (/^https?:\/\/\S+$/.test(selected)) {
+      replace(`${value.slice(0, a)}[](${selected})${value.slice(b)}`, a + 1);
+    } else if (selected) {
+      const at = a + selected.length + 3;
+      replace(`${value.slice(0, a)}[${selected}](url)${value.slice(b)}`, at, at + 3);
+    } else {
+      replace(`${value.slice(0, a)}[](url)${value.slice(b)}`, a + 1);
+    }
+  };
+
+  /**
+   * Préfixe les lignes choisies (titre, citation, listes) ; si elles l'ont
+   * toutes déjà, il est retiré.
+   */
+  const prefixLines = (make: (index: number) => string, existing: RegExp) => {
+    const { a, b } = selection();
+    const start = value.lastIndexOf("\n", a - 1) + 1;
+    const stop = value.indexOf("\n", b);
+    const end = stop < 0 ? value.length : stop;
+    const lines = value.slice(start, end).split("\n");
+    const remove = lines.every((line) => existing.test(line));
+    const block = lines.map((line, i) => (remove ? "" : make(i)) + line.replace(existing, "")).join("\n");
+    replace(value.slice(0, start) + block + value.slice(end), a === b ? start + block.length : start, start + block.length);
+  };
+
+  const heading = () => prefixLines(() => "### ", /^#{1,6} /);
+  const quote = () => prefixLines(() => "> ", /^> ?/);
+  const bullets = () => prefixLines(() => "- ", /^[-*+] /);
+  const numbers = () => prefixLines((i) => `${i + 1}. `, /^\d+[.)] /);
+
   const insert = (text: string) => {
-    const el = ref.current;
-    const a = el?.selectionStart ?? value.length;
-    const b = el?.selectionEnd ?? value.length;
+    const { a, b } = selection();
     replace(value.slice(0, a) + text + value.slice(b), a + text.length);
   };
 
@@ -66,9 +116,25 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       send();
-    } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "b") {
+      return;
+    }
+    if (!(e.metaKey || e.ctrlKey)) return;
+    // Raccourcis de Mattermost. La lettre tapée compte ; la touche physique
+    // seulement quand ⌥ (Alt) change le caractère produit, comme ⌥⌘K sur Mac.
+    const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.startsWith("Key") ? e.code.slice(3).toLowerCase() : "";
+    const shortcut =
+      !e.altKey && !e.shiftKey && letter === "b"
+        ? () => wrap("**")
+        : !e.altKey && !e.shiftKey && letter === "i"
+          ? () => wrap("*")
+          : !e.altKey && e.shiftKey && letter === "x"
+            ? () => wrap("~~")
+            : e.altKey && !e.shiftKey && letter === "k"
+              ? link
+              : null;
+    if (shortcut) {
       e.preventDefault();
-      wrap("**");
+      shortcut();
     }
   };
 
@@ -87,16 +153,69 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
           onChange={(e) => setDraft(draftKey, e.target.value)}
           onKeyDown={onKeyDown}
         />
-        <div className="composer-bar">
-          <button type="button" className="icon-btn bold" aria-label="Gras" title="Gras" onClick={() => wrap("**")}>
+        <div className="composer-bar" role="toolbar" aria-label="Mise en forme">
+          <button
+            type="button"
+            className="icon-btn fmt bold"
+            aria-label="Gras"
+            title={`Gras (${keys("⌘B", "Ctrl+B")})`}
+            onClick={() => wrap("**")}
+          >
             B
+          </button>
+          <button
+            type="button"
+            className="icon-btn fmt italic"
+            aria-label="Italique"
+            title={`Italique (${keys("⌘I", "Ctrl+I")})`}
+            onClick={() => wrap("*")}
+          >
+            I
+          </button>
+          <button
+            type="button"
+            className="icon-btn fmt strike"
+            aria-label="Barré"
+            title={`Barré (${keys("⇧⌘X", "Ctrl+Maj+X")})`}
+            onClick={() => wrap("~~")}
+          >
+            S
+          </button>
+          <button type="button" className="icon-btn fmt wide-only" aria-label="Titre" title="Titre" onClick={heading}>
+            H
+          </button>
+          <span className="bar-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Lien"
+            title={`Lien (${keys("⌥⌘K", "Ctrl+Alt+K")})`}
+            onClick={link}
+          >
+            <IconLink />
           </button>
           <button type="button" className="icon-btn" aria-label="Code" title="Code" onClick={code}>
             <IconCode />
           </button>
+          <button type="button" className="icon-btn wide-only" aria-label="Citation" title="Citation" onClick={quote}>
+            <IconQuote />
+          </button>
+          <button type="button" className="icon-btn" aria-label="Liste à puces" title="Liste à puces" onClick={bullets}>
+            <IconList />
+          </button>
           <button
             type="button"
             className="icon-btn"
+            aria-label="Liste numérotée"
+            title="Liste numérotée"
+            onClick={numbers}
+          >
+            <IconListOrdered />
+          </button>
+          <span className="bar-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="icon-btn wide-only"
             aria-label="Joindre un fichier (bientôt disponible)"
             title="Pièces jointes : bientôt disponible"
             disabled

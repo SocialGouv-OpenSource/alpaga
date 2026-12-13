@@ -33,9 +33,12 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Recherche, mentions, vue « Fils » | ⚠️ limitées aux messages déjà chargés sur l’appareil |
 | Messages enregistrés | ⚠️ gardés sur l’appareil, pas encore synchronisés |
 | Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
-| Inviter des personnes dans un canal | 🔜 (depuis Tchap en attendant) |
+| Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
+| Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
+| Notifications système (Mac et Windows) : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal | ✅ |
+| Fenêtre fermée, Causerie reste ouverte : pastille sur l’icône (Dock, barre des tâches) et icône dans la barre des menus (Mac) ou près de l’horloge (Windows) | ✅ |
 | Pièces jointes et images (passage par l’antivirus de Tchap) | 🔜 |
-| Notifications système, mode sombre, mentions avec autocomplétion | 🔜 |
+| Mode sombre, mentions avec autocomplétion | 🔜 |
 | Index de recherche complet, salons chiffrés compris | 🔜 |
 
 Un **mode démo** (bouton sur l’écran de connexion) montre l’interface avec des données fictives, sans réseau.

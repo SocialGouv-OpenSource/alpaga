@@ -1,17 +1,22 @@
 //! Causerie : client desktop pour Tchap, à l'ergonomie de Mattermost.
 
+mod icons;
 mod matrix;
+mod media;
 mod model;
+mod notifications;
 mod storage;
 
 use std::sync::Arc;
 
 use matrix::MatrixService;
-use model::{BrowseItem, NewChannel, RoomsUpdate, SessionState};
+use model::{BrowseItem, Members, NewChannel, Person, RoomSettings, RoomsUpdate, SessionState};
+use notifications::{Alerts, NotificationPrefs};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
 
 type Service<'a> = State<'a, Arc<MatrixService>>;
+type Notifications<'a> = State<'a, Arc<Alerts>>;
 
 fn fail(e: anyhow::Error) -> String {
     format!("{e:#}")
@@ -135,12 +140,84 @@ async fn create_channel(service: Service<'_>, input: NewChannel) -> Result<Strin
 }
 
 #[tauri::command]
+async fn members(service: Service<'_>, room_id: String) -> Result<Members, String> {
+    service.members(room_id).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn search_people(service: Service<'_>, term: String) -> Result<Vec<Person>, String> {
+    service.search_people(term).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn invite(
+    service: Service<'_>,
+    room_id: String,
+    user_id: Option<String>,
+    email: Option<String>,
+) -> Result<(), String> {
+    service.invite(room_id, user_id, email).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn open_to_externals(service: Service<'_>, room_id: String) -> Result<(), String> {
+    service.inner().clone().open_to_externals(room_id).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn set_role(service: Service<'_>, room_id: String, user_id: String, role: String) -> Result<(), String> {
+    service.set_role(room_id, user_id, role).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn remove_member(service: Service<'_>, room_id: String, user_id: String) -> Result<(), String> {
+    service.remove_member(room_id, user_id).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn room_settings(service: Service<'_>, room_id: String) -> Result<RoomSettings, String> {
+    service.room_settings(room_id).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn update_room_settings(
+    service: Service<'_>,
+    room_id: String,
+    name: String,
+    topic: String,
+) -> Result<(), String> {
+    service.update_room_settings(room_id, name, topic).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn leave(service: Service<'_>, room_id: String) -> Result<(), String> {
     service.leave(room_id).await.map_err(fail)
 }
 
-/// Remet la fenêtre au premier plan (retour du navigateur, second lancement).
-fn show_main(app: &AppHandle) {
+#[tauri::command]
+fn notification_prefs(alerts: Notifications<'_>) -> NotificationPrefs {
+    alerts.prefs()
+}
+
+#[tauri::command]
+fn set_notification_prefs(alerts: Notifications<'_>, prefs: NotificationPrefs) {
+    alerts.set_prefs(prefs);
+}
+
+#[tauri::command]
+fn test_notification(alerts: Notifications<'_>) {
+    alerts.test();
+}
+
+/// Canal affiché à l'écran (aucun hors de la vue des canaux).
+#[tauri::command]
+fn set_active_room(alerts: Notifications<'_>, room_id: Option<String>) {
+    alerts.set_active_room(room_id);
+}
+
+/// Remet la fenêtre au premier plan (retour du navigateur, second lancement,
+/// clic sur une notification ou sur l'icône de la barre des menus).
+pub(crate) fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -167,8 +244,16 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .setup(|app| {
-            let service = Arc::new(MatrixService::new(app.handle().clone()));
+            let alerts = Arc::new(Alerts::new(app.handle().clone()));
+            app.manage(alerts.clone());
+            alerts.listen_clicks();
+            if let Err(e) = notifications::tray(app.handle()) {
+                tracing::warn!("icône de la barre des menus indisponible : {e}");
+            }
+            let service = Arc::new(MatrixService::new(app.handle().clone(), alerts));
             app.manage(service.clone());
             // Les installateurs déclarent le lien ; on le redéclare au lancement
             // pour une app copiée à la main ou lancée en développement.
@@ -186,6 +271,17 @@ pub fn run() {
             });
             tauri::async_runtime::spawn(service.restore());
             Ok(())
+        })
+        // Fermer la fenêtre ne quitte pas Causerie : elle continue de prévenir.
+        // On la quitte par le menu (⌘Q) ou par l'icône de la barre des menus.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+            {
+                api.prevent_close();
+                let _ = window.hide();
+                window.state::<Arc<Alerts>>().closed_to_background();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             session_state,
@@ -208,8 +304,27 @@ pub fn run() {
             browse,
             join,
             create_channel,
+            members,
+            search_people,
+            invite,
+            open_to_externals,
+            set_role,
+            remove_member,
+            room_settings,
+            update_room_settings,
             leave,
+            notification_prefs,
+            set_notification_prefs,
+            test_notification,
+            set_active_room,
         ])
-        .run(tauri::generate_context!())
-        .expect("erreur au lancement de l'application");
+        .build(tauri::generate_context!())
+        .expect("erreur au lancement de l'application")
+        .run(|_app, _event| {
+            // Mac : un clic sur l'icône du Dock rouvre la fenêtre fermée.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_main(_app);
+            }
+        });
 }

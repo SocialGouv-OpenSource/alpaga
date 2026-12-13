@@ -124,6 +124,10 @@ button:disabled {
 .btn-secondary:hover:not(:disabled) {
   background: var(--hover);
 }
+.btn-secondary:disabled {
+  color: var(--muted);
+  cursor: default;
+}
 .btn-link {
   border: none;
   background: none;
@@ -191,6 +195,33 @@ button:disabled {
   justify-content: center;
   position: relative;
   user-select: none;
+}
+/* Image d'un avatar, posée sur les initiales ou l'icône une fois chargée. */
+.avatar-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  background: #fff;
+  opacity: 0;
+  transition: opacity 0.15s;
+  pointer-events: none;
+}
+.avatar-img.ready {
+  opacity: 1;
+}
+/* Cadre de l'image d'un salon, à la taille d'un avatar de message direct. */
+.room-image {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
 }
 .field {
   width: 100%;
@@ -279,6 +310,7 @@ button:disabled {
   z-index: 30;
   width: 280px;
   background: #fff;
+  color: var(--text);
   border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 12px 32px rgba(15, 22, 36, 0.22);
@@ -329,6 +361,48 @@ button:disabled {
 .side-sub {
   font-size: 12px;
   color: var(--side-muted);
+}
+.team-menu {
+  flex: 1;
+  min-width: 0;
+}
+.side-team {
+  width: calc(100% + 12px);
+  margin: -4px -6px;
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.side-team:hover,
+.side-team[aria-expanded="true"] {
+  background: var(--side-hover);
+}
+.side-team .side-sub {
+  max-width: 100%;
+}
+.team-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.team-name .icon {
+  flex: none;
+  transform: rotate(90deg);
+  opacity: 0.8;
+}
+.menu.menu-team {
+  top: 62px;
+  bottom: auto;
+  left: 72px;
 }
 .side-square {
   width: 32px;
@@ -509,6 +583,47 @@ button:disabled {
   font-size: 13px;
   color: var(--muted);
 }
+/* Nom du canal, bouton du menu du canal. */
+.head-menu {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 80px;
+}
+.head-menu h1 {
+  min-width: 0;
+}
+.head-name {
+  max-width: calc(100% + 12px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -2px -6px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.head-name:hover,
+.head-name[aria-expanded="true"] {
+  background: var(--msg-hover);
+}
+.head-name .icon {
+  flex: none;
+  transform: rotate(90deg);
+  color: var(--muted);
+}
+.menu.menu-channel {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: -6px;
+  bottom: auto;
+  width: 260px;
+  font-size: 14px;
+  font-weight: 400;
+}
 .chip {
   flex: 0 100 auto;
   min-width: 0;
@@ -537,20 +652,39 @@ button:disabled {
   font-size: 13px;
   color: var(--muted);
 }
-.head-search {
-  flex: none;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  border: 1px solid #d5dbe5;
-  border-radius: 8px;
-  background: #fff;
+button.head-members {
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+button.head-members:hover,
+button.head-members.on {
+  background: var(--msg-hover);
   color: var(--text-2);
 }
-.head-search:hover {
-  background: var(--hover);
+.head-search {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.head-search:hover,
+.head-search.on {
+  background: var(--msg-hover);
+  color: var(--text-2);
 }
 
 .banner {
@@ -786,25 +920,94 @@ button:disabled {
   font-size: 12px;
 }
 
+/* Dernière ligne d'un message : fil ou réactions à gauche, lecteurs à droite. */
+.msg-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.msg-foot > .reactions,
+.msg-foot > .thread-link {
+  min-width: 0;
+}
+.readers {
+  --ring: #fff;
+  margin: 4px 0 0 auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  cursor: default;
+}
+.msg:hover .readers,
+.msg:focus-within .readers {
+  --ring: var(--msg-hover);
+}
+.msg.highlight .readers {
+  --ring: var(--highlight);
+}
+.readers .avatar {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.readers .avatar + .avatar {
+  margin-left: -4px;
+}
+.readers-more {
+  margin-right: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
 /* Texte enrichi */
 .md {
   overflow-wrap: anywhere;
 }
-.md p {
+/* Mise en forme des messages (HTML reçu ou Markdown) : blocs sans marges
+   propres, espacés entre eux. */
+.md :where(p, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, hr, details, .md-table) {
   margin: 0;
 }
-.md p + p,
-.md p + ul,
-.md ul + p,
-.md pre + p,
-.md p + pre,
-.md blockquote + p,
-.md p + blockquote {
+.md > * + *,
+.md blockquote > * + *,
+.md li > * + *,
+.md details > * + * {
   margin-top: 6px;
 }
-.md ul {
-  margin: 2px 0;
-  padding-left: 20px;
+.md > * + :is(h1, h2, h3, h4) {
+  margin-top: 12px;
+}
+.md :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text);
+}
+.md h1 {
+  font-size: 20px;
+}
+.md h2 {
+  font-size: 18px;
+}
+.md h3 {
+  font-size: 16px;
+}
+.md h4 {
+  font-size: 15px;
+}
+.md h5 {
+  font-size: 14px;
+}
+.md h6 {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.md :is(ul, ol) {
+  padding-left: 22px;
+}
+.md li + li {
+  margin-top: 2px;
+}
+.md li > :is(ul, ol) {
+  margin-top: 2px;
 }
 .md code {
   font-family: var(--mono);
@@ -815,7 +1018,6 @@ button:disabled {
   border: 1px solid var(--line);
 }
 .md pre {
-  margin: 6px 0 0;
   padding: 10px 12px;
   border-radius: 8px;
   background: var(--code);
@@ -830,10 +1032,73 @@ button:disabled {
   background: none;
 }
 .md blockquote {
-  margin: 4px 0;
   padding: 2px 10px;
   border-left: 3px solid var(--field);
   color: var(--text-2);
+}
+.md hr {
+  border: none;
+  border-top: 1px solid var(--line);
+}
+.md-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.md :is(th, td) {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.md th {
+  background: var(--chip);
+  font-weight: 600;
+}
+.md summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.md .emote-who {
+  color: var(--text-2);
+}
+/* Mention d'une personne ou d'un salon (lien matrix.to). */
+.md .pill {
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-weight: 600;
+}
+/* Texte masqué : un pavé uni jusqu'au clic. */
+.spoiler {
+  border-radius: 4px;
+  cursor: pointer;
+}
+.spoiler:not(.shown) .spoiler-text {
+  border-radius: 4px;
+  background: var(--text-2);
+  color: transparent;
+}
+.spoiler:not(.shown) .spoiler-text * {
+  visibility: hidden;
+}
+.spoiler-reason {
+  margin-right: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.spoiler:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.md-emote {
+  height: 1.5em;
+  width: auto;
+  vertical-align: -0.35em;
 }
 
 /* Zone de saisie : la même pour le canal et pour le fil */
@@ -876,8 +1141,39 @@ button:disabled {
   padding: 4px 6px;
   border-top: 1px solid var(--line-soft);
 }
+.composer-bar .fmt {
+  font-size: 15px;
+  line-height: 1;
+}
 .composer-bar .bold {
   font-weight: 700;
+}
+.composer-bar .italic {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-size: 16px;
+}
+.composer-bar .strike {
+  text-decoration: line-through;
+}
+.composer-bar .bar-sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--line);
+}
+/* Saisie étroite (panneau du fil) : l'essentiel de la barre seulement. */
+@container (max-width: 480px) {
+  .composer-bar .wide-only {
+    display: none;
+  }
+  .composer-bar .icon-btn {
+    width: 28px;
+  }
+  .composer-bar .bar-sep {
+    margin: 0 2px;
+  }
 }
 .composer .hint {
   flex: 0 1 auto;
@@ -1043,6 +1339,97 @@ button:disabled {
   background: #ffe8a3;
   color: inherit;
   border-radius: 2px;
+}
+.member-more {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  opacity: 0;
+}
+.member-row:hover .member-more,
+.member.open .member-more,
+.member-more:focus-visible {
+  opacity: 1;
+}
+.member-more:hover {
+  background: var(--line-soft);
+  color: var(--text);
+}
+.member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 16px 10px 54px;
+}
+.member-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.btn-danger {
+  border: none;
+  background: var(--danger);
+  color: #fff;
+}
+.btn-danger:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+.field-area {
+  height: auto;
+  min-height: 76px;
+  padding: 8px 12px;
+  resize: vertical;
+  line-height: 1.45;
+}
+.field:disabled {
+  background: var(--line-soft);
+  color: var(--muted);
+}
+.members-invite {
+  width: 100%;
+  margin-top: 10px;
+}
+.members-group {
+  padding: 14px 16px 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.member-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 16px;
+}
+.member-row:hover {
+  background: var(--msg-hover);
+}
+.member-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.role-tag {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-2);
+  background: var(--line-soft);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.row-error {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--danger);
 }
 .empty {
   margin: 0;
@@ -1237,6 +1624,7 @@ button:disabled {
   border-bottom: 1px solid var(--line-soft);
 }
 .browse-icon {
+  position: relative;
   width: 32px;
   height: 32px;
   flex: none;
@@ -1266,6 +1654,15 @@ button:disabled {
 }
 .choice input {
   margin: 3px 0 0;
+}
+/* Option secondaire, sous un choix principal. */
+.choice.plain {
+  border: none;
+  padding: 2px 12px;
+}
+.choice.off {
+  opacity: 0.55;
+  cursor: default;
 }
 .choice-title {
   display: block;

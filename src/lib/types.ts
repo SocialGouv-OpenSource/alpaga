@@ -6,11 +6,13 @@ export type SessionState =
   | { kind: "loggingIn"; homeserver: string }
   | { kind: "syncing"; userId: string }
   | { kind: "needsRecovery"; userId: string; error?: string | null }
-  | { kind: "ready"; userId: string; displayName: string; verified: boolean };
+  | { kind: "ready"; userId: string; displayName: string; avatar: string | null; verified: boolean };
 
 export interface Team {
   id: string;
   name: string;
+  /** Adresse `mxc://` de l’avatar de l’espace. */
+  avatar: string | null;
   memberCount: number;
   /** L’utilisateur peut y ranger un nouveau canal (sur Tchap : les administrateurs de l’espace). */
   canAddChannels: boolean;
@@ -23,6 +25,8 @@ export interface Channel {
   id: string;
   teamIds: string[];
   name: string;
+  /** Avatar du salon ; pour un message direct, celui de l’autre personne. */
+  avatar: string | null;
   kind: ChannelKind;
   /** Pour un message direct : l'identifiant Matrix de l'autre personne. */
   peer: string | null;
@@ -70,13 +74,23 @@ export type MessageKind =
   | "membership"
   | "other";
 
+/** Personne dont le dernier accusé de lecture porte sur un message. */
+export interface Reader {
+  userId: string;
+  name: string;
+  avatar: string | null;
+}
+
 export interface Message {
   id: string;
   eventId: string | null;
   sender: string;
   senderName: string;
+  senderAvatar: string | null;
   ts: number;
   body: string;
+  /** Mise en forme HTML (titres, listes, tableaux, mentions…), nettoyée par le moteur. */
+  html: string | null;
   kind: MessageKind;
   own: boolean;
   highlighted: boolean;
@@ -84,6 +98,9 @@ export interface Message {
   reactions: Reaction[];
   thread: ThreadInfo | null;
   sendState: "sending" | "failed" | null;
+  /** Lecteurs arrêtés sur ce message, les plus récents d’abord (les premiers seulement). */
+  readers: Reader[];
+  readersCount: number;
 }
 
 export interface TimelineUpdate {
@@ -101,6 +118,7 @@ export interface RoomMeta {
 export interface BrowseItem {
   id: string;
   name: string;
+  avatar: string | null;
   topic: string;
   memberCount: number;
   joined: boolean;
@@ -113,6 +131,53 @@ export interface NewChannel {
   name: string;
   topic: string;
   access: "team" | "invite";
+  external: boolean;
+}
+
+/** Rôle Tchap dans un canal : administrateur (100), modérateur (50) ou membre. */
+export type MemberRole = "admin" | "moderator" | "member";
+
+export interface Member {
+  userId: string;
+  name: string;
+  avatar: string | null;
+  role: MemberRole;
+  /** Invité, pas encore entré. */
+  invited: boolean;
+  external: boolean;
+  /** L’utilisateur peut changer le rôle de ce membre. */
+  canChangeRole: boolean;
+  /** L’utilisateur peut retirer ce membre (ou annuler son invitation). */
+  canRemove: boolean;
+}
+
+/** Membres d’un canal ou d’une équipe et ce que l’utilisateur peut y faire. */
+export interface Members {
+  members: Member[];
+  canInvite: boolean;
+  /** Le canal accepte les externes (règle Tchap « unrestricted »). */
+  externalAllowed: boolean;
+  /** Conversation privée Tchap (règle « direct ») : elle reste à deux. */
+  direct: boolean;
+  /** L’utilisateur peut ouvrir le canal aux externes (définitif). */
+  canOpenToExternals: boolean;
+  myRole: MemberRole;
+}
+
+/** Nom et description d’un canal ou d’une équipe, et droit de les modifier. */
+export interface RoomSettings {
+  name: string;
+  topic: string;
+  canEditName: boolean;
+  canEditTopic: boolean;
+}
+
+/** Personne trouvée dans l’annuaire Tchap ou par adresse e-mail (userId nul : pas encore de compte). */
+export interface Person {
+  userId: string | null;
+  name: string;
+  avatar: string | null;
+  email: string | null;
   external: boolean;
 }
 
@@ -133,17 +198,30 @@ export type VerificationUpdate =
   | { stage: "done" }
   | { stage: "cancelled"; reason: string };
 
+/** Réglages des notifications système, propres à cet ordinateur. */
+export interface NotificationPrefs {
+  /** Bannières pour les messages privés, les mentions et les mots-clés. */
+  enabled: boolean;
+  sound: boolean;
+  /** Texte du message dans la bannière ; sinon, seulement son auteur. */
+  preview: boolean;
+}
+
 export interface BackendEvents {
   session(state: SessionState): void;
   rooms(update: RoomsUpdate): void;
   timeline(update: TimelineUpdate): void;
   roomMeta(meta: RoomMeta): void;
   verification(update: VerificationUpdate): void;
+  /** Clic sur une notification système : ouvrir ce canal. */
+  openRoom(roomId: string): void;
 }
 
 /** Ce que l'interface attend d'un moteur : Tchap réel (Tauri) ou démo. */
 export interface Backend {
   readonly mode: "tauri" | "demo";
+  /** Adresse d’image d’un avatar `mxc://` (vignette servie par le moteur). */
+  avatarSrc(mxc: string): string | null;
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;
@@ -165,9 +243,23 @@ export interface Backend {
   browse(spaceId: string): Promise<BrowseItem[]>;
   join(roomId: string, via: string[]): Promise<void>;
   leave(roomId: string): Promise<void>;
-  /** Pastille sur l'icône de l'application (Mac) : mentions et messages directs non lus. */
-  setBadge?(count: number): Promise<void>;
-  /** Création de canal : pour l'instant dans la démo seulement. */
+  members(roomId: string): Promise<Members>;
+  /** Annuaire Tchap (par nom) ou recherche par adresse e-mail. */
+  searchPeople(term: string): Promise<Person[]>;
+  invite(roomId: string, person: Person): Promise<void>;
+  /** Ouvre le canal aux externes : définitif. */
+  openToExternals(roomId: string): Promise<void>;
+  setRole(roomId: string, userId: string, role: MemberRole): Promise<void>;
+  /** Retire un membre, ou annule son invitation. */
+  removeMember(roomId: string, userId: string): Promise<void>;
+  roomSettings(roomId: string): Promise<RoomSettings>;
+  updateRoomSettings(roomId: string, name: string, topic: string): Promise<void>;
+  notificationPrefs(): Promise<NotificationPrefs>;
+  setNotificationPrefs(prefs: NotificationPrefs): Promise<void>;
+  testNotification(): Promise<void>;
+  /** Canal à l’écran : pas de notification pour lui tant que la fenêtre a le focus. */
+  setActiveRoom(roomId: string | null): Promise<void>;
+  /** Création de canal (absente d’un moteur qui ne la gère pas). */
   createChannel?(input: NewChannel): Promise<string>;
   /** Abonnement aux événements ; résolu une fois les écouteurs en place. */
   on(handlers: BackendEvents): Promise<() => void>;

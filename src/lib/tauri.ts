@@ -1,12 +1,15 @@
 // Moteur réel : appels au code Rust (matrix-rust-sdk) via Tauri.
 
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   Backend,
   BrowseItem,
+  Members,
+  NotificationPrefs,
+  Person,
   RoomMeta,
+  RoomSettings,
   RoomsUpdate,
   SessionState,
   TimelineUpdate,
@@ -16,6 +19,11 @@ import type {
 export function createTauriBackend(): Backend {
   return {
     mode: "tauri",
+    // Vignette servie par le moteur (protocole `causerie-media`, voir media.rs).
+    avatarSrc: (mxc) => {
+      const match = /^mxc:\/\/([^/]+)\/([^/?#]+)$/.exec(mxc);
+      return match ? convertFileSrc(`${match[1]}/${match[2]}`, "causerie-media") : null;
+    },
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),
     login: (homeserver) => invoke("login", { homeserver }),
@@ -38,7 +46,19 @@ export function createTauriBackend(): Backend {
     join: (roomId, via) => invoke("join", { roomId, via }),
     leave: (roomId) => invoke("leave", { roomId }),
     createChannel: (input) => invoke<string>("create_channel", { input }),
-    setBadge: (count) => getCurrentWindow().setBadgeCount(count > 0 ? count : undefined),
+    members: (roomId) => invoke<Members>("members", { roomId }),
+    searchPeople: (term) => invoke<Person[]>("search_people", { term }),
+    invite: (roomId, person) =>
+      invoke("invite", { roomId, userId: person.userId, email: person.userId ? null : person.email }),
+    openToExternals: (roomId) => invoke("open_to_externals", { roomId }),
+    setRole: (roomId, userId, role) => invoke("set_role", { roomId, userId, role }),
+    removeMember: (roomId, userId) => invoke("remove_member", { roomId, userId }),
+    roomSettings: (roomId) => invoke<RoomSettings>("room_settings", { roomId }),
+    updateRoomSettings: (roomId, name, topic) => invoke("update_room_settings", { roomId, name, topic }),
+    notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
+    setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
+    testNotification: () => invoke("test_notification"),
+    setActiveRoom: (roomId) => invoke("set_active_room", { roomId }),
     async on(handlers) {
       const unlisten = await Promise.all([
         listen<SessionState>("session", (e) => handlers.session(e.payload)),
@@ -46,6 +66,7 @@ export function createTauriBackend(): Backend {
         listen<TimelineUpdate>("timeline", (e) => handlers.timeline(e.payload)),
         listen<RoomMeta>("room-meta", (e) => handlers.roomMeta(e.payload)),
         listen<VerificationUpdate>("verification", (e) => handlers.verification(e.payload)),
+        listen<string>("open-room", (e) => handlers.openRoom(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());
     },

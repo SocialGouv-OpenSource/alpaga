@@ -1,4 +1,4 @@
-// Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal.
+// Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorText, fold, plural } from "../lib/format";
@@ -10,16 +10,26 @@ import {
   closeModal,
   createChannel,
   getState,
+  invitePerson,
   joinChannel,
+  loadMembers,
+  loadNotificationPrefs,
+  loadRoomSettings,
   openChannel,
+  openToExternals,
   OTHER_TEAM,
   railTeams,
+  saveNotificationPrefs,
+  saveRoomSettings,
+  searchPeople,
+  sendTestNotification,
   teamLabel,
   useStore,
 } from "../lib/store";
-import type { BrowseItem, Channel } from "../lib/types";
+import type { BrowseItem, Channel, Members, NotificationPrefs, Person, RoomSettings } from "../lib/types";
 import { IconAlert, IconClose, IconGrid, IconHash, IconLock, IconSearch } from "./icons";
-import { ChannelIcon } from "./ui";
+import { IS_MAC } from "./Navigation";
+import { Avatar, AvatarImage, ChannelIcon } from "./ui";
 
 function Overlay({ children, label, top = 80 }: { children: ReactNode; label: string; top?: number }) {
   return (
@@ -228,6 +238,7 @@ export function BrowseDialog() {
                 <div className="browse-row" key={b.id}>
                   <span className="browse-icon" aria-hidden="true">
                     {b.kind === "space" ? <IconGrid /> : b.kind === "team" ? <IconHash /> : <IconLock />}
+                    <AvatarImage avatar={b.avatar} />
                   </span>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 700 }}>
@@ -372,14 +383,14 @@ export function CreateChannelDialog() {
                 <span>
                   <span className="choice-title">Sur invitation</span>
                   <span className="choice-desc">
-                    Invisible pour les autres membres. Pour l’instant, invitez les personnes depuis Tchap.
+                    Invisible pour les autres membres : vous y invitez ensuite qui vous voulez.
                   </span>
                 </span>
               </label>
             </fieldset>
           ) : (
             <p className="field-hint" style={{ margin: 0 }}>
-              Hors équipe, un canal est sur invitation. Pour l’instant, invitez les personnes depuis Tchap.
+              Hors équipe, un canal est toujours sur invitation.
             </p>
           )}
           <label className="choice" style={{ border: "none", padding: 0 }}>
@@ -410,10 +421,448 @@ export function CreateChannelDialog() {
   );
 }
 
+// ---------------------------------------------------------------- inviter
+
+const personKey = (p: Person) => p.userId ?? `email:${p.email}`;
+
+export function InviteDialog() {
+  const roomId = useStore((s) => s.modalRoom ?? s.channelId);
+  const isTeam = useStore((s) => s.teams.some((t) => t.id === (s.modalRoom ?? s.channelId)));
+  const sub = useStore((s) => {
+    const id = s.modalRoom ?? s.channelId;
+    const team = s.teams.find((t) => t.id === id);
+    if (team) return `Dans l’équipe ${team.name}`;
+    const c = s.channels.find((x) => x.id === id);
+    return c ? `Dans ${channelTitle(c)}` : "";
+  });
+  const place = isTeam ? "cette équipe" : "ce canal";
+  const [info, setInfo] = useState<Members | null>(null);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<Person[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Par personne : "busy", "done" ou le message d’erreur de Tchap.
+  const [rows, setRows] = useState<Record<string, string>>({});
+  const [opening, setOpening] = useState<"idle" | "confirm" | "busy">("idle");
+
+  useEffect(() => {
+    if (!roomId) return;
+    let alive = true;
+    loadMembers(roomId).then(
+      (members) => alive && setInfo(members),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [roomId]);
+
+  useEffect(() => {
+    const term = query.trim();
+    if (term.length < 2) {
+      setResults(null);
+      setError(null);
+      setSearching(false);
+      return;
+    }
+    let alive = true;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      searchPeople(term).then(
+        (found) => {
+          if (!alive) return;
+          setResults(found);
+          setError(null);
+          setSearching(false);
+        },
+        (e) => {
+          if (!alive) return;
+          setResults(null);
+          setError(errorText(e));
+          setSearching(false);
+        },
+      );
+    }, 350);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [query]);
+
+  const known = new Map((info?.members ?? []).map((m) => [m.userId, m]));
+  const closedToExternals = (p: Person) => p.external && !(info?.externalAllowed ?? false);
+  const blocked = (results ?? []).some(closedToExternals);
+
+  const invite = async (p: Person) => {
+    if (!roomId) return;
+    const key = personKey(p);
+    setRows((r) => ({ ...r, [key]: "busy" }));
+    const failure = await invitePerson(roomId, p);
+    setRows((r) => ({ ...r, [key]: failure ?? "done" }));
+  };
+
+  const openExternals = async () => {
+    if (!roomId) return;
+    if (opening !== "confirm") {
+      setOpening("confirm");
+      return;
+    }
+    setOpening("busy");
+    if (await openToExternals(roomId)) setInfo((i) => i && { ...i, externalAllowed: true, canOpenToExternals: false });
+    setOpening("idle");
+  };
+
+  return (
+    <Overlay label="Inviter des personnes" top={72}>
+      <div className="dialog dialog-wide">
+        <DialogHead title="Inviter des personnes" sub={sub} />
+        <div style={{ padding: "0 20px 12px" }}>
+          <label htmlFor="invite-q" className="sr-only">
+            Nom ou adresse e-mail
+          </label>
+          <input
+            id="invite-q"
+            className="field"
+            type="search"
+            value={query}
+            autoFocus
+            autoComplete="off"
+            placeholder="Nom ou adresse e-mail"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <p className="field-hint" style={{ margin: "6px 0 0" }}>
+            Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez une adresse e-mail. Une personne sans
+            compte Tchap reçoit l’invitation par e-mail.
+          </p>
+        </div>
+        {info && !info.canInvite && (
+          <div className="note warn" style={{ margin: "0 20px 12px" }}>
+            <IconAlert />
+            <span>Seuls les modérateurs et les administrateurs de {place} peuvent y inviter des personnes.</span>
+          </div>
+        )}
+        {blocked && (
+          <div className="note warn" style={{ margin: "0 20px 12px" }}>
+            <IconAlert />
+            <span>
+              {isTeam ? "Cette équipe est fermée" : "Ce canal est fermé"} aux externes.{" "}
+              {info?.canOpenToExternals
+                ? "Vous pouvez l’ouvrir, mais c’est définitif : Tchap ne permet pas de la refermer ensuite."
+                : `Seul un administrateur de ${place} peut l’ouvrir aux externes.`}
+              {info?.canOpenToExternals && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ display: "block", marginTop: 8 }}
+                  disabled={opening === "busy"}
+                  onClick={() => void openExternals()}
+                >
+                  {opening === "busy"
+                    ? "…"
+                    : opening === "confirm"
+                      ? "Confirmer : ouvrir définitivement"
+                      : `Ouvrir ${isTeam ? "l’équipe" : "le canal"} aux externes`}
+                </button>
+              )}
+            </span>
+          </div>
+        )}
+        <div className="browse-list">
+          {searching && (
+            <div className="history-status">
+              <div className="spinner" style={{ margin: "8px auto" }} />
+            </div>
+          )}
+          {error && !searching && <p className="empty">{error}</p>}
+          {results && results.length === 0 && !searching && (
+            <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
+          )}
+          {!searching &&
+            results?.map((p) => {
+              const key = personKey(p);
+              const state = rows[key];
+              const member = p.userId ? known.get(p.userId) : undefined;
+              return (
+                <div className="browse-row" key={key}>
+                  <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="ellipsis" style={{ fontWeight: 700 }}>
+                      {p.name}
+                      {p.external && (
+                        <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
+                          EXT
+                        </span>
+                      )}
+                    </div>
+                    <div className="browse-info ellipsis">
+                      {!p.userId
+                        ? "Pas encore de compte Tchap : l’invitation partira par e-mail"
+                        : p.email
+                          ? "Compte Tchap trouvé pour cette adresse"
+                          : p.userId}
+                    </div>
+                    {state && state !== "busy" && state !== "done" && <div className="row-error">{state}</div>}
+                  </div>
+                  {member ? (
+                    <span className="msg-time">{member.invited ? "Déjà invité" : "Déjà membre"}</span>
+                  ) : state === "done" ? (
+                    <span className="msg-time">{p.userId ? "Invité ✓" : "E-mail envoyé ✓"}</span>
+                  ) : closedToExternals(p) ? (
+                    <span className="msg-time">Fermé aux externes</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={state === "busy" || !info?.canInvite}
+                      onClick={() => void invite(p)}
+                    >
+                      {state === "busy" ? "…" : "Inviter"}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+        <div className="dialog-foot">
+          <span className="grow">
+            {info?.externalAllowed
+              ? `${isTeam ? "Équipe ouverte" : "Canal ouvert"} aux externes.`
+              : "Les règles d’accès de Tchap s’appliquent."}
+          </span>
+          <button type="button" className="btn btn-secondary" onClick={closeModal}>
+            Terminé
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+// ---------------------------------------------------------------- paramètres
+
+/** Nom et description d’une équipe (ou d’un canal), modifiables par ses administrateurs. */
+export function RoomSettingsDialog() {
+  const roomId = useStore((s) => s.modalRoom ?? s.channelId);
+  const isTeam = useStore((s) => s.teams.some((t) => t.id === (s.modalRoom ?? s.channelId)));
+  const [settings, setSettings] = useState<RoomSettings | null>(null);
+  const [name, setName] = useState("");
+  const [topic, setTopic] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!roomId) return;
+    let alive = true;
+    loadRoomSettings(roomId).then(
+      (loaded) => {
+        if (!alive) return;
+        setSettings(loaded);
+        setName(loaded.name);
+        setTopic(loaded.topic);
+      },
+      (e) => alive && setError(errorText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [roomId]);
+
+  const ofWhat = isTeam ? "de l’équipe" : "du canal";
+  const changed = !!settings && (name.trim() !== settings.name || topic.trim() !== settings.topic);
+  const ready = changed && name.trim().length > 0 && !busy;
+  const readOnly = !!settings && !settings.canEditName && !settings.canEditTopic;
+
+  const submit = async () => {
+    if (!roomId || !ready) return;
+    setBusy(true);
+    setError(null);
+    const failure = await saveRoomSettings(roomId, name, topic);
+    setBusy(false);
+    if (failure) setError(failure);
+    else closeModal();
+  };
+
+  return (
+    <Overlay label={isTeam ? "Paramètres de l’équipe" : "Paramètres du canal"} top={56}>
+      <div className="dialog">
+        <DialogHead title={isTeam ? "Paramètres de l’équipe" : "Paramètres du canal"} sub={settings?.name ?? ""} />
+        <form
+          className="dialog-body"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          {readOnly && (
+            <div className="note warn">
+              <IconAlert />
+              <span>Seuls les administrateurs {ofWhat} peuvent changer son nom et sa description.</span>
+            </div>
+          )}
+          <div>
+            <label htmlFor="sname" className="label">
+              Nom
+            </label>
+            <input
+              id="sname"
+              className="field"
+              value={name}
+              maxLength={100}
+              autoComplete="off"
+              disabled={!settings?.canEditName}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="stopic" className="label">
+              Description <small>(facultatif)</small>
+            </label>
+            <textarea
+              id="stopic"
+              className="field field-area"
+              rows={3}
+              value={topic}
+              disabled={!settings?.canEditTopic}
+              placeholder={isTeam ? "À quoi sert cette équipe ?" : "À quoi sert ce canal ?"}
+              onChange={(e) => setTopic(e.target.value)}
+            />
+          </div>
+          {error && <p className="row-error">{error}</p>}
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <button type="button" className="btn btn-secondary" onClick={closeModal}>
+              Annuler
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={!ready}>
+              {busy ? "Enregistrement…" : "Enregistrer"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Notifications système : réglages propres à cet ordinateur, enregistrés aussitôt. */
+export function NotificationsDialog() {
+  const mode = useStore((s) => s.mode);
+  const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tested, setTested] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    loadNotificationPrefs().then(
+      (loaded) => alive && setPrefs(loaded),
+      (e) => alive && setError(errorText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const change = (patch: Partial<NotificationPrefs>) => {
+    if (!prefs) return;
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    setTested(false);
+    saveNotificationPrefs(next).catch((e) => setError(errorText(e)));
+  };
+
+  const test = () => {
+    setError(null);
+    sendTestNotification().then(
+      () => setTested(true),
+      (e) => setError(errorText(e)),
+    );
+  };
+
+  const off = !prefs?.enabled;
+  const settingsPath = IS_MAC ? "Réglages Système, puis Notifications" : "Paramètres, Système, puis Notifications";
+  return (
+    <Overlay label="Notifications" top={56}>
+      <div className="dialog">
+        <DialogHead title="Notifications" sub="Sur cet ordinateur" />
+        <div className="dialog-body">
+          <label className={`choice${prefs?.enabled ? " on" : ""}`}>
+            <input
+              type="checkbox"
+              checked={!!prefs?.enabled}
+              disabled={!prefs}
+              onChange={(e) => change({ enabled: e.target.checked })}
+            />
+            <span>
+              <span className="choice-title">Me prévenir des messages qui me concernent</span>
+              <span className="choice-desc">
+                Messages privés, mentions et mots-clés, même fenêtre fermée. Rien pour le canal que vous avez sous les
+                yeux.
+              </span>
+            </span>
+          </label>
+          <label className={`choice plain${off ? " off" : ""}`}>
+            <input
+              type="checkbox"
+              checked={!!prefs?.sound}
+              disabled={off}
+              onChange={(e) => change({ sound: e.target.checked })}
+            />
+            <span className="choice-title">Jouer un son</span>
+          </label>
+          <label className={`choice plain${off ? " off" : ""}`}>
+            <input
+              type="checkbox"
+              checked={!!prefs?.preview}
+              disabled={off}
+              onChange={(e) => change({ preview: e.target.checked })}
+            />
+            <span>
+              <span className="choice-title">Montrer le texte des messages</span>
+              <span className="choice-desc">Sinon, seulement leur auteur : utile en réunion ou en partage d’écran.</span>
+            </span>
+          </label>
+          <div className="note">
+            <span>
+              Vos réglages Tchap s’appliquent aussi : un canal en sourdine reste silencieux, un canal réglé sur « Tous
+              les messages » prévient à chaque message.
+            </span>
+          </div>
+          <div className="note">
+            <span>
+              Fermer la fenêtre ne quitte pas Causerie. Pour la quitter :{" "}
+              {IS_MAC
+                ? "menu Causerie, puis « Quitter Causerie » (⌘Q)."
+                : "clic droit sur son icône près de l’horloge, puis « Quitter Causerie »."}
+            </span>
+          </div>
+          {error && <p className="row-error">{error}</p>}
+          {tested && (
+            <p className="field-hint" style={{ margin: 0 }}>
+              {mode === "demo"
+                ? "En démo, aucune notification n’est envoyée."
+                : `Rien ne s’affiche ? Autorisez Causerie dans ${settingsPath}.`}
+            </p>
+          )}
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <button type="button" className="btn btn-secondary" disabled={off} onClick={test}>
+              {tested ? "Notification envoyée ✓" : "Envoyer une notification d’essai"}
+            </button>
+            <span className="grow" />
+            <button type="button" className="btn btn-primary" onClick={closeModal}>
+              Terminé
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 export function Modals() {
   const modal = useStore((s) => s.modal);
   if (modal === "switcher") return <QuickSwitcher />;
   if (modal === "browse") return <BrowseDialog />;
   if (modal === "create") return <CreateChannelDialog />;
+  if (modal === "invite") return <InviteDialog />;
+  if (modal === "settings") return <RoomSettingsDialog />;
+  if (modal === "notifications") return <NotificationsDialog />;
   return null;
 }

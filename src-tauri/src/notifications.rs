@@ -1,0 +1,497 @@
+//! Notifications système : une bannière (avec son) pour ce qui vous concerne,
+//! selon les règles de notification du compte Tchap ; pastille des messages en
+//! attente ; icône près de l'horloge (Windows) ou dans la barre des menus (Mac)
+//! pour rouvrir ou quitter Causerie, qui reste ouverte fenêtre fermée.
+
+use std::{
+    collections::{HashSet, VecDeque},
+    path::PathBuf,
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use matrix_sdk::{
+    Room,
+    deserialized_responses::RawAnySyncOrStrippedTimelineEvent,
+    ruma::{
+        UserId,
+        events::{
+            AnyStrippedStateEvent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+            room::{
+                member::MembershipState,
+                message::{MessageType, Relation},
+            },
+        },
+        push::Action,
+        serde::Raw,
+    },
+    sync::Notification,
+};
+use serde::{Deserialize, Serialize};
+use tauri::{
+    AppHandle, Emitter, Manager,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::TrayIconBuilder,
+};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::{icons, model::RoomsUpdate};
+
+const TRAY: &str = "main";
+/// Un message envoyé juste avant le lancement mérite encore sa bannière.
+const BEFORE_START_MS: u64 = 60_000;
+/// Au-delà (sortie de veille, reconnexion), la pastille suffit.
+const MAX_AGE_MS: u64 = 10 * 60_000;
+/// Les invitations reçues pendant la première synchronisation sont anciennes.
+const INVITE_GRACE: Duration = Duration::from_secs(15);
+
+#[cfg(target_os = "macos")]
+const SOUND: &str = "NSUserNotificationDefaultSoundName";
+#[cfg(not(target_os = "macos"))]
+const SOUND: &str = "Default";
+
+/// Réglages des notifications, propres à cet ordinateur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotificationPrefs {
+    /// Bannières pour les messages privés, les mentions et les mots-clés.
+    pub enabled: bool,
+    pub sound: bool,
+    /// Texte du message dans la bannière ; sinon, seulement son auteur.
+    pub preview: bool,
+}
+
+impl Default for NotificationPrefs {
+    fn default() -> Self {
+        Self { enabled: true, sound: true, preview: true }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Saved {
+    notifications: NotificationPrefs,
+    /// Windows : explication donnée la première fois que la fenêtre est fermée.
+    close_hint_shown: bool,
+}
+
+struct Session {
+    started: Instant,
+    started_ms: u64,
+    /// Salons connus au lancement : leurs invitations ne sont pas nouvelles.
+    known: HashSet<String>,
+}
+
+/// Ce que dit un message, pour sa bannière.
+enum What {
+    Says(String),
+    /// « a envoyé une image », ou le texte d'un /me.
+    Does(String),
+    /// Contenu illisible : message chiffré dont la clé manque encore.
+    Hidden,
+}
+
+pub struct Alerts {
+    app: AppHandle,
+    path: Option<PathBuf>,
+    saved: Mutex<Saved>,
+    session: Mutex<Option<Session>>,
+    /// Canal affiché : pas de bannière pour lui tant que la fenêtre a le focus.
+    active_room: Mutex<Option<String>>,
+    /// Derniers événements signalés : le SDK peut revoir un même événement.
+    seen: Mutex<VecDeque<String>>,
+    badge: Mutex<Option<u32>>,
+}
+
+impl Alerts {
+    pub fn new(app: AppHandle) -> Self {
+        let path = app.path().app_config_dir().ok().map(|dir| dir.join("preferences.json"));
+        let saved = path
+            .as_ref()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            app,
+            path,
+            saved: Mutex::new(saved),
+            session: Mutex::new(None),
+            active_room: Mutex::new(None),
+            seen: Mutex::new(VecDeque::new()),
+            badge: Mutex::new(None),
+        }
+    }
+
+    pub fn prefs(&self) -> NotificationPrefs {
+        self.saved.lock().unwrap().notifications
+    }
+
+    pub fn set_prefs(&self, prefs: NotificationPrefs) {
+        self.saved.lock().unwrap().notifications = prefs;
+        self.save();
+    }
+
+    fn save(&self) {
+        let Some(path) = &self.path else { return };
+        let json = serde_json::to_vec_pretty(&*self.saved.lock().unwrap());
+        let written = json.map_err(anyhow::Error::from).and_then(|json| {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(path, json)?;
+            Ok(())
+        });
+        if let Err(e) = written {
+            tracing::warn!("préférences non enregistrées : {e:#}");
+        }
+    }
+
+    pub fn set_active_room(&self, room_id: Option<String>) {
+        *self.active_room.lock().unwrap() = room_id;
+    }
+
+    /// Début d'une synchronisation : ce qui la précède n'est pas signalé.
+    pub fn session_started(&self, known: HashSet<String>) {
+        *self.session.lock().unwrap() = Some(Session { started: Instant::now(), started_ms: now_ms(), known });
+    }
+
+    pub fn session_ended(&self) {
+        *self.session.lock().unwrap() = None;
+        *self.active_room.lock().unwrap() = None;
+        self.seen.lock().unwrap().clear();
+        self.set_badge(0);
+    }
+
+    /// Un clic sur une bannière ramène Causerie et ouvre le canal concerné.
+    pub fn listen_clicks(&self) {
+        let app = self.app.clone();
+        let _ = self.app.notification().on_action(move |action| {
+            if action.action_id() != "tap" {
+                return;
+            }
+            crate::show_main(&app);
+            let room_id = action.notification().and_then(|n| n.extra().get("roomId")).and_then(|id| id.as_str());
+            if let Some(room_id) = room_id {
+                let _ = app.emit("open-room", room_id);
+            }
+        });
+    }
+
+    /// Notification calculée par le SDK selon les règles du compte (mentions,
+    /// mots-clés, salons en sourdine…) : bannière ou simple pastille.
+    pub async fn on_notification(&self, notification: Notification, room: Room) {
+        if !self.prefs().enabled {
+            return;
+        }
+        let room_id = room.room_id().to_string();
+        let highlight = notification.actions.iter().any(Action::is_highlight);
+        let loud = notification.actions.iter().any(|action| action.sound().is_some());
+        let targets = room.direct_targets().len();
+        let (title, body) = match &notification.event {
+            RawAnySyncOrStrippedTimelineEvent::Sync(raw) => {
+                let Ok(event) = raw.deserialize() else { return };
+                if event.sender() == room.own_user_id() || !self.fresh(event.origin_server_ts().0.into()) {
+                    return;
+                }
+                let Some(what) = describe(&event) else { return };
+                // Un message ordinaire de canal ne fait que la pastille, sauf
+                // règle posée par la personne (mot-clé, « tous les messages »).
+                if !(highlight || loud || targets > 0 || chosen_by_user(&room, raw).await) {
+                    return;
+                }
+                if self.on_screen(&room_id) || !self.first_time(event.event_id().as_str()) {
+                    return;
+                }
+                let sender = member_name(&room, event.sender()).await;
+                compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
+            }
+            RawAnySyncOrStrippedTimelineEvent::Stripped(raw) => {
+                let Ok(AnyStrippedStateEvent::RoomMember(member)) = raw.deserialize() else { return };
+                if member.content.membership != MembershipState::Invite
+                    || member.state_key.as_str() != room.own_user_id().as_str()
+                    || !self.new_invite(&room_id)
+                    || !self.first_time(&format!("invite {room_id}"))
+                {
+                    return;
+                }
+                let inviter = member_name(&room, &member.sender).await;
+                if member.content.is_direct == Some(true) {
+                    (inviter, "Vous invite à une conversation privée".to_owned())
+                } else {
+                    let place = if room.is_space() { "cette équipe" } else { "ce canal" };
+                    (room_name(&room).await, format!("{inviter} vous invite à rejoindre {place}"))
+                }
+            }
+        };
+        tracing::info!(%room_id, highlight, direct = targets > 0, "bannière");
+        self.show(&title, &body, Some(&room_id), self.prefs().sound);
+    }
+
+    fn fresh(&self, ts: u64) -> bool {
+        let Some(started) = self.session.lock().unwrap().as_ref().map(|s| s.started_ms) else {
+            return false;
+        };
+        ts + BEFORE_START_MS >= started && ts + MAX_AGE_MS >= now_ms()
+    }
+
+    fn new_invite(&self, room_id: &str) -> bool {
+        self.session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|s| s.started.elapsed() >= INVITE_GRACE && !s.known.contains(room_id))
+    }
+
+    /// Le canal est sous les yeux de la personne.
+    fn on_screen(&self, room_id: &str) -> bool {
+        if self.active_room.lock().unwrap().as_deref() != Some(room_id) {
+            return false;
+        }
+        self.app.get_webview_window("main").is_some_and(|window| {
+            window.is_visible().unwrap_or(false)
+                && window.is_focused().unwrap_or(false)
+                && !window.is_minimized().unwrap_or(false)
+        })
+    }
+
+    fn first_time(&self, key: &str) -> bool {
+        let mut seen = self.seen.lock().unwrap();
+        if seen.iter().any(|known| known == key) {
+            return false;
+        }
+        if seen.len() == 256 {
+            seen.pop_front();
+        }
+        seen.push_back(key.to_owned());
+        true
+    }
+
+    fn show(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool) {
+        let mut builder = self.app.notification().builder().title(title).body(body);
+        if let Some(room_id) = room_id {
+            builder = builder.extra("roomId", room_id);
+        }
+        if sound {
+            builder = builder.sound(SOUND);
+        }
+        if let Err(e) = builder.show() {
+            tracing::warn!("notification impossible : {e}");
+        }
+        // Windows : le bouton de la barre des tâches clignote jusqu'au retour.
+        #[cfg(windows)]
+        if let Some(window) = self.app.get_webview_window("main")
+            && !window.is_focused().unwrap_or(true)
+        {
+            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+        }
+    }
+
+    pub fn test(&self) {
+        self.show("Causerie", "Les notifications fonctionnent sur cet ordinateur.", None, self.prefs().sound);
+    }
+
+    /// La fenêtre a été fermée : Causerie reste ouverte pour prévenir. Sous
+    /// Windows, où ce n'est pas l'usage partout, on l'explique une fois.
+    pub fn closed_to_background(&self) {
+        #[cfg(windows)]
+        {
+            let first = !std::mem::replace(&mut self.saved.lock().unwrap().close_hint_shown, true);
+            if first {
+                self.save();
+                self.show(
+                    "Causerie reste ouverte",
+                    "Elle continue de vous prévenir des nouveaux messages. Pour la quitter : clic droit sur son \
+                     icône près de l'horloge, puis «\u{a0}Quitter Causerie\u{a0}».",
+                    None,
+                    false,
+                );
+            }
+        }
+    }
+
+    /// Pastille : mentions et messages privés en attente.
+    pub fn set_badge(&self, count: u32) {
+        let previous = self.badge.lock().unwrap().replace(count);
+        if previous == Some(count) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(window) = self.app.get_webview_window("main") {
+                let _ = window.set_badge_count((count > 0).then_some(i64::from(count)));
+            }
+            if let Some(tray) = self.app.tray_by_id(TRAY) {
+                let _ = tray.set_title((count > 0).then(|| count.to_string()));
+            }
+        }
+        #[cfg(windows)]
+        {
+            if let Some(window) = self.app.get_webview_window("main") {
+                let _ = window.set_overlay_icon((count > 0).then(|| icons::count_badge(count)));
+            }
+            if let Some(tray) = self.app.tray_by_id(TRAY) {
+                let tooltip = match count {
+                    0 => "Causerie".to_owned(),
+                    1 => "Causerie : 1 message pour vous".to_owned(),
+                    n => format!("Causerie : {n} messages pour vous"),
+                };
+                let _ = tray.set_tooltip(Some(tooltip));
+                if (previous.unwrap_or(0) > 0) != (count > 0)
+                    && let Some(base) = self.app.default_window_icon()
+                {
+                    let icon = if count > 0 { icons::with_dot(base) } else { base.clone() };
+                    let _ = tray.set_icon(Some(icon));
+                }
+            }
+        }
+    }
+}
+
+/// Icône près de l'horloge (Windows) ou dans la barre des menus (Mac).
+pub fn tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Ouvrir Causerie", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", "Quitter Causerie", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
+    let builder = TrayIconBuilder::with_id(TRAY).tooltip("Causerie").menu(&menu).on_menu_event(|app, event| {
+        match event.id().as_ref() {
+            "open" => crate::show_main(app),
+            "quit" => app.exit(0),
+            _ => {}
+        }
+    });
+    #[cfg(target_os = "macos")]
+    let builder = builder.icon_templated(icons::menu_bar());
+    #[cfg(not(target_os = "macos"))]
+    let builder = {
+        use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+        let builder = match app.default_window_icon() {
+            Some(icon) => builder.icon(icon.clone()),
+            None => builder,
+        };
+        // Clic gauche : la fenêtre ; clic droit : le menu.
+        builder.show_menu_on_left_click(false).on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                crate::show_main(tray.app_handle());
+            }
+        })
+    };
+    builder.build(app)?;
+    Ok(())
+}
+
+/// Nombre de la pastille : les mentions, plus les messages privés en attente.
+pub fn badge_count(update: &RoomsUpdate) -> u32 {
+    let total: u64 = update
+        .channels
+        .iter()
+        .map(|channel| {
+            let direct = channel.kind == "dm" || channel.kind == "group";
+            if direct && (channel.unread || channel.mentions > 0) { channel.mentions.max(1) } else { channel.mentions }
+        })
+        .sum();
+    u32::try_from(total).unwrap_or(u32::MAX)
+}
+
+/// La règle qui a déclenché la notification a-t-elle été posée par la
+/// personne (mot-clé, canal réglé sur « tous les messages ») plutôt que par
+/// les réglages par défaut de Tchap ?
+async fn chosen_by_user(room: &Room, event: &Raw<AnySyncTimelineEvent>) -> bool {
+    let Ok(Some(context)) = room.push_condition_room_ctx().await else { return false };
+    let Ok(rules) = room.client().account().push_rules().await else { return false };
+    rules.get_match(event, &context).await.is_some_and(|rule| !rule.is_server_default())
+}
+
+fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
+    let AnySyncTimelineEvent::MessageLike(event) = event else { return None };
+    let what = match event {
+        AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(message)) => {
+            // Modification d'un message déjà signalé.
+            if matches!(message.content.relates_to, Some(Relation::Replacement(_))) {
+                return None;
+            }
+            match &message.content.msgtype {
+                MessageType::Image(_) => What::Does("a envoyé une image".to_owned()),
+                MessageType::Video(_) => What::Does("a envoyé une vidéo".to_owned()),
+                MessageType::Audio(_) => What::Does("a envoyé un message audio".to_owned()),
+                MessageType::File(_) => What::Does("a envoyé un fichier".to_owned()),
+                MessageType::Location(_) => What::Does("a partagé une position".to_owned()),
+                MessageType::Emote(emote) => What::Does(clean(&emote.body)),
+                other => What::Says(clean(other.body())),
+            }
+        }
+        AnySyncMessageLikeEvent::Sticker(_) => What::Does("a envoyé un autocollant".to_owned()),
+        AnySyncMessageLikeEvent::RoomEncrypted(_) => What::Hidden,
+        _ => return None,
+    };
+    Some(match what {
+        What::Says(text) | What::Does(text) if text.is_empty() => What::Hidden,
+        what => what,
+    })
+}
+
+/// Texte sur une ligne, sans la citation d'une réponse, coupé s'il est long.
+fn clean(body: &str) -> String {
+    let body = match body.split_once("\n\n") {
+        Some((quote, reply)) if quote.starts_with("> <") && quote.lines().all(|line| line.starts_with('>')) => reply,
+        _ => body,
+    };
+    let text = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() > 200 { format!("{}…", text.chars().take(199).collect::<String>()) } else { text }
+}
+
+/// Titre et texte de la bannière d'un message.
+fn compose(what: What, sender: &str, room: &str, one_to_one: bool, highlight: bool, preview: bool) -> (String, String) {
+    let title = if one_to_one { sender } else { room };
+    let body = match what {
+        What::Says(text) if preview && one_to_one => text,
+        What::Says(text) if preview => format!("{sender}\u{a0}: {text}"),
+        What::Does(action) if preview => format!("{sender} {action}"),
+        _ if one_to_one => "Nouveau message".to_owned(),
+        _ if highlight => format!("{sender} vous mentionne"),
+        _ => format!("Nouveau message de {sender}"),
+    };
+    (title.to_owned(), body)
+}
+
+async fn member_name(room: &Room, user_id: &UserId) -> String {
+    match room.get_member_no_sync(user_id).await {
+        Ok(Some(member)) => member.name().to_owned(),
+        _ => user_id.localpart().to_owned(),
+    }
+}
+
+async fn room_name(room: &Room) -> String {
+    room.display_name().await.map(|name| name.to_string()).unwrap_or_else(|_| "Causerie".to_owned())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reply_quote_is_dropped() {
+        assert_eq!(clean("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), "Oui, à 14 h");
+        assert_eq!(clean("> une vraie citation\n\nma réponse"), "> une vraie citation ma réponse");
+        assert_eq!(clean("  plusieurs\n lignes  "), "plusieurs lignes");
+        assert_eq!(clean(&"a".repeat(300)).chars().count(), 200);
+    }
+
+    #[test]
+    fn banner_texts() {
+        let says = || What::Says("On se voit ?".to_owned());
+        assert_eq!(compose(says(), "Julie", "DNU", true, false, true), ("Julie".into(), "On se voit ?".into()));
+        assert_eq!(compose(says(), "Julie", "DNU", false, true, true), ("DNU".into(), "Julie\u{a0}: On se voit ?".into()));
+        assert_eq!(compose(says(), "Julie", "DNU", false, true, false), ("DNU".into(), "Julie vous mentionne".into()));
+        assert_eq!(compose(says(), "Julie", "DNU", true, false, false), ("Julie".into(), "Nouveau message".into()));
+        assert_eq!(
+            compose(What::Does("a envoyé une image".into()), "Julie", "DNU", false, false, true),
+            ("DNU".into(), "Julie a envoyé une image".into())
+        );
+        assert_eq!(compose(What::Hidden, "Julie", "DNU", false, false, true), ("DNU".into(), "Nouveau message de Julie".into()));
+    }
+}

@@ -4,7 +4,8 @@
 //! mobile Tchap.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     pin::Pin,
     sync::{
@@ -17,7 +18,9 @@ use std::{
 use anyhow::{Context, Result, anyhow};
 use futures_util::{Stream, StreamExt, pin_mut};
 use matrix_sdk::{
-    Client, Room, RoomState, SessionChange, ThreadingSupport,
+    Client, Room, RoomMemberships, RoomState, SessionChange, ThreadingSupport,
+    media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
+    room::ListThreadsOptions,
     encryption::{
         BackupDownloadStrategy, EncryptionSettings, VerificationState,
         backups::BackupState,
@@ -28,27 +31,41 @@ use matrix_sdk::{
         },
     },
     ruma::{
-        EventEncryptionAlgorithm, EventId, OwnedServerName, RoomId, RoomOrAliasId, RoomVersionId, ServerName,
-        UserId,
+        EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedServerName, OwnedUserId, RoomId,
+        RoomOrAliasId, RoomVersionId,
+        ServerName, UserId,
         api::client::{
+            account::request_openid_token,
             discovery::get_capabilities,
+            media::get_content_thumbnail::v3::Method,
+            membership::Invite3pidInit,
             receipt::create_receipt::v3::ReceiptType,
-            room::create_room::{self, v3::RoomPreset},
+            room::{
+                create_room::{self, v3::RoomPreset},
+                get_room_event,
+            },
             state::get_state_event_for_key,
         },
         events::{
             InitialStateEvent, StateEventType,
             key::verification::{VerificationMethod, cancel::CancelCode},
             room::{
+                MediaSource,
                 encryption::RoomEncryptionEventContent,
                 history_visibility::{HistoryVisibility, RoomHistoryVisibilityEventContent},
                 join_rules::{AllowRule, JoinRule, RoomJoinRulesEventContent},
-                message::{MessageType, RoomMessageEventContent},
+                member::MembershipState,
+                message::{FormattedBody, MessageFormat, MessageType, RoomMessageEventContent},
+                power_levels::{RoomPowerLevels, UserPowerLevel},
             },
             space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
         },
         room::{JoinRuleSummary, RoomType},
-        serde::Raw,
+        serde::{
+            Raw,
+            base64::{Base64, UrlSafe},
+        },
+        thirdparty::Medium,
     },
     utils::UrlOrQuery,
 };
@@ -60,9 +77,10 @@ use matrix_sdk_ui::{
     timeline::{
         EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, Profile, RoomExt,
         Timeline, TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem,
-        TimelineItemContent, VirtualTimelineItem,
+        TimelineItemContent, TimelineReadReceiptTracking, VirtualTimelineItem,
     },
 };
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
@@ -70,6 +88,7 @@ use url::Url;
 
 use crate::{
     model::*,
+    notifications::{self, Alerts},
     storage::{self, StoredSession},
 };
 
@@ -85,6 +104,26 @@ const ROOM_LIMIT: usize = 5000;
 
 /// Événement d'état Tchap qui dit si les externes sont autorisés.
 const ACCESS_RULES_EVENT: &str = "im.vector.room.access_rules";
+
+/// Au-delà de ce nombre de membres, la liste complète n'est pas chargée à
+/// l'ouverture d'un canal (elle peut peser des dizaines de mégaoctets) : seuls
+/// les noms des auteurs affichés sont demandés.
+const MEMBERS_FETCH_LIMIT: u64 = 2000;
+
+/// Côté des vignettes d'avatar demandées au serveur, en pixels : assez pour
+/// 48 points sur un écran Retina, et une seule taille pour profiter du cache.
+const AVATAR_SIZE: u32 = 96;
+
+/// Lecteurs envoyés à l'interface pour un message (le reste est compté).
+const READERS_SHOWN: usize = 12;
+
+/// Fils dont on demande le nombre de réponses au serveur à l'ouverture d'un
+/// canal (les plus actifs d'abord).
+const THREADS_FETCHED: u32 = 50;
+
+/// Serveur d'identité de Tchap, celui du client web officiel (`config.json`) :
+/// il relie une adresse e-mail à un compte et envoie les invitations par e-mail.
+const IDENTITY_SERVER: &str = "matrix.agent.tchap.gouv.fr";
 
 struct TimelineHandle {
     timeline: Arc<Timeline>,
@@ -123,6 +162,7 @@ struct Verifying {
 struct Me {
     user_id: String,
     display_name: String,
+    avatar: Option<String>,
 }
 
 pub struct MatrixService {
@@ -141,12 +181,35 @@ pub struct MatrixService {
     verifying: StdMutex<Verifying>,
     /// Pendant une vérification par emojis, l'état de session ne bouge pas.
     verification_busy: AtomicBool,
+    /// Jeton du serveur d'identité de Tchap (recherche et invitation par e-mail).
+    identity: AsyncMutex<Option<String>>,
+    /// Bannières, pastille et icône de la barre des menus.
+    alerts: Arc<Alerts>,
+    /// Noms connus (identifiant → nom) : le SDK ne garde pas les fiches de
+    /// membres jointes à l'historique, il ne connaît donc pas tous les auteurs
+    /// ni tous les lecteurs.
+    names: StdMutex<HashMap<String, String>>,
+    /// Avatars connus (identifiant → adresse `mxc://`), même origine que les noms.
+    avatars: StdMutex<HashMap<String, String>>,
+    /// Profils déjà demandés au serveur.
+    names_asked: StdMutex<HashSet<String>>,
+    /// Nombre de réponses des fils d'après le serveur (racine → nombre). Le SDK
+    /// ne compte que les réponses qu'il a vues passer.
+    thread_counts: StdMutex<HashMap<String, u32>>,
+    /// Racines dont le nombre de réponses a été demandé une à une.
+    thread_roots_asked: StdMutex<HashSet<String>>,
+    /// Empreinte des fils vus par le SDK dans chaque canal : quand elle change
+    /// (nouvelle réponse), on redemande les nombres au serveur.
+    thread_marks: StdMutex<HashMap<String, u64>>,
+    /// Canaux dont la mise à jour des fils est déjà programmée.
+    threads_due: StdMutex<HashSet<String>>,
 }
 
 impl MatrixService {
-    pub fn new(app: AppHandle) -> Self {
+    pub fn new(app: AppHandle, alerts: Arc<Alerts>) -> Self {
         Self {
             app,
+            alerts,
             state: StdMutex::new(SessionState::Loading),
             active: AsyncMutex::new(None),
             me: StdMutex::new(None),
@@ -158,6 +221,14 @@ impl MatrixService {
             verified_here: AtomicBool::new(false),
             verifying: StdMutex::new(Verifying::default()),
             verification_busy: AtomicBool::new(false),
+            identity: AsyncMutex::new(None),
+            names: StdMutex::new(HashMap::new()),
+            avatars: StdMutex::new(HashMap::new()),
+            names_asked: StdMutex::new(HashSet::new()),
+            thread_counts: StdMutex::new(HashMap::new()),
+            thread_roots_asked: StdMutex::new(HashSet::new()),
+            thread_marks: StdMutex::new(HashMap::new()),
+            threads_due: StdMutex::new(HashSet::new()),
         }
     }
 
@@ -338,6 +409,19 @@ impl MatrixService {
             SyncService::builder(client.clone()).build().await.context("démarrage de la synchronisation")?,
         );
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
+        // Bannières : le SDK évalue chaque événement reçu avec les règles de
+        // notification du compte (mentions, mots-clés, salons en sourdine).
+        self.alerts.session_started(client.rooms().iter().map(|room| room.room_id().to_string()).collect());
+        let alerts = self.alerts.clone();
+        client
+            .register_notification_handler(move |notification, room, _| {
+                let alerts = alerts.clone();
+                async move {
+                    // Hors du traitement de la synchronisation, qui attend les gestionnaires.
+                    tauri::async_runtime::spawn(async move { alerts.on_notification(notification, room).await });
+                }
+            })
+            .await;
         sync.start().await;
         let display_name = client
             .account()
@@ -346,7 +430,8 @@ impl MatrixService {
             .ok()
             .flatten()
             .unwrap_or_else(|| localpart(&user_id));
-        *self.me.lock().unwrap() = Some(Me { user_id, display_name });
+        let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
+        *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
         let tasks = vec![
             tauri::async_runtime::spawn(self.clone().rooms_task(client.clone(), sync.clone(), spaces.clone())),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
@@ -400,6 +485,7 @@ impl MatrixService {
             self.set_state(SessionState::Ready {
                 user_id: me.user_id,
                 display_name: me.display_name,
+                avatar: me.avatar,
                 verified: verification == VerificationState::Verified
                     || self.verified_here.load(Ordering::Relaxed),
             });
@@ -433,6 +519,7 @@ impl MatrixService {
                 self.set_state(SessionState::Ready {
                     user_id: me.user_id,
                     display_name: me.display_name,
+                    avatar: me.avatar,
                     verified: true,
                 });
                 Ok(())
@@ -454,6 +541,7 @@ impl MatrixService {
             self.set_state(SessionState::Ready {
                 user_id: me.user_id,
                 display_name: me.display_name,
+                avatar: me.avatar,
                 verified: false,
             });
         }
@@ -617,7 +705,12 @@ impl MatrixService {
         *self.verifying.lock().unwrap() = Verifying::default();
         self.verification_busy.store(false, Ordering::Relaxed);
         if let Some(me) = self.me.lock().unwrap().clone() {
-            self.set_state(SessionState::Ready { user_id: me.user_id, display_name: me.display_name, verified: true });
+            self.set_state(SessionState::Ready {
+                user_id: me.user_id,
+                display_name: me.display_name,
+                avatar: me.avatar,
+                verified: true,
+            });
         }
     }
 
@@ -679,9 +772,18 @@ impl MatrixService {
             let _ = std::fs::remove_dir_all(&dir);
         }
         storage::clear();
+        self.alerts.session_ended();
         *self.me.lock().unwrap() = None;
         *self.rooms.lock().unwrap() = RoomsUpdate::default();
         self.access_rules.lock().unwrap().clear();
+        self.names.lock().unwrap().clear();
+        self.avatars.lock().unwrap().clear();
+        self.names_asked.lock().unwrap().clear();
+        self.thread_counts.lock().unwrap().clear();
+        self.thread_roots_asked.lock().unwrap().clear();
+        self.thread_marks.lock().unwrap().clear();
+        self.threads_due.lock().unwrap().clear();
+        *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
         self.set_state(SessionState::LoggedOut { error });
@@ -723,6 +825,7 @@ impl MatrixService {
                 }
             }
             let update = self.build_rooms_update(&client, &spaces, &rooms).await;
+            self.alerts.set_badge(notifications::badge_count(&update));
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
         }
@@ -743,6 +846,7 @@ impl MatrixService {
                 teams.push(Team {
                     id: space_id.clone(),
                     name: filter.space_room.display_name.clone(),
+                    avatar: filter.space_room.avatar_url.as_ref().map(|url| url.to_string()),
                     member_count: filter.space_room.num_joined_members,
                     can_add_channels: can_add_channels(client, &filter.space_room.room_id).await,
                 });
@@ -789,7 +893,22 @@ impl MatrixService {
             } else {
                 None
             };
+            // Message direct sans avatar propre : celui de l'autre personne.
+            let mut avatar = room.avatar_url().map(|url| url.to_string());
+            if avatar.is_none()
+                && let Some(peer) = &peer
+            {
+                avatar = room
+                    .heroes()
+                    .await
+                    .into_iter()
+                    .find(|hero| hero.user_id.as_str() == peer)
+                    .and_then(|hero| hero.avatar_url)
+                    .map(|url| url.to_string())
+                    .or_else(|| self.avatars.lock().unwrap().get(peer).cloned());
+            }
             channels.push(Channel {
+                avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
                 external: access.get(&id).copied().flatten(),
@@ -815,17 +934,9 @@ impl MatrixService {
     /// Lit la règle d'accès Tchap d'un salon (externes autorisés ou non).
     async fn fetch_access_rule(self: Arc<Self>, room: Room) {
         let room_id = room.room_id().to_string();
-        let request = get_state_event_for_key::v3::Request::new(
-            room.room_id().to_owned(),
-            StateEventType::from(ACCESS_RULES_EVENT),
-            String::new(),
-        );
-        let external = match room.client().send(request).await {
-            Ok(response) => serde_json::from_str::<serde_json::Value>(response.event_or_content.get())
-                .ok()
-                .and_then(|v| v.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted")),
-            Err(_) => None,
-        };
+        let external = access_rules_content(&room.client(), room.room_id())
+            .await
+            .and_then(|v| v.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"));
         self.access_rules.lock().unwrap().insert(room_id.clone(), external);
         let _ = self.app.emit("room-meta", RoomMeta { room_id, external });
     }
@@ -857,6 +968,7 @@ impl MatrixService {
                 },
                 id: r.room_id.to_string(),
                 name: r.display_name.clone(),
+                avatar: r.avatar_url.as_ref().map(|url| url.to_string()),
                 topic: r.topic.clone().unwrap_or_default(),
                 member_count: r.num_joined_members,
                 joined: r.state == Some(RoomState::Joined),
@@ -951,6 +1063,294 @@ impl MatrixService {
         Ok(room_id.to_string())
     }
 
+    // ---------------------------------------------------------------- membres
+
+    /// Membres d'un canal ou d'une équipe (présents et invités) et droits de
+    /// l'utilisateur sur chacun.
+    pub async fn members(&self, room_id: String) -> Result<Members> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        room.sync_members().await.context("lecture des membres")?;
+        let me = client.user_id().context("non connecté")?.to_owned();
+        let levels = room_levels(&room).await;
+        let mut members: Vec<Member> = room
+            .members(RoomMemberships::JOIN | RoomMemberships::INVITE)
+            .await
+            .context("lecture des membres")?
+            .into_iter()
+            .map(|m| {
+                let target = m.user_id();
+                // Pas d'action sur soi-même : se rétrograder serait sans retour.
+                let other = target != &*me;
+                let external = is_external_server(target.server_name().as_str());
+                Member {
+                    user_id: target.to_string(),
+                    name: m.name().to_owned(),
+                    avatar: m.avatar_url().map(|url| url.to_string()),
+                    role: role_of(m.power_level()),
+                    invited: *m.membership() == MembershipState::Invite,
+                    external,
+                    // Tchap refuse tout rôle à un externe.
+                    can_change_role: other
+                        && !external
+                        && levels.as_ref().is_some_and(|l| l.user_can_change_user_power_level(&me, target)),
+                    can_remove: other && levels.as_ref().is_some_and(|l| l.user_can_kick_user(&me, target)),
+                }
+            })
+            .collect();
+        members.sort_by_cached_key(|m| (m.invited, role_rank(m.role), m.name.to_lowercase()));
+        let rules = access_rules_content(&client, room.room_id()).await;
+        let rule = rules.as_ref().and_then(|c| c.get("rule")).and_then(|r| r.as_str());
+        let external_allowed = rule == Some("unrestricted");
+        // Tchap refuse toute invitation de plus dans une conversation privée.
+        let direct = rule == Some("direct");
+        let forum = matches!(room.join_rule(), Some(JoinRule::Public));
+        let may_change_rule = levels
+            .as_ref()
+            .is_some_and(|l| l.user_can_send_state(&me, StateEventType::from(ACCESS_RULES_EVENT)));
+        Ok(Members {
+            members,
+            can_invite: !direct && levels.as_ref().is_none_or(|l| l.user_can_invite(&me)),
+            external_allowed,
+            direct,
+            can_open_to_externals: !external_allowed && !direct && !forum && may_change_rule,
+            my_role: levels.as_ref().map_or("member", |l| role_of(l.for_user(&me))),
+        })
+    }
+
+    /// Change le rôle d'un membre : administrateur (100), modérateur (50) ou membre.
+    pub async fn set_role(&self, room_id: String, user_id: String, role: String) -> Result<()> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        let user_id = UserId::parse(&user_id)?;
+        let level = match role.as_str() {
+            "admin" => Int::from(100),
+            "moderator" => Int::from(50),
+            "member" => room.power_levels().await.context("lecture des droits")?.users_default,
+            _ => return Err(anyhow!("rôle inconnu : {role}")),
+        };
+        room.update_power_levels(vec![(&user_id, level)])
+            .await
+            .context("Tchap a refusé le changement de rôle")?;
+        Ok(())
+    }
+
+    /// Retire un membre d'un canal ou d'une équipe, ou annule son invitation.
+    pub async fn remove_member(&self, room_id: String, user_id: String) -> Result<()> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        room.kick_user(&UserId::parse(&user_id)?, None).await.context("Tchap a refusé le retrait")?;
+        Ok(())
+    }
+
+    /// Nom et description d'un canal ou d'une équipe, et droit de les modifier.
+    pub async fn room_settings(&self, room_id: String) -> Result<RoomSettings> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        let me = client.user_id().context("non connecté")?.to_owned();
+        let levels = room_levels(&room).await;
+        let can = |event: StateEventType| levels.as_ref().is_some_and(|l| l.user_can_send_state(&me, event));
+        Ok(RoomSettings {
+            name: room.name().unwrap_or_default(),
+            topic: room.topic().unwrap_or_default(),
+            can_edit_name: can(StateEventType::RoomName),
+            can_edit_topic: can(StateEventType::RoomTopic),
+        })
+    }
+
+    /// Renomme un canal ou une équipe et change sa description.
+    pub async fn update_room_settings(&self, room_id: String, name: String, topic: String) -> Result<()> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        let (name, topic) = (name.trim().to_owned(), topic.trim().to_owned());
+        if name.is_empty() {
+            return Err(anyhow!("Donnez un nom."));
+        }
+        if room.name().unwrap_or_default() != name {
+            room.set_name(name).await.context("Tchap a refusé le nouveau nom")?;
+        }
+        if room.topic().unwrap_or_default() != topic {
+            room.set_room_topic(&topic).await.context("Tchap a refusé la nouvelle description")?;
+        }
+        Ok(())
+    }
+
+    /// Cherche des personnes : par nom dans l'annuaire Tchap, ou par adresse e-mail
+    /// (compte retrouvé par le serveur d'identité, comme dans le client web).
+    pub async fn search_people(&self, term: String) -> Result<Vec<Person>> {
+        let client = self.client().await?;
+        let me = client.user_id().context("non connecté")?.to_owned();
+        // Le client web Tchap passe la saisie en minuscules (adresses e-mail).
+        let term = term.trim().to_lowercase();
+        if term.chars().count() < 2 {
+            return Ok(Vec::new());
+        }
+        if term.starts_with('@')
+            && let Ok(user_id) = UserId::parse(&term)
+        {
+            return Ok(vec![Person {
+                external: is_external_server(user_id.server_name().as_str()),
+                name: user_id.localpart().to_owned(),
+                avatar: None,
+                user_id: Some(user_id.to_string()),
+                email: None,
+            }]);
+        }
+        if looks_like_email(&term) {
+            return Ok(vec![self.find_by_email(&client, term).await?]);
+        }
+        let found = client.search_users(&term, 20).await.context("recherche dans l'annuaire Tchap")?;
+        Ok(found
+            .results
+            .into_iter()
+            .filter(|u| u.user_id != me)
+            .map(|u| Person {
+                external: is_external_server(u.user_id.server_name().as_str()),
+                name: u.display_name.clone().unwrap_or_else(|| u.user_id.localpart().to_owned()),
+                avatar: u.avatar_url.as_ref().map(|url| url.to_string()),
+                user_id: Some(u.user_id.to_string()),
+                email: None,
+            })
+            .collect())
+    }
+
+    /// Personne derrière une adresse e-mail : son compte, retrouvé par le serveur
+    /// d'identité, ou une invitation par e-mail. En secours, l'annuaire : sur Tchap,
+    /// l'identifiant d'un compte reprend son adresse, « @ » devenu « - ».
+    async fn find_by_email(&self, client: &Client, email: String) -> Result<Person> {
+        let found = match self.lookup_email(client, &email).await {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::warn!("recherche par e-mail : {error:#}");
+                let localpart = email.replacen('@', "-", 1);
+                let in_directory = client.search_users(&localpart, 10).await.ok().and_then(|r| {
+                    r.results.into_iter().map(|u| u.user_id).find(|id| id.localpart() == localpart)
+                });
+                match in_directory {
+                    Some(user_id) => Some(user_id),
+                    None => return Err(error.context("recherche par adresse e-mail impossible pour l'instant")),
+                }
+            }
+        };
+        let Some(user_id) = found else {
+            let server = email_server(client, &email).await?;
+            return Ok(Person {
+                user_id: None,
+                name: email.clone(),
+                avatar: None,
+                external: is_external_server(&server),
+                email: Some(email),
+            });
+        };
+        let profile = client.account().fetch_user_profile_of(&user_id).await.ok();
+        let field = |name: &str| profile.as_ref().and_then(|p| p.get(name)).and_then(|v| v.as_str()).map(str::to_owned);
+        let name = field("displayname").unwrap_or_else(|| email.clone());
+        Ok(Person {
+            external: is_external_server(user_id.server_name().as_str()),
+            name,
+            avatar: field("avatar_url"),
+            user_id: Some(user_id.to_string()),
+            email: Some(email),
+        })
+    }
+
+    /// Invite une personne : par son identifiant, ou par e-mail quand elle n'a pas
+    /// encore de compte Tchap (le serveur d'identité lui envoie l'invitation).
+    pub async fn invite(&self, room_id: String, user_id: Option<String>, email: Option<String>) -> Result<()> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        if let Some(user_id) = user_id {
+            room.invite_user_by_id(&UserId::parse(&user_id)?).await.context("Tchap a refusé l'invitation")?;
+        } else if let Some(address) = email {
+            let token = self.identity_token(&client).await?;
+            let invite = Invite3pidInit {
+                id_server: IDENTITY_SERVER.to_owned(),
+                id_access_token: token,
+                medium: Medium::Email,
+                address,
+            };
+            room.invite_user_by_3pid(invite.into()).await.context("Tchap a refusé l'invitation par e-mail")?;
+        } else {
+            return Err(anyhow!("personne à inviter manquante"));
+        }
+        Ok(())
+    }
+
+    /// Ouvre un canal aux externes (règle Tchap `unrestricted`). Définitif : le
+    /// serveur interdit ensuite de revenir en arrière.
+    pub async fn open_to_externals(self: Arc<Self>, room_id: String) -> Result<()> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        let mut content = access_rules_content(&client, room.room_id())
+            .await
+            .filter(|c| c.is_object())
+            .unwrap_or_else(|| serde_json::json!({}));
+        content["rule"] = serde_json::json!("unrestricted");
+        room.send_state_event_raw(ACCESS_RULES_EVENT, "", content)
+            .await
+            .context("Tchap a refusé d'ouvrir le canal aux externes")?;
+        self.fetch_access_rule(room).await;
+        Ok(())
+    }
+
+    /// Jeton du serveur d'identité de Tchap, obtenu une fois par session à partir
+    /// d'un jeton OpenID du serveur Tchap (procédure standard de Matrix).
+    async fn identity_token(&self, client: &Client) -> Result<String> {
+        let mut cached = self.identity.lock().await;
+        if let Some(token) = cached.as_ref() {
+            return Ok(token.clone());
+        }
+        let me = client.user_id().context("non connecté")?.to_owned();
+        let openid = client
+            .send(request_openid_token::v3::Request::new(me))
+            .await
+            .context("jeton pour le serveur d'identité")?;
+        let body = serde_json::json!({
+            "access_token": openid.access_token,
+            "token_type": "Bearer",
+            "matrix_server_name": openid.matrix_server_name,
+            "expires_in": openid.expires_in.as_secs(),
+        });
+        let registered = identity_call(client, "/account/register", None, Some(body)).await?;
+        let token = registered
+            .get("token")
+            .and_then(|t| t.as_str())
+            .context("réponse inattendue du serveur d'identité")?
+            .to_owned();
+        *cached = Some(token.clone());
+        Ok(token)
+    }
+
+    /// Compte Tchap d'une adresse e-mail. L'adresse ne part pas en clair : le
+    /// serveur d'identité reçoit son empreinte SHA-256, salée par lui.
+    async fn lookup_email(&self, client: &Client, email: &str) -> Result<Option<OwnedUserId>> {
+        let token = self.identity_token(client).await?;
+        let found = async {
+            let details = identity_call(client, "/hash_details", Some(&token), None).await?;
+            let pepper = details
+                .get("lookup_pepper")
+                .and_then(|p| p.as_str())
+                .context("réponse inattendue du serveur d'identité")?;
+            let digest = Sha256::digest(format!("{email} email {pepper}").as_bytes());
+            let hash = Base64::<UrlSafe, _>::new(digest.to_vec()).encode();
+            let body = serde_json::json!({ "addresses": [hash.clone()], "algorithm": "sha256", "pepper": pepper });
+            let result = identity_call(client, "/lookup", Some(&token), Some(body)).await?;
+            Ok::<_, anyhow::Error>(
+                result
+                    .get("mappings")
+                    .and_then(|m| m.get(&hash))
+                    .and_then(|id| id.as_str())
+                    .and_then(|id| UserId::parse(id).ok()),
+            )
+        }
+        .await;
+        if found.is_err() {
+            // Jeton peut-être expiré : le prochain essai en redemandera un.
+            *self.identity.lock().await = None;
+        }
+        found
+    }
+
     pub async fn leave(&self, room_id: String) -> Result<()> {
         let client = self.client().await?;
         let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
@@ -970,8 +1370,7 @@ impl MatrixService {
         let active = guard.as_mut().context("non connecté")?;
         if let Some(handle) = active.timelines.get(&key) {
             let items = handle.timeline.items().await;
-            let own = handle.timeline.room().own_user_id().to_owned();
-            self.emit_timeline(&room_id, thread_root.as_deref(), &items, &own);
+            self.emit_timeline(&handle.timeline, thread_root.as_deref(), &items);
             return Ok(());
         }
         let room = active.client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
@@ -979,26 +1378,37 @@ impl MatrixService {
             Some(root) => TimelineFocus::Thread { thread_id: EventId::parse(root)? },
             None => TimelineFocus::Live { hide_threaded_events: true },
         };
-        let timeline =
-            Arc::new(room.timeline_builder().with_focus(focus).build().await.context("ouverture du canal")?);
-        let task = tauri::async_runtime::spawn(self.clone().timeline_task(
-            timeline.clone(),
-            room_id.clone(),
-            thread_root.clone(),
-        ));
-        active.timelines.insert(key, TimelineHandle { timeline, task });
-        if thread_root.is_none() && !self.access_rules.lock().unwrap().contains_key(&room_id) {
-            tauri::async_runtime::spawn(self.clone().fetch_access_rule(room));
+        // Les accusés posés sur un changement de membre passent au message
+        // précédent : l'interface ne les affiche que sur les messages.
+        let timeline = Arc::new(
+            room.timeline_builder()
+                .with_focus(focus)
+                .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+                .build()
+                .await
+                .context("ouverture du canal")?,
+        );
+        let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), thread_root.clone()));
+        active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task });
+        tauri::async_runtime::spawn(self.clone().load_names(timeline, thread_root.clone()));
+        if thread_root.is_none() {
+            tauri::async_runtime::spawn(self.clone().refresh_threads(room.clone()));
+            if !self.access_rules.lock().unwrap().contains_key(&room_id) {
+                tauri::async_runtime::spawn(self.clone().fetch_access_rule(room));
+            }
         }
         Ok(())
     }
 
     pub async fn timeline_close(&self, room_id: String, thread_root: Option<String>) {
         let key = Self::key(&room_id, thread_root.as_deref());
-        if let Some(active) = self.active.lock().await.as_mut() {
-            if let Some(handle) = active.timelines.remove(&key) {
-                handle.task.abort();
-            }
+        if let Some(active) = self.active.lock().await.as_mut()
+            && let Some(handle) = active.timelines.remove(&key)
+        {
+            handle.task.abort();
+        }
+        if thread_root.is_none() {
+            self.thread_marks.lock().unwrap().remove(&room_id);
         }
     }
 
@@ -1014,16 +1424,10 @@ impl MatrixService {
         existing(&*self.active.lock().await).context("timeline indisponible")
     }
 
-    async fn timeline_task(
-        self: Arc<Self>,
-        timeline: Arc<Timeline>,
-        room_id: String,
-        thread: Option<String>,
-    ) {
-        let own = timeline.room().own_user_id().to_owned();
+    async fn timeline_task(self: Arc<Self>, timeline: Arc<Timeline>, thread: Option<String>) {
         let (mut items, stream) = timeline.subscribe().await;
         pin_mut!(stream);
-        self.emit_timeline(&room_id, thread.as_deref(), &items, &own);
+        self.emit_timeline(&timeline, thread.as_deref(), &items);
         if items.len() < 30 {
             let timeline = timeline.clone();
             tauri::async_runtime::spawn(async move {
@@ -1045,24 +1449,67 @@ impl MatrixService {
                     },
                 }
             }
-            self.emit_timeline(&room_id, thread.as_deref(), &items, &own);
+            self.emit_timeline(&timeline, thread.as_deref(), &items);
         }
     }
 
-    fn emit_timeline(&self, room_id: &str, thread: Option<&str>, items: &Vector<Arc<TimelineItem>>, own: &UserId) {
+    fn emit_timeline(self: &Arc<Self>, timeline: &Timeline, thread: Option<&str>, items: &Vector<Arc<TimelineItem>>) {
+        let room = timeline.room();
+        let room_id = room.room_id().as_str();
+        let own = room.own_user_id();
+        let big = room.joined_members_count() > MEMBERS_FETCH_LIMIT;
+        // Les noms et avatars que le SDK connaît servent aussi pour les lecteurs.
+        {
+            let mut names = self.names.lock().unwrap();
+            let mut avatars = self.avatars.lock().unwrap();
+            for event in items.iter().filter_map(|item| item.as_event()) {
+                let TimelineDetails::Ready(profile) = event.sender_profile() else { continue };
+                let user = event.sender().as_str();
+                if let Some(name) = profile.display_name.as_deref().filter(|name| !name.is_empty())
+                    && names.get(user).map(String::as_str) != Some(name)
+                {
+                    names.insert(user.to_owned(), name.to_owned());
+                }
+                if let Some(url) = &profile.avatar_url
+                    && avatars.get(user).map(String::as_str) != Some(url.as_str())
+                {
+                    avatars.insert(user.to_owned(), url.to_string());
+                }
+            }
+        }
         let mut messages = Vec::with_capacity(items.len());
         let mut at_start = false;
-        for item in items.iter() {
-            if let Some(virtual_item) = item.as_virtual() {
-                if matches!(virtual_item, VirtualTimelineItem::TimelineStart) {
-                    at_start = true;
+        let mut unknown = HashSet::new();
+        let mut empty_roots = Vec::new();
+        let mut mark = DefaultHasher::new();
+        {
+            let names = self.names.lock().unwrap();
+            let avatars = self.avatars.lock().unwrap();
+            let counts = self.thread_counts.lock().unwrap();
+            for item in items.iter() {
+                if let Some(virtual_item) = item.as_virtual() {
+                    if matches!(virtual_item, VirtualTimelineItem::TimelineStart) {
+                        at_start = true;
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if let Some(event) = item.as_event() {
-                if let Some(message) = map_event(&item.unique_id().0, event, own) {
-                    messages.push(message);
+                let Some(event) = item.as_event() else { continue };
+                let known = Known { names: &names, avatars: &avatars };
+                let Some(message) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
+                if big && !names.contains_key(event.sender().as_str()) {
+                    unknown.insert(event.sender().to_owned());
                 }
+                if let Some(summary) = event.content().thread_summary() {
+                    event.event_id().hash(&mut mark);
+                    summary.num_replies.hash(&mut mark);
+                    // Fil que le SDK croit vide : le serveur dira combien il a de réponses.
+                    if message.thread.is_none()
+                        && let Some(event_id) = event.event_id()
+                    {
+                        empty_roots.push(event_id.to_owned());
+                    }
+                }
+                messages.push(message);
             }
         }
         let _ = self.app.emit(
@@ -1074,6 +1521,169 @@ impl MatrixService {
                 at_start,
             },
         );
+
+        let unknown: Vec<OwnedUserId> = {
+            let mut asked = self.names_asked.lock().unwrap();
+            unknown.into_iter().filter(|user: &OwnedUserId| asked.insert(user.to_string())).collect()
+        };
+        if !unknown.is_empty() {
+            tauri::async_runtime::spawn(self.clone().ask_names(room.clone(), thread.map(str::to_owned), unknown));
+        }
+        let empty_roots: Vec<OwnedEventId> = {
+            let mut asked = self.thread_roots_asked.lock().unwrap();
+            empty_roots.into_iter().filter(|root| asked.insert(root.to_string())).collect()
+        };
+        if !empty_roots.is_empty() {
+            tauri::async_runtime::spawn(self.clone().ask_thread_roots(room.clone(), empty_roots));
+        }
+        // Nouvelle réponse dans un fil : le SDK ne compte que ce qu'il a vu
+        // passer, on redemande les nombres au serveur (une fois pour plusieurs).
+        if thread.is_none() {
+            let mark = mark.finish();
+            let changed =
+                self.thread_marks.lock().unwrap().insert(room_id.to_owned(), mark).is_some_and(|old| old != mark);
+            if changed && self.threads_due.lock().unwrap().insert(room_id.to_owned()) {
+                let this = self.clone();
+                let room = room.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    this.threads_due.lock().unwrap().remove(room.room_id().as_str());
+                    this.refresh_threads(room).await;
+                });
+            }
+        }
+    }
+
+    /// Vignette carrée d'un avatar (`mxc://serveur/identifiant`), depuis le
+    /// cache du SDK ou le serveur (médias authentifiés, comme le client web
+    /// Tchap : les avatars ne passent pas par le proxy antivirus).
+    pub async fn avatar(&self, server: &str, media_id: &str) -> Result<Vec<u8>> {
+        let client = self.client().await?;
+        let uri = OwnedMxcUri::from(format!("mxc://{server}/{media_id}"));
+        uri.validate().context("adresse d'avatar invalide")?;
+        let request = MediaRequestParameters {
+            source: MediaSource::Plain(uri),
+            format: MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(
+                Method::Crop,
+                AVATAR_SIZE.into(),
+                AVATAR_SIZE.into(),
+            )),
+        };
+        client.media().get_media_content(&request, true).await.context("téléchargement d'un avatar")
+    }
+
+    /// Renvoie la timeline ouverte d'un canal ou d'un fil, quand des noms ou
+    /// des nombres de réponses sont arrivés entre-temps.
+    async fn reemit(self: &Arc<Self>, room_id: &str, thread: Option<&str>) {
+        let timeline = self
+            .active
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|active| active.timelines.get(&Self::key(room_id, thread)).map(|handle| handle.timeline.clone()));
+        if let Some(timeline) = timeline {
+            let items = timeline.items().await;
+            self.emit_timeline(&timeline, thread, &items);
+        }
+    }
+
+    /// Noms des auteurs et des lecteurs d'un canal de taille raisonnable : la
+    /// liste des membres est chargée une fois, le SDK la garde ensuite. Il ne
+    /// garde pas les fiches de membres jointes à l'historique chargé.
+    async fn load_names(self: Arc<Self>, timeline: Arc<Timeline>, thread: Option<String>) {
+        let room = timeline.room().clone();
+        if room.joined_members_count() > MEMBERS_FETCH_LIMIT {
+            return;
+        }
+        if let Err(error) = room.sync_members().await {
+            tracing::warn!(%error, room_id = %room.room_id(), "liste des membres");
+            return;
+        }
+        if let Ok(members) = room.members_no_sync(RoomMemberships::ACTIVE).await {
+            let mut names = self.names.lock().unwrap();
+            let mut avatars = self.avatars.lock().unwrap();
+            for member in &members {
+                if let Some(name) = member.display_name().filter(|name| !name.is_empty()) {
+                    names.insert(member.user_id().to_string(), name.to_owned());
+                }
+                if let Some(url) = member.avatar_url() {
+                    avatars.insert(member.user_id().to_string(), url.to_string());
+                }
+            }
+        }
+        timeline.fetch_members().await;
+        self.reemit(room.room_id().as_str(), thread.as_deref()).await;
+    }
+
+    /// Très grand canal : profil de chaque auteur inconnu, une fois par session.
+    async fn ask_names(self: Arc<Self>, room: Room, thread: Option<String>, users: Vec<OwnedUserId>) {
+        let account = room.client().account();
+        let mut found = false;
+        for user in users {
+            match account.fetch_user_profile_of(&user).await {
+                Ok(profile) => {
+                    let field = |name: &str| profile.get(name).and_then(|v| v.as_str()).filter(|v| !v.is_empty());
+                    if let Some(name) = field("displayname") {
+                        self.names.lock().unwrap().insert(user.to_string(), name.to_owned());
+                        found = true;
+                    }
+                    if let Some(url) = field("avatar_url") {
+                        self.avatars.lock().unwrap().insert(user.to_string(), url.to_owned());
+                        found = true;
+                    }
+                }
+                Err(error) => tracing::debug!(%error, "profil d'un auteur"),
+            }
+        }
+        if found {
+            self.reemit(room.room_id().as_str(), thread.as_deref()).await;
+        }
+    }
+
+    /// Nombre de réponses des fils les plus actifs d'un canal, d'après le
+    /// serveur. Le SDK ne compte que les réponses qu'il a vues passer : il lui
+    /// en manque quand Causerie était fermée, et un accusé de lecture posé dans
+    /// le fil depuis un autre appareil peut même lui faire croire le fil vide.
+    async fn refresh_threads(self: Arc<Self>, room: Room) {
+        let options = ListThreadsOptions { limit: Some(THREADS_FETCHED.into()), ..Default::default() };
+        let roots = match room.list_threads(options).await {
+            Ok(roots) => roots,
+            Err(error) => {
+                tracing::warn!(%error, room_id = %room.room_id(), "liste des fils");
+                return;
+            }
+        };
+        {
+            let mut counts = self.thread_counts.lock().unwrap();
+            for event in &roots.chunk {
+                if let (Some(id), Some(summary)) = (event.event_id(), event.thread_summary()) {
+                    counts.insert(id.to_string(), summary.num_replies);
+                }
+            }
+        }
+        self.reemit(room.room_id().as_str(), None).await;
+    }
+
+    /// Fils que le SDK croit vides et absents de la liste des plus actifs : le
+    /// serveur joint le nombre de réponses à la racine.
+    async fn ask_thread_roots(self: Arc<Self>, room: Room, roots: Vec<OwnedEventId>) {
+        let client = room.client();
+        let mut found = false;
+        for root in roots {
+            let request = get_room_event::v3::Request::new(room.room_id().to_owned(), root.clone());
+            match client.send(request).await {
+                Ok(response) => {
+                    if let Some(count) = bundled_thread_count(&response.event) {
+                        self.thread_counts.lock().unwrap().insert(root.to_string(), count);
+                        found = true;
+                    }
+                }
+                Err(error) => tracing::debug!(%error, "racine d'un fil"),
+            }
+        }
+        if found {
+            self.reemit(room.room_id().as_str(), None).await;
+        }
     }
 
     pub async fn timeline_paginate(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<bool> {
@@ -1109,6 +1719,108 @@ impl MatrixService {
         let timeline = self.timeline(&room_id, None).await?;
         timeline.mark_as_read(ReceiptType::Read).await.context("accusé de lecture")?;
         Ok(())
+    }
+}
+
+/// Compte ou adresse du serveur des externes de Tchap (même règle que le client
+/// web, `TchapUtils.isExternalHomeserver`).
+fn is_external_server(server: &str) -> bool {
+    server.split('.').any(|label| ["externe", "ext01", "e"].iter().any(|ext| label.eq_ignore_ascii_case(ext)))
+}
+
+/// Rôle Tchap d'après le niveau de pouvoir : 100 administrateur, 50 modérateur.
+fn role_of(level: UserPowerLevel) -> &'static str {
+    match level {
+        UserPowerLevel::Int(n) => match i64::from(n) {
+            100.. => "admin",
+            50.. => "moderator",
+            _ => "member",
+        },
+        // Créateur du salon (versions de salon récentes) : pouvoir illimité.
+        _ => "admin",
+    }
+}
+
+fn role_rank(role: &str) -> u8 {
+    match role {
+        "admin" => 0,
+        "moderator" => 1,
+        _ => 2,
+    }
+}
+
+fn looks_like_email(term: &str) -> bool {
+    term.split_once('@').is_some_and(|(local, domain)| {
+        !local.is_empty() && domain.contains('.') && !local.contains([' ', ':']) && !domain.contains(['@', ':', ' '])
+    })
+}
+
+/// Contenu de la règle d'accès Tchap d'un salon (`im.vector.room.access_rules`).
+async fn access_rules_content(client: &Client, room_id: &RoomId) -> Option<serde_json::Value> {
+    let request = get_state_event_for_key::v3::Request::new(
+        room_id.to_owned(),
+        StateEventType::from(ACCESS_RULES_EVENT),
+        String::new(),
+    );
+    let response = client.send(request).await.ok()?;
+    serde_json::from_str(response.event_or_content.get()).ok()
+}
+
+/// Appel au serveur d'identité de Tchap (API v2), avec le client HTTP du SDK.
+async fn identity_call(
+    client: &Client,
+    path: &str,
+    token: Option<&str>,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value> {
+    let url = format!("https://{IDENTITY_SERVER}/_matrix/identity/v2{path}");
+    let http = client.http_client().raw();
+    let mut request = if body.is_some() { http.post(&url) } else { http.get(&url) };
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    if let Some(body) = body {
+        request = request.header("Content-Type", "application/json").body(body.to_string());
+    }
+    let response = request.send().await.context("serveur d'identité de Tchap injoignable")?;
+    let status = response.status();
+    let text = response.text().await.context("réponse du serveur d'identité")?;
+    if !status.is_success() {
+        let reason = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_owned));
+        return Err(match reason {
+            Some(reason) => anyhow!("le serveur d'identité de Tchap a refusé la demande ({status}) : {reason}"),
+            None => anyhow!("le serveur d'identité de Tchap a refusé la demande ({status})"),
+        });
+    }
+    serde_json::from_str(&text).context("réponse illisible du serveur d'identité")
+}
+
+/// Serveur Tchap d'une adresse e-mail (service public `info` de Tchap) : celui
+/// des externes quand l'adresse n'appartient à aucune administration.
+async fn email_server(client: &Client, email: &str) -> Result<String> {
+    let mut url = client.homeserver().join("_matrix/identity/api/v1/info")?;
+    url.query_pairs_mut().append_pair("medium", "email").append_pair("address", email);
+    let response = client.http_client().raw().get(url).send().await.context("serveur Tchap injoignable")?;
+    let text = response.error_for_status().context("serveur Tchap")?.text().await?;
+    let value: serde_json::Value = serde_json::from_str(&text).context("réponse illisible du serveur Tchap")?;
+    value
+        .get("hs")
+        .and_then(|h| h.as_str())
+        .map(str::to_owned)
+        .context("aucun serveur Tchap pour cette adresse")
+}
+
+/// Niveaux de pouvoir d'un salon, tels que la synchro les a reçus. Sans eux,
+/// aucune action d'administration n'est proposée : la cause va au journal.
+async fn room_levels(room: &Room) -> Option<RoomPowerLevels> {
+    match room.power_levels().await {
+        Ok(levels) => Some(levels),
+        Err(error) => {
+            tracing::warn!("droits illisibles dans {} : {error}", room.room_id());
+            None
+        }
     }
 }
 
@@ -1174,35 +1886,99 @@ fn localpart(user_id: &str) -> String {
     user_id.trim_start_matches('@').split(':').next().unwrap_or(user_id).to_owned()
 }
 
-fn profile_name(profile: &TimelineDetails<Profile>, user: &UserId) -> String {
+/// Nom lisible tiré d'un identifiant Tchap, en attendant le vrai nom :
+/// `@prenom.nom-domaine.gouv.fr:serveur` donne « Prenom Nom ». L'identifiant
+/// Tchap reprend l'adresse e-mail, `@` remplacé par `-`.
+fn fallback_name(user_id: &str) -> String {
+    let local = localpart(user_id);
+    let person = match local.rsplit_once('-') {
+        Some((person, domain)) if domain.contains('.') && !person.is_empty() => person,
+        _ => return local,
+    };
+    let capitalize = |word: &str| {
+        let mut chars = word.chars();
+        chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
+    };
+    person
+        .split('.')
+        .filter(|word| !word.is_empty())
+        .map(|word| word.split('-').map(capitalize).collect::<Vec<_>>().join("-"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Nom d'une personne : fiche de membre connue du SDK, sinon nom déjà vu,
+/// sinon nom tiré de l'identifiant.
+fn profile_name(profile: &TimelineDetails<Profile>, user: &UserId, names: &HashMap<String, String>) -> String {
     match profile {
         TimelineDetails::Ready(p) => p.display_name.clone(),
         _ => None,
     }
     .filter(|name| !name.is_empty())
-    .unwrap_or_else(|| localpart(user.as_str()))
+    .or_else(|| names.get(user.as_str()).cloned())
+    .unwrap_or_else(|| fallback_name(user.as_str()))
+}
+
+/// Nombre de réponses que le serveur joint à la racine d'un fil.
+fn bundled_thread_count<T>(raw: &Raw<T>) -> Option<u32> {
+    let unsigned: serde_json::Value = raw.get_field("unsigned").ok().flatten()?;
+    u32::try_from(unsigned.pointer("/m.relations/m.thread/count")?.as_u64()?).ok()
+}
+
+/// Corps HTML d'un message mis en forme ; rien pour un autre format ou un corps vide.
+fn html_body(formatted: &FormattedBody) -> Option<String> {
+    (formatted.format == MessageFormat::Html && !formatted.body.trim().is_empty()).then(|| formatted.body.clone())
+}
+
+/// Noms et avatars déjà connus, pour les personnes dont le SDK n'a pas la fiche.
+struct Known<'a> {
+    names: &'a HashMap<String, String>,
+    avatars: &'a HashMap<String, String>,
 }
 
 /// Traduit un élément de timeline du SDK en message pour l'interface.
-fn map_event(id: &str, event: &EventTimelineItem, own: &UserId) -> Option<Message> {
+/// `thread_counts` : nombres de réponses d'après le serveur (racine → nombre).
+fn map_event(
+    id: &str,
+    event: &EventTimelineItem,
+    own: &UserId,
+    known: &Known,
+    thread_counts: &HashMap<String, u32>,
+) -> Option<Message> {
+    let names = known.names;
     let mut thread = None;
     let mut edited = false;
+    let mut html = None;
     let (kind, body): (&'static str, String) = match event.content() {
         TimelineItemContent::MsgLike(msg) => {
-            thread = msg.thread_summary.as_ref().map(|summary| {
-                let latest = match &summary.latest_event {
+            // Le plus grand des trois comptes : celui du SDK (réponses vues
+            // passer), celui du serveur demandé à l'ouverture, celui joint à
+            // la racine quand elle a été chargée.
+            let summary = msg.thread_summary.as_ref();
+            let server = event.event_id().and_then(|id| thread_counts.get(id.as_str()).copied());
+            let bundled = summary.and_then(|_| event.original_json()).and_then(bundled_thread_count);
+            let count = [summary.map(|s| s.num_replies), server, bundled].into_iter().flatten().max().unwrap_or(0);
+            if count > 0 {
+                let latest = summary.and_then(|summary| match &summary.latest_event {
                     TimelineDetails::Ready(latest) => Some(latest),
                     _ => None,
-                };
-                ThreadInfo {
-                    count: summary.num_replies,
+                });
+                thread = Some(ThreadInfo {
+                    count,
                     latest_ts: latest.map(|e| u64::from(e.timestamp.0)),
-                    latest_sender: latest.map(|e| profile_name(&e.sender_profile, &e.sender)),
-                }
-            });
+                    latest_sender: latest.map(|e| profile_name(&e.sender_profile, &e.sender, names)),
+                });
+            }
             match &msg.kind {
                 MsgLikeKind::Message(message) => {
                     edited = message.is_edited();
+                    let formatted = match message.msgtype() {
+                        MessageType::Text(content) => content.formatted.as_ref(),
+                        MessageType::Notice(content) => content.formatted.as_ref(),
+                        MessageType::Emote(content) => content.formatted.as_ref(),
+                        _ => None,
+                    };
+                    html = formatted.and_then(html_body);
                     let kind = match message.msgtype() {
                         MessageType::Notice(_) => "notice",
                         MessageType::Emote(_) => "emote",
@@ -1228,7 +2004,8 @@ fn map_event(id: &str, event: &EventTimelineItem, own: &UserId) -> Option<Messag
             let who = change
                 .display_name()
                 .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| localpart(change.user_id().as_str()));
+                .or_else(|| names.get(change.user_id().as_str()).cloned())
+                .unwrap_or_else(|| fallback_name(change.user_id().as_str()));
             let what = match change.change()? {
                 MembershipChange::Joined | MembershipChange::InvitationAccepted => "a rejoint le canal",
                 MembershipChange::Left => "a quitté le canal",
@@ -1246,13 +2023,37 @@ fn map_event(id: &str, event: &EventTimelineItem, own: &UserId) -> Option<Messag
         Some(EventSendState::SendingFailed { .. }) => Some("failed"),
         _ => None,
     };
+    // Lecteurs arrêtés ici, les plus récents d'abord. L'auteur a forcément lu
+    // son message : on ne l'affiche pas, ni soi-même.
+    let mut receipts: Vec<_> = event
+        .read_receipts()
+        .iter()
+        .filter(|(user, _)| user.as_str() != own.as_str() && user.as_str() != event.sender().as_str())
+        .collect();
+    receipts.sort_by_key(|(_, receipt)| std::cmp::Reverse(receipt.ts));
+    let readers_count = receipts.len();
+    let readers = receipts
+        .into_iter()
+        .take(READERS_SHOWN)
+        .map(|(user, _)| Reader {
+            user_id: user.to_string(),
+            name: names.get(user.as_str()).cloned().unwrap_or_else(|| fallback_name(user.as_str())),
+            avatar: known.avatars.get(user.as_str()).cloned(),
+        })
+        .collect();
     Some(Message {
         id: id.to_owned(),
         event_id: event.event_id().map(|e| e.to_string()),
         sender: event.sender().to_string(),
-        sender_name: profile_name(event.sender_profile(), event.sender()),
+        sender_name: profile_name(event.sender_profile(), event.sender(), names),
+        sender_avatar: match event.sender_profile() {
+            TimelineDetails::Ready(profile) => profile.avatar_url.as_ref().map(|url| url.to_string()),
+            _ => None,
+        }
+        .or_else(|| known.avatars.get(event.sender().as_str()).cloned()),
         ts: u64::from(event.timestamp().0),
         body,
+        html,
         kind,
         own: event.is_own(),
         highlighted: event.is_highlighted(),
@@ -1268,5 +2069,39 @@ fn map_event(id: &str, event: &EventTimelineItem, own: &UserId) -> Option<Messag
             .collect(),
         thread,
         send_state,
+        readers,
+        readers_count,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readable_names_from_tchap_ids() {
+        let cases = [
+            ("@camille.durand-sg.social.gouv.fr:agent.social.tchap.gouv.fr", "Camille Durand"),
+            ("@leo.martin-roux-externes.sg.social.gouv.fr:agent.social.tchap.gouv.fr", "Leo Martin-Roux"),
+            ("@jeanne.petit-fabrique.social.gouv.fr:agent.social.tchap.gouv.fr", "Jeanne Petit"),
+            ("@alice:matrix.org", "alice"),
+            ("@sans-domaine:matrix.org", "sans-domaine"),
+        ];
+        for (user_id, expected) in cases {
+            assert_eq!(fallback_name(user_id), expected, "{user_id}");
+        }
+    }
+
+    #[test]
+    fn thread_count_bundled_by_the_server() {
+        let root: Raw<serde_json::Value> = Raw::from_json_string(
+            r#"{"type":"m.room.message","event_id":"$a","unsigned":{"m.relations":{"m.thread":{"count":3,"current_user_participated":true}}}}"#
+                .to_owned(),
+        )
+        .unwrap();
+        assert_eq!(bundled_thread_count(&root), Some(3));
+        let plain: Raw<serde_json::Value> =
+            Raw::from_json_string(r#"{"type":"m.room.message","event_id":"$b","unsigned":{"age":12}}"#.to_owned()).unwrap();
+        assert_eq!(bundled_thread_count(&plain), None);
+    }
 }

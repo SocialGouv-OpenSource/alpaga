@@ -13,7 +13,8 @@ export function initials(name: string): string {
   const all = name
     .replace(/^[#@!]/, "")
     .split(/[\s._'’:-]+/)
-    .filter(Boolean);
+    // Un mot sans lettre ni chiffre (tiret long, « & »…) ne donne pas d’initiale.
+    .filter((w) => /[\p{L}\p{N}]/u.test(w));
   const significant = all.filter((w) => !SMALL_WORDS.has(w.toLowerCase()));
   const words = significant.length ? significant : all;
   if (words.length === 0) return "?";
@@ -50,6 +51,12 @@ export function formatRelative(ts: number): string {
 }
 
 export const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
+
+/** « Julie, Karim et Sophie ». */
+export function frenchList(items: string[]): string {
+  if (items.length < 2) return items.join("");
+  return `${items.slice(0, -1).join(", ")} et ${items[items.length - 1]}`;
+}
 
 export const sameDay = (a: number, b: number) => startOfDay(new Date(a)) === startOfDay(new Date(b));
 

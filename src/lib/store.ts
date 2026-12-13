@@ -2,15 +2,20 @@
 
 import { useSyncExternalStore } from "react";
 import { createDemoBackend } from "./demo";
-import { errorText } from "./format";
+import { errorText, fold } from "./format";
 import { isTauri } from "./links";
 import { createTauriBackend } from "./tauri";
 import type {
   Backend,
   BrowseItem,
   Channel,
+  MemberRole,
+  Members,
   Message,
   NewChannel,
+  Person,
+  NotificationPrefs,
+  RoomSettings,
   RoomsUpdate,
   SessionState,
   Team,
@@ -26,8 +31,9 @@ export type Rhs =
   | { kind: "thread"; roomId: string; rootId: string }
   | { kind: "search" }
   | { kind: "mentions" }
-  | { kind: "saved" };
-export type Modal = null | "switcher" | "browse" | "create";
+  | { kind: "saved" }
+  | { kind: "members"; scope: "channel" | "team" };
+export type Modal = null | "switcher" | "browse" | "create" | "invite" | "settings" | "notifications";
 
 export interface TimelineState {
   items: Message[];
@@ -42,6 +48,8 @@ export interface SavedMessage {
   threadRoot: string | null;
   sender: string;
   senderName: string;
+  /** Absent des enregistrements faits avant l’arrivée des avatars. */
+  senderAvatar?: string | null;
   body: string;
   ts: number;
 }
@@ -49,6 +57,7 @@ export interface SavedMessage {
 export interface RailTeam {
   id: string;
   name: string;
+  avatar: string | null;
   memberCount: number | null;
 }
 
@@ -66,6 +75,8 @@ export interface State {
   view: "channel" | "threads";
   rhs: Rhs;
   modal: Modal;
+  /** Canal ou équipe visé par « Inviter » et « Paramètres » (null : le canal ouvert). */
+  modalRoom: string | null;
   collapsed: Record<string, boolean>;
   drafts: Record<string, string>;
   saved: SavedMessage[];
@@ -73,6 +84,8 @@ export interface State {
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
   verification: VerificationUpdate | null;
+  /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
+  membersVersion: number;
   toast: string | null;
 }
 
@@ -101,6 +114,11 @@ function persist(key: string, value: unknown) {
 }
 
 let backend: Backend = isTauri() ? createTauriBackend() : createDemoBackend();
+
+/** Adresse d’image d’un avatar `mxc://` ; rien si l’on garde les initiales. */
+export function avatarSrc(mxc: string | null | undefined): string | undefined {
+  return (mxc && backend.avatarSrc(mxc)) || undefined;
+}
 let unbind: (() => void) | null = null;
 let pendingOpen: string | null = null;
 
@@ -118,12 +136,14 @@ let state: State = {
   view: "channel",
   rhs: null,
   modal: null,
+  modalRoom: null,
   collapsed: load(COLLAPSED_KEY, {}),
   drafts: {},
   saved: load(SAVED_KEY, []),
   threadSeen: load(THREADS_KEY, {}),
   showRecovery: false,
   verification: null,
+  membersVersion: 0,
   toast: null,
 };
 
@@ -141,6 +161,16 @@ export const getState = () => state;
 export function setState(patch: Partial<State> | ((s: State) => Partial<State>)) {
   state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
   listeners.forEach((listener) => listener());
+  syncActiveRoom();
+}
+
+/** Canal à l’écran, transmis au moteur : pas de notification pour lui. */
+let sentActiveRoom: string | null | undefined;
+function syncActiveRoom() {
+  const active = state.view === "channel" ? state.channelId : null;
+  if (active === sentActiveRoom) return;
+  sentActiveRoom = active;
+  void backend.setActiveRoom(active).catch(() => {});
 }
 
 export function useStore<T>(selector: (s: State) => T): T {
@@ -152,15 +182,18 @@ export const tlKey = (roomId: string, threadRoot: string | null) => (threadRoot 
 // ------------------------------------------------------------------ dérivés
 
 const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
-export const byName = (a: Channel, b: Channel) => collator.compare(a.name, b.name);
+/** Salon « Général » d'un espace : toujours en tête, comme la place publique de Mattermost. */
+export const isGeneral = (c: Channel) => /^#?\s*general\b/.test(fold(c.name));
+export const byName = (a: Channel, b: Channel) =>
+  Number(isGeneral(b)) - Number(isGeneral(a)) || collator.compare(a.name, b.name);
 export const byRecency = (a: Channel, b: Channel) => a.order - b.order;
 export const isDirect = (c: Channel) => c.kind === "dm" || c.kind === "group";
 
 export function railTeams(teams: Team[], channels: Channel[]): RailTeam[] {
-  const list: RailTeam[] = teams.map((t) => ({ id: t.id, name: t.name, memberCount: t.memberCount }));
+  const list: RailTeam[] = teams.map((t) => ({ id: t.id, name: t.name, avatar: t.avatar, memberCount: t.memberCount }));
   const orphans = channels.some((c) => c.teamIds.length === 0 && !isDirect(c));
   if (orphans || list.length === 0)
-    list.push({ id: OTHER_TEAM, name: teams.length ? "Autres canaux" : "Mes canaux", memberCount: null });
+    list.push({ id: OTHER_TEAM, name: teams.length ? "Autres canaux" : "Mes canaux", avatar: null, memberCount: null });
   return list;
 }
 
@@ -232,7 +265,6 @@ function onSession(session: SessionState) {
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
   if (session.kind === "loggedOut") {
-    updateBadge([]);
     setState({
       teams: [],
       channels: [],
@@ -247,18 +279,8 @@ function onSession(session: SessionState) {
   }
 }
 
-let lastBadge = -1;
-function updateBadge(channels: Channel[]) {
-  const count = channels.reduce((n, c) => n + (isDirect(c) && (c.unread || c.mentions) ? Math.max(1, c.mentions) : c.mentions), 0);
-  if (count === lastBadge || !backend.setBadge) return;
-  lastBadge = count;
-  // Windows n'a pas de pastille numérique : l'appel échoue sans conséquence.
-  void backend.setBadge(count).catch(() => {});
-}
-
 function onRooms(update: RoomsUpdate) {
   setState({ teams: update.teams, channels: update.channels });
-  updateBadge(update.channels);
   if (pendingOpen && update.channels.some((c) => c.id === pendingOpen && !c.invited)) {
     const id = pendingOpen;
     pendingOpen = null;
@@ -313,7 +335,14 @@ async function bind() {
     timeline: onTimeline,
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
     verification: (update) => setState({ verification: update }),
+    openRoom: openFromNotification,
   });
+}
+
+/** Clic sur une notification : le canal s’ouvre, dès qu’il est connu. */
+function openFromNotification(roomId: string) {
+  if (state.channels.some((c) => c.id === roomId)) void openChannel(roomId, true);
+  else pendingOpen = roomId;
 }
 
 // ------------------------------------------------------------------ actions
@@ -342,6 +371,7 @@ function switchBackend(next: Backend) {
   unbind?.();
   unbind = null;
   backend = next;
+  sentActiveRoom = undefined;
   setState({
     mode: next.mode,
     session: { kind: "loading" },
@@ -517,9 +547,20 @@ export function openPanel(kind: "search" | "mentions" | "saved") {
   setState({ rhs: { kind } });
 }
 
+/** Ouvre la liste des membres du canal ouvert ou de l’équipe ; un second clic la ferme. */
+export function openMembers(scope: "channel" | "team", toggle = true) {
+  const rhs = state.rhs;
+  if (rhs?.kind === "members" && rhs.scope === scope) {
+    if (toggle) closeRhs();
+    return;
+  }
+  closeRhs();
+  setState({ rhs: { kind: "members", scope } });
+}
+
 export const showThreads = () => setState({ view: "threads" });
-export const openModal = (modal: Modal) => setState({ modal });
-export const closeModal = () => setState({ modal: null });
+export const openModal = (modal: Modal, room: string | null = null) => setState({ modal, modalRoom: room });
+export const closeModal = () => setState({ modal: null, modalRoom: null });
 
 export function toggleSection(id: string) {
   setState((s) => {
@@ -579,7 +620,19 @@ export function toggleSaved(roomId: string, threadRoot: string | null, m: Messag
     const key = savedKey(m);
     const saved = s.saved.some((x) => x.key === key)
       ? s.saved.filter((x) => x.key !== key)
-      : [{ key, roomId, threadRoot, sender: m.sender, senderName: m.senderName, body: m.body, ts: m.ts }, ...s.saved];
+      : [
+          {
+            key,
+            roomId,
+            threadRoot,
+            sender: m.sender,
+            senderName: m.senderName,
+            senderAvatar: m.senderAvatar,
+            body: m.body,
+            ts: m.ts,
+          },
+          ...s.saved,
+        ];
     persist(SAVED_KEY, saved);
     return { saved };
   });
@@ -621,6 +674,75 @@ export async function declineInvite(roomId: string) {
 }
 
 export const canCreateChannels = () => typeof backend.createChannel === "function";
+
+export const loadMembers = (roomId: string): Promise<Members> => backend.members(roomId);
+export const searchPeople = (term: string): Promise<Person[]> => backend.searchPeople(term);
+
+/** Invite une personne. Renvoie le message d’erreur, ou null si l’invitation est partie. */
+export async function invitePerson(roomId: string, person: Person): Promise<string | null> {
+  try {
+    await backend.invite(roomId, person);
+    setState((s) => ({ membersVersion: s.membersVersion + 1 }));
+    return null;
+  } catch (e) {
+    return errorText(e);
+  }
+}
+
+/** Change le rôle d’un membre. Renvoie le message d’erreur, ou null. */
+export async function setMemberRole(roomId: string, userId: string, role: MemberRole): Promise<string | null> {
+  try {
+    await backend.setRole(roomId, userId, role);
+    setState((s) => ({ membersVersion: s.membersVersion + 1 }));
+    return null;
+  } catch (e) {
+    return errorText(e);
+  }
+}
+
+/** Retire un membre ou annule son invitation. Renvoie le message d’erreur, ou null. */
+export async function removeMember(roomId: string, userId: string): Promise<string | null> {
+  try {
+    await backend.removeMember(roomId, userId);
+    setState((s) => ({ membersVersion: s.membersVersion + 1 }));
+    return null;
+  } catch (e) {
+    return errorText(e);
+  }
+}
+
+export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backend.roomSettings(roomId);
+
+export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
+export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+export const sendTestNotification = (): Promise<void> => backend.testNotification();
+
+/** Enregistre le nom et la description ; l’écran suit sans attendre la synchronisation. */
+export async function saveRoomSettings(roomId: string, name: string, topic: string): Promise<string | null> {
+  try {
+    await backend.updateRoomSettings(roomId, name, topic);
+    const [n, t] = [name.trim(), topic.trim()];
+    setState((s) => ({
+      teams: s.teams.map((x) => (x.id === roomId ? { ...x, name: n } : x)),
+      channels: s.channels.map((c) => (c.id === roomId ? { ...c, name: n, topic: t } : c)),
+    }));
+    return null;
+  } catch (e) {
+    return errorText(e);
+  }
+}
+
+/** Ouvre le canal aux externes (définitif). */
+export async function openToExternals(roomId: string): Promise<boolean> {
+  try {
+    await backend.openToExternals(roomId);
+    setState((s) => ({ membersVersion: s.membersVersion + 1 }));
+    return true;
+  } catch (e) {
+    notify(errorText(e));
+    return false;
+  }
+}
 
 export async function createChannel(input: NewChannel): Promise<boolean> {
   if (!backend.createChannel) return false;

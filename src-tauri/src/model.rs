@@ -17,7 +17,7 @@ pub enum SessionState {
     /// Cette session doit être déverrouillée avec la clé de récupération.
     NeedsRecovery { user_id: String, error: Option<String> },
     /// Prêt.
-    Ready { user_id: String, display_name: String, verified: bool },
+    Ready { user_id: String, display_name: String, avatar: Option<String>, verified: bool },
 }
 
 /// Un emoji de la comparaison, lors de la vérification depuis un autre appareil.
@@ -56,6 +56,8 @@ pub enum VerificationUpdate {
 pub struct Team {
     pub id: String,
     pub name: String,
+    /// Avatar de l'espace (adresse `mxc://`).
+    pub avatar: Option<String>,
     pub member_count: u64,
     /// L'utilisateur peut y ranger un nouveau canal (droit d'envoyer `m.space.child` ;
     /// sur Tchap, réservé par défaut aux administrateurs de l'espace).
@@ -84,6 +86,8 @@ pub struct Channel {
     /// Espaces de premier niveau qui contiennent ce salon.
     pub team_ids: Vec<String>,
     pub name: String,
+    /// Avatar du salon ; pour un message direct, celui de l'autre personne.
+    pub avatar: Option<String>,
     /// `team` (ouvert aux membres de l'espace), `invite`, `forum`, `dm` ou `group`.
     pub kind: &'static str,
     /// Pour un message direct : l'identifiant de l'autre personne.
@@ -125,6 +129,15 @@ pub struct ThreadInfo {
     pub latest_sender: Option<String>,
 }
 
+/// Personne qui a lu un message (son dernier accusé de lecture porte dessus).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reader {
+    pub user_id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
@@ -133,8 +146,13 @@ pub struct Message {
     pub event_id: Option<String>,
     pub sender: String,
     pub sender_name: String,
+    pub sender_avatar: Option<String>,
     pub ts: u64,
     pub body: String,
+    /// Mise en forme HTML du message (titres, listes, tableaux, mentions…),
+    /// déjà nettoyée par le SDK, sans la citation des réponses. Absente pour
+    /// un texte sans mise en forme.
+    pub html: Option<String>,
     /// `text`, `notice`, `emote`, `image`, `file`, `video`, `audio`, `utd`,
     /// `redacted`, `membership` ou `other`.
     pub kind: &'static str,
@@ -145,6 +163,11 @@ pub struct Message {
     pub thread: Option<ThreadInfo>,
     /// `sending` ou `failed` tant que le message n'est pas parti.
     pub send_state: Option<&'static str>,
+    /// Lecteurs arrêtés sur ce message, les plus récents d'abord (les premiers
+    /// seulement), hors soi-même et l'auteur.
+    pub readers: Vec<Reader>,
+    /// Nombre total de ces lecteurs.
+    pub readers_count: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -168,10 +191,71 @@ pub struct RoomMeta {
 pub struct BrowseItem {
     pub id: String,
     pub name: String,
+    pub avatar: Option<String>,
     pub topic: String,
     pub member_count: u64,
     pub joined: bool,
     /// `team`, `invite` ou `space`.
     pub kind: &'static str,
     pub via: Vec<String>,
+}
+
+/// Membre d'un canal (panneau « Membres »).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Member {
+    pub user_id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    /// `admin` (niveau 100), `moderator` (50) ou `member`.
+    pub role: &'static str,
+    /// Invité, pas encore entré.
+    pub invited: bool,
+    /// Compte du serveur des externes de Tchap.
+    pub external: bool,
+    /// L'utilisateur peut changer le rôle de ce membre.
+    pub can_change_role: bool,
+    /// L'utilisateur peut retirer ce membre (ou annuler son invitation).
+    pub can_remove: bool,
+}
+
+/// Membres d'un canal ou d'une équipe et ce que l'utilisateur peut y faire.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Members {
+    pub members: Vec<Member>,
+    /// Droit d'inviter (sur Tchap, modérateurs et administrateurs par défaut).
+    pub can_invite: bool,
+    /// Le canal accepte les externes (règle Tchap `unrestricted`).
+    pub external_allowed: bool,
+    /// Conversation privée Tchap (règle `direct`) : elle reste à deux.
+    pub direct: bool,
+    /// L'utilisateur peut ouvrir le canal aux externes (choix définitif).
+    pub can_open_to_externals: bool,
+    /// Rôle de l'utilisateur lui-même.
+    pub my_role: &'static str,
+}
+
+/// Nom et description d'un canal ou d'une équipe, et droit de les modifier.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomSettings {
+    pub name: String,
+    pub topic: String,
+    pub can_edit_name: bool,
+    pub can_edit_topic: bool,
+}
+
+/// Personne trouvée dans l'annuaire Tchap, ou par son adresse e-mail.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    /// Identifiant Matrix ; absent pour une adresse e-mail sans compte Tchap.
+    pub user_id: Option<String>,
+    pub name: String,
+    pub avatar: Option<String>,
+    /// Adresse e-mail, quand la recherche en était une.
+    pub email: Option<String>,
+    /// Compte (ou adresse) du serveur des externes.
+    pub external: bool,
 }

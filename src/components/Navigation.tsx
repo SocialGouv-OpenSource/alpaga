@@ -1,6 +1,6 @@
 // Barre des équipes (espaces Tchap) et barre latérale des canaux.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { colorFor, initials, plural } from "../lib/format";
 import {
   byName,
@@ -11,6 +11,7 @@ import {
   knownThreads,
   logout,
   openChannel,
+  openMembers,
   openModal,
   openPanel,
   OTHER_TEAM,
@@ -25,6 +26,7 @@ import {
 import type { Channel } from "../lib/types";
 import {
   IconAt,
+  IconBell,
   IconBookmark,
   IconChevron,
   IconGrid,
@@ -33,9 +35,12 @@ import {
   IconPen,
   IconPlus,
   IconSearch,
+  IconSettings,
   IconThreads,
+  IconUserPlus,
+  IconUsers,
 } from "./icons";
-import { Avatar, ChannelIcon } from "./ui";
+import { Avatar, AvatarImage, ChannelIcon, useMenu } from "./ui";
 
 export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -65,6 +70,7 @@ export function TeamRail() {
             onClick={() => selectTeam(t.id)}
           >
             {t.id === OTHER_TEAM ? "…" : initials(t.name)}
+            <AvatarImage avatar={t.avatar} />
             {mentions > 0 ? (
               <span className="badge rail-badge">{mentions}</span>
             ) : (
@@ -79,25 +85,11 @@ export function TeamRail() {
   );
 }
 
+/** Menu déroulant : se ferme au clic à l’extérieur ou sur Échap. */
 function UserMenu() {
   const session = useStore((s) => s.session);
   const mode = useStore((s) => s.mode);
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", esc);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", esc);
-    };
-  }, [open]);
+  const { open, setOpen, ref } = useMenu();
 
   if (session.kind !== "ready") return null;
   return (
@@ -110,7 +102,7 @@ function UserMenu() {
         title={session.displayName}
         onClick={() => setOpen(!open)}
       >
-        <Avatar id={session.userId} name={session.displayName} size={36} />
+        <Avatar id={session.userId} name={session.displayName} size={36} avatar={session.avatar} />
       </button>
       {open && (
         <div className="menu" role="menu">
@@ -140,11 +132,66 @@ function UserMenu() {
             className="menu-item"
             onClick={() => {
               setOpen(false);
+              openModal("notifications");
+            }}
+          >
+            <IconBell />
+            Notifications
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false);
               void logout();
             }}
           >
             <IconLogout />
             {mode === "demo" ? "Quitter la démo" : "Se déconnecter"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Menu de l’équipe, sous son nom, comme dans Mattermost. */
+function TeamMenu({ teamId, name, sub }: { teamId: string; name: string; sub: string }) {
+  const { open, setOpen, ref } = useMenu();
+  const pick = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
+  return (
+    <div ref={ref} className="team-menu">
+      <button
+        type="button"
+        className="side-team"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Gérer l’équipe"
+        onClick={() => setOpen(!open)}
+      >
+        <span className="side-title team-name">
+          <span className="ellipsis">{name}</span>
+          <IconChevron />
+        </span>
+        <span className="side-sub ellipsis">{sub}</span>
+      </button>
+      {open && (
+        <div className="menu menu-team" role="menu" aria-label={`Équipe ${name}`}>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("invite", teamId))}>
+            <IconUserPlus />
+            Inviter des personnes
+          </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openMembers("team", false))}>
+            <IconUsers />
+            Membres de l’équipe
+          </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("settings", teamId))}>
+            <IconSettings />
+            Paramètres de l’équipe
           </button>
         </div>
       )}
@@ -265,14 +312,19 @@ export function Sidebar() {
   return (
     <aside className="side" aria-label="Navigation">
       <div className="side-head">
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="side-title ellipsis">{team?.name ?? "Causerie"}</div>
-          <div className="side-sub">
-            {team && team.memberCount !== null
-              ? `Espace Tchap · ${plural(team.memberCount, "membre", "membres")}`
-              : "Salons rangés dans aucun espace"}
+        {team && team.memberCount !== null ? (
+          <TeamMenu
+            key={team.id}
+            teamId={team.id}
+            name={team.name}
+            sub={`Espace Tchap · ${plural(team.memberCount, "membre", "membres")}`}
+          />
+        ) : (
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="side-title ellipsis">{team?.name ?? "Causerie"}</div>
+            <div className="side-sub">Salons rangés dans aucun espace</div>
           </div>
-        </div>
+        )}
         <button
           type="button"
           className="side-square"

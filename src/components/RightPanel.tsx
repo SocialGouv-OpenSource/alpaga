@@ -1,13 +1,17 @@
-// Panneau de droite : fil de discussion, recherche, mentions, messages enregistrés.
+// Panneau de droite : fil de discussion, recherche, mentions, messages enregistrés, membres.
 
-import { useMemo, useState, type ReactNode } from "react";
-import { fold, formatTime, plainPreview, plural } from "../lib/format";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { errorText, fold, formatTime, plainPreview, plural } from "../lib/format";
 import {
   channelTitle,
   closeRhs,
   getState,
   loadedMessages,
+  loadMembers,
   openChannel,
+  openModal,
+  removeMember,
+  setMemberRole,
   openThread,
   removeSaved,
   send,
@@ -16,9 +20,9 @@ import {
   useStore,
   type State,
 } from "../lib/store";
-import type { Message } from "../lib/types";
+import type { Member, MemberRole, Members, Message } from "../lib/types";
 import { Composer } from "./Composer";
-import { IconClose, IconLock } from "./icons";
+import { IconClose, IconLock, IconMore } from "./icons";
 import { FollowScroller, MessageItem, MessageRows } from "./Messages";
 import { Avatar } from "./ui";
 
@@ -71,13 +75,14 @@ interface ResultProps {
   threadRoot: string | null;
   senderId: string;
   senderName: string;
+  senderAvatar?: string | null;
   ts: number;
   body: string;
   query?: string;
   extra?: ReactNode;
 }
 
-function Result({ roomId, threadRoot, senderId, senderName, ts, body, query = "", extra }: ResultProps) {
+function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, body, query = "", extra }: ResultProps) {
   const label = useStore((s) => where(s, roomId));
   const open = () => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true));
   return (
@@ -88,7 +93,7 @@ function Result({ roomId, threadRoot, senderId, senderName, ts, body, query = ""
           {threadRoot ? " · dans un fil" : ""}
         </span>
         <span className="result-row">
-          <Avatar id={senderId} name={senderName} size={28} />
+          <Avatar id={senderId} name={senderName} size={28} avatar={senderAvatar} />
           <span style={{ display: "block", minWidth: 0 }}>
             <span style={{ display: "block" }}>
               <span style={{ fontWeight: 700 }}>{senderName}</span>{" "}
@@ -194,6 +199,7 @@ function SearchPanel() {
             threadRoot={threadRoot}
             senderId={m.sender}
             senderName={m.senderName}
+            senderAvatar={m.senderAvatar}
             ts={m.ts}
             body={m.body}
             query={query.trim()}
@@ -248,6 +254,7 @@ function MentionsPanel() {
             threadRoot={threadRoot}
             senderId={m.sender}
             senderName={m.senderName}
+            senderAvatar={m.senderAvatar}
             ts={m.ts}
             body={m.body}
           />
@@ -274,6 +281,7 @@ function SavedPanel() {
             threadRoot={x.threadRoot}
             senderId={x.sender}
             senderName={x.senderName}
+            senderAvatar={x.senderAvatar}
             ts={x.ts}
             body={x.body}
             extra={
@@ -298,6 +306,224 @@ function SavedPanel() {
   );
 }
 
+const ROLE_LABEL: Record<MemberRole, string> = { admin: "Admin", moderator: "Modérateur", member: "" };
+const ROLE_ACTION: Record<MemberRole, string> = {
+  admin: "Nommer administrateur",
+  moderator: "Nommer modérateur",
+  member: "Repasser simple membre",
+};
+
+function MemberRow({
+  m,
+  me,
+  roomId,
+  team,
+  myRole,
+}: {
+  m: Member;
+  me: boolean;
+  roomId: string;
+  team: boolean;
+  myRole: MemberRole;
+}) {
+  const [open, setOpen] = useState(false);
+  // Nommer un administrateur et retirer quelqu’un se confirment d’un second clic.
+  const [confirm, setConfirm] = useState<null | "admin" | "remove">(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const roles = (["admin", "moderator", "member"] as MemberRole[]).filter(
+    (r) => r !== m.role && (r !== "admin" || myRole === "admin"),
+  );
+  const removeLabel = m.invited ? "Annuler l’invitation" : team ? "Retirer de l’équipe" : "Retirer du canal";
+
+  const run = async (action: () => Promise<string | null>) => {
+    setBusy(true);
+    setError(null);
+    const failure = await action();
+    setBusy(false);
+    if (failure) setError(failure);
+    else {
+      setOpen(false);
+      setConfirm(null);
+    }
+  };
+  const changeRole = (role: MemberRole) => {
+    if (role === "admin" && confirm !== "admin") setConfirm("admin");
+    else void run(() => setMemberRole(roomId, m.userId, role));
+  };
+  const remove = () => {
+    if (confirm !== "remove") setConfirm("remove");
+    else void run(() => removeMember(roomId, m.userId));
+  };
+
+  return (
+    <div className={`member${open ? " open" : ""}`}>
+      <div className="member-row" title={m.userId}>
+        <Avatar id={m.userId} name={m.name} size={28} avatar={m.avatar} />
+        <span className="member-name ellipsis">
+          {m.name}
+          {me && <span className="msg-time"> (vous)</span>}
+        </span>
+        {m.external && (
+          <span className="ext-tag" title="Compte externe">
+            EXT
+          </span>
+        )}
+        {m.role !== "member" && <span className="role-tag">{ROLE_LABEL[m.role]}</span>}
+        {(m.canChangeRole || m.canRemove) && (
+          <button
+            type="button"
+            className="member-more"
+            aria-label={`Gérer ${m.name}`}
+            aria-expanded={open}
+            title="Gérer ce membre"
+            onClick={() => {
+              setOpen(!open);
+              setConfirm(null);
+              setError(null);
+            }}
+          >
+            <IconMore />
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="member-actions">
+          {m.canChangeRole &&
+            !m.invited &&
+            roles.map((role) => (
+              <button
+                key={role}
+                type="button"
+                className={`btn btn-sm ${role === "admin" && confirm === "admin" ? "btn-primary" : "btn-secondary"}`}
+                disabled={busy}
+                onClick={() => changeRole(role)}
+              >
+                {role === "admin" && confirm === "admin" ? "Confirmer : nommer administrateur" : ROLE_ACTION[role]}
+              </button>
+            ))}
+          {m.canRemove && (
+            <button
+              type="button"
+              className={`btn btn-sm ${confirm === "remove" ? "btn-danger" : "btn-secondary"}`}
+              disabled={busy}
+              onClick={remove}
+            >
+              {confirm === "remove" ? `Confirmer : ${removeLabel.toLowerCase()}` : removeLabel}
+            </button>
+          )}
+          {confirm === "admin" && (
+            <p className="member-note">Sans retour pour vous : un administrateur ne peut pas en rétrograder un autre.</p>
+          )}
+          {confirm === "remove" && team && !m.invited && (
+            <p className="member-note">La personne reste dans les canaux de l’équipe qu’elle a déjà rejoints.</p>
+          )}
+          {error && <div className="row-error">{error}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MembersPanel({ scope }: { scope: "channel" | "team" }) {
+  const team = scope === "team";
+  const roomId = useStore((s) =>
+    team ? (s.teams.some((t) => t.id === s.teamId) ? s.teamId : null) : s.channelId,
+  );
+  const title = useStore((s) => {
+    if (team) return s.teams.find((t) => t.id === s.teamId)?.name ?? "";
+    const c = s.channels.find((x) => x.id === s.channelId);
+    return c ? channelTitle(c) : "";
+  });
+  const myId = useStore((s) => ("userId" in s.session ? s.session.userId : ""));
+  const version = useStore((s) => s.membersVersion);
+  const [data, setData] = useState<{ roomId: string; members: Members } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (!roomId) return;
+    let alive = true;
+    setError(null);
+    loadMembers(roomId).then(
+      (members) => alive && setData({ roomId, members }),
+      (e) => alive && setError(errorText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [roomId, version]);
+
+  const info = data?.roomId === roomId ? data.members : null;
+  const q = fold(query.trim());
+  const shown = (info?.members ?? []).filter((m) => !q || fold(m.name).includes(q) || m.userId.includes(q));
+  const present = shown.filter((m) => !m.invited);
+  const invited = shown.filter((m) => m.invited);
+  const row = (m: Member) =>
+    roomId &&
+    info && <MemberRow key={m.userId} m={m} me={m.userId === myId} roomId={roomId} team={team} myRole={info.myRole} />;
+
+  return (
+    <Panel title={team ? "Membres de l’équipe" : "Membres"} sub={title}>
+      {!roomId ? (
+        <p className="empty">
+          {team ? "Ces salons ne sont rangés dans aucune équipe." : "Ouvrez un canal pour voir ses membres."}
+        </p>
+      ) : (
+        <>
+          <div className="rhs-search">
+            <input
+              className="field"
+              type="search"
+              value={query}
+              aria-label="Filtrer les membres"
+              placeholder="Filtrer les membres"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {info?.canInvite && (
+              <button
+                type="button"
+                className="btn btn-primary members-invite"
+                onClick={() => openModal("invite", roomId)}
+              >
+                Inviter des personnes
+              </button>
+            )}
+            {info && !info.canInvite && (
+              <div className="rhs-note">
+                {info.direct
+                  ? "Sur Tchap, une conversation privée reste à deux. Pour échanger à plusieurs, créez un canal."
+                  : `Seuls les modérateurs et les administrateurs ${team ? "de cette équipe" : "de ce canal"} peuvent y inviter.`}
+              </div>
+            )}
+          </div>
+          <div className="rhs-list">
+            {!info && !error && (
+              <div className="history-status">
+                <div className="spinner" style={{ margin: "8px auto" }} />
+              </div>
+            )}
+            {error && <p className="empty">Impossible de lire les membres : {error}</p>}
+            {info && (
+              <>
+                <div className="members-group">{plural(present.length, "membre", "membres")}</div>
+                {present.map(row)}
+                {invited.length > 0 && (
+                  <>
+                    <div className="members-group">Invités, pas encore entrés</div>
+                    {invited.map(row)}
+                  </>
+                )}
+                {shown.length === 0 && <p className="empty">Aucun membre ne correspond.</p>}
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </Panel>
+  );
+}
+
 export function RightPanel() {
   const rhs = useStore((s) => s.rhs);
   if (!rhs) return null;
@@ -310,5 +536,7 @@ export function RightPanel() {
       return <MentionsPanel />;
     case "saved":
       return <SavedPanel />;
+    case "members":
+      return <MembersPanel key={rhs.scope} scope={rhs.scope} />;
   }
 }

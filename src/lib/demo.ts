@@ -5,12 +5,19 @@ import type {
   BackendEvents,
   BrowseItem,
   Channel,
+  Member,
+  MemberRole,
+  Members,
   Message,
   NewChannel,
+  NotificationPrefs,
+  Person,
+  RoomSettings,
   SessionState,
   Team,
   ThreadInfo,
 } from "./types";
+import { fold } from "./format";
 import { SAS_EMOJIS } from "./sas";
 
 const ME = "@vous:demo";
@@ -26,10 +33,91 @@ const PEOPLE: Record<string, string> = {
   me: "Vous",
 };
 
+/** Quelques personnes ont une photo ; les autres gardent leurs initiales. */
+const WITH_PHOTO = new Set(["jm", "kb", "nh"]);
+const avatarOf = (who: string) => (WITH_PHOTO.has(who) ? `mxc://demo/${who}` : null);
+const avatarOfUser = (userId: string | null | undefined) => avatarOf(userId?.match(/^@([^:]+):demo$/)?.[1] ?? "");
+
+/** Image fictive d’un avatar de démonstration : portrait stylisé ou motif. */
+function demoAvatar(key: string): string {
+  const colors: Record<string, [string, string]> = {
+    jm: ["#f6d365", "#fda085"],
+    kb: ["#84fab0", "#8fd3f4"],
+    nh: ["#a18cd1", "#fbc2eb"],
+    atlas: ["#4facfe", "#00c6fb"],
+    cafe: ["#c79081", "#dfa579"],
+  };
+  const [from, to] = colors[key] ?? ["#cfd9df", "#e2ebf0"];
+  const shape =
+    key in PEOPLE
+      ? '<circle cx="48" cy="38" r="17" fill="#fff" fill-opacity=".9"/><path d="M14 96c2-22 16-34 34-34s32 12 34 34z" fill="#fff" fill-opacity=".9"/>'
+      : '<path d="M48 20l28 50H20z" fill="#fff" fill-opacity=".85"/>';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs><rect width="96" height="96" fill="url(#g)"/>${shape}</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/** Annuaire fictif pour la recherche de personnes. */
+const DIRECTORY: Person[] = [
+  ...Object.entries(PEOPLE)
+    .filter(([id]) => id !== "me")
+    .map(([id, name]) => ({ userId: `@${id}:demo`, name, avatar: avatarOf(id), email: null, external: false })),
+  { userId: "@camille.roux:demo", name: "Camille Roux", avatar: null, email: null, external: false },
+  { userId: "@antoine.bernard:demo", name: "Antoine Bernard", avatar: null, email: null, external: false },
+  { userId: "@elodie.fontaine:demo", name: "Élodie Fontaine", avatar: null, email: null, external: false },
+  { userId: "@paul.durand:externe.demo", name: "Paul Durand (prestataire)", avatar: null, email: null, external: true },
+];
+
+/** Membre fictif ; les droits sur lui se calculent à la lecture. */
+type Seat = Omit<Member, "canChangeRole" | "canRemove">;
+
+/** Membres fictifs, créés à la première lecture de chaque canal ou équipe. */
+const roster: Record<string, Seat[]> = {};
+
+function seatsOf(id: string, count: number, myRole: MemberRole, withExternal: boolean): Seat[] {
+  if (!roster[id]) {
+    const others = Object.keys(PEOPLE)
+      .filter((p) => p !== "me")
+      .slice(0, Math.max(1, Math.min(6, count - 1)));
+    roster[id] = [
+      { userId: ME, name: "Vous", avatar: null, role: myRole, invited: false, external: false },
+      ...others.map((p, i) => ({
+        userId: `@${p}:demo`,
+        name: PEOPLE[p],
+        avatar: avatarOf(p),
+        role: (i === 0 ? "moderator" : "member") as MemberRole,
+        invited: false,
+        external: false,
+      })),
+      ...(withExternal
+        ? [
+            {
+              userId: "@paul.durand:externe.demo",
+              name: "Paul Durand (prestataire)",
+              avatar: null,
+              role: "member" as MemberRole,
+              invited: false,
+              external: true,
+            },
+          ]
+        : []),
+    ];
+  }
+  return roster[id];
+}
+
+const RANK: Record<MemberRole, number> = { admin: 2, moderator: 1, member: 0 };
+
+const teamTopics: Record<string, string> = {
+  "!dn:demo": "Espace de la direction du numérique",
+  "!atlas:demo": "Refonte du portail des démarches",
+};
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const TEAMS: Team[] = [
-  { id: "!dn:demo", name: "Direction du numérique", memberCount: 186, canAddChannels: true },
-  { id: "!atlas:demo", name: "Projet Atlas", memberCount: 34, canAddChannels: true },
-  { id: "!dev:demo", name: "Communauté dev", memberCount: 152, canAddChannels: false },
+  { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
+  { id: "!atlas:demo", name: "Projet Atlas", avatar: "mxc://demo/atlas", memberCount: 34, canAddChannels: true },
+  { id: "!dev:demo", name: "Communauté dev", avatar: null, memberCount: 152, canAddChannels: false },
 ];
 
 type Seed = Partial<Channel> & Pick<Channel, "id" | "name" | "kind">;
@@ -49,6 +137,7 @@ function channel(seed: Seed): Channel {
     invited: false,
     order: 0,
     ...seed,
+    avatar: seed.avatar ?? avatarOfUser(seed.peer),
   };
 }
 
@@ -65,7 +154,7 @@ function joinedChannels(): Channel[] {
     channel({ id: "annonces", teamIds: DN, name: "annonces", kind: "team", unread: true, topic: "Annonces officielles", memberCount: 186 }),
     channel({ id: "incidents", teamIds: DN, name: "incidents-prod", kind: "invite", unread: true, mentions: 1, topic: "Incidents de production et astreinte", memberCount: 14 }),
     channel({ id: "presta", teamIds: DN, name: "prestataires", kind: "invite", external: true, topic: "Échanges avec les prestataires", memberCount: 11 }),
-    channel({ id: "cafe", teamIds: DN, name: "café", kind: "team", topic: "Hors sujet bienvenu", memberCount: 97 }),
+    channel({ id: "cafe", teamIds: DN, name: "café", avatar: "mxc://demo/cafe", kind: "team", topic: "Hors sujet bienvenu", memberCount: 97 }),
     channel({ id: "atlas-gen", teamIds: ATLAS, name: "atlas-général", kind: "team", topic: "Projet Atlas : informations générales", memberCount: 28 }),
     channel({ id: "atlas-dev", teamIds: ATLAS, name: "atlas-dev", kind: "team", unread: true, topic: "Développement et revues de code", memberCount: 12 }),
     channel({ id: "atlas-copil", teamIds: ATLAS, name: "atlas-copil", kind: "invite", external: true, topic: "Comité de pilotage avec les partenaires", memberCount: 8 }),
@@ -103,8 +192,10 @@ function message(id: string, who: string, at: string, body: string, reactions: [
     eventId: `$${id}`,
     sender: who === "me" ? ME : `@${who}:demo`,
     senderName: PEOPLE[who],
+    senderAvatar: avatarOf(who),
     ts: todayAt(at),
     body,
+    html: null,
     kind: "text",
     own: who === "me",
     highlighted: body.includes("@vous"),
@@ -112,7 +203,35 @@ function message(id: string, who: string, at: string, body: string, reactions: [
     reactions: reactions.map(([key, count]) => ({ key, count, mine: false })),
     thread: null,
     sendState: null,
+    readers: [],
+    readersCount: 0,
   };
+}
+
+/**
+ * Accusés de lecture fictifs : la plupart des membres ont lu jusqu’au dernier
+ * message, deux se sont arrêtés un peu plus haut.
+ */
+function withDemoReaders(rooms: Record<string, Message[]>): Record<string, Message[]> {
+  const people = Object.keys(PEOPLE).filter((who) => who !== "me");
+  const stoppedAt = (m: Message, whos: string[]) => {
+    const readers = whos
+      .map((who) => ({ userId: `@${who}:demo`, name: PEOPLE[who], avatar: avatarOf(who) }))
+      .filter((reader) => reader.userId !== m.sender);
+    return { ...m, readers, readersCount: readers.length };
+  };
+  return Object.fromEntries(
+    Object.entries(rooms).map(([roomId, list]) => [
+      roomId,
+      list.map((m, i) =>
+        i === list.length - 1
+          ? stoppedAt(m, people.slice(0, 5))
+          : i === list.length - 3
+            ? stoppedAt(m, people.slice(5))
+            : m,
+      ),
+    ]),
+  );
 }
 
 function seedMessages(): Record<string, Message[]> {
@@ -123,6 +242,25 @@ function seedMessages(): Record<string, Message[]> {
       message("m3", "sm", "09:31", "Canaux à migrer en priorité :\n- équipe-produit\n- incidents-prod\n- support-utilisateurs", [["✅", 3]]),
       message("m4", "tg", "10:05", "Les prestataires gardent-ils leur accès ?"),
       message("m5", "jm", "10:07", "Oui : ils rejoignent les canaux ouverts aux externes, sur invitation nominative."),
+      // Message écrit dans Element : le texte brut et sa mise en forme HTML.
+      {
+        ...message(
+          "m6",
+          "sm",
+          "10:20",
+          "#### Plan de bascule\n1. **Lundi** : gel des créations de canaux\n2. **Mercredi** : recréation dans Tchap\n   - équipe-produit\n   - incidents-prod\n3. ~~Vendredi~~ **Jeudi** : fermeture de Mattermost\n\nFiche [« premiers pas »](https://tchap.gouv.fr) relue par Karim Benali.",
+        ),
+        html:
+          "<h4>Plan de bascule</h4>\n<ol>\n<li><strong>Lundi</strong> : gel des créations de canaux</li>\n<li><strong>Mercredi</strong> : recréation dans Tchap\n<ul>\n<li>équipe-produit</li>\n<li>incidents-prod</li>\n</ul>\n</li>\n<li><del>Vendredi</del> <strong>Jeudi</strong> : fermeture de Mattermost</li>\n</ol>\n<p>Fiche <a href=\"https://tchap.gouv.fr\">« premiers pas »</a> relue par <a href=\"https://matrix.to/#/@kb:demo\">Karim Benali</a>. Solution du quiz : <span data-mx-spoiler=\"\">le 5 janvier</span></p>\n",
+      },
+      // Message sans HTML : son texte est lu comme du Markdown.
+      message(
+        "m7",
+        "kb",
+        "10:31",
+        "##### Suivi des canaux\n| Canal | Responsable | État |\n|---|---|:-:|\n| équipe-produit | Sophie Martin | ✅ |\n| incidents-prod | Karim Benali | en cours |\n\n> Penser à `exporter` l’historique *avant* jeudi.",
+        [["👀", 2]],
+      ),
     ],
     produit: [
       message("p1", "sm", "08:55", "Démo vendredi 14 h : qui présente le nouveau parcours de création de canal ?"),
@@ -166,15 +304,28 @@ function seedReplies(): Record<string, Message[]> {
 
 export function createDemoBackend(): Backend {
   let handlers: BackendEvents | null = null;
-  let session: SessionState = { kind: "ready", userId: ME, displayName: "Vous", verified: true };
+  let session: SessionState = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
   const channels = joinedChannels();
   const browseOnly = browseOnlyChannels();
-  const messages = seedMessages();
+  const messages = withDemoReaders(seedMessages());
   const replies = seedReplies();
   let counter = 0;
+  let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true };
 
   const later = (fn: () => void) => window.setTimeout(fn, 0);
-  const snapshot = () => ({ teams: TEAMS, channels: channels.map((c) => ({ ...c })) });
+  const snapshot = () => ({ teams: TEAMS.map((t) => ({ ...t })), channels: channels.map((c) => ({ ...c })) });
+
+  // Équipe ou canal de la démo. Vous êtes simple membre de « Communauté dev »
+  // et du canal « annonces », administrateur ailleurs.
+  const place = (roomId: string) => {
+    const team = TEAMS.find((t) => t.id === roomId);
+    if (team) return { team, channel: undefined, seats: seatsOf(roomId, team.memberCount, team.canAddChannels ? "admin" : "member", false) };
+    const channel = channels.find((c) => c.id === roomId);
+    if (!channel) throw new Error("salon introuvable");
+    const seats = seatsOf(roomId, channel.memberCount, channel.id === "annonces" ? "member" : "admin", !!channel.external);
+    return { team: undefined, channel, seats };
+  };
+  const myRoleIn = (seats: Seat[]) => seats.find((m) => m.userId === ME)?.role ?? "member";
   const emitRooms = () => handlers?.rooms(snapshot());
 
   // Vérification simulée : l'autre appareil accepte, puis confirme.
@@ -214,6 +365,7 @@ export function createDemoBackend(): Backend {
 
   return {
     mode: "demo",
+    avatarSrc: (mxc) => (mxc.startsWith("mxc://demo/") ? demoAvatar(mxc.slice("mxc://demo/".length)) : null),
     sessionState: async () => session,
     roomsSnapshot: async () => snapshot(),
     login: async () => {},
@@ -231,7 +383,7 @@ export function createDemoBackend(): Backend {
       handlers?.verification({ stage: "confirmed" });
       step(1200, () => handlers?.verification({ stage: "done" }));
       step(2400, () => {
-        session = { kind: "ready", userId: ME, displayName: "Vous", verified: true };
+        session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
         handlers?.session(session);
       });
     },
@@ -299,6 +451,7 @@ export function createDemoBackend(): Backend {
         .map((c) => ({
           id: c.id,
           name: c.name,
+          avatar: c.avatar,
           topic: c.topic,
           memberCount: c.memberCount,
           joined: channels.includes(c),
@@ -321,6 +474,104 @@ export function createDemoBackend(): Backend {
         later(emitRooms);
       }
     },
+    members: async (roomId): Promise<Members> => {
+      const { channel, seats } = place(roomId);
+      await pause(250);
+      const mine = myRoleIn(seats);
+      const direct = channel?.kind === "dm";
+      return {
+        members: seats.map((m) => {
+          const other = m.userId !== ME;
+          return {
+            ...m,
+            canChangeRole: other && !m.external && mine === "admin" && m.role !== "admin",
+            canRemove: other && RANK[mine] > RANK[m.role],
+          };
+        }),
+        canInvite: !direct && mine !== "member",
+        externalAllowed: !!channel?.external,
+        direct,
+        canOpenToExternals: !!channel && !direct && !channel.external && channel.kind !== "forum" && mine === "admin",
+        myRole: mine,
+      };
+    },
+    searchPeople: async (term): Promise<Person[]> => {
+      const t = term.trim().toLowerCase();
+      if (t.length < 2) return [];
+      await pause(300);
+      const at = t.indexOf("@");
+      if (at > 0 && t.slice(at + 1).includes(".")) {
+        // Adresses en .gouv.fr : agents ; les autres : externes, sans compte.
+        const agent = /(^|\.)gouv\.fr$/.test(t.slice(at + 1));
+        return [{ userId: agent ? `@${t.slice(0, at)}:demo` : null, name: t, avatar: null, email: t, external: !agent }];
+      }
+      const q = fold(t);
+      return DIRECTORY.filter((p) => fold(p.name).includes(q));
+    },
+    invite: async (roomId, person) => {
+      const { channel, seats } = place(roomId);
+      await pause(400);
+      if (person.external && !channel?.external) throw new Error("Tchap a refusé l’invitation : fermé aux externes.");
+      if (person.userId && !seats.some((m) => m.userId === person.userId))
+        seats.push({
+          userId: person.userId,
+          name: person.name,
+          avatar: person.avatar,
+          role: "member",
+          invited: true,
+          external: person.external,
+        });
+    },
+    setRole: async (roomId, userId, role) => {
+      const { seats } = place(roomId);
+      await pause(250);
+      const seat = seats.find((m) => m.userId === userId);
+      if (seat) seat.role = role;
+    },
+    removeMember: async (roomId, userId) => {
+      const { team, channel, seats } = place(roomId);
+      await pause(250);
+      const index = seats.findIndex((m) => m.userId === userId);
+      if (index < 0) return;
+      const [gone] = seats.splice(index, 1);
+      if (!gone.invited) {
+        if (team) team.memberCount -= 1;
+        if (channel) channel.memberCount -= 1;
+        later(emitRooms);
+      }
+    },
+    roomSettings: async (roomId): Promise<RoomSettings> => {
+      const { team, channel, seats } = place(roomId);
+      await pause(150);
+      const admin = myRoleIn(seats) === "admin";
+      return {
+        name: team?.name ?? channel?.name ?? "",
+        topic: team ? (teamTopics[team.id] ?? "") : (channel?.topic ?? ""),
+        canEditName: admin,
+        canEditTopic: admin,
+      };
+    },
+    updateRoomSettings: async (roomId, name, topic) => {
+      const { team, channel } = place(roomId);
+      await pause(300);
+      if (!name.trim()) throw new Error("Donnez un nom.");
+      if (team) {
+        team.name = name.trim();
+        teamTopics[team.id] = topic.trim();
+      }
+      if (channel) {
+        channel.name = name.trim();
+        channel.topic = topic.trim();
+      }
+      later(emitRooms);
+    },
+    openToExternals: async (roomId) => {
+      const c = channels.find((x) => x.id === roomId);
+      if (!c) throw new Error("salon introuvable");
+      await pause(300);
+      c.external = true;
+      later(emitRooms);
+    },
     createChannel: async (input: NewChannel) => {
       const id = `new-${++counter}`;
       channels.push(
@@ -339,6 +590,13 @@ export function createDemoBackend(): Backend {
       later(emitRooms);
       return id;
     },
+    notificationPrefs: async () => ({ ...notificationPrefs }),
+    setNotificationPrefs: async (prefs) => {
+      notificationPrefs = { ...prefs };
+    },
+    // La démo tourne dans un navigateur : pas de notification système.
+    testNotification: async () => {},
+    setActiveRoom: async () => {},
     on: async (next) => {
       handlers = next;
       return () => {
