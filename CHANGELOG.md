@@ -3,14 +3,20 @@
 Ce qui change pour vous, agents, à chaque version d’Alpaga. Les versions se téléchargent sur le [site d’Alpaga](https://gary-van-woerkens.github.io/alpaga-website/).
 
 <!--
-Pour les contributeurs : chaque PR qui change quelque chose de visible pour
-les agents ajoute sa ligne dans « À venir », en phrases simples et au
-vouvoiement. À la publication, « À venir » prend le numéro et la date de la
-version, et son texte sert de description à la version publiée.
+Pour les contributeurs : aucune PR ne modifie ce fichier. Une PR qui change ce
+que voient les agents le décrit pour eux, en une phrase simple et au
+vouvoiement, dans sa description. RELEASE reprend cette phrase dans le commit
+de fusion (ligne « Pour les agents : … »), puis, à chaque version, rassemble
+ces lignes ici, sous le numéro et la date de la version. Ce texte sert aussi
+de description à la version publiée.
 -->
 
 ## À venir
 
+- **Nouvelle apparence.** Thème clair en blanc et gris, avec un accent violet. La mascotte d’Alpaga apparaît sur la page de connexion, dans les listes vides et dans « À propos d’Alpaga » (menu du compte), qui donne la version et le site. Nouvelle icône : l’alpaga sur fond violet, aussi dans la barre des menus (Mac) et près de l’horloge (Windows).
+- **Barre du haut sur Mac.** Boutons Précédent et Suivant entre les canaux ouverts, et « Aller à… » au centre (⌘ K), qui trouve aussi les équipes et peut chercher un texte dans les messages.
+- **Mentions.** « @room » s’affiche en pastille ambre. Votre nom cité dans un message, même sans lien (« @Prénom », « @Prénom Nom » ou « Prénom Nom »), est mis en avant, comme dans Mattermost.
+- **Boutons.** Envoyer, la visio de l’en-tête et les boutons des cartes de lien n’affichent plus qu’une icône, avec une infobulle ; « Inviter des personnes » devient « Inviter ».
 - **Mes fils.** La vue « Fils de discussion » montre d’abord les fils auxquels vous avez participé, dans tous vos canaux et conversations, et non plus seulement ceux des canaux ouverts sur cet appareil. Les fils qui ont de nouvelles réponses passent en tête. « Tous les fils » reste proposé, et Alpaga retient votre choix.
 
 ## 0.1.1 — 13 décembre 2026
