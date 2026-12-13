@@ -172,10 +172,7 @@ mod mac {
             CFRelease(item);
             status
         };
-        anyhow::ensure!(
-            status == ERR_SEC_SUCCESS,
-            "suppression dans le trousseau impossible (erreur {status})"
-        );
+        anyhow::ensure!(status == ERR_SEC_SUCCESS, "suppression dans le trousseau impossible (erreur {status})");
         Ok(())
     }
 }
