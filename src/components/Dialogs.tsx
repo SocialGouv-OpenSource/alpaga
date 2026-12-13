@@ -967,10 +967,10 @@ export function NotificationsDialog() {
           </div>
           <div className="note">
             <span>
-              Fermer la fenêtre ne quitte pas Causerie. Pour la quitter :{" "}
+              Fermer la fenêtre ne quitte pas Alpaga. Pour le quitter :{" "}
               {IS_MAC
-                ? "menu Causerie, puis « Quitter Causerie » (⌘Q)."
-                : "clic droit sur son icône près de l’horloge, puis « Quitter Causerie »."}
+                ? "menu Alpaga, puis « Quitter Alpaga » (⌘Q)."
+                : "clic droit sur son icône près de l’horloge, puis « Quitter Alpaga »."}
             </span>
           </div>
           {error && <p className="row-error">{error}</p>}
@@ -978,7 +978,7 @@ export function NotificationsDialog() {
             <p className="field-hint" style={{ margin: 0 }}>
               {mode === "demo"
                 ? "En démo, aucune notification n’est envoyée."
-                : `Rien ne s’affiche ? Autorisez Causerie dans ${settingsPath}.`}
+                : `Rien ne s’affiche ? Autorisez Alpaga dans ${settingsPath}.`}
             </p>
           )}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>

@@ -27,7 +27,7 @@ const ORDER_KEY: &str = "RoomList.OrderedCustomSections";
 const TAG_PREFIX: &str = "element.io.section.";
 
 /// Noms d'Element pour les sections « Salons » et « Personnes » dans l'ordre
-/// enregistré, et leurs équivalents dans Causerie : « Canaux » et « Messages
+/// enregistré, et leurs équivalents dans Alpaga : « Canaux » et « Messages
 /// directs ».
 const CHATS: &str = "chats";
 const PEOPLE: &str = "im.vector.fake.direct";
@@ -50,7 +50,7 @@ pub struct Layout {
     /// Sections personnelles, dans l'ordre.
     pub sections: Vec<Section>,
     /// Ordre des sections qu'on peut déplacer, avec les identifiants de
-    /// Causerie : sections personnelles, `channels` et `dms`.
+    /// Alpaga : sections personnelles, `channels` et `dms`.
     pub order: Vec<String>,
 }
 
@@ -76,7 +76,7 @@ impl Layout {
             layout.order.push(id.to_owned());
         }
         if layout.order.is_empty() {
-            // Rien d'enregistré : l'ordre habituel de Causerie. Element, lui, met
+            // Rien d'enregistré : l'ordre habituel d'Alpaga. Element, lui, met
             // les personnes en tête ; dès qu'un ordre est enregistré, les deux
             // suivent le même.
             layout.order = vec![CHANNELS.to_owned(), DIRECTS.to_owned()];
@@ -114,7 +114,7 @@ fn section_from(data: &Map<String, Value>, tag: &str) -> Option<Section> {
     Some(Section { id: tag.to_owned(), name, space_id })
 }
 
-/// Écrit l'ordre, donné avec les identifiants de Causerie, au format d'Element.
+/// Écrit l'ordre, donné avec les identifiants d'Alpaga, au format d'Element.
 fn store_order(settings: &mut Settings, order: &[String]) {
     let stored = order
         .iter()
@@ -223,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_stored_keeps_the_causerie_order() {
+    fn nothing_stored_keeps_the_alpaga_order() {
         let layout = Layout::read(&Settings::new());
         assert!(layout.sections.is_empty());
         assert_eq!(layout.order, ids(&[CHANNELS, DIRECTS]));

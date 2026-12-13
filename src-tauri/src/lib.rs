@@ -1,4 +1,4 @@
-//! Causerie : client desktop pour Tchap, à l'ergonomie de Mattermost.
+//! Alpaga : client desktop pour Tchap, à l'ergonomie de Mattermost.
 
 mod icons;
 mod matrix;
@@ -292,7 +292,7 @@ pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("causerie_lib=info,matrix_sdk=warn")),
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("alpaga_lib=info,matrix_sdk=warn")),
         )
         .init();
 
@@ -334,8 +334,8 @@ pub fn run() {
             tauri::async_runtime::spawn(service.restore());
             Ok(())
         })
-        // Fermer la fenêtre ne quitte pas Causerie : elle continue de prévenir.
-        // On la quitte par le menu (⌘Q) ou par l'icône de la barre des menus.
+        // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.
+        // On le quitte par le menu (⌘Q) ou par l'icône de la barre des menus.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"

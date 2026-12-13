@@ -95,10 +95,10 @@ use crate::{
 };
 
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
-/// renvoie vers `fr.gouv.social.causerie://sso?…`, comme l'appli Tchap de
+/// renvoie vers `fr.gouv.social.alpaga://sso?…`, comme l'appli Tchap de
 /// bureau le fait avec son propre schéma. Le pare-feu de Tchap refuse les
 /// retours vers une adresse locale (`http://127.0.0.1`).
-pub const URL_SCHEME: &str = "fr.gouv.social.causerie";
+pub const URL_SCHEME: &str = "fr.gouv.social.alpaga";
 
 /// Nombre maximal de salons suivis dans la liste (largement au-dessus d'un
 /// usage normal).
@@ -394,7 +394,7 @@ impl MatrixService {
         Ok(())
     }
 
-    /// Lien `fr.gouv.social.causerie://…` ouvert par le système : c'est le
+    /// Lien `fr.gouv.social.alpaga://…` ouvert par le système : c'est le
     /// retour du navigateur à la fin de la connexion.
     pub fn open_url(&self, url: Url) {
         if url.scheme() != URL_SCHEME {
@@ -1995,7 +1995,7 @@ impl MatrixService {
 
     /// Nombre de réponses des fils les plus actifs d'un canal, d'après le
     /// serveur. Le SDK ne compte que les réponses qu'il a vues passer : il lui
-    /// en manque quand Causerie était fermée, et un accusé de lecture posé dans
+    /// en manque quand Alpaga était fermé, et un accusé de lecture posé dans
     /// le fil depuis un autre appareil peut même lui faire croire le fil vide.
     async fn refresh_threads(self: Arc<Self>, room: Room) {
         let options = ListThreadsOptions { limit: Some(THREADS_FETCHED.into()), ..Default::default() };
@@ -2243,7 +2243,7 @@ fn device_name() -> String {
         "linux" => "Linux",
         other => other,
     };
-    format!("Causerie ({os})")
+    format!("Alpaga ({os})")
 }
 
 fn localpart(user_id: &str) -> String {

@@ -20,10 +20,10 @@ import type {
 export function createTauriBackend(): Backend {
   return {
     mode: "tauri",
-    // Vignette servie par le moteur (protocole `causerie-media`, voir media.rs).
+    // Vignette servie par le moteur (protocole `alpaga-media`, voir media.rs).
     avatarSrc: (mxc) => {
       const match = /^mxc:\/\/([^/]+)\/([^/?#]+)$/.exec(mxc);
-      return match ? convertFileSrc(`${match[1]}/${match[2]}`, "causerie-media") : null;
+      return match ? convertFileSrc(`${match[1]}/${match[2]}`, "alpaga-media") : null;
     },
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),

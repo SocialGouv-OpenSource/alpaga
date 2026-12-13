@@ -1,7 +1,7 @@
 //! Notifications système : une bannière (avec son) pour ce qui vous concerne,
 //! selon les règles de notification du compte Tchap ; pastille des messages en
 //! attente ; icône près de l'horloge (Windows) ou dans la barre des menus (Mac)
-//! pour rouvrir ou quitter Causerie, qui reste ouverte fenêtre fermée.
+//! pour rouvrir ou quitter Alpaga, qui reste ouvert fenêtre fermée.
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -162,7 +162,7 @@ impl Alerts {
         self.set_badge(0);
     }
 
-    /// Un clic sur une bannière ramène Causerie et ouvre le canal concerné.
+    /// Un clic sur une bannière ramène Alpaga et ouvre le canal concerné.
     pub fn listen_clicks(&self) {
         let app = self.app.clone();
         let _ = self.app.notification().on_action(move |action| {
@@ -287,10 +287,10 @@ impl Alerts {
     }
 
     pub fn test(&self) {
-        self.show("Causerie", "Les notifications fonctionnent sur cet ordinateur.", None, self.prefs().sound);
+        self.show("Alpaga", "Les notifications fonctionnent sur cet ordinateur.", None, self.prefs().sound);
     }
 
-    /// La fenêtre a été fermée : Causerie reste ouverte pour prévenir. Sous
+    /// La fenêtre a été fermée : Alpaga reste ouvert pour prévenir. Sous
     /// Windows, où ce n'est pas l'usage partout, on l'explique une fois.
     pub fn closed_to_background(&self) {
         #[cfg(windows)]
@@ -299,9 +299,9 @@ impl Alerts {
             if first {
                 self.save();
                 self.show(
-                    "Causerie reste ouverte",
-                    "Elle continue de vous prévenir des nouveaux messages. Pour la quitter : clic droit sur son \
-                     icône près de l'horloge, puis «\u{a0}Quitter Causerie\u{a0}».",
+                    "Alpaga reste ouvert",
+                    "Il continue de vous prévenir des nouveaux messages. Pour le quitter : clic droit sur son \
+                     icône près de l'horloge, puis «\u{a0}Quitter Alpaga\u{a0}».",
                     None,
                     false,
                 );
@@ -331,9 +331,9 @@ impl Alerts {
             }
             if let Some(tray) = self.app.tray_by_id(TRAY) {
                 let tooltip = match count {
-                    0 => "Causerie".to_owned(),
-                    1 => "Causerie : 1 message pour vous".to_owned(),
-                    n => format!("Causerie : {n} messages pour vous"),
+                    0 => "Alpaga".to_owned(),
+                    1 => "Alpaga : 1 message pour vous".to_owned(),
+                    n => format!("Alpaga : {n} messages pour vous"),
                 };
                 let _ = tray.set_tooltip(Some(tooltip));
                 if (previous.unwrap_or(0) > 0) != (count > 0)
@@ -349,11 +349,11 @@ impl Alerts {
 
 /// Icône près de l'horloge (Windows) ou dans la barre des menus (Mac).
 pub fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Ouvrir Causerie", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Ouvrir Alpaga", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "Quitter Causerie", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quitter Alpaga", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
-    let builder = TrayIconBuilder::with_id(TRAY).tooltip("Causerie").menu(&menu).on_menu_event(|app, event| {
+    let builder = TrayIconBuilder::with_id(TRAY).tooltip("Alpaga").menu(&menu).on_menu_event(|app, event| {
         match event.id().as_ref() {
             "open" => crate::show_main(app),
             "quit" => app.exit(0),
@@ -462,7 +462,7 @@ async fn member_name(room: &Room, user_id: &UserId) -> String {
 }
 
 async fn room_name(room: &Room) -> String {
-    room.display_name().await.map(|name| name.to_string()).unwrap_or_else(|_| "Causerie".to_owned())
+    room.display_name().await.map(|name| name.to_string()).unwrap_or_else(|_| "Alpaga".to_owned())
 }
 
 fn now_ms() -> u64 {

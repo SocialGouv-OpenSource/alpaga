@@ -73,7 +73,7 @@ fn triangle(p: (f32, f32), a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> bool 
 }
 
 /// Pastille rouge avec le nombre (au-delà de 9 : « 9+ »), posée sur le
-/// bouton de Causerie dans la barre des tâches de Windows.
+/// bouton d'Alpaga dans la barre des tâches de Windows.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn count_badge(count: u32) -> Image<'static> {
     const SIZE: u32 = 32;
@@ -135,11 +135,11 @@ pub fn menu_bar() -> Image<'static> {
 mod tests {
     use super::*;
 
-    /// Écrit les icônes en RGBA brut dans `$CAUSERIE_ICON_DUMP`, pour les
+    /// Écrit les icônes en RGBA brut dans `$ALPAGA_ICON_DUMP`, pour les
     /// regarder (aucun effet sans la variable).
     #[test]
     fn dump_icons() {
-        let Ok(dir) = std::env::var("CAUSERIE_ICON_DUMP") else { return };
+        let Ok(dir) = std::env::var("ALPAGA_ICON_DUMP") else { return };
         let base = Image::new_owned(vec![0x2f; 64 * 64 * 4], 64, 64);
         let icons = [
             ("badge-3", count_badge(3)),

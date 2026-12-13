@@ -1,10 +1,10 @@
-//! Protocole `causerie-media://` : la page demande les avatars à cette adresse,
+//! Protocole `alpaga-media://` : la page demande les avatars à cette adresse,
 //! le moteur les sert depuis le cache du SDK ou le serveur Tchap. La page n'a
 //! ainsi jamais le jeton d'accès, et les images restent en cache d'une session
 //! à l'autre.
 //!
-//! Adresse : `causerie-media://localhost/<serveur>%2F<identifiant>` (sous
-//! Windows : `http://causerie-media.localhost/…`), construite par
+//! Adresse : `alpaga-media://localhost/<serveur>%2F<identifiant>` (sous
+//! Windows : `http://alpaga-media.localhost/…`), construite par
 //! `convertFileSrc` côté page.
 
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use tauri::{
 
 use crate::matrix::MatrixService;
 
-pub const SCHEME: &str = "causerie-media";
+pub const SCHEME: &str = "alpaga-media";
 
 pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
     // Moteur pas encore démarré : la page garde les initiales.

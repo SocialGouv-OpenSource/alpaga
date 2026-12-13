@@ -20,16 +20,16 @@ import {
 import type { VerificationUpdate } from "../lib/types";
 import { IconAlert } from "./icons";
 
-const SERVER_KEY = "causerie.server";
+const SERVER_KEY = "alpaga.server";
 
 function Brand() {
   return (
     <div className="brand">
       <div className="brand-mark" aria-hidden="true">
-        C
+        A
       </div>
       <div>
-        <div className="brand-name">Causerie</div>
+        <div className="brand-name">Alpaga</div>
         <div className="brand-sub">Client de bureau pour Tchap</div>
       </div>
     </div>
@@ -123,7 +123,7 @@ export function WaitingBrowser({ homeserver }: { homeserver: string }) {
       <h1>Connexion en cours</h1>
       <p>
         Terminez la connexion dans la page qui vient de s’ouvrir dans votre navigateur (serveur {name}). À la fin,
-        acceptez d’ouvrir Causerie.
+        acceptez d’ouvrir Alpaga.
       </p>
       <div className="waiting">
         <div className="spinner" />

@@ -677,7 +677,7 @@ export function Sidebar() {
           />
         ) : (
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div className="side-title ellipsis">{team?.name ?? "Causerie"}</div>
+            <div className="side-title ellipsis">{team?.name ?? "Alpaga"}</div>
             <div className="side-sub">Salons rangés dans aucun espace</div>
           </div>
         )}

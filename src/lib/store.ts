@@ -116,9 +116,9 @@ export interface State {
   toast: string | null;
 }
 
-const SAVED_KEY = "causerie.saved";
-const COLLAPSED_KEY = "causerie.collapsed";
-const THREADS_KEY = "causerie.threadSeen";
+const SAVED_KEY = "alpaga.saved";
+const COLLAPSED_KEY = "alpaga.collapsed";
+const THREADS_KEY = "alpaga.threadSeen";
 
 /** Les fils mis à jour avant le lancement de l'application ne sont pas « nouveaux ». */
 export const SESSION_START = Date.now();

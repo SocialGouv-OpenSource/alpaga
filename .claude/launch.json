@@ -2,13 +2,27 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "causerie-web",
+      "name": "alpaga-web",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
         "run",
         "dev"
       ],
       "port": 1420
+    },
+    {
+      "name": "site-alpaga",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "exec",
+        "--",
+        "vite",
+        ".claude/worktrees/gh-pages",
+        "--port",
+        "4173",
+        "--strictPort"
+      ],
+      "port": 4173
     }
   ]
 }

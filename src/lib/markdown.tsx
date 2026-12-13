@@ -775,7 +775,7 @@ function render(nodes: RichNode[], key: string): ReactNode[] {
 
 /**
  * Corps d'un message : sa mise en forme HTML s'il en a une (envoyée par Tchap,
- * Element ou Causerie), sinon son texte lu comme du Markdown.
+ * Element ou Alpaga), sinon son texte lu comme du Markdown.
  */
 export function RichBody({ body, html, prefix }: { body: string; html?: string | null; prefix?: ReactNode }) {
   const nodes = useMemo(() => (html ? parseHtml(html) : parseMarkdown(body)), [body, html]);

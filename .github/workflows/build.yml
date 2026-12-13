@@ -1,4 +1,4 @@
-# Construit les installateurs de Causerie, joints à chaque exécution (onglet « Artifacts »).
+# Construit les installateurs d'Alpaga, joints à chaque exécution (onglet « Artifacts »).
 # - Windows (.msi et .exe) : à chaque envoi sur main, et sur demande.
 # - macOS universel (Apple Silicon et Intel, .dmg) : pour une version (tag v*) ou sur demande
 #   (onglet Actions, « Run workflow ») : sur un dépôt privé, les minutes macOS coûtent bien
@@ -41,7 +41,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: causerie-windows
+          name: alpaga-windows
           if-no-files-found: error
           path: |
             src-tauri/target/release/bundle/msi/*.msi
@@ -74,6 +74,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: causerie-macos
+          name: alpaga-macos
           if-no-files-found: error
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg

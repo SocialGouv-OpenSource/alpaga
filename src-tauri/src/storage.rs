@@ -5,7 +5,7 @@
 //!
 //! Sur macOS, le Trousseau ne laisse lire un élément sans rien demander qu'à
 //! l'app qui l'a créé, reconnue à sa signature. Modifier le contenu ne change
-//! pas cette autorisation. Quand Causerie a dû passer par la fenêtre d'accès
+//! pas cette autorisation. Quand l'app a dû passer par la fenêtre d'accès
 //! (élément créé par une autre version), elle recrée donc l'élément à son nom.
 //! Signée par un certificat d'Apple, elle garde la même identité d'une
 //! compilation à l'autre : les ouvertures suivantes n'ont plus rien à demander.
@@ -15,7 +15,7 @@ use keyring::Entry;
 use matrix_sdk::authentication::matrix::MatrixSession;
 use serde::{Deserialize, Serialize};
 
-const SERVICE: &str = "fr.gouv.social.causerie";
+const SERVICE: &str = "fr.gouv.social.alpaga";
 const ACCOUNT: &str = "session";
 
 #[derive(Clone, Serialize, Deserialize)]

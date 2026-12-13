@@ -4,7 +4,7 @@ import { isTauri } from "./links";
 /** Thème choisi : celui du système, ou clair ou sombre quel que soit le système. */
 export type ThemeChoice = "system" | "light" | "dark";
 
-const KEY = "causerie.theme";
+const KEY = "alpaga.theme";
 const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
 let choice: ThemeChoice = saved();
 

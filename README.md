@@ -1,14 +1,14 @@
-# Causerie
+# Alpaga
 
 Client de bureau pour **Tchap**, pour Mac et Windows. Il reprend l’organisation de Mattermost : des équipes, des canaux et des fils de discussion.
 
-> **Nom et identifiant provisoires.** « Causerie » et `fr.gouv.social.causerie` sont des noms de travail, à remplacer.
+> **Nom.** « Alpaga » (identifiant `fr.gouv.social.alpaga`) remplace « Causerie », le nom de travail. Avant toute diffusion publique, dans les magasins d’applications par exemple, le nom doit être validé par le service juridique.
 >
-> **Application non officielle.** Causerie n’est pas éditée par la DINUM ni par l’équipe Tchap : c’est un client Matrix qui se connecte aux serveurs Tchap avec le compte de l’agent.
+> **Application non officielle.** Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap : c’est un client Matrix qui se connecte aux serveurs Tchap avec le compte de l’agent.
 
 ## Pourquoi
 
-Les ministères sociaux passent de Mattermost à Tchap. Les clients officiels (Tchap, Element) n’offrent pas l’ergonomie d’équipe à laquelle les agents sont habitués. Causerie reprend ce modèle :
+Les ministères sociaux passent de Mattermost à Tchap. Les clients officiels (Tchap, Element) n’offrent pas l’ergonomie d’équipe à laquelle les agents sont habitués. Alpaga reprend ce modèle :
 
 - les **équipes** sont les espaces Tchap (barre de gauche) ;
 - les **canaux** sont les salons de l’espace (barre latérale) ;
@@ -38,7 +38,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
 | Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
 | Notifications système (Mac et Windows) : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal | ✅ |
-| Fenêtre fermée, Causerie reste ouverte : pastille sur l’icône (Dock, barre des tâches) et icône dans la barre des menus (Mac) ou près de l’horloge (Windows) | ✅ |
+| Fenêtre fermée, Alpaga reste ouvert : pastille sur l’icône (Dock, barre des tâches) et icône dans la barre des menus (Mac) ou près de l’horloge (Windows) | ✅ |
 | Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
 | Thème clair, sombre ou celui du système (menu du compte, Apparence) ; sur Mac, barre de titre aux couleurs de l’application | ✅ |
 | Pièces jointes et images (passage par l’antivirus de Tchap) | 🔜 |
@@ -74,7 +74,7 @@ npm run tauri build -- --bundles app,dmg
 
 Le résultat se trouve dans `src-tauri/target/release/bundle/`.
 
-Le trousseau de macOS ne laisse lire la session Tchap sans rien demander qu’à l’app qui l’a enregistrée, reconnue à sa signature. Il ne reconnaît une app d’une compilation à l’autre que si elle est signée par un certificat délivré par Apple (« Apple Development » ou « Developer ID Application ») ; signée « ad hoc » ou avec un certificat auto-signé, chaque compilation est pour lui une nouvelle app. Quand macOS a dû demander l’accès, Causerie réenregistre la session à son nom : avec un certificat Apple, les compilations suivantes n’ont plus rien à demander, alors qu’un build ad hoc redemande une fois à chaque compilation. Signez donc toujours avec le même certificat Apple :
+Le trousseau de macOS ne laisse lire la session Tchap sans rien demander qu’à l’app qui l’a enregistrée, reconnue à sa signature. Il ne reconnaît une app d’une compilation à l’autre que si elle est signée par un certificat délivré par Apple (« Apple Development » ou « Developer ID Application ») ; signée « ad hoc » ou avec un certificat auto-signé, chaque compilation est pour lui une nouvelle app. Quand macOS a dû demander l’accès, Alpaga réenregistre la session à son nom : avec un certificat Apple, les compilations suivantes n’ont plus rien à demander, alors qu’un build ad hoc redemande une fois à chaque compilation. Signez donc toujours avec le même certificat Apple :
 
 ```bash
 APPLE_SIGNING_IDENTITY="Apple Development: Prénom Nom (ÉQUIPE)" npm run tauri build -- --bundles app,dmg
@@ -103,7 +103,7 @@ src-tauri/src/            Moteur (Rust)
 
 ## Sécurité
 
-- **Mot de passe.** L’application ne le voit jamais : la connexion se fait sur la page du serveur Tchap, dans le navigateur. À la fin, le navigateur rouvre l’application par son lien `fr.gouv.social.causerie://`, comme l’appli Tchap de bureau avec le sien ; un code aléatoire écarte tout lien qui ne vient pas de la connexion en cours. Le pare-feu de Tchap refuse les retours vers une adresse locale (`127.0.0.1`).
+- **Mot de passe.** L’application ne le voit jamais : la connexion se fait sur la page du serveur Tchap, dans le navigateur. À la fin, le navigateur rouvre l’application par son lien `fr.gouv.social.alpaga://`, comme l’appli Tchap de bureau avec le sien ; un code aléatoire écarte tout lien qui ne vient pas de la connexion en cours. Le pare-feu de Tchap refuse les retours vers une adresse locale (`127.0.0.1`).
 - **Données locales.** La base locale (messages, clés de chiffrement) est chiffrée. Sa phrase de passe est aléatoire et rangée dans le trousseau du système, avec le jeton de session.
 - **Déconnexion.** Elle ferme la session sur le serveur et efface la base locale et le trousseau.
 - **Liens.** Ils s’ouvrent dans le navigateur du système, jamais dans l’application.
