@@ -1189,14 +1189,32 @@ button.head-members.on {
 .thread-link {
   margin-top: 6px;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  /* Une seconde ligne commencerait sous le bord du lien : elle reste cachée. */
+  gap: 12px 8px;
   height: 30px;
-  padding: 0 10px 0 6px;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 6px 10px 6px 6px;
   border: none;
   border-radius: 8px;
   background: transparent;
   text-align: left;
+  white-space: nowrap;
+}
+/* Toujours sur une ligne, même étroit (téléphone, colonne réduite par le panneau
+   du fil) : l'icône, le nombre de réponses et la pastille gardent leur place.
+   « Dernière réponse » prend le reste, coupée par des points de suspension ;
+   s'il reste moins de 8em, elle passe à la ligne, hors de vue. */
+.thread-link > * {
+  flex: none;
+}
+.thread-link > .thread-last {
+  flex: 1 1 0;
+  min-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .thread-link:hover {
   background: var(--hover);
@@ -3016,4 +3034,114 @@ button.head-members.on {
 }
 .msg.editing .readers {
   --ring: var(--selected);
+}
+
+/* =====================================================================
+   #22 Mentions : proposer les noms pendant la saisie
+   Préparé par DESIGN : à ajouter à la fin de src/styles.css. Balisage de
+   référence : reference-maquette.tsx ; explications : LISEZ-MOI.md.
+   ===================================================================== */
+
+/* Liste au-dessus de la zone de saisie, de toute sa largeur, comme dans Mattermost
+   (`.composer` est déjà en position relative). Sous les fenêtres modales (20). */
+.mention-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 15;
+  max-height: min(380px, 60vh);
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(15, 22, 36, 0.18);
+}
+.mention-group {
+  padding: 6px 8px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.mention-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.mention-option:hover {
+  background: var(--hover);
+}
+/* Ligne choisie au clavier : un anneau --focus, le fond seul ne se voit pas assez
+   (audit #30, RGAA 10.7). Même règle que l’option active de « Aller à… ». */
+.mention-option[aria-selected="true"] {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.mention-name {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text);
+}
+/* La partie tapée, en gras dans le nom. */
+.mention-name b {
+  font-weight: 800;
+}
+.mention-id {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+/* « @room » : une pastille ronde à la place de la photo, de la couleur de la mention reçue. */
+.mention-room {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--mention-me, var(--highlight));
+  color: var(--mention-me-text, var(--text));
+}
+/* L'aide au clavier reste collée en bas de la liste quand elle défile. */
+.mention-hint {
+  position: sticky;
+  bottom: -6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 4px -6px -6px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--raised);
+  font-size: 12px;
+  color: var(--muted);
+}
+.mention-hint kbd {
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--chip);
+  font: inherit;
+  color: var(--text-2);
+}
+/* Téléphone : lignes plus hautes pour le doigt, pas d’aide au clavier. */
+html.mobile .mention-option {
+  min-height: 48px;
+}
+html.mobile .mention-hint {
+  display: none;
 }

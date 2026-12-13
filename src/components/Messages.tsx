@@ -365,7 +365,14 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         {/* Sur téléphone, la modification se fait dans la zone de saisie du bas. */}
         {editingThis && !IS_MOBILE ? (
           <div className="msg-edit">
-            <Composer draftKey={tlKey(roomId, threadRoot)} label="Modifier le message" placeholder="" inPlace />
+            <Composer
+              draftKey={tlKey(roomId, threadRoot)}
+              label="Modifier le message"
+              placeholder=""
+              inPlace
+              roomId={roomId}
+              threadRoot={threadRoot}
+            />
           </div>
         ) : (
           <MessageContent m={m} />
