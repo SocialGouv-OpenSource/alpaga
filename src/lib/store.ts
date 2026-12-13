@@ -511,10 +511,13 @@ export function onSession(session: SessionState) {
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "loggedOut") {
     forgetAccount();
-    forget(COLLAPSED_KEY);
-    // Ancienne liste en clair d'une session qui n'a pas pu la reprendre. Une
-    // session encore rangée (trousseau refusé) la reprendra au lancement suivant.
-    if (!session.kept) forget(LEGACY_SAVED_KEY);
+    // Ce que l'interface garde sur le disque pour le compte : sections repliées,
+    // ancienne liste en clair d'une session qui n'a pas pu la reprendre. Une
+    // session encore rangée (trousseau refusé) les retrouve au lancement suivant.
+    if (!session.kept) {
+      forget(COLLAPSED_KEY);
+      forget(LEGACY_SAVED_KEY);
+    }
     setState(emptyAccount());
   }
 }
