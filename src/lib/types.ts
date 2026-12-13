@@ -157,6 +157,14 @@ export interface PinsUpdate {
   canPin: boolean;
 }
 
+/** Droits de suppression dans un canal, d’après ses niveaux de pouvoir Matrix. */
+export interface RoomRights {
+  /** Ses propres messages : presque partout, sauf dans un canal en lecture seule. */
+  canRedactOwn: boolean;
+  /** Les messages des autres : les modérateurs et les administrateurs. */
+  canRedactOthers: boolean;
+}
+
 export interface BrowseItem {
   id: string;
   name: string;
@@ -300,6 +308,11 @@ export interface Backend {
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
   sendMessage(roomId: string, threadRoot: string | null, body: string): Promise<void>;
   toggleReaction(roomId: string, threadRoot: string | null, eventId: string, key: string): Promise<void>;
+  /** Remplace le texte d’un de ses messages (Markdown), cherché dans le canal ou le fil `threadRoot`. */
+  editMessage(roomId: string, threadRoot: string | null, eventId: string, body: string): Promise<void>;
+  /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
+  redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
+  roomRights(roomId: string): Promise<RoomRights>;
   /**
    * Envoie un lien dans le canal et l’épingle (visio du canal, signet) ; rend
    * l’identifiant du message. `replace` : message épinglé qui laisse sa place.

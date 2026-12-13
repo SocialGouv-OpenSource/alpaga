@@ -109,6 +109,7 @@ export function ChannelScreen({ c }: { c: Channel }) {
           <Composer
             draftKey={tlKey(c.id, null)}
             focusKey={c.id}
+            roomId={c.id}
             label={`Message dans ${channelTitle(c)}`}
             placeholder={direct ? `Écrire à ${c.name}` : `Écrire dans ${channelTitle(c)}`}
             onSend={(body) => void send(c.id, null, body)}

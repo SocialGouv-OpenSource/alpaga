@@ -542,6 +542,34 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    editMessage: async (roomId, threadRoot, eventId, body) => {
+      const target = findMessage(roomId, eventId);
+      if (!target) throw new Error("message introuvable");
+      Object.assign(target, { body, html: null, edited: true });
+      later(() => {
+        emitTimeline(roomId, null);
+        if (threadRoot) emitTimeline(roomId, threadRoot);
+      });
+    },
+    redactMessage: async (roomId, threadRoot, eventId) => {
+      const target = findMessage(roomId, eventId);
+      if (!target) throw new Error("message introuvable");
+      Object.assign(target, { kind: "redacted", body: "Message supprimé", html: null, reactions: [], edited: false });
+      later(() => {
+        emitTimeline(roomId, null);
+        if (threadRoot) emitTimeline(roomId, threadRoot);
+      });
+    },
+    // Comme sur Tchap : chacun supprime ses messages, les administrateurs ceux des autres.
+    roomRights: async (roomId) => {
+      let admin = false;
+      try {
+        admin = myRoleIn(place(roomId).seats) === "admin";
+      } catch {
+        // Salon inconnu de la démo.
+      }
+      return { canRedactOwn: true, canRedactOthers: admin };
+    },
     pinLink: async (roomId, url, title, replace) => {
       const sent: Message = {
         ...message(`me${++counter}`, "me", "00:00", title ? `${title} : ${url}` : url),
