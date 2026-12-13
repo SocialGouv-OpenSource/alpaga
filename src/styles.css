@@ -1164,14 +1164,32 @@ button.head-members.on {
 .thread-link {
   margin-top: 6px;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  /* Une seconde ligne commencerait sous le bord du lien : elle reste cachée. */
+  gap: 12px 8px;
   height: 30px;
-  padding: 0 10px 0 6px;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 6px 10px 6px 6px;
   border: none;
   border-radius: 8px;
   background: transparent;
   text-align: left;
+  white-space: nowrap;
+}
+/* Toujours sur une ligne, même étroit (téléphone, colonne réduite par le panneau
+   du fil) : l'icône, le nombre de réponses et la pastille gardent leur place.
+   « Dernière réponse » prend le reste, coupée par des points de suspension ;
+   s'il reste moins de 8em, elle passe à la ligne, hors de vue. */
+.thread-link > * {
+  flex: none;
+}
+.thread-link > .thread-last {
+  flex: 1 1 0;
+  min-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .thread-link:hover {
   background: var(--hover);
