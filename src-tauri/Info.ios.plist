@@ -3,9 +3,10 @@
 <!-- iOS : fusionné par Tauri dans l'Info.plist du projet Xcode généré. -->
 <plist version="1.0">
 <dict>
-	<!-- Les en-têtes de l'app sont sombres dans les deux thèmes : heure et batterie en clair. -->
+	<!-- Les en-têtes suivent le thème (blanc et gris en clair, sombres en sombre) : heure et
+	     batterie en foncé ou en clair selon l'apparence du téléphone. -->
 	<key>UIStatusBarStyle</key>
-	<string>UIStatusBarStyleLightContent</string>
+	<string>UIStatusBarStyleDefault</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<false/>
 	<!-- Photo de profil : le sélecteur d'iOS propose l'appareil photo et la photothèque. -->

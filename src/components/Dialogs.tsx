@@ -32,6 +32,7 @@ import {
   saveRedList,
   saveRoomSettings,
   searchPeople,
+  selectTeam,
   sendTestNotification,
   setPinned,
   shareLink,
@@ -44,7 +45,7 @@ import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../li
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
 import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
-import type { Account, BrowseItem, Channel, Members, NotificationPrefs, Person, RoomSettings } from "../lib/types";
+import type { Account, BrowseItem, Channel, Members, NotificationPrefs, Person, RoomSettings, Team } from "../lib/types";
 import { AvatarCropper } from "./AvatarCropper";
 import {
   IconAlert,
@@ -58,8 +59,11 @@ import {
 } from "./icons";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
+import { searchMessages } from "./RightPanel";
 import { ServiceMark, useChannelLinks } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon } from "./ui";
+import icone from "../mobile/mascotte/icone.webp";
+import { version } from "../../package.json";
 
 function Overlay({ children, label, top = 80 }: { children: ReactNode; label: string; top?: number }) {
   return (
@@ -142,7 +146,7 @@ function personInfo(p: Person, noAccount: string) {
 
 // ---------------------------------------------------------------- Aller à…
 
-function score(c: Channel, q: string): number {
+function score(c: Channel | Team, q: string): number {
   if (!q) return 1;
   const name = fold(c.name);
   if (name.startsWith(q)) return 3;
@@ -151,10 +155,16 @@ function score(c: Channel, q: string): number {
 }
 
 /** `link` : lien vers un canal dont on n’est pas membre (il s’ouvre dans Tchap). */
-type SwitchItem = { kind: "channel"; c: Channel } | { kind: "person"; p: Person } | { kind: "link"; href: string };
+type SwitchItem =
+  | { kind: "channel"; c: Channel }
+  | { kind: "team"; t: Team }
+  | { kind: "person"; p: Person }
+  | { kind: "link"; href: string }
+  | { kind: "search"; text: string };
 
 export function QuickSwitcher() {
   const channels = useStore((s) => s.channels);
+  const allTeams = useStore((s) => s.teams);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLDivElement>(null);
@@ -179,6 +189,18 @@ export function QuickSwitcher() {
       .map((x) => x.c);
   }, [channels, query, permalink]);
 
+  // Puis les équipes (espaces Tchap), quand on tape leur nom.
+  const teams = useMemo(() => {
+    const q = fold(query.trim());
+    if (!q || permalink) return [];
+    return allTeams
+      .map((t) => ({ t, score: score(t, q) }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5)
+      .map((x) => x.t);
+  }, [allTeams, query, permalink]);
+
   // Puis les personnes de l’annuaire, comme dans Element ; une conversation
   // déjà listée ne revient pas en double.
   const persons = useMemo((): Person[] => {
@@ -193,10 +215,13 @@ export function QuickSwitcher() {
   const items: SwitchItem[] = useMemo(
     () => [
       ...rooms.map((c) => ({ kind: "channel" as const, c })),
+      ...teams.map((t) => ({ kind: "team" as const, t })),
       ...persons.map((p) => ({ kind: "person" as const, p })),
       ...(permalink?.kind === "room" && !rooms.length ? [{ kind: "link" as const, href: query.trim() }] : []),
+      // En dernier, comme dans Slack : chercher ce texte dans les messages (bureau).
+      ...(!permalink && !IS_MOBILE && query.trim().length >= 2 ? [{ kind: "search" as const, text: query.trim() }] : []),
     ],
-    [rooms, persons, permalink, query],
+    [rooms, teams, persons, permalink, query],
   );
   const lookingUp = !permalink && query.trim().length >= 2;
 
@@ -207,7 +232,13 @@ export function QuickSwitcher() {
 
   const pick = (item: SwitchItem | undefined) => {
     if (item?.kind === "channel") void openChannel(item.c.id, true);
-    else if (item?.kind === "person") void messagePerson(item.p);
+    else if (item?.kind === "team") {
+      closeModal();
+      selectTeam(item.t.id);
+    } else if (item?.kind === "search") {
+      closeModal();
+      searchMessages(item.text);
+    } else if (item?.kind === "person") void messagePerson(item.p);
     else if (item?.kind === "link" && permalink) {
       closeModal();
       openPermalink(permalink, item.href);
@@ -215,7 +246,7 @@ export function QuickSwitcher() {
   };
 
   return (
-    <Overlay label="Aller à un canal ou une personne" top={96}>
+    <Overlay label="Aller à un canal, une personne ou une équipe" top={96}>
       <div className="dialog">
         <div className="switch-input">
           <IconSearch size={18} />
@@ -228,7 +259,7 @@ export function QuickSwitcher() {
             autoFocus
             autoComplete="off"
             spellCheck={false}
-            placeholder="Canal, personne ou lien Tchap…"
+            placeholder="Canal, personne, équipe ou lien Tchap…"
             role="combobox"
             aria-expanded="true"
             aria-controls="switch-list"
@@ -256,13 +287,53 @@ export function QuickSwitcher() {
         </div>
         <div className="switch-list" id="switch-list" role="listbox" ref={list}>
           {items.map((item, i) => [
-            // Intitulé avant la première personne de l’annuaire.
-            i === rooms.length && item.kind === "person" && !permalink && (
+            // Intitulés avant la première équipe et la première personne de l’annuaire.
+            i === rooms.length && item.kind === "team" && (
+              <div key="teams" className="switch-group" role="presentation">
+                Équipes
+              </div>
+            ),
+            i === rooms.length + teams.length && item.kind === "person" && !permalink && (
               <div key="people" className="switch-group" role="presentation">
                 Personnes de l’annuaire Tchap
               </div>
             ),
-            item.kind === "link" ? (
+            item.kind === "search" ? (
+              <button
+                key="search"
+                id={`switch-${i}`}
+                data-index={i}
+                type="button"
+                role="option"
+                aria-selected={i === index}
+                className="switch-item switch-search"
+                onMouseMove={() => setIndex(i)}
+                onClick={() => pick(item)}
+              >
+                <IconSearch />
+                <span className="ellipsis" style={{ flex: 1 }}>
+                  Rechercher « {item.text} » dans les messages
+                </span>
+              </button>
+            ) : item.kind === "team" ? (
+              <button
+                key={`team:${item.t.id}`}
+                id={`switch-${i}`}
+                data-index={i}
+                type="button"
+                role="option"
+                aria-selected={i === index}
+                className="switch-item"
+                onMouseMove={() => setIndex(i)}
+                onClick={() => pick(item)}
+              >
+                <Avatar id={item.t.id} name={item.t.name} size={20} avatar={item.t.avatar} />
+                <span className="ellipsis" style={{ flex: 1 }}>
+                  {item.t.name}
+                </span>
+                <span className="switch-team">Équipe</span>
+              </button>
+            ) : item.kind === "link" ? (
               <button
                 key="link"
                 id={`switch-${i}`}
@@ -1355,7 +1426,50 @@ export function Modals() {
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
+  if (modal === "about") return <AboutDialog />;
   return null;
+}
+
+// ---------------------------------------------------------------- à propos
+
+const SITE = "https://gary-van-woerkens.github.io/alpaga-website/";
+const VERSIONS = "https://github.com/gary-van-woerkens/alpaga-website/releases";
+
+/** À propos d’Alpaga : la mascotte, la version, le site public. */
+function AboutDialog() {
+  return (
+    <Overlay label="À propos d’Alpaga" top={96}>
+      <div className="dialog about">
+        <button
+          type="button"
+          className="icon-btn icon-btn-lg about-close"
+          onClick={closeModal}
+          aria-label="Fermer"
+          title="Fermer"
+        >
+          <IconClose />
+        </button>
+        <img className="about-mark" src={icone} width={88} height={88} alt="" draggable={false} />
+        <h2>Alpaga</h2>
+        <p className="about-version">Version {version}</p>
+        <p className="about-text">
+          Client {IS_MOBILE ? "mobile" : "de bureau"} pour Tchap, organisé comme Mattermost : des équipes, des canaux et
+          des fils de discussion.
+        </p>
+        <p className="about-note">Application non officielle : Alpaga n’est édité ni par la DINUM ni par l’équipe Tchap.</p>
+        <div className="about-links">
+          <button type="button" className="btn btn-secondary" onClick={() => openExternal(SITE)}>
+            Site d’Alpaga
+            <IconExternal size={14} />
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => openExternal(VERSIONS)}>
+            Toutes les versions
+            <IconExternal size={14} />
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
 }
 
 // ---------------------------------------------------------------- nouveau message

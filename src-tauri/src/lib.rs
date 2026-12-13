@@ -448,6 +448,8 @@ pub fn run() {
             set_notification_prefs,
             test_notification,
             set_active_room,
+            matrix::threads::threads_participated,
+            matrix::threads::threads_refresh,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")

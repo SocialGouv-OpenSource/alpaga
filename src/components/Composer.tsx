@@ -4,7 +4,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { setDraft, useStore } from "../lib/store";
-import { IconAt, IconClip, IconCode, IconLink, IconList, IconListOrdered, IconQuote } from "./icons";
+import { IconAt, IconClip, IconCode, IconLink, IconList, IconListOrdered, IconQuote, IconSend } from "./icons";
 import { IS_MAC } from "./Navigation";
 
 interface Props {
@@ -243,8 +243,15 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
           </button>
           <span style={{ flex: 1 }} />
           <span className="hint">Maj + Entrée : nouvelle ligne</span>
-          <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={!value.trim()}>
-            Envoyer
+          <button
+            type="button"
+            className="btn btn-primary btn-sm btn-icon"
+            aria-label="Envoyer"
+            title="Envoyer"
+            onClick={send}
+            disabled={!value.trim()}
+          >
+            <IconSend size={16} />
           </button>
         </div>
       </div>

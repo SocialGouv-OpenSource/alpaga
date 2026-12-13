@@ -135,6 +135,20 @@ export interface RoomMeta {
   external: boolean | null;
 }
 
+/** Fil où l’utilisateur a participé, d’après le serveur (tous les salons rejoints). */
+export interface ParticipatedThread {
+  roomId: string;
+  root: Message;
+  /** Réponses plus récentes que le dernier accusé de lecture connu du fil. */
+  unread: boolean;
+}
+
+export interface ParticipatedUpdate {
+  items: ParticipatedThread[];
+  /** Recherche en cours dans les salons : la liste peut encore s’allonger. */
+  loading: boolean;
+}
+
 /** Messages épinglés d’un canal : la visio du canal et ses signets. */
 export interface PinsUpdate {
   roomId: string;
@@ -260,6 +274,8 @@ export interface BackendEvents {
   verification(update: VerificationUpdate): void;
   /** Clic sur une notification système : ouvrir ce canal. */
   openRoom(roomId: string): void;
+  /** Fils où l’utilisateur a participé (« Mes fils »), au fil de la recherche. */
+  participatedThreads(update: ParticipatedUpdate): void;
 }
 
 /** Ce que l'interface attend d'un moteur : Tchap réel (Tauri) ou démo. */
@@ -334,6 +350,13 @@ export interface Backend {
   setSectionOrder(order: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
+  /**
+   * Fils où l’utilisateur a participé, dans tous les salons rejoints : ce qui
+   * est déjà connu, puis la suite par l’événement `participatedThreads`.
+   */
+  threadsParticipated(): Promise<ParticipatedUpdate>;
+  /** Redemande au serveur les fils d’un salon où l’utilisateur a participé. */
+  threadsRefresh(roomId: string): Promise<void>;
   /** Abonnement aux événements ; résolu une fois les écouteurs en place. */
   on(handlers: BackendEvents): Promise<() => void>;
 }

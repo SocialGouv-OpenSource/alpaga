@@ -19,9 +19,10 @@ class MainActivity : TauriActivity() {
   override val handleBackNavigation: Boolean = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    // Les en-têtes d’Alpaga sont sombres dans les deux thèmes : heure et
-    // icônes de la barre d'état toujours en clair.
-    enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
+    // Les en-têtes d’Alpaga suivent le thème (blanc et gris en clair, sombres
+    // en sombre) : heure et icônes de la barre d'état en foncé ou en clair
+    // selon l’apparence du téléphone.
+    enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
   }
 

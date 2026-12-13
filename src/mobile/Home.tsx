@@ -31,9 +31,9 @@ export function TeamAvatar({ team, size = 40 }: { team: RailTeam; size?: number 
   const home = team.id === OTHER_TEAM;
   return (
     <span
-      className="m-team-avatar"
+      className={home ? "m-team-avatar home" : "m-team-avatar"}
       aria-hidden="true"
-      style={{ width: size, height: size, background: home ? "#3B4A66" : colorFor(team.id), fontSize: Math.round(size * 0.38) }}
+      style={{ width: size, height: size, background: home ? undefined : colorFor(team.id), fontSize: Math.round(size * 0.38) }}
     >
       {home ? <IconHome size={Math.round(size * 0.6)} /> : initials(team.name)}
       {!home && <AvatarImage avatar={team.avatar} />}
