@@ -45,7 +45,7 @@ export function createTauriBackend(): Backend {
       invoke("toggle_reaction", { roomId, threadRoot, eventId, key }),
     pinLink: (roomId, url, title, replace) => invoke<string>("pin_link", { roomId, url, title, replace }),
     setPinned: (roomId, eventId, pinned) => invoke("set_pinned", { roomId, eventId, pinned }),
-    markRead: (roomId) => invoke("mark_read", { roomId }),
+    markRead: (roomId, threadRoot) => invoke("mark_read", { roomId, threadRoot: threadRoot ?? null }),
     browse: (spaceId) => invoke<BrowseItem[]>("browse", { spaceId }),
     join: (roomId, via) => invoke("join", { roomId, via }),
     leave: (roomId) => invoke("leave", { roomId }),

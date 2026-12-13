@@ -142,6 +142,10 @@ interface ItemProps {
 }
 
 export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpenThread }: ItemProps) {
+  // Réponses non lues dans le fil de ce message (accusés de lecture du fil).
+  const threadUnread = useStore(
+    (s) => !threadRoot && !!m.eventId && !!s.channels.find((c) => c.id === roomId)?.unreadThreads.includes(m.eventId),
+  );
   const saved = useStore((s) => s.saved.some((x) => x.key === savedKey(m)));
   const pinned = useStore((s) => !!m.eventId && !!s.pins[roomId]?.items.some((p) => p.eventId === m.eventId));
   const canPin = useStore((s) => !!s.pins[roomId]?.canPin) && !!m.eventId && PINNABLE.has(m.kind);
@@ -169,9 +173,10 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
     ) : null;
   const threadLink =
     m.thread && onOpenThread ? (
-      <button type="button" className="thread-link" onClick={() => onOpenThread(m)}>
+      <button type="button" className={`thread-link${threadUnread ? " unread" : ""}`} onClick={() => onOpenThread(m)}>
         <IconReply size={14} />
         <span className="thread-count">{plural(m.thread.count, "réponse", "réponses")}</span>
+        {threadUnread && <span className="card-new">Nouvelles réponses</span>}
         <span className="thread-last">
           {m.thread.latestTs ? `Dernière réponse ${formatRelative(m.thread.latestTs)}` : ""}
           {m.thread.latestSender ? ` · ${m.thread.latestSender}` : ""}

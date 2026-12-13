@@ -36,6 +36,8 @@ export interface Channel {
   memberCount: number;
   unread: boolean;
   mentions: number;
+  /** Fils qui ont des réponses non lues (identifiants des racines). */
+  unreadThreads: string[];
   favourite: boolean;
   lowPriority: boolean;
   invited: boolean;
@@ -289,7 +291,8 @@ export interface Backend {
   pinLink(roomId: string, url: string, title: string | null, replace: string | null): Promise<string>;
   /** Épingle un message, ou le retire des épinglés (il reste dans le canal). */
   setPinned(roomId: string, eventId: string, pinned: boolean): Promise<void>;
-  markRead(roomId: string): Promise<void>;
+  /** Accusé de lecture du canal, ou d'un de ses fils (`threadRoot`). */
+  markRead(roomId: string, threadRoot?: string | null): Promise<void>;
   browse(spaceId: string): Promise<BrowseItem[]>;
   join(roomId: string, via: string[]): Promise<void>;
   leave(roomId: string): Promise<void>;

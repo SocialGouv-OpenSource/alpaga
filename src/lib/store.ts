@@ -122,7 +122,6 @@ export interface State {
   collapsed: Record<string, boolean>;
   drafts: Record<string, string>;
   saved: SavedMessage[];
-  threadSeen: Record<string, number>;
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
   verification: VerificationUpdate | null;
@@ -133,10 +132,6 @@ export interface State {
 
 const SAVED_KEY = "alpaga.saved";
 const COLLAPSED_KEY = "alpaga.collapsed";
-const THREADS_KEY = "alpaga.threadSeen";
-
-/** Les fils mis à jour avant le lancement de l'application ne sont pas « nouveaux ». */
-export const SESSION_START = Date.now();
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -189,7 +184,6 @@ let state: State = {
   collapsed: load(COLLAPSED_KEY, {}),
   drafts: {},
   saved: load(SAVED_KEY, []),
-  threadSeen: load(THREADS_KEY, {}),
   showRecovery: false,
   verification: null,
   membersVersion: 0,
@@ -297,13 +291,14 @@ export interface ThreadEntry {
 
 /** Fils connus (canaux consultés), du plus récent au plus ancien. */
 export function knownThreads(s: State): ThreadEntry[] {
+  // Réponses non lues d'après les accusés de lecture de chaque fil, comme dans Element.
+  const unread = new Set(s.channels.flatMap((c) => c.unreadThreads));
   const out: ThreadEntry[] = [];
   for (const [key, timeline] of Object.entries(s.timelines)) {
     if (key.includes("|")) continue;
     for (const m of timeline.items) {
       if (!m.thread || !m.eventId) continue;
-      const latest = m.thread.latestTs ?? m.ts;
-      out.push({ roomId: key, root: m, fresh: latest > (s.threadSeen[m.eventId] ?? SESSION_START) });
+      out.push({ roomId: key, root: m, fresh: unread.has(m.eventId) });
     }
   }
   return out.sort((a, b) => (b.root.thread?.latestTs ?? b.root.ts) - (a.root.thread?.latestTs ?? a.root.ts));
@@ -339,6 +334,7 @@ function onSession(session: SessionState) {
 
 function onRooms(update: RoomsUpdate) {
   setState(withPending(update));
+  markOpenThreadRead();
   if (pendingOpen && update.channels.some((c) => c.id === pendingOpen && !c.invited)) {
     const id = pendingOpen;
     pendingOpen = null;
@@ -348,10 +344,27 @@ function onRooms(update: RoomsUpdate) {
   ensureSelection();
 }
 
-let markTimer: number | undefined;
-function markReadSoon(roomId: string) {
-  window.clearTimeout(markTimer);
-  markTimer = window.setTimeout(() => void backend.markRead(roomId).catch(() => {}), 800);
+const markTimers = new Map<string, number>();
+/** Accusé de lecture du canal (`threadRoot` nul) ou d'un de ses fils. */
+function markReadSoon(roomId: string, threadRoot: string | null = null) {
+  const key = tlKey(roomId, threadRoot);
+  window.clearTimeout(markTimers.get(key));
+  markTimers.set(
+    key,
+    window.setTimeout(() => {
+      markTimers.delete(key);
+      void backend.markRead(roomId, threadRoot).catch(() => {});
+    }, 800),
+  );
+}
+
+/** Fil ouvert à droite et sous les yeux : ses réponses non lues deviennent lues. */
+function markOpenThreadRead() {
+  const { rhs, channels } = state;
+  if (rhs?.kind !== "thread" || !document.hasFocus()) return;
+  if (channels.find((c) => c.id === rhs.roomId)?.unreadThreads.includes(rhs.rootId)) {
+    markReadSoon(rhs.roomId, rhs.rootId);
+  }
 }
 
 export function markCurrentRead() {
@@ -360,6 +373,7 @@ export function markCurrentRead() {
   if (current && !current.invited && (current.unread || current.mentions) && s.view === "channel") {
     markReadSoon(current.id);
   }
+  markOpenThreadRead();
 }
 
 function onTimeline(update: TimelineUpdate) {
@@ -369,6 +383,17 @@ function onTimeline(update: TimelineUpdate) {
   }));
   if (!update.threadRoot && update.roomId === state.channelId && state.view === "channel" && document.hasFocus()) {
     markReadSoon(update.roomId);
+  }
+  // Nouvelle réponse dans le fil ouvert à droite.
+  const rhs = state.rhs;
+  if (
+    update.threadRoot &&
+    rhs?.kind === "thread" &&
+    rhs.roomId === update.roomId &&
+    rhs.rootId === update.threadRoot &&
+    document.hasFocus()
+  ) {
+    markReadSoon(update.roomId, update.threadRoot);
   }
 }
 
@@ -581,14 +606,6 @@ export async function openChannel(roomId: string, byUser = false) {
   if (channel.unread || channel.mentions) void backend.markRead(roomId).catch(() => {});
 }
 
-function markThreadSeen(rootId: string) {
-  setState((s) => {
-    const threadSeen = { ...s.threadSeen, [rootId]: Date.now() };
-    persist(THREADS_KEY, threadSeen);
-    return { threadSeen };
-  });
-}
-
 export async function openThread(roomId: string, rootId: string) {
   const previous = state.rhs;
   if (previous?.kind === "thread" && (previous.roomId !== roomId || previous.rootId !== rootId)) {
@@ -596,11 +613,11 @@ export async function openThread(roomId: string, rootId: string) {
   }
   if (state.channelId !== roomId) await openChannel(roomId, true);
   setState({ rhs: { kind: "thread", roomId, rootId } });
-  markThreadSeen(rootId);
   const key = tlKey(roomId, rootId);
   if (!state.timelines[key]) setTimeline(key, { loading: true });
   try {
     await backend.timelineOpen(roomId, rootId);
+    markOpenThreadRead();
   } catch (e) {
     setTimeline(key, { loading: false, error: errorText(e) });
   }
@@ -652,7 +669,6 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   setDraft(key, "");
   try {
     await backend.sendMessage(roomId, threadRoot, text);
-    if (threadRoot) markThreadSeen(threadRoot);
   } catch (e) {
     setDraft(key, text);
     notify(`Message non envoyé : ${errorText(e)}`);

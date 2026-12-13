@@ -135,6 +135,7 @@ function channel(seed: Seed): Channel {
     memberCount: 2,
     unread: false,
     mentions: 0,
+    unreadThreads: [],
     favourite: false,
     lowPriority: false,
     invited: false,
@@ -531,7 +532,8 @@ export function createDemoBackend(): Backend {
       pins[roomId] = pinned ? [...others, eventId] : others;
       later(() => emitPins(roomId));
     },
-    markRead: async (roomId) => {
+    markRead: async (roomId, threadRoot) => {
+      if (threadRoot) return;
       const target = channels.find((c) => c.id === roomId);
       if (target && (target.unread || target.mentions)) {
         target.unread = false;

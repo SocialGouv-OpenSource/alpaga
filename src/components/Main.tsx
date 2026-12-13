@@ -152,9 +152,8 @@ function ChannelView({ c }: { c: Channel }) {
 
 function ThreadsView() {
   const timelines = useStore((s) => s.timelines);
-  const threadSeen = useStore((s) => s.threadSeen);
-  const threads = useMemo(() => knownThreads(getState()), [timelines, threadSeen]);
   const channels = useStore((s) => s.channels);
+  const threads = useMemo(() => knownThreads(getState()), [timelines, channels]);
   const mode = useStore((s) => s.mode);
   return (
     <>

@@ -21,11 +21,10 @@ import { IconNext } from "./icons";
 
 export function ThreadsTab() {
   const timelines = useStore((s) => s.timelines);
-  const threadSeen = useStore((s) => s.threadSeen);
   const channels = useStore((s) => s.channels);
   const mode = useStore((s) => s.mode);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const threads = useMemo(() => knownThreads(getState()), [timelines, threadSeen]);
+  const threads = useMemo(() => knownThreads(getState()), [timelines, channels]);
   return (
     <section className="m-screen" aria-label="Fils de discussion">
       <header className="m-head">

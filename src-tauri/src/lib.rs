@@ -122,8 +122,8 @@ async fn toggle_reaction(
 }
 
 #[tauri::command]
-async fn mark_read(service: Service<'_>, room_id: String) -> Result<(), String> {
-    service.inner().clone().mark_read(room_id).await.map_err(fail)
+async fn mark_read(service: Service<'_>, room_id: String, thread_root: Option<String>) -> Result<(), String> {
+    service.inner().clone().mark_read(room_id, thread_root).await.map_err(fail)
 }
 
 #[tauri::command]

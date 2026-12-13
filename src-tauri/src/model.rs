@@ -99,6 +99,8 @@ pub struct Channel {
     pub member_count: u64,
     pub unread: bool,
     pub mentions: u64,
+    /// Fils qui ont des réponses non lues (racines).
+    pub unread_threads: Vec<String>,
     pub favourite: bool,
     pub low_priority: bool,
     pub invited: bool,

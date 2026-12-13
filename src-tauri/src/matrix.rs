@@ -16,7 +16,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow};
-use futures_util::{Stream, StreamExt, pin_mut};
+use futures_util::{
+    Stream, StreamExt, pin_mut,
+    stream::{BoxStream, SelectAll},
+};
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState, SessionChange, ThreadingSupport,
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
@@ -221,6 +224,9 @@ pub struct MatrixService {
     thread_marks: StdMutex<HashMap<String, u64>>,
     /// Canaux dont la mise à jour des fils est déjà programmée.
     threads_due: StdMutex<HashSet<String>>,
+    /// Fils relevés dans les événements de chaque salon (racines) : le SDK
+    /// compte leurs non-lus à part, sans savoir les lister.
+    known_threads: StdMutex<HashMap<String, HashSet<OwnedEventId>>>,
 }
 
 impl MatrixService {
@@ -249,6 +255,7 @@ impl MatrixService {
             thread_roots_asked: StdMutex::new(HashSet::new()),
             thread_marks: StdMutex::new(HashMap::new()),
             threads_due: StdMutex::new(HashSet::new()),
+            known_threads: StdMutex::new(HashMap::new()),
         }
     }
 
@@ -476,6 +483,7 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().rooms_task(client.clone(), sync.clone(), spaces.clone())),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().session_watch_task(client.clone())),
+            tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
         ];
         *self.active.lock().await =
             Some(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
@@ -878,6 +886,7 @@ impl MatrixService {
         self.thread_roots_asked.lock().unwrap().clear();
         self.thread_marks.lock().unwrap().clear();
         self.threads_due.lock().unwrap().clear();
+        self.known_threads.lock().unwrap().clear();
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
@@ -1050,6 +1059,101 @@ impl MatrixService {
         drop(controller);
     }
 
+    /// Fils de discussion : le SDK compte les non-lus de chacun (accusés de
+    /// lecture propres aux fils), mais ne sait pas lister les fils d'un salon.
+    /// On relève leurs racines dans les événements, et la liste des salons est
+    /// recalculée quand l'un d'eux change.
+    async fn threads_task(self: Arc<Self>, client: Client) {
+        let Some(event_cache) = client.event_cache() else { return };
+        let mut updates = event_cache.subscribe_to_room_generic_updates();
+        // Un flux par fil : lu ailleurs (Element), un fil change d'état sans
+        // nouvel événement, donc sans mise à jour du salon.
+        let mut watched = SelectAll::new();
+        for room in client.joined_rooms() {
+            for root in self.note_threads(&client, room.room_id()).await.1 {
+                watched.extend(Self::watch_thread(&client, room.room_id(), &root).await);
+            }
+        }
+        self.rooms_refresh.notify_one();
+        loop {
+            tokio::select! {
+                update = updates.recv() => match update {
+                    Ok(update) => {
+                        let (has_threads, new_roots) = self.note_threads(&client, &update.room_id).await;
+                        for root in new_roots {
+                            watched.extend(Self::watch_thread(&client, &update.room_id, &root).await);
+                        }
+                        if has_threads {
+                            self.rooms_refresh.notify_one();
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => self.rooms_refresh.notify_one(),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                },
+                Some(()) = watched.next() => self.rooms_refresh.notify_one(),
+            }
+        }
+    }
+
+    /// Relève les fils du salon parmi ses événements en mémoire. Rend `true`
+    /// si le salon a des fils (leurs non-lus ont pu changer), et les racines
+    /// vues pour la première fois.
+    async fn note_threads(&self, client: &Client, room_id: &RoomId) -> (bool, Vec<OwnedEventId>) {
+        let Some(event_cache) = client.event_cache() else { return (false, Vec::new()) };
+        let roots: Vec<OwnedEventId> = match event_cache.room(room_id).await {
+            Ok((cache, _drop_handles)) => match cache.events().await {
+                Ok(events) => events
+                    .iter()
+                    .filter_map(|event| matrix_sdk::serde_helpers::extract_thread_root(event.raw()))
+                    .collect(),
+                Err(_) => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
+        let mut known = self.known_threads.lock().unwrap();
+        if roots.is_empty() {
+            return (known.contains_key(room_id.as_str()), Vec::new());
+        }
+        let room = known.entry(room_id.to_string()).or_default();
+        let new_roots = roots.into_iter().filter(|root| room.insert(root.clone())).collect();
+        (true, new_roots)
+    }
+
+    /// Changements d'un fil : nouvelles réponses ou nouvel accusé de lecture.
+    async fn watch_thread(client: &Client, room_id: &RoomId, root: &EventId) -> Option<BoxStream<'static, ()>> {
+        let (thread, _drop_handles) = client.event_cache()?.thread(room_id, root).await.ok()?;
+        let subscriber = thread.subscribe_to_thread_info().await.ok()?;
+        Some(
+            futures_util::stream::unfold(subscriber, |mut subscriber| async move {
+                subscriber.next().await.map(|_| ((), subscriber))
+            })
+            .boxed(),
+        )
+    }
+
+    /// Fils du salon qui ont des réponses non lues, et les mentions qu'elles
+    /// contiennent.
+    async fn thread_unreads(&self, client: &Client, room_id: &RoomId) -> (Vec<String>, u64) {
+        let roots: Vec<OwnedEventId> = self
+            .known_threads
+            .lock()
+            .unwrap()
+            .get(room_id.as_str())
+            .map(|roots| roots.iter().cloned().collect())
+            .unwrap_or_default();
+        let Some(event_cache) = client.event_cache() else { return (Vec::new(), 0) };
+        let mut unread = Vec::new();
+        let mut mentions = 0;
+        for root in roots {
+            let Ok((thread, _drop_handles)) = event_cache.thread(room_id, &root).await else { continue };
+            if thread.num_unread_messages().await.unwrap_or(0) > 0 {
+                unread.push(root.to_string());
+            }
+            mentions += thread.num_unread_mentions().await.unwrap_or(0);
+        }
+        (unread, mentions)
+    }
+
     async fn build_rooms_update(&self, client: &Client, spaces: &SpaceService, rooms: &Vector<RoomListItem>) -> RoomsUpdate {
         let filters = spaces.space_filters().await;
         let mut teams = Vec::new();
@@ -1138,6 +1242,8 @@ impl MatrixService {
                     _ => None,
                 }
             };
+            // Réponses dans les fils : comptées à part, comme dans Element.
+            let (unread_threads, thread_mentions) = self.thread_unreads(client, room.room_id()).await;
             channels.push(Channel {
                 section,
                 avatar,
@@ -1151,8 +1257,10 @@ impl MatrixService {
                 member_count: room.joined_members_count(),
                 unread: room.num_unread_messages() > 0
                     || counts.notification_count > 0
-                    || room.is_marked_unread(),
-                mentions: room.num_unread_mentions().max(counts.highlight_count),
+                    || room.is_marked_unread()
+                    || !unread_threads.is_empty(),
+                mentions: (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count),
+                unread_threads,
                 favourite: room.is_favourite(),
                 low_priority: room.is_low_priority(),
                 invited: room.state() == RoomState::Invited,
@@ -2257,8 +2365,10 @@ impl MatrixService {
         Ok(())
     }
 
-    pub async fn mark_read(self: Arc<Self>, room_id: String) -> Result<()> {
-        let timeline = self.timeline(&room_id, None).await?;
+    /// Accusé de lecture du canal ou d'un de ses fils. Comme dans Element,
+    /// chaque fil a le sien : lire le canal ne lit pas ses fils.
+    pub async fn mark_read(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<()> {
+        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         timeline.mark_as_read(ReceiptType::Read).await.context("accusé de lecture")?;
         Ok(())
     }
