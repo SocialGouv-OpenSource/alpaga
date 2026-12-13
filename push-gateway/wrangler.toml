@@ -20,3 +20,8 @@ APNS_KEY_ID = "N2DM27T956"
 # d'appareil ni identifiant Matrix.
 [observability]
 enabled = true
+
+# Pas de traces : celles des envois vers Apple contiendraient l'adresse
+# `/3/device/<jeton>`, donc le jeton de l'appareil.
+[observability.traces]
+enabled = false
