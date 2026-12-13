@@ -1,7 +1,7 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { errorText, fold, formatTime, plainPreview, plural } from "../lib/format";
+import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
 import {
   browseTeam,
   byRecency,
@@ -1742,7 +1742,7 @@ export function DeleteMessageDialog() {
                 <strong>{target.senderName}</strong>
                 <time>{formatTime(target.ts)}</time>
               </div>
-              <div className="confirm-quote-text">{plainPreview(target.body)}</div>
+              <div className="confirm-quote-text">{quotePreview(target.body)}</div>
             </div>
           </blockquote>
           {error && (

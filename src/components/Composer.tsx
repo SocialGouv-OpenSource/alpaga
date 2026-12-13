@@ -3,7 +3,7 @@
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
 import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from "react";
-import { plainPreview } from "../lib/format";
+import { quotePreview } from "../lib/format";
 import { cancelEdit, editLast, saveEdit, setDraft, setEditText, useStore } from "../lib/store";
 import { IS_MOBILE } from "../mobile/platform";
 import {
@@ -222,7 +222,7 @@ export function Composer({
           <div className="composer-context">
             <IconPen size={16} />
             <strong>Modifier le message</strong>
-            <span className="ellipsis">{plainPreview(editing.original)}</span>
+            <span className="ellipsis">{quotePreview(editing.original)}</span>
             <button
               type="button"
               className="icon-btn"
@@ -340,19 +340,22 @@ export function Composer({
               </button>
             </>
           )}
-          <span style={{ flex: 1 }} />
           {inPlace ? (
             <>
               <span className="hint">Échap pour annuler · Entrée pour enregistrer</span>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={cancel}>
-                Annuler
-              </button>
-              <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={!value.trim()}>
-                Enregistrer
-              </button>
+              {/* Ensemble, pour passer à la ligne d'un bloc quand la place manque. */}
+              <span className="msg-edit-actions">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={cancel}>
+                  Annuler
+                </button>
+                <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={!value.trim()}>
+                  Enregistrer
+                </button>
+              </span>
             </>
           ) : (
             <>
+              <span style={{ flex: 1 }} />
               <span className="hint">Maj + Entrée : nouvelle ligne</span>
               <button
                 type="button"

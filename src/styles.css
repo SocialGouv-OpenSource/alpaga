@@ -2932,6 +2932,21 @@ button.head-members.on {
   font-weight: 600;
   color: var(--text);
 }
+/* Modification sur place dans une zone étroite (panneau du fil) : Annuler et
+   Enregistrer passent ensemble à la ligne, à droite ; l'aide se coupe avant. */
+.msg-edit .composer-bar {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.msg-edit .composer-bar .hint {
+  flex: 1 1 0;
+  text-align: right;
+}
+.msg-edit-actions {
+  flex: none;
+  display: flex;
+  margin-left: auto;
+}
 /* Anneau des avatars de lecture : la couleur du fond du message. */
 .msg.menu-open .readers {
   --ring: var(--msg-hover);

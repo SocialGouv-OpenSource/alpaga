@@ -16,7 +16,7 @@ import {
   IconUsers,
 } from "../components/icons";
 import { copyText } from "../lib/clipboard";
-import { errorText, plainPreview } from "../lib/format";
+import { errorText, quotePreview } from "../lib/format";
 import {
   askDelete,
   canCreateChannels,
@@ -86,7 +86,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
     <>
       <div className="m-sheet-preview">
         <strong>{m.senderName}</strong>
-        <span className="ellipsis">{plainPreview(m.body)}</span>
+        <span className="ellipsis">{quotePreview(m.body)}</span>
       </div>
       {canAct && (
         <div className="m-sheet-reactions" role="group" aria-label="Réagir">
