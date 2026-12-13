@@ -36,11 +36,13 @@ flowchart LR
 | `lib.rs` | Démarrage : journaux, greffons Tauri (lien de retour, ouverture des liens, notifications, instance unique sur le bureau), protocole `alpaga-media`, liste des commandes. Fermer la fenêtre la cache sans quitter Alpaga. |
 | `matrix.rs` | `MatrixService`, le cœur : connexion, session, synchronisation, liste des salons groupés par espace, timelines, envoi, réactions, épinglés, membres, invitations, annuaire, compte, vérification de la session. |
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
+| `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Passe par la timeline du SDK : le changement s’affiche aussitôt, puis part par la file d’envoi du salon. |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
-| `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows ; sur Android, un fichier du dossier privé de l’app. |
+| `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
 | `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). |
 | `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur. |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element web. |
+| `appearance.rs` | iPhone : la fenêtre suit le thème choisi dans Alpaga (`overrideUserInterfaceStyle` sur la fenêtre UIKit), barre d’état et clavier compris. Sans effet ailleurs ; Android règle sa barre d’état dans `MainActivity.kt`. |
 | `icons.rs` | Petites icônes dessinées à la volée (pastille de la barre des tâches de Windows, icône de la barre des menus du Mac). Bureau seulement. |
 
 ### Synchronisation
@@ -55,13 +57,14 @@ flowchart LR
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` de `lib.rs` qui délègue à `MatrixService`. Il y en a 48 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils » et les modifications, dans `matrix/threads.rs` et `matrix/edits.rs`. Il y en a 52 :
 
 | Domaine | Commandes |
 | --- | --- |
 | Session | `session_state`, `rooms_snapshot`, `login`, `cancel_login`, `logout` |
 | Vérification et récupération | `recover`, `skip_recovery`, `verification_start`, `verification_confirm`, `verification_mismatch`, `verification_cancel` |
 | Conversation | `timeline_open`, `timeline_close`, `timeline_paginate`, `send_message`, `toggle_reaction`, `mark_read`, `set_active_room` |
+| Modifier et supprimer | `message_edit`, `message_redact`, `room_rights` |
 | Épinglés (visio, signets) | `pin_link`, `set_pinned` |
 | Fils | `threads_participated`, `threads_refresh` |
 | Salons | `browse`, `join`, `leave`, `create_channel`, `direct_room`, `start_direct`, `room_settings`, `update_room_settings` |
@@ -69,6 +72,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Membres et annuaire | `members`, `search_people`, `invite`, `open_to_externals`, `set_role`, `remove_member` |
 | Compte | `account`, `set_avatar`, `remove_avatar`, `set_red_list` |
 | Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification` |
+| Apparence | `set_window_theme` (iPhone seulement) |
 
 Le moteur prévient l’interface par 8 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière) et `participated-threads` (« Mes fils »).
 
@@ -96,7 +100,7 @@ Ce que l’interface garde sur l’appareil, dans le stockage local de la WebVie
 ## Mobile
 
 - **Partagé** : tout le moteur et `lib/store.ts`. Les écrans sont dans `src/mobile/` : onglets, liste des canaux, conversation en pleine page, feuilles, retour en arrière (`nav.ts`).
-- **Moteur** : la session est dans le trousseau d’iOS ; sur Android, dans un fichier du dossier privé de l’app, exclu des sauvegardes. Sur Android, les journaux vont dans logcat et les certificats des serveurs sont vérifiés par le système (`rustls-platform-verifier`). Pas d’instance unique, d’icône de barre des menus ni de pastille dessinée.
+- **Moteur** : la session est dans le trousseau d’iOS ; sur Android, dans un fichier du dossier privé de l’app, chiffré par une clé du Keystore et exclu des sauvegardes. Sur Android, les journaux vont dans logcat et les certificats des serveurs sont vérifiés par le système (`rustls-platform-verifier`). Pas d’instance unique, d’icône de barre des menus ni de pastille dessinée.
 - **Notifications** : seulement quand l’app tourne. Les notifications « push » demandent une passerelle propre à Alpaga.
 - **Projets natifs** : générés par Tauri dans `src-tauri/gen/apple` et `src-tauri/gen/android`, puis retouchés à la main. Le README liste ces retouches.
 
