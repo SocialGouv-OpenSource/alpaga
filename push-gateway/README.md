@@ -52,5 +52,11 @@ Suivre les envois en direct : `npx wrangler tail`.
 ## Réponses au serveur
 
 - Jeton refusé par Apple (appareil désinstallé, jeton invalide) : il est
-  renvoyé dans `rejected`, et le serveur supprime l'abonnement.
+  renvoyé dans `rejected`, et le serveur supprime l'abonnement. De même pour
+  un appareil invalide (app inconnue, jeton mal formé), sans appel à Apple.
+- Abonnement au format complet, qui enverrait le texte ou l'auteur : tous ses
+  appareils sont renvoyés dans `rejected`, sans rien envoyer à Apple, et le
+  serveur supprime l'abonnement.
+- Notification mal formée (identifiants, nombre de non-lus) ou de plus de
+  5 appareils : réponse 400. Corps de plus de 8 Kio : réponse 413.
 - Apple injoignable ou saturé : réponse 502, le serveur réessaie plus tard.
