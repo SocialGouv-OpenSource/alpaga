@@ -13,11 +13,20 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.2.0 — 13 décembre 2026
+
+Pour Mac et Windows.
+
 - **Nouvelle apparence.** Thème clair en blanc et gris, avec un accent violet. La mascotte d’Alpaga apparaît sur la page de connexion, dans les listes vides et dans « À propos d’Alpaga » (menu du compte), qui donne la version et le site. Nouvelle icône : l’alpaga sur fond violet, aussi dans la barre des menus (Mac) et près de l’horloge (Windows).
-- **Barre du haut sur Mac.** Boutons Précédent et Suivant entre les canaux ouverts, et « Aller à… » au centre (⌘ K), qui trouve aussi les équipes et peut chercher un texte dans les messages.
-- **Mentions.** « @room » s’affiche en pastille ambre. Votre nom cité dans un message, même sans lien (« @Prénom », « @Prénom Nom » ou « Prénom Nom »), est mis en avant, comme dans Mattermost.
-- **Boutons.** Envoyer, la visio de l’en-tête et les boutons des cartes de lien n’affichent plus qu’une icône, avec une infobulle ; « Inviter des personnes » devient « Inviter ».
+- **Modifier et supprimer vos messages.** Par le menu « ⋯ » d’un message, ou avec la flèche du haut pour modifier votre dernier message. Ce menu copie aussi le lien d’un message, pour le coller dans un document.
 - **Mes fils.** La vue « Fils de discussion » montre d’abord les fils auxquels vous avez participé, dans tous vos canaux et conversations, et non plus seulement ceux des canaux ouverts sur cet appareil. Les fils qui ont de nouvelles réponses passent en tête. « Tous les fils » reste proposé, et Alpaga retient votre choix.
+- **Mentions.** Tapez « @ » pour choisir une personne du canal dans une liste : elle est prévenue. Les modérateurs peuvent aussi prévenir tout le canal avec « @room », qui s’affiche en pastille ambre. Votre nom cité dans un message, même sans lien (« @Prénom », « @Prénom Nom » ou « Prénom Nom »), est mis en avant, comme dans Mattermost. Une personne citée apparaît sous son vrai nom, et non plus sous le texte choisi par l’auteur du message ; son identifiant s’affiche au survol.
+- **« Lu par ».** Les avatars de ceux qui ont lu un message s’affichent à droite de sa dernière ligne, sans faire bouger la conversation.
+- **Barre du haut sur Mac.** Boutons Précédent et Suivant entre les canaux ouverts, et « Aller à… » au centre (⌘ K), qui trouve aussi les équipes et peut chercher un texte dans les messages.
+- **Boutons.** Envoyer, la visio de l’en-tête et les boutons des cartes de lien n’affichent plus qu’une icône, avec une infobulle ; « Inviter des personnes » devient « Inviter ».
+- **Lisibilité.** Textes et repères mieux contrastés, surtout en thème sombre (indications dans les champs, pastilles rouges, bouton Supprimer). Au clavier, le contour de l’élément choisi se voit partout.
+- **Messages piégés.** Un message piégé ne peut plus bloquer Alpaga. Un très long message envoyé sans mise en forme (plus de 10 000 caractères) s’affiche en texte brut.
+- **Mise à jour sur Mac.** À la première ouverture de cette version, macOS demande une fois l’accès au trousseau, où Alpaga garde votre session : saisissez le mot de passe de votre session Mac, puis choisissez « Toujours autoriser ».
 
 ## 0.1.1 — 13 décembre 2026
 
