@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import "@fontsource-variable/inter";
 import "./styles.css";
 import App from "./App";
+import { SkipLinks } from "./components/SkipLinks";
 import { TopBar } from "./components/TopBar";
 import { isTauri } from "./lib/links";
 import { initTheme } from "./lib/theme";
@@ -24,6 +25,7 @@ if (topBar) document.documentElement.classList.add("has-topbar");
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
+    {!IS_MOBILE && <SkipLinks />}
     {topBar && <TopBar simulated={simulatedMac} />}
     {IS_MOBILE ? (
       <Suspense fallback={null}>

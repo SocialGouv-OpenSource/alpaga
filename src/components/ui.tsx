@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { focusables } from "../lib/focus";
 import { colorFor, initials } from "../lib/format";
 import { avatarSrc } from "../lib/store";
 import type { Channel } from "../lib/types";
@@ -22,22 +23,70 @@ export function EmptyState({ pose, children }: { pose: Pose; children: ReactNode
   );
 }
 
-/** Menu déroulant : se ferme au clic à côté ou sur Échap. */
+const MENU_ITEMS = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]';
+
+/**
+ * Menu déroulant : se ferme au clic à côté ou sur Échap. Ouvert au clavier, il
+ * donne le focus à son premier choix ; ↑ ↓ Début Fin passent d’un choix à
+ * l’autre ; Échap le ferme et rend le focus au bouton ; Tab le ferme et continue
+ * après le bouton.
+ */
 export function useMenu() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    const root = ref.current;
+    const items = () => [...(root?.querySelectorAll<HTMLElement>(MENU_ITEMS) ?? [])];
+    const button = () => root?.querySelector<HTMLElement>("[aria-expanded]") ?? null;
+    const active = document.activeElement;
+    if (active && active === button() && active.matches(":focus-visible")) items()[0]?.focus();
     const close = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+      if (!root?.contains(e.target as Node)) setOpen(false);
     };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const keys = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const inside = !!root?.contains(document.activeElement);
+      if (e.key === "Escape") {
+        // Échap ferme le menu, et seulement lui : pas la fenêtre ni le panneau (raccourci de App).
+        e.preventDefault();
+        setOpen(false);
+        if (inside) button()?.focus();
+        return;
+      }
+      const list = items();
+      if (!inside || list.length === 0) return;
+      if (e.key === "Tab") {
+        e.preventDefault();
+        setOpen(false);
+        const b = button();
+        if (!b || e.shiftKey) return b?.focus();
+        const menu = root?.querySelector('[role="menu"]');
+        const after = focusables(document).filter((el) => !menu?.contains(el));
+        (after[after.indexOf(b) + 1] ?? b).focus();
+        return;
+      }
+      const at = list.indexOf(document.activeElement as HTMLElement);
+      const next =
+        e.key === "ArrowDown"
+          ? (at + 1) % list.length
+          : e.key === "ArrowUp"
+            ? (at <= 0 ? list.length : at) - 1
+            : e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? list.length - 1
+                : -1;
+      if (next < 0) return;
+      e.preventDefault();
+      list[next].focus();
+    };
     window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", esc);
+    window.addEventListener("keydown", keys, true);
     return () => {
       window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", esc);
+      window.removeEventListener("keydown", keys, true);
     };
   }, [open]);
   return { open, setOpen, ref };
