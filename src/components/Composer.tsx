@@ -3,8 +3,8 @@
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
 import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from "react";
-import { setDraft, useStore } from "../lib/store";
-import { IconAt, IconClip, IconCode, IconLink, IconList, IconListOrdered, IconQuote } from "./icons";
+import { cancelEdit, editLast, saveEdit, setDraft, setEditText, useStore } from "../lib/store";
+import { IconAt, IconClip, IconClose, IconCode, IconLink, IconList, IconListOrdered, IconPen, IconQuote } from "./icons";
 import { IS_MAC } from "./Navigation";
 
 interface Props {
@@ -14,6 +14,9 @@ interface Props {
   onSend: (body: string) => void;
   /** Donne le focus quand cette valeur change (changement de canal, ouverture d'un fil). */
   focusKey?: string;
+  /** Timeline de la zone de saisie : permet de modifier ses messages (flèche du haut). */
+  roomId?: string;
+  threadRoot?: string | null;
 }
 
 /** Écran tactile : Entrée va à la ligne (bouton Envoyer) et le clavier ne s’ouvre pas d’office. */
@@ -22,8 +25,12 @@ const TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)
 /** Raccourci affiché dans les infobulles, selon le système. */
 const keys = (mac: string, other: string) => (IS_MAC ? mac : other);
 
-export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Props) {
-  const value = useStore((s) => s.drafts[draftKey] ?? "");
+export function Composer({ draftKey, label, placeholder, onSend, focusKey, roomId, threadRoot = null }: Props) {
+  const draft = useStore((s) => s.drafts[draftKey] ?? "");
+  // Modification d'un de ses messages : son texte prend la place du brouillon, qui attend.
+  const editing = useStore((s) => s.editing[draftKey]);
+  const value = editing ? editing.text : draft;
+  const setValue = (next: string) => (editing ? setEditText(draftKey, next) : setDraft(draftKey, next));
   const ref = useRef<HTMLTextAreaElement>(null);
   const id = useId();
 
@@ -38,13 +45,22 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
     if (focusKey !== undefined && !TOUCH) ref.current?.focus();
   }, [focusKey]);
 
+  // Modification qui commence : focus et curseur à la fin, au doigt aussi (on vient de la demander).
+  const editedId = editing?.eventId;
+  useEffect(() => {
+    const el = ref.current;
+    if (!editedId || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [editedId]);
+
   const selection = () => {
     const el = ref.current;
     return { a: el?.selectionStart ?? value.length, b: el?.selectionEnd ?? value.length };
   };
 
   const replace = (next: string, start: number, end = start) => {
-    setDraft(draftKey, next);
+    setValue(next);
     requestAnimationFrame(() => {
       ref.current?.focus();
       ref.current?.setSelectionRange(start, end);
@@ -112,10 +128,24 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
   };
 
   const send = () => {
-    if (value.trim()) onSend(value);
+    if (!value.trim()) return;
+    if (editing) void saveEdit(draftKey);
+    else onSend(value);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Escape" && editing) {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelEdit(draftKey);
+      return;
+    }
+    // Flèche du haut dans une zone vide : modifier son dernier message, comme dans Mattermost.
+    const plain = !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
+    if (e.key === "ArrowUp" && plain && !value && !editing && roomId) {
+      if (editLast(roomId, threadRoot)) e.preventDefault();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !TOUCH) {
       e.preventDefault();
       send();
@@ -143,9 +173,26 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
 
   return (
     <div className="composer-wrap">
-      <div className="composer">
+      <div className={`composer${editing ? " is-editing" : ""}`}>
+        {editing && (
+          <div className="composer-editing">
+            <IconPen size={14} />
+            <span>Modification du message</span>
+            {!TOUCH && <span className="composer-editing-hint">Échap pour annuler</span>}
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Annuler la modification"
+              title="Annuler (Échap)"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => cancelEdit(draftKey)}
+            >
+              <IconClose size={14} />
+            </button>
+          </div>
+        )}
         <label htmlFor={id} className="sr-only">
-          {label}
+          {editing ? "Modifier le message" : label}
         </label>
         <textarea
           id={id}
@@ -153,7 +200,7 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
           rows={2}
           value={value}
           placeholder={placeholder}
-          onChange={(e) => setDraft(draftKey, e.target.value)}
+          onChange={(e) => setValue(e.target.value)}
           onKeyDown={onKeyDown}
         />
         {/* Les boutons ne prennent pas le focus : la saisie le garde, et sur
@@ -244,7 +291,7 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
           <span style={{ flex: 1 }} />
           <span className="hint">Maj + Entrée : nouvelle ligne</span>
           <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={!value.trim()}>
-            Envoyer
+            {editing ? "Enregistrer" : "Envoyer"}
           </button>
         </div>
       </div>

@@ -1282,6 +1282,46 @@ button.head-members.on {
   color: var(--muted);
   text-align: center;
 }
+/* Modification d'un de ses messages : bandeau en tête de la zone de saisie,
+   message visé mis en avant dans la liste. */
+.composer.is-editing {
+  border-color: var(--accent-line);
+}
+.composer-editing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--link-hover);
+}
+.composer-editing-hint {
+  font-weight: 400;
+  color: var(--muted);
+}
+.composer-editing .icon-btn {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+}
+.msg.editing {
+  background: var(--primary-soft);
+}
+.msg.editing .readers {
+  --ring: var(--primary-soft);
+}
+/* Aperçu du message dans la confirmation de suppression : trois lignes au plus. */
+.delete-preview {
+  margin: 0 0 12px;
+  padding: 6px 12px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
 
 /* Invitation */
 .invite {

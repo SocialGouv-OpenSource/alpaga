@@ -3,9 +3,21 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { formatDay, formatRelative, formatTime, frenchList, plural, sameDay, stripReplyFallback } from "../lib/format";
 import { RichBody, type MessageLink } from "../lib/markdown";
-import { react, savedKey, setPinned, setState, toggleSaved, useStore } from "../lib/store";
+import {
+  askDelete,
+  canDelete,
+  canEdit,
+  react,
+  savedKey,
+  setPinned,
+  setState,
+  startEdit,
+  tlKey,
+  toggleSaved,
+  useStore,
+} from "../lib/store";
 import type { Message } from "../lib/types";
-import { IconBookmark, IconFile, IconLock, IconPin, IconReply, IconThumb } from "./icons";
+import { IconBookmark, IconFile, IconLock, IconPen, IconPin, IconReply, IconThumb, IconTrash } from "./icons";
 import { LinkCards } from "./Suite";
 import { Avatar } from "./ui";
 
@@ -150,7 +162,15 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   const pinned = useStore((s) => !!m.eventId && !!s.pins[roomId]?.items.some((p) => p.eventId === m.eventId));
   const canPin = useStore((s) => !!s.pins[roomId]?.canPin) && !!m.eventId && PINNABLE.has(m.kind);
   const canAct = !!m.eventId && m.kind !== "redacted";
-  const classes = ["msg", grouped && "grouped", m.highlighted && "highlight", m.sendState === "sending" && "pending"]
+  const deletable = useStore((s) => canDelete(s, roomId, m));
+  const editingThis = useStore((s) => !!m.eventId && s.editing[tlKey(roomId, threadRoot)]?.eventId === m.eventId);
+  const classes = [
+    "msg",
+    grouped && "grouped",
+    m.highlighted && "highlight",
+    m.sendState === "sending" && "pending",
+    editingThis && "editing",
+  ]
     .filter(Boolean)
     .join(" ");
   const reactions =
@@ -268,6 +288,28 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
           >
             <IconBookmark />
           </button>
+          {canEdit(m) && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Modifier"
+              title="Modifier (flèche du haut dans une zone de saisie vide)"
+              onClick={() => startEdit(roomId, threadRoot, m)}
+            >
+              <IconPen />
+            </button>
+          )}
+          {deletable && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Supprimer"
+              title="Supprimer"
+              onClick={() => askDelete(roomId, threadRoot, m)}
+            >
+              <IconTrash />
+            </button>
+          )}
         </div>
       )}
     </div>

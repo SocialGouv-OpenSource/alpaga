@@ -7,16 +7,21 @@ import {
   IconCopy,
   IconFolder,
   IconGrid,
+  IconPen,
   IconPlus,
   IconReply,
   IconSettings,
+  IconTrash,
   IconUserPlus,
   IconUsers,
 } from "../components/icons";
 import { copyText } from "../lib/clipboard";
 import { errorText, plainPreview } from "../lib/format";
 import {
+  askDelete,
   canCreateChannels,
+  canDelete,
+  canEdit,
   channelTitle,
   getState,
   isDirect,
@@ -29,6 +34,7 @@ import {
   react,
   savedKey,
   sectionOrderOf,
+  startEdit,
   toggleSaved,
   tlKey,
   useStore,
@@ -72,6 +78,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   useStore((s) => s.timelines);
   const found = findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId);
   const saved = useStore((s) => (found ? s.saved.some((x) => x.key === savedKey(found.m)) : false));
+  const deletable = useStore((s) => (found ? canDelete(s, sheet.roomId, found.m) : false));
   if (!found) return null;
   const { m, threadRoot } = found;
   const canAct = !!m.eventId && m.kind !== "redacted";
@@ -124,6 +131,12 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           label={saved ? "Retirer des enregistrés" : "Enregistrer"}
           onClick={() => toggleSaved(sheet.roomId, threadRoot, m)}
         />
+      )}
+      {canEdit(m) && (
+        <Action icon={<IconPen size={20} />} label="Modifier" onClick={() => startEdit(sheet.roomId, threadRoot, m)} />
+      )}
+      {deletable && (
+        <Action icon={<IconTrash size={20} />} label="Supprimer" onClick={() => askDelete(sheet.roomId, threadRoot, m)} />
       )}
     </>
   );

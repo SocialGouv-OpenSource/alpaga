@@ -144,6 +144,8 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
       <Composer
         draftKey={tlKey(roomId, rootId)}
         focusKey={rootId}
+        roomId={roomId}
+        threadRoot={rootId}
         label="Répondre dans le fil"
         placeholder="Répondre dans le fil…"
         onSend={(body) => void send(roomId, rootId, body)}

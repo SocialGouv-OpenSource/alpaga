@@ -1,7 +1,7 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { errorText, fold, plural } from "../lib/format";
+import { errorText, fold, plainPreview, plural } from "../lib/format";
 import {
   browseTeam,
   byRecency,
@@ -9,6 +9,7 @@ import {
   changeAvatar,
   channelTitle,
   closeModal,
+  confirmDelete,
   createChannel,
   createSection,
   deleteSection,
@@ -1353,6 +1354,7 @@ export function Modals() {
   if (modal === "new-message") return <NewMessageDialog />;
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
+  if (modal === "delete-message") return <DeleteMessageDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   return null;
@@ -1563,6 +1565,49 @@ export function DeleteSectionDialog() {
               Annuler
             </button>
             <button type="button" className="btn btn-danger" disabled={!section || busy} onClick={() => void remove()}>
+              {busy ? "Suppression…" : "Supprimer"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Suppression d’un message, le sien ou, pour un modérateur, celui d’un autre : pour tout le monde. */
+export function DeleteMessageDialog() {
+  const target = useStore((s) => s.deleting);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const remove = async () => {
+    if (!target || busy) return;
+    setBusy(true);
+    setError(null);
+    const failure = await confirmDelete();
+    setBusy(false);
+    if (failure) setError(failure);
+  };
+
+  return (
+    <Overlay label="Supprimer le message" top={56}>
+      <div className="dialog">
+        <DialogHead
+          title="Supprimer le message ?"
+          sub={target ? (target.own ? "Votre message" : `Message de ${target.senderName}`) : ""}
+        />
+        <div className="dialog-body">
+          {target?.body && <blockquote className="delete-preview">{plainPreview(target.body)}</blockquote>}
+          <p style={{ margin: 0 }}>
+            Il disparaît pour tout le monde, dans Alpaga comme dans Tchap. Ses réactions disparaissent avec lui ; les
+            réponses de son fil restent.
+          </p>
+          {error && <p className="row-error">{error}</p>}
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <button type="button" className="btn btn-secondary" onClick={closeModal}>
+              Annuler
+            </button>
+            <button type="button" className="btn btn-danger" disabled={!target || busy} onClick={() => void remove()}>
               {busy ? "Suppression…" : "Supprimer"}
             </button>
           </div>
