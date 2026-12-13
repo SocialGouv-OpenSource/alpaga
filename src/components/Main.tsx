@@ -401,7 +401,7 @@ export function Main() {
         <div className="invite">
           {loaded ? (
             <>
-              <h2>Aucun canal sélectionné</h2>
+              <h1>Aucun canal sélectionné</h1>
               <p>Choisissez un canal dans la liste, ou parcourez les canaux de l’équipe.</p>
             </>
           ) : (
