@@ -7,6 +7,7 @@ import { RightPanel } from "./components/RightPanel";
 import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "./components/Welcome";
 import { pageTitle, sessionScreen } from "./lib/a11y";
 import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
+import { useHoverBarEscape } from "./lib/hoverbar";
 import { boot, closeModal, closeRhs, getState, mainLabel, markCurrentRead, openModal, useStore } from "./lib/store";
 
 function useShortcuts() {
@@ -55,6 +56,7 @@ export default function App() {
   const session = useStore((s) => s.session);
   const drawer = useDrawer();
   useShortcuts();
+  useHoverBarEscape();
   useDrawerRules();
   usePageTitle();
   useEffect(() => {

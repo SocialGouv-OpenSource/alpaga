@@ -173,6 +173,7 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
         </label>
         <input
           id="recovery"
+          required
           className="field"
           type="password"
           value={key}
