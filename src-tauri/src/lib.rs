@@ -5,6 +5,7 @@ mod matrix;
 mod media;
 mod model;
 mod notifications;
+mod sections;
 mod storage;
 
 use std::sync::Arc;
@@ -137,6 +138,36 @@ async fn join(service: Service<'_>, room_id: String, via: Vec<String>) -> Result
 #[tauri::command]
 async fn create_channel(service: Service<'_>, input: NewChannel) -> Result<String, String> {
     service.create_channel(input).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn create_section(
+    service: Service<'_>,
+    name: String,
+    team_id: Option<String>,
+    room_ids: Vec<String>,
+) -> Result<String, String> {
+    service.create_section(name, team_id, room_ids).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn rename_section(service: Service<'_>, id: String, name: String) -> Result<(), String> {
+    service.rename_section(id, name).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn delete_section(service: Service<'_>, id: String) -> Result<(), String> {
+    service.delete_section(id).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn set_section_order(service: Service<'_>, order: Vec<String>) -> Result<(), String> {
+    service.set_section_order(order).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn set_channel_section(service: Service<'_>, room_id: String, target: String) -> Result<(), String> {
+    service.set_channel_section(room_id, target).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -325,6 +356,11 @@ pub fn run() {
             browse,
             join,
             create_channel,
+            create_section,
+            rename_section,
+            delete_section,
+            set_section_order,
+            set_channel_section,
             members,
             search_people,
             invite,

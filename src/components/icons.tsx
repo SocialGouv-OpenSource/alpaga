@@ -221,3 +221,57 @@ export const IconExternal = ({ size }: P) => (
     <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
   </Icon>
 );
+
+/** Espace par défaut : salons rangés dans aucun espace. */
+export const IconHome = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M3 10.5 12 3l9 7.5" />
+    <path d="M5 9v11a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9" />
+  </Icon>
+);
+
+/** Apparence : thème clair ou sombre. */
+export const IconContrast = ({ size }: P) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" />
+  </Icon>
+);
+
+/** Choix en cours dans un menu. */
+export const IconCheck = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="m5 12.5 4.5 4.5L19 7.5" />
+  </Icon>
+);
+
+/** Section de la barre latérale. */
+export const IconFolder = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.5h7.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z" />
+  </Icon>
+);
+
+export const IconArrowUp = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M12 19V5" />
+    <path d="m6 11 6-6 6 6" />
+  </Icon>
+);
+
+export const IconArrowDown = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M12 5v14" />
+    <path d="m6 13 6 6 6-6" />
+  </Icon>
+);
+
+export const IconTrash = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M4 7h16" />
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
+    <path d="m6 7 1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12" />
+    <path d="M9 7V4h6v3" />
+  </Icon>
+);

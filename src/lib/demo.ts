@@ -13,7 +13,9 @@ import type {
   NewChannel,
   NotificationPrefs,
   Person,
+  Placement,
   RoomSettings,
+  Section,
   SessionState,
   Team,
   ThreadInfo,
@@ -137,20 +139,28 @@ function channel(seed: Seed): Channel {
     lowPriority: false,
     invited: false,
     order: 0,
+    section: null,
     ...seed,
     avatar: seed.avatar ?? avatarOfUser(seed.peer),
   };
 }
 
 const DN = ["!dn:demo"];
+
+/** Section personnelle de la démo, au format d’Element. */
+const MIGRATION = "element.io.section.demo-migration";
+
+function demoSections(): Section[] {
+  return [{ id: MIGRATION, name: "Migration Mattermost", spaceId: "!dn:demo" }];
+}
 const ATLAS = ["!atlas:demo"];
 const DEV = ["!dev:demo"];
 
 function joinedChannels(): Channel[] {
   return [
     channel({ id: "produit", teamIds: DN, name: "équipe-produit", kind: "invite", favourite: true, unread: true, mentions: 2, topic: "Roadmap, démos et arbitrages produit", memberCount: 9 }),
-    channel({ id: "migration", teamIds: DN, name: "migration-tchap", kind: "team", category: "Migration Mattermost", topic: "Bascule Mattermost → Tchap : planning, questions, entraide", memberCount: 42 }),
-    channel({ id: "support", teamIds: DN, name: "support-utilisateurs", kind: "team", category: "Migration Mattermost", unread: true, topic: "Questions des agents sur leurs outils", memberCount: 64 }),
+    channel({ id: "migration", teamIds: DN, name: "migration-tchap", kind: "team", section: MIGRATION, topic: "Bascule Mattermost → Tchap : planning, questions, entraide", memberCount: 42 }),
+    channel({ id: "support", teamIds: DN, name: "support-utilisateurs", kind: "team", section: MIGRATION, unread: true, topic: "Questions des agents sur leurs outils", memberCount: 64 }),
     channel({ id: "general", teamIds: DN, name: "général", kind: "team", topic: "Informations de la direction", memberCount: 186 }),
     channel({ id: "annonces", teamIds: DN, name: "annonces", kind: "team", unread: true, topic: "Annonces officielles", memberCount: 186 }),
     channel({ id: "incidents", teamIds: DN, name: "incidents-prod", kind: "invite", unread: true, mentions: 1, topic: "Incidents de production et astreinte", memberCount: 14 }),
@@ -162,6 +172,7 @@ function joinedChannels(): Channel[] {
     channel({ id: "dev-gen", teamIds: DEV, name: "dev-général", kind: "team", topic: "Communauté des développeurs", memberCount: 140 }),
     channel({ id: "dev-front", teamIds: DEV, name: "front-end", kind: "team", unread: true, topic: "Interfaces, accessibilité, performances", memberCount: 61 }),
     channel({ id: "dev-ops", teamIds: DEV, name: "ops-ci", kind: "team", topic: "Intégration continue, déploiements, observabilité", memberCount: 44 }),
+    channel({ id: "veille", name: "veille-numérique", kind: "invite", topic: "Lectures et veille partagées, hors de tout espace", memberCount: 6 }),
     channel({ id: "dm-ml", peer: "@ml:demo", name: "Marie Lefèvre", kind: "dm", favourite: true, unread: true, mentions: 1, order: 1 }),
     channel({ id: "dm-kb", peer: "@kb:demo", name: "Karim Benali", kind: "dm", order: 2 }),
     channel({ id: "dm-grp", name: "Sophie Martin, Luc Petit", kind: "group", memberCount: 3, order: 3 }),
@@ -316,8 +327,26 @@ export function createDemoBackend(): Backend {
   const photos = new Map<string, string>();
   let redList = false;
 
+  // Sections personnelles, au format d’Element (voir src-tauri/src/sections.rs).
+  let sections = demoSections();
+  let sectionOrder = [MIGRATION, "channels", "dms"];
+
   const later = (fn: () => void) => window.setTimeout(fn, 0);
-  const snapshot = () => ({ teams: TEAMS.map((t) => ({ ...t })), channels: channels.map((c) => ({ ...c })) });
+  // Comme le moteur : une étiquette de section supprimée ne range plus rien.
+  const snapshot = () => ({
+    teams: TEAMS.map((t) => ({ ...t })),
+    channels: channels.map((c) => ({ ...c, section: sections.some((x) => x.id === c.section) ? c.section : null })),
+    sections: sections.map((x) => ({ ...x })),
+    sectionOrder: [...sectionOrder],
+  });
+  // Un canal n’est qu’à une place : Favoris, Basse priorité ou une section.
+  const placeIn = (roomId: string, target: Placement) => {
+    const c = channels.find((x) => x.id === roomId);
+    if (!c) throw new Error("canal introuvable");
+    c.favourite = target === "fav";
+    c.lowPriority = target === "low";
+    c.section = target === "fav" || target === "low" || target === "none" ? null : target;
+  };
 
   // Équipe ou canal de la démo. Vous êtes simple membre de « Communauté dev »
   // et du canal « annonces », administrateur ailleurs.
@@ -595,6 +624,41 @@ export function createDemoBackend(): Backend {
       messages[id] = [];
       later(emitRooms);
       return id;
+    },
+    // Latence simulée : l’écran montre le changement avant la confirmation.
+    createSection: async (name, teamId, roomIds) => {
+      await pause(300);
+      const id = `element.io.section.demo-${++counter}`;
+      sections.push({ id, name: name.trim(), spaceId: teamId });
+      const at = sectionOrder.indexOf("channels");
+      sectionOrder.splice(at < 0 ? sectionOrder.length : at, 0, id);
+      roomIds.forEach((roomId) => placeIn(roomId, id));
+      later(emitRooms);
+      return id;
+    },
+    renameSection: async (id, name) => {
+      await pause(300);
+      const section = sections.find((x) => x.id === id);
+      if (!section) throw new Error("Cette section n’existe plus.");
+      section.name = name.trim();
+      later(emitRooms);
+    },
+    deleteSection: async (id) => {
+      await pause(300);
+      sections = sections.filter((x) => x.id !== id);
+      sectionOrder = sectionOrder.filter((x) => x !== id);
+      later(emitRooms);
+    },
+    setSectionOrder: async (order) => {
+      await pause(300);
+      const known = new Set(sectionOrder);
+      sectionOrder = [...new Set([...order.filter((x) => known.has(x)), ...sectionOrder])];
+      later(emitRooms);
+    },
+    setChannelSection: async (roomId, target) => {
+      await pause(300);
+      placeIn(roomId, target);
+      later(emitRooms);
     },
     notificationPrefs: async () => ({ ...notificationPrefs }),
     setNotificationPrefs: async (prefs) => {

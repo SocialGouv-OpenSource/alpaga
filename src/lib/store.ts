@@ -16,8 +16,10 @@ import type {
   NewChannel,
   Person,
   NotificationPrefs,
+  Placement,
   RoomSettings,
   RoomsUpdate,
+  Section,
   SessionState,
   Team,
   TimelineUpdate,
@@ -34,7 +36,21 @@ export type Rhs =
   | { kind: "mentions" }
   | { kind: "saved" }
   | { kind: "members"; scope: "channel" | "team" };
-export type Modal = null | "switcher" | "browse" | "create" | "invite" | "settings" | "notifications" | "account";
+export type Modal =
+  | null
+  | "switcher"
+  | "browse"
+  | "create"
+  | "invite"
+  | "settings"
+  | "notifications"
+  | "appearance"
+  | "account"
+  /** Nouvelle section ; `modalRoom` : canal à y ranger. */
+  | "new-section"
+  /** `modalRoom` : la section visée. */
+  | "rename-section"
+  | "delete-section";
 
 export interface TimelineState {
   items: Message[];
@@ -67,6 +83,9 @@ export interface State {
   session: SessionState;
   teams: Team[];
   channels: Channel[];
+  /** Sections personnelles (format d’Element) et ordre des sections déplaçables. */
+  sections: Section[];
+  sectionOrder: string[];
   external: Record<string, boolean | null>;
   timelines: Record<string, TimelineState>;
   teamId: string;
@@ -128,6 +147,8 @@ let state: State = {
   session: { kind: "loading" },
   teams: [],
   channels: [],
+  sections: [],
+  sectionOrder: [],
   external: {},
   timelines: {},
   teamId: "",
@@ -190,13 +211,18 @@ export const byName = (a: Channel, b: Channel) =>
 export const byRecency = (a: Channel, b: Channel) => a.order - b.order;
 export const isDirect = (c: Channel) => c.kind === "dm" || c.kind === "group";
 
+/** Colonne des équipes : l’espace par défaut (salons rangés dans aucun espace) en tête. */
 export function railTeams(teams: Team[], channels: Channel[]): RailTeam[] {
   const list: RailTeam[] = teams.map((t) => ({ id: t.id, name: t.name, avatar: t.avatar, memberCount: t.memberCount }));
   const orphans = channels.some((c) => c.teamIds.length === 0 && !isDirect(c));
   if (orphans || list.length === 0)
-    list.push({ id: OTHER_TEAM, name: teams.length ? "Autres canaux" : "Mes canaux", avatar: null, memberCount: null });
+    list.unshift({ id: OTHER_TEAM, name: teams.length ? "Autres canaux" : "Mes canaux", avatar: null, memberCount: null });
   return list;
 }
+
+/** Équipe ouverte au démarrage : le premier vrai espace, s’il y en a un. */
+export const firstTeam = (rail: RailTeam[]): RailTeam | undefined =>
+  rail.find((t) => t.id !== OTHER_TEAM) ?? rail[0];
 
 /** Les conversations directes apparaissent dans toutes les équipes. */
 export function inTeam(c: Channel, teamId: string) {
@@ -269,6 +295,8 @@ function onSession(session: SessionState) {
     setState({
       teams: [],
       channels: [],
+      sections: [],
+      sectionOrder: [],
       timelines: {},
       external: {},
       channelId: null,
@@ -281,7 +309,7 @@ function onSession(session: SessionState) {
 }
 
 function onRooms(update: RoomsUpdate) {
-  setState({ teams: update.teams, channels: update.channels });
+  setState(withPending(update));
   if (pendingOpen && update.channels.some((c) => c.id === pendingOpen && !c.invited)) {
     const id = pendingOpen;
     pendingOpen = null;
@@ -319,7 +347,7 @@ function ensureSelection() {
   const s = state;
   const teams = railTeams(s.teams, s.channels);
   const known = teams.some((t) => t.id === s.teamId);
-  const teamId = known && (s.teamChosen || s.teamId !== OTHER_TEAM) ? s.teamId : teams[0].id;
+  const teamId = known && (s.teamChosen || s.teamId !== OTHER_TEAM) ? s.teamId : firstTeam(teams)!.id;
   if (teamId !== s.teamId) setState({ teamId });
   const current = s.channels.find((c) => c.id === s.channelId);
   if (current && inTeam(current, teamId)) return;
@@ -378,6 +406,8 @@ function switchBackend(next: Backend) {
     session: { kind: "loading" },
     teams: [],
     channels: [],
+    sections: [],
+    sectionOrder: [],
     timelines: {},
     external: {},
     teamId: "",
@@ -775,4 +805,129 @@ export async function createChannel(input: NewChannel): Promise<boolean> {
     notify(errorText(e));
     return false;
   }
+}
+
+// ---------------------------------------------------------------- sections
+
+/** Ordre des sections quand rien n’est enregistré : Canaux, puis Messages directs. */
+export const DEFAULT_SECTION_ORDER = ["channels", "dms"];
+
+export const sectionOrderOf = (s: State) => (s.sectionOrder.length ? s.sectionOrder : DEFAULT_SECTION_ORDER);
+
+/** Équipe où une section a été créée (celle où elle reste visible même vide). */
+export const sectionHome = (section: Section, teams: Team[]) =>
+  section.spaceId && teams.some((t) => t.id === section.spaceId) ? section.spaceId : OTHER_TEAM;
+
+/** Le canal une fois rangé : une seule place à la fois, comme dans Element. */
+function placed(c: Channel, target: Placement): Channel {
+  const free = { ...c, favourite: false, lowPriority: false, section: null };
+  if (target === "fav") return { ...free, favourite: true };
+  if (target === "low") return { ...free, lowPriority: true };
+  if (target === "none") return free;
+  return { ...free, section: target };
+}
+
+/**
+ * Changements envoyés à Tchap : l’écran les montre aussitôt, et les garde
+ * jusqu’à ce que la synchronisation les rapporte.
+ */
+const pendingPlaces = new Map<string, { target: Placement; token: object }>();
+let pendingLayout: { sections: Section[]; sectionOrder: string[]; token: object } | null = null;
+const SETTLE_MS = 1500;
+
+function withPending(update: RoomsUpdate): Partial<State> {
+  const channels = pendingPlaces.size
+    ? update.channels.map((c) => {
+        const pending = pendingPlaces.get(c.id);
+        return pending ? placed(c, pending.target) : c;
+      })
+    : update.channels;
+  return {
+    teams: update.teams,
+    channels,
+    sections: pendingLayout?.sections ?? update.sections ?? [],
+    sectionOrder: pendingLayout?.sectionOrder ?? update.sectionOrder ?? [],
+  };
+}
+
+/** Après un refus : la liste revient à ce que le moteur sait. */
+async function resyncRooms() {
+  try {
+    onRooms(await backend.roomsSnapshot());
+  } catch {
+    // La prochaine mise à jour remettra la liste d’aplomb.
+  }
+}
+
+/** Range un canal dans les Favoris, la Basse priorité, une section, ou nulle part. */
+export async function placeChannel(roomId: string, target: Placement) {
+  const token = {};
+  pendingPlaces.set(roomId, { target, token });
+  setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? placed(c, target) : c)) }));
+  const release = () => {
+    if (pendingPlaces.get(roomId)?.token === token) pendingPlaces.delete(roomId);
+  };
+  try {
+    await backend.setChannelSection(roomId, target);
+    window.setTimeout(release, SETTLE_MS);
+  } catch (e) {
+    release();
+    notify(`Rangement impossible : ${errorText(e)}`);
+    await resyncRooms();
+  }
+}
+
+async function changeLayout(sections: Section[], sectionOrder: string[], save: () => Promise<unknown>) {
+  const token = {};
+  pendingLayout = { sections, sectionOrder, token };
+  setState({ sections, sectionOrder });
+  const release = () => {
+    if (pendingLayout?.token === token) pendingLayout = null;
+  };
+  try {
+    await save();
+    window.setTimeout(release, SETTLE_MS);
+    return null;
+  } catch (e) {
+    release();
+    await resyncRooms();
+    return errorText(e);
+  }
+}
+
+/**
+ * Nouvelle section, notée dans l’équipe affichée ; `roomId` : canal à y
+ * ranger aussitôt. Renvoie le message d’erreur, ou null.
+ */
+export async function createSection(name: string, roomId: string | null): Promise<string | null> {
+  const teamId = state.teamId && state.teamId !== OTHER_TEAM ? state.teamId : null;
+  try {
+    await backend.createSection(name.trim(), teamId, roomId ? [roomId] : []);
+    return null;
+  } catch (e) {
+    return errorText(e);
+  }
+}
+
+export function renameSection(id: string, name: string): Promise<string | null> {
+  const n = name.trim();
+  const sections = state.sections.map((x) => (x.id === id ? { ...x, name: n } : x));
+  return changeLayout(sections, state.sectionOrder, () => backend.renameSection(id, n));
+}
+
+export function deleteSection(id: string): Promise<string | null> {
+  const sections = state.sections.filter((x) => x.id !== id);
+  const order = state.sectionOrder.filter((x) => x !== id);
+  return changeLayout(sections, order, () => backend.deleteSection(id));
+}
+
+/** Monte ou descend une section d’un cran parmi celles affichées (`shown`, dans l’ordre). */
+export async function moveSection(id: string, shown: string[], step: -1 | 1) {
+  const neighbour = shown[shown.indexOf(id) + step];
+  if (!shown.includes(id) || !neighbour) return;
+  const order = sectionOrderOf(state).filter((x) => x !== id);
+  const at = order.indexOf(neighbour);
+  order.splice(step < 0 ? at : at + 1, 0, id);
+  const failure = await changeLayout(state.sections, order, () => backend.setSectionOrder(order));
+  if (failure) notify(`Déplacement impossible : ${failure}`);
 }

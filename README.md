@@ -26,6 +26,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Session gardée dans le trousseau (macOS) ou le gestionnaire d’identifiants (Windows) | ✅ |
 | Vérification de la session depuis un autre appareil (comparaison d’emojis) ou avec la clé de récupération | ✅ |
 | Équipes (espaces), canaux, messages directs, invitations, favoris, basse priorité | ✅ |
+| Sections personnelles de la barre latérale (créer, renommer, monter ou descendre, supprimer ; ranger un canal par son bouton « … » ou un clic droit), au format d’Element : les mêmes que dans Tchap web | ✅ |
 | Lecture, envoi en Markdown, réactions, accusés de lecture, non-lus et mentions | ✅ |
 | Fils de discussion : lecture et réponse | ✅ |
 | Parcourir les canaux d’une équipe et les rejoindre | ✅ |
@@ -38,7 +39,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Notifications système (Mac et Windows) : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal | ✅ |
 | Fenêtre fermée, Causerie reste ouverte : pastille sur l’icône (Dock, barre des tâches) et icône dans la barre des menus (Mac) ou près de l’horloge (Windows) | ✅ |
 | Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
-| Thème clair ou sombre selon le réglage du système ; sur Mac, barre de titre aux couleurs de l’application | ✅ |
+| Thème clair, sombre ou celui du système (menu du compte, Apparence) ; sur Mac, barre de titre aux couleurs de l’application | ✅ |
 | Pièces jointes et images (passage par l’antivirus de Tchap) | 🔜 |
 | Mentions avec autocomplétion | 🔜 |
 | Index de recherche complet, salons chiffrés compris | 🔜 |

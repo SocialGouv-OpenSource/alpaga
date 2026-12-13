@@ -86,14 +86,9 @@ export function RoomImage({ avatar, children }: { avatar?: string | null; childr
  * (invitation), globe (forum), groupe ; avatar de l'autre personne pour un
  * message direct.
  */
-export function ChannelIcon({ channel, presence = false }: { channel: Channel; presence?: boolean }) {
+export function ChannelIcon({ channel }: { channel: Channel }) {
   if (channel.kind === "dm")
-    return (
-      <span style={{ position: "relative", display: "inline-flex" }}>
-        <Avatar id={channel.peer ?? channel.id} name={channel.name} size={20} avatar={channel.avatar} />
-        {presence && <span className="presence" />}
-      </span>
-    );
+    return <Avatar id={channel.peer ?? channel.id} name={channel.name} size={20} avatar={channel.avatar} />;
   const icon =
     channel.kind === "team" ? (
       <IconHash />

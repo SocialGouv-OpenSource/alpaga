@@ -104,6 +104,21 @@ pub struct Channel {
     pub invited: bool,
     /// Rang dans l'ordre d'activité récente calculé par le SDK.
     pub order: u32,
+    /// Section personnelle où le canal est rangé (identifiant de la section).
+    pub section: Option<String>,
+}
+
+/// Section personnelle de la barre latérale, au format d'Element : Tchap web
+/// montre les mêmes (voir sections.rs).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Section {
+    /// Étiquette posée sur les canaux rangés dedans (`element.io.section.<uuid>`).
+    pub id: String,
+    pub name: String,
+    /// Espace où la section a été créée : elle y reste visible même vide.
+    /// `None` : créée hors de tout espace.
+    pub space_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -111,6 +126,11 @@ pub struct Channel {
 pub struct RoomsUpdate {
     pub teams: Vec<Team>,
     pub channels: Vec<Channel>,
+    /// Sections personnelles, dans leur ordre.
+    pub sections: Vec<Section>,
+    /// Ordre des sections qu'on peut déplacer : sections personnelles,
+    /// `channels` (Canaux) et `dms` (Messages directs).
+    pub section_order: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

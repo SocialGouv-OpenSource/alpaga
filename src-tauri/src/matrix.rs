@@ -47,8 +47,9 @@ use matrix_sdk::{
             state::get_state_event_for_key,
         },
         events::{
-            InitialStateEvent, StateEventType,
+            AnyGlobalAccountDataEvent, AnyRoomAccountDataEvent, InitialStateEvent, StateEventType,
             key::verification::{VerificationMethod, cancel::CancelCode},
+            tag::{TagInfo, TagName},
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
@@ -89,6 +90,7 @@ use url::Url;
 use crate::{
     model::*,
     notifications::{self, Alerts},
+    sections::{self, Layout},
     storage::{self, StoredSession},
 };
 
@@ -128,6 +130,11 @@ const IDENTITY_SERVER: &str = "matrix.agent.tchap.gouv.fr";
 /// Donnée de compte de la « liste rouge » de Tchap (`{"hide_profile": true}`) :
 /// le serveur retire alors le compte de l'annuaire.
 const HIDE_PROFILE_EVENT: &str = "im.vector.hide_profile";
+
+/// Après un rangement, attente du retour de la synchronisation (au plus
+/// 50 fois 100 ms) : la barre latérale montre alors le résultat.
+const SETTLE_STEPS: u32 = 50;
+const SETTLE_PAUSE: Duration = Duration::from_millis(100);
 
 struct TimelineHandle {
     timeline: Arc<Timeline>,
@@ -177,6 +184,12 @@ pub struct MatrixService {
     login_cancel: StdMutex<Option<Arc<Notify>>>,
     sso_wait: StdMutex<Option<SsoWait>>,
     rooms: StdMutex<RoomsUpdate>,
+    /// Demande de recalcul de la liste des salons sans changement de la liste
+    /// elle-même (sections modifiées dans les réglages du compte).
+    rooms_refresh: Arc<Notify>,
+    /// Une modification des sections à la fois : chacune relit les réglages
+    /// que la précédente a écrits.
+    section_writes: AsyncMutex<()>,
     access_rules: StdMutex<HashMap<String, Option<bool>>>,
     stop_asking_recovery: AtomicBool,
     /// Session vérifiée ici (clé ou emojis) : elle reste affichée comme
@@ -220,6 +233,8 @@ impl MatrixService {
             login_cancel: StdMutex::new(None),
             sso_wait: StdMutex::new(None),
             rooms: StdMutex::new(RoomsUpdate::default()),
+            rooms_refresh: Arc::new(Notify::new()),
+            section_writes: AsyncMutex::new(()),
             access_rules: StdMutex::new(HashMap::new()),
             stop_asking_recovery: AtomicBool::new(false),
             verified_here: AtomicBool::new(false),
@@ -426,6 +441,26 @@ impl MatrixService {
                 }
             })
             .await;
+        // Sections de la barre latérale : Tchap web les change dans les réglages
+        // du compte et dans les étiquettes des salons.
+        let refresh = self.rooms_refresh.clone();
+        client.add_event_handler(move |event: Raw<AnyGlobalAccountDataEvent>| {
+            let refresh = refresh.clone();
+            async move {
+                if event.get_field::<String>("type").ok().flatten().as_deref() == Some(sections::SETTINGS_EVENT) {
+                    refresh.notify_one();
+                }
+            }
+        });
+        let refresh = self.rooms_refresh.clone();
+        client.add_event_handler(move |event: Raw<AnyRoomAccountDataEvent>| {
+            let refresh = refresh.clone();
+            async move {
+                if event.get_field::<String>("type").ok().flatten().as_deref() == Some("m.tag") {
+                    refresh.notify_one();
+                }
+            }
+        });
         sync.start().await;
         let display_name = client
             .account()
@@ -922,9 +957,21 @@ impl MatrixService {
         controller.set_filter(Box::new(new_filter_non_left()));
         pin_mut!(stream);
         let mut rooms: Vector<RoomListItem> = Vector::new();
-        while let Some(diffs) = stream.next().await {
-            for diff in diffs {
-                diff.apply(&mut rooms);
+        let refresh = self.rooms_refresh.clone();
+        // Les demandes de recalcul n'attendent que la première liste.
+        let mut listed = false;
+        loop {
+            tokio::select! {
+                more = stream.next() => match more {
+                    Some(diffs) => {
+                        for diff in diffs {
+                            diff.apply(&mut rooms);
+                        }
+                        listed = true;
+                    }
+                    None => break,
+                },
+                _ = refresh.notified(), if listed => {}
             }
             // Regroupe les mises à jour rapprochées avant de recalculer.
             let pause = tokio::time::sleep(Duration::from_millis(250));
@@ -936,6 +983,7 @@ impl MatrixService {
                         Some(diffs) => for diff in diffs { diff.apply(&mut rooms); },
                         None => break,
                     },
+                    _ = refresh.notified() => {}
                 }
             }
             let update = self.build_rooms_update(&client, &spaces, &rooms).await;
@@ -979,6 +1027,10 @@ impl MatrixService {
             }
         }
         let access = self.access_rules.lock().unwrap().clone();
+        let layout = match client.account().account_data_raw(sections::SETTINGS_EVENT.into()).await {
+            Ok(Some(raw)) => Layout::read(&serde_json::from_str(raw.json().get()).unwrap_or_default()),
+            _ => Layout::read(&sections::Settings::new()),
+        };
         let mut channels = Vec::new();
         for (order, item) in rooms.iter().enumerate() {
             let room: &Room = item;
@@ -1021,7 +1073,17 @@ impl MatrixService {
                     .map(|url| url.to_string())
                     .or_else(|| self.avatars.lock().unwrap().get(peer).cloned());
             }
+            // Étiquettes lues seulement s'il existe des sections.
+            let section = if layout.sections.is_empty() {
+                None
+            } else {
+                match room.tags().await {
+                    Ok(Some(tags)) => layout.section_of(|id| tags.contains_key(&TagName::from(id))),
+                    _ => None,
+                }
+            };
             channels.push(Channel {
+                section,
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
@@ -1042,7 +1104,135 @@ impl MatrixService {
                 id,
             });
         }
-        RoomsUpdate { teams, channels }
+        RoomsUpdate { teams, channels, sections: layout.sections, section_order: layout.order }
+    }
+
+    // --------------------------------------------------------------- sections
+
+    /// Réglages d'Element lus sur le serveur avant de les modifier : la copie
+    /// locale peut avoir un temps de retard sur Tchap web.
+    async fn web_settings(client: &Client) -> Result<sections::Settings> {
+        let raw = client
+            .account()
+            .fetch_account_data(sections::SETTINGS_EVENT.into())
+            .await
+            .context("réglages du compte illisibles")?;
+        match raw {
+            Some(raw) => serde_json::from_str(raw.json().get()).context("réglages du compte illisibles"),
+            None => Ok(sections::Settings::new()),
+        }
+    }
+
+    /// Enregistre les réglages, puis attend que la synchronisation les rapporte.
+    async fn save_web_settings(&self, client: &Client, settings: sections::Settings) -> Result<()> {
+        let expected = Layout::read(&settings);
+        let content = Raw::new(&settings)?.cast_unchecked();
+        client
+            .account()
+            .set_account_data_raw(sections::SETTINGS_EVENT.into(), content)
+            .await
+            .context("Tchap a refusé le changement")?;
+        for _ in 0..SETTLE_STEPS {
+            let stored = client.account().account_data_raw(sections::SETTINGS_EVENT.into()).await.ok().flatten();
+            let synced = stored
+                .and_then(|raw| serde_json::from_str::<sections::Settings>(raw.json().get()).ok())
+                .is_some_and(|stored| Layout::read(&stored) == expected);
+            if synced {
+                break;
+            }
+            tokio::time::sleep(SETTLE_PAUSE).await;
+        }
+        self.rooms_refresh.notify_one();
+        Ok(())
+    }
+
+    /// Nouvelle section, créée dans une équipe (`None` : hors espace), avec les
+    /// canaux à y ranger. Rend son identifiant.
+    pub async fn create_section(&self, name: String, team_id: Option<String>, room_ids: Vec<String>) -> Result<String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(anyhow!("Donnez un nom à la section."));
+        }
+        let client = self.client().await?;
+        let _turn = self.section_writes.lock().await;
+        let tag = sections::new_tag()?;
+        let settings = Self::web_settings(&client).await?;
+        self.save_web_settings(&client, sections::add(&settings, &tag, name, team_id.as_deref())).await?;
+        for room_id in room_ids {
+            if let Some(room) = RoomId::parse(&room_id).ok().and_then(|id| client.get_room(&id)) {
+                self.place_room(&room, &tag).await?;
+            }
+        }
+        Ok(tag)
+    }
+
+    pub async fn rename_section(&self, id: String, name: String) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(anyhow!("Donnez un nom à la section."));
+        }
+        let client = self.client().await?;
+        let _turn = self.section_writes.lock().await;
+        let settings = Self::web_settings(&client).await?;
+        self.save_web_settings(&client, sections::rename(&settings, &id, name)?).await
+    }
+
+    /// Supprime une section ; ses canaux retournent dans Canaux.
+    pub async fn delete_section(&self, id: String) -> Result<()> {
+        let client = self.client().await?;
+        let _turn = self.section_writes.lock().await;
+        let settings = Self::web_settings(&client).await?;
+        self.save_web_settings(&client, sections::remove(&settings, &id)).await
+    }
+
+    /// Ordre des sections : identifiants des sections, `channels` et `dms`.
+    pub async fn set_section_order(&self, order: Vec<String>) -> Result<()> {
+        let client = self.client().await?;
+        let _turn = self.section_writes.lock().await;
+        let settings = Self::web_settings(&client).await?;
+        self.save_web_settings(&client, sections::reorder(&settings, &order)).await
+    }
+
+    /// Range un canal : `fav` (Favoris), `low` (Basse priorité), l'identifiant
+    /// d'une section, ou `none` (retour dans Canaux ou Messages directs).
+    pub async fn set_channel_section(&self, room_id: String, target: String) -> Result<()> {
+        let client = self.client().await?;
+        let room = RoomId::parse(&room_id).ok().and_then(|id| client.get_room(&id)).context("canal inconnu")?;
+        self.place_room(&room, &target).await
+    }
+
+    /// Comme avec Element, un salon n'est qu'à une place : Favoris, Basse
+    /// priorité ou une section. Le ranger quelque part le retire d'ailleurs.
+    async fn place_room(&self, room: &Room, target: &str) -> Result<()> {
+        let wanted = match target {
+            "fav" => Some(TagName::Favorite),
+            "low" => Some(TagName::LowPriority),
+            "none" => None,
+            tag if sections::is_section_tag(tag) => Some(TagName::from(tag)),
+            _ => return Err(anyhow!("place inconnue : {target}")),
+        };
+        let is_place = |name: &TagName| {
+            matches!(name, TagName::Favorite | TagName::LowPriority) || sections::is_section_tag(name.as_ref())
+        };
+        let tags = room.tags().await?.unwrap_or_default();
+        if let Some(name) = &wanted
+            && !tags.contains_key(name)
+        {
+            room.set_tag(name.clone(), TagInfo::new()).await.context("Tchap a refusé le rangement")?;
+        }
+        for name in tags.keys().filter(|name| is_place(name) && Some(*name) != wanted.as_ref()) {
+            room.remove_tag(name.clone()).await.context("Tchap a refusé le rangement")?;
+        }
+        for _ in 0..SETTLE_STEPS {
+            let now = room.tags().await.ok().flatten().unwrap_or_default();
+            let placed: Vec<&TagName> = now.keys().filter(|name| is_place(name)).collect();
+            if placed == wanted.iter().collect::<Vec<_>>() {
+                break;
+            }
+            tokio::time::sleep(SETTLE_PAUSE).await;
+        }
+        self.rooms_refresh.notify_one();
+        Ok(())
     }
 
     /// Lit la règle d'accès Tchap d'un salon (externes autorisés ou non).

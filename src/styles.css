@@ -46,7 +46,7 @@
   --mark: #ffe8a3;
   --error-bg: #fdecea;
   --error-text: #8a1f14;
-  color-scheme: light dark;
+  color-scheme: light;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
@@ -57,44 +57,51 @@
   font-feature-settings: "cv11", "ss01";
 }
 
-/* Thème sombre, selon le réglage du système. La colonne des équipes et des
+/* Thème sombre : choisi dans Apparence, ou celui du système. src/lib/theme.ts
+   pose l’attribut avant le premier affichage. La colonne des équipes et des
    canaux garde ses couleurs : elle est déjà sombre. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --text: #e3e7ee;
+  --text-2: #c2c9d5;
+  --muted: #939cac;
+  --line: #2a3242;
+  --line-soft: #222937;
+  --field: #3a4456;
+  --primary: #3a6be3;
+  --primary-dark: #2b5cd6;
+  --primary-soft: #1e2a44;
+  --chip: #252d3b;
+  --hover: #222a37;
+  --msg-hover: #1b212c;
+  --highlight: #3a321c;
+  --code: #222a37;
+  --danger: #d64a3c;
+  --overlay: rgba(0, 0, 0, 0.55);
+  --bg: #161b24;
+  --surface: #1b212c;
+  --raised: #212836;
+  --link: #7ea3ff;
+  --link-hover: #a8c1ff;
+  --danger-text: #ff8b7e;
+  --accent-line: #4a69b0;
+  --primary-disabled: #2c3c5e;
+  --primary-disabled-text: #8d9ab3;
+  --selected: #1c2740;
+  --selected-line: #36518c;
+  --warn-bg: #3a2e14;
+  --warn-text: #f1d089;
+  --warn-chip-text: #f1d089;
+  --warn-line: #5b4920;
+  --mark: #6a5414;
+  --error-bg: #3c1f1c;
+  --error-text: #ffb0a6;
+}
+/* Avant le chargement du script : fond sombre si le système l’est, sans attendre. */
 @media (prefers-color-scheme: dark) {
-  :root {
-    --text: #e3e7ee;
-    --text-2: #c2c9d5;
-    --muted: #939cac;
-    --line: #2a3242;
-    --line-soft: #222937;
-    --field: #3a4456;
-    --primary: #3a6be3;
-    --primary-dark: #2b5cd6;
-    --primary-soft: #1e2a44;
-    --chip: #252d3b;
-    --hover: #222a37;
-    --msg-hover: #1b212c;
-    --highlight: #3a321c;
-    --code: #222a37;
-    --danger: #d64a3c;
-    --overlay: rgba(0, 0, 0, 0.55);
-    --bg: #161b24;
-    --surface: #1b212c;
-    --raised: #212836;
-    --link: #7ea3ff;
-    --link-hover: #a8c1ff;
-    --danger-text: #ff8b7e;
-    --accent-line: #4a69b0;
-    --primary-disabled: #2c3c5e;
-    --primary-disabled-text: #8d9ab3;
-    --selected: #1c2740;
-    --selected-line: #36518c;
-    --warn-bg: #3a2e14;
-    --warn-text: #f1d089;
-    --warn-chip-text: #f1d089;
-    --warn-line: #5b4920;
-    --mark: #6a5414;
-    --error-bg: #3c1f1c;
-    --error-text: #ffb0a6;
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    background: #161b24;
   }
 }
 
@@ -343,8 +350,11 @@ button:disabled {
 }
 .rail-team {
   position: relative;
+  display: grid;
+  place-items: center;
   width: 40px;
   height: 40px;
+  padding: 0;
   flex: none;
   border: none;
   border-radius: 10px;
@@ -575,6 +585,7 @@ button:disabled {
 }
 .section-toggle {
   flex: 1;
+  min-width: 0;
   height: 28px;
   display: flex;
   align-items: center;
@@ -590,6 +601,7 @@ button:disabled {
   text-align: left;
 }
 .section-toggle .icon {
+  flex: none;
   transition: transform 0.15s;
 }
 .section-toggle[aria-expanded="true"] .icon {
@@ -609,16 +621,6 @@ button:disabled {
 .section-add:hover {
   background: var(--side-hover);
   color: #fff;
-}
-.presence {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #7d889c;
-  border: 2px solid var(--side);
 }
 .side-foot {
   flex: none;
@@ -1756,6 +1758,86 @@ button.head-members.on {
   color: var(--muted);
 }
 
+/* Apparence : une vignette par thème, aperçu de la fenêtre dans ses couleurs. */
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.theme-option {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.theme-option.on {
+  border-color: var(--primary);
+  background: var(--selected);
+}
+.theme-option-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.theme-option-name input {
+  margin: 0;
+}
+.theme-preview {
+  display: flex;
+  height: 68px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.tp-rail {
+  width: 10px;
+  background: var(--rail);
+}
+.tp-side {
+  width: 28px;
+  background: var(--side);
+}
+.tp-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 8px;
+  background: #fff;
+}
+.tp-main span {
+  height: 5px;
+  border-radius: 3px;
+  background: #dfe3ea;
+}
+.tp-main span:first-child {
+  width: 55%;
+  background: #5b6475;
+}
+.tp-main span:last-child {
+  width: 75%;
+}
+.theme-preview.dark .tp-main {
+  background: #161b24;
+}
+.theme-preview.dark .tp-main span {
+  background: #2a3242;
+}
+.theme-preview.dark .tp-main span:first-child {
+  background: #939cac;
+}
+/* Système : moitié claire, moitié sombre. */
+.theme-preview.system .tp-main {
+  background: linear-gradient(135deg, #fff 50%, #161b24 50%);
+}
+.theme-preview.system .tp-main span {
+  background: rgba(140, 150, 168, 0.55);
+}
+
 /* Mon compte */
 .account-profile {
   display: flex;
@@ -2123,4 +2205,75 @@ button.head-members.on {
   max-width: 100%;
   display: flex;
   justify-content: center;
+}
+
+/* Sections personnelles : bouton « … » des rangées et menus flottants */
+.srow-wrap {
+  position: relative;
+}
+.srow-wrap:hover .srow,
+.srow-wrap:focus-within .srow,
+.srow-wrap.menu-open .srow {
+  padding-right: 38px;
+}
+.srow-more {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--side-muted);
+  opacity: 0;
+}
+.srow-wrap:hover .srow-more,
+.srow-wrap:focus-within .srow-more,
+.srow-wrap.menu-open .srow-more {
+  opacity: 1;
+}
+.srow-more:hover,
+.srow-wrap.menu-open .srow-more {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+.menu.menu-pop {
+  bottom: auto;
+  width: 240px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  font-size: 14px;
+  font-weight: 400;
+}
+.menu-label {
+  padding: 6px 10px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.menu-check {
+  width: 16px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary);
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line-soft);
+}
+.menu-item:disabled {
+  opacity: 0.45;
+}
+.menu-item:disabled:hover {
+  background: transparent;
+}
+.menu-item.menu-danger {
+  color: var(--danger-text);
 }

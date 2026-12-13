@@ -1,6 +1,6 @@
 // Barre des équipes (espaces Tchap) et barre latérale des canaux.
 
-import { useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { colorFor, initials, plural } from "../lib/format";
 import {
   byName,
@@ -10,12 +10,17 @@ import {
   isExternal,
   knownThreads,
   logout,
+  moveSection,
   openChannel,
   openMembers,
   openModal,
   openPanel,
+  firstTeam,
   OTHER_TEAM,
+  placeChannel,
   railTeams,
+  sectionHome,
+  sectionOrderOf,
   selectTeam,
   getState,
   setState,
@@ -23,20 +28,29 @@ import {
   toggleSection,
   useStore,
 } from "../lib/store";
-import type { Channel } from "../lib/types";
+import type { Channel, Section, Team } from "../lib/types";
 import {
+  IconArrowDown,
+  IconArrowUp,
   IconAt,
   IconBell,
+  IconContrast,
   IconBookmark,
+  IconCheck,
   IconChevron,
+  IconFolder,
   IconGrid,
+  IconHash,
+  IconHome,
   IconKey,
   IconLogout,
+  IconMore,
   IconPen,
   IconPlus,
   IconSearch,
   IconSettings,
   IconThreads,
+  IconTrash,
   IconUser,
   IconUserPlus,
   IconUsers,
@@ -70,7 +84,7 @@ export function TeamRail() {
             title={t.name}
             onClick={() => selectTeam(t.id)}
           >
-            {t.id === OTHER_TEAM ? "…" : initials(t.name)}
+            {t.id === OTHER_TEAM ? <IconHome size={26} /> : initials(t.name)}
             <AvatarImage avatar={t.avatar} />
             {mentions > 0 ? (
               <span className="badge rail-badge">{mentions}</span>
@@ -157,6 +171,18 @@ function UserMenu() {
             className="menu-item"
             onClick={() => {
               setOpen(false);
+              openModal("appearance");
+            }}
+          >
+            <IconContrast />
+            Apparence
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false);
               void logout();
             }}
           >
@@ -214,63 +240,361 @@ function TeamMenu({ teamId, name, sub }: { teamId: string; name: string; sub: st
 
 // ---------------------------------------------------------------- canaux
 
-interface Section {
+interface SidebarSection {
   id: string;
   label: string;
   items: Channel[];
   canAdd?: boolean;
+  /** Section personnelle : elle se renomme, se déplace et se supprime. */
+  custom?: boolean;
 }
 
-function buildSections(channels: Channel[], teamId: string): Section[] {
+/**
+ * Sections de la barre latérale, dans l’ordre d’Element : Invitations et
+ * Favoris en tête, Basse priorité en bas, et entre les deux, dans l’ordre
+ * enregistré, les sections personnelles, Canaux et Messages directs.
+ */
+function buildSections(channels: Channel[], teamId: string, sections: Section[], order: string[], teams: Team[]) {
   const visible = channels.filter((c) => inTeam(c, teamId));
   const invites = visible.filter((c) => c.invited);
-  const joined = visible.filter((c) => !c.invited);
-  const favourites = joined.filter((c) => c.favourite);
-  const rest = joined.filter((c) => !c.favourite && !c.lowPriority);
-  const categories = [...new Set(rest.map((c) => c.category).filter((x): x is string => !!x))];
+  const custom = new Map(sections.map((x) => [x.id, x]));
+  // Comme Element : les Favoris l’emportent sur la section, la section sur la Basse priorité.
+  const placeOf = (c: Channel) =>
+    c.favourite
+      ? "fav"
+      : c.section && custom.has(c.section)
+        ? c.section
+        : c.lowPriority
+          ? "low"
+          : isDirect(c)
+            ? "dms"
+            : "channels";
+  const groups = new Map<string, Channel[]>();
+  for (const c of visible) {
+    if (c.invited) continue;
+    const key = placeOf(c);
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  const middle = order.flatMap((id): SidebarSection[] => {
+    const items = groups.get(id) ?? [];
+    if (id === "channels") return [{ id, label: "Canaux", items: items.sort(byName), canAdd: true }];
+    if (id === "dms") return [{ id, label: "Messages directs", items: items.sort(byRecency) }];
+    const section = custom.get(id);
+    // Vide, une section ne se montre que dans l’équipe où elle a été créée, comme dans Element.
+    if (!section || (!items.length && sectionHome(section, teams) !== teamId)) return [];
+    return [{ id, label: section.name, items: items.sort(byName), custom: true }];
+  });
   return [
     { id: "invites", label: "Invitations", items: invites.sort(byRecency) },
-    { id: "fav", label: "Favoris", items: favourites.sort(byName) },
-    ...categories.map((cat) => ({
-      id: `cat:${cat}`,
-      label: cat,
-      items: rest.filter((c) => c.category === cat && !isDirect(c)).sort(byName),
-    })),
-    {
-      id: "channels",
-      label: "Canaux",
-      items: rest.filter((c) => !c.category && !isDirect(c)).sort(byName),
-      canAdd: true,
-    },
-    { id: "dms", label: "Messages directs", items: rest.filter(isDirect).sort(byRecency) },
-    { id: "low", label: "Basse priorité", items: joined.filter((c) => c.lowPriority && !c.favourite).sort(byName) },
-  ].filter((section) => section.items.length > 0 || section.id === "channels");
+    { id: "fav", label: "Favoris", items: (groups.get("fav") ?? []).sort(byName) },
+    ...middle,
+    { id: "low", label: "Basse priorité", items: (groups.get("low") ?? []).sort(byName) },
+  ].filter((section) => section.items.length > 0 || section.id === "channels" || section.custom);
 }
 
-function ChannelRow({ c, active }: { c: Channel; active: boolean }) {
+/** Menu « … » d’un canal, ou clic droit : où le ranger. */
+interface RowMenu {
+  channelId: string;
+  x: number;
+  y: number;
+  /** Depuis le bouton « … » : un second clic referme le menu. */
+  toggle?: boolean;
+}
+
+interface RowProps {
+  c: Channel;
+  active: boolean;
+  menuOpen: boolean;
+  onMenu: (menu: RowMenu) => void;
+}
+
+function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   const external = useStore((s) => isExternal(s, c));
   const classes = ["srow", active && "active", (c.unread || c.invited) && "unread", c.lowPriority && "muted"]
     .filter(Boolean)
     .join(" ");
+  const menuAt = (x: number, y: number, toggle = false) => onMenu({ channelId: c.id, x, y, toggle });
   return (
-    <button
-      type="button"
-      className={classes}
-      aria-current={active ? "page" : undefined}
-      onClick={() => openChannel(c.id, true)}
-      title={c.topic || c.name}
+    <div
+      className={`srow-wrap${menuOpen ? " menu-open" : ""}`}
+      onContextMenu={(e) => {
+        if (c.invited) return;
+        e.preventDefault();
+        // Au clavier (touche Menu, Maj+F10), pas de position : sous la rangée.
+        const box = e.currentTarget.getBoundingClientRect();
+        if (e.clientX || e.clientY) menuAt(e.clientX, e.clientY);
+        else menuAt(box.left + 24, box.bottom);
+      }}
     >
-      <ChannelIcon channel={c} presence />
-      <span className="ellipsis" style={{ flex: 1 }}>
-        {c.name}
-      </span>
-      {external && (
-        <span className="ext-tag" title="Externes autorisés">
-          EXT
+      <button
+        type="button"
+        className={classes}
+        aria-current={active ? "page" : undefined}
+        onClick={() => openChannel(c.id, true)}
+        title={c.topic || c.name}
+      >
+        <ChannelIcon channel={c} />
+        <span className="ellipsis" style={{ flex: 1 }}>
+          {c.name}
         </span>
+        {external && (
+          <span className="ext-tag" title="Externes autorisés">
+            EXT
+          </span>
+        )}
+        {c.mentions > 0 && <span className="badge">{c.mentions}</span>}
+      </button>
+      {!c.invited && (
+        <button
+          type="button"
+          className="srow-more"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          aria-label={`Ranger ${c.name}`}
+          title="Ranger…"
+          data-row-menu={c.id}
+          onClick={(e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            menuAt(box.left, box.bottom + 4, true);
+          }}
+        >
+          <IconMore />
+        </button>
       )}
-      {c.mentions > 0 && <span className="badge">{c.mentions}</span>}
-    </button>
+    </div>
+  );
+}
+
+/** Où ranger un canal : Favoris, une section, Canaux, Basse priorité. Une seule place à la fois. */
+function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
+  const c = useStore((s) => s.channels.find((x) => x.id === menu.channelId));
+  const sections = useStore((s) => s.sections);
+  const order = useStore(sectionOrderOf);
+  const ref = useRef<HTMLDivElement>(null);
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  const [pos, setPos] = useState({ left: menu.x, top: menu.y });
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const box = el.getBoundingClientRect();
+    // Reste dans la fenêtre.
+    setPos({
+      left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)),
+      top: Math.max(8, Math.min(menu.y, window.innerHeight - box.height - 8)),
+    });
+    (el.querySelector<HTMLElement>('[aria-checked="true"]') ?? el.querySelector<HTMLElement>(".menu-item"))?.focus();
+  }, [menu.x, menu.y]);
+
+  useEffect(() => {
+    const close = (e: MouseEvent) => {
+      const target = e.target as Element;
+      // Le bouton « … » de la rangée referme lui-même son menu.
+      if (ref.current?.contains(target) || target.closest?.(`[data-row-menu="${CSS.escape(menu.channelId)}"]`)) return;
+      onClose();
+    };
+    const keys = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+        if (opener?.isConnected) opener.focus();
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      const items = [...(ref.current?.querySelectorAll<HTMLElement>(".menu-item") ?? [])];
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", keys);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", keys);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose, opener, menu.channelId]);
+
+  if (!c) return null;
+  const current = c.favourite
+    ? "fav"
+    : c.section && sections.some((x) => x.id === c.section)
+      ? c.section
+      : c.lowPriority
+        ? "low"
+        : "none";
+  const home = isDirect(c) ? "Messages directs" : "Canaux";
+  const names = new Map(sections.map((x) => [x.id, x.name]));
+  // Dans l’ordre de la barre : Favoris, puis sections et Canaux (ou Messages directs), puis Basse priorité.
+  const middle = order.flatMap((id) => {
+    if (id === "channels") return isDirect(c) ? [] : [{ id: "none", label: home }];
+    if (id === "dms") return isDirect(c) ? [{ id: "none", label: home }] : [];
+    const name = names.get(id);
+    return name ? [{ id, label: name }] : [];
+  });
+  const choices = [{ id: "fav", label: "Favoris" }, ...middle, { id: "low", label: "Basse priorité" }];
+  const pick = (target: string) => {
+    onClose();
+    if (target !== current) void placeChannel(c.id, target);
+  };
+  return (
+    <div
+      ref={ref}
+      className="menu menu-pop"
+      role="menu"
+      aria-label={`Ranger ${c.name}`}
+      style={{ left: pos.left, top: pos.top }}
+    >
+      <div className="menu-label">Ranger dans</div>
+      {choices.map((choice) => (
+        <button
+          key={choice.id}
+          type="button"
+          role="menuitemradio"
+          aria-checked={choice.id === current}
+          className="menu-item"
+          onClick={() => pick(choice.id)}
+        >
+          <span className="menu-check">{choice.id === current && <IconCheck />}</span>
+          <span className="ellipsis">{choice.label}</span>
+        </button>
+      ))}
+      <div className="menu-sep" />
+      <button
+        type="button"
+        role="menuitem"
+        className="menu-item"
+        onClick={() => {
+          onClose();
+          openModal("new-section", c.id);
+        }}
+      >
+        <span className="menu-check">
+          <IconPlus />
+        </span>
+        Nouvelle section…
+      </button>
+    </div>
+  );
+}
+
+/** Largeur des menus flottants (`.menu-pop`). */
+const MENU_WIDTH = 240;
+/** Hauteur du menu d’une section : il s’ouvre au-dessus du bouton s’il n’a pas la place dessous. */
+const SECTION_MENU_HEIGHT = 170;
+
+/** Menu d’une section personnelle : renommer, déplacer, supprimer. */
+function SectionMenu({ id, name, shown }: { id: string; name: string; shown: string[] }) {
+  const { open, setOpen, ref } = useMenu();
+  // Menu fixe, placé sous le bouton : la barre qui défile le couperait.
+  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const at = shown.indexOf(id);
+  const pick = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
+  return (
+    <div ref={ref}>
+      <button
+        type="button"
+        className="section-add"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Options de la section ${name}`}
+        title="Options de la section"
+        onClick={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          const below = box.bottom + 4 + SECTION_MENU_HEIGHT < window.innerHeight;
+          setPos({ left: Math.max(8, box.right - MENU_WIDTH), top: below ? box.bottom + 4 : box.top - 4 - SECTION_MENU_HEIGHT });
+          setOpen(!open);
+        }}
+      >
+        <IconMore />
+      </button>
+      {open && (
+        <div
+          className="menu menu-pop"
+          role="menu"
+          aria-label={`Section ${name}`}
+          style={{ left: pos.left, top: pos.top }}
+        >
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("rename-section", id))}>
+            <IconPen />
+            Renommer…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            disabled={at <= 0}
+            onClick={pick(() => void moveSection(id, shown, -1))}
+          >
+            <IconArrowUp />
+            Monter
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            disabled={at < 0 || at >= shown.length - 1}
+            onClick={pick(() => void moveSection(id, shown, 1))}
+          >
+            <IconArrowDown />
+            Descendre
+          </button>
+          <div className="menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item menu-danger"
+            onClick={pick(() => openModal("delete-section", id))}
+          >
+            <IconTrash />
+            Supprimer la section…
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Bouton de création, en haut de la barre : canal ou section. */
+function NewMenu() {
+  const { open, setOpen, ref } = useMenu();
+  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const pick = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
+  return (
+    <div ref={ref}>
+      <button
+        type="button"
+        className="side-square"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Créer"
+        title="Créer"
+        onClick={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          setPos({ left: Math.max(8, box.right - MENU_WIDTH), top: box.bottom + 6 });
+          setOpen(!open);
+        }}
+      >
+        <IconPen />
+      </button>
+      {open && (
+        <div className="menu menu-pop" role="menu" aria-label="Créer" style={{ left: pos.left, top: pos.top }}>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("create"))}>
+            <IconHash />
+            Nouveau canal…
+          </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("new-section"))}>
+            <IconFolder />
+            Nouvelle section…
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -285,9 +609,22 @@ export function Sidebar() {
   const collapsed = useStore((st) => st.collapsed);
   const timelines = useStore((st) => st.timelines);
   const threadSeen = useStore((st) => st.threadSeen);
+  const customSections = useStore((st) => st.sections);
+  const sectionOrder = useStore(sectionOrderOf);
+  const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
+  const closeRowMenu = useMemo(() => () => setRowMenu(null), []);
+  const openRowMenu = useMemo(
+    () => (menu: RowMenu) => setRowMenu((cur) => (menu.toggle && cur?.channelId === menu.channelId ? null : menu)),
+    [],
+  );
   const rail = useMemo(() => railTeams(teams, channels), [teams, channels]);
-  const team = rail.find((t) => t.id === teamId) ?? rail[0];
-  const sections = useMemo(() => buildSections(channels, teamId), [channels, teamId]);
+  const team = rail.find((t) => t.id === teamId) ?? firstTeam(rail);
+  const sections = useMemo(
+    () => buildSections(channels, teamId, customSections, sectionOrder, teams),
+    [channels, teamId, customSections, sectionOrder, teams],
+  );
+  // Sections déplaçables affichées ici, dans l’ordre : « Monter » et « Descendre » s’y repèrent.
+  const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);
   const mentionCount = channels.reduce((n, c) => n + c.mentions, 0);
   const freshThreads = useMemo(
     () => knownThreads(getState()).filter((t) => t.fresh).length,
@@ -338,15 +675,7 @@ export function Sidebar() {
             <div className="side-sub">Salons rangés dans aucun espace</div>
           </div>
         )}
-        <button
-          type="button"
-          className="side-square"
-          aria-label="Nouveau canal"
-          title="Nouveau canal"
-          onClick={() => openModal("create")}
-        >
-          <IconPen />
-        </button>
+        <NewMenu />
       </div>
       <div style={{ padding: "0 12px 6px" }}>
         <button type="button" className="side-jump" onClick={() => openModal("switcher")}>
@@ -383,7 +712,7 @@ export function Sidebar() {
                   onClick={() => toggleSection(section.id)}
                 >
                   <IconChevron />
-                  {section.label}
+                  <span className="ellipsis">{section.label}</span>
                 </button>
                 {section.canAdd && (
                   <button
@@ -396,19 +725,31 @@ export function Sidebar() {
                     <IconPlus />
                   </button>
                 )}
+                {section.custom && <SectionMenu id={section.id} name={section.label} shown={shown} />}
               </div>
               {items.map((c) => (
-                <ChannelRow key={c.id} c={c} active={s.view === "channel" && c.id === s.channelId} />
+                <ChannelRow
+                  key={c.id}
+                  c={c}
+                  active={s.view === "channel" && c.id === s.channelId}
+                  menuOpen={rowMenu?.channelId === c.id}
+                  onMenu={openRowMenu}
+                />
               ))}
               {open && section.items.length === 0 && (
                 <div className="side-empty">
-                  {s.channels.length ? "Aucun canal rejoint ici." : "Chargement des salons…"}
+                  {section.custom
+                    ? "Section vide : rangez-y un canal avec son bouton « … »."
+                    : s.channels.length
+                      ? "Aucun canal rejoint ici."
+                      : "Chargement des salons…"}
                 </div>
               )}
             </div>
           );
         })}
       </div>
+      {rowMenu && <PlaceMenu menu={rowMenu} onClose={closeRowMenu} />}
       <div className="side-foot">
         <button type="button" className="srow" onClick={() => openModal("browse")}>
           <IconGrid />

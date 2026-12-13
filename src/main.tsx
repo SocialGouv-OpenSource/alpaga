@@ -4,6 +4,9 @@ import "@fontsource-variable/inter";
 import "./styles.css";
 import App from "./App";
 import { isTauri } from "./lib/links";
+import { initTheme } from "./lib/theme";
+
+initTheme();
 
 // Mac : la barre de titre du système est transparente (tauri.conf.json). Une
 // bande aux couleurs de l’application la remplace ; elle déplace la fenêtre.

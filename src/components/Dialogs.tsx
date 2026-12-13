@@ -10,6 +10,8 @@ import {
   channelTitle,
   closeModal,
   createChannel,
+  createSection,
+  deleteSection,
   getState,
   invitePerson,
   joinChannel,
@@ -22,6 +24,7 @@ import {
   OTHER_TEAM,
   railTeams,
   removeAvatar,
+  renameSection,
   saveNotificationPrefs,
   saveRedList,
   saveRoomSettings,
@@ -33,6 +36,7 @@ import {
 import { copyRich, copyText } from "../lib/clipboard";
 import { openExternal } from "../lib/links";
 import { signatureHtml, signatureText } from "../lib/signature";
+import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
 import type { Account, BrowseItem, Channel, Members, NotificationPrefs, Person, RoomSettings } from "../lib/types";
 import { AvatarCropper } from "./AvatarCropper";
 import {
@@ -759,6 +763,58 @@ export function RoomSettingsDialog() {
   );
 }
 
+const THEMES: { id: ThemeChoice; name: string }[] = [
+  { id: "system", name: "Système" },
+  { id: "light", name: "Clair" },
+  { id: "dark", name: "Sombre" },
+];
+
+/** Apparence : thème clair, sombre ou celui du système, propre à cet ordinateur. */
+export function AppearanceDialog() {
+  const [choice, setChoice] = useState(themeChoice);
+  const pick = (next: ThemeChoice) => {
+    setChoice(next);
+    setThemeChoice(next);
+  };
+  return (
+    <Overlay label="Apparence" top={56}>
+      <div className="dialog">
+        <DialogHead title="Apparence" sub="Sur cet ordinateur" />
+        <div className="dialog-body">
+          <div className="theme-options" role="radiogroup" aria-label="Thème">
+            {THEMES.map((t) => (
+              <label key={t.id} className={`theme-option${choice === t.id ? " on" : ""}`}>
+                <span className={`theme-preview ${t.id}`} aria-hidden="true">
+                  <span className="tp-rail" />
+                  <span className="tp-side" />
+                  <span className="tp-main">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                </span>
+                <span className="theme-option-name">
+                  <input type="radio" name="theme" checked={choice === t.id} onChange={() => pick(t.id)} />
+                  {t.name}
+                </span>
+              </label>
+            ))}
+          </div>
+          <p className="field-hint" style={{ margin: 0 }}>
+            « Système » suit le réglage clair ou sombre de {IS_MAC ? "macOS" : "Windows"}, y compris quand il change au
+            fil de la journée.
+          </p>
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <button type="button" className="btn btn-primary" onClick={closeModal}>
+              Terminé
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 /** Notifications système : réglages propres à cet ordinateur, enregistrés aussitôt. */
 export function NotificationsDialog() {
   const mode = useStore((s) => s.mode);
@@ -1171,6 +1227,121 @@ export function Modals() {
   if (modal === "invite") return <InviteDialog />;
   if (modal === "settings") return <RoomSettingsDialog />;
   if (modal === "notifications") return <NotificationsDialog />;
+  if (modal === "appearance") return <AppearanceDialog />;
   if (modal === "account") return <AccountDialog />;
+  if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog />;
+  if (modal === "delete-section") return <DeleteSectionDialog />;
   return null;
+}
+
+// ---------------------------------------------------------------- sections
+
+/** Nouvelle section (avec, s’il est donné, le canal à y ranger) ou nouveau nom d’une section. */
+export function SectionNameDialog() {
+  const renaming = useStore((s) => s.modal === "rename-section");
+  const target = useStore((s) => s.modalRoom);
+  const section = useStore((s) => (renaming ? s.sections.find((x) => x.id === s.modalRoom) : undefined));
+  const channel = useStore((s) => (renaming ? undefined : s.channels.find((c) => c.id === s.modalRoom)));
+  const [name, setName] = useState(section?.name ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const n = name.trim();
+  const ready = n.length > 0 && !busy && (!renaming || (!!section && n !== section.name));
+  const title = renaming ? "Renommer la section" : "Nouvelle section";
+
+  const submit = async () => {
+    if (!ready) return;
+    setBusy(true);
+    setError(null);
+    const failure = renaming && target ? await renameSection(target, n) : await createSection(n, channel?.id ?? null);
+    setBusy(false);
+    if (failure) setError(failure);
+    else closeModal();
+  };
+
+  return (
+    <Overlay label={title} top={56}>
+      <div className="dialog">
+        <DialogHead title={title} sub="Visible par vous seul, ici et dans Tchap web" />
+        <form
+          className="dialog-body"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <div>
+            <label htmlFor="section-name" className="label">
+              Nom de la section
+            </label>
+            <input
+              id="section-name"
+              className="field"
+              value={name}
+              maxLength={60}
+              autoComplete="off"
+              autoFocus
+              placeholder="Projets, Équipe, Veille…"
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          {channel && (
+            <p className="field-hint" style={{ margin: 0 }}>
+              {channelTitle(channel)} y sera rangé.
+            </p>
+          )}
+          {error && <p className="row-error">{error}</p>}
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <button type="button" className="btn btn-secondary" onClick={closeModal}>
+              Annuler
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={!ready}>
+              {busy ? (renaming ? "Enregistrement…" : "Création…") : renaming ? "Enregistrer" : "Créer"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Suppression d’une section : ses canaux retournent dans Canaux (ou Messages directs). */
+export function DeleteSectionDialog() {
+  const section = useStore((s) => s.sections.find((x) => x.id === s.modalRoom));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const remove = async () => {
+    if (!section || busy) return;
+    setBusy(true);
+    setError(null);
+    const failure = await deleteSection(section.id);
+    setBusy(false);
+    if (failure) setError(failure);
+    else closeModal();
+  };
+
+  return (
+    <Overlay label="Supprimer la section" top={56}>
+      <div className="dialog">
+        <DialogHead title="Supprimer la section ?" sub={section?.name ?? ""} />
+        <div className="dialog-body">
+          <p style={{ margin: 0 }}>
+            Ses canaux retournent dans Canaux, et ses messages directs dans Messages directs. La section disparaît
+            aussi de Tchap web.
+          </p>
+          {error && <p className="row-error">{error}</p>}
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <button type="button" className="btn btn-secondary" onClick={closeModal}>
+              Annuler
+            </button>
+            <button type="button" className="btn btn-danger" disabled={!section || busy} onClick={() => void remove()}>
+              {busy ? "Suppression…" : "Supprimer"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
 }

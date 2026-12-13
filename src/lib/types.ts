@@ -40,13 +40,29 @@ export interface Channel {
   lowPriority: boolean;
   invited: boolean;
   order: number;
-  /** Catégorie personnelle (démo uniquement pour l'instant). */
-  category?: string;
+  /** Section personnelle où le canal est rangé. */
+  section: string | null;
 }
+
+/** Section personnelle de la barre latérale, au format d’Element : Tchap web montre les mêmes. */
+export interface Section {
+  /** Étiquette posée sur ses canaux (`element.io.section.…`). */
+  id: string;
+  name: string;
+  /** Équipe où elle a été créée : elle y reste visible même vide (null : hors espace). */
+  spaceId: string | null;
+}
+
+/** Où ranger un canal : Favoris, Basse priorité, une section (son identifiant) ou nulle part (`none`). */
+export type Placement = "fav" | "low" | "none" | (string & {});
 
 export interface RoomsUpdate {
   teams: Team[];
   channels: Channel[];
+  /** Sections personnelles, dans leur ordre. */
+  sections: Section[];
+  /** Ordre des sections déplaçables : sections personnelles, `channels` (Canaux) et `dms` (Messages directs). */
+  sectionOrder: string[];
 }
 
 export interface Reaction {
@@ -281,6 +297,14 @@ export interface Backend {
   setActiveRoom(roomId: string | null): Promise<void>;
   /** Création de canal (absente d’un moteur qui ne la gère pas). */
   createChannel?(input: NewChannel): Promise<string>;
+  /** Nouvelle section dans une équipe (null : hors espace), avec des canaux à y ranger ; rend son identifiant. */
+  createSection(name: string, teamId: string | null, roomIds: string[]): Promise<string>;
+  renameSection(id: string, name: string): Promise<void>;
+  /** Supprime une section : ses canaux retournent dans Canaux. */
+  deleteSection(id: string): Promise<void>;
+  setSectionOrder(order: string[]): Promise<void>;
+  /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
+  setChannelSection(roomId: string, target: Placement): Promise<void>;
   /** Abonnement aux événements ; résolu une fois les écouteurs en place. */
   on(handlers: BackendEvents): Promise<() => void>;
 }
