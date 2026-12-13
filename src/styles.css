@@ -112,7 +112,8 @@
   --mention-me: #6e5414;
   --mention-me-text: #ffe2a3;
   --code: #222a37;
-  --danger: #d64a3c;
+  /* Assez sombre pour le blanc des pastilles et du bouton Supprimer : 4,86:1. */
+  --danger: #cc3f31;
   --overlay: rgba(0, 0, 0, 0.55);
   --bg: #161b24;
   --surface: #1b212c;
@@ -316,6 +317,12 @@ button:disabled {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* Indications dans les champs : la couleur par défaut dépend du moteur et reste trop
+   pâle en sombre. --muted atteint 4,5:1 sur tous les fonds (RGAA 3.2). */
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
 .icon {
   flex: none;
 }
@@ -483,7 +490,7 @@ button:disabled {
   background: var(--surface);
 }
 .field:focus {
-  border-color: var(--primary);
+  border-color: var(--focus);
   outline: none;
   box-shadow: 0 0 0 3px var(--primary-ring);
 }
@@ -708,6 +715,8 @@ button:disabled {
   min-height: 0;
   overflow-y: auto;
   padding: 6px 8px 12px;
+  /* Le contour du focus reste entier quand une ligne arrive au bord. */
+  scroll-padding-block: 8px;
 }
 .side-scroll::-webkit-scrollbar {
   width: 8px;
@@ -1391,8 +1400,9 @@ button.head-members.on {
   border-radius: 10px;
   background: var(--surface);
 }
+/* Le bord prend la couleur du focus : 3:1 au moins autour de la zone de saisie (RGAA 10.7). */
 .composer:focus-within {
-  border-color: var(--accent-line);
+  border-color: var(--focus);
 }
 .composer textarea {
   display: block;
@@ -1945,8 +1955,10 @@ button.head-members.on {
 .switch-item.unread {
   font-weight: 700;
 }
+/* L’option active se voit au clavier : le fond seul ne suffit pas, surtout en sombre. */
 .switch-item[aria-selected="true"] {
   background: var(--primary-soft);
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 .switch-item .icon {
   color: var(--muted);
@@ -2822,4 +2834,148 @@ button.head-members.on {
 .segmented button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
+}
+
+/* =====================================================================
+   #21 Modifier et supprimer ses messages
+   Préparé par DESIGN : à ajouter à la fin de src/styles.css. Balisage de
+   référence : reference-maquette.tsx ; explications : LISEZ-MOI.md.
+   ===================================================================== */
+
+/* Menu « Plus d’actions » ouvert : le message garde son survol et sa barre. */
+.msg.menu-open {
+  background: var(--msg-hover);
+}
+.msg.menu-open .acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+.acts .icon-btn[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+/* Le menu : `.menu.menu-pop.msg-menu`, en position fixe sous le bouton « ⋯ », son bord
+   droit aligné sur celui du bouton (au-dessus du bouton s’il n’a pas la place dessous). */
+.menu.msg-menu {
+  width: 220px;
+}
+
+/* Modification sur place : la zone de saisie (même composant, en mode modification)
+   remplace le texte du message ; Échap annule, Entrée enregistre. */
+.msg.editing {
+  background: var(--selected);
+}
+.msg.editing .acts {
+  display: none;
+}
+.msg-edit {
+  margin: 4px 0 2px;
+}
+.msg-edit .composer-wrap {
+  padding: 0;
+}
+.msg-edit .composer textarea {
+  min-height: 40px;
+}
+.msg-edit .composer-bar .btn {
+  flex: none;
+}
+.msg-edit .composer-bar .btn + .btn {
+  margin-left: 4px;
+}
+
+/* Confirmation de la suppression : fenêtre étroite (role="alertdialog"), rappel du
+   message, bouton rouge ; le focus part sur « Annuler ». */
+.dialog.dialog-confirm {
+  width: 440px;
+}
+.dialog-confirm .dialog-body > p {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.confirm-quote {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--msg-hover);
+}
+.confirm-quote-body {
+  flex: 1;
+  min-width: 0;
+}
+.confirm-quote-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+.confirm-quote-meta strong {
+  font-weight: 700;
+}
+.confirm-quote-meta time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.confirm-quote-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+/* Téléphone : « Modifier » et « Supprimer » dans la feuille du message (appui long) ;
+   la modification se fait dans la zone de saisie du bas, sous un bandeau. */
+.m-sheet-item.danger {
+  color: var(--danger-text);
+}
+.composer-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px 6px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 13px;
+  color: var(--muted);
+}
+.composer-context > svg {
+  flex: none;
+  color: var(--primary);
+}
+.composer-context .ellipsis {
+  flex: 1;
+  min-width: 0;
+}
+.composer-context strong {
+  font-weight: 600;
+  color: var(--text);
+}
+/* Modification sur place dans une zone étroite (panneau du fil) : Annuler et
+   Enregistrer passent ensemble à la ligne, à droite ; l'aide se coupe avant. */
+.msg-edit .composer-bar {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.msg-edit .composer-bar .hint {
+  flex: 1 1 0;
+  text-align: right;
+}
+.msg-edit-actions {
+  flex: none;
+  display: flex;
+  margin-left: auto;
+}
+/* Anneau des avatars de lecture : la couleur du fond du message. */
+.msg.menu-open .readers {
+  --ring: var(--msg-hover);
+}
+.msg.editing .readers {
+  --ring: var(--selected);
 }

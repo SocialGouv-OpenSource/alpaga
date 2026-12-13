@@ -39,6 +39,13 @@ export function roomPermalink(roomId: string): string {
   return `${base}${roomId}?via=${encodeURIComponent(server)}`;
 }
 
+/** Lien d’un message, sur le même modèle : Tchap web l’ouvre sur le message, comme Element. */
+export function messagePermalink(roomId: string, eventId: string): string {
+  const link = roomPermalink(roomId);
+  const query = link.indexOf("?");
+  return `${link.slice(0, query)}/${eventId}${link.slice(query)}`;
+}
+
 /** Compte du serveur des externes de Tchap (même règle que le client web, `isExternalHomeserver`). */
 export function isExternalUser(userId: string): boolean {
   const server = userId.slice(userId.indexOf(":") + 1);

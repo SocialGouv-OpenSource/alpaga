@@ -96,6 +96,7 @@ use crate::{
     storage::{self, StoredSession},
 };
 
+pub(crate) mod edits;
 pub(crate) mod threads;
 
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur

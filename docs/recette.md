@@ -1,0 +1,83 @@
+# Recette avant chaque version
+
+Elle se passe en deux temps (voir « Publier une version » dans le README) :
+
+- **la partie automatique** en local, sur le commit de la version, avant de poser le tag : le tag lance un build Windows d’environ 25 minutes, que GitHub compte double, soit 45 à 60 minutes du quota de CI ;
+- **la partie à la main** avec les installateurs du brouillon et les builds de test du téléphone, avant de publier la version : les installateurs Windows n’existent qu’après le tag. Compter une demi-heure par plateforme.
+
+Copier la liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket ; la version attend sa correction, ou part avec une limite écrite dans les notes de version.
+
+## Ce qui est automatique
+
+Sur le commit de la version, avant de poser le tag, en local :
+
+```bash
+npm run verifier
+npm audit
+cargo audit --file src-tauri/Cargo.lock
+```
+
+- [ ] `npm run verifier` : formatage, types et build de l’interface, clippy, tests du moteur.
+- [ ] `npm audit` et `cargo audit` : aucune dépendance connue comme vulnérable, ou chaque vulnérabilité traitée. `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`.
+- [ ] Dernier audit du lundi (workflow « Vérifications ») vert, ou vulnérabilités traitées.
+
+Pas de workflow « Vérifications » lancé à chaque version : une exécution coûte une dizaine de minutes de CI, pour rien de plus qu’en local. Le build Windows du tag vérifie déjà la construction dans un environnement propre, et l’audit tourne chaque lundi.
+
+À venir, et retirés alors de la partie manuelle : tests de l’interface (#43), parcours en mode démo sur le bureau et le téléphone (#44), tests du moteur avec un faux serveur Matrix (#42).
+
+## Ce qui reste à faire à la main
+
+Après le tag, avant de publier : avec les installateurs du brouillon (`Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`) et les builds de test du téléphone. Le brouillon reste invisible du public tant qu’il n’est pas publié.
+
+**Préparation.** Un compte Tchap de test, pas un compte personnel. Un second compte, pour les messages directs et les notifications. Tchap web ouvert avec le compte de test, pour voir les deux côtés.
+
+Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (APK de test, voir le README). Une case vaut pour chaque plateforme, sauf mention contraire.
+
+### Installation
+
+- [ ] Mac : le `.dmg` s’ouvre ; « Ouvrir quand même » laisse lancer l’app.
+- [ ] Windows : `Alpaga-Windows-x64-setup.exe` s’installe sans droits d’administrateur, après l’avertissement de SmartScreen.
+- [ ] La version affichée dans « À propos d’Alpaga » (menu du compte) est celle du tag.
+- [ ] Installée par-dessus la version précédente, l’app reprend la session. Sur Mac, une seule demande d’accès au trousseau, puis plus rien au lancement suivant.
+
+### Connexion
+
+- [ ] La connexion ouvre la page de Tchap dans le navigateur, puis revient dans l’app.
+- [ ] Annuler pendant l’attente du navigateur ramène à l’écran de connexion.
+- [ ] Vérification de la session : par comparaison d’emojis avec un autre appareil, ou avec la clé de récupération.
+- [ ] Après une relance, la session reprend sans nouvelle connexion.
+
+### Messages
+
+- [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
+- [ ] Une réaction et une réponse dans un fil apparaissent des deux côtés.
+- [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
+- [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
+- [ ] « Nouveau message » trouve le second compte dans l’annuaire et ouvre la conversation.
+
+### Fils
+
+- [ ] « Mes fils » montre un fil où l’on a répondu, même dans un canal pas encore ouvert sur l’appareil.
+- [ ] Une réponse du second compte dans ce fil met le canal en gras et le fil en tête, avec « Nouvelles réponses ».
+- [ ] Ouvrir le fil le marque comme lu, aussi dans Tchap web.
+
+### Notifications
+
+- [ ] Bureau, fenêtre fermée : un message direct du second compte affiche une bannière ; un clic ouvre la conversation ; la pastille de l’icône compte le message.
+- [ ] Mac et téléphone : à la première connexion, le système demande une fois l’autorisation d’afficher les notifications.
+- [ ] Une mention dans un canal affiche une bannière ; un message ordinaire n’en affiche pas, sauf dans un canal réglé sur « tous les messages ».
+- [ ] Téléphone, app ouverte : un message direct du second compte affiche une bannière. App fermée, aucune notification tant que le push n’est pas livré (#54).
+
+### Apparence
+
+- [ ] Thème clair, sombre et celui du système (menu du compte, Apparence) : textes lisibles, pas de couleur oubliée.
+- [ ] Mascotte sur la page de connexion, et icône de l’app à jour (Dock ou barre des tâches, écran d’accueil du téléphone).
+
+### Déconnexion
+
+- [ ] La déconnexion ramène à l’écran de connexion ; après une relance, aucune session n’est reprise.
+- [ ] Dans Tchap web, l’appareil d’Alpaga a disparu de la liste des appareils connectés.
+
+## Sans compte : le mode démo
+
+Le bouton « Mode démo » de l’écran de connexion montre toute l’interface avec des données fictives, sans réseau. Il sert à vérifier vite l’affichage (thèmes, fenêtres, vue mobile avec `?mobile` dans un navigateur), mais ne remplace pas la recette avec un compte : il ne passe ni par le moteur Rust, ni par Tchap.

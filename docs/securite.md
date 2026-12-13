@@ -51,7 +51,7 @@ Deux permissions ont été retirées :
 
 ### Commandes du moteur
 
-L'interface dispose de 48 commandes, dont les deux de « Mes fils » (#59).
+L'interface dispose de 52 commandes, dont les deux de « Mes fils » (#59) et les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`.
 
 - **Identifiants.** Ceux des salons, des messages et des personnes passent par les types de Matrix (`RoomId::parse`, `EventId::parse`, `UserId::parse`) avant tout usage. Le serveur vérifie ensuite les droits.
 - **Fichiers.** Aucune commande ne lit ni n'écrit un fichier choisi par la page.

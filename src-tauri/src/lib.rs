@@ -372,7 +372,7 @@ pub fn run() {
             if let Err(e) = notifications::tray(app.handle()) {
                 tracing::warn!("icône de la barre des menus indisponible : {e}");
             }
-            // Android : la session est rangée dans le dossier privé de l'app,
+            // Android : la session est chiffrée dans le dossier privé de l'app,
             // et les certificats des serveurs sont vérifiés par le système.
             #[cfg(target_os = "android")]
             {
@@ -459,6 +459,9 @@ pub fn run() {
             set_window_theme,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
+            matrix::edits::message_edit,
+            matrix::edits::message_redact,
+            matrix::edits::room_rights,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")
