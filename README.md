@@ -170,14 +170,15 @@ xcrun simctl install booted src-tauri/gen/apple/build/arm64-sim/Alpaga.app && xc
 
 Les journaux Rust d’Android vont dans logcat : `adb logcat -s alpaga`.
 
-Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.json` et `src-tauri/tauri.android.conf.json` ; les ajouts à l’`Info.plist` d’iOS (barre d’état claire, autorisations appareil photo et photos pour la photo de profil), dans `src-tauri/Info.ios.plist` ; les projets Xcode et Android Studio générés, dans `src-tauri/gen/`. Le projet Android a été retouché à la main après `tauri android init` ; ne pas relancer `init` sans reporter ces retouches :
+Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.json` et `src-tauri/tauri.android.conf.json` ; les ajouts à l’`Info.plist` d’iOS (barre d’état qui suit l’apparence du téléphone, autorisations appareil photo et photos pour la photo de profil), dans `src-tauri/Info.ios.plist` ; les projets Xcode et Android Studio générés, dans `src-tauri/gen/`. Le projet Android a été retouché à la main après `tauri android init` ; ne pas relancer `init` sans reporter ces retouches :
 
-- `MainActivity.kt` : barre d’état aux icônes claires ; marges des barres du système et hauteur du clavier transmises à la page (`window.AlpagaAndroid`), car la WebView ne les donne pas en affichage bord à bord ; bouton Retour qui ferme la page du dessus puis met Alpaga en arrière-plan sans le quitter ;
+- `MainActivity.kt` : barre d’état qui suit l’apparence du téléphone ; marges des barres du système et hauteur du clavier transmises à la page (`window.AlpagaAndroid`), car la WebView ne les donne pas en affichage bord à bord ; bouton Retour qui ferme la page du dessus puis met Alpaga en arrière-plan sans le quitter ;
 - `app/build.gradle.kts` : composant Java de `rustls-platform-verifier` (vérification des certificats des serveurs par Android), à la version de Cargo.lock ;
 - `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ;
-- `res/mipmap-*` et `res/drawable/` : icône adaptative (bulle blanche sur dégradé bleu).
+- `res/mipmap-*` et `res/drawable/` : icône adaptative (l’alpaga sur dégradé violet) ;
+- `res/values*/colors.xml` et `themes.xml` : fond de lancement blanc, ou `#161b24` en sombre, comme l’écran d’attente de la page.
 
-Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, bulle blanche sur dégradé bleu, sans les marges de l’icône du bureau, enregistrée sans couche de transparence comme l’exige l’App Store) et l’écran de lancement aux couleurs de la page de connexion (`LaunchScreen.storyboard`).
+Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, l’alpaga sur dégradé violet, sans les marges de l’icône du bureau, enregistrée sans couche de transparence comme l’exige l’App Store) et l’écran de lancement : l’icône d’Alpaga au centre, sur fond blanc ou `#161b24` en sombre, comme l’écran d’attente de la page (`LaunchScreen.storyboard`, avec `LaunchIcon` et `LaunchBackground` dans `Assets.xcassets`).
 
 ### TestFlight
 
@@ -315,3 +316,5 @@ src-tauri/src/            Moteur (Rust)
 - **Déconnexion.** Elle ferme la session sur le serveur et efface la base locale et le trousseau.
 - **Liens.** Les liens web s’ouvrent dans le navigateur du système, jamais dans l’application. Seuls les liens Tchap vers un canal ou une personne restent dans Alpaga, qui ouvre la conversation.
 - **Images.** L’interface n’affiche que les images servies par l’application elle-même (avatars passés par le moteur, photos choisies sur l’ordinateur), plus le logo publié par Tchap dans l’aperçu de la signature mail. Une nouvelle photo de profil est recadrée et réduite sur l’ordinateur : seule l’image recadrée part vers Tchap.
+
+Constats détaillés des revues de sécurité : [docs/securite.md](docs/securite.md).

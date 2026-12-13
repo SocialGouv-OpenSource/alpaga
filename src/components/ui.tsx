@@ -3,6 +3,24 @@ import { colorFor, initials } from "../lib/format";
 import { avatarSrc } from "../lib/store";
 import type { Channel } from "../lib/types";
 import { IconGlobe, IconHash, IconLock, IconUsers } from "./icons";
+import cafe from "../mobile/mascotte/cafe.webp";
+import casque from "../mobile/mascotte/casque.webp";
+import coucou from "../mobile/mascotte/coucou.webp";
+import perplexe from "../mobile/mascotte/perplexe.webp";
+
+/** Poses de la mascotte pour les états vides, partagées avec le mobile. */
+const POSES = { cafe, casque, coucou, perplexe };
+export type Pose = keyof typeof POSES;
+
+/** État vide : la mascotte au-dessus de la phrase qui dit quoi faire. */
+export function EmptyState({ pose, children }: { pose: Pose; children: ReactNode }) {
+  return (
+    <div className="empty-state">
+      <img className={`empty-art ${pose}`} src={POSES[pose]} alt="" draggable={false} />
+      <p className="empty">{children}</p>
+    </div>
+  );
+}
 
 /** Menu déroulant : se ferme au clic à côté ou sur Échap. */
 export function useMenu() {

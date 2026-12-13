@@ -1,9 +1,9 @@
 // Onglets du bas autres que l’accueil : fils, mentions, recherche, compte.
 
 import { useMemo, type ReactNode } from "react";
-import { IconBell, IconBookmark, IconContrast, IconKey, IconLogout, IconUser } from "../components/icons";
+import { IconBell, IconBookmark, IconContrast, IconInfo, IconKey, IconLogout, IconUser } from "../components/icons";
 import { MentionsPanel, SearchPanel } from "../components/RightPanel";
-import { Avatar } from "../components/ui";
+import { Avatar, EmptyState } from "../components/ui";
 import { formatRelative, plainPreview, plural } from "../lib/format";
 import {
   channelTitle,
@@ -41,7 +41,9 @@ export function ThreadsTab() {
         </div>
       </header>
       <div className="m-scroll m-cards">
-        {threads.length === 0 && <p className="m-empty">Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.</p>}
+        {threads.length === 0 && (
+          <EmptyState pose="casque">Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.</EmptyState>
+        )}
         {threads.map(({ roomId, root, fresh }) => {
           const c = channels.find((x) => x.id === roomId);
           if (!c || !root.thread || !root.eventId) return null;
@@ -130,6 +132,9 @@ export function AccountTab() {
             label={saved ? `Messages enregistrés (${saved})` : "Messages enregistrés"}
             onClick={() => openPanel("saved")}
           />
+        </div>
+        <div className="m-group">
+          <Item icon={<IconInfo size={20} />} label="À propos d’Alpaga" onClick={() => openModal("about")} />
         </div>
         <div className="m-group">
           <Item
