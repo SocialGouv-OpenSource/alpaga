@@ -13,6 +13,8 @@
   --hover: #eff0f2;
   --msg-hover: #f7f8f9;
   --highlight: #fff6dd;
+  --mention-me: #ffdf8e;
+  --mention-me-text: #4d3300;
   --code: #f3f4f6;
   --danger: #d23f31;
   /* Colonne des équipes et barre latérale. */
@@ -100,6 +102,8 @@
   --hover: #222a37;
   --msg-hover: #1b212c;
   --highlight: #3a321c;
+  --mention-me: #6e5414;
+  --mention-me-text: #ffe2a3;
   --code: #222a37;
   --danger: #d64a3c;
   --overlay: rgba(0, 0, 0, 0.55);
@@ -1194,6 +1198,14 @@ button.head-members.on {
   background: var(--primary-soft);
   color: var(--link-hover);
   font-weight: 600;
+}
+/* Mention écrite sans lien qui vous concerne : « @room » (tout le canal) ou votre nom.
+   Même famille que le surlignage du message, en plus soutenu ; les personnes citées
+   restent en violet. */
+.md .pill.me,
+.md .pill.everyone {
+  background: var(--mention-me);
+  color: var(--mention-me-text);
 }
 /* Texte masqué : un pavé uni jusqu'au clic. */
 .spoiler {

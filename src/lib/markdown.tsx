@@ -733,12 +733,60 @@ function Spoiler({ reason, children }: { reason?: string; children: ReactNode })
   );
 }
 
-function render(nodes: RichNode[], key: string): ReactNode[] {
+// ------------------------------------------------------------ mentions écrites sans lien
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Mentions écrites sans lien qui vous concernent, comme dans Mattermost :
+ * « @room » (tout le canal), « @ » suivi de votre nom ou de votre prénom, et
+ * votre nom complet. Pas le prénom seul : trop courant dans les phrases.
+ */
+function mentionMatcher(name: string): RegExp {
+  const parts = ["@room"];
+  // Sans le « [Organisation] » que Tchap ajoute au nom affiché.
+  const full = name.replace(/\s*\[[^\]]*\]\s*$/, "").trim();
+  if (full) {
+    parts.push(`@${escapeRe(full)}`, `@${escapeRe(full.split(/\s+/)[0])}`);
+    if (/\s/.test(full)) parts.push(escapeRe(full));
+  }
+  // Mot entier : ni lettre, ni chiffre, ni @ ni trait d'union juste avant ; ni lettre, ni chiffre,
+  // ni trait d'union juste après (« @Marie » ne prend pas « @Marie-Claire »).
+  return new RegExp(`(^|[^\\p{L}\\p{N}_@-])(${parts.join("|")})(?![\\p{L}\\p{N}_-])`, "giu");
+}
+
+function markMentions(text: string, re: RegExp, key: string): ReactNode {
+  const out: ReactNode[] = [];
+  let last = 0;
+  re.lastIndex = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const start = m.index + m[1].length;
+    if (start > last) out.push(text.slice(last, start));
+    const room = m[2].toLowerCase() === "@room";
+    out.push(
+      <span
+        key={`${key}~${start}`}
+        className={`pill ${room ? "everyone" : "me"}`}
+        title={room ? "Mention de tout le canal" : "Mention de votre nom"}
+      >
+        {m[2]}
+      </span>,
+    );
+    last = start + m[2].length;
+  }
+  if (!out.length) return text;
+  if (last < text.length) out.push(text.slice(last));
+  return <Fragment key={key}>{out}</Fragment>;
+}
+
+function render(nodes: RichNode[], key: string, hl: RegExp | null = null): ReactNode[] {
   return nodes.map((n, index) => {
-    if (typeof n === "string") return n;
     const k = `${key}.${index}`;
+    if (typeof n === "string") return hl ? markMentions(n, hl, k) : n;
     const a = n.attrs ?? {};
-    const inner = () => render(n.children, k);
+    // Ni dans un lien ni dans du code : la mention y reste du texte.
+    const plain = n.tag === "a" || n.tag === "mention" || n.tag === "code" || n.tag === "pre";
+    const inner = () => render(n.children, k, plain ? null : hl);
     switch (n.tag) {
       case "br":
         return <br key={k} />;
@@ -864,13 +912,15 @@ export function RichBody({
   after?: (links: MessageLink[]) => ReactNode;
 }) {
   const nodes = useMemo(() => (html ? parseHtml(html) : parseMarkdown(body)), [body, html]);
+  const me = useStore((s) => (s.session.kind === "ready" ? s.session.displayName : ""));
+  const hl = useMemo(() => mentionMatcher(me), [me]);
   const wantsLinks = !!after;
   const links = useMemo(() => (wantsLinks ? collectLinks(nodes) : []), [nodes, wantsLinks]);
   return (
     <>
       <div className="md">
         {prefix}
-        {render(nodes, "m")}
+        {render(nodes, "m", hl)}
       </div>
       {after?.(links)}
     </>
