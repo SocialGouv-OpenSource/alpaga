@@ -214,3 +214,23 @@ for (const theme of ["light", "dark"] as const) {
     expect(contraste(o.anneau!, o.autour), "anneau, sur le fond de la liste").toBeGreaterThanOrEqual(3);
   });
 }
+
+for (const theme of ["light", "dark"] as const) {
+  test(`#195 liens des messages soulignés, pastilles non, thème ${theme === "light" ? "clair" : "sombre"}`, async ({
+    page,
+    depart,
+    isMobile,
+  }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await ouvrirDemo(page, depart);
+    // Message écrit dans Element : le lien « premiers pas » et la pastille d'une personne.
+    const zone = await ouvrirCanal(page, isMobile, "migration-tchap");
+    const lien = zone.locator(".md a:not(.pill)", { hasText: "premiers pas" });
+    await expect(lien).toHaveCSS("text-decoration-line", "underline");
+    await expect(zone.locator(".md a.pill").first()).toHaveCSS("text-decoration-line", "none");
+    if (!isMobile) {
+      await lien.hover();
+      await expect(lien).toHaveCSS("text-decoration-line", "underline");
+    }
+  });
+}
