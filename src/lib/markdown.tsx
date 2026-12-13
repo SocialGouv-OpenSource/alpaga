@@ -3,6 +3,7 @@
 // liste blanche, rendu ensuite en éléments React.
 
 import {
+  Component,
   createElement,
   Fragment,
   useMemo,
@@ -47,13 +48,23 @@ const AUTOLINK_HERE = /<((?:https?:\/\/|mailto:)[^\s<>]+)>/iy;
 
 const count = (text: string, ch: string) => text.split(ch).length - 1;
 
-/** Retire d'une adresse la ponctuation finale et les parenthèses fermantes orphelines. */
+const TRAILING = /[.,;:!?'"»…]/;
+
+/**
+ * Retire d'une adresse la ponctuation finale et les parenthèses fermantes
+ * orphelines. Une boucle plutôt qu'une expression `…+$` : son temps reste
+ * proportionnel à la longueur, même pour une adresse piégée.
+ */
 function trimUrl(url: string): string {
-  let out = url;
+  const open = count(url, "(");
+  let close = count(url, ")");
+  let end = url.length;
   for (;;) {
-    const trimmed = out.replace(/[.,;:!?'"»…]+$/, "");
-    if (trimmed.endsWith(")") && count(trimmed, "(") < count(trimmed, ")")) out = trimmed.slice(0, -1);
-    else return trimmed;
+    while (end > 0 && TRAILING.test(url[end - 1])) end--;
+    if (end > 0 && url[end - 1] === ")" && open < close) {
+      end--;
+      close--;
+    } else return url.slice(0, end);
   }
 }
 
@@ -225,16 +236,37 @@ const DELIMITER_ROW = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[
 const INDENTED = /^ {4}/;
 
 /**
+ * Limites contre les messages piégés. Au-delà de `MAX_MARKDOWN` caractères,
+ * le texte reste brut, avec ses liens : certaines formes de Markdown coûtent
+ * un temps qui croît comme le carré de la longueur. Au-delà de `MAX_DEPTH`
+ * niveaux, citations et listes ne s'imbriquent plus : chaque niveau est un
+ * appel de fonction, et des milliers de « > » feraient déborder la pile.
+ */
+const MAX_MARKDOWN = 10_000;
+const MAX_DEPTH = 16;
+
+/**
  * Texte d'un message lu comme du Markdown, comme le font Element et Tchap :
  * titres, listes (imbriquées, numérotées), citations, blocs de code, tableaux,
  * séparateurs ; un retour à la ligne reste un retour à la ligne.
  */
 export function parseMarkdown(text: string): RichNode[] {
-  const lines = text
-    .replace(/\r\n?/g, "\n")
+  const normalized = text.replace(/\r\n?/g, "\n");
+  if (normalized.length > MAX_MARKDOWN) return unformatted(normalized);
+  const lines = normalized
     .split("\n")
     .map((line) => line.replace(/^[ \t]+/, (lead) => lead.replace(/\t/g, "    ")));
-  return blocks(lines);
+  return blocks(lines, 0);
+}
+
+/** Texte brut : seulement les retours à la ligne et les adresses web. */
+function unformatted(text: string): RichNode[] {
+  const out: RichNode[] = [];
+  text.split("\n").forEach((line, index) => {
+    if (index) out.push(node("br"));
+    out.push(...linkify(line));
+  });
+  return [node("p", out)];
 }
 
 const leading = (line: string) => line.length - line.trimStart().length;
@@ -248,7 +280,9 @@ function interrupts(line: string): boolean {
   return !/^\d/.test(item[2]) || parseInt(item[2], 10) === 1;
 }
 
-function blocks(lines: string[]): RichNode[] {
+function blocks(lines: string[], depth: number): RichNode[] {
+  // Trop profond : la suite reste du texte (voir MAX_DEPTH).
+  if (depth >= MAX_DEPTH) return [node("p", inline(lines.join("\n")))];
   const out: RichNode[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -282,11 +316,11 @@ function blocks(lines: string[]): RichNode[] {
     if (QUOTE.test(line)) {
       const inner: string[] = [];
       while (i < lines.length && QUOTE.test(lines[i])) inner.push(lines[i++].replace(QUOTE, ""));
-      out.push(node("blockquote", blocks(inner)));
+      out.push(node("blockquote", blocks(inner, depth + 1)));
       continue;
     }
     if (ITEM.test(line)) {
-      const [list, next] = listAt(lines, i);
+      const [list, next] = listAt(lines, i, depth);
       out.push(list);
       i = next;
       continue;
@@ -323,7 +357,7 @@ function blocks(lines: string[]): RichNode[] {
 }
 
 /** Liste à puces ou numérotée ; les éléments plus indentés y sont imbriqués. */
-function listAt(lines: string[], start: number): [RichElement, number] {
+function listAt(lines: string[], start: number, depth: number): [RichElement, number] {
   const marker = ITEM.exec(lines[start])?.[2] ?? "-";
   const ordered = /^\d/.test(marker);
   const kind = ordered ? marker.slice(-1) : marker;
@@ -362,7 +396,7 @@ function listAt(lines: string[], start: number): [RichElement, number] {
       body.push(line.trim()); // suite du paragraphe, sans retrait
       i++;
     }
-    items.push(blocks(body));
+    items.push(blocks(body, depth + 1));
   }
   // Liste serrée : le texte des éléments n'est pas mis en paragraphes.
   const children = items.map((content) =>
@@ -901,7 +935,43 @@ function collectLinks(nodes: RichNode[], out: MessageLink[] = []): MessageLink[]
 
 /** Liens web d'un message (adresse et intitulé), pour ses cartes et les signets d'un canal. */
 export function messageLinks(body: string, html?: string | null): MessageLink[] {
-  return collectLinks(html ? parseHtml(html) : parseMarkdown(body));
+  return collectLinks(parseBody(body, html));
+}
+
+/**
+ * Arbre d'un message : sa mise en forme HTML, sinon son texte lu comme du
+ * Markdown. Si la mise en forme échoue, son texte brut : un message piégé ne
+ * doit jamais empêcher d'afficher les autres.
+ */
+function parseBody(body: string, html?: string | null): RichNode[] {
+  try {
+    return html ? parseHtml(html) : parseMarkdown(body);
+  } catch (error) {
+    console.warn("mise en forme d'un message impossible", error);
+    return [node("p", body.split("\n").flatMap((line, i) => (i ? [node("br"), line] : [line])))];
+  }
+}
+
+/** Erreur pendant l'affichage d'un message : elle n'emporte que lui, montré en texte brut. */
+class BodyBoundary extends Component<{ body: string; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidUpdate(previous: { body: string }) {
+    if (this.state.failed && previous.body !== this.props.body) this.setState({ failed: false });
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="md">
+        <p style={{ whiteSpace: "pre-wrap" }}>{this.props.body}</p>
+      </div>
+    );
+  }
 }
 
 /**
@@ -909,7 +979,15 @@ export function messageLinks(body: string, html?: string | null): MessageLink[] 
  * Element ou Alpaga), sinon son texte lu comme du Markdown. `after` : ce qui
  * suit le texte, d'après ses liens (cartes Visio, Docs…).
  */
-export function RichBody({
+export function RichBody(props: Parameters<typeof FormattedBody>[0]) {
+  return (
+    <BodyBoundary body={props.body}>
+      <FormattedBody {...props} />
+    </BodyBoundary>
+  );
+}
+
+function FormattedBody({
   body,
   html,
   prefix,
@@ -920,7 +998,7 @@ export function RichBody({
   prefix?: ReactNode;
   after?: (links: MessageLink[]) => ReactNode;
 }) {
-  const nodes = useMemo(() => (html ? parseHtml(html) : parseMarkdown(body)), [body, html]);
+  const nodes = useMemo(() => parseBody(body, html), [body, html]);
   const me = useStore((s) => (s.session.kind === "ready" ? s.session.displayName : ""));
   const hl = useMemo(() => mentionMatcher(me), [me]);
   const wantsLinks = !!after;
