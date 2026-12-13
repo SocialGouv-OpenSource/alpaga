@@ -1,6 +1,7 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDialogFocus } from "../lib/focus";
 import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
 import {
   browseTeam,
@@ -75,6 +76,8 @@ interface OverlayProps {
 }
 
 function Overlay({ children, label, top = 80, alert }: OverlayProps) {
+  const shell = useRef<HTMLDivElement>(null);
+  useDialogFocus(shell);
   return (
     <div
       className="overlay"
@@ -84,6 +87,8 @@ function Overlay({ children, label, top = 80, alert }: OverlayProps) {
       }}
     >
       <div
+        ref={shell}
+        tabIndex={-1}
         role={alert ? "alertdialog" : "dialog"}
         aria-modal="true"
         aria-label={alert ? undefined : label}
@@ -321,6 +326,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item switch-search"
                 onMouseMove={() => setIndex(i)}
@@ -338,6 +344,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item"
                 onMouseMove={() => setIndex(i)}
@@ -356,6 +363,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item"
                 onMouseMove={() => setIndex(i)}
@@ -374,6 +382,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className={`switch-item${item.c.unread || item.c.mentions ? " unread" : ""}`}
                 onMouseMove={() => setIndex(i)}
@@ -393,6 +402,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item"
                 onMouseMove={() => setIndex(i)}

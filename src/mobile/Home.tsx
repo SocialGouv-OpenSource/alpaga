@@ -4,6 +4,7 @@
 import { useMemo } from "react";
 import { IconAlert, IconChevron, IconGlobe, IconGrid, IconHash, IconHome, IconLock, IconSearch, IconUsers } from "../components/icons";
 import { Avatar, AvatarImage, RoomImage } from "../components/ui";
+import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { colorFor, initials, plural } from "../lib/format";
 import { buildSections } from "../components/Navigation";
 import {
@@ -57,7 +58,13 @@ function Row({ c }: { c: Channel }) {
   const external = useStore((s) => isExternal(s, c));
   const classes = ["m-row", (c.unread || c.invited) && "unread", c.lowPriority && "muted"].filter(Boolean).join(" ");
   return (
-    <button type="button" className={classes} data-sheet-room={c.id} onClick={() => void openChannel(c.id, true)}>
+    <button
+      type="button"
+      className={classes}
+      aria-label={channelRowLabel(c, external)}
+      data-sheet-room={c.id}
+      onClick={() => void openChannel(c.id, true)}
+    >
       <RoomIcon c={c} />
       <span className="m-row-text">
         <span className="m-row-name ellipsis">{c.name}</span>
@@ -87,7 +94,7 @@ function TeamRail({ teams, current }: { teams: RailTeam[]; current: string }) {
             type="button"
             className="m-rail-team"
             aria-pressed={t.id === current}
-            aria-label={t.name}
+            aria-label={teamRowLabel(t.name, mentions, unread)}
             onClick={() => selectTeam(t.id)}
           >
             <TeamAvatar team={t} />

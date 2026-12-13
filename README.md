@@ -184,7 +184,7 @@ Les journaux Rust d’Android vont dans logcat : `adb logcat -s alpaga`.
 Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.json` et `src-tauri/tauri.android.conf.json` ; les ajouts à l’`Info.plist` d’iOS (barre d’état qui suit l’apparence du téléphone, autorisations appareil photo et photos pour la photo de profil), dans `src-tauri/Info.ios.plist` ; les projets Xcode et Android Studio générés, dans `src-tauri/gen/`. Le projet Android a été retouché à la main après `tauri android init` ; ne pas relancer `init` sans reporter ces retouches :
 
 - `MainActivity.kt` : barre d’état qui suit l’apparence du téléphone ; marges des barres du système et hauteur du clavier transmises à la page (`window.AlpagaAndroid`), car la WebView ne les donne pas en affichage bord à bord ; bouton Retour qui ferme la page du dessus puis met Alpaga en arrière-plan sans le quitter ;
-- `app/build.gradle.kts` : composant Java de `rustls-platform-verifier` (vérification des certificats des serveurs par Android), à la version de Cargo.lock ;
+- `app/build.gradle.kts` : composant Java de `rustls-platform-verifier` (vérification des certificats des serveurs par Android), à la version de Cargo.lock ; signature de l’APK de version par une clé gardée hors du dépôt (voir « Android : version de test signée ») ;
 - `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ;
 - `res/mipmap-*` et `res/drawable/` : icône adaptative (l’alpaga sur dégradé violet) ;
 - `res/values*/colors.xml` et `themes.xml` : fond de lancement blanc, ou `#161b24` en sombre, comme l’écran d’attente de la page.
@@ -216,6 +216,30 @@ Limites actuelles :
 
 - **Notifications** : seulement quand l’app tourne. Les notifications « push », app fermée, demandent une passerelle (Sygnal) et des clés Apple (APNs) et Google (FCM) propres à Alpaga : celles de Tchap sont liées à l’app officielle.
 - **Session sur Android** : `keyring` n’a pas de trousseau Android. La session est chiffrée (AES-256-GCM) avec une clé du Keystore Android, créée dans le téléphone, dans sa puce de sécurité quand il en a une, et qui n’en sort pas (`SessionCipher.kt` dans le projet Android). Le fichier chiffré est rangé dans le dossier privé de l’app, exclu des sauvegardes en ligne et des transferts vers un autre téléphone (`res/xml/data_extraction_rules.xml` et `backup_rules.xml` du projet Android). Une session enregistrée en clair par une version précédente est chiffrée à la première ouverture. Sur iOS, elle est dans le trousseau.
+
+### Android : version de test signée
+
+Android n’installe un APK de version que signé, et n’accepte ensuite de mise à jour que signée par la même clé. Cette clé est créée et gardée par l’utilisateur, jamais dans le dépôt. La perdre obligerait chacun à désinstaller l’app, et donc à se reconnecter, pour passer à la version suivante : la sauvegarder, avec son mot de passe, dans un coffre à part.
+
+Une fois pour toutes, dans un terminal où `JAVA_HOME` est défini comme pour construire l’app (le `keytool` de macOS ne marche pas sans Java installé pour tout le système) :
+
+```bash
+mkdir -p ~/.alpaga && "$JAVA_HOME/bin/keytool" -genkeypair -keystore ~/.alpaga/signature-android.p12 -storetype PKCS12 -alias alpaga -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Alpaga, O=Fabrique numerique des ministeres sociaux, C=FR"
+```
+
+keytool demande le mot de passe de la clé. Le ranger ensuite dans le trousseau de macOS, où le script de version le lit sans l’afficher :
+
+```bash
+security add-generic-password -s "Alpaga Android" -a signature -w
+```
+
+À chaque version, depuis une copie propre au commit du tag :
+
+```bash
+outils/version-android.sh v0.2.0
+```
+
+Le script construit l’APK des téléphones 64 bits (arm64-v8a), signé, puis vérifie sa signature, sa version et son architecture. Il donne son emplacement, l’empreinte SHA-256 du certificat (la même à chaque version) et celle du fichier. Il ne publie rien : joindre l’APK aux versions publiées, ou passer par Google Play, reste à décider.
 
 ## Construire les installateurs
 

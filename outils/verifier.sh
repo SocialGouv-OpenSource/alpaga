@@ -27,6 +27,11 @@ npm run build
 # Tests de l'interface, dès que package.json en déclare (#43).
 if [ -n "$(npm pkg get scripts.test | tr -d '{}"\n ')" ]; then
   etape "Interface : tests (npm test)"
+  # Worktree créée avant l'arrivée de Vitest : ses node_modules ne l'ont pas.
+  if [ ! -d node_modules/vitest ]; then
+    echo "Vitest n'est pas installé dans cette copie : lancer « npm install », puis recommencer." >&2
+    exit 1
+  fi
   npm test
 fi
 

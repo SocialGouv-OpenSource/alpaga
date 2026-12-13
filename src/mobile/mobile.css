@@ -26,6 +26,11 @@ html.mobile select,
 html.mobile .field {
   font-size: 16px;
 }
+/* Clavier branché au téléphone : l'anneau du focus se dessine à l'intérieur des
+   rangées, des groupes et des onglets, que leurs bords rogneraient sinon. */
+html.mobile :focus-visible {
+  outline-offset: -2px;
+}
 
 .m-app {
   position: fixed;

@@ -317,6 +317,31 @@ button:disabled {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* Liens d'évitement (RGAA 12.7) : au-dessus de la fenêtre jusqu'à ce qu'ils aient le focus. */
+.skip-links a {
+  position: fixed;
+  z-index: 100;
+  top: 8px;
+  left: 50%;
+  transform: translate(-50%, calc(-100% - 16px));
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+.skip-links a:focus {
+  transform: translate(-50%, 0);
+}
+/* Zones qui défilent (comme la colonne) : le focus y arrive avec un peu de marge, l'anneau n'est pas rogné. */
+.scroller,
+.rhs-list,
+.overlay {
+  scroll-padding-block: 8px;
+}
 /* Indications dans les champs : la couleur par défaut dépend du moteur et reste trop
    pâle en sombre. --muted atteint 4,5:1 sur tous les fonds (RGAA 3.2). */
 ::placeholder {
@@ -1164,14 +1189,32 @@ button.head-members.on {
 .thread-link {
   margin-top: 6px;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  /* Une seconde ligne commencerait sous le bord du lien : elle reste cachée. */
+  gap: 12px 8px;
   height: 30px;
-  padding: 0 10px 0 6px;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 6px 10px 6px 6px;
   border: none;
   border-radius: 8px;
   background: transparent;
   text-align: left;
+  white-space: nowrap;
+}
+/* Toujours sur une ligne, même étroit (téléphone, colonne réduite par le panneau
+   du fil) : l'icône, le nombre de réponses et la pastille gardent leur place.
+   « Dernière réponse » prend le reste, coupée par des points de suspension ;
+   s'il reste moins de 8em, elle passe à la ligne, hors de vue. */
+.thread-link > * {
+  flex: none;
+}
+.thread-link > .thread-last {
+  flex: 1 1 0;
+  min-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .thread-link:hover {
   background: var(--hover);
@@ -1524,6 +1567,7 @@ button.head-members.on {
   border-bottom: 1px solid var(--line);
 }
 .rhs-title {
+  margin: 0;
   font-size: 15px;
   font-weight: 700;
 }
@@ -1600,6 +1644,9 @@ button.head-members.on {
 }
 .result:hover {
   background: var(--msg-hover);
+}
+.result:focus-visible {
+  outline-offset: -2px;
 }
 .result-where {
   display: block;
@@ -1932,6 +1979,10 @@ button.head-members.on {
 }
 .switch-input input:focus {
   outline: none;
+}
+.switch-input:focus-within {
+  border-bottom-color: var(--focus);
+  box-shadow: inset 0 -1px 0 var(--focus);
 }
 .switch-list {
   max-height: 360px;
@@ -2474,7 +2525,13 @@ button.head-members.on {
   color: var(--text-2);
 }
 
-/* Message éphémère */
+/* Message éphémère, dans une région toujours en place (lecteurs d’écran) : hors
+   de la mise en page, sans contexte d’empilement, le toast garde son z-index. */
+.live-region {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
 .toast {
   position: fixed;
   left: 50%;
@@ -2668,6 +2725,12 @@ button.head-members.on {
 }
 .head-visio button:hover {
   background: var(--btn-hover);
+}
+/* Sur le bleu du bouton, un anneau blanc à l'intérieur (le violet ne ressortirait pas). */
+.head-visio button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+  border-radius: 6px;
 }
 .head-visio-join {
   padding: 0 8px 0 10px;
