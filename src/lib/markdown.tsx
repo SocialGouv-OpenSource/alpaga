@@ -12,7 +12,8 @@ import {
   type ReactNode,
 } from "react";
 import { openExternal } from "./links";
-import { avatarSrc } from "./store";
+import { isPermalinkTo, nameFromId, parsePermalink } from "./permalinks";
+import { avatarSrc, channelTitle, openPermalink, useStore } from "./store";
 
 /** Nœud de l'arbre : du texte, ou une balise connue. */
 export type RichNode = string | RichElement;
@@ -28,6 +29,15 @@ const node = (tag: string, children: RichNode[] = [], attrs?: Record<string, str
 
 /** Seuls ces liens s'ouvrent, dans le navigateur ou la messagerie du système. */
 const SAFE_URL = /^(?:https?:\/\/|mailto:)/i;
+
+/**
+ * Lien d'un message : une pastille pour une personne ou un salon Tchap (lien
+ * de Tchap ou de matrix.to), qui s'ouvre dans Alpaga ; sinon un lien web.
+ */
+function linkTo(children: RichNode[], href: string): RichElement {
+  const target = parsePermalink(href);
+  return target ? node("mention", children, { kind: target.kind, id: target.id, href }) : node("a", children, { href });
+}
 
 // ------------------------------------------------------------ adresses web
 
@@ -56,7 +66,7 @@ function linkify(text: string): RichNode[] {
     if (start < last || (start > 0 && /[\w@/]/.test(text[start - 1]))) continue;
     const url = trimUrl(match[0]);
     if (start > last) out.push(text.slice(last, start));
-    out.push(node("a", [url], { href: url }));
+    out.push(linkTo([url], url));
     last = start + url.length;
   }
   if (last < text.length) out.push(text.slice(last));
@@ -168,9 +178,7 @@ function element(el: Element, raw: boolean): RichNode[] {
   switch (tag) {
     case "a": {
       const href = el.getAttribute("href")?.trim() ?? "";
-      const target = matrixTarget(href);
-      if (target) return [node("mention", children, target)];
-      return SAFE_URL.test(href) ? [node("a", children, { href })] : children;
+      return SAFE_URL.test(href) ? [linkTo(children, href)] : children;
     }
     case "img": {
       const src = el.getAttribute("src") ?? "";
@@ -203,21 +211,6 @@ function element(el: Element, raw: boolean): RichNode[] {
     default:
       return KEPT.has(tag) ? [node(tag, children)] : children;
   }
-}
-
-/** Lien matrix.to vers une personne ou un salon : affiché en pastille, pas ouvert. */
-function matrixTarget(href: string): Record<string, string> | null {
-  const match = /^https:\/\/matrix\.to\/#\/([^/?#]+)/i.exec(href);
-  if (!match) return null;
-  let id: string;
-  try {
-    id = decodeURIComponent(match[1]);
-  } catch {
-    return null;
-  }
-  if (id.startsWith("@")) return { kind: "user", id };
-  if (id.startsWith("#") || id.startsWith("!")) return { kind: "room", id };
-  return null;
 }
 
 // ------------------------------------------------------------ Markdown : blocs
@@ -581,7 +574,7 @@ function inline(text: string, inLink = false): RichNode[] {
       AUTOLINK_HERE.lastIndex = i;
       const auto = AUTOLINK_HERE.exec(text);
       if (auto) {
-        push(node("a", [auto[1].replace(/^mailto:/i, "")], { href: auto[1] }));
+        push(linkTo([auto[1].replace(/^mailto:/i, "")], auto[1]));
         i += auto[0].length;
         continue;
       }
@@ -591,7 +584,7 @@ function inline(text: string, inLink = false): RichNode[] {
       const bare = URL_HERE.exec(text);
       if (bare) {
         const url = trimUrl(bare[0]);
-        push(node("a", [url], { href: url }));
+        push(linkTo([url], url));
         i += url.length;
         continue;
       }
@@ -602,7 +595,7 @@ function inline(text: string, inLink = false): RichNode[] {
       if (link) {
         // Une image extérieure n'est jamais chargée : elle devient un lien.
         const label = image ? [link.label || link.href] : inline(link.label, true);
-        if (SAFE_URL.test(link.href)) push(node("a", label.length ? label : [link.href], { href: link.href }));
+        if (SAFE_URL.test(link.href)) push(linkTo(label.length ? label : [link.href], link.href));
         else push(...label);
         i = link.end;
         continue;
@@ -671,6 +664,49 @@ function colors(attrs: Record<string, string>): CSSProperties | undefined {
   return attrs.color || attrs.bg ? { color: attrs.color, backgroundColor: attrs.bg } : undefined;
 }
 
+/**
+ * Personne ou canal Tchap cité : un clic ouvre la conversation dans Alpaga
+ * (un canal dont on n'est pas membre s'ouvre dans Tchap, dans le navigateur).
+ */
+function Pill({
+  kind,
+  id,
+  href,
+  bare,
+  children,
+}: {
+  kind: "room" | "user";
+  id: string;
+  href: string;
+  bare: boolean;
+  children: ReactNode;
+}) {
+  const known = useStore((s) => (!bare ? undefined : s.channels.find((c) => isPermalinkTo(c, { kind, id }))));
+  const label = known ? channelTitle(known) : kind === "user" ? nameFromId(id) : "Conversation Tchap";
+  // Nom affiché : celui du lien (souvent le nom de la personne), sinon celui qu'on connaît.
+  const shown = bare ? label : textOf(children).trim() || label;
+  return (
+    <a
+      className={`pill${kind === "room" ? " room" : ""}`}
+      href={href}
+      title={kind === "user" ? `Écrire à ${shown}` : `Ouvrir ${shown}`}
+      onClick={(event) => {
+        event.preventDefault();
+        openPermalink({ kind, id }, href, kind === "user" ? shown : undefined);
+      }}
+    >
+      {bare ? label : children}
+    </a>
+  );
+}
+
+/** Texte d'éléments React simples (pour le nom d'une personne citée). */
+function textOf(children: ReactNode): string {
+  if (typeof children === "string" || typeof children === "number") return String(children);
+  if (Array.isArray(children)) return children.map(textOf).join("");
+  return "";
+}
+
 /** Texte masqué (« divulgâcheur ») : affiché au clic. */
 function Spoiler({ reason, children }: { reason?: string; children: ReactNode }) {
   const [shown, setShown] = useState(false);
@@ -728,12 +764,15 @@ function render(nodes: RichNode[], key: string): ReactNode[] {
             {inner()}
           </a>
         );
-      case "mention":
+      case "mention": {
+        // Lien collé tel quel : la pastille montre le nom plutôt que l'adresse.
+        const bare = n.children.length === 1 && n.children[0] === a.href;
         return (
-          <span key={k} className={`pill${a.kind === "room" ? " room" : ""}`} title={a.id}>
+          <Pill key={k} kind={a.kind === "room" ? "room" : "user"} id={a.id} href={a.href} bare={bare}>
             {inner()}
-          </span>
+          </Pill>
         );
+      }
       case "spoiler":
         return (
           <Spoiler key={k} reason={a.reason}>
@@ -773,16 +812,67 @@ function render(nodes: RichNode[], key: string): ReactNode[] {
   });
 }
 
+// ------------------------------------------------------------ liens d'un message
+
+export interface MessageLink {
+  href: string;
+  /** Texte du lien, s'il dit autre chose que l'adresse. */
+  label: string | null;
+}
+
+/** Texte qui n'est qu'une adresse (avec ou sans `https://`). */
+const LOOKS_LIKE_URL = /^(?:https?:\/\/)?[\w-]+(?:\.[\w-]+)+(?:[/?#]\S*)?$/i;
+
+function plainText(nodes: RichNode[]): string {
+  return nodes.map((n) => (typeof n === "string" ? n : plainText(n.children))).join("");
+}
+
+/** Liens web d'un arbre, dans l'ordre et sans doublon ; ceux d'un texte masqué restent cachés. */
+function collectLinks(nodes: RichNode[], out: MessageLink[] = []): MessageLink[] {
+  for (const n of nodes) {
+    if (typeof n === "string" || n.tag === "spoiler") continue;
+    const href = n.tag === "a" ? n.attrs?.href : undefined;
+    if (href && /^https?:\/\//i.test(href)) {
+      const text = plainText(n.children).trim();
+      if (!out.some((l) => l.href === href)) out.push({ href, label: text && !LOOKS_LIKE_URL.test(text) ? text : null });
+    } else {
+      collectLinks(n.children, out);
+    }
+  }
+  return out;
+}
+
+/** Liens web d'un message (adresse et intitulé), pour ses cartes et les signets d'un canal. */
+export function messageLinks(body: string, html?: string | null): MessageLink[] {
+  return collectLinks(html ? parseHtml(html) : parseMarkdown(body));
+}
+
 /**
  * Corps d'un message : sa mise en forme HTML s'il en a une (envoyée par Tchap,
- * Element ou Alpaga), sinon son texte lu comme du Markdown.
+ * Element ou Alpaga), sinon son texte lu comme du Markdown. `after` : ce qui
+ * suit le texte, d'après ses liens (cartes Visio, Docs…).
  */
-export function RichBody({ body, html, prefix }: { body: string; html?: string | null; prefix?: ReactNode }) {
+export function RichBody({
+  body,
+  html,
+  prefix,
+  after,
+}: {
+  body: string;
+  html?: string | null;
+  prefix?: ReactNode;
+  after?: (links: MessageLink[]) => ReactNode;
+}) {
   const nodes = useMemo(() => (html ? parseHtml(html) : parseMarkdown(body)), [body, html]);
+  const wantsLinks = !!after;
+  const links = useMemo(() => (wantsLinks ? collectLinks(nodes) : []), [nodes, wantsLinks]);
   return (
-    <div className="md">
-      {prefix}
-      {render(nodes, "m")}
-    </div>
+    <>
+      <div className="md">
+        {prefix}
+        {render(nodes, "m")}
+      </div>
+      {after?.(links)}
+    </>
   );
 }

@@ -282,3 +282,42 @@ export const IconMessage = ({ size }: P) => (
     <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />
   </Icon>
 );
+export const IconVideo = ({ size }: P) => (
+  <Icon size={size}>
+    <rect x="2" y="6" width="14" height="12" rx="2" />
+    <path d="m16 10.5 6-3.5v10l-6-3.5" />
+  </Icon>
+);
+export const IconDoc = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+    <path d="M14 3v5h5M9 13h6M9 17h4" />
+  </Icon>
+);
+export const IconTable = ({ size }: P) => (
+  <Icon size={size}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M3 10h18M3 15h18M9 4v16" />
+  </Icon>
+);
+export const IconSend = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="m22 2-11 11" />
+    <path d="m22 2-7 20-4-9-9-4z" />
+  </Icon>
+);
+/** Épingle : tête et pointe. */
+export const IconPin = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M9 3h6l-1 6 3.5 4h-11L10 9z" />
+    <path d="M12 13v8" />
+  </Icon>
+);
+/** « Gaufre » : le menu des services de La Suite numérique. */
+export const IconWaffle = ({ size = 20 }: P) => (
+  <Icon size={size} width={0}>
+    {[5, 12, 19].flatMap((y) =>
+      [5, 12, 19].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="2.2" fill="currentColor" />),
+    )}
+  </Icon>
+);

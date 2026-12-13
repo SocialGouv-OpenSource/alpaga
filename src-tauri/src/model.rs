@@ -106,6 +106,8 @@ pub struct Channel {
     pub order: u32,
     /// Section personnelle où le canal est rangé (identifiant de la section).
     pub section: Option<String>,
+    /// Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi.
+    pub aliases: Vec<String>,
 }
 
 /// Section personnelle de la barre latérale, au format d'Element : Tchap web
@@ -197,6 +199,17 @@ pub struct TimelineUpdate {
     pub thread_root: Option<String>,
     pub items: Vec<Message>,
     pub at_start: bool,
+}
+
+/// Messages épinglés d'un canal (visio du canal, signets).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinsUpdate {
+    pub room_id: String,
+    pub items: Vec<Message>,
+    /// L'utilisateur peut épingler et désépingler (droit d'envoyer
+    /// `m.room.pinned_events` : les administrateurs, par défaut sur Tchap).
+    pub can_pin: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

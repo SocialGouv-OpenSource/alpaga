@@ -1,9 +1,11 @@
 // État de l'application et actions. Un seul magasin, lu avec useStore().
 
 import { useSyncExternalStore } from "react";
+import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
 import { errorText, fold } from "./format";
-import { isTauri } from "./links";
+import { isTauri, openExternal } from "./links";
+import { isExternalUser, isPermalinkTo, nameFromId, roomPermalink, type Permalink } from "./permalinks";
 import { createTauriBackend } from "./tauri";
 import type {
   Account,
@@ -16,6 +18,7 @@ import type {
   NewChannel,
   Person,
   NotificationPrefs,
+  PinsUpdate,
   Placement,
   RoomSettings,
   RoomsUpdate,
@@ -52,13 +55,23 @@ export type Modal =
   | "new-section"
   /** `modalRoom` : la section visée. */
   | "rename-section"
-  | "delete-section";
+  | "delete-section"
+  /** Visio du canal `modalRoom` : l’épingler, la changer, la retirer. */
+  | "visio"
+  /** Nouveau signet (lien épinglé) dans le canal `modalRoom`. */
+  | "bookmark";
 
 export interface TimelineState {
   items: Message[];
   atStart: boolean;
   loading: boolean;
   error?: string;
+}
+
+/** Messages épinglés d’un canal et droit d’en épingler. */
+export interface PinsState {
+  items: Message[];
+  canPin: boolean;
 }
 
 export interface SavedMessage {
@@ -90,6 +103,8 @@ export interface State {
   sectionOrder: string[];
   external: Record<string, boolean | null>;
   timelines: Record<string, TimelineState>;
+  /** Messages épinglés des canaux ouverts (visio du canal, signets). */
+  pins: Record<string, PinsState>;
   teamId: string;
   teamChosen: boolean;
   channelId: string | null;
@@ -160,6 +175,7 @@ let state: State = {
   sectionOrder: [],
   external: {},
   timelines: {},
+  pins: {},
   teamId: "",
   teamChosen: false,
   channelId: null,
@@ -378,6 +394,8 @@ async function bind() {
     session: onSession,
     rooms: onRooms,
     timeline: onTimeline,
+    pins: (update: PinsUpdate) =>
+      setState((s) => ({ pins: { ...s.pins, [update.roomId]: { items: update.items, canPin: update.canPin } } })),
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
     verification: (update) => setState({ verification: update }),
     openRoom: openFromNotification,
@@ -425,6 +443,7 @@ function switchBackend(next: Backend) {
     sections: [],
     sectionOrder: [],
     timelines: {},
+    pins: {},
     external: {},
     teamId: "",
     teamChosen: false,
@@ -1031,4 +1050,83 @@ export function closeChannel() {
   if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
   if (s.channelId && backend.mode === "tauri") void backend.timelineClose(s.channelId, null).catch(() => {});
   setState({ channelId: null });
+}
+
+// ------------------------------------------- épinglés : visio et signets
+
+/**
+ * Épingle un lien dans le canal (visio du canal, signet) : il y est envoyé
+ * puis épinglé, et Tchap le montre aussi. `replace` : message épinglé qui
+ * laisse sa place. Rend l’erreur, ou null.
+ */
+export async function pinLink(
+  roomId: string,
+  url: string,
+  title: string | null,
+  replace: string | null = null,
+): Promise<string | null> {
+  try {
+    await backend.pinLink(roomId, url, title, replace);
+    return null;
+  } catch (e) {
+    return errorText(e);
+  }
+}
+
+/** Épingle un message du canal ou le retire des épinglés (il reste dans le canal). */
+export async function setPinned(roomId: string, eventId: string, pinned: boolean) {
+  try {
+    await backend.setPinned(roomId, eventId, pinned);
+    if (!pinned) notify("Retiré des épinglés. Le message reste dans le canal.");
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+/** Partage un lien sans l’épingler (pour qui n’a pas le droit d’épingler). Rend l’erreur, ou null. */
+export async function shareLink(roomId: string, url: string, title: string | null): Promise<string | null> {
+  const label = title?.trim().replace(/[[\]\\]/g, "\\$&");
+  try {
+    await backend.sendMessage(roomId, null, label ? `[${label}](<${url}>)` : url);
+    return null;
+  } catch (e) {
+    return errorText(e);
+  }
+}
+
+/** Copie le lien de partage d’un canal : il ouvre le canal dans Tchap, ou dans Alpaga. */
+export async function copyChannelLink(roomId: string) {
+  try {
+    await copyText(roomPermalink(roomId));
+    notify("Lien du canal copié : collé dans un document, il ouvre le canal dans Tchap.");
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+/**
+ * Lien vers une conversation ou une personne Tchap, cliqué dans un message :
+ * il s’ouvre dans Alpaga quand c’est possible, sinon dans Tchap (navigateur).
+ */
+export function openPermalink(target: Permalink, href: string, name?: string) {
+  if (target.kind === "user") {
+    const me = state.session.kind === "ready" ? state.session.userId : null;
+    if (target.id === me) return;
+    void messagePerson({
+      userId: target.id,
+      name: name?.trim() || nameFromId(target.id),
+      avatar: null,
+      email: null,
+      external: isExternalUser(target.id),
+    });
+    return;
+  }
+  const known = state.channels.find((c) => isPermalinkTo(c, target));
+  if (known) {
+    void openChannel(known.id, true);
+    return;
+  }
+  // Un lien matrix.to vers un salon Tchap s’ouvre dans Tchap web, pas sur matrix.to.
+  notify("Vous n’êtes pas membre de ce canal : il s’ouvre dans Tchap, dans votre navigateur.");
+  openExternal(/^https:\/\/matrix\.to\//i.test(href) ? roomPermalink(target.id) : href);
 }

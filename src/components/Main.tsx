@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { formatRelative, plainPreview, plural } from "../lib/format";
 import {
   channelTitle,
+  copyChannelLink,
   declineInvite,
   directKey,
   getState,
@@ -26,8 +27,20 @@ import {
 } from "../lib/store";
 import type { Channel, Person } from "../lib/types";
 import { Composer } from "./Composer";
-import { IconAlert, IconChevron, IconLock, IconSearch, IconSettings, IconUserPlus, IconUsers } from "./icons";
+import {
+  IconAlert,
+  IconChevron,
+  IconLink,
+  IconLock,
+  IconPin,
+  IconSearch,
+  IconSettings,
+  IconUserPlus,
+  IconUsers,
+  IconVideo,
+} from "./icons";
 import { BottomScroller, MessageRows } from "./Messages";
+import { Bookmarks, VisioButton } from "./Suite";
 import { accessLabel, Avatar, channelIntro, useMenu } from "./ui";
 
 function SessionBanner() {
@@ -61,6 +74,7 @@ function ChannelHeader({ c }: { c: Channel }) {
         </div>
         <div className="head-topic ellipsis">{c.topic || (direct ? "Conversation privée" : "Aucun objet défini")}</div>
       </div>
+      {!c.invited && <VisioButton c={c} />}
       {!direct && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
       <SearchButton />
     </header>
@@ -97,6 +111,7 @@ function ChannelView({ c }: { c: Channel }) {
   return (
     <>
       <ChannelHeader c={c} />
+      {!c.invited && <Bookmarks c={c} />}
       <SessionBanner />
       {c.invited ? (
         <InviteView c={c} />
@@ -233,6 +248,19 @@ function ChannelMenu({ c }: { c: Channel }) {
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("settings", c.id))}>
             <IconSettings />
             Paramètres du canal
+          </button>
+          <div className="menu-sep" />
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("visio", c.id))}>
+            <IconVideo />
+            Visio du canal…
+          </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("bookmark", c.id))}>
+            <IconPin />
+            Ajouter un signet…
+          </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => void copyChannelLink(c.id))}>
+            <IconLink />
+            Copier le lien du canal
           </button>
         </div>
       )}

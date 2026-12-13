@@ -21,8 +21,10 @@ import {
   loadRoomSettings,
   messagePerson,
   openChannel,
+  openPermalink,
   openToExternals,
   OTHER_TEAM,
+  pinLink,
   railTeams,
   removeAvatar,
   renameSection,
@@ -31,12 +33,16 @@ import {
   saveRoomSettings,
   searchPeople,
   sendTestNotification,
+  setPinned,
+  shareLink,
   teamLabel,
   useStore,
 } from "../lib/store";
 import { copyRich, copyText } from "../lib/clipboard";
 import { openExternal } from "../lib/links";
+import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { signatureHtml, signatureText } from "../lib/signature";
+import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
 import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
 import type { Account, BrowseItem, Channel, Members, NotificationPrefs, Person, RoomSettings } from "../lib/types";
 import { AvatarCropper } from "./AvatarCropper";
@@ -52,6 +58,7 @@ import {
 } from "./icons";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
+import { ServiceMark, useChannelLinks } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon } from "./ui";
 
 function Overlay({ children, label, top = 80 }: { children: ReactNode; label: string; top?: number }) {
@@ -143,16 +150,20 @@ function score(c: Channel, q: string): number {
   return name.includes(q) ? 1 : 0;
 }
 
-type SwitchItem = { kind: "channel"; c: Channel } | { kind: "person"; p: Person };
+/** `link` : lien vers un canal dont on n’est pas membre (il s’ouvre dans Tchap). */
+type SwitchItem = { kind: "channel"; c: Channel } | { kind: "person"; p: Person } | { kind: "link"; href: string };
 
 export function QuickSwitcher() {
   const channels = useStore((s) => s.channels);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLDivElement>(null);
-  const people = usePeopleSearch(query);
+  // Lien Tchap collé (vu dans un document, un courriel…) : il mène au canal ou à la personne.
+  const permalink = useMemo(() => parsePermalink(query), [query]);
+  const people = usePeopleSearch(permalink ? "" : query);
 
   const rooms = useMemo(() => {
+    if (permalink) return channels.filter((c) => isPermalinkTo(c, permalink));
     const q = fold(query.trim());
     return channels
       .map((c) => ({ c, score: score(c, q) }))
@@ -166,23 +177,28 @@ export function QuickSwitcher() {
       )
       .slice(0, 50)
       .map((x) => x.c);
-  }, [channels, query]);
+  }, [channels, query, permalink]);
 
   // Puis les personnes de l’annuaire, comme dans Element ; une conversation
   // déjà listée ne revient pas en double.
-  const persons = useMemo(() => {
+  const persons = useMemo((): Person[] => {
+    if (permalink?.kind === "user") {
+      const { id } = permalink;
+      return rooms.length ? [] : [{ userId: id, name: nameFromId(id), avatar: null, email: null, external: isExternalUser(id) }];
+    }
     const listed = new Set(rooms.filter((c) => c.kind === "dm").map((c) => c.peer));
     return (people.results ?? []).filter((p) => p.userId && !listed.has(p.userId)).slice(0, 8);
-  }, [people.results, rooms]);
+  }, [people.results, rooms, permalink]);
 
   const items: SwitchItem[] = useMemo(
     () => [
       ...rooms.map((c) => ({ kind: "channel" as const, c })),
       ...persons.map((p) => ({ kind: "person" as const, p })),
+      ...(permalink?.kind === "room" && !rooms.length ? [{ kind: "link" as const, href: query.trim() }] : []),
     ],
-    [rooms, persons],
+    [rooms, persons, permalink, query],
   );
-  const lookingUp = query.trim().length >= 2;
+  const lookingUp = !permalink && query.trim().length >= 2;
 
   useEffect(() => setIndex(0), [query]);
   useEffect(() => {
@@ -192,6 +208,10 @@ export function QuickSwitcher() {
   const pick = (item: SwitchItem | undefined) => {
     if (item?.kind === "channel") void openChannel(item.c.id, true);
     else if (item?.kind === "person") void messagePerson(item.p);
+    else if (item?.kind === "link" && permalink) {
+      closeModal();
+      openPermalink(permalink, item.href);
+    }
   };
 
   return (
@@ -208,7 +228,7 @@ export function QuickSwitcher() {
             autoFocus
             autoComplete="off"
             spellCheck={false}
-            placeholder="Canal ou personne…"
+            placeholder="Canal, personne ou lien Tchap…"
             role="combobox"
             aria-expanded="true"
             aria-controls="switch-list"
@@ -237,12 +257,30 @@ export function QuickSwitcher() {
         <div className="switch-list" id="switch-list" role="listbox" ref={list}>
           {items.map((item, i) => [
             // Intitulé avant la première personne de l’annuaire.
-            i === rooms.length && (
+            i === rooms.length && item.kind === "person" && !permalink && (
               <div key="people" className="switch-group" role="presentation">
                 Personnes de l’annuaire Tchap
               </div>
             ),
-            item.kind === "channel" ? (
+            item.kind === "link" ? (
+              <button
+                key="link"
+                id={`switch-${i}`}
+                data-index={i}
+                type="button"
+                role="option"
+                aria-selected={i === index}
+                className="switch-item"
+                onMouseMove={() => setIndex(i)}
+                onClick={() => pick(item)}
+              >
+                <IconExternal />
+                <span className="ellipsis" style={{ flex: 1 }}>
+                  Canal dont vous n’êtes pas membre
+                </span>
+                <span className="switch-team">Ouvrir dans Tchap</span>
+              </button>
+            ) : item.kind === "channel" ? (
               <button
                 key={item.c.id}
                 id={`switch-${i}`}
@@ -1315,6 +1353,8 @@ export function Modals() {
   if (modal === "new-message") return <NewMessageDialog />;
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
+  if (modal === "visio") return <VisioDialog />;
+  if (modal === "bookmark") return <BookmarkDialog />;
   return null;
 }
 
@@ -1527,6 +1567,249 @@ export function DeleteSectionDialog() {
             </button>
           </div>
         </div>
+      </div>
+    </Overlay>
+  );
+}
+
+// ---------------------------------------------------------------- La Suite numérique
+
+/** Fenêtre ouverte sur un canal : son identifiant, son titre et s’il s’agit d’une conversation directe. */
+function useModalChannel() {
+  const roomId = useStore((s) => s.modalRoom ?? s.channelId);
+  const channel = useStore((s) => s.channels.find((c) => c.id === (s.modalRoom ?? s.channelId)));
+  const direct = channel?.kind === "dm" || channel?.kind === "group";
+  return { roomId, where: channel ? channelTitle(channel) : "ce canal", direct };
+}
+
+function PinRightsNote({ where, what }: { where: string; what: string }) {
+  return (
+    <div className="note warn">
+      <IconAlert />
+      <span>
+        Seuls les administrateurs de {where} peuvent épingler {what}. Vous pouvez quand même partager le lien dans la
+        conversation.
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Visio du canal : une salle Visio épinglée, que les membres rejoignent d’un
+ * clic depuis l’en-tête. Le lien est envoyé dans le canal et épinglé : Tchap
+ * le montre aussi.
+ */
+export function VisioDialog() {
+  const { roomId, where, direct } = useModalChannel();
+  const { visio, canPin, loaded } = useChannelLinks(roomId);
+  const [input, setInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Droit pas encore connu : on laisse essayer, le serveur tranchera.
+  const mayPin = !loaded || canPin;
+  const url = visioUrl(input);
+  const room = visio?.suite?.room ?? null;
+  const title = direct ? "Visio de la conversation" : "Visio du canal";
+
+  const finish = (failure: string | null) => {
+    setBusy(false);
+    if (failure) setError(failure);
+    else closeModal();
+  };
+  const submit = async () => {
+    if (!roomId || !url || busy) return;
+    setBusy(true);
+    setError(null);
+    finish(mayPin ? await pinLink(roomId, url, title, visio?.eventId ?? null) : await shareLink(roomId, url, null));
+  };
+  const remove = async () => {
+    if (!roomId || !visio || busy) return;
+    setBusy(true);
+    await setPinned(roomId, visio.eventId, false);
+    finish(null);
+  };
+
+  return (
+    <Overlay label={title} top={56}>
+      <div className="dialog">
+        <DialogHead title={title} sub={where} />
+        <form
+          className="dialog-body"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          {visio && room && (
+            <div className="link-card">
+              <ServiceMark service={visio.suite?.service ?? null} size={36} />
+              <div className="link-card-text">
+                <div className="link-card-title ellipsis">Salle {room}</div>
+                <div className="link-card-sub">Épinglée : chacun la rejoint depuis l’en-tête.</div>
+              </div>
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => openExternal(visio.href)}>
+                Rejoindre
+              </button>
+              {canPin && (
+                <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={() => void remove()}>
+                  Retirer
+                </button>
+              )}
+            </div>
+          )}
+          {!mayPin ? (
+            <PinRightsNote where={where} what="une visio" />
+          ) : room ? (
+            <p style={{ margin: 0 }}>Pour changer de salle, collez le lien d’une autre.</p>
+          ) : (
+            <p style={{ margin: 0 }}>
+              Un bouton « Rejoindre la visio » apparaîtra en haut de {where}, pour tous ses membres. Le lien est aussi
+              envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
+            </p>
+          )}
+          <div>
+            <label htmlFor="visio-link" className="label">
+              Lien de la salle Visio
+            </label>
+            <input
+              id="visio-link"
+              className="field"
+              value={input}
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="https://visio.numerique.gouv.fr/abc-defg-hij"
+              onChange={(e) => setInput(e.target.value)}
+            />
+            {input.trim() && !url ? (
+              <p className="row-error">Ce n’est pas un lien de salle Visio (visio.numerique.gouv.fr/abc-defg-hij).</p>
+            ) : (
+              <p className="field-hint">
+                Pas encore de salle ?{" "}
+                <button type="button" className="btn-link" onClick={() => openExternal(VISIO_HOME)}>
+                  Créez-la sur Visio
+                </button>{" "}
+                (dans votre navigateur), puis copiez son lien ici.
+              </p>
+            )}
+          </div>
+          {error && <p className="row-error">{error}</p>}
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <button type="button" className="btn btn-secondary" onClick={closeModal}>
+              Annuler
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={!url || busy}>
+              {busy ? "Envoi…" : !mayPin ? "Partager le lien" : room ? "Changer de salle" : "Épingler la visio"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Nouveau signet : un lien (Docs, Grist, n’importe quel site) épinglé sous l’en-tête du canal. */
+export function BookmarkDialog() {
+  const { roomId, where } = useModalChannel();
+  const { canPin, loaded } = useChannelLinks(roomId);
+  const [link, setLink] = useState("");
+  const [title, setTitle] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const mayPin = !loaded || canPin;
+  const url = webUrl(link);
+  const service = url ? (suiteLink(url)?.service ?? null) : null;
+  const name = title.trim() || null;
+
+  const submit = async () => {
+    if (!roomId || !url || busy) return;
+    setBusy(true);
+    setError(null);
+    const failure = mayPin ? await pinLink(roomId, url, name) : await shareLink(roomId, url, name);
+    setBusy(false);
+    if (failure) setError(failure);
+    else closeModal();
+  };
+
+  return (
+    <Overlay label="Ajouter un signet" top={56}>
+      <div className="dialog">
+        <DialogHead title="Ajouter un signet" sub={where} />
+        <form
+          className="dialog-body"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          {mayPin ? (
+            <p style={{ margin: 0 }}>
+              Le lien apparaîtra sous l’en-tête de {where}, pour tous ses membres. Il est aussi envoyé dans la
+              conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
+            </p>
+          ) : (
+            <PinRightsNote where={where} what="un signet" />
+          )}
+          <div>
+            <label htmlFor="bookmark-link" className="label">
+              Lien
+            </label>
+            <input
+              id="bookmark-link"
+              className="field"
+              value={link}
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="https://docs.numerique.gouv.fr/docs/…"
+              onChange={(e) => setLink(e.target.value)}
+            />
+            {link.trim() && !url ? (
+              <p className="row-error">Ce n’est pas une adresse web.</p>
+            ) : service ? (
+              <p className="field-hint bookmark-hint">
+                <ServiceMark service={service} size={16} />
+                {service.item}
+              </p>
+            ) : (
+              <p className="field-hint">
+                Un document à créer ?{" "}
+                {SUITE.filter((s) => s.id === "docs" || s.id === "grist").map((s, i) => (
+                  <span key={s.id}>
+                    {i > 0 && " ou "}
+                    <button type="button" className="btn-link" onClick={() => openExternal(serviceHome(s))}>
+                      {s.name}
+                    </button>
+                  </span>
+                ))}{" "}
+                s’ouvrent dans votre navigateur : copiez ensuite le lien du document ici.
+              </p>
+            )}
+          </div>
+          <div>
+            <label htmlFor="bookmark-title" className="label">
+              Titre <small>(facultatif)</small>
+            </label>
+            <input
+              id="bookmark-title"
+              className="field"
+              value={title}
+              maxLength={80}
+              autoComplete="off"
+              placeholder={service ? service.item : "Ex. : Compte rendu des réunions"}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </div>
+          {error && <p className="row-error">{error}</p>}
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <button type="button" className="btn btn-secondary" onClick={closeModal}>
+              Annuler
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={!url || busy}>
+              {busy ? "Envoi…" : mayPin ? "Ajouter le signet" : "Partager le lien"}
+            </button>
+          </div>
+        </form>
       </div>
     </Overlay>
   );

@@ -57,6 +57,7 @@ use matrix_sdk::{
                 join_rules::{AllowRule, JoinRule, RoomJoinRulesEventContent},
                 member::MembershipState,
                 message::{FormattedBody, MessageFormat, MessageType, RoomMessageEventContent},
+                pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, UserPowerLevel},
             },
             space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
@@ -71,7 +72,7 @@ use matrix_sdk::{
     utils::UrlOrQuery,
 };
 use matrix_sdk_ui::{
-    eyeball_im::Vector,
+    eyeball_im::{Vector, VectorDiff},
     room_list_service::{RoomListItem, filters::new_filter_non_left},
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
     sync_service::SyncService,
@@ -1156,6 +1157,12 @@ impl MatrixService {
                 low_priority: room.is_low_priority(),
                 invited: room.state() == RoomState::Invited,
                 order: order as u32,
+                aliases: room
+                    .canonical_alias()
+                    .into_iter()
+                    .chain(room.alt_aliases())
+                    .map(|alias| alias.to_string())
+                    .collect(),
                 id,
             });
         }
@@ -1772,6 +1779,11 @@ impl MatrixService {
         thread.map_or_else(|| room_id.to_owned(), |t| format!("{room_id}|{t}"))
     }
 
+    /// Clé des messages épinglés d'un salon, suivis tant que le salon est ouvert.
+    fn pins_key(room_id: &str) -> String {
+        format!("{room_id}#pins")
+    }
+
     pub async fn timeline_open(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<()> {
         let key = Self::key(&room_id, thread_root.as_deref());
         let mut guard = self.active.lock().await;
@@ -1779,6 +1791,16 @@ impl MatrixService {
         if let Some(handle) = active.timelines.get(&key) {
             let items = handle.timeline.items().await;
             self.emit_timeline(&handle.timeline, thread_root.as_deref(), &items);
+            if thread_root.is_none()
+                && let Some(pins) = active.timelines.get(&Self::pins_key(&room_id))
+            {
+                let pins = pins.timeline.clone();
+                let this = self.clone();
+                tauri::async_runtime::spawn(async move {
+                    let items = pins.items().await;
+                    this.emit_pins(&pins, &items).await;
+                });
+            }
             return Ok(());
         }
         let room = active.client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
@@ -1800,7 +1822,12 @@ impl MatrixService {
         active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task });
         tauri::async_runtime::spawn(self.clone().load_names(timeline, thread_root.clone()));
         if thread_root.is_none() {
+            // Abonnement au salon ouvert, comme dans Element X : la
+            // synchronisation y envoie plus de messages récents et l'état
+            // affiché à l'écran, dont la liste des messages épinglés.
+            active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
             tauri::async_runtime::spawn(self.clone().refresh_threads(room.clone()));
+            tauri::async_runtime::spawn(self.clone().open_pins(room.clone()));
             if !self.access_rules.lock().unwrap().contains_key(&room_id) {
                 tauri::async_runtime::spawn(self.clone().fetch_access_rule(room));
             }
@@ -1810,14 +1837,128 @@ impl MatrixService {
 
     pub async fn timeline_close(&self, room_id: String, thread_root: Option<String>) {
         let key = Self::key(&room_id, thread_root.as_deref());
-        if let Some(active) = self.active.lock().await.as_mut()
-            && let Some(handle) = active.timelines.remove(&key)
-        {
-            handle.task.abort();
+        if let Some(active) = self.active.lock().await.as_mut() {
+            let pins = thread_root.is_none().then(|| active.timelines.remove(&Self::pins_key(&room_id))).flatten();
+            for handle in [active.timelines.remove(&key), pins].into_iter().flatten() {
+                handle.task.abort();
+            }
+            if thread_root.is_none()
+                && let Ok(id) = RoomId::parse(&room_id)
+            {
+                active.sync.room_list_service().remove_room_subscriptions(&[&id]);
+            }
         }
         if thread_root.is_none() {
             self.thread_marks.lock().unwrap().remove(&room_id);
         }
+    }
+
+    /// Messages épinglés du salon (visio du canal, signets), suivis tant que
+    /// le salon est ouvert. Le SDK les charge et les déchiffre, et suit les
+    /// changements de la liste.
+    async fn open_pins(self: Arc<Self>, room: Room) {
+        let room_id = room.room_id().to_string();
+        let timeline = match room.timeline_builder().with_focus(TimelineFocus::PinnedEvents).build().await {
+            Ok(timeline) => Arc::new(timeline),
+            Err(error) => {
+                tracing::warn!("messages épinglés illisibles dans {room_id} : {error}");
+                return;
+            }
+        };
+        let mut guard = self.active.lock().await;
+        let Some(active) = guard.as_mut() else { return };
+        // Salon refermé entre-temps, ou épinglés déjà suivis.
+        if !active.timelines.contains_key(&room_id) || active.timelines.contains_key(&Self::pins_key(&room_id)) {
+            return;
+        }
+        let task = tauri::async_runtime::spawn(self.clone().pins_task(timeline.clone()));
+        active.timelines.insert(Self::pins_key(&room_id), TimelineHandle { timeline, task });
+    }
+
+    async fn pins_task(self: Arc<Self>, timeline: Arc<Timeline>) {
+        let (mut items, stream) = timeline.subscribe().await;
+        pin_mut!(stream);
+        self.emit_pins(&timeline, &items).await;
+        while let Some(diffs) = stream.next().await {
+            for diff in diffs {
+                diff.apply(&mut items);
+            }
+            let open = settle(&mut stream, &mut items).await;
+            self.emit_pins(&timeline, &items).await;
+            if !open {
+                break;
+            }
+        }
+    }
+
+    async fn emit_pins(self: &Arc<Self>, timeline: &Timeline, items: &Vector<Arc<TimelineItem>>) {
+        let room = timeline.room();
+        let own = room.own_user_id();
+        // Sur Tchap, seuls les administrateurs peuvent épingler par défaut.
+        let can_pin = room_levels(room)
+            .await
+            .is_some_and(|levels| levels.user_can_send_state(own, StateEventType::RoomPinnedEvents));
+        let messages = {
+            let names = self.names.lock().unwrap();
+            let avatars = self.avatars.lock().unwrap();
+            let counts = self.thread_counts.lock().unwrap();
+            let known = Known { names: &names, avatars: &avatars };
+            items
+                .iter()
+                .filter_map(|item| map_event(&item.unique_id().0, item.as_event()?, own, &known, &counts))
+                .collect()
+        };
+        let _ = self.app.emit("pins", PinsUpdate { room_id: room.room_id().to_string(), items: messages, can_pin });
+    }
+
+    /// Envoie un lien dans le canal et l'épingle : visio du canal ou signet.
+    /// Tchap le montre aussi, dans son bandeau des messages épinglés.
+    /// `replace` : message épinglé qui laisse sa place (ancienne visio).
+    pub async fn pin_link(
+        &self,
+        room_id: String,
+        url: String,
+        title: Option<String>,
+        replace: Option<String>,
+    ) -> Result<String> {
+        let url = Url::parse(url.trim()).context("lien invalide")?;
+        if !matches!(url.scheme(), "https" | "http") {
+            return Err(anyhow!("seuls les liens web (https) peuvent être épinglés"));
+        }
+        let replaced = replace.as_deref().map(EventId::parse).transpose()?;
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        let content = match title.as_deref().map(str::trim).filter(|title| !title.is_empty()) {
+            Some(title) => RoomMessageEventContent::text_html(
+                format!("{title} : {url}"),
+                format!("<a href=\"{}\">{}</a>", escape_html(url.as_str()), escape_html(title)),
+            ),
+            None => RoomMessageEventContent::text_plain(url.as_str()),
+        };
+        let event_id = room.send(content).await.context("envoi du lien")?.response.event_id;
+        update_pins(&room, |pinned| {
+            pinned.retain(|id| Some(id) != replaced.as_ref());
+            pinned.push(event_id.clone());
+        })
+        .await
+        .context("lien envoyé, mais pas épinglé")?;
+        Ok(event_id.to_string())
+    }
+
+    /// Épingle un message du canal, ou le retire des épinglés (il reste dans le canal).
+    pub async fn set_pinned(&self, room_id: String, event_id: String, pinned: bool) -> Result<()> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        let event_id = EventId::parse(&event_id)?;
+        update_pins(&room, |list| {
+            if !pinned {
+                list.retain(|id| *id != event_id);
+            } else if !list.contains(&event_id) {
+                list.push(event_id.clone());
+            }
+        })
+        .await
+        .context(if pinned { "épinglage impossible" } else { "désépinglage impossible" })
     }
 
     async fn timeline(self: &Arc<Self>, room_id: &str, thread: Option<&str>) -> Result<Arc<Timeline>> {
@@ -1846,18 +1987,11 @@ impl MatrixService {
             for diff in diffs {
                 diff.apply(&mut items);
             }
-            let pause = tokio::time::sleep(Duration::from_millis(40));
-            pin_mut!(pause);
-            loop {
-                tokio::select! {
-                    _ = &mut pause => break,
-                    more = stream.next() => match more {
-                        Some(diffs) => for diff in diffs { diff.apply(&mut items); },
-                        None => break,
-                    },
-                }
-            }
+            let open = settle(&mut stream, &mut items).await;
             self.emit_timeline(&timeline, thread.as_deref(), &items);
+            if !open {
+                break;
+            }
         }
     }
 
@@ -2128,6 +2262,64 @@ impl MatrixService {
         timeline.mark_as_read(ReceiptType::Read).await.context("accusé de lecture")?;
         Ok(())
     }
+}
+
+/// Applique aussi les changements qui suivent de près (40 ms) : une rafale ne
+/// donne qu'un envoi à l'interface. `false` : la timeline s'est arrêtée.
+async fn settle<S>(stream: &mut Pin<&mut S>, items: &mut Vector<Arc<TimelineItem>>) -> bool
+where
+    S: Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>>,
+{
+    let pause = tokio::time::sleep(Duration::from_millis(40));
+    pin_mut!(pause);
+    loop {
+        tokio::select! {
+            _ = &mut pause => return true,
+            more = stream.next() => match more {
+                Some(diffs) => for diff in diffs { diff.apply(items); },
+                None => return false,
+            },
+        }
+    }
+}
+
+/// Change la liste des messages épinglés, en un seul événement d'état, puis
+/// attend que la synchronisation la rapporte (5 s au plus) : le changement
+/// suivant part de la bonne liste.
+async fn update_pins(room: &Room, change: impl FnOnce(&mut Vec<OwnedEventId>)) -> Result<()> {
+    let mut pinned = match room.pinned_event_ids() {
+        Some(ids) => ids,
+        None => room.load_pinned_events().await.context("lecture des messages épinglés")?.unwrap_or_default(),
+    };
+    let before = pinned.clone();
+    change(&mut pinned);
+    if pinned == before {
+        return Ok(());
+    }
+    room.send_state_event(RoomPinnedEventsEventContent::new(pinned.clone())).await?;
+    for _ in 0..SETTLE_STEPS {
+        if room.pinned_event_ids().as_ref() == Some(&pinned) {
+            break;
+        }
+        tokio::time::sleep(SETTLE_PAUSE).await;
+    }
+    Ok(())
+}
+
+/// Texte placé dans du HTML, en contenu ou en valeur d'attribut entre guillemets.
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// Compte ou adresse du serveur des externes de Tchap (même règle que le client
@@ -2561,5 +2753,11 @@ mod tests {
         let plain: Raw<serde_json::Value> =
             Raw::from_json_string(r#"{"type":"m.room.message","event_id":"$b","unsigned":{"age":12}}"#.to_owned()).unwrap();
         assert_eq!(bundled_thread_count(&plain), None);
+    }
+
+    #[test]
+    fn pinned_link_title_cannot_inject_html() {
+        assert_eq!(escape_html(r#"Notes <b>"R&D"</b> d'équipe"#), "Notes &lt;b&gt;&quot;R&amp;D&quot;&lt;/b&gt; d&#39;équipe");
+        assert_eq!(escape_html("https://docs.numerique.gouv.fr/docs/a?b=1&c=2"), "https://docs.numerique.gouv.fr/docs/a?b=1&amp;c=2");
     }
 }

@@ -56,6 +56,7 @@ import {
   IconUserPlus,
   IconUsers,
 } from "./icons";
+import { SuiteMenu } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon, useMenu } from "./ui";
 
 export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -96,6 +97,7 @@ export function TeamRail() {
         );
       })}
       <span className="rail-spacer" />
+      <SuiteMenu />
       <UserMenu />
     </nav>
   );

@@ -41,11 +41,22 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Fenêtre fermée, Alpaga reste ouvert : pastille sur l’icône (Dock, barre des tâches) et icône dans la barre des menus (Mac) ou près de l’horloge (Windows) | ✅ |
 | Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
 | Thème clair, sombre ou celui du système (menu du compte, Apparence) ; sur Mac, barre de titre aux couleurs de l’application | ✅ |
+| La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio du canal et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
+| Liens Tchap (`tchap.gouv.fr`, `matrix.to`) vers un canal ou une personne : ouverts dans Alpaga, aussi collés dans « Aller à… » ; « Copier le lien du canal » | ✅ |
 | Pièces jointes et images (passage par l’antivirus de Tchap) | 🔜 |
 | Mentions avec autocomplétion | 🔜 |
 | Index de recherche complet, salons chiffrés compris | 🔜 |
 
 Un **mode démo** (bouton sur l’écran de connexion) montre l’interface avec des données fictives, sans réseau.
+
+## La Suite numérique
+
+Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation particulière : tout s’ouvre dans le navigateur, où l’agent est déjà connecté (ProConnect).
+
+- **Cartes.** Un lien vers une salle Visio, un document Docs ou Grist, un partage Fichiers ou un envoi France Transfert devient, sous le message, une carte avec son bouton (« Rejoindre », « Ouvrir »).
+- **Visio du canal et signets.** Ce sont des messages épinglés, au format Matrix : le lien est envoyé dans le canal, puis épinglé. Le dernier lien Visio épinglé devient le bouton « Rejoindre la visio » de l’en-tête ; les autres liens épinglés, des signets sous l’en-tête. Tchap web les montre dans ses messages épinglés. Comme dans Tchap, seuls les administrateurs du canal épinglent ; les autres membres peuvent partager le lien dans la conversation.
+- **Liens Tchap.** Un lien vers un canal dont on est membre, ou vers une personne, s’ouvre dans Alpaga ; sinon dans Tchap web. Dans un document ou un courriel, ces liens ouvrent Tchap web : seuls ceux cliqués dans Alpaga ouvrent Alpaga.
+- **Pas encore.** Créer une salle Visio depuis Alpaga demande l’API de Visio, réservée aux applications enregistrées auprès de la DINUM. En attendant, la fenêtre « Visio du canal » ouvre Visio pour créer la salle, puis on y colle son lien.
 
 ## Lancer en développement
 
@@ -178,6 +189,7 @@ src/                      Interface (React + TypeScript)
   lib/store.ts            État de l’application et actions
   lib/tauri.ts            Pont vers le moteur Rust
   lib/demo.ts             Moteur de démonstration
+  lib/suite.ts            Services de La Suite numérique (liens reconnus)
 src-tauri/src/            Moteur (Rust)
   matrix.rs               Connexion, synchro, salons, timelines, fils
   model.rs                Données échangées avec l’interface
@@ -189,5 +201,5 @@ src-tauri/src/            Moteur (Rust)
 - **Mot de passe.** L’application ne le voit jamais : la connexion se fait sur la page du serveur Tchap, dans le navigateur. À la fin, le navigateur rouvre l’application par son lien `fr.gouv.social.alpaga://`, comme l’appli Tchap de bureau avec le sien ; un code aléatoire écarte tout lien qui ne vient pas de la connexion en cours. Le pare-feu de Tchap refuse les retours vers une adresse locale (`127.0.0.1`).
 - **Données locales.** La base locale (messages, clés de chiffrement) est chiffrée. Sa phrase de passe est aléatoire et rangée dans le trousseau du système, avec le jeton de session.
 - **Déconnexion.** Elle ferme la session sur le serveur et efface la base locale et le trousseau.
-- **Liens.** Ils s’ouvrent dans le navigateur du système, jamais dans l’application.
+- **Liens.** Les liens web s’ouvrent dans le navigateur du système, jamais dans l’application. Seuls les liens Tchap vers un canal ou une personne restent dans Alpaga, qui ouvre la conversation.
 - **Images.** L’interface n’affiche que les images servies par l’application elle-même (avatars passés par le moteur, photos choisies sur l’ordinateur), plus le logo publié par Tchap dans l’aperçu de la signature mail. Une nouvelle photo de profil est recadrée et réduite sur l’ordinateur : seule l’image recadrée part vers Tchap.

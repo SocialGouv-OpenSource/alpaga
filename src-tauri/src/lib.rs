@@ -127,6 +127,22 @@ async fn mark_read(service: Service<'_>, room_id: String) -> Result<(), String> 
 }
 
 #[tauri::command]
+async fn pin_link(
+    service: Service<'_>,
+    room_id: String,
+    url: String,
+    title: Option<String>,
+    replace: Option<String>,
+) -> Result<String, String> {
+    service.pin_link(room_id, url, title, replace).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn set_pinned(service: Service<'_>, room_id: String, event_id: String, pinned: bool) -> Result<(), String> {
+    service.set_pinned(room_id, event_id, pinned).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn browse(service: Service<'_>, space_id: String) -> Result<Vec<BrowseItem>, String> {
     service.browse(space_id).await.map_err(fail)
 }
@@ -403,6 +419,8 @@ pub fn run() {
             send_message,
             toggle_reaction,
             mark_read,
+            pin_link,
+            set_pinned,
             browse,
             join,
             create_channel,

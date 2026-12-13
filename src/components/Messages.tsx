@@ -2,10 +2,11 @@
 
 import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { formatDay, formatRelative, formatTime, frenchList, plural, sameDay, stripReplyFallback } from "../lib/format";
-import { RichBody } from "../lib/markdown";
-import { react, savedKey, setState, toggleSaved, useStore } from "../lib/store";
+import { RichBody, type MessageLink } from "../lib/markdown";
+import { react, savedKey, setPinned, setState, toggleSaved, useStore } from "../lib/store";
 import type { Message } from "../lib/types";
-import { IconBookmark, IconFile, IconLock, IconReply, IconThumb } from "./icons";
+import { IconBookmark, IconFile, IconLock, IconPin, IconReply, IconThumb } from "./icons";
+import { LinkCards } from "./Suite";
 import { Avatar } from "./ui";
 
 const GROUP_WINDOW = 5 * 60 * 1000;
@@ -54,6 +55,12 @@ function SystemLine({ items }: { items: Message[] }) {
 
 const FILE_LABEL: Record<string, string> = { image: "Image", file: "Fichier", video: "Vidéo", audio: "Audio" };
 
+/** Sous le texte : une carte par lien Visio, Docs… */
+const cards = (links: MessageLink[]) => <LinkCards links={links} />;
+
+/** Messages qu’on peut épingler : du texte ou un fichier, pas un message supprimé ou illisible. */
+const PINNABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
+
 function MessageContent({ m }: { m: Message }) {
   const verified = useStore((s) => s.session.kind !== "ready" || s.session.verified);
   switch (m.kind) {
@@ -88,15 +95,22 @@ function MessageContent({ m }: { m: Message }) {
         </div>
       );
     case "emote":
-      return <RichBody body={m.body} html={m.html} prefix={<em className="emote-who">* {m.senderName} </em>} />;
+      return (
+        <RichBody
+          body={m.body}
+          html={m.html}
+          prefix={<em className="emote-who">* {m.senderName} </em>}
+          after={cards}
+        />
+      );
     case "notice":
       return (
         <div style={{ color: "var(--text-2)" }}>
-          <RichBody body={m.body} html={m.html} />
+          <RichBody body={m.body} html={m.html} after={cards} />
         </div>
       );
     default:
-      return <RichBody body={stripReplyFallback(m.body)} html={m.html} />;
+      return <RichBody body={stripReplyFallback(m.body)} html={m.html} after={cards} />;
   }
 }
 
@@ -129,6 +143,8 @@ interface ItemProps {
 
 export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpenThread }: ItemProps) {
   const saved = useStore((s) => s.saved.some((x) => x.key === savedKey(m)));
+  const pinned = useStore((s) => !!m.eventId && !!s.pins[roomId]?.items.some((p) => p.eventId === m.eventId));
+  const canPin = useStore((s) => !!s.pins[roomId]?.canPin) && !!m.eventId && PINNABLE.has(m.kind);
   const canAct = !!m.eventId && m.kind !== "redacted";
   const classes = ["msg", grouped && "grouped", m.highlighted && "highlight", m.sendState === "sending" && "pending"]
     .filter(Boolean)
@@ -175,6 +191,12 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             <span className="msg-name">{m.senderName}</span>
             <span className="msg-time">{formatTime(m.ts)}</span>
             {m.edited && <span className="msg-time">(modifié)</span>}
+            {pinned && (
+              <span className="msg-flag">
+                <IconPin size={12} />
+                Épinglé
+              </span>
+            )}
             {saved && (
               <span className="msg-flag">
                 <IconBookmark size={12} />
@@ -217,6 +239,18 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
               onClick={() => onOpenThread(m)}
             >
               <IconReply />
+            </button>
+          )}
+          {canPin && m.eventId && (
+            <button
+              type="button"
+              className={`icon-btn${pinned ? " on" : ""}`}
+              aria-label={pinned ? "Retirer des épinglés" : "Épingler au canal"}
+              title={pinned ? "Retirer des épinglés" : "Épingler au canal (ses liens deviennent des signets)"}
+              aria-pressed={pinned}
+              onClick={() => void setPinned(roomId, m.eventId!, !pinned)}
+            >
+              <IconPin />
             </button>
           )}
           <button

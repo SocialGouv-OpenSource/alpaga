@@ -140,6 +140,7 @@ function channel(seed: Seed): Channel {
     invited: false,
     order: 0,
     section: null,
+    aliases: [],
     ...seed,
     avatar: seed.avatar ?? avatarOfUser(seed.peer),
   };
@@ -161,7 +162,7 @@ function joinedChannels(): Channel[] {
     channel({ id: "produit", teamIds: DN, name: "équipe-produit", kind: "invite", favourite: true, unread: true, mentions: 2, topic: "Roadmap, démos et arbitrages produit", memberCount: 9 }),
     channel({ id: "migration", teamIds: DN, name: "migration-tchap", kind: "team", section: MIGRATION, topic: "Bascule Mattermost → Tchap : planning, questions, entraide", memberCount: 42 }),
     channel({ id: "support", teamIds: DN, name: "support-utilisateurs", kind: "team", section: MIGRATION, unread: true, topic: "Questions des agents sur leurs outils", memberCount: 64 }),
-    channel({ id: "general", teamIds: DN, name: "général", kind: "team", topic: "Informations de la direction", memberCount: 186 }),
+    channel({ id: "general", teamIds: DN, name: "général", kind: "team", topic: "Informations de la direction", memberCount: 186, aliases: ["#general:demo"] }),
     channel({ id: "annonces", teamIds: DN, name: "annonces", kind: "team", unread: true, topic: "Annonces officielles", memberCount: 186 }),
     channel({ id: "incidents", teamIds: DN, name: "incidents-prod", kind: "invite", unread: true, mentions: 1, topic: "Incidents de production et astreinte", memberCount: 14 }),
     channel({ id: "presta", teamIds: DN, name: "prestataires", kind: "invite", external: true, topic: "Échanges avec les prestataires", memberCount: 11 }),
@@ -190,6 +191,9 @@ function browseOnlyChannels(): Channel[] {
     channel({ id: "dev-rust", teamIds: DEV, name: "rust", kind: "team", topic: "Rust et SDK Matrix", memberCount: 17 }),
   ];
 }
+
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
 
 function todayAt(hhmm: string): number {
   const [h, m] = hhmm.split(":").map(Number);
@@ -249,6 +253,11 @@ function withDemoReaders(rooms: Record<string, Message[]>): Record<string, Messa
 function seedMessages(): Record<string, Message[]> {
   return {
     migration: [
+      // Visio du canal, épinglée comme le fait Alpaga.
+      {
+        ...message("m0", "jm", "08:40", "Visio du canal : https://visio.numerique.gouv.fr/mig-tcha-pdx"),
+        html: '<a href="https://visio.numerique.gouv.fr/mig-tcha-pdx">Visio du canal</a>',
+      },
       message("m1", "jm", "09:12", "Bonjour à tous ! Les créations de canaux Mattermost sont gelées depuis ce matin. Les canaux actifs seront recréés dans l’espace de la direction d’ici vendredi.", [["👍", 12], ["✅", 5]]),
       message("m2", "kb", "09:20", "Pour les notifications GitLab et Sentry, on passe par un bot dédié. Elles arriveront toujours dans #incidents-prod."),
       message("m3", "sm", "09:31", "Canaux à migrer en priorité :\n- équipe-produit\n- incidents-prod\n- support-utilisateurs", [["✅", 3]]),
@@ -273,10 +282,24 @@ function seedMessages(): Record<string, Message[]> {
         "##### Suivi des canaux\n| Canal | Responsable | État |\n|---|---|:-:|\n| équipe-produit | Sophie Martin | ✅ |\n| incidents-prod | Karim Benali | en cours |\n\n> Penser à `exporter` l’historique *avant* jeudi.",
         [["👀", 2]],
       ),
+      message(
+        "m8",
+        "sm",
+        "10:42",
+        "Le plan détaillé est dans Docs, vos commentaires sont bienvenus : [Plan de migration](https://docs.numerique.gouv.fr/docs/4f1c2a9e-7b3d-4e8a-9c21-5d6e7f8a9b0c/)",
+        [["👍", 3]],
+      ),
     ],
     produit: [
+      message(
+        "p0",
+        "ml",
+        "08:30",
+        "Feuille de route du produit : [Feuille de route 2027](https://grist.numerique.gouv.fr/o/dnum/hK3sT9pQ/Feuille-de-route-2027)",
+      ),
       message("p1", "sm", "08:55", "Démo vendredi 14 h : qui présente le nouveau parcours de création de canal ?"),
       message("p2", "ml", "09:02", "Backlog mis à jour : la recherche dans les salons chiffrés passe en **priorité 1**.", [["👍", 4]]),
+      message("p3", "tg", "09:25", "Point sur la démo à 11 h, en visio : https://visio.numerique.gouv.fr/dmo-vend-red"),
     ],
     incidents: [
       message("i1", "kb", "08:47", "Pic d’erreurs 502 sur l’API de prise de rendez-vous depuis 8 h 40.\n```\nupstream timed out (110: Connection timed out) while reading response header\n```"),
@@ -326,6 +349,9 @@ export function createDemoBackend(): Backend {
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
   let redList = false;
+
+  // Messages épinglés par canal : visio du canal et signets.
+  const pins: Record<string, string[]> = { migration: ["$m0", "$m8"], produit: ["$p0"] };
 
   // Sections personnelles, au format d’Element (voir src-tauri/src/sections.rs).
   let sections = demoSections();
@@ -396,6 +422,18 @@ export function createDemoBackend(): Backend {
     return findRoot(roomId, eventId) ?? Object.values(replies).flat().find((m) => m.eventId === eventId);
   }
 
+  // Comme sur Tchap : seuls les administrateurs du canal épinglent.
+  function emitPins(roomId: string) {
+    let canPin = false;
+    try {
+      canPin = myRoleIn(place(roomId).seats) === "admin";
+    } catch {
+      // Salon inconnu de la démo.
+    }
+    const items = (pins[roomId] ?? []).map((id) => findMessage(roomId, id)).filter((m): m is Message => !!m);
+    handlers?.pins({ roomId, items: items.map((m) => ({ ...m })), canPin });
+  }
+
   return {
     mode: "demo",
     avatarSrc: (mxc) =>
@@ -437,6 +475,7 @@ export function createDemoBackend(): Backend {
     timelineOpen: async (roomId, threadRoot) => {
       later(() => {
         emitTimeline(roomId, threadRoot);
+        if (!threadRoot) emitPins(roomId);
         // Les fils du canal sont « chargés » aussi : mentions et recherche les voient.
         if (!threadRoot)
           (messages[roomId] ?? []).forEach((m) => m.eventId && replies[m.eventId] && emitTimeline(roomId, m.eventId));
@@ -471,6 +510,26 @@ export function createDemoBackend(): Backend {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
+    },
+    pinLink: async (roomId, url, title, replace) => {
+      const sent: Message = {
+        ...message(`me${++counter}`, "me", "00:00", title ? `${title} : ${url}` : url),
+        html: title ? `<a href="${escapeHtml(url)}">${escapeHtml(title)}</a>` : null,
+        ts: Date.now(),
+        highlighted: false,
+      };
+      (messages[roomId] ??= []).push(sent);
+      pins[roomId] = [...(pins[roomId] ?? []).filter((id) => id !== replace), `$${sent.id}`];
+      later(() => {
+        emitTimeline(roomId, null);
+        emitPins(roomId);
+      });
+      return `$${sent.id}`;
+    },
+    setPinned: async (roomId, eventId, pinned) => {
+      const others = (pins[roomId] ?? []).filter((id) => id !== eventId);
+      pins[roomId] = pinned ? [...others, eventId] : others;
+      later(() => emitPins(roomId));
     },
     markRead: async (roomId) => {
       const target = channels.find((c) => c.id === roomId);

@@ -42,6 +42,8 @@ export interface Channel {
   order: number;
   /** Section personnelle où le canal est rangé. */
   section: string | null;
+  /** Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi. */
+  aliases: string[];
 }
 
 /** Section personnelle de la barre latérale, au format d’Element : Tchap web montre les mêmes. */
@@ -129,6 +131,14 @@ export interface TimelineUpdate {
 export interface RoomMeta {
   roomId: string;
   external: boolean | null;
+}
+
+/** Messages épinglés d’un canal : la visio du canal et ses signets. */
+export interface PinsUpdate {
+  roomId: string;
+  items: Message[];
+  /** L’utilisateur peut épingler (sur Tchap, par défaut : les administrateurs du canal). */
+  canPin: boolean;
 }
 
 export interface BrowseItem {
@@ -242,6 +252,8 @@ export interface BackendEvents {
   session(state: SessionState): void;
   rooms(update: RoomsUpdate): void;
   timeline(update: TimelineUpdate): void;
+  /** Messages épinglés du canal ouvert. */
+  pins(update: PinsUpdate): void;
   roomMeta(meta: RoomMeta): void;
   verification(update: VerificationUpdate): void;
   /** Clic sur une notification système : ouvrir ce canal. */
@@ -270,6 +282,13 @@ export interface Backend {
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
   sendMessage(roomId: string, threadRoot: string | null, body: string): Promise<void>;
   toggleReaction(roomId: string, threadRoot: string | null, eventId: string, key: string): Promise<void>;
+  /**
+   * Envoie un lien dans le canal et l’épingle (visio du canal, signet) ; rend
+   * l’identifiant du message. `replace` : message épinglé qui laisse sa place.
+   */
+  pinLink(roomId: string, url: string, title: string | null, replace: string | null): Promise<string>;
+  /** Épingle un message, ou le retire des épinglés (il reste dans le canal). */
+  setPinned(roomId: string, eventId: string, pinned: boolean): Promise<void>;
   markRead(roomId: string): Promise<void>;
   browse(spaceId: string): Promise<BrowseItem[]>;
   join(roomId: string, via: string[]): Promise<void>;
