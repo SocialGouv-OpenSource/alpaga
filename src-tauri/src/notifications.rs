@@ -36,7 +36,7 @@ use tauri::{
 };
 use tauri_plugin_notification::NotificationExt;
 
-#[cfg(desktop)]
+#[cfg(any(target_os = "macos", windows))]
 use crate::icons;
 use crate::model::RoomsUpdate;
 
@@ -329,6 +329,8 @@ impl Alerts {
     }
 
     /// Pastille : mentions et messages privés en attente.
+    // Linux, seulement pour les vérifications de la CI : aucune pastille après le `return`.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(clippy::needless_return))]
     pub fn set_badge(&self, count: u32) {
         let previous = self.badge.lock().unwrap().replace(count);
         if previous == Some(count) {
