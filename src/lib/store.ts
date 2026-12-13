@@ -27,6 +27,7 @@ import type {
   RoomRights,
   RoomSettings,
   RoomsUpdate,
+  SavedMessage,
   Section,
   SessionState,
   Team,
@@ -118,18 +119,6 @@ export interface PinsState {
   canPin: boolean;
 }
 
-export interface SavedMessage {
-  key: string;
-  roomId: string;
-  threadRoot: string | null;
-  sender: string;
-  senderName: string;
-  /** Absent des enregistrements faits avant l’arrivée des avatars. */
-  senderAvatar?: string | null;
-  body: string;
-  ts: number;
-}
-
 export interface RailTeam {
   id: string;
   name: string;
@@ -194,7 +183,8 @@ export interface State {
 /** « Mes fils » (fils où l’on a participé, dans tous les salons) ou « Tous les fils ». */
 export type ThreadsFilter = "mine" | "all";
 
-const SAVED_KEY = "alpaga.saved";
+/** Ancienne place des messages enregistrés : en clair dans la WebView, jusqu’à #101. */
+const LEGACY_SAVED_KEY = "alpaga.saved";
 const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 
@@ -206,6 +196,17 @@ function load<T>(key: string, fallback: T): T {
     return fallback;
   }
 }
+
+/**
+ * Messages enregistrés : la liste vit dans le moteur (base chiffrée du compte, ou
+ * mémoire de la démo) ; `state.saved` en est la copie affichée. Elle est lue une
+ * fois par session, et rien n’est écrit avant, pour ne pas écraser la liste
+ * rangée. `savedTurn` change à chaque fin de session : une réponse qui arrive
+ * après est ignorée.
+ */
+let savedTurn = 0;
+let savedLoad: "idle" | "loading" | "ready" = "idle";
+let savedWrites: Promise<void> = Promise.resolve();
 
 function persist(key: string, value: unknown) {
   try {
@@ -253,7 +254,7 @@ let state: State = {
   rights: {},
   mentionRefs: {},
   mentionable: {},
-  saved: load(SAVED_KEY, []),
+  saved: [],
   showRecovery: false,
   verification: null,
   membersVersion: 0,
@@ -498,7 +499,11 @@ function onSession(session: SessionState) {
     verification:
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
+  if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "loggedOut") {
+    resetSaved();
+    // Ancienne liste en clair d'une session qui n'a pas pu la reprendre.
+    forgetLegacySaved();
     setState({
       teams: [],
       channels: [],
@@ -518,6 +523,7 @@ function onSession(session: SessionState) {
       rights: {},
       mentionRefs: {},
       mentionable: {},
+      saved: [],
       participated: [],
       participatedLoading: false,
       threadsRead: {},
@@ -662,6 +668,7 @@ function switchBackend(next: Backend) {
   unbind = null;
   backend = next;
   sentActiveRoom = undefined;
+  resetSaved();
   setState({
     mode: next.mode,
     session: { kind: "loading" },
@@ -687,6 +694,7 @@ function switchBackend(next: Backend) {
     rights: {},
     mentionRefs: {},
     mentionable: {},
+    saved: [],
     participated: [],
     participatedLoading: false,
     threadsRead: {},
@@ -1065,34 +1073,104 @@ export function react(roomId: string, threadRoot: string | null, message: Messag
 export const savedKey = (m: Message) => m.eventId ?? m.id;
 
 export function toggleSaved(roomId: string, threadRoot: string | null, m: Message) {
-  setState((s) => {
-    const key = savedKey(m);
-    const saved = s.saved.some((x) => x.key === key)
-      ? s.saved.filter((x) => x.key !== key)
-      : [
-          {
-            key,
-            roomId,
-            threadRoot,
-            sender: m.sender,
-            senderName: m.senderName,
-            senderAvatar: m.senderAvatar,
-            body: m.body,
-            ts: m.ts,
-          },
-          ...s.saved,
-        ];
-    persist(SAVED_KEY, saved);
-    return { saved };
-  });
+  if (!savedReady()) return;
+  const key = savedKey(m);
+  const saved = state.saved.some((x) => x.key === key)
+    ? state.saved.filter((x) => x.key !== key)
+    : [
+        {
+          key,
+          roomId,
+          threadRoot,
+          sender: m.sender,
+          senderName: m.senderName,
+          senderAvatar: m.senderAvatar,
+          body: m.body,
+          ts: m.ts,
+        },
+        ...state.saved,
+      ];
+  setState({ saved });
+  writeSaved(saved);
 }
 
 export function removeSaved(key: string) {
-  setState((s) => {
-    const saved = s.saved.filter((x) => x.key !== key);
-    persist(SAVED_KEY, saved);
-    return { saved };
-  });
+  if (!savedReady()) return;
+  const saved = state.saved.filter((x) => x.key !== key);
+  setState({ saved });
+  writeSaved(saved);
+}
+
+/** Lit la liste de la session ouverte, une fois ; après un échec, nouvel essai au prochain changement d’état. */
+function loadSaved() {
+  if (savedLoad !== "idle") return;
+  savedLoad = "loading";
+  const turn = savedTurn;
+  readSaved(backend).then(
+    (saved) => {
+      if (turn !== savedTurn) return;
+      savedLoad = "ready";
+      setState({ saved });
+    },
+    (e) => {
+      if (turn !== savedTurn) return;
+      savedLoad = "idle";
+      console.warn("messages enregistrés indisponibles :", errorText(e));
+    },
+  );
+}
+
+/**
+ * Liste de la session. Au premier lancement après #101, l’ancienne liste de la
+ * WebView passe d’abord dans la base du compte, puis quitte le disque. Si la
+ * reprise échoue, elle est retentée au lancement suivant ; la déconnexion
+ * l’efface de toute façon.
+ */
+async function readSaved(target: Backend): Promise<SavedMessage[]> {
+  const legacy = load<unknown>(LEGACY_SAVED_KEY, null);
+  if (target.mode === "tauri" && Array.isArray(legacy) && legacy.length > 0) {
+    try {
+      const saved = await target.savedImport(legacy);
+      forgetLegacySaved();
+      return saved;
+    } catch (e) {
+      console.warn("reprise des messages enregistrés impossible :", errorText(e));
+      return target.savedList();
+    }
+  }
+  forgetLegacySaved();
+  return target.savedList();
+}
+
+function forgetLegacySaved() {
+  try {
+    localStorage.removeItem(LEGACY_SAVED_KEY);
+  } catch {
+    // Stockage local indisponible : rien n'y est gardé.
+  }
+}
+
+/** Fin de session ou changement de moteur : la liste lue n'est plus la bonne. */
+function resetSaved() {
+  savedTurn += 1;
+  savedLoad = "idle";
+}
+
+/** Confie la liste au moteur, une écriture après l'autre. */
+function writeSaved(saved: SavedMessage[]) {
+  const target = backend;
+  const turn = savedTurn;
+  savedWrites = savedWrites
+    .then(() => (turn === savedTurn ? target.savedSet(saved) : undefined))
+    .catch((e) => notify(errorText(e)));
+}
+
+/** Tant que la liste de la session n'est pas lue, rien ne change : l'écriture effacerait la liste rangée. */
+function savedReady(): boolean {
+  if (savedLoad === "ready") return true;
+  loadSaved();
+  notify("Messages enregistrés en cours de chargement : réessayez dans un instant.");
+  return false;
 }
 
 export const browseTeam = (teamId: string): Promise<BrowseItem[]> => backend.browse(teamId);

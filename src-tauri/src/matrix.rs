@@ -98,6 +98,7 @@ use crate::{
 
 pub(crate) mod compose;
 pub(crate) mod edits;
+pub(crate) mod saved;
 pub(crate) mod threads;
 
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
@@ -154,6 +155,8 @@ struct Active {
     tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
     timelines: HashMap<String, TimelineHandle>,
     store_dir: PathBuf,
+    /// Phrase de passe de la base, pour la clé des messages enregistrés (voir `saved`).
+    passphrase: String,
 }
 
 /// Connexion qui attend le retour du navigateur.
@@ -196,6 +199,9 @@ pub struct MatrixService {
     /// Une modification des sections à la fois : chacune relit les réglages
     /// que la précédente a écrits.
     section_writes: AsyncMutex<()>,
+    /// Clé des messages enregistrés de la session, ouverte au premier usage ;
+    /// son verrou fait passer les opérations sur la liste une à une.
+    saved_cipher: AsyncMutex<Option<saved::Cipher>>,
     access_rules: StdMutex<HashMap<String, Option<bool>>>,
     stop_asking_recovery: AtomicBool,
     /// Session vérifiée ici (clé ou emojis) : elle reste affichée comme
@@ -246,6 +252,7 @@ impl MatrixService {
             rooms: StdMutex::new(RoomsUpdate::default()),
             rooms_refresh: Arc::new(Notify::new()),
             section_writes: AsyncMutex::new(()),
+            saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
             stop_asking_recovery: AtomicBool::new(false),
             verified_here: AtomicBool::new(false),
@@ -342,7 +349,7 @@ impl MatrixService {
         let dir = self.stores_root()?.join(&stored.store_id);
         let client = Self::build_client(&stored.homeserver, &dir, &stored.passphrase).await?;
         client.restore_session(stored.session.clone()).await.context("restauration de la session")?;
-        self.start(client, dir).await
+        self.start(client, dir, stored.passphrase).await
     }
 
     /// Connexion : ouvre la page de connexion du serveur dans le navigateur,
@@ -377,9 +384,9 @@ impl MatrixService {
             return Err(e);
         }
         let session = client.matrix_auth().session().context("session absente après la connexion")?;
-        storage::save(&StoredSession { homeserver, session, passphrase, store_id })
+        storage::save(&StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id })
             .context("enregistrement de la session dans le trousseau")?;
-        self.start(client, dir).await
+        self.start(client, dir, passphrase).await
     }
 
     async fn sso_login(&self, client: &Client, cancel: &Notify) -> Result<()> {
@@ -431,7 +438,7 @@ impl MatrixService {
         }
     }
 
-    async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf) -> Result<()> {
+    async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf, passphrase: String) -> Result<()> {
         let user_id = client.user_id().context("identifiant utilisateur inconnu")?.to_string();
         self.set_state(SessionState::Syncing { user_id: user_id.clone() });
         let sync =
@@ -481,7 +488,8 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().session_watch_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
         ];
-        *self.active.lock().await = Some(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
+        *self.active.lock().await =
+            Some(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir, passphrase });
         Ok(())
     }
 
@@ -878,6 +886,7 @@ impl MatrixService {
             let _ = std::fs::remove_dir_all(&dir);
         }
         storage::clear();
+        *self.saved_cipher.lock().await = None;
         self.alerts.session_ended();
         *self.me.lock().unwrap() = None;
         *self.rooms.lock().unwrap() = RoomsUpdate::default();

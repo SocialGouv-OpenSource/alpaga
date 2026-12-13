@@ -54,7 +54,7 @@ Dans l’ordre :
 
 Au lancement suivant, les dossiers de bases qui ne correspondent à aucune session sont supprimés eux aussi.
 
-**Exception.** Les « Messages enregistrés » de l’interface ne sont pas effacés (#101).
+**Exception.** Les sections repliées de la barre latérale restent dans le stockage local de la WebView (#148).
 
 ## Données sur l’appareil
 
@@ -64,7 +64,7 @@ Quatre fichiers SQLite, dans `<données de l’app>/stores/<identifiant>/` :
 
 | Fichier | Contenu |
 | --- | --- |
-| `matrix-sdk-state.sqlite3` | État des salons : noms, membres, réglages, données de compte |
+| `matrix-sdk-state.sqlite3` | État des salons : noms, membres, réglages, données de compte ; messages enregistrés |
 | `matrix-sdk-crypto.sqlite3` | Clés de chiffrement de l’appareil et des salons |
 | `matrix-sdk-event-cache.sqlite3` | Messages déjà reçus |
 | `matrix-sdk-media.sqlite3` | Médias en cache, dont les vignettes d’avatars |
@@ -79,11 +79,15 @@ Le dossier de données de l’app est `~/Library/Application Support/fr.gouv.soc
 
 Ce n’est pas un chiffrement du fichier entier : la structure des tables, la taille des enregistrements et quelques champs techniques restent lisibles. Les contenus (messages, clés, noms) ne le sont pas sans la phrase de passe.
 
+**Messages enregistrés.** Leur liste est rangée dans `matrix-sdk-state.sqlite3`, à côté des données du SDK (`set_custom_value`). Le SDK ne chiffre pas ces valeurs-là, seulement leur clé : Alpaga les chiffre avec le même outil (`StoreCipher`), une clé aléatoire gardée dans la base et protégée par la phrase de passe de la session (`matrix/saved.rs`). La liste suit donc le compte : un autre compte du poste ne la voit pas, et elle disparaît avec la base à la déconnexion. La démo garde la sienne en mémoire.
+
 **En mémoire seulement.** « Mes fils » contient le début de messages déchiffrés : la liste n’est jamais écrite sur le disque.
 
 ### Interface
 
-L’interface garde quelques réglages dans le stockage local de sa WebView (clés `alpaga.*`) : thème, dernier serveur choisi, sections repliées, filtre des fils. Elle y garde aussi les **messages enregistrés**, texte compris, en clair : voir #101.
+L’interface garde quelques réglages dans le stockage local de sa WebView (clés `alpaga.*`) : thème, dernier serveur choisi, sections repliées, filtre des fils. Rien qui vienne des messages.
+
+Jusqu’à la version 0.2.0, elle y gardait aussi les messages enregistrés, en clair (`alpaga.saved`, #101). Au premier lancement suivant, avec une session ouverte, cette liste passe dans la base chiffrée du compte, pour les seuls salons dont il est membre (elle a pu être faite par un autre compte du poste), puis quitte la WebView. Sans session ouverte, ou à la déconnexion, elle est effacée.
 
 ### Journaux
 
@@ -104,5 +108,4 @@ Tant que la session n’est pas vérifiée et que le compte a une récupération
 
 - Lien de retour par un schéma propre à l’app : une autre app du poste pourrait l’intercepter (voir « Connexion »).
 - Android : session dans un fichier, pas encore chiffré par le Keystore (#61).
-- Messages enregistrés gardés en clair, même après la déconnexion (#101).
 - Base locale : contenus chiffrés, mais pas le fichier entier.
