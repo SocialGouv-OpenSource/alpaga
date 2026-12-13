@@ -70,6 +70,14 @@ npm run tauri build -- --bundles app,dmg
 
 Le résultat se trouve dans `src-tauri/target/release/bundle/`.
 
+Le trousseau de macOS ne laisse lire la session Tchap sans rien demander qu’à l’app qui l’a enregistrée, reconnue à sa signature. Il ne reconnaît une app d’une compilation à l’autre que si elle est signée par un certificat délivré par Apple (« Apple Development » ou « Developer ID Application ») ; signée « ad hoc » ou avec un certificat auto-signé, chaque compilation est pour lui une nouvelle app. Quand macOS a dû demander l’accès, Causerie réenregistre la session à son nom : avec un certificat Apple, les compilations suivantes n’ont plus rien à demander, alors qu’un build ad hoc redemande une fois à chaque compilation. Signez donc toujours avec le même certificat Apple :
+
+```bash
+APPLE_SIGNING_IDENTITY="Apple Development: Prénom Nom (ÉQUIPE)" npm run tauri build -- --bundles app,dmg
+```
+
+Un certificat « Apple Development » s’obtient avec un identifiant Apple, depuis Xcode (Réglages, Comptes, Gérer les certificats). Il ne sert qu’au développement : pour distribuer l’app, il faut un Developer ID et la notarisation.
+
 Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows à chaque push sur `main`. Le `.dmg` universel pour Mac (Apple Silicon et Intel) se construit pour une version (tag `v*`) ou sur demande, depuis l’onglet Actions (« Run workflow ») : sur un dépôt privé, les minutes macOS coûtent bien plus cher. Les installateurs sont joints à l’exécution, onglet « Artifacts ».
 
 Les installateurs ne sont **pas signés**. Au premier lancement, macOS Gatekeeper et Windows SmartScreen afficheront un avertissement. Pour un déploiement, il faudra un certificat Apple Developer ID (avec notarisation) et un certificat de signature de code Windows.

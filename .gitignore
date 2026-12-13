@@ -25,3 +25,10 @@ dist-ssr
 
 # Claude Code (réglages locaux)
 .claude/settings.local.json
+
+# Signature macOS : demandes de certificat, certificats et clés restent hors du dépôt
+*.certSigningRequest
+*.cer
+*.p12
+*.pem
+*.key

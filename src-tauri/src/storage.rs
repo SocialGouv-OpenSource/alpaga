@@ -2,6 +2,13 @@
 //! Gestionnaire d'identification Windows). Rien de secret n'est écrit en clair
 //! sur le disque : la base locale SQLite est chiffrée avec une phrase secrète
 //! qui ne vit que dans le trousseau.
+//!
+//! Sur macOS, le Trousseau ne laisse lire un élément sans rien demander qu'à
+//! l'app qui l'a créé, reconnue à sa signature. Modifier le contenu ne change
+//! pas cette autorisation. Quand Causerie a dû passer par la fenêtre d'accès
+//! (élément créé par une autre version), elle recrée donc l'élément à son nom.
+//! Signée par un certificat d'Apple, elle garde la même identité d'une
+//! compilation à l'autre : les ouvertures suivantes n'ont plus rien à demander.
 
 use anyhow::Result;
 use keyring::Entry;
@@ -23,21 +30,143 @@ pub struct StoredSession {
 }
 
 pub fn load() -> Result<Option<StoredSession>> {
-    match Entry::new(SERVICE, ACCOUNT)?.get_password() {
-        Ok(json) => Ok(Some(serde_json::from_str(&json)?)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.into()),
+    let entry = Entry::new(SERVICE, ACCOUNT)?;
+    #[cfg(target_os = "macos")]
+    {
+        // D'abord sans fenêtre : cela suffit quand l'élément est déjà à nous.
+        let quiet = {
+            let _quiet = mac::Quiet::start();
+            entry.get_password()
+        };
+        match quiet {
+            Ok(json) => return Ok(Some(serde_json::from_str(&json)?)),
+            Err(keyring::Error::NoEntry) => return Ok(None),
+            Err(_) => {}
+        }
     }
+    let json = match entry.get_password() {
+        Ok(json) => json,
+        Err(keyring::Error::NoEntry) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let stored: StoredSession = serde_json::from_str(&json)?;
+    // macOS : l'accès vient d'être accordé dans la fenêtre ; on recrée
+    // l'élément pour ne plus avoir à le redemander.
+    #[cfg(target_os = "macos")]
+    if let Err(e) = save(&stored) {
+        tracing::warn!("session non reprise dans le trousseau : {e:#}");
+    }
+    Ok(Some(stored))
 }
 
 pub fn save(session: &StoredSession) -> Result<()> {
-    Entry::new(SERVICE, ACCOUNT)?.set_password(&serde_json::to_string(session)?)?;
+    let json = serde_json::to_string(session)?;
+    // macOS : un élément existant garderait l'autorisation de l'app qui l'a
+    // créé ; on le remplace pour qu'il appartienne à celle-ci.
+    #[cfg(target_os = "macos")]
+    mac::delete(SERVICE, ACCOUNT)?;
+    Entry::new(SERVICE, ACCOUNT)?.set_password(&json)?;
     Ok(())
 }
 
 pub fn clear() {
+    // macOS : suppression sans lecture, donc sans fenêtre, quelle que soit
+    // la version qui a créé l'élément.
+    #[cfg(target_os = "macos")]
+    if let Err(e) = mac::delete(SERVICE, ACCOUNT) {
+        tracing::warn!("session non effacée du trousseau : {e:#}");
+    }
+    #[cfg(not(target_os = "macos"))]
     if let Ok(entry) = Entry::new(SERVICE, ACCOUNT) {
         let _ = entry.delete_credential();
+    }
+}
+
+/// Accès direct au Trousseau macOS, pour ce que `keyring` ne sait pas faire :
+/// lire sans fenêtre et supprimer un élément sans lire son contenu.
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    type OSStatus = i32;
+    const ERR_SEC_SUCCESS: OSStatus = 0;
+    const ERR_SEC_ITEM_NOT_FOUND: OSStatus = -25300;
+
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        fn SecKeychainSetUserInteractionAllowed(state: u8) -> OSStatus;
+        fn SecKeychainFindGenericPassword(
+            keychain_or_array: *const c_void,
+            service_name_length: u32,
+            service_name: *const u8,
+            account_name_length: u32,
+            account_name: *const u8,
+            password_length: *mut u32,
+            password_data: *mut *mut c_void,
+            item_ref: *mut *mut c_void,
+        ) -> OSStatus;
+        fn SecKeychainItemDelete(item_ref: *mut c_void) -> OSStatus;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: *const c_void);
+    }
+
+    /// Tant qu'il vit, le Trousseau refuse au lieu d'afficher une fenêtre.
+    /// Réglage global au processus : à garder le temps d'un appel.
+    pub struct Quiet;
+
+    impl Quiet {
+        pub fn start() -> Self {
+            // SAFETY: simple bascule d'un réglage du processus.
+            unsafe { SecKeychainSetUserInteractionAllowed(0) };
+            Quiet
+        }
+    }
+
+    impl Drop for Quiet {
+        fn drop(&mut self) {
+            // SAFETY: idem.
+            unsafe { SecKeychainSetUserInteractionAllowed(1) };
+        }
+    }
+
+    /// Supprime l'élément sans demander son contenu : rien n'est déchiffré,
+    /// donc aucune fenêtre. Absent, il n'y a rien à faire.
+    pub fn delete(service: &str, account: &str) -> anyhow::Result<()> {
+        let mut item: *mut c_void = ptr::null_mut();
+        // SAFETY: les chaînes vivent pendant l'appel et leurs longueurs sont
+        // exactes ; sans tampon pour le mot de passe, seul l'élément revient.
+        let status = unsafe {
+            SecKeychainFindGenericPassword(
+                ptr::null(),
+                service.len() as u32,
+                service.as_ptr(),
+                account.len() as u32,
+                account.as_ptr(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                &mut item,
+            )
+        };
+        match status {
+            ERR_SEC_SUCCESS => {}
+            ERR_SEC_ITEM_NOT_FOUND => return Ok(()),
+            other => anyhow::bail!("recherche dans le trousseau impossible (erreur {other})"),
+        }
+        // SAFETY: `item` vient de l'appel précédent ; il est libéré une seule fois.
+        let status = unsafe {
+            let status = SecKeychainItemDelete(item);
+            CFRelease(item);
+            status
+        };
+        anyhow::ensure!(
+            status == ERR_SEC_SUCCESS,
+            "suppression dans le trousseau impossible (erreur {status})"
+        );
+        Ok(())
     }
 }
 
