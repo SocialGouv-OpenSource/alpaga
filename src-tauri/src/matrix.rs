@@ -278,11 +278,48 @@ impl MatrixService {
     }
 
     fn stores_root(&self) -> Result<PathBuf> {
-        Ok(self.app.path().app_data_dir().context("dossier de données introuvable")?.join("stores"))
+        let local = self.app.path().app_data_dir().context("dossier de données introuvable")?.join("stores");
+        // iPhone : dans le groupe d'apps, que l'extension de notification lit
+        // aussi. Une base que `share_stores` n'a pas pu déplacer sert d'où elle est.
+        #[cfg(target_os = "ios")]
+        if !local.exists()
+            && let Some(group) = crate::app_group::container()
+        {
+            return Ok(group.join("stores"));
+        }
+        Ok(local)
+    }
+
+    /// iPhone : la base d'une version précédente passe dans le groupe d'apps.
+    /// Un seul renommage, sur le même disque : elle ne peut pas arriver à
+    /// moitié. S'il échoue, elle reste où elle était et sert de là.
+    #[cfg(target_os = "ios")]
+    fn share_stores(&self) {
+        let Some(shared) = crate::app_group::container().map(|group| group.join("stores")) else {
+            tracing::warn!("groupe d'apps inaccessible : la base locale reste dans le dossier de l'app");
+            return;
+        };
+        let Ok(local) = self.app.path().app_data_dir().map(|dir| dir.join("stores")) else { return };
+        // `remove_dir` n'efface qu'un dossier vide : rien ne se perd.
+        let _ = std::fs::remove_dir(&local);
+        if !local.exists() {
+            return;
+        }
+        let _ = std::fs::remove_dir(&shared);
+        if shared.exists() {
+            tracing::warn!("base locale aux deux places : celle du dossier de l'app reste utilisée");
+            return;
+        }
+        match std::fs::rename(&local, &shared) {
+            Ok(()) => tracing::info!("base locale déplacée dans le groupe d'apps"),
+            Err(e) => tracing::warn!("base locale restée dans le dossier de l'app : {e}"),
+        }
     }
 
     async fn build_client(homeserver: &str, dir: &Path, passphrase: &str) -> Result<Client> {
         std::fs::create_dir_all(dir).context("création de la base locale")?;
+        // Verrou entre processus : ce client tient la base sous le nom « main »
+        // (valeur par défaut du SDK) ; l'extension de notification prend le sien.
         Client::builder()
             .homeserver_url(homeserver)
             .sqlite_store(dir, Some(passphrase))
@@ -300,6 +337,8 @@ impl MatrixService {
     /// Au démarrage : reprend la session enregistrée, s'il y en a une.
     pub async fn restore(self: Arc<Self>) {
         self.set_state(SessionState::Loading);
+        #[cfg(target_os = "ios")]
+        self.share_stores();
         let stored = match storage::load() {
             Ok(Some(stored)) => stored,
             Ok(None) => {

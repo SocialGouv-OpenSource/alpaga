@@ -1,6 +1,8 @@
 //! Alpaga : client desktop pour Tchap, à l'ergonomie de Mattermost.
 
 #[cfg(target_os = "ios")]
+mod app_group;
+#[cfg(target_os = "ios")]
 mod appearance;
 #[cfg(desktop)]
 mod icons;
