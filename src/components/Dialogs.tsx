@@ -1,6 +1,6 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDialogFocus } from "../lib/focus";
 import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
 import {
@@ -81,7 +81,7 @@ function Overlay({ children, label, top = 80, alert }: OverlayProps) {
   return (
     <div
       className="overlay"
-      style={{ paddingTop: top }}
+      style={{ "--overlay-top": `${top}px` } as CSSProperties}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) closeModal();
       }}
