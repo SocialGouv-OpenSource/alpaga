@@ -5,6 +5,7 @@ import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
 import { errorText, fold, stripReplyFallback } from "./format";
 import { isTauri, openExternal } from "./links";
+import { editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
 import { createTauriBackend } from "./tauri";
 import type {
@@ -12,6 +13,7 @@ import type {
   Backend,
   BrowseItem,
   Channel,
+  Member,
   MemberRole,
   Members,
   Message,
@@ -77,6 +79,17 @@ export interface Editing {
   /** Texte de départ : rien n’est envoyé s’il n’a pas changé. */
   original: string;
   text: string;
+  /** Mentions du message et celles ajoutées : elles redeviennent des liens à l’enregistrement. */
+  mentions: MentionRef[];
+}
+
+/** Personnes qu’on peut mentionner dans un canal (ses membres entrés), et le droit de prévenir tout le canal. */
+export interface Mentionable {
+  people: Member[];
+  canMentionRoom: boolean;
+  loadedAt: number;
+  /** `membersVersion` au chargement : une invitation ou un retrait le rend périmé. */
+  version: number;
 }
 
 /** Message à supprimer, en attente de confirmation. */
@@ -157,6 +170,10 @@ export interface State {
   deleting: Deleting | null;
   /** Droits de suppression par canal, lus à son ouverture. */
   rights: Record<string, RoomRights>;
+  /** Mentions choisies dans la liste, par zone de saisie : liens et notifications à l’envoi. */
+  mentionRefs: Record<string, MentionRef[]>;
+  /** Membres mentionnables par canal, lus à la première « @ ». */
+  mentionable: Record<string, Mentionable>;
   saved: SavedMessage[];
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
@@ -234,6 +251,8 @@ let state: State = {
   editing: {},
   deleting: null,
   rights: {},
+  mentionRefs: {},
+  mentionable: {},
   saved: load(SAVED_KEY, []),
   showRecovery: false,
   verification: null,
@@ -497,6 +516,8 @@ function onSession(session: SessionState) {
       editing: {},
       deleting: null,
       rights: {},
+      mentionRefs: {},
+      mentionable: {},
       participated: [],
       participatedLoading: false,
       threadsRead: {},
@@ -664,6 +685,8 @@ function switchBackend(next: Backend) {
     editing: {},
     deleting: null,
     rights: {},
+    mentionRefs: {},
+    mentionable: {},
     participated: [],
     participatedLoading: false,
     threadsRead: {},
@@ -854,18 +877,62 @@ export function setDraft(key: string, value: string) {
   setState((s) => ({ drafts: { ...s.drafts, [key]: value } }));
 }
 
+const setMentionRefs = (key: string, refs: MentionRef[]) =>
+  setState((s) => ({ mentionRefs: { ...s.mentionRefs, [key]: refs } }));
+
 export async function send(roomId: string, threadRoot: string | null, body: string) {
   const text = body.trim();
   if (!text) return;
   const key = tlKey(roomId, threadRoot);
+  const refs = state.mentionRefs[key] ?? [];
   setDraft(key, "");
+  setMentionRefs(key, []);
+  const { markdown, mentions } = withMentions(text, refs);
   try {
-    await backend.sendMessage(roomId, threadRoot, text);
+    await backend.sendMessage(roomId, threadRoot, markdown, mentions);
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
     setDraft(key, text);
+    setMentionRefs(key, refs);
     notify(`Message non envoyé : ${errorText(e)}`);
+  }
+}
+
+// ---------------------------------------------------------------- mentions
+
+/** Mention choisie dans la liste d’une zone de saisie ; `editing` : dans la modification en cours. */
+export function addMention(key: string, ref: MentionRef, editing: boolean) {
+  const add = (list: MentionRef[]) => [...list.filter((r) => r.label !== ref.label), ref];
+  setState((s) => {
+    const edit = s.editing[key];
+    if (editing && edit) return { editing: { ...s.editing, [key]: { ...edit, mentions: add(edit.mentions) } } };
+    return { mentionRefs: { ...s.mentionRefs, [key]: add(s.mentionRefs[key] ?? []) } };
+  });
+}
+
+const mentionableLoading = new Set<string>();
+
+/** Membres d’un canal pour la liste des mentions : à la première « @ », puis au plus toutes les 5 minutes. */
+export async function loadMentionable(roomId: string) {
+  const known = state.mentionable[roomId];
+  const fresh = known && known.version === state.membersVersion && Date.now() - known.loadedAt < 5 * 60_000;
+  if (fresh || mentionableLoading.has(roomId)) return;
+  mentionableLoading.add(roomId);
+  try {
+    const version = state.membersVersion;
+    const members = await backend.members(roomId);
+    const entry: Mentionable = {
+      people: members.members.filter((m) => !m.invited),
+      canMentionRoom: members.canMentionRoom,
+      loadedAt: Date.now(),
+      version,
+    };
+    setState((s) => ({ mentionable: { ...s.mentionable, [roomId]: entry } }));
+  } catch {
+    // Membres illisibles : la liste propose ceux qui ont écrit dans le canal.
+  } finally {
+    mentionableLoading.delete(roomId);
   }
 }
 
@@ -894,8 +961,9 @@ export async function loadRights(roomId: string) {
 export function startEdit(roomId: string, threadRoot: string | null, m: Message) {
   if (!canEdit(m) || !m.eventId) return;
   const key = tlKey(roomId, threadRoot);
-  const original = stripReplyFallback(m.body);
-  const editing: Editing = { roomId, threadRoot, eventId: m.eventId, original, text: original };
+  // Les personnes citées par un lien redeviennent « @Nom » : leur lien reste à l’enregistrement.
+  const { text, refs } = editableMentions(stripReplyFallback(m.body), m.html);
+  const editing: Editing = { roomId, threadRoot, eventId: m.eventId, original: text, text, mentions: refs };
   setState((s) => ({ editing: { ...s.editing, [key]: editing } }));
 }
 
@@ -928,8 +996,9 @@ export async function saveEdit(key: string) {
   if (!edit || !text) return;
   cancelEdit(key);
   if (text === edit.original.trim()) return;
+  const { markdown, mentions } = withMentions(text, edit.mentions);
   try {
-    await backend.editMessage(edit.roomId, edit.threadRoot, edit.eventId, text);
+    await backend.editMessage(edit.roomId, edit.threadRoot, edit.eventId, markdown, mentions);
   } catch (e) {
     // Le texte revient dans la zone de saisie, pour réessayer.
     setState((s) => ({ editing: { ...s.editing, [key]: { ...edit, text } } }));
