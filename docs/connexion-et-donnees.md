@@ -50,11 +50,12 @@ Dans l’ordre :
 2. fermeture de la session sur le serveur : l’appareil disparaît de la liste des appareils de Tchap ;
 3. suppression du dossier de la base locale ;
 4. effacement de la session du trousseau ;
-5. remise à zéro de ce que le moteur et l’interface gardent en mémoire.
+5. remise à zéro de ce que le moteur et l’interface gardent en mémoire (brouillons, épinglés, canaux ouverts…) ;
+6. effacement de ce que l’interface gardait du compte dans sa WebView : sections repliées, ancienne liste des messages enregistrés.
 
 Au lancement suivant, les dossiers de bases qui ne correspondent à aucune session sont supprimés eux aussi.
 
-**Exception.** Les sections repliées de la barre latérale restent dans le stockage local de la WebView (#148).
+Restent les réglages du poste : thème, dernier serveur choisi, filtre des fils.
 
 ## Données sur l’appareil
 
@@ -85,7 +86,12 @@ Ce n’est pas un chiffrement du fichier entier : la structure des tables, la ta
 
 ### Interface
 
-L’interface garde quelques réglages dans le stockage local de sa WebView (clés `alpaga.*`) : thème, dernier serveur choisi, sections repliées, filtre des fils. Rien qui vienne des messages.
+L’interface garde quelques réglages dans le stockage local de sa WebView (clés `alpaga.*`). Rien qui vienne des messages :
+
+- réglages du poste, gardés après la déconnexion : thème, dernier serveur choisi, filtre des fils ;
+- sections repliées du compte, effacées à la déconnexion ; la démo garde les siennes en mémoire.
+
+Les avatars passent par le moteur (`alpaga-media`) avec `Cache-Control: no-store` : la WebView n’en garde aucun sur le disque, leur cache est celui de la base chiffrée du compte.
 
 Jusqu’à la version 0.2.0, elle y gardait aussi les messages enregistrés, en clair (`alpaga.saved`, #101). Au premier lancement suivant, avec une session ouverte, cette liste passe dans la base chiffrée du compte, pour les seuls salons dont il est membre (elle a pu être faite par un autre compte du poste), puis quitte la WebView. Sans session ouverte, ou à la déconnexion, elle est effacée.
 
@@ -109,3 +115,5 @@ Tant que la session n’est pas vérifiée et que le compte a une récupération
 - Lien de retour par un schéma propre à l’app : une autre app du poste pourrait l’intercepter (voir « Connexion »).
 - Android : session dans un fichier, pas encore chiffré par le Keystore (#61).
 - Base locale : contenus chiffrés, mais pas le fichier entier.
+- Ancienne liste des messages enregistrés (jusqu’à la version 0.2.0) : la clé est effacée, mais le moteur de la WebView peut garder l’ancien texte dans les zones libérées de ses fichiers, jusqu’à ce qu’elles resservent.
+- Bannières déjà affichées : elles restent dans le centre de notifications du système après la déconnexion.

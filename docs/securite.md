@@ -44,6 +44,7 @@ Deux permissions ont été retirées :
 - **Adresse.** Elle est vérifiée caractère par caractère : nom du serveur, puis identifiant du média. Une adresse invalide reçoit une erreur 400.
 - **Type.** Il est déduit des premiers octets : PNG, JPEG, GIF ou WebP, sinon `application/octet-stream`. Jamais de SVG, donc jamais de script dans une image.
 - **Lecture.** La page peut afficher ces images, mais pas lire leur contenu : `alpaga-media:` est absent de `connect-src`.
+- **Cache.** Les réponses portent `Cache-Control: no-store` : la WebView ne garde aucune image sur le disque. Le cache est celui du SDK, dans la base chiffrée du compte, effacée à la déconnexion (test : `images_stay_out_of_the_webview_cache`).
 
 ### Lien de retour de connexion
 
