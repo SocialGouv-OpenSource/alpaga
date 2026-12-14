@@ -228,7 +228,7 @@ Le build apparaît dans App Store Connect, onglet TestFlight, après quelques mi
 
 Limites actuelles :
 
-- **Notifications** : seulement quand l’app tourne. Les notifications « push », app fermée, demandent une passerelle (Sygnal) et des clés Apple (APNs) et Google (FCM) propres à Alpaga : celles de Tchap sont liées à l’app officielle.
+- **Notifications** : pas de push. Alpaga prévient quand il se synchronise : sur ordinateur, tant qu’il tourne ; sur iPhone, quand iOS le réveille, parfois après plusieurs heures ; sur Android, tant que son service de premier plan tourne. Le push demanderait une passerelle et des clés Apple (APNs) et Google (FCM) propres à Alpaga : celles de Tchap sont liées à l’app officielle. Détail : [docs/push.md](docs/push.md).
 - **Session sur Android** : `keyring` n’a pas de trousseau Android. La session est chiffrée (AES-256-GCM) avec une clé du Keystore Android, créée dans le téléphone, dans sa puce de sécurité quand il en a une, et qui n’en sort pas (`SessionCipher.kt` dans le projet Android). Le fichier chiffré est rangé dans le dossier privé de l’app, exclu des sauvegardes en ligne et des transferts vers un autre téléphone (`res/xml/data_extraction_rules.xml` et `backup_rules.xml` du projet Android). Une session enregistrée en clair par une version précédente est chiffrée à la première ouverture. Sur iOS, elle est dans le trousseau.
 
 ### Android : version de test signée
