@@ -478,16 +478,18 @@ fn heif_exif(item: &[u8]) -> Vec<u8> {
     replaced
 }
 
-/// Boîte ISOBMFF : son type, et où sont ses données.
-struct IsoBox {
-    kind: [u8; 4],
-    body: usize,
-    end: usize,
+/// Boîte ISOBMFF : où elle commence, son type, et où sont ses données.
+/// Partagée avec les vidéos (`videos.rs`, #400).
+pub(super) struct IsoBox {
+    pub(super) start: usize,
+    pub(super) kind: [u8; 4],
+    pub(super) body: usize,
+    pub(super) end: usize,
 }
 
 /// Les boîtes de `bytes[start..end]`, à la suite. Une boîte qui déborde :
 /// fichier abîmé.
-fn iso_boxes(bytes: &[u8], start: usize, end: usize) -> Option<Vec<IsoBox>> {
+pub(super) fn iso_boxes(bytes: &[u8], start: usize, end: usize) -> Option<Vec<IsoBox>> {
     let mut boxes = Vec::new();
     let mut pos = start;
     while pos < end {
@@ -506,21 +508,21 @@ fn iso_boxes(bytes: &[u8], start: usize, end: usize) -> Option<Vec<IsoBox>> {
         if body > box_end || box_end > end {
             return None;
         }
-        boxes.push(IsoBox { kind, body, end: box_end });
+        boxes.push(IsoBox { start: pos, kind, body, end: box_end });
         pos = box_end;
     }
     Some(boxes)
 }
 
 /// Lecture de nombres gros-boutistes, à la suite, dans une boîte.
-struct Reader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    end: usize,
+pub(super) struct Reader<'a> {
+    pub(super) bytes: &'a [u8],
+    pub(super) pos: usize,
+    pub(super) end: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+    pub(super) fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let end = self.pos.checked_add(len)?;
         if end > self.end {
             return None;
@@ -531,7 +533,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Un nombre sur `len` octets, 8 au plus ; zéro sur 0 octet.
-    fn uint(&mut self, len: usize) -> Option<u64> {
+    pub(super) fn uint(&mut self, len: usize) -> Option<u64> {
         if len > 8 {
             return None;
         }

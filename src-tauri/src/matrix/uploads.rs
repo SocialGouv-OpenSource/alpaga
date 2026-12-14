@@ -14,7 +14,8 @@
 //! navigateur, qui vient du nom du fichier (#370). Les autres, un SVG par
 //! exemple, partent en fichier quelconque (`m.file`) : un SVG peut contenir
 //! du script, et d'autres clients l'ouvriraient comme un document. Une photo
-//! HEIC part ainsi en fichier, mais sans ses métadonnées elle aussi.
+//! HEIC part ainsi en fichier, mais sans ses métadonnées elle aussi, et une
+//! vidéo MOV ou MP4 sans sa position (`videos.rs`, #400).
 //!
 //! Le nom du fichier part sans caractère de contrôle ni de mise en forme
 //! invisible, remplacés par « _ » (`antivirus::visible_name`, #371) : venu du
@@ -31,7 +32,7 @@ use matrix_sdk::{
 use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource};
 use serde::{Deserialize, Serialize};
 
-use super::{MatrixService, antivirus, photos, sending};
+use super::{MatrixService, antivirus, photos, sending, videos};
 
 /// Images envoyées comme telles : celles dont la page montre un aperçu
 /// (`PREVIEWABLE`, `src/lib/uploads.ts`).
@@ -94,6 +95,8 @@ impl MatrixService {
         // Une photo part sans sa position ni ses autres métadonnées (#365, #370).
         let bytes = match format {
             Some(format) => photos::without_metadata(format, bytes),
+            // Une vidéo part sans sa position ni son appareil (#400).
+            None if videos::video_type(&bytes).is_some() => videos::without_metadata(bytes),
             None => bytes,
         };
         let config = AttachmentConfig { info: Some(info(mimetype, &upload, bytes.len())), ..Default::default() };
