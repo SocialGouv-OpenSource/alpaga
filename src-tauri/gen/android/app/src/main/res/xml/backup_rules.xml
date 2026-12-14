@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 et moins : rien de l'app dans les sauvegardes. -->
+<!-- Android 11 et moins : rien de l'app dans les sauvegardes, dossier externe
+     compris (#383). -->
 <full-backup-content>
     <exclude domain="root" path="." />
+    <exclude domain="external" path="." />
 </full-backup-content>

@@ -2,6 +2,7 @@ package fr.gouv.social.alpaga
 
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -32,6 +33,27 @@ class MainActivity : TauriActivity() {
     // (`PageBridge.systemBars`).
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
+    // Photos prises avant ce lancement : la page n'en a plus rien à faire (#383).
+    deletePhotos { true }
+  }
+
+  /**
+   * Prise de vue annulée : l'appareil photo laisse le fichier vide que wry avait
+   * préparé (#383). Une photo prise, elle, attend que la page l'ait lue.
+   */
+  override fun onResume() {
+    super.onResume()
+    deletePhotos { it.length() == 0L }
+  }
+
+  /**
+   * Photos de l'appareil photo (#383). Quand un champ de fichier le propose
+   * (attribut `capture`), wry les fait écrire dans le dossier externe de l'app,
+   * `getExternalFilesDir(Pictures)` (`createImageFile`), et ne les efface jamais.
+   */
+  private fun deletePhotos(which: (File) -> Boolean) {
+    val photos = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: return
+    photos.listFiles()?.filter { it.isFile && which(it) }?.forEach { it.delete() }
   }
 
   /**
@@ -127,6 +149,14 @@ class MainActivity : TauriActivity() {
      * icônes des barres du système (heure, batterie, navigation) foncées sur
      * le thème clair, claires sur le sombre.
      */
+    /**
+     * La page a gardé en mémoire les photos prises qu'elle vient de recevoir
+     * (`takeCameraPhotos`, #383) : le téléphone n'en garde rien, envoyées,
+     * retirées ou abandonnées.
+     */
+    @JavascriptInterface
+    fun clearPhotos() = deletePhotos { true }
+
     @JavascriptInterface
     fun systemBars(dark: Boolean) {
       runOnUiThread {

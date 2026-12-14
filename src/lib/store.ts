@@ -1,6 +1,7 @@
 // État de l'application et actions. Un seul magasin, lu avec useStore().
 
 import { useSyncExternalStore } from "react";
+import { takeCameraPhotos } from "../mobile/camera";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
@@ -1242,8 +1243,10 @@ async function imageSize(file: File): Promise<{ width: number; height: number } 
 export async function attachFiles(key: string, files: File[]) {
   if (!files.length) return;
   const limit = await uploadLimitOrFallback();
+  // Android : une photo prise passe en mémoire, et le téléphone n’en garde rien (#383).
+  const picked = await takeCameraPhotos(files, limit);
   const added = await Promise.all(
-    files.map(async (file): Promise<ComposerFile> => {
+    picked.map(async (file): Promise<ComposerFile> => {
       const refused = file.size > limit;
       const size = !refused && PREVIEWABLE.has(file.type) ? await imageSize(file) : null;
       return {
@@ -1258,7 +1261,7 @@ export async function attachFiles(key: string, files: File[]) {
     }),
   );
   setComposerFiles(key, [...(state.composerFiles[key] ?? []), ...added]);
-  announceRefused(files.filter((file) => file.size > limit), limit);
+  announceRefused(picked.filter((file) => file.size > limit), limit);
 }
 
 export function removeComposerFile(key: string, id: string) {
