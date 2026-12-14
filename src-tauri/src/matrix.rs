@@ -85,7 +85,7 @@ use matrix_sdk_ui::{
 };
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
-use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
 use url::Url;
 
 use crate::{
@@ -493,6 +493,9 @@ impl MatrixService {
     }
 
     async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf) -> Result<()> {
+        // Jeton refusé : abonnement avant la première requête de la session. Le
+        // SDK ne garde pas les refus d'avant l'abonnement (#149).
+        let session_changes = client.subscribe_to_session_changes();
         let user_id = client.user_id().context("identifiant utilisateur inconnu")?.to_string();
         self.set_state(SessionState::Syncing { user_id: user_id.clone() });
         // Mode hors ligne : après une coupure, la synchronisation attend le retour
@@ -548,11 +551,15 @@ impl MatrixService {
         let tasks = vec![
             tauri::async_runtime::spawn(self.clone().rooms_task(client.clone(), sync.clone(), spaces.clone())),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
-            tauri::async_runtime::spawn(self.clone().session_watch_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
         ];
-        *self.active.lock().await = Some(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
+        // La surveillance du jeton part une fois la session rangée, verrou tenu :
+        // un refus déjà reçu lance aussitôt `teardown`, qui doit trouver la
+        // session à fermer. Sinon elle continuerait en arrière-plan.
+        let mut active = self.active.lock().await;
+        let active = active.insert(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
+        active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
         Ok(())
     }
 
@@ -615,19 +622,24 @@ impl MatrixService {
         }
     }
 
-    /// Déconnecte proprement si le serveur refuse le jeton.
-    async fn session_watch_task(self: Arc<Self>, client: Client) {
-        let mut changes = client.subscribe_to_session_changes();
-        while let Ok(change) = changes.recv().await {
-            if let SessionChange::UnknownToken { .. } = change {
-                tracing::warn!("jeton refusé par le serveur : fin de session");
-                tauri::async_runtime::spawn(self.clone().teardown(
-                    Some("Votre session a été fermée (expirée ou déconnectée depuis un autre appareil). Reconnectez-vous.".into()),
-                    false,
-                ));
-                break;
+    /// Jeton refusé par le serveur (session fermée depuis un autre appareil,
+    /// appareil perdu par exemple, ou expirée) : fin de session comme une
+    /// déconnexion, sans appeler le serveur. La base et la session sont effacées.
+    async fn session_watch_task(self: Arc<Self>, mut changes: broadcast::Receiver<SessionChange>) {
+        loop {
+            match changes.recv().await {
+                Ok(SessionChange::UnknownToken { .. }) => break,
+                Ok(_) => {}
+                // Le canal du SDK ne garde qu'un message : plusieurs requêtes
+                // refusées d'un coup en font perdre. Le suivant est le dernier reçu.
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return,
             }
         }
+        tracing::warn!("jeton refusé par le serveur : fin de session");
+        let error = "Votre session a été fermée (expirée ou déconnectée depuis un autre appareil). Reconnectez-vous.";
+        // À part : `teardown` arrête les tâches de la session, celle-ci comprise.
+        tauri::async_runtime::spawn(self.teardown(Some(error.into()), false));
     }
 
     pub async fn recover(&self, key: String) -> Result<()> {
