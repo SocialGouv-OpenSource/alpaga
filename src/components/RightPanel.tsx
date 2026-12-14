@@ -27,7 +27,7 @@ import {
 import type { Member, MemberRole, Members } from "../lib/types";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
-import { PanelResizer, usePanelWidth } from "./PanelResizer";
+import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
 import { IndexNote, Marked, SearchFilterBar, openHit } from "./Search";
 import { IconClose, IconMore, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows } from "./Messages";
@@ -66,9 +66,17 @@ function Panel({ title, sub, status, children }: PanelProps) {
   // Sur le bureau, sa largeur se règle (#344) ; sur le téléphone, il prend tout l'écran.
   const ref = useRef<HTMLElement>(null);
   const size = usePanelWidth(ref);
+  const id = useId();
   return (
-    <aside ref={ref} className="rhs" aria-label={title} inert={drawer} style={IS_MOBILE ? undefined : { width: size.width }}>
-      {!IS_MOBILE && <PanelResizer panel={ref} width={size.width} max={size.max} onChange={size.change} />}
+    <aside
+      ref={ref}
+      id={id}
+      className="rhs"
+      aria-label={title}
+      inert={drawer}
+      style={IS_MOBILE ? undefined : { width: size.width }}
+    >
+      {!IS_MOBILE && <PanelResizer panel={ref} controls={id} width={size.width} max={size.max} onChange={size.change} />}
       <div className="rhs-head">
         <div style={{ flex: 1, minWidth: 0 }}>
           <Title className="rhs-title" tabIndex={-1}>
@@ -83,6 +91,7 @@ function Panel({ title, sub, status, children }: PanelProps) {
             </div>
           )}
         </div>
+        {!IS_MOBILE && <PanelWidthButtons controls={id} width={size.width} max={size.max} onChange={size.change} />}
         <button
           type="button"
           className="icon-btn icon-btn-lg"

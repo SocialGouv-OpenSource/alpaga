@@ -3,9 +3,11 @@
 // un séparateur (motif « window splitter » de WAI-ARIA), dans l'ordre de Tab avant le
 // titre du panneau : ← l'élargit et → le rétrécit, de 16 px (64 px avec Maj) ; Début et
 // Fin vont à la plus petite et à la plus grande largeur. Le lecteur d'écran en dit la
-// largeur en pixels. Bornes et mémoire : lib/panelwidth.ts.
+// largeur en pixels. Sans glisser, deux boutons de l'en-tête font la même chose, de 64 px
+// par clic (WCAG 2.2, critère 2.5.7). Bornes et mémoire : lib/panelwidth.ts.
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { IconChevronsLeft, IconChevronsRight } from "./icons";
 import {
   clampPanel,
   PANEL_DEFAULT,
@@ -41,12 +43,14 @@ const BIG_STEP = 64;
 
 interface Props {
   panel: RefObject<HTMLElement | null>;
+  /** `id` du panneau, que la poignée règle. */
+  controls: string;
   width: number;
   max: number;
   onChange: (width: number) => void;
 }
 
-export function PanelResizer({ panel, width, max, onChange }: Props) {
+export function PanelResizer({ panel, controls, width, max, onChange }: Props) {
   /** Glissement en cours : point de départ, largeur de départ, largeur atteinte. */
   const drag = useRef<{ x: number; from: number; to: number } | null>(null);
 
@@ -81,6 +85,7 @@ export function PanelResizer({ panel, width, max, onChange }: Props) {
       className="rhs-resize"
       role="separator"
       aria-orientation="vertical"
+      aria-controls={controls}
       aria-label="Largeur du panneau"
       aria-valuemin={PANEL_MIN}
       aria-valuemax={max}
@@ -110,5 +115,41 @@ export function PanelResizer({ panel, width, max, onChange }: Props) {
       onLostPointerCapture={end}
       onDoubleClick={() => onChange(PANEL_DEFAULT)}
     />
+  );
+}
+
+/**
+ * « Élargir le panneau » et « Rétrécir le panneau », dans son en-tête : sa largeur se règle
+ * d'un clic, sans glisser (WCAG 2.2, critère 2.5.7). Aux bornes, le bouton est inactif mais
+ * garde le focus (`aria-disabled`).
+ */
+export function PanelWidthButtons({ controls, width, max, onChange }: Omit<Props, "panel">) {
+  const wider = width < max;
+  const narrower = width > PANEL_MIN;
+  return (
+    <>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label="Élargir le panneau"
+        title="Élargir le panneau"
+        aria-controls={controls}
+        aria-disabled={!wider || undefined}
+        onClick={() => wider && onChange(width + BIG_STEP)}
+      >
+        <IconChevronsLeft />
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label="Rétrécir le panneau"
+        title="Rétrécir le panneau"
+        aria-controls={controls}
+        aria-disabled={!narrower || undefined}
+        onClick={() => narrower && onChange(width - BIG_STEP)}
+      >
+        <IconChevronsRight />
+      </button>
+    </>
   );
 }

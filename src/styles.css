@@ -436,10 +436,11 @@ button:disabled {
   background: transparent;
   color: var(--text-2);
 }
-.icon-btn:hover:not(:disabled) {
+.icon-btn:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--hover);
 }
-.icon-btn:disabled {
+.icon-btn:disabled,
+.icon-btn[aria-disabled="true"] {
   opacity: 0.45;
 }
 .icon-btn-lg {

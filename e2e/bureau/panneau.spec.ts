@@ -50,6 +50,46 @@ test("440 px au départ ; au clavier, ← et → de 16 px, Début et Fin aux bor
   expect(await largeur(page.getByRole("main"))).toBe(400);
 });
 
+test("sans glisser : « Élargir » et « Rétrécir » de 64 px, inactifs aux bornes (WCAG 2.5.7)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const fil = await ouvrirFil(page);
+  const poignee = poigneeDe(fil);
+  const elargir = fil.getByRole("button", { name: "Élargir le panneau" });
+  const retrecir = fil.getByRole("button", { name: "Rétrécir le panneau" });
+  // La poignée et les boutons disent quel panneau ils règlent.
+  const id = (await fil.getAttribute("id")) ?? "";
+  expect(id).not.toBe("");
+  for (const reglage of [poignee, elargir, retrecir]) await expect(reglage).toHaveAttribute("aria-controls", id);
+  // Des cibles d'au moins 24 px (WCAG 2.5.8), là où la poignée n'offre que 9 px de prise.
+  for (const bouton of [elargir, retrecir]) {
+    const boite = await bouton.boundingBox();
+    expect(boite?.width ?? 0).toBeGreaterThanOrEqual(24);
+    expect(boite?.height ?? 0).toBeGreaterThanOrEqual(24);
+  }
+  await elargir.click();
+  expect(await largeur(fil)).toBe(504);
+  await expect(poignee).toHaveAttribute("aria-valuenow", "504");
+  await retrecir.click();
+  await retrecir.click();
+  expect(await largeur(fil)).toBe(376);
+  // À la plus petite largeur, « Rétrécir » est inactif : un clic ne change plus rien.
+  await retrecir.click();
+  expect(await largeur(fil)).toBe(320);
+  await expect(retrecir).toHaveAttribute("aria-disabled", "true");
+  // Playwright ne clique pas un bouton inactif : le clic est forcé, comme un vrai clic.
+  await retrecir.click({ force: true });
+  expect(await largeur(fil)).toBe(320);
+  await expect(elargir).not.toHaveAttribute("aria-disabled", /.*/);
+  // Jusqu'à la plus grande, au clavier : « Élargir » devient inactif et garde le focus.
+  const max = Number(await poignee.getAttribute("aria-valuemax"));
+  await elargir.focus();
+  for (let i = 0; i < 20 && (await largeur(fil)) < max; i++) await page.keyboard.press("Enter");
+  expect(await largeur(fil)).toBe(max);
+  await expect(elargir).toHaveAttribute("aria-disabled", "true");
+  await expect(elargir).toBeFocused();
+  await expect(retrecir).not.toHaveAttribute("aria-disabled", /.*/);
+});
+
 test("à la souris : glisser le bord, dans les bornes ; double-clic pour revenir à 440 px", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const fil = await ouvrirFil(page);
