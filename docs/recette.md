@@ -85,6 +85,7 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (
 
 - [ ] La déconnexion ramène à l’écran de connexion ; après une relance, aucune session n’est reprise.
 - [ ] Dans Tchap web, l’appareil d’Alpaga a disparu de la liste des appareils connectés.
+- [ ] Session d’Alpaga fermée depuis Tchap web (liste des appareils connectés) : Alpaga revient à l’écran de connexion, avec « Votre session a été fermée ». Après une relance, aucune session n’est reprise.
 
 ## Sans compte : le mode démo
 
