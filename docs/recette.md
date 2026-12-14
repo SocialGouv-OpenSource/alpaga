@@ -54,6 +54,9 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (
 - [ ] Une réaction et une réponse dans un fil apparaissent des deux côtés.
 - [ ] Une image et un PDF envoyés depuis Tchap web, dans un canal chiffré puis dans un canal en clair : « Analyse antivirus… », puis l'image (avec sa légende) et la carte « PDF · taille ».
 - [ ] Le fichier de test EICAR envoyé depuis Tchap web arrive en carte rouge « Bloqué par l'antivirus de Tchap », sans aperçu.
+- [ ] Une image s'ouvre en grand au clic ; Échap, « Fermer » ou un clic sur le fond la referment, et le focus revient sur la vignette.
+- [ ] « Copier l'image » sur une photo de plusieurs Mo, puis la coller dans Aperçu (Fichier > Nouveau depuis le presse-papiers) ou dans un document.
+- [ ] « Télécharger » le même PDF deux fois : « nom.pdf », puis « nom (1).pdf » dans Téléchargements ; « Afficher dans le dossier » montre le second.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
 - [ ] « Nouveau message » trouve le second compte dans l’annuaire et ouvre la conversation.

@@ -274,6 +274,23 @@ function attached(
 }
 
 /** Image fictive du « plan de bascule » envoyé dans #support-utilisateurs. */
+/**
+ * Le plan de bascule en JPEG, comme le moteur rendrait une photo reçue : la
+ * copie passe ainsi par la conversion en PNG.
+ */
+async function demoPlanJpeg(): Promise<ArrayBuffer> {
+  const image = new Image();
+  image.src = demoPlan();
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200;
+  canvas.height = 540;
+  canvas.getContext("2d")?.drawImage(image, 0, 0, 1200, 540);
+  const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+  if (!jpeg) throw new Error("image illisible");
+  return jpeg.arrayBuffer();
+}
+
 function demoPlan(): string {
   const steps = [
     [200, "#7044c8", "Lundi", "Gel des créations"],
@@ -302,6 +319,13 @@ const DEMO_SCANS: Record<string, [MediaVerdict, number]> = {
   $s3: ["clean", 6000],
   $s4: ["blocked", 1200],
 };
+/** Noms des pièces jointes saines, et combien de fois chacune a été enregistrée. */
+const DEMO_FILES: Record<string, string> = {
+  $s1: "plan-de-bascule.png",
+  $s2: "fiche-premiers-pas.pdf",
+  $s3: "export-canaux.csv",
+};
+const demoSaves: Record<string, number> = {};
 
 /**
  * Accusés de lecture fictifs : la plupart des membres ont lu jusqu’au dernier
@@ -577,6 +601,19 @@ export function createDemoBackend(): Backend {
         if (!scan) reject(new Error("pièce jointe inconnue"));
         else setTimeout(() => resolve(scan[0]), scan[1]);
       }),
+    mediaSave: (eventId) =>
+      new Promise((resolve, reject) => {
+        const name = DEMO_FILES[eventId];
+        if (!name) return reject(new Error("fichier bloqué par l’antivirus de Tchap"));
+        // Comme le moteur : « nom (1).ext » quand le nom est déjà pris.
+        const n = (demoSaves[eventId] = (demoSaves[eventId] ?? -1) + 1);
+        setTimeout(() => resolve(n ? name.replace(/(\.[^.]*)?$/, ` (${n})$1`) : name), 500);
+      }),
+    mediaReveal: async () => {},
+    mediaImage: async (eventId) => {
+      if (eventId !== "$s1") throw new Error("cette pièce jointe n’est pas une image");
+      return demoPlanJpeg();
+    },
     sessionState: async () => session,
     roomsSnapshot: async () => snapshot(),
     login: async () => {},

@@ -11,6 +11,7 @@ import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermal
 import { createTauriBackend } from "./tauri";
 import type {
   Account,
+  Attachment,
   Backend,
   BrowseItem,
   Channel,
@@ -70,7 +71,9 @@ export type Modal =
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
   /** À propos d’Alpaga : version et site public. */
-  | "about";
+  | "about"
+  /** Image en grand : l’image du message `viewing`. */
+  | "viewer";
 
 /** Message en cours de modification dans une zone de saisie. */
 export interface Editing {
@@ -104,6 +107,12 @@ export interface Deleting {
   senderAvatar: string | null;
   ts: number;
   body: string;
+}
+
+/** Image ouverte en grand : le message et sa pièce jointe. */
+export interface Viewing {
+  message: Message;
+  attachment: Attachment;
 }
 
 export interface TimelineState {
@@ -169,6 +178,9 @@ export interface State {
   /** Modification en cours, par zone de saisie (clé de timeline). Hors des brouillons : elle ne survit pas à un redémarrage. */
   editing: Record<string, Editing>;
   deleting: Deleting | null;
+  viewing: Viewing | null;
+  /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
+  downloaded: Record<string, string>;
   /** Droits de suppression par canal, lus à son ouverture. */
   rights: Record<string, RoomRights>;
   /** Mentions choisies dans la liste, par zone de saisie : liens et notifications à l’envoi. */
@@ -222,12 +234,40 @@ let backend: Backend = isTauri() ? createTauriBackend() : createDemoBackend();
 export function avatarSrc(mxc: string | null | undefined): string | undefined {
   return (mxc && backend.avatarSrc(mxc)) || undefined;
 }
-/** Adresse de l’image d’un message, après le feu vert de l’antivirus. */
-export function mediaSrc(eventId: string): string | undefined {
-  return backend.mediaSrc(eventId) ?? undefined;
+/** Adresse de l’image d’un message (vignette, ou entière avec `full`), après le feu vert de l’antivirus. */
+export function mediaSrc(eventId: string, full = false): string | undefined {
+  return backend.mediaSrc(eventId, full) ?? undefined;
 }
 /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message. */
 export const mediaScan = (eventId: string) => backend.mediaScan(eventId);
+/** Image entière d’un message, pour la copier. */
+export const mediaImage = (eventId: string) => backend.mediaImage(eventId);
+
+/** Enregistre la pièce jointe d’un message dans Téléchargements ; le toast dit sous quel nom. */
+export async function saveAttachment(eventId: string): Promise<void> {
+  try {
+    const name = await backend.mediaSave(eventId);
+    setState({ downloaded: { ...state.downloaded, [eventId]: name } });
+    notify(`Enregistré dans Téléchargements : ${name}`);
+  } catch (e) {
+    notify(`Le téléchargement a échoué : ${errorText(e)}`);
+  }
+}
+
+/** Montre dans son dossier le fichier enregistré pour ce message. */
+export async function revealAttachment(eventId: string): Promise<void> {
+  try {
+    await backend.mediaReveal(eventId);
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+/** Ouvre en grand l’image d’un message. */
+export function openViewer(message: Message) {
+  if (!message.eventId || !message.attachment) return;
+  setState({ viewing: { message, attachment: message.attachment }, modal: "viewer", modalRoom: null });
+}
 let unbind: (() => void) | null = null;
 let pendingOpen: string | null = null;
 /** Bureau : un canal est toujours ouvert. Mobile : l’accueil est la liste des canaux. */
@@ -257,6 +297,8 @@ let state: State = {
   drafts: {},
   editing: {},
   deleting: null,
+  viewing: null,
+  downloaded: {},
   rights: {},
   mentionRefs: {},
   mentionable: {},
@@ -531,6 +573,8 @@ function onSession(session: SessionState) {
       modal: null,
       editing: {},
       deleting: null,
+      viewing: null,
+      downloaded: {},
       rights: {},
       mentionRefs: {},
       mentionable: {},
@@ -702,6 +746,8 @@ function switchBackend(next: Backend) {
     drafts: {},
     editing: {},
     deleting: null,
+    viewing: null,
+    downloaded: {},
     rights: {},
     mentionRefs: {},
     mentionable: {},

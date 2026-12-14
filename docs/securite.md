@@ -41,16 +41,18 @@ Deux permissions ont été retirées :
 ### Protocole `alpaga-media:`
 
 - **Rôle.** Le moteur sert les avatars depuis le cache du SDK ou depuis le serveur, et les images des messages. La page n'a jamais le jeton d'accès, ni les clés des fichiers chiffrés.
-- **Adresse.** Elle est vérifiée caractère par caractère : nom du serveur, puis identifiant du média. Une adresse invalide reçoit une erreur 400. L'adresse d'une image de message est l'identifiant de l'événement (il commence par `$`, ce qu'un nom de serveur ne fait jamais) : le moteur ne sert que les messages qu'il a affichés, et seulement après le feu vert de l'antivirus.
+- **Adresse.** Elle est vérifiée caractère par caractère : nom du serveur, puis identifiant du média. Une adresse invalide reçoit une erreur 400. L'adresse d'une image de message est l'identifiant de l'événement (il commence par `$`, ce qu'un nom de serveur ne fait jamais) : le moteur ne sert que les images des messages qu'il a affichés (jamais un autre fichier), et seulement après le feu vert de l'antivirus : la vignette, ou l'image entière avec `?full`, seule requête acceptée.
 - **Cache.** Une image de message est servie avec `Cache-Control: no-store` : le navigateur ne l'écrit pas en clair sur le disque. Le cache du SDK, lui, est chiffré.
 - **Type.** Il est déduit des premiers octets : PNG, JPEG, GIF ou WebP, sinon `application/octet-stream`. Jamais de SVG, donc jamais de script dans une image.
-- **Lecture.** La page peut afficher ces images, mais pas lire leur contenu : `alpaga-media:` est absent de `connect-src`.
+- **Lecture.** La page peut afficher ces images, mais pas les lire par le protocole : `alpaga-media:` est absent de `connect-src`. Pour « Copier l'image » (#144), elle reçoit les octets de l'image entière par la commande `media_image`, après le même feu vert.
 
 ### Antivirus des pièces jointes (#143)
 
 - **Avant tout téléchargement.** Le proxy antivirus de Tchap analyse le fichier et sa vignette (`scan`, ou `scan_encrypted` pour un fichier chiffré). Un fichier refusé (`MCS_MEDIA_NOT_CLEAN`, type interdit) n'est jamais téléchargé ; une analyse impossible non plus. Essai : `piece_jointe_analysee_avant_tout_telechargement`.
 - **Clés des fichiers chiffrés.** Elles partent chiffrées pour le proxy seul (`PkEncryption` de vodozemac, clé publique donnée par le proxy), jamais en clair, comme dans les clients Tchap. Essai : `the_scanner_reads_the_encrypted_keys`.
 - **Mémoire.** Les clés des fichiers et les verdicts restent dans le moteur, en mémoire, et sont oubliés à la déconnexion.
+- **Enregistrer (#144).** Un fichier sain va dans le dossier Téléchargements, et nulle part ailleurs : pas de fenêtre d'enregistrement, donc pas de greffon d'accès aux fichiers. Son nom est nettoyé (sans chemin, caractère de contrôle, point au début ni nom réservé de Windows). Il n'écrase jamais un fichier existant : création exclusive, puis « nom (1).ext ». Essais : `piece_jointe_enregistree_dans_telechargements`, `safe_file_names`, `copies_are_numbered`.
+- **Afficher dans le dossier.** Le moteur garde le chemin des fichiers enregistrés pendant la session ; la page ne le connaît pas et ne peut montrer que ceux-là. Les fichiers enregistrés restent dans Téléchargements après la déconnexion : ils appartiennent à l'agent, comme dans un navigateur.
 
 ### Lien de retour de connexion
 
@@ -58,7 +60,7 @@ Deux permissions ont été retirées :
 
 ### Commandes du moteur
 
-L'interface dispose de 53 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) (`message_edit`, `message_redact` et `room_rights`) et celle des pièces jointes (#143) : `media_scan`.
+L'interface dispose de 56 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) (`message_edit`, `message_redact` et `room_rights`) et les quatre des pièces jointes (#143, #144) : `media_scan`, `media_image`, `media_save` et `media_reveal`.
 
 - **Identifiants.** Ceux des salons, des messages et des personnes passent par les types de Matrix (`RoomId::parse`, `EventId::parse`, `UserId::parse`) avant tout usage. Le serveur vérifie ensuite les droits.
 - **Fichiers.** Aucune commande ne lit ni n'écrit un fichier choisi par la page.

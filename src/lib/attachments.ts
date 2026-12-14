@@ -73,3 +73,34 @@ export function forgetVerdicts() {
   verdicts.clear();
   pending.clear();
 }
+
+// ---------------------------------------------------------------- copier l’image (#144)
+
+/** L’image en PNG : le seul format d’image que tous les presse-papiers acceptent. */
+export async function toPng(bytes: ArrayBuffer): Promise<Blob> {
+  const head = new Uint8Array(bytes, 0, Math.min(4, bytes.byteLength));
+  if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) {
+    return new Blob([bytes], { type: "image/png" });
+  }
+  const bitmap = await createImageBitmap(new Blob([bytes]));
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!png) throw new Error("image illisible");
+  return png;
+}
+
+/**
+ * Copie une image dans le presse-papiers. L’écriture part dès le clic, avec
+ * l’image à venir : WebKit n’accepte la copie que pendant le geste de
+ * l’utilisateur, et l’image arrive du moteur un peu après.
+ */
+export function copyImage(load: () => Promise<ArrayBuffer>): Promise<void> {
+  const png = load().then(toPng);
+  // Un échec revient par write().
+  png.catch(() => undefined);
+  return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+}

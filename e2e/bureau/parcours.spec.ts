@@ -125,3 +125,61 @@ test("pièces jointes : rien n'est montré avant le feu vert de l'antivirus", as
   await expect(carte("suivi-canaux.xlsm")).toHaveClass(/blocked/);
   await expect(carte("suivi-canaux.xlsm")).toContainText("Bloqué par l’antivirus de Tchap");
 });
+
+test("image en grand : le focus, la fermeture et la copie", async ({ page, depart, browserName, context }) => {
+  await ouvrirDemo(page, depart);
+  await canaux(page).getByRole("button", { name: /^support-utilisateurs(,|$)/ }).click();
+  const vignette = page.getByRole("main").getByRole("button", { name: "Ouvrir plan-de-bascule.png" });
+  const visionneuse = page.getByRole("dialog", { name: "plan-de-bascule.png" });
+  const fermer = visionneuse.getByRole("button", { name: "Fermer" });
+
+  // Ouverte, elle donne le focus à « Fermer » ; Échap la referme et le rend à la vignette.
+  await vignette.click();
+  await expect(visionneuse).toContainText("Julie Moreau · 09:40 · 86 Ko");
+  await expect(fermer).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(visionneuse).toBeHidden();
+  await expect(vignette).toBeFocused();
+
+  // Un clic sur le fond, puis « Fermer », la referment de même.
+  await vignette.click();
+  await expect(fermer).toBeFocused();
+  await page.locator(".viewer-stage").click({ position: { x: 4, y: 4 } });
+  await expect(visionneuse).toBeHidden();
+  await expect(vignette).toBeFocused();
+  await vignette.click();
+  await fermer.click();
+  await expect(visionneuse).toBeHidden();
+  await expect(vignette).toBeFocused();
+
+  // La copie : l'image du moteur (un JPEG dans la démo) arrive en PNG dans le presse-papiers.
+  if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await vignette.click();
+  await visionneuse.getByRole("button", { name: "Copier l’image" }).click();
+  await expect(page.locator(".toast")).toHaveText("Image copiée");
+  // WebKit ne laisse relire le presse-papiers qu'au geste de l'utilisateur : le toast suffit.
+  if (browserName !== "chromium") return;
+  const types = await page.evaluate(async () => (await navigator.clipboard.read()).flatMap((item) => item.types));
+  expect(types).toContain("image/png");
+});
+
+test("pièces jointes : enregistrées dans Téléchargements, sans rien écraser", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await canaux(page).getByRole("button", { name: /^support-utilisateurs(,|$)/ }).click();
+  const conversation = page.getByRole("main");
+  const carte = conversation.locator(".attachment", { hasText: "fiche-premiers-pas.pdf" });
+  const telecharger = carte.getByRole("button", { name: "Télécharger fiche-premiers-pas.pdf" });
+
+  await telecharger.click();
+  await expect(page.locator(".toast")).toHaveText("Enregistré dans Téléchargements : fiche-premiers-pas.pdf");
+  await expect(carte).toContainText("Enregistré · Afficher dans le dossier");
+  // Le même fichier une seconde fois : un nouveau nom, le premier reste.
+  await telecharger.click();
+  await expect(page.locator(".toast")).toHaveText("Enregistré dans Téléchargements : fiche-premiers-pas (1).pdf");
+  // L'image s'enregistre aussi depuis la visionneuse ; le fichier refusé n'a pas de bouton.
+  await conversation.getByRole("button", { name: "Ouvrir plan-de-bascule.png" }).click();
+  await page.getByRole("dialog", { name: "plan-de-bascule.png" }).getByRole("button", { name: "Télécharger" }).click();
+  await expect(page.locator(".toast")).toHaveText("Enregistré dans Téléchargements : plan-de-bascule.png");
+  await page.keyboard.press("Escape");
+  await expect(conversation.locator(".attachment.blocked").getByRole("button")).toHaveCount(0);
+});

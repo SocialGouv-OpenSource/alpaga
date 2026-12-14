@@ -16,6 +16,15 @@
 //!
 //! La page ne connaît que l'identifiant de l'événement : les clés des fichiers
 //! restent dans le moteur, en mémoire, et sont oubliées à la déconnexion.
+//!
+//! Une pièce jointe saine s'enregistre dans Téléchargements, comme dans un
+//! navigateur, sans jamais écraser un fichier existant (#144).
+
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use matrix_sdk::{
     HttpError, RumaApiError,
@@ -62,6 +71,11 @@ pub enum Verdict {
 pub(super) struct MediaFiles {
     source: MediaSource,
     thumbnail: Option<MediaSource>,
+    /// Nom du fichier, tel que l'envoyeur l'a donné.
+    name: String,
+    /// Pièce jointe envoyée comme image (`m.image`) : la seule que le moteur
+    /// serve à la page pour l'afficher.
+    image: bool,
 }
 
 #[derive(Default)]
@@ -73,6 +87,9 @@ pub(super) struct Antivirus {
     verdicts: StdMutex<HashMap<String, Verdict>>,
     /// Clé publique du proxy.
     public_key: StdMutex<Option<Curve25519PublicKey>>,
+    /// Fichiers enregistrés dans Téléchargements (événement → chemin), pour
+    /// « Afficher dans le dossier ». La page ne connaît pas leur chemin.
+    saved: StdMutex<HashMap<String, PathBuf>>,
 }
 
 impl Antivirus {
@@ -88,13 +105,15 @@ impl Antivirus {
         self.files.lock().unwrap().clear();
         self.verdicts.lock().unwrap().clear();
         *self.public_key.lock().unwrap() = None;
+        self.saved.lock().unwrap().clear();
     }
 
     /// Essais : la pièce jointe d'un message, sans passer par une timeline.
     #[cfg(test)]
-    pub(super) fn remember_file(&self, event_id: &str, mxc: &str) {
+    pub(super) fn remember_file(&self, event_id: &str, mxc: &str, name: &str, image: bool) {
         let source = MediaSource::Plain(mxc.into());
-        self.files.lock().unwrap().insert(event_id.to_owned(), MediaFiles { source, thumbnail: None });
+        let files = MediaFiles { source, thumbnail: None, name: name.to_owned(), image };
+        self.files.lock().unwrap().insert(event_id.to_owned(), files);
     }
 
     fn files(&self, event_id: &str) -> Result<MediaFiles> {
@@ -160,32 +179,113 @@ impl MatrixService {
         self.antivirus.check(&client, &files).await
     }
 
-    /// Image d'un message, pour la page : sa vignette, sinon l'image
-    /// elle-même. Jamais sans le feu vert de l'antivirus.
-    pub async fn message_image(&self, event_id: &str) -> Result<Vec<u8>> {
+    /// Image d'un message, pour la page : sa vignette (sinon l'image
+    /// elle-même), ou l'image entière (`full`, pour la visionneuse et la
+    /// copie). Jamais sans le feu vert de l'antivirus.
+    pub async fn message_image(&self, event_id: &str, full: bool) -> Result<Vec<u8>> {
         let files = self.antivirus.files(EventId::parse(event_id)?.as_str())?;
+        if !files.image {
+            return Err(anyhow!("cette pièce jointe n'est pas une image"));
+        }
         let client = self.client().await?;
         if self.antivirus.check(&client, &files).await? != Verdict::Clean {
             return Err(anyhow!("image bloquée par l'antivirus de Tchap"));
         }
-        client.media().get_media_content(&preview(&files), true).await.context("téléchargement d'une image")
+        let request = if full {
+            MediaRequestParameters { source: files.source.clone(), format: MediaFormat::File }
+        } else {
+            preview(&files)
+        };
+        client.media().get_media_content(&request, true).await.context("téléchargement d'une image")
     }
+
+    /// Enregistre la pièce jointe d'un message dans Téléchargements, après le
+    /// feu vert de l'antivirus, sans écraser un fichier existant. Rend le nom
+    /// du fichier écrit (« rapport (1).pdf ») ; son chemin reste dans le moteur.
+    pub async fn media_save(&self, event_id: String) -> Result<String> {
+        let event_id = EventId::parse(&event_id)?;
+        let files = self.antivirus.files(event_id.as_str())?;
+        let client = self.client().await?;
+        if self.antivirus.check(&client, &files).await? != Verdict::Clean {
+            return Err(anyhow!("fichier bloqué par l'antivirus de Tchap"));
+        }
+        let request = MediaRequestParameters { source: files.source.clone(), format: MediaFormat::File };
+        let bytes = client.media().get_media_content(&request, true).await.context("téléchargement du fichier")?;
+        let path = write_new(&self.app.download_dir()?, &safe_name(&files.name), &bytes)?;
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        self.antivirus.saved.lock().unwrap().insert(event_id.to_string(), path);
+        Ok(name)
+    }
+
+    /// Montre dans son dossier le dernier fichier enregistré pour ce message.
+    pub fn media_reveal(&self, event_id: String) -> Result<()> {
+        let path =
+            self.antivirus.saved.lock().unwrap().get(&event_id).cloned().context("fichier pas encore enregistré")?;
+        self.app.reveal(&path)
+    }
+}
+
+/// Nom de fichier sûr : sans chemin, sans caractère de contrôle ni réservé,
+/// sans point au début (fichier caché) ni nom réservé de Windows ; « fichier »
+/// à défaut.
+fn safe_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let cleaned: String = base
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .collect();
+    let trimmed = cleaned.trim().trim_start_matches('.').trim_end_matches(['.', ' ']);
+    let mut name: String = trimmed.chars().take(160).collect();
+    // CON, NUL, COM1… restent réservés sous Windows, même avec une extension.
+    let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let numbered =
+        stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit();
+    if numbered || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        name.insert(0, '_');
+    }
+    if name.is_empty() { "fichier".to_owned() } else { name }
+}
+
+/// Écrit `bytes` dans `dir` sous ce nom, ou « nom (1).ext », « nom (2).ext »…
+/// si le nom est pris : jamais par-dessus un fichier existant (création exclusive).
+fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
+    fs::create_dir_all(dir).context("dossier Téléchargements inaccessible")?;
+    let (stem, ext) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    };
+    for n in 0..1000 {
+        let path = dir.join(if n == 0 { name.to_owned() } else { format!("{stem} ({n}){ext}") });
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(bytes) {
+                    let _ = fs::remove_file(&path);
+                    return Err(error).context("écriture du fichier");
+                }
+                return Ok(path);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error).context("création du fichier"),
+        }
+    }
+    Err(anyhow!("trop de fichiers du même nom dans Téléchargements"))
 }
 
 /// Fichiers de la pièce jointe d'un message (image, fichier, vidéo, son).
 fn files_of(event: &EventTimelineItem) -> Option<MediaFiles> {
     let TimelineItemContent::MsgLike(msg) = event.content() else { return None };
     let MsgLikeKind::Message(message) = &msg.kind else { return None };
-    let (source, thumbnail) = match message.msgtype() {
+    let (source, thumbnail, name, image) = match message.msgtype() {
         MessageType::Image(content) => {
-            (&content.source, content.info.as_ref().and_then(|info| info.thumbnail_source.clone()))
+            let thumbnail = content.info.as_ref().and_then(|info| info.thumbnail_source.clone());
+            (&content.source, thumbnail, content.filename(), true)
         }
-        MessageType::File(content) => (&content.source, None),
-        MessageType::Video(content) => (&content.source, None),
-        MessageType::Audio(content) => (&content.source, None),
+        MessageType::File(content) => (&content.source, None, content.filename(), false),
+        MessageType::Video(content) => (&content.source, None, content.filename(), false),
+        MessageType::Audio(content) => (&content.source, None, content.filename(), false),
         _ => return None,
     };
-    Some(MediaFiles { source: source.clone(), thumbnail })
+    Some(MediaFiles { source: source.clone(), thumbnail, name: name.to_owned(), image })
 }
 
 /// Ce que la page affiche d'une image : la vignette de l'envoyeur ; à défaut,
@@ -439,7 +539,37 @@ mod tests {
     }
 
     fn file(source: MediaSource) -> MediaFiles {
-        MediaFiles { source, thumbnail: None }
+        MediaFiles { source, thumbnail: None, name: "fichier.pdf".to_owned(), image: false }
+    }
+
+    fn image(source: MediaSource, thumbnail: Option<MediaSource>) -> MediaFiles {
+        MediaFiles { source, thumbnail, name: "image.png".to_owned(), image: true }
+    }
+
+    #[test]
+    fn safe_file_names() {
+        assert_eq!(safe_name("rapport.pdf"), "rapport.pdf");
+        assert_eq!(safe_name("../../etc/passwd"), "passwd");
+        assert_eq!(safe_name("C:\\Users\\x\\note.txt"), "note.txt");
+        assert_eq!(safe_name(".bashrc"), "bashrc");
+        assert_eq!(safe_name("a:b*c?.txt"), "a_b_c_.txt");
+        assert_eq!(safe_name("ligne\nsuivante.txt"), "ligne_suivante.txt");
+        assert_eq!(safe_name("nul.txt"), "_nul.txt");
+        assert_eq!(safe_name("COM1"), "_COM1");
+        assert_eq!(safe_name("  "), "fichier");
+    }
+
+    #[test]
+    fn copies_are_numbered() {
+        let dir = std::env::temp_dir().join(format!("alpaga-telechargements-{}", std::process::id()));
+        let first = write_new(&dir, "plan.png", b"1").unwrap();
+        assert_eq!(write_new(&dir, "plan.png", b"2").unwrap(), dir.join("plan (1).png"));
+        assert_eq!(write_new(&dir, "plan.png", b"3").unwrap(), dir.join("plan (2).png"));
+        write_new(&dir, "LISEZ-MOI", b"4").unwrap();
+        assert_eq!(write_new(&dir, "LISEZ-MOI", b"5").unwrap(), dir.join("LISEZ-MOI (1)"));
+        // Le premier fichier n'a pas été écrasé.
+        assert_eq!(fs::read(&first).unwrap(), b"1");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     async fn answer(server: &MatrixMockServer, media_id: &str, status: u16, body: Value) {
@@ -473,8 +603,8 @@ mod tests {
             assert_eq!(antivirus.check(&client, &file(plain(refused))).await.unwrap(), Verdict::Blocked, "{refused}");
         }
         // Une vignette refusée bloque l'image entière.
-        let image = MediaFiles { source: plain("sain"), thumbnail: Some(plain("virus")) };
-        assert_eq!(antivirus.check(&client, &image).await.unwrap(), Verdict::Blocked);
+        let with_thumbnail = image(plain("sain"), Some(plain("virus")));
+        assert_eq!(antivirus.check(&client, &with_thumbnail).await.unwrap(), Verdict::Blocked);
         // Analyse impossible : pas de verdict, et rien de retenu.
         assert!(antivirus.check(&client, &file(plain("absent"))).await.is_err());
         assert!(!antivirus.verdicts.lock().unwrap().contains_key("mxc://example.org/absent"));
@@ -555,16 +685,16 @@ mod tests {
         let thumbnail = MediaSource::Plain(OwnedMxcUri::from("mxc://example.org/vignette"));
         let encrypted = MediaSource::Encrypted(Box::new(encrypted_file()));
 
-        let with_thumbnail = preview(&MediaFiles { source: plain.clone(), thumbnail: Some(thumbnail) });
+        let with_thumbnail = preview(&image(plain.clone(), Some(thumbnail)));
         assert_eq!(mxc_of(&with_thumbnail.source), "mxc://example.org/vignette");
         assert!(matches!(with_thumbnail.format, MediaFormat::File));
 
         // Image en clair : le serveur en fait une vignette.
-        let server = preview(&MediaFiles { source: plain, thumbnail: None });
+        let server = preview(&image(plain, None));
         assert!(matches!(server.format, MediaFormat::Thumbnail(_)));
 
         // Image chiffrée sans vignette : le serveur ne peut pas la réduire.
-        let whole = preview(&MediaFiles { source: encrypted, thumbnail: None });
+        let whole = preview(&image(encrypted, None));
         assert_eq!(mxc_of(&whole.source), "mxc://example.org/chiffre");
         assert!(matches!(whole.format, MediaFormat::File));
     }

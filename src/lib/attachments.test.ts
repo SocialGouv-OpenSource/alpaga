@@ -1,5 +1,15 @@
-import { describe, expect, it } from "vitest";
-import { captionOf, fileMeta, fileType, forgetVerdicts, formatSize, imageBox, knownVerdict, scanAttachment } from "./attachments";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  captionOf,
+  copyImage,
+  fileMeta,
+  fileType,
+  forgetVerdicts,
+  formatSize,
+  imageBox,
+  knownVerdict,
+  scanAttachment,
+} from "./attachments";
 import type { Attachment, Message, MediaVerdict } from "./types";
 
 const file = (over: Partial<Attachment> = {}): Attachment => ({
@@ -71,5 +81,51 @@ describe("pièces jointes", () => {
     expect(knownVerdict("$b")).toBeUndefined();
     fail = false;
     await expect(scanAttachment("$b", scan)).resolves.toBe("clean");
+  });
+});
+
+describe("copier l’image", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  it("écrit dans le presse-papiers dès le clic, avant que l’image n’arrive du moteur", async () => {
+    // WebKit n’accepte l’écriture que pendant le geste de l’utilisateur : elle part avec l’image à venir.
+    type Item = { data: Record<string, Promise<Blob>> };
+    const write = vi.fn(async (items: Item[]) => {
+      await items[0].data["image/png"];
+    });
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        constructor(public data: Record<string, Promise<Blob>>) {}
+      },
+    );
+    Object.defineProperty(navigator, "clipboard", { value: { write }, configurable: true });
+    let arrive: (bytes: ArrayBuffer) => void = () => {};
+    const done = copyImage(() => new Promise((resolve) => (arrive = resolve)));
+    expect(write).toHaveBeenCalledTimes(1);
+
+    // Un PNG passe tel quel.
+    arrive(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10]).buffer);
+    await done;
+    const png = await write.mock.calls[0][0][0].data["image/png"];
+    expect(png.type).toBe("image/png");
+    expect(png.size).toBe(6);
+  });
+
+  it("un échec du moteur fait échouer la copie", async () => {
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        constructor(public data: Record<string, Promise<Blob>>) {}
+      },
+    );
+    const write = async (items: { data: Record<string, Promise<Blob>> }[]) => {
+      await items[0].data["image/png"];
+    };
+    Object.defineProperty(navigator, "clipboard", { value: { write }, configurable: true });
+    await expect(copyImage(() => Promise.reject(new Error("image bloquée")))).rejects.toThrow("image bloquée");
   });
 });
