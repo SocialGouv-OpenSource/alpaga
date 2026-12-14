@@ -67,7 +67,7 @@ Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation pa
   - `aguets` penché par-dessus la carte de connexion, sur ordinateur ;
   - `cafe`, `casque`, `lunettes`, `ordinateur` et `perplexe` dans les états vides, au-dessus de la phrase qui dit quoi faire (`EmptyState`, dans `src/components/ui.tsx`).
   - Ces poses viennent des dessins du site (dépôt `alpaga-website`, 224 px) ; `icone` reste celle de l’icône de l’app.
-- **Couleurs** : thème clair blanc et gris. L’accent violet de l’icône, `#7044c8` en clair et `#7a54dc` en sombre (`--primary`, dans `src/styles.css`), marque les liens, la sélection et le focus. Les boutons principaux restent bleus pour le moment (`--btn`).
+- **Couleurs** : thème clair blanc et gris. L’accent violet de l’icône, `#7044c8` en clair et `#7a54dc` en sombre (`--primary`, dans `src/styles.css`), marque les liens, la sélection, le focus et les boutons principaux (`--btn`).
 - **Icône de l’app** : l’alpaga sur un carré violet, dans toutes les tailles et formats du Mac et de Windows (`src-tauri/icons/`).
 - **Barre des menus (Mac) et zone de notification (Windows)** : l’alpaga de profil, dessiné dans `src-tauri/icons/tray/profil.svg` et embarqué en images brutes RGBA (`src-tauri/src/icons.rs`). Les PNG voisins servent seulement à voir ces images.
 - **Téléphones** : icônes et écran de lancement, voir [Version mobile](#version-mobile-ios-et-android).
@@ -77,6 +77,8 @@ Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation pa
 Les installateurs se téléchargent sur le [site d’Alpaga](https://socialgouv-opensource.github.io/alpaga-website/) ou sur la [page des versions](https://github.com/SocialGouv-OpenSource/alpaga-website/releases) du dépôt public `alpaga-website`, sans compte GitHub.
 
 Les nouveautés de chaque version sont décrites dans les [notes de version](CHANGELOG.md).
+
+Pour les agents, le [guide d’Alpaga](docs/guide.md) explique l’installation, la connexion et l’usage au quotidien.
 
 Les installateurs ne portent pas encore de signature reconnue par macOS ou Windows : au premier lancement, le système demande une confirmation.
 
@@ -135,7 +137,7 @@ Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie
   `npm run test:navigateurs` les lance seuls, build compris. Sur Mac, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) : un changement voulu de l’aspect les met à jour, avec DESIGN (`npx playwright test captures --update-snapshots`, après le build ; voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
 - le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test`.
 
-Les minutes de CI sont comptées : les PR ne lancent aucun workflow. Le workflow « Vérifications » (`.github/workflows/checks.yml`) fait les mêmes vérifications sous Linux, sauf les essais dans les navigateurs, seulement à la demande (onglet Actions, « Run workflow »). clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Chaque lundi, il cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
+Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run verifier` sous Linux. Il tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Les captures de référence ne se comparent que sur Mac. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
 
 Une PR qui change ce que voient les agents le décrit pour eux, en une phrase simple, dans sa description. RELEASE la reprend dans le commit de fusion (ligne « Pour les agents : … »), puis rassemble ces lignes dans les [notes de version](CHANGELOG.md) à chaque version. Aucune PR ne modifie `CHANGELOG.md` : chaque fusion mettrait les suivantes en conflit.
 
@@ -372,4 +374,8 @@ src-tauri/src/            Moteur (Rust)
 - **Liens.** Les liens web s’ouvrent dans le navigateur du système, jamais dans l’application. Seuls les liens Tchap vers un canal ou une personne restent dans Alpaga, qui ouvre la conversation.
 - **Images.** L’interface n’affiche que les images servies par l’application elle-même (avatars passés par le moteur, photos choisies sur l’ordinateur), plus le logo publié par Tchap dans l’aperçu de la signature mail. Une nouvelle photo de profil est recadrée et réduite sur l’ordinateur : seule l’image recadrée part vers Tchap.
 
-Constats détaillés des revues de sécurité : [docs/securite.md](docs/securite.md). Données personnelles traitées, et où : [docs/donnees-personnelles.md](docs/donnees-personnelles.md).
+Pour signaler une faille, en privé : [SECURITY.md](SECURITY.md). Ce qu’Alpaga protège, contre qui, et comment : [docs/modele-de-menaces.md](docs/modele-de-menaces.md). Constats détaillés des revues de sécurité : [docs/securite.md](docs/securite.md). Données personnelles traitées, et où : [docs/donnees-personnelles.md](docs/donnees-personnelles.md).
+
+## Licence
+
+Le code d’Alpaga est publié sous [licence MIT](LICENSE), © 2026 Direction du numérique des ministères sociaux (DNUM).
