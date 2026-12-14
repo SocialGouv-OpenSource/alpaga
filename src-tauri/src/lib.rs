@@ -92,11 +92,7 @@ async fn verification_cancel(service: Service<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn logout(app: AppHandle, service: Service<'_>) -> Result<(), String> {
-    // Téléphone : la dernière copie partagée part avec la session (#336).
-    if let Ok(dir) = export_dir(&app) {
-        matrix::antivirus::clear_exports(&dir);
-    }
+async fn logout(service: Service<'_>) -> Result<(), String> {
     service.inner().clone().logout().await.map_err(fail)
 }
 
@@ -171,8 +167,8 @@ async fn media_reveal(service: Service<'_>, event_id: String) -> Result<(), Stri
 }
 
 /// Téléphone : dossier des copies à partager (#336), dans le cache de l'app,
-/// hors des sauvegardes. Vidé au lancement, à la déconnexion et avant chaque
-/// nouvelle copie.
+/// hors des sauvegardes. Vidé au lancement, à la fin de la session (le moteur
+/// le retient) et avant chaque nouvelle copie.
 fn export_dir(app: &AppHandle) -> anyhow::Result<std::path::PathBuf> {
     Ok(app.path().app_cache_dir()?.join("partage"))
 }
@@ -182,9 +178,17 @@ fn export_dir(app: &AppHandle) -> anyhow::Result<std::path::PathBuf> {
 /// dans Téléchargements.
 #[tauri::command]
 async fn media_export(app: AppHandle, service: Service<'_>, event_id: String) -> Result<String, String> {
-    let dir = export_dir(&app).map_err(fail)?;
-    let path = service.inner().clone().media_export(event_id, &dir).await.map_err(fail)?;
-    Ok(path.to_string_lossy().into_owned())
+    #[cfg(target_os = "android")]
+    {
+        let dir = export_dir(&app).map_err(fail)?;
+        let path = service.inner().clone().media_export(event_id, &dir).await.map_err(fail)?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, service, event_id);
+        Err("copie à partager réservée à Android".into())
+    }
 }
 
 /// iPhone : la feuille de partage d'iOS pour la pièce jointe d'un message

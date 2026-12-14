@@ -92,6 +92,9 @@ pub(super) struct Antivirus {
     /// Fichiers enregistrés dans Téléchargements (événement → chemin), pour
     /// « Afficher dans le dossier ». La page ne connaît pas leur chemin.
     saved: StdMutex<HashMap<String, PathBuf>>,
+    /// Téléphone : dossier des copies à partager de cette session (#336),
+    /// vidé à sa fin, quelle qu'elle soit (`clear`).
+    exports: StdMutex<Option<PathBuf>>,
 }
 
 impl Antivirus {
@@ -108,6 +111,18 @@ impl Antivirus {
         self.verdicts.lock().unwrap().clear();
         *self.public_key.lock().unwrap() = None;
         self.saved.lock().unwrap().clear();
+        // Déconnexion, session fermée depuis Tchap web, jeton refusé : une
+        // copie en clair ne reste pas sur un téléphone perdu (#336).
+        let exports = self.exports.lock().unwrap().take();
+        if let Some(dir) = exports {
+            clear_exports(&dir);
+        }
+    }
+
+    /// Essais : une copie à partager faite pendant la session.
+    #[cfg(test)]
+    pub(super) fn remember_exports(&self, dir: &Path) {
+        *self.exports.lock().unwrap() = Some(dir.to_path_buf());
     }
 
     /// Essais : la pièce jointe d'un message, sans passer par une timeline.
@@ -221,6 +236,7 @@ impl MatrixService {
         let event_id = EventId::parse(&event_id)?;
         let (files, bytes) = self.clean_file(&event_id).await?;
         clear_exports(dir);
+        *self.antivirus.exports.lock().unwrap() = Some(dir.to_path_buf());
         fs::create_dir_all(dir).context("dossier des copies à partager inaccessible")?;
         write_new(dir, &safe_name(&files.name), &bytes)
     }
@@ -246,7 +262,7 @@ impl MatrixService {
 }
 
 /// Téléphone : vide le dossier des copies à partager (#336), au lancement, à la
-/// déconnexion et avant chaque nouvelle copie.
+/// fin de la session et avant chaque nouvelle copie.
 pub(crate) fn clear_exports(dir: &Path) {
     if let Err(error) = fs::remove_dir_all(dir)
         && error.kind() != std::io::ErrorKind::NotFound
