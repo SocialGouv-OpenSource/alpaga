@@ -334,6 +334,14 @@ export const IconSend = ({ size }: P) => (
     <path d="m22 2-7 20-4-9-9-4z" />
   </Icon>
 );
+export const IconSmile = ({ size }: P) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+    <path d="M9 9h.01" />
+    <path d="M15 9h.01" />
+  </Icon>
+);
 /** Épingle : tête et pointe. */
 export const IconPin = ({ size }: P) => (
   <Icon size={size}>

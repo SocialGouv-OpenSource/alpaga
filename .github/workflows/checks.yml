@@ -57,6 +57,45 @@ jobs:
       - name: cargo audit
         run: cargo audit --file src-tauri/Cargo.lock
 
+  # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
+  # Mac : clippy le vérifie ici pour la cible de l'iPhone, sur un runner macOS, dont Xcode
+  # compile aussi le code Swift des greffons de Tauri. Rien n'est signé ni construit.
+  iphone:
+    name: Code de l'iPhone (clippy)
+    if: github.event_name != 'schedule'
+    runs-on: macos-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    env:
+      # Sans informations de débogage : compilation plus rapide, cache plus petit.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+        with:
+          targets: aarch64-apple-ios
+          components: clippy
+
+      # Seul un lancement sur main enregistre le cache ; les autres le relisent.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # La version minimale d'iOS de l'app, que la CLI de Tauri donne aussi au code C et
+      # Swift des dépendances.
+      - name: Version minimale d'iOS
+        run: echo "IPHONEOS_DEPLOYMENT_TARGET=$(jq -er .bundle.iOS.minimumSystemVersion src-tauri/tauri.ios.conf.json)" >> "$GITHUB_ENV"
+
+      # Sans la CLI de Tauri, l'app se compile en mode développement : l'interface n'est pas
+      # embarquée, ni npm ni le build de Vite ne sont nécessaires.
+      - name: clippy pour l'iPhone, avertissements refusés
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --all-targets --locked -- -D warnings
+
   verifier:
     name: npm run verifier
     if: github.event_name != 'schedule'
