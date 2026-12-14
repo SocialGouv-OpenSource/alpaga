@@ -839,6 +839,12 @@ button:disabled {
   border-radius: 0 3px 3px 0;
   background: var(--link);
 }
+/* Canal coupé : cloche barrée, discrète. */
+.srow-mute {
+  flex: none;
+  display: flex;
+  color: var(--muted);
+}
 .section {
   margin-top: 16px;
 }

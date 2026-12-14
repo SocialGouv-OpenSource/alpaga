@@ -14,6 +14,7 @@ export function channelRowLabel(c: Channel, external: boolean | null): string {
   if (c.kind === "invite") parts.push("sur invitation");
   else if (c.kind === "forum") parts.push("forum public");
   if (external) parts.push("externes autorisés");
+  if (c.notify === "mute") parts.push("notifications coupées");
   if (c.invited) parts.push("invitation à rejoindre");
   else if (c.mentions > 0) parts.push(plural(c.mentions, "mention", "mentions"));
   else if (c.unreadCount) parts.push(plural(c.unreadCount, "non lu", "non lus"));

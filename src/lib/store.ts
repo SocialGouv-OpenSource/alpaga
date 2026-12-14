@@ -21,6 +21,7 @@ import type {
   NewChannel,
   Person,
   NotificationPrefs,
+  NotifyMode,
   ParticipatedThread,
   ParticipatedUpdate,
   PinsUpdate,
@@ -1539,21 +1540,30 @@ function placed(c: Channel, target: Placement): Channel {
   return { ...free, section: target };
 }
 
+/** Le canal une fois ses notifications réglées : coupé, il n’a plus ni non-lu ni mention. */
+function notified(c: Channel, mode: NotifyMode | null): Channel {
+  return mode === "mute" ? { ...c, notify: mode, unread: false, mentions: 0 } : { ...c, notify: mode };
+}
+
 /**
  * Changements envoyés à Tchap : l’écran les montre aussitôt, et les garde
  * jusqu’à ce que la synchronisation les rapporte.
  */
 const pendingPlaces = new Map<string, { target: Placement; token: object }>();
+const pendingNotify = new Map<string, { mode: NotifyMode | null; token: object }>();
 let pendingLayout: { sections: Section[]; sectionOrder: string[]; token: object } | null = null;
 const SETTLE_MS = 1500;
 
 function withPending(update: RoomsUpdate): Partial<State> {
-  const channels = pendingPlaces.size
-    ? update.channels.map((c) => {
-        const pending = pendingPlaces.get(c.id);
-        return pending ? placed(c, pending.target) : c;
-      })
-    : update.channels;
+  const channels =
+    pendingPlaces.size || pendingNotify.size
+      ? update.channels.map((c) => {
+          const place = pendingPlaces.get(c.id);
+          const chosen = pendingNotify.get(c.id);
+          const shown = place ? placed(c, place.target) : c;
+          return chosen ? notified(shown, chosen.mode) : shown;
+        })
+      : update.channels;
   return {
     teams: update.teams,
     channels,
@@ -1588,6 +1598,36 @@ export async function placeChannel(roomId: string, target: Placement) {
     await resyncRooms();
   }
 }
+
+/**
+ * Notifications d’un canal : tous les messages, mentions et mots-clés, aucune,
+ * ou le réglage par défaut du compte (`null`). Le choix vaut aussi dans Tchap
+ * web et sur le téléphone.
+ */
+export async function setNotifyMode(roomId: string, mode: NotifyMode | null) {
+  const token = {};
+  pendingNotify.set(roomId, { mode, token });
+  setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? notified(c, mode) : c)) }));
+  const release = () => {
+    if (pendingNotify.get(roomId)?.token === token) pendingNotify.delete(roomId);
+  };
+  try {
+    await backend.setNotifyMode(roomId, mode);
+    window.setTimeout(release, SETTLE_MS);
+  } catch (e) {
+    release();
+    notify(`Réglage des notifications impossible : ${errorText(e)}`);
+    await resyncRooms();
+  }
+}
+
+/** Choix des notifications d’un canal, dans l’ordre des menus (bureau et mobile). */
+export const NOTIFY_CHOICES: { mode: NotifyMode | null; label: string }[] = [
+  { mode: null, label: "Par défaut" },
+  { mode: "all", label: "Tous les messages" },
+  { mode: "mentions", label: "Mentions et mots-clés" },
+  { mode: "mute", label: "Aucune" },
+];
 
 async function changeLayout(sections: Section[], sectionOrder: string[], save: () => Promise<unknown>) {
   const token = {};

@@ -1,6 +1,7 @@
 // Logique du store, sans Tauri ni navigateur : équipes et canaux, fils et
-// « Mes fils », messages chargés, sections, puis en mode démo un parcours et la
-// confirmation avant de supprimer un message.
+// « Mes fils », messages chargés, sections, puis en mode démo un parcours, la
+// confirmation avant de supprimer un message et le réglage des notifications
+// d'un canal.
 // Données fictives uniquement.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +24,7 @@ import {
   savedKey,
   sectionHome,
   sectionOrderOf,
+  setNotifyMode,
   teamLabel,
   toggleSaved,
   type State,
@@ -46,6 +48,7 @@ const channel = (over: Partial<Channel>): Channel => ({
   unreadThreads: [],
   favourite: false,
   lowPriority: false,
+  notify: null,
   invited: false,
   order: 0,
   section: null,
@@ -242,6 +245,23 @@ describe("mode démo", () => {
     expect(getState().saved.map((x) => x.key)).toContain(savedKey(first));
     toggleSaved("migration", null, first);
     expect(getState().saved.map((x) => x.key)).not.toContain(savedKey(first));
+  });
+
+  it("coupe un canal : ni non-lu ni mention, aussitôt puis à la mise à jour ; le réglage par défaut les rend", async () => {
+    await settle(enterDemo());
+    const incidents = () => getState().channels.find((c) => c.id === "incidents");
+    expect(incidents()).toMatchObject({ notify: null, unread: true, mentions: 1 });
+
+    const muting = setNotifyMode("incidents", "mute");
+    // Avant même la réponse du moteur.
+    expect(incidents()).toMatchObject({ notify: "mute", unread: false, mentions: 0 });
+    await settle(muting);
+    expect(incidents()).toMatchObject({ notify: "mute", unread: false, mentions: 0 });
+
+    await settle(setNotifyMode("incidents", "all"));
+    expect(incidents()).toMatchObject({ notify: "all", unread: true, mentions: 1 });
+    await settle(setNotifyMode("incidents", null));
+    expect(incidents()).toMatchObject({ notify: null, unread: true, mentions: 1 });
   });
 
   it("supprime un message seulement après la confirmation", async () => {
