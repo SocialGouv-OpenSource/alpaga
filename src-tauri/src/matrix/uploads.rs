@@ -216,6 +216,11 @@ impl MatrixService {
             }
         };
         result.context("fichier refusé par le serveur")?;
+        // La dernière avancée part toujours : un petit fichier peut être parti
+        // avant que le SDK en donne une seule.
+        if last != Some(100) {
+            let _ = self.app.emit("upload-progress", Progress { id: &upload.id, percent: 100 });
+        }
         Ok(SendOutcome::Sent)
     }
 }

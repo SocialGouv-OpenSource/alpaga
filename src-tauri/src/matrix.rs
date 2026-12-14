@@ -280,6 +280,10 @@ pub struct MatrixService {
     thread_marks: StdMutex<HashMap<String, u64>>,
     /// Canaux dont la mise à jour des fils est déjà programmée.
     threads_due: StdMutex<HashSet<String>>,
+    /// Envois des timelines à la page, un à la fois, du calcul à l'envoi : un
+    /// envoi calculé avant une mise à jour (nombre de réponses d'un fil, noms)
+    /// ne part jamais après celui qui en tient compte.
+    emitting: StdMutex<()>,
     /// Fils relevés dans les événements de chaque salon (racines) : le SDK
     /// compte leurs non-lus à part, sans savoir les lister.
     known_threads: StdMutex<HashMap<String, HashSet<OwnedEventId>>>,
@@ -323,6 +327,7 @@ impl MatrixService {
             thread_roots_asked: StdMutex::new(HashSet::new()),
             thread_marks: StdMutex::new(HashMap::new()),
             threads_due: StdMutex::new(HashSet::new()),
+            emitting: StdMutex::new(()),
             known_threads: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
@@ -1490,13 +1495,11 @@ impl MatrixService {
             let counts = room.unread_notification_counts();
             let name =
                 room.cached_display_name().map(|n| n.to_string()).or_else(|| room.name()).unwrap_or_else(|| id.clone());
-            // Sans caractère visible, un libellé neutre (#381) : la rangée, l'en-tête
-            // et le titre de la fenêtre disent quelque chose.
-            let direct = matches!(kind, "dm" | "group");
-            let name = notifications::named(
-                name,
-                if direct { notifications::UNNAMED_DIRECT } else { notifications::UNNAMED_CHANNEL },
-            );
+            // Sans caractère visible : le nom de l'autre personne pour un message
+            // direct à deux (#436), un libellé neutre sinon (#381). La rangée,
+            // l'en-tête et le titre de la fenêtre disent quelque chose.
+            let direct: Vec<String> = targets.iter().map(|target| target.as_str().to_owned()).collect();
+            let name = notifications::room_label(name, false, &direct);
             let peer = if targets.len() == 1 { targets.iter().next().map(|t| t.as_str().to_owned()) } else { None };
             // Message direct sans avatar propre : celui de l'autre personne.
             let mut avatar = room.avatar_url().map(|url| url.to_string());
@@ -2470,6 +2473,10 @@ impl MatrixService {
     }
 
     fn emit_timeline(self: &Arc<Self>, timeline: &Timeline, thread: Option<&str>, items: &Vector<Arc<TimelineItem>>) {
+        // Deux envois calculés en même temps, sur deux fils d'exécution, pouvaient
+        // partir dans le désordre : le dernier reçu par la page restait alors sans
+        // le nombre de réponses que le serveur venait de donner.
+        let _emitting = self.emitting.lock().unwrap();
         let room = timeline.room();
         let room_id = room.room_id().as_str();
         let own = room.own_user_id();

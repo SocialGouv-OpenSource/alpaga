@@ -876,7 +876,11 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .filter(|(name, _)| name == "upload-progress")
         .map(|(_, json)| json.clone())
         .collect();
-    assert!(progress.iter().any(|p| p["id"] == "u1"), "avancée du fichier : {progress:?}");
+    // Chaque fichier parti a sa dernière avancée, à 100 %, même trop petit pour
+    // que le SDK en donne une en route ; un fichier refusé n'en a aucune.
+    for id in ["u1", "u2", "u4", "u5", "u6", "u8"] {
+        assert!(progress.iter().any(|p| p["id"] == id && p["percent"] == 100), "avancée de {id} : {progress:?}");
+    }
     assert!(progress.iter().all(|p| p["id"] != "u3"), "avancée d'un fichier refusé : {progress:?}");
     assert!(progress.iter().all(|p| p["id"] != "u7"), "avancée d'un fichier retenu : {progress:?}");
 }

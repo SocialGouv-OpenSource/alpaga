@@ -42,6 +42,8 @@ use tauri_plugin_notification::NotificationExt;
 #[cfg(desktop)]
 use crate::icons;
 use crate::model::{NotifyMode, RoomsUpdate};
+// Caractères invisibles et contrôles du sens d'écriture : une seule liste (#448).
+use crate::texte::{invisible, is_direction_control};
 
 #[cfg(desktop)]
 const TRAY: &str = "main";
@@ -730,12 +732,6 @@ fn clean(body: &str) -> String {
     if text.chars().count() > 200 { format!("{}…", text.chars().take(199).collect::<String>()) } else { text }
 }
 
-/// Caractère qui marque, force ou isole le sens d'écriture : U+061C, U+200E,
-/// U+200F, U+202A à U+202E et U+2066 à U+2069 (#334).
-fn is_direction_control(c: char) -> bool {
-    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-}
-
 /// Le texte sans ses caractères de contrôle du sens d'écriture. Une
 /// notification du système ne sait pas isoler un morceau de son texte : venus
 /// d'un nom, d'un salon ou d'un message, ces caractères y mettraient le reste
@@ -778,38 +774,6 @@ pub(crate) fn readable(name: &str) -> bool {
     name.chars().any(|c| !invisible(c))
 }
 
-/// Caractère qui ne s'affiche pas, ou seulement comme un blanc : espaces,
-/// contrôles du sens d'écriture, caractères « Default_Ignorable_Code_Point »
-/// d'Unicode (U+200B, U+2060, U+FEFF…), et ceux qui se dessinent comme un
-/// blanc (U+3164, U+115F, U+1160, U+FFA0, U+2800).
-fn invisible(c: char) -> bool {
-    c.is_whitespace()
-        || is_direction_control(c)
-        || matches!(
-            c,
-            // Default_Ignorable_Code_Point (Unicode 16, DerivedCoreProperties.txt).
-            '\u{00AD}'
-                | '\u{034F}'
-                | '\u{061C}'
-                | '\u{115F}'..='\u{1160}'
-                | '\u{17B4}'..='\u{17B5}'
-                | '\u{180B}'..='\u{180F}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'..='\u{206F}'
-                | '\u{3164}'
-                | '\u{FE00}'..='\u{FE0F}'
-                | '\u{FEFF}'
-                | '\u{FFA0}'
-                | '\u{FFF0}'..='\u{FFF8}'
-                | '\u{1BCA0}'..='\u{1BCA3}'
-                | '\u{1D173}'..='\u{1D17A}'
-                | '\u{E0000}'..='\u{E0FFF}'
-                // Blancs dessinés : remplissage de hangeul, braille vide.
-                | '\u{2800}'
-        )
-}
-
 /// Libellés neutres d'un lieu sans nom lisible (#381).
 pub(crate) const UNNAMED_CHANNEL: &str = "Canal sans nom";
 pub(crate) const UNNAMED_DIRECT: &str = "Conversation sans nom";
@@ -820,6 +784,23 @@ pub(crate) fn named(name: String, unnamed: &str) -> String {
     if readable(&name) { name } else { unnamed.to_owned() }
 }
 
+/// Le nom d'un salon, s'il a un caractère visible. Sinon : pour un message
+/// direct à deux (`direct`, les personnes visées), le nom de l'autre personne,
+/// tiré de son identifiant (#436) ; pour une conversation de groupe, une équipe
+/// ou un canal, un libellé neutre (#381). La liste des salons, l'en-tête et les
+/// bannières disent ainsi la même chose.
+pub(crate) fn room_label(name: String, space: bool, direct: &[String]) -> String {
+    if readable(&name) {
+        return name;
+    }
+    match direct {
+        [peer] => crate::matrix::person_name(None, peer),
+        [] if space => UNNAMED_TEAM.to_owned(),
+        [] => UNNAMED_CHANNEL.to_owned(),
+        _ => UNNAMED_DIRECT.to_owned(),
+    }
+}
+
 /// Nom de l'auteur dans la bannière : son nom dans le salon, sinon celui tiré
 /// de son identifiant ([`crate::matrix::person_name`]).
 async fn member_name(room: &Room, user_id: &UserId) -> String {
@@ -827,15 +808,11 @@ async fn member_name(room: &Room, user_id: &UserId) -> String {
     crate::matrix::person_name(member.as_ref().and_then(|member| member.display_name()), user_id.as_str())
 }
 
-/// Nom du salon dans la bannière.
+/// Nom du salon dans la bannière, comme dans la liste des salons.
 async fn room_name(room: &Room) -> String {
     let name = room.display_name().await.map(|name| name.to_string()).unwrap_or_else(|_| "Alpaga".to_owned());
-    place_name(name, room.is_space())
-}
-
-/// Le nom d'un canal ou d'une équipe ; sans rien de lisible, un libellé neutre.
-fn place_name(name: String, space: bool) -> String {
-    named(name, if space { UNNAMED_TEAM } else { UNNAMED_CHANNEL })
+    let direct: Vec<String> = room.direct_targets().iter().map(|target| target.as_str().to_owned()).collect();
+    room_label(name, room.is_space(), &direct)
 }
 
 fn now_ms() -> u64 {
@@ -1074,7 +1051,7 @@ mod tests {
         );
         // Message de canal, canal « U+2066 U+2069 ».
         assert_eq!(
-            compose(says(), "Julie", &place_name("\u{2066}\u{2069}".into(), false), false, false, true),
+            compose(says(), "Julie", &room_label("\u{2066}\u{2069}".into(), false, &[]), false, false, true),
             ("Canal sans nom".into(), "Julie\u{a0}: bonjour".into())
         );
         // Mention, auteur « U+200F ».
@@ -1084,18 +1061,18 @@ mod tests {
         );
         // Invitation, auteur « U+202E », canal « U+2068 U+2069 ».
         assert_eq!(
-            compose_invite(&person("\u{202E}"), &place_name("\u{2068}\u{2069}".into(), false), false, false),
+            compose_invite(&person("\u{202E}"), &room_label("\u{2068}\u{2069}".into(), false, &[]), false, false),
             ("Canal sans nom".into(), "Julie Martin vous invite à rejoindre ce canal".into())
         );
 
         // Invitation à une conversation privée, équipe sans nom lisible, nom
         // fait d'espaces.
         assert_eq!(compose_invite(&person("\u{202E}"), "", true, false).0, "Julie Martin");
-        assert_eq!(place_name(" \u{200E}\u{a0}".into(), true), "Équipe sans nom");
+        assert_eq!(room_label(" \u{200E}\u{a0}".into(), true, &[]), "Équipe sans nom");
         assert_eq!(person(" \u{a0} "), "Julie Martin");
         // Un nom lisible reste, ses contrôles retirés ensuite par la bannière.
         assert_eq!(person("\u{2067}سلمى\u{2069}"), "\u{2067}سلمى\u{2069}");
-        assert_eq!(place_name("DNU".into(), false), "DNU");
+        assert_eq!(room_label("DNU".into(), false, &[]), "DNU");
         // Sans nom : celui de l'identifiant. S'il n'a lui-même rien de
         // lisible, l'identifiant entier, dont le serveur reste visible.
         assert_eq!(crate::matrix::person_name(None, id), "Julie Martin");
@@ -1126,12 +1103,26 @@ mod tests {
         // Un emoji avec son sélecteur de variante reste lisible.
         assert!(readable("❤\u{FE0F}"));
         assert_eq!(named("\u{200B}".to_owned(), UNNAMED_DIRECT), "Conversation sans nom");
-        assert_eq!(place_name("\u{3164}".into(), true), "Équipe sans nom");
+        assert_eq!(room_label("\u{3164}".into(), true, &[]), "Équipe sans nom");
         // Une personne : le nom tiré de son identifiant.
         assert_eq!(
             crate::matrix::person_name(Some("\u{2800}\u{200B}"), "@julie.martin-dnu.fr:serveur"),
             "Julie Martin"
         );
+    }
+
+    /// Un salon sans nom lisible (#436) : pour un message direct à deux, le nom
+    /// de l'autre personne ; pour un groupe, un canal ou une équipe, un libellé
+    /// neutre. Un nom lisible reste tel quel.
+    #[test]
+    fn salon_sans_nom_selon_les_personnes_visees() {
+        let julie = "@julie.martin-dnu.fr:serveur".to_owned();
+        let karim = "@karim.benali-dnu.fr:serveur".to_owned();
+        assert_eq!(room_label("\u{202E}\u{200B}".into(), false, std::slice::from_ref(&julie)), "Julie Martin");
+        assert_eq!(room_label("\u{200B}".into(), false, &[julie.clone(), karim]), "Conversation sans nom");
+        assert_eq!(room_label("\u{2800}".into(), false, &[]), "Canal sans nom");
+        assert_eq!(room_label("\u{3164}".into(), true, &[]), "Équipe sans nom");
+        assert_eq!(room_label("Julie M.".into(), false, &[julie]), "Julie M.");
     }
 }
 

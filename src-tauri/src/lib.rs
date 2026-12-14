@@ -20,6 +20,7 @@ mod notifications;
 mod refresh;
 mod sections;
 mod storage;
+mod texte;
 #[cfg(test)]
 mod typographie_tests;
 
