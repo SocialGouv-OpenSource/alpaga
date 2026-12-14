@@ -18,7 +18,7 @@ export async function copyText(text: string): Promise<void> {
   area.select();
   const ok = document.execCommand("copy");
   area.remove();
-  if (!ok) throw new Error("La copie a échoué : sélectionnez le texte et copiez-le à la main.");
+  if (!ok) throw new Error("La copie a échoué : sélectionnez le texte et copiez-le à la main.");
 }
 
 /**
@@ -46,5 +46,5 @@ export async function copyRich(html: string, text: string, shown: HTMLElement | 
   selection.addRange(range);
   const ok = document.execCommand("copy");
   selection.removeAllRanges();
-  if (!ok) throw new Error("La copie a échoué : sélectionnez l’aperçu et copiez-le à la main.");
+  if (!ok) throw new Error("La copie a échoué : sélectionnez l’aperçu et copiez-le à la main.");
 }
