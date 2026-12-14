@@ -1,9 +1,10 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { captionOf } from "../lib/attachments";
 import { formatDay, formatRelative, formatTime, frenchList, plural, stripReplyFallback } from "../lib/format";
 import { RichBody, type MessageLink } from "../lib/markdown";
+import { onMessageListKey, useMessageList } from "../lib/messagelist";
 import {
   askDelete,
   canDelete,
@@ -335,14 +336,36 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
     ) : null;
   // Les lecteurs se placent à droite de la dernière ligne (fil ou réactions).
   const readers = m.readersCount > 0 ? <Readers m={m} /> : null;
+  // Sur le bureau, le message est un arrêt du clavier (#133, messagelist.ts) : un lecteur
+  // d'écran y annonce l'auteur, l'heure et le texte.
+  const id = useId();
+  const keyboard = !IS_MOBILE;
+  const label = grouped ? `${id}-who ${id}-when ${id}-text` : `${id}-meta ${id}-text`;
   return (
-    <div className={classes} data-id={m.id}>
+    <div
+      className={classes}
+      data-id={m.id}
+      role={keyboard ? "article" : undefined}
+      aria-roledescription={keyboard ? "message" : undefined}
+      aria-labelledby={keyboard ? label : undefined}
+      tabIndex={keyboard ? -1 : undefined}
+    >
       <div className="msg-gutter" style={{ width: avatarSize }}>
-        {grouped ? <time>{formatTime(m.ts)}</time> : <Avatar id={m.sender} name={m.senderName} size={avatarSize} avatar={m.senderAvatar} />}
+        {grouped ? (
+          <time id={`${id}-when`}>{formatTime(m.ts)}</time>
+        ) : (
+          <Avatar id={m.sender} name={m.senderName} size={avatarSize} avatar={m.senderAvatar} />
+        )}
       </div>
       <div className="msg-body">
+        {/* Message regroupé avec le précédent : son auteur, pour le lecteur d'écran seulement. */}
+        {grouped && keyboard && (
+          <span id={`${id}-who`} hidden>
+            {m.senderName}
+          </span>
+        )}
         {!grouped && (
-          <div className="msg-meta">
+          <div className="msg-meta" id={`${id}-meta`}>
             <span className="msg-name">{m.senderName}</span>
             <span className="msg-time">{formatTime(m.ts)}</span>
             {m.edited && <span className="msg-time">(modifié)</span>}
@@ -373,7 +396,9 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             />
           </div>
         ) : (
-          <MessageContent m={m} />
+          <div id={`${id}-text`}>
+            <MessageContent m={m} />
+          </div>
         )}
         {m.sendState && (
           <div className={`msg-state ${m.sendState}`}>
@@ -526,9 +551,10 @@ export function BottomScroller({
 
   // Tant que l'écran n'est pas rempli, on charge l'historique.
   useEffect(check);
+  useMessageList(ref);
 
   return (
-    <div className="scroller" ref={ref} onScroll={check}>
+    <div className="scroller" ref={ref} onScroll={check} onKeyDown={onMessageListKey}>
       <div className="scroller-inner">{children}</div>
     </div>
   );
@@ -542,11 +568,13 @@ export function FollowScroller({ children, dep }: { children: ReactNode; dep: un
     const el = ref.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [dep]);
+  useMessageList(ref);
   return (
     <div
       className="rhs-list"
       ref={ref}
       style={{ padding: "12px 0" }}
+      onKeyDown={onMessageListKey}
       onScroll={() => {
         const el = ref.current;
         if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;

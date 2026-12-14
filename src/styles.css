@@ -1084,9 +1084,15 @@ button.head-members.on {
   padding-top: 1px;
   padding-bottom: 1px;
 }
-.msg:hover,
-.msg:focus-within {
+/* Survol, message choisi au clavier (#133) ou l'un de ses contrôles qui a le focus. Le
+   message qui a pris le focus d'un clic dans son texte ne change pas. `:where` garde
+   la spécificité de `.msg` : surlignage, barre masquée par Échap, etc. l'emportent. */
+.msg:where(:hover, :focus-visible, :focus-within:not(:focus)) {
   background: var(--msg-hover);
+}
+/* À l'intérieur du message : l'anneau n'est pas coupé par la zone défilante. */
+.msg:focus-visible {
+  outline-offset: -2px;
 }
 .msg.highlight {
   background: var(--highlight);
@@ -1102,7 +1108,7 @@ button.head-members.on {
   color: var(--muted);
   line-height: 21px;
 }
-.msg:hover .msg-gutter time {
+.msg:where(:hover, :focus-visible) .msg-gutter time {
   visibility: visible;
 }
 .msg-body {
@@ -1183,8 +1189,7 @@ button.head-members.on {
   opacity: 0;
   pointer-events: none;
 }
-.msg:hover .acts,
-.msg:focus-within .acts {
+.msg:where(:hover, :focus-visible, :focus-within:not(:focus)) .acts {
   opacity: 1;
   pointer-events: auto;
 }
@@ -1233,8 +1238,7 @@ button.head-members.on {
   color: var(--muted);
   opacity: 0;
 }
-.msg:hover .reaction-add,
-.msg:focus-within .reaction-add,
+.msg:where(:hover, :focus-visible, :focus-within:not(:focus)) .reaction-add,
 .msg.menu-open .reaction-add {
   opacity: 1;
 }
@@ -1341,8 +1345,7 @@ button.head-members.on {
 .msg-foot > .thread-link + .readers {
   bottom: 6px;
 }
-.msg:hover .readers,
-.msg:focus-within .readers {
+.msg:where(:hover, :focus-visible, :focus-within:not(:focus)) .readers {
   --ring: var(--msg-hover);
 }
 .msg.highlight .readers {
