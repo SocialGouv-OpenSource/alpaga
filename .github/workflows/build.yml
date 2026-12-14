@@ -6,9 +6,12 @@
 #   installateurs Windows, Mac et Linux, et l'APK signé, sous des noms stables, dans une
 #   version en brouillon de ce dépôt, à relire puis publier. Le job « ios » envoie l'app sur
 #   TestFlight ;
-# - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie. Android et iPhone
-#   s'y construisent sans signature : de quoi vérifier que tout se construit. Avec
-#   « essai-publication », un essai de publication, sans rien construire ni publier.
+# - sur demande (onglet Actions, « Run workflow »), pour la plateforme et la branche choisies,
+#   même une branche d'essai qu'on ne fusionne jamais (`gh workflow run build.yml --ref
+#   <branche> -f plateforme=<…>`). Android et iPhone y donnent des builds d'essai installables
+#   (#445) : un APK de débogage, signé par la clé de débogage, pour l'émulateur (artefact
+#   alpaga-android-debug), et l'app du simulateur, zippée (artefact alpaga-ios-simulateur).
+#   Avec « essai-publication », un essai de publication, sans rien construire ni publier.
 #   Règle de l'équipe (#367) : un build d'essai seulement pour une PR qui change le job
 #   concerné. Pour macos, ios et toutes : le matin, avant 14 h UTC. L'après-midi, GitHub
 #   manque de Mac arm64, et un build macos en occupe un 45 à 54 minutes.
@@ -282,9 +285,10 @@ jobs:
       - name: Vérifier les paquets
         run: outils/verifier-linux.sh src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/appimage/*.AppImage
 
-  # APK des téléphones 64 bits (arm64-v8a). Sur un tag : signé par la clé de l'utilisateur, puis
-  # vérifié ; « publication » le joint à la version. Sur demande : sans signature, pour vérifier
-  # que tout se construit.
+  # APK des téléphones 64 bits (arm64-v8a). Sur un tag : APK de version, signé par la clé de
+  # l'utilisateur, puis vérifié ; « publication » le joint à la version. Sur demande : APK de
+  # débogage, signé par la clé de débogage de Gradle, installable sur l'émulateur ; un build
+  # d'essai, jamais publié (#445).
   android:
     if: github.event_name == 'push' || inputs.plateforme == 'android' || inputs.plateforme == 'toutes'
     runs-on: ubuntu-latest
@@ -295,6 +299,10 @@ jobs:
     timeout-minutes: 90
     env:
       NDK_VERSION: 29.0.14206865
+      # Sur un tag, l'APK de version ; sur demande, l'APK de débogage (#445).
+      PROFIL: ${{ github.event_name == 'push' && 'release' || 'debug' }}
+      # Une chaîne vide vaut « faux » dans une expression : la condition est donc inversée.
+      DEBOGAGE: ${{ github.event_name != 'push' && '--debug' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -358,38 +366,42 @@ jobs:
           set -o pipefail
           journal="$RUNNER_TEMP/build-android.log"
           for essai in 1 2 3; do
-            if npm run tauri android build -- --apk --target aarch64 2>&1 | tee "$journal"; then break; fi
+            if npm run tauri android build -- --apk --target aarch64 $DEBOGAGE 2>&1 | tee "$journal"; then break; fi
             if [ "$essai" -eq 3 ] || ! grep -q 'status code 429' "$journal"; then exit 1; fi
             echo "::warning::Maven Central a refusé des téléchargements (429) : essai $((essai + 1)) sur 3 dans une minute."
             sleep 60
           done
-          sortie=src-tauri/gen/android/app/build/outputs/apk/universal/release
+          sortie=src-tauri/gen/android/app/build/outputs/apk/universal/$PROFIL
           apks=("$sortie"/*.apk)
           if [ "${#apks[@]}" -ne 1 ] || [ ! -f "${apks[0]}" ]; then
             echo "::error::Il faut un seul APK dans $sortie : ${apks[*]}"
             exit 1
           fi
-          if [ "$GITHUB_EVENT_NAME" = push ]; then nom=Alpaga-Android.apk; else nom=Alpaga-Android-non-signe.apk; fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then nom=Alpaga-Android.apk; else nom=Alpaga-Android-debug.apk; fi
           mv "${apks[0]}" "$sortie/$nom"
 
+      # Sur demande, un build d'essai : gardé 7 jours.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: alpaga-android
+          name: ${{ github.event_name == 'push' && 'alpaga-android' || 'alpaga-android-debug' }}
           if-no-files-found: error
-          path: src-tauri/gen/android/app/build/outputs/apk/universal/release/Alpaga-Android*.apk
+          path: src-tauri/gen/android/app/build/outputs/apk/universal/${{ env.PROFIL }}/Alpaga-Android*.apk
+          retention-days: ${{ github.event_name == 'push' && 90 || 7 }}
 
-      # Version, arm64-v8a et, sur un tag, signature qui n'est pas celle de débogage.
+      # Version et arm64-v8a ; sur un tag, une signature qui n'est pas celle de débogage, et sur
+      # demande, la clé de débogage seulement.
       - name: Vérifier l'APK
         run: |
-          sortie=src-tauri/gen/android/app/build/outputs/apk/universal/release
+          sortie=src-tauri/gen/android/app/build/outputs/apk/universal/$PROFIL
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             outils/verifier-apk.sh "$sortie/Alpaga-Android.apk"
           else
-            outils/verifier-apk.sh --non-signe "$sortie/Alpaga-Android-non-signe.apk"
+            outils/verifier-apk.sh --debogage "$sortie/Alpaga-Android-debug.apk"
           fi
 
   # Sur un tag : archive signée pour l'App Store, puis envoi sur TestFlight. Sur demande : build
-  # pour le simulateur, sans signature, pour vérifier que tout se construit.
+  # pour le simulateur, sans signature, zippé dans l'artefact alpaga-ios-simulateur, à installer
+  # avec `xcrun simctl install` (#445).
   ios:
     if: github.event_name == 'push' || inputs.plateforme == 'ios' || inputs.plateforme == 'toutes'
     runs-on: macos-latest
@@ -460,7 +472,24 @@ jobs:
 
       - name: Build pour le simulateur, sans signature
         if: github.event_name != 'push'
-        run: npm run tauri ios build -- --debug --target aarch64-sim
+        run: |
+          npm run tauri ios build -- --debug --target aarch64-sim
+          app=src-tauri/gen/apple/build/arm64-sim/Alpaga.app
+          if [ ! -d "$app" ]; then
+            echo "::error::App du simulateur absente : $app"
+            exit 1
+          fi
+          # ditto garde la structure du paquet de l'app (liens, droits), comme le Finder.
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Alpaga-simulateur.zip"
+
+      # Build d'essai, gardé 7 jours.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'push'
+        with:
+          name: alpaga-ios-simulateur
+          if-no-files-found: error
+          path: ${{ runner.temp }}/Alpaga-simulateur.zip
+          retention-days: 7
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push'
