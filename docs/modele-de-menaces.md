@@ -120,7 +120,7 @@ Deux cas sortent de ce modèle :
 - **Défense.**
   - Les actions sont épinglées par leur empreinte (SHA).
   - Le jeton des workflows ne peut que lire le dépôt.
-  - La revue de la CI est faite (#51). Les mises à jour des actions sont prévues en janvier (#186).
+  - La revue de la CI est faite (#51), et les actions sont à leurs dernières versions (#243). La façon de les tenir à jour reste à décider (#186).
 - **À relire.** `.github/workflows/`.
 
 **E3. Un installateur contrefait.**

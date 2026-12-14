@@ -74,7 +74,8 @@ Aucun secret dans l'historique : 33 commits, sur toutes les branches. Le `.gitig
   - journaux (#40) ;
   - dépendances (#37) ;
   - CI (#51) ;
-  - passerelle push (#41).
+  - passerelle push (#41) ;
+  - actions de la CI à leurs dernières versions (#243).
 - **À venir :**
   - essais du lien de retour de la connexion (#56) ;
-  - mises à jour des actions de la CI (#186).
+  - la façon de tenir les actions à jour (#186).
