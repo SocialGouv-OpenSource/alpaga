@@ -101,9 +101,12 @@ pub(crate) mod edits;
 mod host;
 #[cfg(test)]
 mod messages_tests;
+#[cfg(test)]
+mod rooms_tests;
 mod sending;
 #[cfg(test)]
 mod session_tests;
+mod sso;
 pub(crate) mod threads;
 
 use host::Host;
@@ -470,23 +473,24 @@ impl MatrixService {
     }
 
     /// Lien `fr.gouv.social.alpaga://…` ouvert par le système : c'est le
-    /// retour du navigateur à la fin de la connexion.
+    /// retour du navigateur à la fin de la connexion. Le contrôle, et ses
+    /// essais, sont dans `sso.rs` (#56).
     pub fn open_url(&self, url: Url) {
-        if url.scheme() != URL_SCHEME {
-            return;
-        }
-        if url.host_str() != Some("sso") {
-            tracing::warn!("lien ignoré : {}://{}", URL_SCHEME, url.host_str().unwrap_or_default());
-            return;
-        }
-        let state = url.query_pairs().find(|(k, _)| k == "state").map(|(_, v)| v.into_owned());
         let mut wait = self.sso_wait.lock().unwrap();
-        if wait.as_ref().is_none_or(|w| state.as_deref() != Some(w.state.as_str())) {
-            tracing::warn!("lien de connexion ignoré : aucune connexion en attente ne lui correspond");
-            return;
-        }
-        if let Some(w) = wait.take() {
-            let _ = w.callback.send(url);
+        let link = sso::check(&url, wait.as_ref().map(|w| w.state.as_str()));
+        match link {
+            sso::Link::OtherScheme => {}
+            sso::Link::OtherHost => {
+                tracing::warn!("lien ignoré : {}://{}", URL_SCHEME, url.host_str().unwrap_or_default());
+            }
+            sso::Link::NoMatch => {
+                tracing::warn!("lien de connexion ignoré : aucune connexion en attente ne lui correspond");
+            }
+            sso::Link::Callback => {
+                if let Some(w) = wait.take() {
+                    let _ = w.callback.send(url);
+                }
+            }
         }
     }
 

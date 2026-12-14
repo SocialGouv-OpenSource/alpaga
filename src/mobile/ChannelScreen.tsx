@@ -118,7 +118,7 @@ export function ChannelScreen({ c, covered }: { c: Channel; covered: boolean }) 
               </div>
             ) : (
               <div className="history-status">
-                {timeline?.error ? `Impossible de charger ce canal : ${timeline.error}` : "Chargement de l’historique…"}
+                {timeline?.error ? `Impossible de charger ce canal : ${timeline.error}` : "Chargement de l’historique…"}
               </div>
             )}
             <MessageRows

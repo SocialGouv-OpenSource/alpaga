@@ -114,26 +114,26 @@ describe("phrases lues", () => {
   it("auteur, lieu, début du texte", () => {
     const place = arrivalPlace(channel(), false);
     expect(arrivalsText([msg("a", { body: "Le plan est **validé**." })], place)).toEqual([
-      "Karim Benali dans #migration-tchap : Le plan est validé.",
+      "Karim Benali dans #migration-tchap\u00a0: Le plan est validé.",
     ]);
   });
 
   it("mention, fil, message direct", () => {
     expect(arrivalsText([msg("a", { highlighted: true, body: "relis ça" })], "dans #migration-tchap")).toEqual([
-      "Karim Benali vous mentionne dans #migration-tchap : relis ça",
+      "Karim Benali vous mentionne dans #migration-tchap\u00a0: relis ça",
     ]);
     expect(arrivalPlace(channel(), true)).toBe("dans le fil");
     const direct = arrivalPlace(channel({ kind: "dm", name: "Karim Benali" }), false);
     expect(arrivalsText([msg("a", { body: "Tu as deux minutes ?" })], direct)).toEqual([
-      "Karim Benali : Tu as deux minutes ?",
+      "Karim Benali\u00a0: Tu as deux minutes ?",
     ]);
   });
 
   it("fichier, image et texte long coupé à un mot", () => {
     expect(arrivalsText([msg("a", { kind: "file", body: "planning.pdf" })], "")).toEqual([
-      "Karim Benali : fichier planning.pdf",
+      "Karim Benali\u00a0: fichier planning.pdf",
     ]);
-    expect(arrivalsText([msg("a", { kind: "image", body: "photo.jpg" })], "")).toEqual(["Karim Benali : une image"]);
+    expect(arrivalsText([msg("a", { kind: "image", body: "photo.jpg" })], "")).toEqual(["Karim Benali\u00a0: une image"]);
     const [long] = arrivalsText([msg("a", { body: "mot ".repeat(100) })], "");
     expect(long.endsWith("mot…")).toBe(true);
     expect(long.length).toBeLessThan(170);
