@@ -158,9 +158,16 @@ impl Alerts {
     pub fn session_started(&self, known: HashSet<String>) {
         *self.session.lock().unwrap() = Some(Session { started: Instant::now(), started_ms: now_ms(), known });
         // Téléphone : les bannières demandent l'accord de la personne, une fois.
+        // L'appel attend sa réponse : posé à part, il ne retarde pas la
+        // synchronisation, qui démarre juste après.
         #[cfg(mobile)]
-        if let Err(e) = self.app.notification().request_permission() {
-            tracing::warn!("autorisation des notifications non demandée : {e}");
+        {
+            let app = self.app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(e) = app.notification().request_permission() {
+                    tracing::warn!("autorisation des notifications non demandée : {e}");
+                }
+            });
         }
         // Mac : de même, macOS ne pose la question qu'une fois.
         #[cfg(target_os = "macos")]

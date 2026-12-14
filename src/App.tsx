@@ -1,10 +1,14 @@
 import { useEffect } from "react";
+import { Announcer } from "./components/Announcer";
 import { Modals } from "./components/Dialogs";
 import { Main } from "./components/Main";
 import { Sidebar, TeamRail } from "./components/Navigation";
 import { RightPanel } from "./components/RightPanel";
 import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "./components/Welcome";
-import { boot, closeModal, closeRhs, getState, markCurrentRead, openModal, useStore } from "./lib/store";
+import { pageTitle, sessionScreen } from "./lib/a11y";
+import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
+import { useHoverBarEscape } from "./lib/hoverbar";
+import { boot, closeModal, closeRhs, getState, mainLabel, markCurrentRead, openModal, useStore } from "./lib/store";
 
 function useShortcuts() {
   useEffect(() => {
@@ -15,8 +19,14 @@ function useShortcuts() {
         e.preventDefault();
         if (s.modal === "switcher") closeModal();
         else openModal("switcher");
+      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "f") {
+        // Le même champ, la recherche portant sur le canal ouvert (#178).
+        e.preventDefault();
+        if (s.modal === "switcher") closeModal();
+        else openModal("switcher", s.view === "channel" ? s.channelId : null);
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         if (s.modal) closeModal();
+        else if (drawerOpen()) closeDrawer();
         else if (s.rhs) closeRhs();
       }
     };
@@ -31,17 +41,29 @@ function useShortcuts() {
 
 function Toast() {
   const toast = useStore((s) => s.toast);
-  if (!toast) return null;
+  // La région reste en place : un lecteur d’écran ne lit que ce qui s’y ajoute.
   return (
-    <div className="toast" role="status">
-      {toast}
+    <div className="live-region" role="status">
+      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }
 
+/** Titre de la fenêtre : l’écran affiché, « #général – Alpaga » (RGAA 8.6). */
+function usePageTitle() {
+  const screen = useStore((s) => (s.session.kind === "ready" ? mainLabel(s) : sessionScreen(s.session.kind)));
+  useEffect(() => {
+    document.title = pageTitle(screen);
+  }, [screen]);
+}
+
 export default function App() {
   const session = useStore((s) => s.session);
+  const drawer = useDrawer();
   useShortcuts();
+  useHoverBarEscape();
+  useDrawerRules();
+  usePageTitle();
   useEffect(() => {
     void boot();
   }, []);
@@ -59,14 +81,17 @@ export default function App() {
       return <RecoveryScreen error={session.error} />;
     case "ready":
       return (
-        <div className="app">
+        <div className={drawer ? "app drawer-open" : "app"}>
           <TeamRail />
           <Sidebar />
+          {/* Fenêtre très étroite : un clic à côté du tiroir le referme. */}
+          {drawer && <div className="side-scrim" onClick={() => closeDrawer()} />}
           <Main />
           <RightPanel />
           <Modals />
           <RecoveryDialog />
           <Toast />
+          <Announcer />
         </div>
       );
   }

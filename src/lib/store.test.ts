@@ -1,0 +1,273 @@
+// Logique du store, sans Tauri ni navigateur : équipes et canaux, fils et
+// « Mes fils », messages chargés, sections, puis en mode démo un parcours et la
+// confirmation avant de supprimer un message.
+// Données fictives uniquement.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  askDelete,
+  byName,
+  channelTitle,
+  closeModal,
+  confirmDelete,
+  DEFAULT_SECTION_ORDER,
+  enterDemo,
+  firstTeam,
+  getState,
+  inTeam,
+  knownThreads,
+  loadedMessages,
+  openChannel,
+  OTHER_TEAM,
+  railTeams,
+  savedKey,
+  sectionHome,
+  sectionOrderOf,
+  teamLabel,
+  toggleSaved,
+  type State,
+  type TimelineState,
+} from "./store";
+import type { Channel, Message, Team } from "./types";
+
+const channel = (over: Partial<Channel>): Channel => ({
+  id: "!salon:exemple.org",
+  teamIds: [],
+  name: "salon",
+  avatar: null,
+  kind: "team",
+  peer: null,
+  external: null,
+  encrypted: true,
+  topic: "",
+  memberCount: 2,
+  unread: false,
+  mentions: 0,
+  unreadThreads: [],
+  favourite: false,
+  lowPriority: false,
+  invited: false,
+  order: 0,
+  section: null,
+  aliases: [],
+  ...over,
+});
+
+const message = (over: Partial<Message>): Message => ({
+  id: over.eventId ?? "local",
+  eventId: null,
+  sender: "@alice:example.org",
+  senderName: "Alice",
+  senderAvatar: null,
+  ts: 1_000,
+  body: "bonjour",
+  html: null,
+  kind: "text",
+  own: false,
+  highlighted: false,
+  edited: false,
+  reactions: [],
+  thread: null,
+  sendState: null,
+  readers: [],
+  readersCount: 0,
+  ...over,
+});
+
+const timeline = (items: Message[]): TimelineState => ({ items, atStart: true, loading: false });
+const team = (id: string, name: string): Team => ({ id, name, avatar: null, memberCount: 3, canAddChannels: true });
+const state = (over: Partial<State>): State => ({ ...getState(), ...over });
+const thread = (count: number, latestTs: number) => ({ count, latestTs, latestSender: "@bob:example.org" });
+
+describe("équipes et canaux", () => {
+  const projets = team("!projets:exemple.org", "Projets");
+  const dm = channel({ id: "!dm:exemple.org", kind: "dm", name: "Bob", peer: "@bob:example.org" });
+  const orphan = channel({ id: "!seul:exemple.org", name: "seul" });
+  const inProjets = channel({ id: "!p:exemple.org", name: "suivi", teamIds: [projets.id] });
+
+  it("sans espace, une seule colonne « Mes canaux »", () => {
+    expect(railTeams([], [orphan]).map((t) => [t.id, t.name])).toEqual([[OTHER_TEAM, "Mes canaux"]]);
+  });
+
+  it("les canaux hors espace vont dans « Autres canaux », en tête ; les messages directs ne comptent pas", () => {
+    expect(railTeams([projets], [inProjets, orphan]).map((t) => t.name)).toEqual(["Autres canaux", "Projets"]);
+    expect(railTeams([projets], [inProjets, dm]).map((t) => t.name)).toEqual(["Projets"]);
+  });
+
+  it("au démarrage, le premier vrai espace", () => {
+    expect(firstTeam(railTeams([projets], [inProjets, orphan]))?.id).toBe(projets.id);
+  });
+
+  it("un message direct est dans toutes les équipes, un canal dans la sienne", () => {
+    expect(inTeam(dm, projets.id) && inTeam(dm, OTHER_TEAM)).toBe(true);
+    expect([inTeam(inProjets, projets.id), inTeam(inProjets, OTHER_TEAM)]).toEqual([true, false]);
+    expect([inTeam(orphan, projets.id), inTeam(orphan, OTHER_TEAM)]).toEqual([false, true]);
+  });
+
+  it("tri : « général » d'abord, puis par nom, sans tenir compte des accents ni de la casse, nombres compris", () => {
+    const names = ["zèbre", "canal 10", "Général", "alpha", "canal 2", "Éco"];
+    const sorted = names.map((name, i) => channel({ id: `!${i}:exemple.org`, name })).sort(byName);
+    expect(sorted.map((c) => c.name)).toEqual(["Général", "alpha", "canal 2", "canal 10", "Éco", "zèbre"]);
+  });
+
+  it("titres et équipe affichée", () => {
+    expect(channelTitle(inProjets)).toBe("#suivi");
+    expect(channelTitle(dm)).toBe("Bob");
+    const s = state({ teams: [projets] });
+    expect(teamLabel(s, dm)).toBe("Message direct");
+    expect(teamLabel(s, channel({ kind: "group" }))).toBe("Groupe");
+    expect(teamLabel(s, inProjets)).toBe("Projets");
+    expect(teamLabel(s, orphan)).toBe("Hors équipe");
+  });
+});
+
+describe("fils et « Mes fils »", () => {
+  const room = "!a:exemple.org";
+  // $r1 : fil d'un autre, où l'on a participé (liste du serveur) ;
+  // $r2 : fil lancé par soi ; $r3 : fil où l'on a répondu, avec des réponses
+  // non lues ; $r5 : fil d'un autre, sans participation.
+  const base = state({
+    channels: [channel({ id: room, unreadThreads: ["$r3"] })],
+    timelines: {
+      [room]: timeline([
+        message({ eventId: "$r1", ts: 100, thread: thread(2, 5_000) }),
+        message({ eventId: "$r2", ts: 200, own: true, thread: thread(1, 3_000) }),
+        message({ eventId: "$r3", ts: 300, thread: thread(4, 4_000) }),
+        message({ eventId: "$m4", ts: 400 }),
+        message({ eventId: "$r5", ts: 500, thread: thread(1, 7_000) }),
+      ]),
+      [`${room}|$r3`]: timeline([message({ eventId: "$x", own: true, ts: 4_000 })]),
+    },
+    participated: [
+      { roomId: room, root: message({ eventId: "$r1", ts: 100, thread: thread(5, 6_000) }), unread: false },
+      { roomId: "!pas-membre:exemple.org", root: message({ eventId: "$r9", thread: thread(1, 9_000) }), unread: true },
+    ],
+    threadsRead: {},
+  });
+  const ids = (s: State, filter: "mine" | "all") => knownThreads(s, filter).map((t) => t.root.eventId);
+
+  it("« Mes fils » : lancés, répondus ou suivis par le serveur ; non lus d'abord, puis du plus récent", () => {
+    expect(ids(base, "mine")).toEqual(["$r3", "$r1", "$r2"]);
+  });
+
+  it("« Tous » : aussi les fils des autres ; jamais un salon dont on n'est pas membre", () => {
+    expect(ids(base, "all")).toEqual(["$r3", "$r5", "$r1", "$r2"]);
+  });
+
+  it("le résumé le plus récent l'emporte, avec le plus grand nombre de réponses", () => {
+    const r1 = knownThreads(base, "mine").find((t) => t.root.eventId === "$r1");
+    expect(r1?.root.thread).toMatchObject({ count: 5, latestTs: 6_000 });
+  });
+
+  it("non lu selon le serveur, sauf si le fil a été lu ici depuis la dernière réponse", () => {
+    const unread = state({ ...base, participated: [{ ...base.participated[0], unread: true }] });
+    expect(knownThreads(unread, "mine").find((t) => t.root.eventId === "$r1")?.fresh).toBe(true);
+    const readHere = state({ ...unread, threadsRead: { $r1: 6_000 } });
+    expect(knownThreads(readHere, "mine").find((t) => t.root.eventId === "$r1")?.fresh).toBe(false);
+  });
+});
+
+describe("messages chargés", () => {
+  it("une seule fois chacun ; les réponses gardent leur fil, la racine non", () => {
+    const room = "!a:exemple.org";
+    const root = message({ eventId: "$r", thread: thread(1, 2_000) });
+    const s = state({
+      timelines: {
+        [room]: timeline([root, message({ eventId: "$m" })]),
+        [`${room}|$r`]: timeline([root, message({ eventId: "$reponse" })]),
+      },
+    });
+    expect(loadedMessages(s).map(({ threadRoot, m }) => [m.eventId, threadRoot])).toEqual([
+      ["$r", null],
+      ["$m", null],
+      ["$reponse", "$r"],
+    ]);
+  });
+});
+
+describe("sections", () => {
+  it("sans ordre enregistré : Canaux, puis Messages directs", () => {
+    expect(sectionOrderOf(state({ sectionOrder: [] }))).toEqual(DEFAULT_SECTION_ORDER);
+    expect(sectionOrderOf(state({ sectionOrder: ["dms", "s1", "channels"] }))).toEqual(["dms", "s1", "channels"]);
+  });
+
+  it("une section reste visible dans l'espace où elle a été créée, sinon hors espace", () => {
+    const teams = [team("!projets:exemple.org", "Projets")];
+    expect(sectionHome({ id: "s1", name: "Suivi", spaceId: "!projets:exemple.org" }, teams)).toBe("!projets:exemple.org");
+    expect(sectionHome({ id: "s2", name: "Ancienne", spaceId: "!disparu:exemple.org" }, teams)).toBe(OTHER_TEAM);
+    expect(sectionHome({ id: "s3", name: "Libre", spaceId: null }, teams)).toBe(OTHER_TEAM);
+  });
+});
+
+describe("mode démo", () => {
+  // La démo répond par des minuteries (`window.setTimeout`) et le store
+  // regarde le focus de la page : minuteries simulées, `window` et `document`
+  // remplacés, et tout ce qui reste en attente annulé à la fin.
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("document", { hasFocus: () => true });
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** Laisse passer les délais de la démo, puis rend le résultat. */
+  async function settle<T>(promise: Promise<T>): Promise<T> {
+    await vi.advanceTimersByTimeAsync(2_000);
+    return promise;
+  }
+
+  it("ouvre une session fictive, un canal et ses fils ; enregistre un message puis le retire", async () => {
+    await settle(enterDemo());
+    const s = getState();
+    expect(s.mode).toBe("demo");
+    expect(s.session.kind).toBe("ready");
+    expect(s.teams.length).toBeGreaterThan(0);
+    expect(s.channels.length).toBeGreaterThan(0);
+
+    await settle(openChannel("migration", true));
+    const opened = getState();
+    expect(opened.channelId).toBe("migration");
+    const items = opened.timelines.migration?.items ?? [];
+    expect(items.length).toBeGreaterThan(0);
+    expect(knownThreads(opened, "all").length).toBeGreaterThan(0);
+
+    const first = items[0];
+    toggleSaved("migration", null, first);
+    expect(getState().saved.map((x) => x.key)).toContain(savedKey(first));
+    toggleSaved("migration", null, first);
+    expect(getState().saved.map((x) => x.key)).not.toContain(savedKey(first));
+  });
+
+  it("supprime un message seulement après la confirmation", async () => {
+    await settle(enterDemo());
+    await settle(openChannel("migration", true));
+    const target = getState().timelines.migration?.items.find((m) => m.eventId && m.kind === "text");
+    if (!target?.eventId) throw new Error("aucun message à supprimer dans le canal de démo");
+    const kind = () => getState().timelines.migration?.items.find((m) => m.eventId === target.eventId)?.kind;
+
+    // La demande ouvre la fenêtre de confirmation, sans rien supprimer.
+    askDelete("migration", null, target);
+    expect(getState().modal).toBe("delete-message");
+    expect(getState().deleting?.eventId).toBe(target.eventId);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(kind()).toBe("text");
+
+    // « Annuler » : la fenêtre se ferme, le message reste.
+    closeModal();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(getState().modal).toBeNull();
+    expect(kind()).toBe("text");
+
+    // « Supprimer » : le message choisi est supprimé, et la fenêtre se ferme.
+    askDelete("migration", null, target);
+    expect(await settle(confirmDelete())).toBeNull();
+    expect(getState().modal).toBeNull();
+    expect(getState().deleting).toBeNull();
+    expect(kind()).toBe("redacted");
+  });
+});

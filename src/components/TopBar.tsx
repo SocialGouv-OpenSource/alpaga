@@ -53,7 +53,7 @@ export function TopBar({ simulated }: { simulated: boolean }) {
   const { canBack, canForward, go } = useHistory(ready);
 
   return (
-    <div className="topbar" data-tauri-drag-region="">
+    <header className="topbar" aria-label="Barre du haut" data-tauri-drag-region="">
       <div className="topbar-start" data-tauri-drag-region="">
         <div className="topbar-lights" data-tauri-drag-region="" aria-hidden="true">
           {simulated && (
@@ -93,15 +93,15 @@ export function TopBar({ simulated }: { simulated: boolean }) {
         <button
           type="button"
           className={`topbar-search${jumping ? " on" : ""}`}
-          aria-label="Aller à un canal, une personne ou une équipe"
+          aria-label="Aller à ou rechercher"
           aria-keyshortcuts="Meta+K"
           onClick={() => openModal("switcher")}
         >
           <IconSearch size={14} />
-          <span>Aller à…</span>
+          <span>Aller à ou rechercher…</span>
           <kbd>⌘ K</kbd>
         </button>
       )}
-    </div>
+    </header>
   );
 }
