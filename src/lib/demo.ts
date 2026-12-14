@@ -7,6 +7,7 @@ import type {
   BackendEvents,
   BrowseItem,
   Channel,
+  Draft,
   Member,
   MemberRole,
   MediaVerdict,
@@ -26,6 +27,7 @@ import type {
   ThreadInfo,
 } from "./types";
 import { fold } from "./format";
+import { isTauri } from "./links";
 import { SAS_EMOJIS } from "./sas";
 
 const ME = "@vous:demo";
@@ -480,6 +482,37 @@ function seedReplies(): Record<string, Message[]> {
   };
 }
 
+/** Brouillons de la démo, dans l’onglet du navigateur. */
+const DEMO_DRAFTS_KEY = "alpaga.demo.drafts";
+
+/**
+ * Brouillons de la démo (#317). Dans un navigateur, ils durent le temps de l’onglet
+ * (sessionStorage) : un rechargement de la page les retrouve, comme l’app après la
+ * mort du processus de rendu. Dans l’app, la démo les garde en mémoire seulement.
+ */
+function demoDrafts() {
+  const tab = !isTauri() && typeof sessionStorage !== "undefined" ? sessionStorage : null;
+  let kept: Record<string, Draft> = {};
+  try {
+    kept = JSON.parse(tab?.getItem(DEMO_DRAFTS_KEY) ?? "{}") as Record<string, Draft>;
+  } catch {
+    // Illisibles : la démo repart sans brouillon.
+  }
+  const key = (roomId: string, threadRoot: string | null) => (threadRoot ? `${roomId}|${threadRoot}` : roomId);
+  return {
+    load: (roomId: string, threadRoot: string | null) => kept[key(roomId, threadRoot)] ?? null,
+    save: (roomId: string, threadRoot: string | null, draft: Draft | null) => {
+      const { [key(roomId, threadRoot)]: _, ...others } = kept;
+      kept = draft?.text.trim() ? { ...others, [key(roomId, threadRoot)]: draft } : others;
+      try {
+        tab?.setItem(DEMO_DRAFTS_KEY, JSON.stringify(kept));
+      } catch {
+        // Stockage de l’onglet indisponible : ils restent en mémoire.
+      }
+    },
+  };
+}
+
 export function createDemoBackend(): Backend {
   let handlers: BackendEvents | null = null;
   let session: SessionState = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
@@ -502,6 +535,7 @@ export function createDemoBackend(): Backend {
   let arrivals = 0;
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
+  const drafts = demoDrafts();
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true };
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
@@ -806,6 +840,8 @@ export function createDemoBackend(): Backend {
         later(emitRooms);
       }
     },
+    draftLoad: async (roomId, threadRoot) => drafts.load(roomId, threadRoot),
+    draftSave: async (roomId, threadRoot, draft) => drafts.save(roomId, threadRoot, draft),
     browse: async (spaceId): Promise<BrowseItem[]> =>
       [...channels, ...browseOnly]
         .filter((c) => c.teamIds.includes(spaceId) && c.kind === "team")

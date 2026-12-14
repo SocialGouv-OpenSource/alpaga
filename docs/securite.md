@@ -61,11 +61,12 @@ Deux permissions ont été retirées :
 
 ### Commandes du moteur
 
-L'interface dispose de 57 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`, les quatre des messages enregistrés (#101, #26) : `saved_list`, `saved_add`, `saved_remove` et `saved_import`, et celle des pièces jointes (#143) : `media_scan`.
+L'interface dispose de 59 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`, les quatre des messages enregistrés (#101, #26) : `saved_list`, `saved_add`, `saved_remove` et `saved_import`, celle des pièces jointes (#143) : `media_scan`, et les deux des brouillons (#317) : `draft_load` et `draft_save`.
 
 - **Identifiants.** Ceux des salons, des messages et des personnes passent par les types de Matrix (`RoomId::parse`, `EventId::parse`, `UserId::parse`) avant tout usage. Le serveur vérifie ensuite les droits.
 - **Fichiers.** Aucune commande ne lit ni n'écrit un fichier choisi par la page.
 - **Messages enregistrés.** La page confie la liste au moteur. Il chiffre le texte, l'auteur et la date dans la base du compte : rien n'en reste dans le stockage de la WebView. Dans les données du compte, qui ne sont pas chiffrées sur le serveur, il ne range que les références : salon, message, fil (#26). `saved_add` refuse un message sans identifiant du serveur. `saved_import` ne reprend de l'ancienne liste en clair que les messages des salons dont le compte est membre.
+- **Brouillons.** La page confie le texte en cours d'écriture au moteur, qui le range dans la base chiffrée du compte : rien n'en reste dans le stockage de la WebView. Un brouillon ne vaut que pour un salon connu de la session (test : `le_brouillon_est_chiffre_dans_la_base`).
 - **Liens épinglés.** Seulement en `https:` ou `http:`. Le titre et l'adresse sont échappés dans le HTML envoyé (test : `pinned_link_title_cannot_inject_html`).
 - **Serveur d'identité.** Son adresse est fixe : celui de Tchap. Une adresse e-mail n'y part que sous forme d'empreinte SHA-256, salée par le serveur.
 - **Serveur de connexion.** Il est choisi dans la liste des serveurs Tchap de l'écran de connexion (`servers.ts`). Le moteur ne revérifie pas ce choix, ce qui est sans conséquence : la commande est refusée quand une session est déjà ouverte. Le moteur ouvre la page de connexion du serveur dans le navigateur ; l'app ne voit jamais le mot de passe.
