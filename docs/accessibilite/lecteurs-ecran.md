@@ -64,6 +64,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 4. **Lire les messages.**
    - Pour chaque message : l’auteur, l’heure, puis le texte. Sur le bureau viennent ensuite ses actions : trois réactions rapides (« Réagir 👍 »…), « Réagir », « Répondre dans le fil », « Plus d’actions »…
    - Une réaction est lue avec son nombre et la vôtre : « 👍 : 3 personnes », « 👍 : vous et 2 autres personnes ». « Réagir » ouvre la fenêtre « Réagir avec un emoji » ; Échap la ferme et rend le focus au bouton (#299).
+   - Qui a réagi (#300) : la description de la réaction le dit, après son nom (« Julie Moreau, Karim Benali et vous avez réagi avec ✅ »). Au téléphone, toucher deux fois et maintenir sur la réaction ouvre la feuille « Qui a réagi » ; « Fermer » la ferme. Noter si TalkBack lit la description.
    - Les avatars ne sont pas lus. Les lecteurs se lisent en une phrase, par exemple « Lu par Prénom Nom, Prénom Nom, Prénom Nom et 2 autres personnes ».
    - Une image ou un fichier reçus (#210), envoyés par le second compte depuis Tchap web :
      - pendant l’analyse de l’antivirus de Tchap, on lit « Analyse antivirus… » ;
