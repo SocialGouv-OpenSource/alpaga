@@ -1,7 +1,7 @@
 // Feuilles d’actions (bas de l’écran) : message (appui long), qui a réagi (appui long sur
 // une réaction), canal, équipe, lien.
 
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   IconBell,
   IconBellOff,
@@ -276,51 +276,63 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
   const order = useStore(sectionOrderOf);
   const [placing, setPlacing] = useState(false);
   const [notifying, setNotifying] = useState(false);
+  // Les choix d’une feuille sont des boutons radio, dans un groupe nommé par son titre
+  // (#387) : une feuille est une fenêtre, pas un menu, et VoiceOver et TalkBack pouvaient
+  // taire l’état coché d’un menuitemradio hors de son menu.
+  const titleId = useId();
   if (!c) return null;
   const { current, choices } = placeChoices(c, sections, order);
   const label = choices.find((x) => x.id === current)?.label ?? "";
   if (notifying)
     return (
       <>
-        <div className="m-sheet-title">Notifications de {channelTitle(c)}</div>
-        {NOTIFY_CHOICES.map((choice) => (
-          <button
-            key={choice.label}
-            type="button"
-            className="m-sheet-item"
-            role="menuitemradio"
-            aria-checked={choice.mode === c.notify}
-            onClick={() => {
-              closeSheet();
-              if (choice.mode !== c.notify) void setNotifyMode(c.id, choice.mode);
-            }}
-          >
-            <span className="m-sheet-check">{choice.mode === c.notify && <IconCheck size={18} />}</span>
-            {choice.label}
-          </button>
-        ))}
+        <div className="m-sheet-title" id={titleId}>
+          Notifications de {channelTitle(c)}
+        </div>
+        <div role="radiogroup" aria-labelledby={titleId}>
+          {NOTIFY_CHOICES.map((choice) => (
+            <button
+              key={choice.label}
+              type="button"
+              className="m-sheet-item"
+              role="radio"
+              aria-checked={choice.mode === c.notify}
+              onClick={() => {
+                closeSheet();
+                if (choice.mode !== c.notify) void setNotifyMode(c.id, choice.mode);
+              }}
+            >
+              <span className="m-sheet-check">{choice.mode === c.notify && <IconCheck size={18} />}</span>
+              {choice.label}
+            </button>
+          ))}
+        </div>
       </>
     );
   if (placing)
     return (
       <>
-        <div className="m-sheet-title">Ranger {channelName(c)} dans</div>
-        {choices.map((choice) => (
-          <button
-            key={choice.id}
-            type="button"
-            className="m-sheet-item"
-            role="menuitemradio"
-            aria-checked={choice.id === current}
-            onClick={() => {
-              closeSheet();
-              if (choice.id !== current) void placeChannel(c.id, choice.id);
-            }}
-          >
-            <span className="m-sheet-check">{choice.id === current && <IconCheck size={18} />}</span>
-            {choice.label}
-          </button>
-        ))}
+        <div className="m-sheet-title" id={titleId}>
+          Ranger {channelName(c)} dans
+        </div>
+        <div role="radiogroup" aria-labelledby={titleId}>
+          {choices.map((choice) => (
+            <button
+              key={choice.id}
+              type="button"
+              className="m-sheet-item"
+              role="radio"
+              aria-checked={choice.id === current}
+              onClick={() => {
+                closeSheet();
+                if (choice.id !== current) void placeChannel(c.id, choice.id);
+              }}
+            >
+              <span className="m-sheet-check">{choice.id === current && <IconCheck size={18} />}</span>
+              {choice.label}
+            </button>
+          ))}
+        </div>
         <Action icon={<IconPlus size={20} />} label="Nouvelle section…" onClick={() => openModal("new-section", c.id)} />
       </>
     );

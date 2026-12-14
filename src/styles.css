@@ -4087,17 +4087,47 @@ html.mobile .attach-acts {
   border-radius: 6px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
 }
-/* Téléphone : l’image prend toute la largeur ; pas de « Copier l’image », l’appui long du système suffit. */
+/* Téléphone : l’image prend toute la largeur ; ni « Copier l’image » ni partage pour l’instant,
+   ils viendront avec le point 2 de #336. Glissée vers le bas pour fermer (#336), l’image laisse
+   voir l’app par transparence, et le bandeau s’efface : src/mobile/zoom.ts pose --dismiss, de 0 à 1. */
 html.mobile .viewer {
-  background: #0a0b0f;
+  background: rgb(10 11 15 / calc(1 - 0.7 * var(--dismiss, 0)));
+}
+/* Marges des barres du système par --sat et --sab (mobile.css) : sous Android, env() vaut 0
+   en affichage bord à bord, et le bandeau passait sous l’heure et la batterie. */
+html.mobile .viewer-bar {
+  padding: max(10px, var(--sat)) max(12px, var(--sar)) 10px max(12px, var(--sal));
+  opacity: calc(1 - var(--dismiss, 0));
 }
 html.mobile .viewer-copy {
   display: none;
 }
+/* Au doigt (#336), la scène prend tous les gestes : pincer, toucher deux fois, faire glisser.
+   L’image zoome et se déplace par --zoom, --zoom-x et --zoom-y, sans sortir de la scène. */
 html.mobile .viewer-stage {
-  padding: 0 0 max(24px, env(safe-area-inset-bottom));
+  position: relative;
+  overflow: hidden;
+  padding: 0 0 max(24px, var(--sab));
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 html.mobile .viewer-stage img {
   border-radius: 0;
   box-shadow: none;
+  transform: translate(var(--zoom-x, 0px), var(--zoom-y, 0px)) scale(var(--zoom, 1));
+  /* Pas de menu d’iOS à l’appui long (Partager, Enregistrer dans Photos, Copier). Il sortait
+     l’image déchiffrée de l’app sans le dire. Et, suivi d’un glissement vers le bas, il
+     laissait parfois la WebView sans aucun clic, jusqu’au redémarrage de l’app. */
+  -webkit-touch-callout: none;
+}
+/* Retour en place, double toucher : l’image y va en douceur. */
+html.mobile .viewer-settle .viewer-stage img {
+  transition: transform 0.2s ease-out;
+}
+html.mobile .viewer-settle,
+html.mobile .viewer-settle .viewer-bar {
+  transition:
+    background-color 0.2s ease-out,
+    opacity 0.2s ease-out;
 }

@@ -60,6 +60,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Messages
 
 - [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
+- [ ] Une plateforme : depuis Tchap web, le second compte nomme un canal d’un seul caractère invisible (par exemple U+200B) et prend un nom d’affichage fait d’espaces. La liste des salons, l’en-tête et le titre de la fenêtre disent « Canal sans nom » ; ses messages portent le nom tiré de son identifiant (#381).
 - [ ] « Nouveau canal », puis « Nouvelle section », avec un nom fait seulement d’espaces ou de caractères invisibles (U+200B, U+2800…). Le message « Ce nom ne contient aucun caractère visible » s’affiche sous le champ, et le bouton reste grisé ; une lettre le débloque (#437).
 - [ ] Réseau coupé, un message envoyé reste « en cours d’envoi » ; le réseau rétabli, il part sans relancer l’app, et les messages suivants aussi.
 - [ ] Une réaction choisie dans le sélecteur (« Réagir » sur le bureau, « Plus de réactions » après un appui long sur le téléphone) et une réponse dans un fil apparaissent des deux côtés (#299).
@@ -68,6 +69,8 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Une image et un PDF envoyés depuis Tchap web, dans un canal chiffré puis dans un canal en clair : « Analyse antivirus… », puis l'image (avec sa légende) et la carte « PDF · taille ».
 - [ ] Le fichier de test EICAR envoyé depuis Tchap web arrive en carte rouge « Bloqué par l'antivirus de Tchap », sans aperçu.
 - [ ] Une image s'ouvre en grand au clic ; Échap, « Fermer » ou un clic sur le fond la referment, et le focus revient sur la vignette.
+- [ ] Téléphone : une photo de plusieurs Mo touchée s'ouvre en grand. Pincer, puis toucher deux fois, zooment sur le point touché, et l'image reste nette ; zoomée, elle suit le doigt sans laisser de vide au bord. Glissée vers le bas, ou par le Retour d'Android, elle se referme ; un petit glissement la remet en place. Un appui long sur l'image n'ouvre aucun menu du système, et le geste suivant marche encore.
+- [ ] Téléphone, thème clair : image ouverte en grand, l'heure et les icônes de la barre d'état (et, sur Android, celles de la barre de navigation) sont claires sur le noir. Image fermée, elles redeviennent foncées, et la page n'a pas changé de thème entre-temps (#336).
 - [ ] « Copier l'image » sur une photo de plusieurs Mo, puis la coller dans Aperçu (Fichier > Nouveau depuis le presse-papiers) ou dans un document.
 - [ ] « Télécharger » le même PDF deux fois : « nom.pdf », puis « nom (1).pdf » dans Téléchargements ; « Afficher dans le dossier » montre le second.
 - [ ] Le fichier enregistré est marqué comme venu d’Internet. Sur Mac, `xattr -p com.apple.quarantine` suivi du chemin du fichier donne une valeur, et non « No such xattr ». Sous Windows, ses Propriétés montrent « Ce fichier provient d’un autre ordinateur ». Aucun job de la CI ne le vérifie : elle ne lance les essais du moteur ni sur Mac ni sous Windows.
@@ -91,6 +94,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Nouveaux messages
 
 - [ ] Bureau : un canal lu sur Tchap web jusqu’à un message, puis trois messages du second compte. En ouvrant le canal, une ligne « Nouveaux messages » précède le premier des trois ; elle reste jusqu’à ce qu’on quitte le canal, et n’est plus là à la visite suivante (#358).
+- [ ] Un canal ouvert, puis Alpaga mis en arrière-plan (téléphone), sa fenêtre fermée ou Alpaga quitté (bureau) : sur Tchap web, la position lue du compte est au dernier message, et à la réouverture, la ligne « Nouveaux messages » ne revient pas au-dessus de messages déjà vus (#390).
 - [ ] Bureau : en lisant plus haut dans un canal, un message du second compte fait apparaître « ↓ 1 nouveau message » au-dessus de la zone de saisie ; le bouton ramène en bas (#358).
 - [ ] Liste des salons : un canal non lu montre son nombre de messages non lus dans une pastille grise, et une mention garde la pastille rouge. Une réponse de fil seule ne compte pas dans ce nombre (#358). Les canaux lus passent en retrait, au téléphone comme au bureau (#410).
 - [ ] Téléphone : un canal mis en sourdine (Notifications : Aucune) reste en retrait, sans gras ni nombre, même avec des messages non lus ; seules ses mentions gardent la pastille rouge (#410).
