@@ -11,11 +11,17 @@
 //! - **métadonnées de QuickTime** (`meta` : `keys` et `ilst`) : les valeurs
 //!   des clés de position, d'appareil, de logiciel et de date sont mises à
 //!   zéro ;
+//! - **métadonnées de style iTunes** (`meta` d'un MP4, sans `keys`) : les
+//!   éléments `©…` de `ilst` deviennent des boîtes `free`, comme dans `udta` ;
 //! - **XMP d'Adobe** (boîte `uuid` à la racine) : mis en blancs.
 //!
 //! La taille du fichier ne change pas : les positions des images et du son
 //! (`stco`, `co64`) restent justes. Un fichier qui ne se découpe pas comme
 //! prévu part tel quel, et le journal le note, comme une photo (`photos.rs`).
+//! Reste une position enregistrée dans une piste de métadonnées minutée
+//! (GoPro, certaines caméras) : elle fait partie des données de la vidéo.
+
+use std::collections::HashSet;
 
 use super::photos::{IsoBox, Reader, iso_boxes};
 
@@ -34,19 +40,24 @@ const SENSITIVE_KEYS: &[&str] = &[
 ];
 
 /// Format d'une vidéo, d'après la boîte `ftyp` en tête : MOV de QuickTime ou
-/// MP4 (et ses cousins 3GP, M4V). Les HEIF sont des images (`photos.rs`).
+/// MP4 (et ses cousins 3GP, M4V), par la marque principale ou une marque
+/// compatible. Une caméra (XAVC…) annonce la sienne, et MP4 parmi les
+/// compatibles (relecture de #400). Les HEIF sont des images (`photos.rs`),
+/// reconnues avant.
 pub(super) fn video_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.get(4..8)? != b"ftyp" {
         return None;
     }
     let size = usize::try_from(u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?)).ok()?;
-    let brand = bytes.get(8..size.min(12))?;
-    match brand {
+    // Marque principale, version, puis les marques compatibles.
+    let ftyp = bytes.get(8..size)?;
+    let (compatible, _) = ftyp.get(8..).unwrap_or_default().as_chunks::<4>();
+    ftyp.get(..4).into_iter().chain(compatible.iter().map(|brand| brand.as_slice())).find_map(|brand| match brand {
         b"qt  " => Some("video/quicktime"),
         b"isom" | b"iso2" | b"iso4" | b"iso5" | b"iso6" | b"mp41" | b"mp42" | b"avc1" | b"M4V " | b"M4VH" | b"M4VP"
         | b"3gp4" | b"3gp5" | b"3gp6" | b"3g2a" | b"MSNV" | b"dash" => Some("video/mp4"),
         _ => None,
-    }
+    })
 }
 
 /// La vidéo sans sa position ni ses autres métadonnées d'identification ;
@@ -65,7 +76,7 @@ fn cleaned(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut out = bytes.to_vec();
     for top in iso_boxes(bytes, 0, bytes.len())? {
         match &top.kind {
-            b"moov" => clean_container(bytes, &mut out, &top)?,
+            b"moov" => clean_container(bytes, &mut out, &top, true)?,
             b"uuid" if top.end >= top.body + 16 && bytes.get(top.body..top.body + 16) == Some(XMP_UUID.as_slice()) => {
                 out[top.body + 16..top.end].fill(b' ');
             }
@@ -75,12 +86,13 @@ fn cleaned(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// `moov` ou une piste (`trak`) : leurs `udta` et `meta`, et les pistes de
-/// `moov`.
-fn clean_container(bytes: &[u8], out: &mut [u8], container: &IsoBox) -> Option<()> {
+/// `moov` ou une de ses pistes (`trak`) : leurs `udta` et `meta`. Seul `moov`
+/// descend dans ses pistes : une piste dans une piste n'est pas lue, et la
+/// profondeur ne suit pas le fichier (relecture de #400).
+fn clean_container(bytes: &[u8], out: &mut [u8], container: &IsoBox, tracks: bool) -> Option<()> {
     for child in iso_boxes(bytes, container.body, container.end)? {
         match &child.kind {
-            b"trak" => clean_container(bytes, out, &child)?,
+            b"trak" if tracks => clean_container(bytes, out, &child, false)?,
             b"udta" => clean_user_data(bytes, out, &child)?,
             b"meta" => clean_meta(bytes, out, &child)?,
             _ => {}
@@ -95,10 +107,7 @@ fn clean_container(bytes: &[u8], out: &mut [u8], container: &IsoBox) -> Option<(
 fn clean_user_data(bytes: &[u8], out: &mut [u8], udta: &IsoBox) -> Option<()> {
     for child in iso_boxes(bytes, udta.body, udta.end)? {
         match &child.kind {
-            [0xA9, ..] | b"loci" | b"XMP_" => {
-                out[child.start + 4..child.start + 8].copy_from_slice(b"free");
-                out[child.body..child.end].fill(0);
-            }
+            [0xA9, ..] | b"loci" | b"XMP_" => free_box(out, &child),
             b"meta" => clean_meta(bytes, out, &child)?,
             _ => {}
         }
@@ -106,16 +115,33 @@ fn clean_user_data(bytes: &[u8], out: &mut [u8], udta: &IsoBox) -> Option<()> {
     Some(())
 }
 
+/// La boîte devient `free`, vidée : un lecteur la saute, et rien n'en reste
+/// dans le fichier.
+fn free_box(out: &mut [u8], item: &IsoBox) {
+    out[item.start + 4..item.start + 8].copy_from_slice(b"free");
+    out[item.body..item.end].fill(0);
+}
+
 /// `meta` de QuickTime : `keys` nomme les métadonnées, `ilst` porte leurs
 /// valeurs, chaque élément sous le numéro de sa clé (à partir de 1). Dans un
 /// MP4, `meta` commence par une version et des drapeaux ; dans un MOV, non.
+/// Sans `keys`, c'est un `meta` de style iTunes (`hdlr` `mdir`) : ses éléments
+/// `©…` (date, position, appareil, logiciel) se vident comme dans `udta`
+/// (relecture de #400).
 fn clean_meta(bytes: &[u8], out: &mut [u8], meta: &IsoBox) -> Option<()> {
     let children = iso_boxes(bytes, meta.body, meta.end)
         .filter(|children| children.first().is_some_and(|first| &first.kind == b"hdlr"))
         .or_else(|| iso_boxes(bytes, meta.body.checked_add(4)?, meta.end))?;
-    let Some(keys) = children.iter().find(|child| &child.kind == b"keys") else { return Some(()) };
-    let sensitive = sensitive_keys(bytes, keys)?;
     let Some(ilst) = children.iter().find(|child| &child.kind == b"ilst") else { return Some(()) };
+    let Some(keys) = children.iter().find(|child| &child.kind == b"keys") else {
+        for item in iso_boxes(bytes, ilst.body, ilst.end)? {
+            if item.kind[0] == 0xA9 {
+                free_box(out, &item);
+            }
+        }
+        return Some(());
+    };
+    let sensitive = sensitive_keys(bytes, keys)?;
     for item in iso_boxes(bytes, ilst.body, ilst.end)? {
         if !sensitive.contains(&u32::from_be_bytes(item.kind)) {
             continue;
@@ -133,18 +159,18 @@ fn clean_meta(bytes: &[u8], out: &mut [u8], meta: &IsoBox) -> Option<()> {
 }
 
 /// Numéros (à partir de 1) des clés de `keys` à effacer.
-fn sensitive_keys(bytes: &[u8], keys: &IsoBox) -> Option<Vec<u32>> {
+fn sensitive_keys(bytes: &[u8], keys: &IsoBox) -> Option<HashSet<u32>> {
     let mut r = Reader { bytes, pos: keys.body, end: keys.end };
     r.take(4)?;
     let count = r.uint(4)?;
-    let mut sensitive = Vec::new();
+    let mut sensitive = HashSet::new();
     for index in 1..=count {
         let size = usize::try_from(r.uint(4)?).ok()?;
         r.take(4)?;
         let name = r.take(size.checked_sub(8)?)?;
         let name = String::from_utf8_lossy(name);
         if SENSITIVE_KEYS.iter().any(|key| name.starts_with(key)) {
-            sensitive.push(u32::try_from(index).ok()?);
+            sensitive.insert(u32::try_from(index).ok()?);
         }
     }
     Some(sensitive)
@@ -203,6 +229,9 @@ mod tests {
     fn format_d_une_video() {
         assert_eq!(video_type(&phone_video()), Some("video/quicktime"));
         assert_eq!(video_type(&iso_box(b"ftyp", b"isom\0\0\0\0isomavc1")), Some("video/mp4"));
+        // Une caméra annonce sa marque, et MP4 parmi les compatibles.
+        assert_eq!(video_type(&iso_box(b"ftyp", b"XAVC\0\0\0\0XAVCmp42iso2")), Some("video/mp4"));
+        assert_eq!(video_type(&iso_box(b"ftyp", b"XAVC\0\0\0\0XAVC")), None);
         assert_eq!(video_type(&iso_box(b"ftyp", b"heic\0\0\0\0mif1heic")), None);
         assert_eq!(video_type(b"%PDF-1.7"), None);
         assert_eq!(video_type(b""), None);
@@ -225,6 +254,52 @@ mod tests {
         assert!(contains(&sent, b"com.apple.quicktime.title") && contains(&sent, b"Fete"));
         assert!(!contains(&sent, b"\xA9nam"));
         assert_eq!(without_metadata(sent.clone()), sent);
+    }
+
+    /// Relecture de #400 : un MP4 au `meta` de style iTunes (`hdlr` `mdir`),
+    /// sans `keys`. Ses éléments `©…` (date, position, logiciel) se vident.
+    #[test]
+    fn mp4_style_itunes_sans_position() {
+        let item = |kind: &[u8], value: &[u8]| {
+            iso_box(kind, &iso_box(b"data", &[[0, 0, 0, 1, 0, 0, 0, 0].as_slice(), value].concat()))
+        };
+        let ilst = iso_box(
+            b"ilst",
+            &[
+                item(b"\xA9day", b"2026-12-14T09:30:00+0100"),
+                item(b"\xA9xyz", b"+48.8566+002.3522/"),
+                item(b"\xA9too", b"Lavf61"),
+            ]
+            .concat(),
+        );
+        let hdlr = iso_box(b"hdlr", &[[0u8; 8].as_slice(), b"mdir", b"appl", &[0; 9]].concat());
+        let meta = iso_box(b"meta", &[[0u8; 4].as_slice(), &hdlr, &ilst].concat());
+        let moov = iso_box(b"moov", &[iso_box(b"mvhd", &[0; 20]), iso_box(b"udta", &meta)].concat());
+        let ftyp = iso_box(b"ftyp", b"isom\0\0\x02\0isomiso2avc1mp41");
+        let video = [ftyp, iso_box(b"mdat", b"images-et-son"), moov].concat();
+        let sent = without_metadata(video.clone());
+        assert_eq!(sent.len(), video.len());
+        for gone in [b"48.8566".as_slice(), b"2026-12-14", b"Lavf61", b"\xA9xyz", b"\xA9day"] {
+            assert!(!contains(&sent, gone), "{}", String::from_utf8_lossy(gone));
+        }
+        assert!(contains(&sent, b"images-et-son"));
+    }
+
+    /// Relecture de #400 : 100 000 pistes, chacune dans la précédente. Une
+    /// piste dans une piste n'est pas lue : la pile ne déborde pas, et la
+    /// vidéo, sans rien à effacer, part telle quelle.
+    #[test]
+    fn pistes_imbriquees_sans_debordement() {
+        const DEPTH: usize = 100_000;
+        // Construites d'un coup : chaque en-tête annonce la taille de tout ce
+        // qui le suit.
+        let mut tracks = Vec::with_capacity(8 * DEPTH);
+        for level in 0..DEPTH {
+            tracks.extend_from_slice(&u32::try_from(8 * (DEPTH - level)).unwrap().to_be_bytes());
+            tracks.extend_from_slice(b"trak");
+        }
+        let video = [iso_box(b"ftyp", b"qt  \0\0\0\0qt  "), iso_box(b"moov", &tracks)].concat();
+        assert_eq!(without_metadata(video.clone()), video);
     }
 
     #[test]

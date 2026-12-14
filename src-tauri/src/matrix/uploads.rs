@@ -97,7 +97,14 @@ impl MatrixService {
             Some(format) => photos::without_metadata(format, bytes),
             // Une vidéo part sans sa position ni son appareil (#400).
             None if videos::video_type(&bytes).is_some() => videos::without_metadata(bytes),
-            None => bytes,
+            None => {
+                // Une vidéo d'un autre format part telle quelle : le journal le
+                // note, comme une vidéo illisible (relecture de #400).
+                if upload.mimetype.starts_with("video/") {
+                    tracing::warn!("vidéo d'un format inconnu : envoyée telle quelle, avec ses métadonnées");
+                }
+                bytes
+            }
         };
         let config = AttachmentConfig { info: Some(info(mimetype, &upload, bytes.len())), ..Default::default() };
         sending::wake(timeline.room());
