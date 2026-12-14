@@ -294,6 +294,9 @@ export function mediaSrc(eventId: string, full = false): string | undefined {
 export const mediaScan = (eventId: string) => backend.mediaScan(eventId);
 /** Image entière d’un message, pour la copier. */
 export const mediaImage = (eventId: string) => backend.mediaImage(eventId);
+/** Téléphone : copie à partager, et feuille de partage d’iOS (#336, `mobile/keep.tsx`). */
+export const mediaExport = (eventId: string) => backend.mediaExport(eventId);
+export const mediaShare = (eventId: string) => backend.mediaShare(eventId);
 
 /** Enregistre la pièce jointe d’un message dans Téléchargements ; le toast dit sous quel nom. */
 export async function saveAttachment(eventId: string): Promise<void> {

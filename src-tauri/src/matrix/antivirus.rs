@@ -18,7 +18,9 @@
 //! restent dans le moteur, en mémoire, et sont oubliées à la déconnexion.
 //!
 //! Une pièce jointe saine s'enregistre dans Téléchargements, comme dans un
-//! navigateur, sans jamais écraser un fichier existant (#144).
+//! navigateur, sans jamais écraser un fichier existant (#144). Au téléphone,
+//! le système la partage ou l'enregistre à partir d'une copie déchiffrée, que
+//! le moteur écrit dans le cache de l'app et efface ensuite (#336).
 
 use std::{
     fs,
@@ -91,6 +93,9 @@ pub(super) struct Antivirus {
     /// Fichiers enregistrés dans Téléchargements (événement → chemin), pour
     /// « Afficher dans le dossier ». La page ne connaît pas leur chemin.
     saved: StdMutex<HashMap<String, PathBuf>>,
+    /// Téléphone : dossier des copies à partager de cette session (#336),
+    /// vidé à sa fin, quelle qu'elle soit (`clear`).
+    exports: StdMutex<Option<PathBuf>>,
 }
 
 impl Antivirus {
@@ -107,6 +112,18 @@ impl Antivirus {
         self.verdicts.lock().unwrap().clear();
         *self.public_key.lock().unwrap() = None;
         self.saved.lock().unwrap().clear();
+        // Déconnexion, session fermée depuis Tchap web, jeton refusé : une
+        // copie en clair ne reste pas sur un téléphone perdu (#336).
+        let exports = self.exports.lock().unwrap().take();
+        if let Some(dir) = exports {
+            clear_exports(&dir);
+        }
+    }
+
+    /// Essais : une copie à partager faite pendant la session.
+    #[cfg(test)]
+    pub(super) fn remember_exports(&self, dir: &Path) {
+        *self.exports.lock().unwrap() = Some(dir.to_path_buf());
     }
 
     /// Essais : la pièce jointe d'un message, sans passer par une timeline.
@@ -205,6 +222,29 @@ impl MatrixService {
     /// du fichier écrit (« rapport (1).pdf ») ; son chemin reste dans le moteur.
     pub async fn media_save(&self, event_id: String) -> Result<String> {
         let event_id = EventId::parse(&event_id)?;
+        let (files, bytes) = self.clean_file(&event_id).await?;
+        let path = write_new(&self.app.download_dir()?, &safe_name(&files.name), &bytes)?;
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        self.antivirus.saved.lock().unwrap().insert(event_id.to_string(), path);
+        Ok(name)
+    }
+
+    /// Téléphone : copie déchiffrée de la pièce jointe d'un message, que le
+    /// système partage ou enregistre (#336), après le feu vert de l'antivirus.
+    /// Elle va dans `dir`, vidé avant : une seule copie à la fois, sous le nom
+    /// nettoyé de l'envoyeur. Rend son chemin. Téléphone seulement (et essais).
+    #[cfg(any(mobile, test))]
+    pub async fn media_export(&self, event_id: String, dir: &Path) -> Result<PathBuf> {
+        let event_id = EventId::parse(&event_id)?;
+        let (files, bytes) = self.clean_file(&event_id).await?;
+        clear_exports(dir);
+        *self.antivirus.exports.lock().unwrap() = Some(dir.to_path_buf());
+        fs::create_dir_all(dir).context("dossier des copies à partager inaccessible")?;
+        write_new(dir, &safe_name(&files.name), &bytes)
+    }
+
+    /// Le fichier d'une pièce jointe, déchiffré, après le feu vert de l'antivirus.
+    async fn clean_file(&self, event_id: &EventId) -> Result<(MediaFiles, Vec<u8>)> {
         let files = self.antivirus.files(event_id.as_str())?;
         let client = self.client().await?;
         if self.antivirus.check(&client, &files).await? != Verdict::Clean {
@@ -212,10 +252,7 @@ impl MatrixService {
         }
         let request = MediaRequestParameters { source: files.source.clone(), format: MediaFormat::File };
         let bytes = client.media().get_media_content(&request, true).await.context("téléchargement du fichier")?;
-        let path = write_new(&self.app.download_dir()?, &safe_name(&files.name), &bytes)?;
-        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        self.antivirus.saved.lock().unwrap().insert(event_id.to_string(), path);
-        Ok(name)
+        Ok((files, bytes))
     }
 
     /// Montre dans son dossier le dernier fichier enregistré pour ce message.
@@ -223,6 +260,16 @@ impl MatrixService {
         let path =
             self.antivirus.saved.lock().unwrap().get(&event_id).cloned().context("fichier pas encore enregistré")?;
         self.app.reveal(&path)
+    }
+}
+
+/// Téléphone : vide le dossier des copies à partager (#336), au lancement, à la
+/// fin de la session et avant chaque nouvelle copie.
+pub(crate) fn clear_exports(dir: &Path) {
+    if let Err(error) = fs::remove_dir_all(dir)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("copies à partager non effacées : {error}");
     }
 }
 

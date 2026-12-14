@@ -480,6 +480,11 @@ async fn jeton_refuse_par_le_serveur() {
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
+    // Téléphone (#336) : une copie à partager de cette session, en clair.
+    let exports = bench.root.join("cache").join("partage");
+    fs::create_dir_all(&exports).unwrap();
+    fs::write(exports.join("plan.png"), b"image").unwrap();
+    bench.service.antivirus.remember_exports(&exports);
 
     bench.service.clone().restore().await;
     let state = bench.wait_state("fin de session", |state| matches!(state, SessionState::LoggedOut { .. })).await;
@@ -491,6 +496,9 @@ async fn jeton_refuse_par_le_serveur() {
     }
     assert!(bench.stored().is_none(), "session gardée");
     assert!(bench.stores().is_empty(), "base gardée");
+    // Fermée par le serveur (téléphone perdu, session close depuis Tchap web) :
+    // la copie part aussi.
+    assert!(!exports.exists(), "copie à partager gardée");
 }
 
 /// Une pièce jointe passe par l'antivirus avant tout téléchargement : saine,
@@ -634,8 +642,23 @@ async fn piece_jointe_enregistree_dans_telechargements() {
     assert_eq!(*bench.seen.revealed.lock().unwrap(), vec![downloads.join("Rapport annuel (1).pdf")]);
     assert!(service.media_reveal("$virus:example.org".to_owned()).is_err());
 
+    // Téléphone (#336) : la copie à partager perd son chemin, elle aussi, et
+    // remplace la précédente : une seule à la fois dans le dossier.
+    let exports = bench.root.join("cache").join("partage");
+    let copy = service.media_export("$rapport:example.org".to_owned(), &exports).await.unwrap();
+    assert_eq!(copy, exports.join("Rapport annuel.pdf"));
+    fs::write(exports.join("ancienne copie.pdf"), b"ancienne").unwrap();
+    let copy = service.media_export("$rapport:example.org".to_owned(), &exports).await.unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), b"%PDF-1.7 rapport");
+    assert_eq!(fs::read_dir(&exports).unwrap().count(), 1, "copie précédente gardée");
+    // Refusé par l'antivirus : aucune copie.
+    assert!(service.media_export("$virus:example.org".to_owned(), &exports).await.is_err());
+    assert!(!exports.join("facture.pdf").exists());
+
     service.clone().logout().await.unwrap();
     assert!(service.media_reveal("$rapport:example.org".to_owned()).is_err(), "chemin oublié");
+    // La copie à partager part avec la session (#336).
+    assert!(!exports.exists(), "copie à partager gardée après la déconnexion");
 }
 
 /// Un fichier joint part en événement à part, avec son nom (sans caractère de
