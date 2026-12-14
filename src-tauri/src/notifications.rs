@@ -534,7 +534,7 @@ fn is_direction_control(c: char) -> bool {
 /// notification du système ne sait pas isoler un morceau de son texte : venus
 /// d'un nom, d'un salon ou d'un message, ces caractères y mettraient le reste
 /// dans le désordre. Les lettres arabes et hébraïques, elles, restent.
-fn without_direction_controls(text: &str) -> String {
+pub(crate) fn without_direction_controls(text: &str) -> String {
     text.chars().filter(|&c| !is_direction_control(c)).collect()
 }
 
