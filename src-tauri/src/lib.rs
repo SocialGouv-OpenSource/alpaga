@@ -324,7 +324,7 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .windows
         .iter()
         .find(|w| w.label == "main")
-        .ok_or("fenêtre « main » absente de tauri.conf.json")?;
+        .ok_or("fenêtre «\u{a0}main\u{a0}» absente de tauri.conf.json")?;
     let builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
