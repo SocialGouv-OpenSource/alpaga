@@ -329,7 +329,7 @@ function DesktopSearch() {
 function SavedPanel() {
   const saved = useStore((s) => s.saved);
   return (
-    <Panel title={TITLES.saved} sub="Visibles de vous seul, sur cet appareil">
+    <Panel title={TITLES.saved} sub="Visibles de vous seul, sur tous vos appareils">
       <div className="rhs-list">
         {saved.length > 0 && (
           <div role="list">

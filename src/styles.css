@@ -3547,6 +3547,10 @@ html.mobile .mention-hint {
 .emoji-toggle[aria-expanded="true"] {
   background: var(--selected);
 }
+/* Le cadre prend le focus à l’ouverture, au téléphone (#320) : la fenêtre se voit assez. */
+.emoji-picker:focus {
+  outline: none;
+}
 .emoji-picker {
   position: absolute;
   right: 6px;
