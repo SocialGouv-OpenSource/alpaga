@@ -85,7 +85,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 ## Écrire et lire des messages
 
 - **Envoyer.** Entrée envoie le message. Maj + Entrée passe à la ligne.
-- **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code.
+- **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code. Sur le téléphone, touchez « Aa » : la mise en forme s’ouvre sous la barre, et reste ouverte jusqu’à ce que vous la refermiez.
 - **Mentionner quelqu’un.** Tapez « @ » et choisissez une personne du canal dans la liste : elle est prévenue. Les modérateurs peuvent prévenir tout le canal avec « @room ». Quand un message vous cite, il est mis en avant.
 - **Réagir.**
   - Passez sur un message : sa barre d’actions propose vos trois derniers emojis (au début, 👍, ❤️ et 😂). Le bouton « Réagir » ouvre la liste de tous les emojis, comme « Ajouter une réaction », au bout des réactions du message.

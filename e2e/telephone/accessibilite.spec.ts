@@ -82,7 +82,9 @@ test("écran d'un canal : retour, zone de saisie et mise en forme nommés", asyn
   const canal = await ouvrirGeneral(page);
   await expect(canal.getByRole("button", { name: "Retour aux canaux" })).toBeVisible();
   await expect(canal.getByRole("textbox", { name: "Message dans #général" })).toBeVisible();
-  await expect(canal.getByRole("toolbar", { name: "Mise en forme" })).toBeVisible();
+  // La barre de la zone de saisie ; la mise en forme s'ouvre par « Aa » (#369).
+  await expect(canal.getByRole("toolbar", { name: "Outils de saisie" })).toBeVisible();
+  await expect(canal.getByRole("button", { name: "Mise en forme" })).toHaveAttribute("aria-expanded", "false");
   await expect(canal.getByRole("img", { name: /^Lu par / }).first()).toBeVisible();
 });
 
