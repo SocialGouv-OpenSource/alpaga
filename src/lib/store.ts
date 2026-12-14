@@ -1181,7 +1181,7 @@ function loadSaved() {
     (e) => {
       if (turn !== savedTurn) return;
       savedLoad = "idle";
-      console.warn("messages enregistrés indisponibles :", errorText(e));
+      console.warn("messages enregistrés indisponibles :", errorText(e));
     },
   );
 }
@@ -1202,7 +1202,7 @@ async function readSaved(target: Backend): Promise<SavedMessage[]> {
       forgetLegacySaved();
       return saved;
     } catch (e) {
-      console.warn("reprise des messages enregistrés impossible :", errorText(e));
+      console.warn("reprise des messages enregistrés impossible :", errorText(e));
       return target.savedList();
     }
   }
@@ -1237,7 +1237,7 @@ function writeSaved(saved: SavedMessage[]) {
 function savedReady(): boolean {
   if (savedLoad === "ready") return true;
   loadSaved();
-  notify("Messages enregistrés en cours de chargement : réessayez dans un instant.");
+  notify("Messages enregistrés en cours de chargement : réessayez dans un instant.");
   return false;
 }
 
