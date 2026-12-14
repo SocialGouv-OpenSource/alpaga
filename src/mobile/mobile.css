@@ -660,6 +660,20 @@ html.mobile .rhs .msg {
 html.mobile .rhs-list {
   overscroll-behavior: contain;
 }
+/* Filtres de la recherche : une rangée qui défile, sans retour à la ligne. */
+html.mobile .search-filters {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 8px -16px 0;
+  padding: 2px 16px;
+}
+html.mobile .filter-chip {
+  flex: none;
+  height: 32px;
+  border-radius: 16px;
+  font-size: 13.5px;
+}
 
 /* Fenêtres du bureau en plein écran */
 html.mobile .overlay {
@@ -1010,4 +1024,24 @@ html.mobile .member-more {
 }
 html.mobile .member-row {
   min-height: 48px;
+}
+
+/* Sélecteur d’emoji (#264) : toute la largeur, emoji plus grands pour le doigt, sans aperçu
+   ni emoji « choisi », qui suivent la souris et le clavier. */
+html.mobile .emoji-picker {
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+  height: min(420px, 55vh);
+}
+html.mobile .emoji-cell {
+  font-size: 26px;
+}
+html.mobile .emoji-cell[aria-selected="true"] {
+  background: none;
+  box-shadow: none;
+}
+html.mobile .emoji-preview {
+  display: none;
 }

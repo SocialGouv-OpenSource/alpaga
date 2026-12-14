@@ -1,11 +1,11 @@
 #!/bin/bash
 # Vérifications à lancer avant d'ouvrir une PR, et par RELEASE avant de la fusionner :
 #   npm run verifier
-# Les mêmes que le workflow « Vérifications » (checks.yml), mais en local, sans minutes de CI.
+# Le workflow « Vérifications » (checks.yml) lance ce même script sous Linux, sur chaque PR.
 # S'arrête à la première erreur. Les plus rapides passent d'abord.
 #
 # Sur Mac ou Windows, clippy ne compile pas le code propre à Linux : une alerte qui n'apparaît
-# que sous Linux se voit seulement avec checks.yml, lancé à la demande.
+# que sous Linux se voit seulement dans checks.yml, sur la PR.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"

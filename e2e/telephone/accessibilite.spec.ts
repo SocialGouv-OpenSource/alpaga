@@ -58,10 +58,10 @@ test("recherche : le nombre de résultats est annoncé, et suit les résultats (
   const annonce = panneau.getByRole("status");
   await expect(annonce).toHaveText("Tapez au moins deux caractères");
   await panneau.getByRole("searchbox").fill("migration");
-  await expect(annonce).toHaveText(/^\d+ résultats?$/);
+  await expect(annonce).toHaveText(/^\d+ messages?$/);
   const n = await panneau.locator(".result").count();
   expect(n).toBeGreaterThan(0);
-  await expect(annonce).toHaveText(`${n} ${n > 1 ? "résultats" : "résultat"}`);
+  await expect(annonce).toHaveText(`${n} ${n > 1 ? "messages" : "message"}`);
 });
 
 test("écran d'un canal : retour, zone de saisie et mise en forme nommés", async ({ page, depart }) => {
