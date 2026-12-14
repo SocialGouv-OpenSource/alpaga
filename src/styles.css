@@ -3477,7 +3477,9 @@ button.head-members.on {
   font-size: 12px;
   color: var(--muted);
 }
-.mention-hint kbd {
+.mention-hint kbd,
+.choice-desc kbd {
+  white-space: nowrap;
   padding: 0 4px;
   border: 1px solid var(--line);
   border-radius: 4px;
