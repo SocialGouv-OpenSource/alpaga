@@ -10,6 +10,7 @@ import { panelTitle, RightPanel } from "../components/RightPanel";
 import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
 import { pageTitle, sessionScreen } from "../lib/a11y";
 import { plural } from "../lib/format";
+import { parsePermalink } from "../lib/permalinks";
 import {
   boot,
   channelTitle,
@@ -172,7 +173,7 @@ let skip = 0;
 /**
  * Appui long : sur un message, ses actions (réagir, répondre, copier,
  * enregistrer) ; sur une de ses réactions, qui a réagi (#300) ; sur un canal de
- * la liste, ses actions (membres, rangement…).
+ * la liste, les siennes (membres, rangement…) ; sur un lien, où il mène (#245).
  */
 function useLongPress() {
   useEffect(() => {
@@ -194,6 +195,13 @@ function useLongPress() {
           row.classList.add("pressed");
           openSheet({ kind: "channel", roomId, fromList: true });
         };
+      }
+      // Lien du texte d’un message : sa feuille montre où il mène, sans l’ouvrir (#245).
+      // Les pastilles (personnes, canaux Tchap) s’ouvrent dans Alpaga : pas de feuille.
+      const link = target.closest<HTMLAnchorElement>(".msg[data-id] .md a[href]:not(.pill)");
+      const href = link?.getAttribute("href") ?? "";
+      if (link && /^(?:https?:|mailto:)/i.test(href) && !parsePermalink(href)) {
+        return () => openSheet({ kind: "link", href, text: link.textContent ?? "" });
       }
       const msg = target.closest<HTMLElement>(".msg[data-id]");
       const layer = msg?.closest<HTMLElement>("[data-room]");

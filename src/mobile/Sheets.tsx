@@ -1,5 +1,5 @@
 // Feuilles d’actions (bas de l’écran) : message (appui long), qui a réagi (appui long sur
-// une réaction), canal, équipe.
+// une réaction), canal, équipe, lien.
 
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -17,7 +17,7 @@ import {
   IconUserPlus,
   IconUsers,
 } from "../components/icons";
-import { Avatar } from "../components/ui";
+import { Avatar, channelName } from "../components/ui";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, plural, quotePreview } from "../lib/format";
@@ -54,10 +54,8 @@ import {
 } from "../lib/reactions";
 import type { Channel, Message, Section } from "../lib/types";
 import { closeSheet, useNav, type Sheet } from "./nav";
-import { IS_ANDROID } from "./platform";
-
-/** Android 13 et plus confirme lui-même chaque copie. */
-const SYSTEM_COPY_FEEDBACK = IS_ANDROID && Number(/Android (\d+)/.exec(navigator.userAgent)?.[1] ?? 0) >= 13;
+import { LinkSheet } from "./LinkSheet";
+import { SYSTEM_COPY_FEEDBACK } from "./platform";
 
 const EmojiPicker = lazy(() => import("../components/EmojiPicker"));
 
@@ -117,6 +115,8 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           <Suspense fallback={null}>
             <EmojiPicker
               label="Réagir avec un emoji"
+              // La feuille donne elle-même le focus au cadre du sélecteur.
+              focusOnOpen={false}
               onPick={(unicode, byKeyboard) => {
                 // Au doigt après une recherche : le focus rendu (titre du canal) sans l’anneau du clavier.
                 if (!byKeyboard) returnFocusQuietly();
@@ -277,7 +277,7 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
   if (placing)
     return (
       <>
-        <div className="m-sheet-title">Ranger {channelTitle(c)} dans</div>
+        <div className="m-sheet-title">Ranger {channelName(c)} dans</div>
         {choices.map((choice) => (
           <button
             key={choice.id}
@@ -352,6 +352,7 @@ const SHEET_LABEL: Record<Sheet["kind"], string> = {
   reactions: "Qui a réagi",
   channel: "Options du canal",
   team: "Options de l’équipe",
+  link: "Adresse du lien",
 };
 
 /** Feuille ouverte : fenêtre modale, comme sur le bureau (focus gardé, Échap la ferme). */
@@ -378,6 +379,7 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
         {sheet.kind === "reactions" && <ReactionsSheet sheet={sheet} />}
         {sheet.kind === "channel" && <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} />}
         {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
+        {sheet.kind === "link" && <LinkSheet href={sheet.href} text={sheet.text} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
           {sheet.kind === "reactions" ? "Fermer" : "Annuler"}
         </button>

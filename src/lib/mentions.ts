@@ -150,6 +150,31 @@ export function withMentions(text: string, refs: MentionRef[]): { markdown: stri
   return { markdown, mentions: { plain: text, userIds: [...userIds], room } };
 }
 
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+
+/**
+ * Brouillon en HTML, rangé avec son texte (#317) : chaque mention choisie y devient
+ * un lien matrix.to, comme dans un message envoyé, et `editableMentions` la retrouve
+ * à la reprise du brouillon. Null sans mention dans le texte.
+ */
+export function draftHtml(text: string, refs: MentionRef[]): string | null {
+  const byLabel = new Map(refs.map((ref) => [ref.label, ref.userId]));
+  if (!byLabel.size) return null;
+  const labels = [...byLabel.keys()].sort((a, b) => b.length - a.length).map(escapeRe);
+  const re = new RegExp(`${BEFORE}(${labels.join("|")})${AFTER}`, "gu");
+  let html = "";
+  let done = 0;
+  for (const match of text.matchAll(re)) {
+    const at = (match.index ?? 0) + match[1].length;
+    const label = match[2];
+    const href = escapeHtml(userPermalink(byLabel.get(label) ?? ""));
+    html += `${escapeHtml(text.slice(done, at))}<a href="${href}">${escapeHtml(label)}</a>`;
+    done = at + label.length;
+  }
+  return done ? html + escapeHtml(text.slice(done)) : null;
+}
+
 /**
  * Texte à modifier d’un message qui cite des personnes par des liens (envoyé par
  * Alpaga, Tchap ou Element) : chacune redevient « @Nom » dans le texte, et une
