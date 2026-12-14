@@ -40,6 +40,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
 | Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
 | Notifications système (Mac, Windows et Linux) : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal | ✅ |
+| Notifications réglables par canal (tous les messages, mentions et mots-clés, aucune), rangées dans les règles du compte comme avec Tchap web : un canal coupé n’a plus de pastille | ✅ |
 | Fenêtre fermée, Alpaga reste ouvert : pastille sur l’icône (Dock, barre des tâches, lanceur Linux selon le bureau) et icône dans la barre des menus (Mac), près de l’horloge (Windows) ou dans la zone de notification (Linux, avec un point quand un message attend) | ✅ |
 | Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
 | Thème clair, sombre ou celui du système (menu du compte, Apparence) ; sur Mac, barre de titre aux couleurs de l’application | ✅ |
@@ -71,8 +72,11 @@ Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation pa
   - `cafe`, `casque`, `lunettes`, `ordinateur` et `perplexe` dans les états vides, au-dessus de la phrase qui dit quoi faire (`EmptyState`, dans `src/components/ui.tsx`).
   - Ces poses viennent des dessins du site (dépôt `alpaga-website`, 224 px) ; `icone` reste celle de l’icône de l’app.
 - **Couleurs** : thème clair blanc et gris. L’accent violet de l’icône, `#7044c8` en clair et `#7a54dc` en sombre (`--primary`, dans `src/styles.css`), marque les liens, la sélection, le focus et les boutons principaux (`--btn`).
-- **Icône de l’app** : l’alpaga sur un carré violet, dans toutes les tailles et formats du Mac et de Windows (`src-tauri/icons/`).
-- **Barre des menus (Mac) et zone de notification (Windows)** : l’alpaga de profil, dessiné dans `src-tauri/icons/tray/profil.svg` et embarqué en images brutes RGBA (`src-tauri/src/icons.rs`). Les PNG voisins servent seulement à voir ces images.
+- **Icône de l’app** : la tête de l’alpaga, simplifiée, sur un carré violet uni. Elle vient du site : dépôt `alpaga-website`, branche `gh-pages`, dossier `icones/` (#380). Le site y garde aussi le logo, en couleur et en monochrome. L’app en reprend toutes les tailles et tous les formats :
+  - Mac et Windows : `src-tauri/icons/` ;
+  - iPhone et Android : voir [Version mobile](#version-mobile-ios-et-android) ;
+  - à côté du nom d’Alpaga, dans l’app : `src/mobile/mascotte/icone.webp`.
+- **Barre des menus (Mac) et zone de notification (Windows)** : le même alpaga, embarqué en images brutes RGBA (`src-tauri/src/icons.rs`). Dans la barre des menus, c’est une image « template », noire sur transparent : `menu-bar-32x44`, et `menu-bar-dot-32x44`, avec le point des messages non lus (#358). Les PNG voisins servent seulement à voir ces images.
 - **Téléphones** : icônes et écran de lancement, voir [Version mobile](#version-mobile-ios-et-android).
 
 ## Installer une version de test
@@ -131,6 +135,16 @@ npm run dev
 
 Puis ouvrir http://localhost:1420.
 
+Les compilations de développement et d’essai du moteur n’ont pas d’informations de débogage (`[profile.dev]` de `src-tauri/Cargo.toml`) : elles sont plus petites et plus rapides, et une panique donne toujours son fichier et sa ligne. Pour déboguer avec lldb, les remettre le temps d’une session : `CARGO_PROFILE_DEV_DEBUG=true npm run tauri dev`.
+
+Cargo garde dans `src-tauri/target` une compilation du moteur par configuration (dépendances d’une autre branche, essais, clippy), et n’en efface aucune. À chaque nouveau ticket, ou si le disque se remplit, les retirer :
+
+```bash
+cargo clean -p alpaga --manifest-path src-tauri/Cargo.toml
+```
+
+`cargo clean --manifest-path src-tauri/Cargo.toml` vide tout le dossier : la compilation suivante reprend aussi toutes les dépendances, en quelques minutes.
+
 ## Contribuer
 
 Le travail se suit dans les tickets du dépôt et sur le board du projet. Chaque tâche a son ticket, découpé en sous-tickets quand elle est grosse. Une branche part de `main` pour un seul ticket, et sa PR le ferme (« Closes #N »).
@@ -152,7 +166,7 @@ Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie
   ```
 
   `npm run test:navigateurs` les lance seuls, build compris. Dans la CI, sous macOS, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) faites sur la même image. Après un changement voulu de l’aspect, la CI joint au lancement les captures refaites : on committe celles qui sont voulues, avec DESIGN (voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
-- le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test`.
+- le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test --lib` (tous les essais du moteur sont dans la bibliothèque).
 
 Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run verifier` sous Linux. Il tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, que `npm run verifier` ne compile sur aucun ordinateur : clippy pour la cible de l’iPhone, sans signature ni build de l’app, sur un runner macOS Intel (`macos-26-intel`). L’après-midi, GitHub manque de Mac arm64, et les Mac Intel sont un autre réservoir. « Code de Windows (clippy) » fait de même, sur un runner Windows, pour le code propre à Windows : notifications, et dépendances du bureau comme le gestionnaire d’identifiants. Un dernier job, « Navigateurs sur macOS », lance sous macOS tous les essais des navigateurs, captures de référence et essais propres au Mac compris. Sur une PR, ces trois jobs ne tournent que hors brouillon, et seulement si elle touche ce qu’ils vérifient : le moteur pour ceux de l’iPhone et de Windows, l’interface et ses essais pour celui des navigateurs. Une PR qui sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours. Sur main, un commit plus récent annule les jobs macOS du précédent, en file ou en cours : seul le dernier commit de main passe sur macOS. Les vérifications sous Linux et sous Windows, elles, tournent pour chaque commit. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
 
@@ -210,16 +224,16 @@ xcrun simctl install booted src-tauri/gen/apple/build/arm64-sim/Alpaga.app && xc
 
 Les journaux Rust d’Android vont dans logcat : `adb logcat -s alpaga`.
 
-Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.json` et `src-tauri/tauri.android.conf.json` ; les ajouts à l’`Info.plist` d’iOS (barre d’état qui suit l’apparence du téléphone, autorisations appareil photo et photos pour la photo de profil), dans `src-tauri/Info.ios.plist` ; les projets Xcode et Android Studio générés, dans `src-tauri/gen/`. Le projet Android a été retouché à la main après `tauri android init` ; ne pas relancer `init` sans reporter ces retouches :
+Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.json` et `src-tauri/tauri.android.conf.json` ; les ajouts à l’`Info.plist` d’iOS (langue française, pour que les menus et sélecteurs du système le soient aussi ; barre d’état qui suit l’apparence du téléphone ; autorisations appareil photo et photos pour la photo de profil), dans `src-tauri/Info.ios.plist` ; les projets Xcode et Android Studio générés, dans `src-tauri/gen/`. Le projet Android a été retouché à la main après `tauri android init` ; ne pas relancer `init` sans reporter ces retouches :
 
 - `MainActivity.kt` : barre d’état qui suit l’apparence du téléphone ; marges des barres du système et hauteur du clavier transmises à la page (`window.AlpagaAndroid`), car la WebView ne les donne pas en affichage bord à bord ; bouton Retour qui ferme la page du dessus puis met Alpaga en arrière-plan sans le quitter ; reprise après la mort du processus de rendu de la WebView (plantage, ou arrêt par le système quand la mémoire manque) : l’activité est recréée avec une nouvelle WebView, sans arrêter le moteur (#297). Le client de WebView que génère wry s’y branche par `.cargo/config.toml` ;
 - `app/build.gradle.kts` : composant Java de `rustls-platform-verifier` (vérification des certificats des serveurs par Android), à la version de Cargo.lock ; signature de l’APK de version par une clé gardée hors du dépôt (voir « Android : version de test signée ») ;
 - `SyncService.kt` : service de premier plan, démarré quand l’app quitte l’écran avec une session ouverte (#205) : la synchronisation continue en arrière-plan, même après un retrait des apps récentes, et signale les nouveaux messages, sans Firebase ; il affiche la notification permanente « Alpaga reste connecté » et poste les notifications de messages quand l’app n’a plus d’activité ;
 - `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ; déclaration de `SyncService` (type `specialUse`) ;
-- `res/mipmap-*` et `res/drawable/` : icône adaptative (l’alpaga sur dégradé violet) ;
+- `res/mipmap-*` et `res/drawable/` : icône adaptative (l’alpaga sur violet uni), avec sa couche monochrome pour les icônes à thème d’Android 13 et plus (#380) ;
 - `res/values*/colors.xml` et `themes.xml` : fond de lancement blanc, ou `#161b24` en sombre, comme l’écran d’attente de la page.
 
-Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, l’alpaga sur dégradé violet, sans les marges de l’icône du bureau, enregistrée sans couche de transparence comme l’exige l’App Store) et l’écran de lancement : l’icône d’Alpaga au centre, sur fond blanc ou `#161b24` en sombre, comme l’écran d’attente de la page (`LaunchScreen.storyboard`, avec `LaunchIcon` et `LaunchBackground` dans `Assets.xcassets`).
+Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, l’alpaga sur violet uni, sans les marges de l’icône du bureau, enregistrée sans couche de transparence comme l’exige l’App Store) et l’écran de lancement : l’icône d’Alpaga au centre, sur fond blanc ou `#161b24` en sombre, comme l’écran d’attente de la page (`LaunchScreen.storyboard`, avec `LaunchIcon` et `LaunchBackground` dans `Assets.xcassets`).
 
 ### TestFlight
 

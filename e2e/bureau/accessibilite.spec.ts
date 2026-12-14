@@ -43,7 +43,7 @@ test.describe("repères et noms", () => {
     const liste = canaux(page);
     await expect(liste.getByRole("button", { name: /^équipe-produit, sur invitation, \d+ mentions?$/ })).toBeVisible();
     await expect(liste.getByRole("button", { name: /^prestataires, sur invitation, externes autorisés$/ })).toBeVisible();
-    await expect(liste.getByRole("button", { name: "annonces, non lu", exact: true })).toBeVisible();
+    await expect(liste.getByRole("button", { name: "annonces, 1 non lu", exact: true })).toBeVisible();
     await expect(liste.getByRole("button", { name: "général", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(
       page.getByRole("navigation", { name: "Équipes" }).getByRole("button", { name: /^Direction du numérique, \d+ mentions?$/ }),
@@ -129,6 +129,137 @@ test.describe("clavier", () => {
         }
       }
     });
+  });
+});
+
+// Liste des messages en un seul arrêt (#133) : ↑ ↓ Début Fin d'un message à l'autre, Tab
+// dans le message choisi, Échap vers la zone de saisie. Le fil suit la même règle.
+test.describe("liste des messages au clavier (#133)", () => {
+  const messages = (zone: Locator) => zone.locator(".msg[data-id]");
+  /** Le focus est sur un contrôle de `message`, pas sur le message lui-même. */
+  const surUnControle = (message: Locator) =>
+    message.evaluate((m) => m !== document.activeElement && m.contains(document.activeElement));
+
+  test("un seul arrêt : le dernier message, ses contrôles, puis la zone de saisie", async ({
+    page,
+    depart,
+    suivant,
+    precedent,
+  }) => {
+    await ouvrirDemo(page, depart);
+    const dernier = messages(page.getByRole("main", { name: "#général" })).last();
+    await page.keyboard.press(precedent);
+    await expect(dernier).toBeFocused();
+    // Le lecteur d'écran annonce l'auteur, l'heure et le texte ; la barre d'actions se voit.
+    await expect(dernier).toHaveAttribute("role", "article");
+    await expect(dernier).toHaveAccessibleName(/^Karim Benali \d\d:\d\d @vous tu nous fais le point sur la bascule Tchap/);
+    await expect(dernier.locator(".acts")).toHaveCSS("opacity", "1");
+    // Avant lui : hors de la liste, ni message ni contrôle d'un message.
+    await page.keyboard.press(precedent);
+    expect(await page.evaluate(() => !!document.activeElement?.closest(".msg")), await quiALeFocus(page)).toBe(false);
+    // Tab revient au message, passe par ses contrôles, puis sort vers la zone de saisie.
+    await page.keyboard.press(suivant);
+    await expect(dernier).toBeFocused();
+    let controles = 0;
+    while (controles < 20) {
+      await page.keyboard.press(suivant);
+      if (!(await surUnControle(dernier))) break;
+      controles++;
+    }
+    expect(controles, "contrôles du message").toBeGreaterThan(3);
+    await expect(saisie(page)).toBeFocused();
+  });
+
+  test("↑ et ↓ d'un message à l'autre, Début et Fin aux bouts ; la liste garde le message choisi", async ({
+    page,
+    depart,
+    precedent,
+  }) => {
+    await ouvrirDemo(page, depart);
+    await canaux(page).getByRole("button", { name: /^migration-tchap(,|$)/ }).click();
+    const canal = page.getByRole("main", { name: "#migration-tchap" });
+    const zone = canal.getByRole("textbox", { name: "Message dans #migration-tchap" });
+    const liste = messages(canal);
+    const n = await liste.count();
+    expect(n).toBeGreaterThan(4);
+    await zone.focus();
+    await page.keyboard.press(precedent);
+    await expect(liste.nth(n - 1)).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(liste.nth(n - 2)).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(liste.nth(n - 1)).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(liste.first()).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(liste.first()).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(liste.nth(n - 1)).toBeFocused();
+    // Le message choisi reste l'arrêt de la liste quand on y revient.
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(zone).toBeFocused();
+    await page.keyboard.press(precedent);
+    await expect(liste.nth(1)).toBeFocused();
+  });
+
+  test("Échap masque d'abord la barre d'actions, puis rend le focus à la zone de saisie", async ({
+    page,
+    depart,
+    suivant,
+    precedent,
+  }) => {
+    await ouvrirDemo(page, depart);
+    const dernier = messages(page.getByRole("main", { name: "#général" })).last();
+    const barre = dernier.locator(".acts");
+    await page.keyboard.press(precedent);
+    await expect(barre).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
+    await expect(barre).toHaveCSS("opacity", "0");
+    await expect(dernier).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(saisie(page)).toBeFocused();
+    // Depuis un bouton de la barre, qui a le focus : la zone de saisie tout de suite.
+    await page.keyboard.press(precedent);
+    await page.keyboard.press(suivant);
+    expect(await barre.evaluate((b) => b.contains(document.activeElement)), await quiALeFocus(page)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(saisie(page)).toBeFocused();
+  });
+
+  test("message regroupé avec le précédent : son auteur est annoncé aussi", async ({ page, depart, precedent }) => {
+    await ouvrirDemo(page, depart);
+    for (const texte of ["Premier essai", "Second essai"]) {
+      await saisie(page).fill(texte);
+      await page.keyboard.press("Enter");
+    }
+    const dernier = messages(page.getByRole("main", { name: "#général" })).last();
+    await expect(dernier).toContainText("Second essai");
+    await expect(dernier).toHaveClass(/\bgrouped\b/);
+    await page.keyboard.press(precedent);
+    await expect(dernier).toBeFocused();
+    await expect(dernier).toHaveAccessibleName(/^Vous \d\d:\d\d Second essai$/);
+  });
+
+  test("dans un fil : même règle, message racine compris ; Échap ne ferme pas le fil", async ({ page, depart, precedent }) => {
+    await ouvrirDemo(page, depart);
+    await canaux(page).getByRole("button", { name: /^équipe-produit(,|$)/ }).click();
+    await page.getByRole("main").getByRole("button", { name: /^\d+ réponses?/ }).first().click();
+    const fil = page.getByRole("complementary", { name: "Fil de discussion" });
+    const zone = fil.getByRole("textbox", { name: "Répondre dans le fil" });
+    await expect(zone).toBeFocused();
+    const liste = messages(fil);
+    await page.keyboard.press(precedent);
+    await expect(liste.last()).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(liste.first()).toBeFocused();
+    await expect(liste.first()).toHaveAccessibleName(/^Sophie Martin \d\d:\d\d Démo vendredi 14 h/);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(zone).toBeFocused();
+    await expect(fil).toBeVisible();
   });
 });
 
@@ -257,7 +388,10 @@ test.describe("menus ouverts au clavier", () => {
         await ouvrirDemo(page, depart);
         const { liste, bouton } = await ouvrirMenu(page, menu, suivant, precedent);
         expect(await sansNom(liste)).toEqual([]);
-        const coche = liste.locator('[aria-checked="true"]');
+        // Le choix coché d’un menu de choix (« Ranger »). Un menu d’actions garde le focus
+        // sur son premier choix, même s’il contient un groupe coché (« Notifications »
+        // du canal) : comme le veut WAI-ARIA pour un menu.
+        const coche = liste.locator(':scope > [aria-checked="true"]');
         await expect((await coche.count()) ? coche : liste.locator(CHOIX).first()).toBeFocused();
         await page.keyboard.press("Escape");
         await expect(liste).toBeHidden();
@@ -453,12 +587,12 @@ test.describe("survol, étiquettes et champs obligatoires (#196)", () => {
     await expect(barre).toHaveCSS("opacity", "0");
     await expect(reaction).toBeFocused();
     // Le focus entre dans la barre : elle revient, et Échap ne cache pas ce qui a le focus.
+    // Il rend le focus à la zone de saisie (#133).
     const reagir = barre.getByRole("button", { name: "Réagir", exact: true });
     await reagir.focus();
     await expect(barre).toHaveCSS("opacity", "1");
     await page.keyboard.press("Escape");
-    await expect(barre).toHaveCSS("opacity", "1");
-    await expect(reagir).toBeFocused();
+    await expect(page.getByRole("textbox", { name: "Message dans #équipe-produit" })).toBeFocused();
   });
 
   test("fil ouvert : Échap masque la barre d'une réponse sans fermer le fil, puis le ferme", async ({ page, depart }) => {

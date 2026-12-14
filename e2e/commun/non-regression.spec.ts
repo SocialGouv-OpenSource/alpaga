@@ -19,6 +19,8 @@
 // Corrigés depuis, vérifiés ici :
 //     #195  liens des messages : le soulignement écrit dans le style d'Alpaga
 //     #208  ombre des liens d'évitement, qui débordait en haut de la fenêtre du bureau
+//     #333  nom écrit de droite à gauche, ou avec un caractère qui force le sens
+//           d'écriture, qui déplaçait le texte d'Alpaga sur la même ligne
 
 import type { Locator, Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
@@ -247,4 +249,76 @@ test("#208 liens d'évitement : pas d'ombre tant qu'ils sont cachés au-dessus d
   // À l'écran, avec le focus, ils gardent leur ombre.
   await lien.focus();
   await expect(lien).not.toHaveCSS("box-shadow", "none");
+});
+
+/**
+ * Bords gauche et droit, à l'écran, de chaque caractère de `texte`, cherché dans le
+ * texte de `zone` dans l'ordre où il est écrit, même à cheval sur plusieurs éléments.
+ */
+async function bords(zone: Locator, texte: string) {
+  return zone.evaluate((racine, texte) => {
+    const noeuds: Text[] = [];
+    const marche = document.createTreeWalker(racine, NodeFilter.SHOW_TEXT);
+    for (let n = marche.nextNode(); n; n = marche.nextNode()) noeuds.push(n as Text);
+    const debut = noeuds.map((n) => n.data).join("").indexOf(texte);
+    if (debut < 0) throw new Error(`« ${texte} » introuvable`);
+    return Array.from({ length: texte.length }, (_, i) => {
+      let reste = debut + i;
+      const noeud = noeuds.find((n) => reste < n.data.length || ((reste -= n.data.length), false))!;
+      const plage = document.createRange();
+      plage.setStart(noeud, reste);
+      plage.setEnd(noeud, reste + 1);
+      const boite = plage.getBoundingClientRect();
+      return { gauche: boite.left, droite: boite.right };
+    });
+  }, texte);
+}
+
+const gauche = (caracteres: { gauche: number }[]) => Math.min(...caracteres.map((c) => c.gauche));
+const droite = (caracteres: { droite: number }[]) => Math.max(...caracteres.map((c) => c.droite));
+
+test("#333 sens d'écriture : un nom en arabe ou piégé par U+202E ne déplace pas le texte d'Alpaga", async ({
+  page,
+  depart,
+  isMobile,
+}) => {
+  await ouvrirDemo(page, depart);
+  const zone = await ouvrirCanal(page, isMobile, "café");
+
+  // Objet du canal qui commence par U+202E (forçage de droite à gauche) : lui s'affiche
+  // à l'envers, pas la phrase d'Alpaga qui le suit dans la présentation du canal.
+  await toucher(zone.getByRole("button", { name: /^#café/ }), isMobile);
+  await toucher(page.getByRole(isMobile ? "button" : "menuitem", { name: "Paramètres du canal" }), isMobile);
+  const fenetre = page.getByRole("dialog", { name: "Paramètres du canal" });
+  const description = fenetre.getByRole("textbox", { name: /^Description/ });
+  await expect(description).toBeEnabled();
+  await description.fill("\u202eexe.txt");
+  await toucher(fenetre.getByRole("button", { name: "Enregistrer" }), isMobile);
+  await expect(fenetre).toBeHidden();
+  const intro = zone.locator(".intro p");
+  await expect(intro).toContainText("exe.txt. Les membres de");
+  const objet = await bords(intro, "exe.txt");
+  const les = await bords(intro, "Les");
+  expect(les[0].gauche, "« Les » se lit de gauche à droite").toBeLessThan(les[1].gauche);
+  expect(les[1].gauche, "« Les » se lit de gauche à droite").toBeLessThan(les[2].gauche);
+  expect(gauche(les), "« Les » après l'objet").toBeGreaterThanOrEqual(droite(objet) - 1);
+
+  // Nom en arabe dans un résultat de recherche : la date qui le suit reste à sa droite,
+  // au lieu de passer devant lui avec les chiffres.
+  if (isMobile) {
+    await zone.getByRole("button", { name: "Retour aux canaux" }).tap();
+    const onglets = page.getByRole("navigation", { name: "Sections" });
+    await onglets.getByRole("button", { name: "Rechercher", exact: true }).tap();
+    await page.getByRole("complementary", { name: "Recherche" }).getByRole("searchbox").fill("croissants");
+  } else {
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.keyboard.type("croissants");
+    await page.keyboard.press("ControlOrMeta+Enter");
+  }
+  const resultat = page.getByRole("complementary", { name: "Recherche" }).locator(".result", { hasText: "croissants" });
+  await expect(resultat).toBeVisible();
+  const quand = (await resultat.locator(".msg-time").textContent()) ?? "";
+  const nom = await bords(resultat, "سلمى بن علي");
+  const date = await bords(resultat, quand);
+  expect(gauche(date), "date après le nom").toBeGreaterThanOrEqual(droite(nom) - 1);
 });

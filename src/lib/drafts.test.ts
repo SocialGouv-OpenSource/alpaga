@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+// Brouillons des zones de saisie (#317) : rangés peu après la frappe, repris à
+// l'ouverture du canal ou du fil sur une page neuve, comme après la mort du
+// processus de rendu. Avec la démo, qui les garde dans l'onglet comme le moteur
+// dans la base du compte. Données fictives uniquement.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { draftHtml, editableMentions } from "./mentions";
+
+/** Brouillons de la démo, dans l'onglet. */
+const KEY = "alpaga.demo.drafts";
+const kept = (): Record<string, { text: string; html: string | null }> =>
+  JSON.parse(sessionStorage.getItem(KEY) ?? "{}");
+
+/** Le store d'une page neuve, dans le même onglet : la démo, sans canal ouvert. */
+async function freshPage() {
+  vi.resetModules();
+  const store = await import("./store");
+  store.setAutoOpen(false);
+  await store.enterDemo();
+  return store;
+}
+
+/** Laisse passer le délai avant l'écriture d'un brouillon. */
+const typingPause = () => vi.advanceTimersByTimeAsync(600);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  sessionStorage.clear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("brouillons gardés par le moteur", () => {
+  it("rangés peu après la frappe, puis repris sur une page neuve", async () => {
+    let store = await freshPage();
+    await store.openChannel("general", true);
+    store.setDraft("general", "Bonjour à tous");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(kept()).toEqual({});
+    await typingPause();
+    expect(kept()).toEqual({ general: { text: "Bonjour à tous", html: null } });
+
+    store = await freshPage();
+    expect(store.getState().drafts.general).toBeUndefined();
+    await store.openChannel("general", true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().drafts.general).toBe("Bonjour à tous");
+  });
+
+  it("un par fil, à part de celui du canal", async () => {
+    let store = await freshPage();
+    await store.openThread("migration", "$m1");
+    store.setDraft("migration|$m1", "Réponse dans le fil");
+    await typingPause();
+    expect(kept()).toEqual({ "migration|$m1": { text: "Réponse dans le fil", html: null } });
+
+    store = await freshPage();
+    await store.openThread("migration", "$m1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().drafts["migration|$m1"]).toBe("Réponse dans le fil");
+    expect(store.getState().drafts.migration).toBeUndefined();
+  });
+
+  it("les mentions choisies reviennent avec le texte", async () => {
+    let store = await freshPage();
+    await store.openChannel("general", true);
+    store.setDraft("general", "Bonjour @Alice Martin !");
+    store.addMention("general", { label: "@Alice Martin", userId: "@alice:demo" }, false);
+    await typingPause();
+    expect(kept().general.html).toBe('Bonjour <a href="https://matrix.to/#/@alice:demo">@Alice Martin</a> !');
+
+    store = await freshPage();
+    await store.openChannel("general", true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().drafts.general).toBe("Bonjour @Alice Martin !");
+    expect(store.getState().mentionRefs.general).toEqual([{ label: "@Alice Martin", userId: "@alice:demo" }]);
+  });
+
+  it("effacé tout de suite à l'envoi, sans attendre le délai", async () => {
+    const store = await freshPage();
+    await store.openChannel("general", true);
+    store.setDraft("general", "Message à envoyer");
+    await typingPause();
+    expect(kept().general).toBeDefined();
+
+    // Une frappe en attente ne revient pas après l'envoi.
+    store.setDraft("general", "Message à envoyer !");
+    await store.send("general", null, "Message à envoyer !");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept()).toEqual({});
+    await typingPause();
+    expect(kept()).toEqual({});
+  });
+
+  it("ce qui est tapé avant la reprise l'emporte sur le brouillon gardé", async () => {
+    sessionStorage.setItem(KEY, JSON.stringify({ general: { text: "Ancien brouillon", html: null } }));
+    const store = await freshPage();
+    const opening = store.openChannel("general", true);
+    store.setDraft("general", "Nouveau texte");
+    await opening;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().drafts.general).toBe("Nouveau texte");
+    await typingPause();
+    expect(kept().general.text).toBe("Nouveau texte");
+  });
+
+  it("repris une seule fois : un texte vidé ne revient pas au retour dans le canal", async () => {
+    sessionStorage.setItem(KEY, JSON.stringify({ general: { text: "Ancien brouillon", html: null } }));
+    const store = await freshPage();
+    await store.openChannel("general", true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().drafts.general).toBe("Ancien brouillon");
+    store.setDraft("general", "");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept()).toEqual({});
+
+    await store.openChannel("produit", true);
+    await store.openChannel("general", true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().drafts.general).toBe("");
+  });
+
+  it("rangés tout de suite quand l'app quitte l'écran", async () => {
+    const store = await freshPage();
+    await store.openChannel("general", true);
+    store.setDraft("general", "Tapé juste avant de changer d'app");
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    visibility.mockRestore();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept().general.text).toBe("Tapé juste avant de changer d'app");
+  });
+
+  it("oubliés à la fin de la session, sans écriture en attente", async () => {
+    const store = await freshPage();
+    await store.openChannel("general", true);
+    store.setDraft("general", "Pas encore rangé");
+    store.onSession({ kind: "loggedOut", error: null, kept: false });
+    await typingPause();
+    expect(kept()).toEqual({});
+  });
+
+  it("la conversation pas encore créée n'a pas de brouillon gardé", async () => {
+    const store = await freshPage();
+    store.setDraft(store.directKey("@alice:demo"), "Premier message");
+    await typingPause();
+    expect(kept()).toEqual({});
+  });
+});
+
+describe("brouillon en HTML", () => {
+  const alice = { label: "@Alice Martin", userId: "@alice:demo" };
+  const bob = { label: "@Bob", userId: "@bob:demo" };
+
+  it("rien sans mention dans le texte", () => {
+    expect(draftHtml("Bonjour", [])).toBeNull();
+    expect(draftHtml("Bonjour", [alice])).toBeNull();
+    // Une mention est un mot entier.
+    expect(draftHtml("Salut @Bobby", [bob])).toBeNull();
+  });
+
+  it("les mentions en liens matrix.to, le reste échappé", () => {
+    expect(draftHtml('<b>"Q&R"</b> @Bob', [bob])).toBe(
+      '&lt;b&gt;&quot;Q&amp;R&quot;&lt;/b&gt; <a href="https://matrix.to/#/@bob:demo">@Bob</a>',
+    );
+  });
+
+  it("texte et mentions retrouvés à la reprise", () => {
+    const text = "@Bob et @Alice Martin, puis @Bob encore\net `@Alice Martin` en code";
+    const html = draftHtml(text, [alice, bob]);
+    expect(html).not.toBeNull();
+    const back = editableMentions(text, html);
+    expect(back.text).toBe(text);
+    expect(new Map(back.refs.map((ref) => [ref.label, ref.userId]))).toEqual(
+      new Map([
+        ["@Bob", "@bob:demo"],
+        ["@Alice Martin", "@alice:demo"],
+      ]),
+    );
+  });
+});
