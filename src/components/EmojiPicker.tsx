@@ -23,11 +23,13 @@ interface Props {
   onPick: (unicode: string) => void;
   /** Fermeture sans choix ; `back` : rendre le focus à la zone de saisie. */
   onClose: (back: boolean) => void;
+  /** Nom de la fenêtre pour le lecteur d’écran : « Réagir avec un emoji » pour une réaction (#299). */
+  label?: string;
 }
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-export function EmojiPicker({ onPick, onClose }: Props) {
+export function EmojiPicker({ onPick, onClose, label = "Emoji" }: Props) {
   const id = useId();
   const [all, setAll] = useState<Emoji[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -159,7 +161,7 @@ export function EmojiPicker({ onPick, onClose }: Props) {
   ];
   let at = 0;
   return (
-    <div ref={root} className="emoji-picker" role="dialog" aria-label="Emoji">
+    <div ref={root} className="emoji-picker" role="dialog" aria-label={label}>
       <div className="emoji-search">
         <IconSearch size={16} />
         <input

@@ -1061,6 +1061,36 @@ html.mobile .toast {
   background: var(--primary-soft);
   box-shadow: inset 0 0 0 2px var(--primary);
 }
+/* Réagir avec n’importe quel emoji (#299) : « Plus de réactions » après les six récentes,
+   puis le sélecteur à la place des actions. Sur un petit écran, les boutons se serrent. */
+.m-sheet-reactions {
+  gap: 4px;
+}
+.m-sheet-emoji {
+  flex: 0 1 46px;
+  min-width: 0;
+}
+.m-sheet-more-emoji {
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+}
+.m-sheet-picker:focus {
+  outline: none;
+}
+html.mobile .m-sheet-picker .emoji-picker {
+  position: static;
+  height: min(420px, 55vh);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+}
+/* La feuille empêche la sélection (appui long) : la recherche doit rester modifiable. */
+.m-sheet-picker input {
+  -webkit-user-select: text;
+  user-select: text;
+}
 .m-sheet-item {
   display: flex;
   align-items: center;

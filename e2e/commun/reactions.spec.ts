@@ -1,0 +1,99 @@
+// Réagir avec n'importe quel emoji (#299), en mode démo. Sur le bureau : trois réactions
+// rapides et « Réagir » dans la barre d'actions, « Ajouter une réaction » au bout des
+// réactions. Au téléphone : « Plus de réactions » dans la feuille d'actions. Les réactions
+// rapides sont les emojis récents d'abord.
+import type { Page } from "@playwright/test";
+import { expect, ouvrirDemo, test } from "../outils";
+
+/** Le dernier message de #général. */
+async function dernierMessage(page: Page, mobile: boolean) {
+  const canal = page.getByRole("button", { name: /^général(,|$)/ });
+  if (mobile) await canal.tap();
+  else await canal.click();
+  const zone = mobile ? page.getByRole("region", { name: "#général" }) : page.getByRole("main", { name: "#général" });
+  const message = zone.locator(".msg[data-id]").last();
+  await expect(message).toBeVisible();
+  return message;
+}
+
+test("bureau : réagir avec n'importe quel emoji, depuis la barre d'actions ou au bout des réactions", async ({
+  page,
+  depart,
+  isMobile,
+}) => {
+  test.skip(isMobile, "au téléphone, la feuille d'actions : essai suivant");
+  await ouvrirDemo(page, depart);
+  const message = await dernierMessage(page, false);
+  await message.hover();
+  const barre = message.locator(".acts");
+  const rapides = barre.getByRole("button", { name: /^Réagir \S/u });
+  // Sans emoji récent, les réactions de tous les jours.
+  await expect(rapides).toHaveCount(3);
+  await expect(rapides.first()).toHaveAccessibleName("Réagir 👍");
+
+  const reagir = barre.getByRole("button", { name: "Réagir", exact: true });
+  await reagir.click();
+  await expect(reagir).toHaveAttribute("aria-expanded", "true");
+  const selecteur = page.getByRole("dialog", { name: "Réagir avec un emoji" });
+  await expect(selecteur.getByRole("combobox", { name: "Rechercher un emoji" })).toBeFocused();
+  await page.keyboard.type("licorne");
+  await expect(selecteur.getByRole("option").first()).toHaveAccessibleName("licorne");
+  await page.keyboard.press("Enter");
+  await expect(selecteur).toBeHidden();
+  const licorne = message.getByRole("button", { name: "🦄 : vous" });
+  await expect(licorne).toHaveAttribute("aria-pressed", "true");
+  await expect(reagir).toBeFocused();
+  // 🦄 passe en tête des réactions rapides.
+  await expect(rapides.first()).toHaveAccessibleName("Réagir 🦄");
+  await expect(rapides.first()).toHaveAttribute("aria-pressed", "true");
+
+  // Au clavier : Entrée ouvre le sélecteur, Échap le ferme et rend le focus au bouton.
+  await page.keyboard.press("Enter");
+  await expect(selecteur).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(selecteur).toBeHidden();
+  await expect(reagir).toBeFocused();
+
+  // « Ajouter une réaction », au bout des réactions : le même sélecteur.
+  await message.getByRole("button", { name: "Ajouter une réaction" }).click();
+  await expect(selecteur).toBeVisible();
+  await page.keyboard.type("fusée");
+  await expect(selecteur.getByRole("option").first()).toHaveAccessibleName("fusée");
+  await page.keyboard.press("Enter");
+  await expect(message.getByRole("button", { name: "🚀 : vous" })).toBeVisible();
+
+  // Une réaction rapide déjà mise se retire.
+  await message.hover();
+  await barre.getByRole("button", { name: "Réagir 🦄" }).click();
+  await expect(licorne).toBeHidden();
+});
+
+test("téléphone : « Plus de réactions » ouvre le sélecteur dans la feuille d'actions", async ({ page, depart, isMobile }) => {
+  test.skip(!isMobile, "au bureau, la barre d'actions : essai précédent");
+  await ouvrirDemo(page, depart);
+  const message = await dernierMessage(page, true);
+  const feuille = page.getByRole("dialog", { name: "Actions du message" });
+  const ouvrirFeuille = async () => {
+    await message.getByRole("button", { name: "Plus d’actions" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(feuille).toBeVisible();
+  };
+  await ouvrirFeuille();
+  const groupe = feuille.getByRole("group", { name: "Réagir" });
+  await expect(groupe.getByRole("button", { name: /^Réagir / })).toHaveCount(6);
+  await groupe.getByRole("button", { name: "Plus de réactions" }).tap();
+
+  const selecteur = feuille.getByRole("dialog", { name: "Réagir avec un emoji" });
+  await expect(selecteur).toBeVisible();
+  await selecteur.getByRole("combobox", { name: "Rechercher un emoji" }).tap();
+  await page.keyboard.type("licorne");
+  await selecteur.getByRole("option", { name: "licorne" }).tap();
+  await expect(feuille).toBeHidden();
+  await expect(message.getByRole("button", { name: "🦄 : vous" })).toBeVisible();
+
+  // La feuille suivante propose 🦄 en premier, déjà mise.
+  await ouvrirFeuille();
+  const premier = groupe.getByRole("button", { name: /^Réagir / }).first();
+  await expect(premier).toHaveAccessibleName("Réagir 🦄");
+  await expect(premier).toHaveAttribute("aria-pressed", "true");
+});

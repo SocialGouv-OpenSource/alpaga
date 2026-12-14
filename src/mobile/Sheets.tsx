@@ -1,6 +1,6 @@
 // Feuilles d’actions (bas de l’écran) : message (appui long), canal, équipe.
 
-import { useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   IconBookmark,
   IconCheck,
@@ -11,6 +11,7 @@ import {
   IconPlus,
   IconReply,
   IconSettings,
+  IconSmile,
   IconTrash,
   IconUserPlus,
   IconUsers,
@@ -32,7 +33,6 @@ import {
   openChannel,
   openThread,
   placeChannel,
-  react,
   savedKey,
   sectionOrderOf,
   startEdit,
@@ -40,6 +40,7 @@ import {
   tlKey,
   useStore,
 } from "../lib/store";
+import { addReaction, reactedWith, toggleReaction, useQuickReactions } from "../lib/reactions";
 import type { Channel, Message, Section } from "../lib/types";
 import { closeSheet, useNav, type Sheet } from "./nav";
 import { IS_ANDROID } from "./platform";
@@ -47,7 +48,7 @@ import { IS_ANDROID } from "./platform";
 /** Android 13 et plus confirme lui-même chaque copie. */
 const SYSTEM_COPY_FEEDBACK = IS_ANDROID && Number(/Android (\d+)/.exec(navigator.userAgent)?.[1] ?? 0) >= 13;
 
-const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
+const EmojiPicker = lazy(() => import("../components/EmojiPicker"));
 
 function Action({ icon, label, onClick, danger }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
   return (
@@ -80,35 +81,73 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   const found = findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId);
   const saved = useStore((s) => (found ? s.saved.some((x) => x.key === savedKey(found.m)) : false));
   const deletable = useStore((s) => (found ? canDelete(s, sheet.roomId, found.m) : false));
+  const quick = useQuickReactions(6);
+  /** Réagir avec n’importe quel emoji (#299) : le sélecteur prend la place des actions. */
+  const [picking, setPicking] = useState(false);
+  const picker = useRef<HTMLDivElement>(null);
+  // Le bouton touché disparaît : le focus va au sélecteur, pour VoiceOver et TalkBack.
+  useEffect(() => {
+    if (picking) picker.current?.focus();
+  }, [picking]);
   if (!found) return null;
   const { m, threadRoot } = found;
   const canAct = !!m.eventId && m.kind !== "redacted";
+  const preview = (
+    <div className="m-sheet-preview">
+      <strong>{m.senderName}</strong>
+      <span className="ellipsis">{quotePreview(m.body)}</span>
+    </div>
+  );
+  if (picking && canAct)
+    return (
+      <>
+        {preview}
+        <div ref={picker} className="m-sheet-picker" tabIndex={-1}>
+          <Suspense fallback={null}>
+            <EmojiPicker
+              label="Réagir avec un emoji"
+              onPick={(unicode) => {
+                closeSheet();
+                addReaction(sheet.roomId, threadRoot, m, unicode);
+              }}
+              onClose={() => setPicking(false)}
+            />
+          </Suspense>
+        </div>
+      </>
+    );
   return (
     <>
-      <div className="m-sheet-preview">
-        <strong>{m.senderName}</strong>
-        <span className="ellipsis">{quotePreview(m.body)}</span>
-      </div>
+      {preview}
       {canAct && (
         <div className="m-sheet-reactions" role="group" aria-label="Réagir">
-          {QUICK_REACTIONS.map((key) => {
-            const mine = m.reactions.some((r) => r.mine && r.key.replace(/️/g, "") === key.replace(/️/g, ""));
+          {quick.map((key) => {
+            const mine = reactedWith(m, key);
             return (
               <button
                 key={key}
                 type="button"
                 className={`m-sheet-emoji${mine ? " mine" : ""}`}
-                aria-label={mine ? `Retirer ${key}` : `Réagir ${key}`}
+                aria-label={`Réagir ${key}`}
                 aria-pressed={mine}
                 onClick={() => {
                   closeSheet();
-                  react(sheet.roomId, threadRoot, m, key);
+                  toggleReaction(sheet.roomId, threadRoot, m, key);
                 }}
               >
                 {key}
               </button>
             );
           })}
+          <button
+            type="button"
+            className="m-sheet-emoji m-sheet-more-emoji"
+            aria-label="Plus de réactions"
+            aria-haspopup="dialog"
+            onClick={() => setPicking(true)}
+          >
+            <IconSmile size={22} />
+          </button>
         </div>
       )}
       {canAct && !sheet.threadRoot && m.eventId && (
