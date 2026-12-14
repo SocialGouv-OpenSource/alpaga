@@ -522,8 +522,12 @@ html.keyboard .m-tabbar {
 .m-row.unread .m-row-name {
   font-weight: 700;
 }
+/* Salon lu, en sourdine ou de basse priorité : en retrait, comme au bureau (#384, #410),
+   pour que les non-lus ressortent d'un coup d'œil. Le texte garde 5,8:1 en clair et 6,2:1
+   en sombre (RGAA 3.2) ; l'icône et les pastilles ne pâlissent pas. */
+.m-row.read,
 .m-row.muted {
-  opacity: 0.7;
+  color: var(--muted);
 }
 .m-row-action {
   margin-top: 12px;
@@ -560,12 +564,13 @@ html.keyboard .m-tabbar {
   height: 100%;
   border-radius: 0;
 }
+/* Non lu sans nombre : un point de la couleur du texte, comme au bureau. */
 .m-unread-dot {
   flex: none;
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--primary);
+  background: currentColor;
 }
 .m-empty {
   display: flex;
@@ -694,6 +699,73 @@ html.mobile .composer textarea {
 }
 html.mobile .composer .hint {
   display: none;
+}
+/* Cibles tactiles (#321) : les boutons de la barre font 44 px de haut et se partagent sa
+   largeur, jusqu’à 44 px chacun ; « Envoyer » fait 44 × 44. Le fond du bouton touché
+   garde la taille d’avant : il ne couvre que le contenu (background-clip), avec les
+   mêmes coins. Depuis #369, la barre ne porte que « Aa », Joindre, Emoji et Mention : à
+   320 px, ils ont tous leurs 44 px, et « Envoyer » reste à l’écran. */
+html.mobile .composer-bar {
+  gap: 0;
+  padding: 0 2px;
+}
+html.mobile .composer-bar .icon-btn {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 28px;
+  max-width: 44px;
+  height: 44px;
+  padding: 6px 3px;
+  border-radius: 9px / 12px;
+  background-clip: content-box;
+}
+html.mobile .composer-bar .bar-sep {
+  margin: 0;
+}
+html.mobile .composer-bar .bar-grow {
+  display: none;
+}
+html.mobile .composer-bar .btn-icon {
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  padding: 6px;
+  border-radius: 14px;
+  background-clip: content-box;
+}
+/* « Aa » (#369) ouvre la mise en forme. Ouverte, il passe à la couleur des liens et se
+   souligne : l’état ne tient pas à la seule couleur (RGAA 3.1). */
+html.mobile .fmt-toggle {
+  position: relative;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+html.mobile .fmt-toggle.on {
+  color: var(--link);
+}
+html.mobile .fmt-toggle.on::after {
+  content: "";
+  position: absolute;
+  left: 13px;
+  right: 13px;
+  bottom: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+/* La rangée de mise en forme, sous la barre : ses sept boutons se partagent la largeur, de
+   36 à 44 px (42 px à 320 px). Plus étroite encore, elle défile en elle-même, jamais la
+   page (RGAA 10.11). */
+html.mobile .composer-format {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html.mobile .composer-format[hidden] {
+  display: none;
+}
+html.mobile .composer-format .icon-btn {
+  min-width: 36px;
 }
 
 /* Panneaux du bureau (fil, membres, recherche…) en pleine page */
@@ -1023,6 +1095,11 @@ html.mobile .toast {
   user-select: none;
   -webkit-touch-callout: none;
 }
+/* Clavier ouvert (recherche du sélecteur d’emoji) : il cache la barre d’accueil, dont la
+   marge ne sert plus. Une rangée de résultats de plus tient au-dessus (#304). */
+html.keyboard .m-sheet {
+  padding-bottom: 8px;
+}
 .m-sheet-grip {
   width: 36px;
   height: 5px;
@@ -1128,6 +1205,25 @@ html.mobile .m-sheet-picker .emoji-picker {
 .m-sheet-item:active {
   background: var(--hover);
 }
+/* Qui a réagi (#300) : une ligne par personne, comme les actions, mais sans toucher. */
+.m-sheet-people {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.m-sheet-person {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 50px;
+  padding: 0 12px;
+  color: var(--text);
+  font-size: 16px;
+}
+.m-sheet-person-more {
+  padding-left: 58px;
+  color: var(--muted);
+}
 .m-sheet-cancel {
   width: 100%;
   height: 48px;
@@ -1140,6 +1236,12 @@ html.mobile .m-sheet-picker .emoji-picker {
   font-weight: 600;
 }
 
+/* Canal coupé : cloche barrée, discrète. */
+.m-row-mute {
+  flex: none;
+  display: flex;
+  color: var(--muted);
+}
 /* Étiquette « externes » : lisible sur fond clair comme sombre. */
 .m-row .ext-tag {
   border-color: var(--warn-line);
@@ -1161,6 +1263,27 @@ html.mobile .m-sheet-picker .emoji-picker {
   font-size: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Feuille d’un lien (#245) : son texte, le site où il mène, en grand, puis son adresse complète. */
+.m-sheet-link-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.m-sheet-link-site {
+  color: var(--text);
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.m-sheet-link-href {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .m-row.pressed {
   background: var(--hover);
@@ -1192,6 +1315,28 @@ html.mobile .emoji-cell[aria-selected="true"] {
 }
 html.mobile .emoji-preview {
   display: none;
+}
+/* Au doigt (#227, #321) : chaque catégorie prend sa part de la rangée, jusqu’à 44 px de
+   large, sur 44 px de haut, au lieu d’une case de 30 px entre deux vides ; le fond de celle
+   qu’on touche garde sa taille d’avant. La recherche se touche sur toute la hauteur de son
+   cadre. */
+html.mobile .emoji-search {
+  margin-bottom: 0;
+}
+html.mobile .emoji-groups {
+  padding: 0 4px 2px;
+}
+html.mobile .emoji-group {
+  flex: 1 1 0;
+  width: auto;
+  max-width: 44px;
+  height: 44px;
+  padding: 7px 4px;
+  border-radius: 10px / 13px;
+  background-clip: content-box;
+}
+html.mobile .emoji-search input {
+  align-self: stretch;
 }
 
 /* Moins de barres (#270) : les pages des onglets n’ont plus de bandeau en haut. Leur

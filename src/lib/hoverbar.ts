@@ -21,7 +21,10 @@ function onKey(e: KeyboardEvent) {
   // Un menu, la liste des mentions ou une modification ont déjà pris Échap.
   if (e.key !== "Escape" || e.defaultPrevented) return;
   const active = document.activeElement;
-  const shown = [...document.querySelectorAll<HTMLElement>(".msg:hover, .msg:focus-within")].filter((msg) => {
+  // Comme les styles : au survol, au focus du message au clavier, ou d'un de ses contrôles.
+  const shown = [
+    ...document.querySelectorAll<HTMLElement>(".msg:hover, .msg:focus-visible, .msg:focus-within:not(:focus)"),
+  ].filter((msg) => {
     const bar = msg.querySelector(":scope > .acts");
     // Une barre qui a le focus reste visible : on ne cache pas ce qui a le focus.
     return bar && !bar.contains(active) && !msg.hasAttribute(OFF) && !msg.matches(".menu-open, .editing");

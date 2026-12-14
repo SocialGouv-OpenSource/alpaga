@@ -80,7 +80,6 @@ export function focusChannelList() {
   (side.querySelector<HTMLElement>('[aria-current="page"]') ?? side.querySelector<HTMLElement>(".srow"))?.focus();
 }
 
-/** Le focus s'est perdu (l'élément qui l'avait a disparu) : il revient au premier élément encore là. */
 /** Le prochain retour du focus se fera sans l’anneau du clavier : voir `returnFocusQuietly`. */
 let quietReturn = false;
 
@@ -93,6 +92,25 @@ export function returnFocusQuietly() {
   quietReturn = true;
 }
 
+/**
+ * Focus sans l’anneau du clavier. L’option `focusVisible` suffit dans WebKit (iOS) et les
+ * Chromium récents ; une WebView d’Android plus ancienne l’ignore (Chrome 133, #304). La
+ * classe `quiet-focus` efface alors l’anneau, jusqu’à la prochaine touche du clavier.
+ */
+function focusQuietly(el: HTMLElement) {
+  el.focus({ focusVisible: false } as FocusOptions);
+  if (!el.matches(":focus-visible")) return;
+  el.classList.add("quiet-focus");
+  const done = () => {
+    el.classList.remove("quiet-focus");
+    document.removeEventListener("keydown", done, true);
+    el.removeEventListener("blur", done);
+  };
+  document.addEventListener("keydown", done, true);
+  el.addEventListener("blur", done);
+}
+
+/** Le focus s'est perdu (l'élément qui l'avait a disparu) : il revient au premier élément encore là. */
 function giveBack(...candidates: (HTMLElement | null)[]) {
   const quiet = quietReturn;
   quietReturn = false;
@@ -101,8 +119,8 @@ function giveBack(...candidates: (HTMLElement | null)[]) {
   const target = candidates.find((el) => el?.isConnected && el.getClientRects().length > 0);
   // Au doigt, rendre le focus à un champ de texte ouvrirait le clavier sans qu'on l'ait demandé.
   if (IS_MOBILE && target?.matches("textarea, input, [contenteditable]")) return;
-  // focusVisible : Chromium et WebKit le suivent ; ailleurs, l’anneau reste, sans autre gêne.
-  if (target) target.focus(quiet ? ({ focusVisible: false } as FocusOptions) : undefined);
+  if (target && quiet) focusQuietly(target);
+  else if (target) target.focus();
   else focusComposer();
 }
 

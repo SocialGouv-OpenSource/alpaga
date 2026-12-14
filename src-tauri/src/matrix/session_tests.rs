@@ -10,7 +10,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -29,20 +29,29 @@ use matrix_sdk::{
     },
 };
 use serde_json::{Value, json};
-use tokio::sync::Notify;
+use tokio::{sync::Notify, task::JoinHandle};
 use url::Url;
 
 use super::{Host, MatrixService, URL_SCHEME, antivirus::Verdict};
 use crate::{
     model::SessionState,
+    notifications::Unread,
     storage::{StoredSession, random_hex},
 };
+
+/// Garde-fou des attentes sur un événement : au-delà, l'essai échoue au lieu
+/// de rester bloqué. Ce n'est pas une durée attendue. Chaque attente finit
+/// sur l'événement qu'elle guette, en quelques millisecondes d'habitude, en
+/// quelques secondes sur une machine saturée (#405).
+pub(super) const PATIENCE: Duration = Duration::from_secs(120);
 
 /// Ce que le faux hôte a vu passer.
 #[derive(Default)]
 struct Seen {
     /// Événements envoyés à l'interface : nom et contenu.
     events: Mutex<Vec<(String, Value)>>,
+    /// Réveille ceux qui attendent un événement, à chaque envoi.
+    event_sent: Notify,
     /// Pages ouvertes dans le « navigateur ».
     pages: Mutex<Vec<String>>,
     page_opened: Notify,
@@ -52,6 +61,10 @@ struct Seen {
     locked: AtomicBool,
     /// Fichiers montrés dans leur dossier.
     revealed: Mutex<Vec<PathBuf>>,
+    /// Non-lus reçus par la pastille, dans l'ordre.
+    badges: Mutex<Vec<Unread>>,
+    /// Pastille bloquée, comme un fil principal occupé : elle attend qu'on la libère.
+    badge_held: (Mutex<bool>, Condvar),
 }
 
 /// L'app autour du service, tout en mémoire.
@@ -63,6 +76,7 @@ struct FakeHost {
 impl Host for FakeHost {
     fn emit_json(&self, event: &str, json: String) -> Result<()> {
         self.seen.events.lock().unwrap().push((event.to_owned(), serde_json::from_str(&json)?));
+        self.seen.event_sent.notify_waiters();
         Ok(())
     }
 
@@ -99,6 +113,12 @@ impl Host for FakeHost {
     fn reveal(&self, path: &Path) -> Result<()> {
         self.seen.revealed.lock().unwrap().push(path.to_owned());
         Ok(())
+    }
+
+    fn set_badge(&self, unread: Unread) {
+        let (held, released) = &self.seen.badge_held;
+        let _held = released.wait_while(held.lock().unwrap(), |held| *held).unwrap();
+        self.seen.badges.lock().unwrap().push(unread);
     }
 }
 
@@ -152,8 +172,14 @@ impl Bench {
         });
     }
 
-    /// Attend que la page de connexion soit ouverte, et la rend.
-    async fn login_page(&self) -> Url {
+    /// Attend que la connexion `login` ouvre sa page, et la rend.
+    ///
+    /// Sans délai (#405) : avant la page, la connexion crée une base locale
+    /// chiffrée, dont la clé est dérivée à grand prix. Sur une machine
+    /// saturée, cela prend plus de 10 s. L'attente s'arrête donc sur l'un des
+    /// deux seuls cas possibles : la page s'ouvre, ou la connexion se termine
+    /// sans l'avoir ouverte, en échec.
+    async fn login_page(&self, login: &mut JoinHandle<Result<()>>) -> Url {
         let opened = async {
             loop {
                 if let Some(page) = self.seen.pages.lock().unwrap().last() {
@@ -162,7 +188,22 @@ impl Bench {
                 self.seen.page_opened.notified().await;
             }
         };
-        tokio::time::timeout(Duration::from_secs(10), opened).await.expect("page de connexion jamais ouverte")
+        tokio::select! {
+            page = opened => page,
+            ended = login => panic!("connexion terminée sans ouvrir de page : {ended:?}"),
+        }
+    }
+
+    /// Bloque la pastille (`true`), comme un fil principal occupé, ou la libère.
+    pub(super) fn hold_badge(&self, hold: bool) {
+        let (held, released) = &self.seen.badge_held;
+        *held.lock().unwrap() = hold;
+        released.notify_all();
+    }
+
+    /// Non-lus reçus par la pastille, dans l'ordre.
+    pub(super) fn badges(&self) -> Vec<Unread> {
+        self.seen.badges.lock().unwrap().clone()
     }
 
     /// Attend un état de session : le moteur y arrive par ses tâches de fond.
@@ -175,6 +216,27 @@ impl Bench {
             }
             assert!(Instant::now() < deadline, "{what} : état toujours {state:?}, après {:?}", self.session_kinds());
             tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Attend que `check` réussisse, en le reposant à chaque événement envoyé à
+    /// l'interface. Au bout de [`PATIENCE`], l'essai échoue avec son dernier
+    /// constat.
+    pub(super) async fn until_emitted<T>(&self, mut check: impl FnMut() -> Result<T, String>) -> T {
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            // Inscrit avant le constat : un événement envoyé entre les deux
+            // réveille quand même l'attente.
+            let next = self.seen.event_sent.notified();
+            tokio::pin!(next);
+            next.as_mut().enable();
+            let last = match check() {
+                Ok(found) => return found,
+                Err(last) => last,
+            };
+            if tokio::time::timeout_at(deadline, next).await.is_err() {
+                panic!("rien de tel au bout de {PATIENCE:?} : {last}");
+            }
         }
     }
 
@@ -197,6 +259,8 @@ impl Bench {
 
 impl Drop for Bench {
     fn drop(&mut self) {
+        // Une pastille restée bloquée retiendrait la fin de l'essai.
+        self.hold_badge(false);
         // Une tâche de fond du moteur peut encore écrire dans une base pendant
         // la suppression, et y recréer un fichier : on recommence jusqu'à ce
         // que le dossier ait disparu.
@@ -246,10 +310,10 @@ async fn connexion_par_le_lien_de_retour_puis_deconnexion() {
     server.mock_login().ok().expect(1).named("connexion").mount().await;
     server.mock_logout().ok().expect(1).named("déconnexion").mount().await;
     let bench = Bench::new();
-    let login = tokio::spawn(bench.service.clone().login(server.uri()));
+    let mut login = tokio::spawn(bench.service.clone().login(server.uri()));
 
     // La page de connexion du serveur, avec un lien de retour vers l'app.
-    let page = bench.login_page().await;
+    let page = bench.login_page(&mut login).await;
     assert!(page.as_str().starts_with(&server.uri()), "{page}");
     let state = sso_state(&page);
     assert_eq!(state.len(), 32, "state de 128 bits");
@@ -266,9 +330,16 @@ async fn connexion_par_le_lien_de_retour_puis_deconnexion() {
     ] {
         bench.service.open_url(link(&forged));
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(!login.is_finished(), "un lien forgé a fait avancer la connexion");
-    assert!(bench.service.sso_wait.lock().unwrap().is_some());
+    // Sans pause (#405) : `open_url` décide sur-le-champ. Un lien accepté
+    // retire l'attente pour envoyer son adresse à la connexion ; elle est
+    // donc toujours là, avec son state, et la connexion en tient l'autre bout.
+    {
+        let wait = bench.service.sso_wait.lock().unwrap();
+        let wait = wait.as_ref().expect("un lien forgé a fait avancer la connexion");
+        assert_eq!(wait.state, state);
+        assert!(!wait.callback.is_closed(), "la connexion n'attend plus son lien de retour");
+    }
+    assert!(!login.is_finished());
 
     // Le bon lien, qui ne sert qu'une fois.
     bench.service.open_url(link(&format!("{URL_SCHEME}://sso?state={state}&loginToken=jeton")));
@@ -301,8 +372,8 @@ async fn annulation_de_la_connexion() {
     server.mock_versions().ok().mount().await;
     server.mock_login().ok().never().named("connexion").mount().await;
     let bench = Bench::new();
-    let login = tokio::spawn(bench.service.clone().login(server.uri()));
-    let state = sso_state(&bench.login_page().await);
+    let mut login = tokio::spawn(bench.service.clone().login(server.uri()));
+    let state = sso_state(&bench.login_page(&mut login).await);
     assert_eq!(bench.stores().len(), 1, "base neuve");
 
     bench.service.cancel_login();

@@ -3,7 +3,18 @@
 // par défaut (#269) : le bouton de l’en-tête ou un glissement vers la droite l’ouvre.
 
 import { useCallback, useLayoutEffect, useMemo, useRef, type PointerEvent } from "react";
-import { IconAlert, IconChevron, IconGlobe, IconGrid, IconHash, IconHome, IconLock, IconSearch, IconUsers } from "../components/icons";
+import {
+  IconAlert,
+  IconBellOff,
+  IconChevron,
+  IconGlobe,
+  IconGrid,
+  IconHash,
+  IconHome,
+  IconLock,
+  IconSearch,
+  IconUsers,
+} from "../components/icons";
 import { Avatar, AvatarImage, RoomImage } from "../components/ui";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { useDialogFocus } from "../lib/focus";
@@ -28,6 +39,7 @@ import {
 import type { Channel } from "../lib/types";
 import { IconCompose, IconDown } from "./icons";
 import { closeTeams, getNav, openSheet, openTeams, useNav } from "./nav";
+import { rowState } from "./rows";
 
 export function TeamAvatar({ team, size = 40 }: { team: RailTeam; size?: number }) {
   // Salons hors espace : une maison, comme sur le bureau.
@@ -58,7 +70,8 @@ export function RoomIcon({ c, size = 34 }: { c: Channel; size?: number }) {
 
 function Row({ c }: { c: Channel }) {
   const external = useStore((s) => isExternal(s, c));
-  const classes = ["m-row", (c.unread || c.invited) && "unread", c.lowPriority && "muted"].filter(Boolean).join(" ");
+  const { unread, count, mentions, dot } = rowState(c);
+  const classes = ["m-row", unread ? "unread" : "read", c.lowPriority && "muted"].filter(Boolean).join(" ");
   return (
     <button
       type="button"
@@ -72,12 +85,25 @@ function Row({ c }: { c: Channel }) {
         <span className="m-row-name ellipsis">{c.name}</span>
         {c.invited ? <span className="m-row-sub ellipsis">Invitation à rejoindre</span> : null}
       </span>
+      {c.notify === "mute" && (
+        <span className="m-row-mute">
+          <IconBellOff size={16} />
+        </span>
+      )}
       {external && (
         <span className="ext-tag" title="Externes autorisés">
           EXT
         </span>
       )}
-      {c.mentions > 0 ? <span className="badge">{c.mentions}</span> : c.unread ? <span className="m-unread-dot" /> : null}
+      {mentions > 0 ? (
+        <span className="badge">{mentions}</span>
+      ) : count > 0 ? (
+        // Non-lus sans mention : leur nombre, dans la pastille neutre du bureau.
+        <span className="badge neutral">{count > 99 ? "99+" : count}</span>
+      ) : dot ? (
+        // Le nom de la rangée dit déjà « non lu ».
+        <span className="m-unread-dot" aria-hidden="true" />
+      ) : null}
     </button>
   );
 }

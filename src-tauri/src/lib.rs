@@ -9,9 +9,12 @@ mod appearance;
 mod backup;
 #[cfg(desktop)]
 mod icons;
+#[cfg(desktop)]
+mod logs;
 mod matrix;
 mod media;
 mod model;
+mod navigation;
 mod notifications;
 #[cfg(target_os = "ios")]
 mod refresh;
@@ -23,7 +26,7 @@ mod typographie_tests;
 use std::sync::Arc;
 
 use matrix::{MatrixService, compose::OutgoingMentions};
-use model::{Account, BrowseItem, Members, NewChannel, Person, RoomSettings, RoomsUpdate, SessionState};
+use model::{Account, BrowseItem, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate, SessionState};
 use notifications::{Alerts, NotificationPrefs};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -238,6 +241,11 @@ async fn set_channel_section(service: Service<'_>, room_id: String, target: Stri
 }
 
 #[tauri::command]
+async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<NotifyMode>) -> Result<(), String> {
+    service.set_notify_mode(room_id, mode).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn members(service: Service<'_>, room_id: String) -> Result<Members, String> {
     service.members(room_id).await.map_err(fail)
 }
@@ -357,15 +365,37 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .find(|w| w.label == "main")
         .ok_or("fenêtre «\u{a0}main\u{a0}» absente de tauri.conf.json")?;
-    let builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
+    // Jamais hors de l'app (#364).
+    let builder = navigation::guard(tauri::WebviewWindowBuilder::from_config(app, config)?, app);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
-        if let Err(e) = window.set_title(&title) {
+        if let Err(e) = window.set_title(&window_title(&title)) {
             tracing::debug!("titre de la fenêtre inchangé : {e}");
         }
     });
     builder.build()?;
     Ok(())
+}
+
+/// Titre de la fenêtre native : celui de la page (#231), sans les caractères
+/// de contrôle du sens d'écriture (#360). Il contient le nom du salon ouvert,
+/// choisi par un autre compte, et le système ne sait pas l'isoler du reste.
+#[cfg(desktop)]
+fn window_title(page_title: &str) -> String {
+    notifications::without_direction_controls(page_title)
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    /// Un nom de salon qui contient des caractères de contrôle du sens
+    /// d'écriture n'en garde aucun dans le titre de la fenêtre (#360). Le
+    /// titre de la page est « <écran> – Alpaga » (`pageTitle`, `src/lib/a11y.ts`).
+    #[test]
+    fn titre_de_la_fenetre_sans_controles_du_sens_d_ecriture() {
+        assert_eq!(super::window_title("\u{202E}canal-projet\u{2069} – Alpaga"), "canal-projet – Alpaga");
+        assert_eq!(super::window_title("\u{200F}\u{2067}فريق العمل\u{2069} – Alpaga"), "فريق العمل – Alpaga");
+        assert_eq!(super::window_title("Alpaga"), "Alpaga");
+    }
 }
 
 /// Remet la fenêtre au premier plan (retour du navigateur, second lancement,
@@ -405,9 +435,11 @@ fn init_android_tls() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Niveau par défaut des journaux, que la variable RUST_LOG remplace.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("alpaga_lib=info,matrix_sdk=warn"));
-    #[cfg(not(target_os = "android"))]
+    // iPhone : la sortie standard va dans le journal du système.
+    #[cfg(target_os = "ios")]
     tracing_subscriber::fmt().with_env_filter(filter).init();
     // Android : la sortie standard n'est lue par personne ; les journaux vont dans logcat.
     #[cfg(target_os = "android")]
@@ -430,7 +462,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
-        .setup(|app| {
+        .setup(move |app| {
+            // Bureau : la sortie standard, et un fichier dans le dossier des
+            // journaux de l'app, connu seulement ici (#345, `logs.rs`).
+            #[cfg(desktop)]
+            logs::init(filter, app.path().app_log_dir().ok());
             main_window(app.handle())?;
             let alerts = Arc::new(Alerts::new(app.handle().clone()));
             app.manage(alerts.clone());
@@ -520,6 +556,7 @@ pub fn run() {
             delete_section,
             set_section_order,
             set_channel_section,
+            set_notify_mode,
             members,
             search_people,
             invite,
@@ -540,6 +577,8 @@ pub fn run() {
             set_window_theme,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
+            matrix::drafts::draft_load,
+            matrix::drafts::draft_save,
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
@@ -583,7 +622,7 @@ fn reopen_main(app: &AppHandle, activity_id: i32) {
         return;
     };
     let window = tauri::WebviewWindowBuilder::from_config(app, &config)
-        .and_then(|builder| builder.activity_id(activity_id).build());
+        .and_then(|builder| navigation::guard(builder, app).activity_id(activity_id).build());
     if let Err(e) = window {
         tracing::warn!("fenêtre non recréée : {e}");
     }

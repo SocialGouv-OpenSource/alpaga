@@ -4,7 +4,7 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import { usePeopleSearch } from "../components/Dialogs";
 import { IconBell, IconBookmark, IconContrast, IconInfo, IconKey, IconLogout, IconUser } from "../components/icons";
 import { SearchPanel } from "../components/RightPanel";
-import { Avatar, ChannelIcon, EmptyState } from "../components/ui";
+import { Avatar, ChannelIcon, channelName, EmptyState, isolated } from "../components/ui";
 import { fold, formatRelative, plainPreview, plural } from "../lib/format";
 import { nameScore } from "../lib/search";
 import {
@@ -61,7 +61,7 @@ export function ThreadsTab() {
               <div key={rootId} role="listitem">
                 <button type="button" className={`m-card${fresh ? " fresh" : ""}`} onClick={() => void openThread(roomId, rootId)}>
                   <span className="m-card-where ellipsis">
-                    {channelTitle(c)} · {teamLabel(getState(), c)}
+                    {channelName(c)} · {isolated(teamLabel(getState(), c))}
                   </span>
                   <span className="m-card-row">
                     <Avatar id={root.sender} name={root.senderName} size={32} avatar={root.senderAvatar} />

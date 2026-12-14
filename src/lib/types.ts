@@ -32,6 +32,9 @@ export interface Team {
 /** `team` : ouvert aux membres de l'espace ; `invite` : sur invitation ; `forum` : public. */
 export type ChannelKind = "team" | "invite" | "forum" | "dm" | "group";
 
+/** Notifications d’un canal : tous les messages, mentions et mots-clés, ou aucune. */
+export type NotifyMode = "all" | "mentions" | "mute";
+
 export interface Channel {
   id: string;
   teamIds: string[];
@@ -46,11 +49,24 @@ export interface Channel {
   topic: string;
   memberCount: number;
   unread: boolean;
+  /**
+   * Messages non lus de la conversation principale, hors fils (#366), comptés par le SDK
+   * parmi ceux qu’il a reçus. `unread` peut être vrai avec 0 : réponses de fil seules, salon
+   * marqué non lu, messages pas encore reçus. 0 pour un canal en sourdine (#24). La démo le
+   * simule (`DEMO_FIRST_NEW`, #358).
+   */
+  unreadCount?: number;
   mentions: number;
   /** Fils qui ont des réponses non lues (identifiants des racines). */
   unreadThreads: string[];
   favourite: boolean;
   lowPriority: boolean;
+  /**
+   * Réglage des notifications propre au canal, rangé dans les règles de
+   * notification du compte (Tchap web et Element le montrent aussi). `null` :
+   * le réglage par défaut du compte. Coupé, le canal n’a ni non-lu ni mention.
+   */
+  notify: NotifyMode | null;
   invited: boolean;
   order: number;
   /** Section personnelle où le canal est rangé. */
@@ -80,10 +96,18 @@ export interface RoomsUpdate {
   sectionOrder: string[];
 }
 
+/** Une personne qui a réagi à un message. */
+export interface ReactionSender {
+  userId: string;
+  name: string;
+}
+
 export interface Reaction {
   key: string;
   count: number;
   mine: boolean;
+  /** Qui a réagi, de la première à la dernière réaction, vous compris. Au-delà des 50 premières, `count` dit combien d’autres. */
+  senders: ReactionSender[];
 }
 
 export interface ThreadInfo {
@@ -159,6 +183,12 @@ export interface TimelineUpdate {
   threadRoot: string | null;
   items: Message[];
   atStart: boolean;
+  /**
+   * Canal seulement (#366) : `id` du premier message après la dernière position lue du
+   * compte (`m.fully_read`, partagée avec Tchap web), pour le repère « Nouveaux messages ».
+   * Absent ou null si tout est lu, ou si cette position n’est pas parmi les messages chargés.
+   */
+  readMarker?: string | null;
 }
 
 export interface RoomMeta {
@@ -327,6 +357,8 @@ export interface NotificationPrefs {
   sound: boolean;
   /** Texte du message dans la bannière ; sinon, seulement son auteur. */
   preview: boolean;
+  /** Ce que compte la pastille de l'app (#358). */
+  badge: "mentions" | "all";
 }
 
 export interface BackendEvents {
@@ -459,6 +491,8 @@ export interface Backend {
   setSectionOrder(order: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
+  /** Règle les notifications d’un canal (`null` : réglage par défaut du compte). */
+  setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<void>;
   /**
    * Fils où l’utilisateur a participé, dans tous les salons rejoints : ce qui
    * est déjà connu, puis la suite par l’événement `participatedThreads`.
@@ -466,6 +500,18 @@ export interface Backend {
   threadsParticipated(): Promise<ParticipatedUpdate>;
   /** Redemande au serveur les fils d’un salon où l’utilisateur a participé. */
   threadsRefresh(roomId: string): Promise<void>;
+  /** Brouillon de la zone de saisie du canal, ou de son fil `threadRoot` (#317). */
+  draftLoad(roomId: string, threadRoot: string | null): Promise<Draft | null>;
+  /** Range ce brouillon dans la base chiffrée du compte ; null, ou un texte vide, l’efface. */
+  draftSave(roomId: string, threadRoot: string | null, draft: Draft | null): Promise<void>;
   /** Abonnement aux événements ; résolu une fois les écouteurs en place. */
   on(handlers: BackendEvents): Promise<() => void>;
+}
+
+/** Brouillon d’une zone de saisie, gardé par le moteur pour survivre à un redémarrage de la page ou de l’app. */
+export interface Draft {
+  /** Le texte, mentions comprises (« @Prénom Nom »). */
+  text: string;
+  /** Le même en HTML, où chaque mention choisie est un lien matrix.to ; null sans mention. */
+  html: string | null;
 }

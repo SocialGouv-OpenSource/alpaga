@@ -6,7 +6,7 @@ import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
 import { errorText, fold, stripReplyFallback } from "./format";
 import { isTauri, openExternal } from "./links";
-import { editableMentions, withMentions, type MentionRef } from "./mentions";
+import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
 import { createTauriBackend } from "./tauri";
 import type {
@@ -22,6 +22,7 @@ import type {
   NewChannel,
   Person,
   NotificationPrefs,
+  NotifyMode,
   ParticipatedThread,
   ParticipatedUpdate,
   PinsUpdate,
@@ -141,6 +142,8 @@ export interface TimelineState {
   atStart: boolean;
   loading: boolean;
   error?: string;
+  /** Canal : premier message après la dernière position lue, s'il est chargé (#358, #366). */
+  readMarker?: string | null;
 }
 
 /** Messages épinglés d’un canal et droit d’en épingler. */
@@ -669,6 +672,7 @@ function emptyAccount(): Partial<State> {
 function forgetAccount() {
   forgetVerdicts();
   resetSaved();
+  resetDrafts();
   resetThreads();
   pendingOpen = null;
   pendingPlaces.clear();
@@ -731,7 +735,10 @@ export function markCurrentRead() {
 function onTimeline(update: TimelineUpdate) {
   const key = tlKey(update.roomId, update.threadRoot);
   setState((s) => ({
-    timelines: { ...s.timelines, [key]: { items: update.items, atStart: update.atStart, loading: false } },
+    timelines: {
+      ...s.timelines,
+      [key]: { items: update.items, atStart: update.atStart, loading: false, readMarker: update.readMarker ?? null },
+    },
   }));
   if (!update.threadRoot && update.roomId === state.channelId && state.view === "channel" && document.hasFocus()) {
     markReadSoon(update.roomId);
@@ -928,11 +935,13 @@ export async function openChannel(roomId: string, byUser = false) {
     lastChannel: { ...st.lastChannel, [teamId]: roomId },
     rhs: staleThread ? null : st.rhs,
   }));
-  if (previous && previous !== roomId && backend.mode === "tauri") {
+  // Quitter un canal : le moteur avance sa position lue (#366). La démo fait de même.
+  if (previous && previous !== roomId) {
     void backend.timelineClose(previous, null).catch(() => {});
   }
   if (!channel || channel.invited) return;
   const key = tlKey(roomId, null);
+  restoreDraft(roomId, null);
   if (!state.timelines[key]) setTimeline(key, { loading: true });
   try {
     await backend.timelineOpen(roomId, null);
@@ -950,6 +959,7 @@ export async function openThread(roomId: string, rootId: string) {
   }
   if (state.channelId !== roomId) await openChannel(roomId, true);
   setState({ rhs: { kind: "thread", roomId, rootId } });
+  restoreDraft(roomId, rootId);
   const key = tlKey(roomId, rootId);
   if (!state.timelines[key]) setTimeline(key, { loading: true });
   try {
@@ -1015,6 +1025,91 @@ export function toggleSection(id: string) {
 
 export function setDraft(key: string, value: string) {
   setState((s) => ({ drafts: { ...s.drafts, [key]: value } }));
+  keepDraft(key);
+}
+
+// -------------------------------------------------------------- brouillons
+
+/**
+ * Brouillons des zones de saisie (#317) : le moteur les garde dans la base
+ * chiffrée du compte, pour qu’ils survivent à un redémarrage de la page (mort du
+ * processus de rendu sous Android, rechargement par iOS) ou de l’app. Chaque zone
+ * de saisie reprend le sien à l’ouverture de son canal ou de son fil. Il est rangé
+ * peu après la dernière frappe, tout de suite quand le texte est vidé (envoi), et
+ * quand l’app quitte l’écran : le système peut alors l’arrêter sans prévenir.
+ */
+const DRAFT_DELAY = 500;
+/** Zones de saisie dont le brouillon est gardé, par clé de timeline : leur canal et leur fil. */
+const draftPlaces = new Map<string, { roomId: string; threadRoot: string | null }>();
+/** Ce que le moteur garde pour chaque zone : rien n’est réécrit tant que rien ne change. */
+const draftsKept = new Map<string, string>();
+const draftTimers = new Map<string, number>();
+/** Écritures une à une : un brouillon vidé à l’envoi n’est jamais remplacé par une écriture plus ancienne. */
+let draftWrites: Promise<void> = Promise.resolve();
+/** Change à chaque fin de session : une réponse qui arrive après est ignorée. */
+let draftTurn = 0;
+
+/** Reprend le brouillon gardé par le moteur : une fois par zone de saisie, après un redémarrage de la page. */
+function restoreDraft(roomId: string, threadRoot: string | null) {
+  const key = tlKey(roomId, threadRoot);
+  if (draftPlaces.has(key)) return;
+  draftPlaces.set(key, { roomId, threadRoot });
+  const turn = draftTurn;
+  backend.draftLoad(roomId, threadRoot).then(
+    (kept) => {
+      // Ce qui a été tapé entre-temps l’emporte, et sera rangé à son tour.
+      if (turn !== draftTurn || state.drafts[key] !== undefined) return;
+      draftsKept.set(key, JSON.stringify(kept));
+      if (!kept) return;
+      const { text, refs } = editableMentions(kept.text, kept.html);
+      setState((s) => ({ drafts: { ...s.drafts, [key]: text }, mentionRefs: { ...s.mentionRefs, [key]: refs } }));
+    },
+    () => {
+      // Illisible : la zone de saisie part vide, et la prochaine frappe le remplace.
+    },
+  );
+}
+
+/** Range le brouillon de cette zone : peu après la dernière frappe, ou tout de suite s’il est vide. */
+function keepDraft(key: string) {
+  if (!draftPlaces.has(key)) return;
+  window.clearTimeout(draftTimers.get(key));
+  if (!state.drafts[key]?.trim()) return writeDraft(key);
+  draftTimers.set(key, window.setTimeout(() => writeDraft(key), DRAFT_DELAY));
+}
+
+function writeDraft(key: string) {
+  window.clearTimeout(draftTimers.get(key));
+  draftTimers.delete(key);
+  const place = draftPlaces.get(key);
+  if (!place) return;
+  const text = state.drafts[key] ?? "";
+  const draft = text.trim() ? { text, html: draftHtml(text, state.mentionRefs[key] ?? []) } : null;
+  const value = JSON.stringify(draft);
+  if (draftsKept.get(key) === value) return;
+  draftsKept.set(key, value);
+  const target = backend;
+  draftWrites = draftWrites
+    .then(() => target.draftSave(place.roomId, place.threadRoot, draft))
+    .catch(() => {
+      // Pas rangé (session finie, salon quitté) : la prochaine frappe réessaiera.
+      if (draftsKept.get(key) === value) draftsKept.delete(key);
+    });
+}
+
+/** Range tout de suite les brouillons en attente. */
+const flushDrafts = () => [...draftTimers.keys()].forEach(writeDraft);
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flushDrafts());
+}
+
+function resetDrafts() {
+  draftTimers.forEach((timer) => window.clearTimeout(timer));
+  draftTimers.clear();
+  draftPlaces.clear();
+  draftsKept.clear();
+  draftTurn++;
 }
 
 const setMentionRefs = (key: string, refs: MentionRef[]) =>
@@ -1177,19 +1272,23 @@ export async function confirmDelete(): Promise<string | null> {
   return null;
 }
 
-const paginating = new Set<string>();
-export async function loadOlder(roomId: string, threadRoot: string | null) {
+/** Chargements d'historique en cours : un second appel attend la fin du premier. */
+const paginating = new Map<string, Promise<void>>();
+export function loadOlder(roomId: string, threadRoot: string | null): Promise<void> {
   const key = tlKey(roomId, threadRoot);
+  const running = paginating.get(key);
+  if (running) return running;
   const timeline = state.timelines[key];
-  if (!timeline || timeline.atStart || timeline.loading || paginating.has(key)) return;
-  paginating.add(key);
-  try {
-    if (await backend.timelinePaginate(roomId, threadRoot)) setTimeline(key, { atStart: true });
-  } catch (e) {
-    notify(errorText(e));
-  } finally {
-    paginating.delete(key);
-  }
+  if (!timeline || timeline.atStart || timeline.loading) return Promise.resolve();
+  const run = Promise.resolve()
+    .then(() => backend.timelinePaginate(roomId, threadRoot))
+    .then((atStart) => {
+      if (atStart) setTimeline(key, { atStart: true });
+    })
+    .catch((e) => notify(errorText(e)))
+    .finally(() => paginating.delete(key));
+  paginating.set(key, run);
+  return run;
 }
 
 const strip = (key: string) => key.replace(/️/g, "");
@@ -1485,21 +1584,30 @@ function placed(c: Channel, target: Placement): Channel {
   return { ...free, section: target };
 }
 
+/** Le canal une fois ses notifications réglées : coupé, il n’a plus ni non-lu ni mention. */
+function notified(c: Channel, mode: NotifyMode | null): Channel {
+  return mode === "mute" ? { ...c, notify: mode, unread: false, mentions: 0 } : { ...c, notify: mode };
+}
+
 /**
  * Changements envoyés à Tchap : l’écran les montre aussitôt, et les garde
  * jusqu’à ce que la synchronisation les rapporte.
  */
 const pendingPlaces = new Map<string, { target: Placement; token: object }>();
+const pendingNotify = new Map<string, { mode: NotifyMode | null; token: object }>();
 let pendingLayout: { sections: Section[]; sectionOrder: string[]; token: object } | null = null;
 const SETTLE_MS = 1500;
 
 function withPending(update: RoomsUpdate): Partial<State> {
-  const channels = pendingPlaces.size
-    ? update.channels.map((c) => {
-        const pending = pendingPlaces.get(c.id);
-        return pending ? placed(c, pending.target) : c;
-      })
-    : update.channels;
+  const channels =
+    pendingPlaces.size || pendingNotify.size
+      ? update.channels.map((c) => {
+          const place = pendingPlaces.get(c.id);
+          const chosen = pendingNotify.get(c.id);
+          const shown = place ? placed(c, place.target) : c;
+          return chosen ? notified(shown, chosen.mode) : shown;
+        })
+      : update.channels;
   return {
     teams: update.teams,
     channels,
@@ -1534,6 +1642,36 @@ export async function placeChannel(roomId: string, target: Placement) {
     await resyncRooms();
   }
 }
+
+/**
+ * Notifications d’un canal : tous les messages, mentions et mots-clés, aucune,
+ * ou le réglage par défaut du compte (`null`). Le choix vaut aussi dans Tchap
+ * web et sur le téléphone.
+ */
+export async function setNotifyMode(roomId: string, mode: NotifyMode | null) {
+  const token = {};
+  pendingNotify.set(roomId, { mode, token });
+  setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? notified(c, mode) : c)) }));
+  const release = () => {
+    if (pendingNotify.get(roomId)?.token === token) pendingNotify.delete(roomId);
+  };
+  try {
+    await backend.setNotifyMode(roomId, mode);
+    window.setTimeout(release, SETTLE_MS);
+  } catch (e) {
+    release();
+    notify(`Réglage des notifications impossible : ${errorText(e)}`);
+    await resyncRooms();
+  }
+}
+
+/** Choix des notifications d’un canal, dans l’ordre des menus (bureau et mobile). */
+export const NOTIFY_CHOICES: { mode: NotifyMode | null; label: string }[] = [
+  { mode: null, label: "Par défaut" },
+  { mode: "all", label: "Tous les messages" },
+  { mode: "mentions", label: "Mentions et mots-clés" },
+  { mode: "mute", label: "Aucune" },
+];
 
 async function changeLayout(sections: Section[], sectionOrder: string[], save: () => Promise<unknown>) {
   const token = {};
@@ -1666,7 +1804,7 @@ export function setAutoOpen(value: boolean) {
 export function closeChannel() {
   const s = state;
   if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
-  if (s.channelId && backend.mode === "tauri") void backend.timelineClose(s.channelId, null).catch(() => {});
+  if (s.channelId) void backend.timelineClose(s.channelId, null).catch(() => {});
   setState({ channelId: null });
 }
 
