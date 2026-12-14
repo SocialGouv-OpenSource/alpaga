@@ -270,12 +270,10 @@ impl Alerts {
                     return;
                 }
                 let inviter = member_name(&room, &member.sender).await;
-                if member.content.is_direct == Some(true) {
-                    (inviter, "Vous invite à une conversation privée".to_owned())
-                } else {
-                    let place = if room.is_space() { "cette équipe" } else { "ce canal" };
-                    (room_name(&room).await, format!("{inviter} vous invite à rejoindre {place}"))
-                }
+                let direct = member.content.is_direct == Some(true);
+                // Message direct : la bannière porte le nom de la personne, pas celui du salon.
+                let name = if direct { String::new() } else { room_name(&room).await };
+                compose_invite(&inviter, &name, direct, room.is_space())
             }
         };
         tracing::debug!(%room_id, highlight, direct = targets > 0, "bannière");
@@ -515,13 +513,29 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
 }
 
 /// Texte sur une ligne, sans la citation d'une réponse, coupé s'il est long.
+/// Un message fait seulement de caractères de contrôle du sens d'écriture
+/// devient vide : la bannière n'en montre alors rien.
 fn clean(body: &str) -> String {
     let body = match body.split_once("\n\n") {
         Some((quote, reply)) if quote.starts_with("> <") && quote.lines().all(|line| line.starts_with('>')) => reply,
         _ => body,
     };
-    let text = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = without_direction_controls(body).split_whitespace().collect::<Vec<_>>().join(" ");
     if text.chars().count() > 200 { format!("{}…", text.chars().take(199).collect::<String>()) } else { text }
+}
+
+/// Caractère qui marque, force ou isole le sens d'écriture : U+061C, U+200E,
+/// U+200F, U+202A à U+202E et U+2066 à U+2069 (#334).
+fn is_direction_control(c: char) -> bool {
+    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Le texte sans ses caractères de contrôle du sens d'écriture. Une
+/// notification du système ne sait pas isoler un morceau de son texte : venus
+/// d'un nom, d'un salon ou d'un message, ces caractères y mettraient le reste
+/// dans le désordre. Les lettres arabes et hébraïques, elles, restent.
+fn without_direction_controls(text: &str) -> String {
+    text.chars().filter(|&c| !is_direction_control(c)).collect()
 }
 
 /// Titre et texte de la bannière d'un message.
@@ -535,7 +549,19 @@ fn compose(what: What, sender: &str, room: &str, one_to_one: bool, highlight: bo
         _ if highlight => format!("{sender} vous mentionne"),
         _ => format!("Nouveau message de {sender}"),
     };
-    (title.to_owned(), body)
+    (without_direction_controls(title), without_direction_controls(&body))
+}
+
+/// Titre et texte de la bannière d'une invitation : à une conversation
+/// privée (le titre est alors la personne), ou à un canal ou une équipe.
+fn compose_invite(inviter: &str, room: &str, direct: bool, space: bool) -> (String, String) {
+    let (title, body) = if direct {
+        (inviter, "Vous invite à une conversation privée".to_owned())
+    } else {
+        let place = if space { "cette équipe" } else { "ce canal" };
+        (room, format!("{inviter} vous invite à rejoindre {place}"))
+    };
+    (without_direction_controls(title), without_direction_controls(&body))
 }
 
 async fn member_name(room: &Room, user_id: &UserId) -> String {
@@ -611,6 +637,52 @@ mod tests {
         assert_eq!(
             compose(What::Hidden, "Julie", "DNU", false, false, true),
             ("DNU".into(), "Nouveau message de Julie".into())
+        );
+    }
+
+    /// Un nom, un salon ou un message qui contient un caractère de contrôle du
+    /// sens d'écriture n'en garde aucun dans la bannière (#334). Les lettres
+    /// arabes et hébraïques restent, comme notre espace insécable.
+    #[test]
+    fn banner_texts_without_direction_controls() {
+        let controls: String = ['\u{061C}', '\u{200E}', '\u{200F}']
+            .into_iter()
+            .chain('\u{202A}'..='\u{202E}')
+            .chain('\u{2066}'..='\u{2069}')
+            .collect();
+        assert_eq!(controls.chars().count(), 12);
+        assert!(controls.chars().all(is_direction_control));
+        assert_eq!(without_direction_controls(&format!("a{controls}b")), "ab");
+        // Voisins des contrôles, sans effet sur le sens d'écriture : gardés.
+        assert!(!['\u{200B}', '\u{200D}', '\u{2060}', '\u{FEFF}', '\u{a0}'].into_iter().any(is_direction_control));
+
+        // Forçage de droite à gauche (U+202E) dans le nom de l'auteur, isolat
+        // (U+2067, U+2069) dans le salon, marque et plongement dans le texte.
+        let text = clean("rendez-vous \u{200F}à 14\u{202B}h\u{202C}");
+        assert_eq!(text, "rendez-vous à 14h");
+        assert_eq!(
+            compose(What::Says(text.clone()), "Julie\u{202E}eilA", "\u{2067}DNU\u{2069}", false, false, true),
+            ("DNU".into(), "JulieeilA\u{a0}: rendez-vous à 14h".into())
+        );
+        assert_eq!(compose(What::Says(text), "Julie\u{202E}", "DNU", true, false, true).0, "Julie");
+        assert_eq!(compose(What::Hidden, "\u{2066}Julie\u{2069}", "DNU", false, true, true).1, "Julie vous mentionne");
+        // Arabe et hébreu : intacts.
+        assert_eq!(
+            compose(What::Says("שלום".into()), "سلمى\u{200F}", "צוות\u{061C}", false, false, true),
+            ("צוות".into(), "سلمى\u{a0}: שלום".into())
+        );
+        // Un message fait seulement de contrôles : rien à montrer.
+        assert_eq!(clean(&controls), "");
+
+        // Invitations : au canal, à l'équipe, à une conversation privée.
+        assert_eq!(
+            compose_invite("Karim\u{202E}", "canal\u{2068}-projet\u{2069}", false, false),
+            ("canal-projet".into(), "Karim vous invite à rejoindre ce canal".into())
+        );
+        assert_eq!(compose_invite("Karim", "\u{202D}Équipe", false, true).0, "Équipe");
+        assert_eq!(
+            compose_invite("\u{200E}Karim\u{202E}", "", true, false),
+            ("Karim".into(), "Vous invite à une conversation privée".into())
         );
     }
 }
