@@ -120,15 +120,36 @@ fn cleaning(declared: &str, format: Option<&'static str>, bytes: Vec<u8>) -> Cle
 
 /// Photo ou vidéo que le moteur ne sait pas nettoyer, et qui peut porter une
 /// position : TIFF et photos brutes qui en dérivent (DNG, CR2, NEF, ARW, ORF,
-/// RW2…), conteneur ISOBMFF d'une autre marque (CR3 de Canon…), AVI, Matroska
-/// et WebM ; ou fichier que le navigateur annonce comme photo ou vidéo. Le
-/// SVG, le BMP et les icônes ne portent pas de position.
+/// RW2…) ou non (RAF de Fujifilm, X3F de Sigma, CRW de Canon, MRW de
+/// Minolta), conteneur ISOBMFF d'une autre marque (CR3 de Canon…), AVI,
+/// Matroska et WebM ; ou fichier que le navigateur annonce comme photo ou
+/// vidéo. Une photo brute arrive souvent sans type : sa signature suffit
+/// (#459). Le SVG, le BMP et les icônes ne portent pas de position.
 fn may_hold_position(declared: &str, bytes: &[u8]) -> bool {
-    const MAGIC: &[&[u8]] = &[b"II*\0", b"MM\0*", b"II+\0", b"MM\0+", b"IIRO", b"IIRS", b"IIU\0", b"\x1A\x45\xDF\xA3"];
+    const MAGIC: &[&[u8]] = &[
+        // TIFF, BigTIFF, et les photos brutes qui en dérivent (ORF, RW2…).
+        b"II*\0",
+        b"MM\0*",
+        b"II+\0",
+        b"MM\0+",
+        b"IIRO",
+        b"IIRS",
+        b"MMOR",
+        b"IIU\0",
+        // Photos brutes sans en-tête TIFF : RAF, X3F, MRW (#459).
+        b"FUJIFILMCCD-RAW",
+        b"FOVb",
+        b"\0MRM",
+        // Matroska et WebM.
+        b"\x1A\x45\xDF\xA3",
+    ];
+    // CRW de Canon : sa signature suit l'ordre des octets et la taille de l'en-tête.
+    let crw = bytes.get(6..14) == Some(b"HEAPCCDR".as_slice());
     let isobmff = bytes.get(4..8) == Some(b"ftyp".as_slice());
     let avi = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"AVI ".as_slice());
     let drawing = matches!(declared, "image/svg+xml" | "image/bmp" | "image/x-icon" | "image/vnd.microsoft.icon");
     MAGIC.iter().any(|magic| bytes.starts_with(magic))
+        || crw
         || isobmff
         || avi
         || declared.starts_with("video/")
@@ -278,6 +299,12 @@ mod tests {
             ("image/x-adobe-dng", b"II*\0\x08\0\0\0".as_slice()),
             ("", b"MM\0*\0\0\0\x08".as_slice()),
             ("image/x-canon-cr3", b"\0\0\0\x18ftypcrx \0\0\0\x01crx isom".as_slice()),
+            // Photos brutes sans en-tête TIFF, souvent sans type (#459).
+            ("", b"FUJIFILMCCD-RAW 0201FF383501".as_slice()),
+            ("", b"FOVb\0\0\x02\0".as_slice()),
+            ("", b"II\x1a\0\0\0HEAPCCDR".as_slice()),
+            ("", b"\0MRM\0\0\0\x08".as_slice()),
+            ("", b"MMOR\0\0\0\x08".as_slice()),
             ("video/x-msvideo", b"RIFF\x10\0\0\0AVI LIST".as_slice()),
             ("", b"\x1A\x45\xDF\xA3\x9f".as_slice()),
             ("image/png", b"\x89PNG\r\n\x1a\n".as_slice()),
