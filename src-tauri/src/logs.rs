@@ -10,8 +10,15 @@
 //!   au lancement comme en cours de route. Restent donc toujours les 5 à 10
 //!   derniers Mo, même pour une app ouverte des semaines.
 //! - **Quoi** : les mêmes lignes que la sortie standard, sans couleurs. Ni
-//!   jeton, ni clé, ni texte de message, mais des identifiants de salons, et
-//!   parfois de personnes (`docs/donnees-personnelles.md`).
+//!   jeton, ni clé, ni texte de message au niveau par défaut, mais des
+//!   identifiants de salons et de personnes. Sur Tchap, celui d'une personne
+//!   reprend son adresse e-mail, et chaque message indéchiffrable fait écrire
+//!   son salon et son expéditeur (`docs/donnees-personnelles.md`). Avec
+//!   `RUST_LOG` en `debug` ou `trace`, le fichier reçoit bien plus : noms,
+//!   requêtes, voire contenus d'événements.
+//! - **Droits** : sur Mac et Linux, dossier en 0700 et fichiers en 0600, même
+//!   s'ils existaient déjà : seule la session de l'agent les lit. Sous
+//!   Windows, le profil de l'agent les protège.
 //! - **Jusqu'à quand** : effacé à la déconnexion, avec la base locale.
 //!
 //! Le téléphone garde ses journaux du système (journal d'iOS, logcat) : ce
@@ -53,7 +60,7 @@ impl LogFile {
     /// Ouvre le journal du dossier, après avoir passé en précédent un fichier
     /// courant déjà trop gros.
     pub fn open(dir: &Path, max_size: u64) -> io::Result<Self> {
-        fs::create_dir_all(dir)?;
+        create_private_dir(dir)?;
         let mut inner = Inner { dir: dir.to_owned(), max_size, file: None, size: 0 };
         if fs::metadata(dir.join(FILE)).is_ok_and(|meta| meta.len() >= max_size) {
             inner.rotate();
@@ -90,7 +97,14 @@ impl LogFile {
 impl Inner {
     /// Ouvre le fichier courant, en ajout.
     fn open_current(&mut self) -> io::Result<()> {
-        let file = OpenOptions::new().create(true).append(true).open(self.dir.join(FILE))?;
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(self.dir.join(FILE))?;
+        // Créé par une version précédente : ses droits sont resserrés.
+        #[cfg(unix)]
+        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         self.size = file.metadata()?.len();
         self.file = Some(file);
         Ok(())
@@ -117,6 +131,19 @@ impl Inner {
         self.size += line.len() as u64;
         Ok(())
     }
+}
+
+/// Le dossier du journal, réservé à la session de l'agent sur Mac et Linux
+/// (0700), même s'il existait déjà. Sous Windows, le profil de l'agent le protège.
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(dir)
 }
 
 /// Une ligne de `tracing`, écrite d'un seul tenant sous le verrou.
@@ -249,6 +276,39 @@ mod tests {
         // Deux fois de suite : rien à effacer, pas d'erreur.
         journal.clear().unwrap();
         journal.clear().unwrap();
+    }
+
+    /// Sur Mac et Linux, seule la session de l'agent lit le journal : dossier
+    /// en 0700 et fichiers en 0600, même créés avant par une autre version,
+    /// après une rotation comme après l'effacement.
+    #[cfg(unix)]
+    #[test]
+    fn droits_reserves_a_la_session() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let dir = Dir::new();
+        fs::create_dir_all(&dir.0).unwrap();
+        fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(dir.0.join(FILE), "ancien\n").unwrap();
+        fs::set_permissions(dir.0.join(FILE), fs::Permissions::from_mode(0o644)).unwrap();
+
+        let journal = LogFile::open(&dir.0, 100).unwrap();
+        assert_eq!(mode(&dir.0), 0o700);
+        assert_eq!(mode(&dir.0.join(FILE)), 0o600);
+        for i in 0..10 {
+            line(&journal, &format!("ligne {i:02} du journal"));
+        }
+        assert_eq!(mode(&dir.0.join(PREVIOUS)), 0o600);
+        assert_eq!(mode(&dir.0.join(FILE)), 0o600);
+        journal.clear().unwrap();
+        assert_eq!(mode(&dir.0.join(FILE)), 0o600);
+
+        // Un dossier neuf naît en 0700.
+        let fresh = dir.0.join("neuf");
+        LogFile::open(&fresh, 100).unwrap();
+        assert_eq!(mode(&fresh), 0o700);
+        assert_eq!(mode(&fresh.join(FILE)), 0o600);
     }
 
     /// Les lignes de `tracing` arrivent dans le fichier, sans les codes de couleur.
