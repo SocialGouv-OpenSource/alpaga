@@ -406,6 +406,13 @@ impl Alerts {
             return;
         }
         let mut builder = self.app.notification().builder().title(title).body(body);
+        // Android : la petite icône d'Alpaga (#389), dans res/drawable-*. Le greffon
+        // ne se règle pas dans la configuration de Tauri ; sans elle, c'est le « i »
+        // d'Android.
+        #[cfg(target_os = "android")]
+        {
+            builder = builder.icon("ic_stat_alpaga");
+        }
         if let Some(room_id) = room_id {
             builder = builder.extra("roomId", room_id);
         }
