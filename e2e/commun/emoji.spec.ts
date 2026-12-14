@@ -149,3 +149,113 @@ test("emoji, raccourci et mention insérés comme une frappe, que le clavier du 
   await page.keyboard.type("merci");
   await expect(saisie).toHaveValue("Bravo 👍 :) @Sophie Martin merci");
 });
+
+/**
+ * Ce que fait le clavier du téléphone hors des touches (#227) : remplacer `debut`–`fin` par
+ * `texte`, avec l’événement « input » qu’il envoie. La valeur passe par le prototype, que
+ * React ne surveille pas : il voit le changement et appelle onChange, comme pour le clavier.
+ */
+async function clavier(saisie: Locator, debut: number, fin: number, texte: string, type: string) {
+  await saisie.evaluate(
+    (el, { debut, fin, texte, type }) => {
+      const zone = el as HTMLTextAreaElement;
+      const valeur = zone.value.slice(0, debut) + texte + zone.value.slice(fin);
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(zone, valeur);
+      zone.setSelectionRange(debut + texte.length, debut + texte.length);
+      const data = type.startsWith("delete") ? null : texte;
+      zone.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: type, data }));
+    },
+    { debut, fin, texte, type },
+  );
+}
+
+test("codes :nom: : ni la correction ni l’emoji du clavier du téléphone ne les gâchent (#227)", async ({
+  page,
+  depart,
+  isMobile,
+}) => {
+  await ouvrirDemo(page, depart);
+  const { saisie } = await saisieDeGeneral(page, isMobile);
+  const liste = page.getByRole("listbox", { name: "Emojis" });
+  const longueur = async () => (await saisie.inputValue()).length;
+
+  // Gboard, au deux-points final : il efface « thumbsup » d’un coup, puis insère sa
+  // correction et le deux-points ensemble.
+  await page.keyboard.type("Bravo :thumbsup");
+  await expect(liste).toBeVisible();
+  await clavier(saisie, 7, 15, "", "deleteContentBackward");
+  await clavier(saisie, 7, 7, "thumbs up:", "insertText");
+  await expect(saisie).toHaveValue("Bravo 👍");
+
+  // iPhone : la correction remplace le mot, puis le deux-points arrive seul.
+  await page.keyboard.type(" et :thumbsup");
+  await expect(liste).toBeVisible();
+  let fin = await longueur();
+  await clavier(saisie, fin - 8, fin, "thumbs up", "insertReplacementText");
+  await page.keyboard.type(":");
+  await expect(saisie).toHaveValue("Bravo 👍 et 👍");
+
+  // Gboard, emoji de sa barre de suggestions : le deux-points d’ouverture ne reste pas devant lui.
+  await page.keyboard.type(" :thumbsup");
+  await expect(liste).toBeVisible();
+  fin = await longueur();
+  await clavier(saisie, fin - 8, fin, "", "deleteContentBackward");
+  await clavier(saisie, fin - 8, fin - 8, " 👍", "insertText");
+  await expect(saisie).toHaveValue("Bravo 👍 et 👍 👍");
+
+  // Tapé tel quel, avec un blanc, « :thumbs up: » reste du texte.
+  await page.keyboard.type(" :thumbs up:");
+  await expect(saisie).toHaveValue("Bravo 👍 et 👍 👍 :thumbs up:");
+});
+
+test("codes :nom: : la composition du clavier du téléphone ne les gâche pas non plus (#227)", async ({
+  page,
+  depart,
+  isMobile,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "composition simulée par le protocole de Chromium");
+  await ouvrirDemo(page, depart);
+  const { saisie } = await saisieDeGeneral(page, isMobile);
+  const liste = page.getByRole("listbox", { name: "Emojis" });
+  // Gboard sur un vrai téléphone : le mot en cours de frappe est une composition, soulignée.
+  // Les mêmes appels que lui passent par le moteur de saisie de Chromium.
+  const cdp = await page.context().newCDPSession(page);
+  const composer = async (...etapes: string[]) => {
+    for (const texte of etapes) {
+      await cdp.send("Input.imeSetComposition", { text: texte, selectionStart: texte.length, selectionEnd: texte.length });
+    }
+  };
+
+  // L’emoji de sa barre de suggestions finit la composition à la place du mot.
+  await page.keyboard.type("Bravo :");
+  await composer("th", "thumbsup");
+  await expect(liste).toBeVisible();
+  await cdp.send("Input.insertText", { text: "👍" });
+  await expect(saisie).toHaveValue("Bravo 👍");
+
+  // Sa correction finit la composition, puis le deux-points arrive seul.
+  await page.keyboard.type(" et :");
+  await composer("th", "thumbsup", "thumbs up");
+  await cdp.send("Input.insertText", { text: "thumbs up" });
+  await page.keyboard.type(":");
+  await expect(saisie).toHaveValue("Bravo 👍 et 👍");
+});
+
+test("au doigt : les catégories du sélecteur d’emoji font 44 px de haut, sans vide entre elles (#227)", async ({
+  page,
+  depart,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "le doigt, au téléphone");
+  await ouvrirDemo(page, depart);
+  const { zone } = await saisieDeGeneral(page, isMobile);
+  await zone.getByRole("button", { name: "Insérer un emoji" }).tap();
+  const selecteur = page.getByRole("dialog", { name: "Emoji" });
+  const smileys = await selecteur.getByRole("button", { name: "Smileys et émotions" }).boundingBox();
+  const personnes = await selecteur.getByRole("button", { name: "Personnes et corps" }).boundingBox();
+  expect(smileys?.height).toBeGreaterThanOrEqual(44);
+  expect(smileys?.width).toBeGreaterThanOrEqual(36);
+  expect(Math.abs((personnes?.x ?? 0) - (smileys?.x ?? 0) - (smileys?.width ?? 0))).toBeLessThan(1);
+});
+
