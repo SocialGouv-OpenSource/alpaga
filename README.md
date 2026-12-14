@@ -158,7 +158,7 @@ cargo fmt --manifest-path src-tauri/Cargo.toml --check
 npx tsc --noEmit
 ```
 
-Pour itérer, pousser sa branche dans une PR en brouillon : la vérification sous Linux y tourne à chaque poussée, mais pas les jobs macOS, dont les runners sont rares. Quand la PR est prête, la sortir du brouillon (`gh pr ready <N>`) : les jobs macOS tournent alors, s’ils sont utiles. Pour essayer l’app sur un appareil, la construire sur GitHub depuis sa branche (`gh workflow run build.yml`, voir « Construire les installateurs »).
+Pour itérer, pousser sa branche dans une PR en brouillon : la vérification sous Linux y tourne à chaque poussée. Quand la PR est prête, la sortir du brouillon (`gh pr ready <N>`). Les jobs macOS, dont les runners sont rares, ne tournent pas sur les PR : pour les lancer sur une branche avant la fusion, `gh workflow run checks.yml --ref <branche>`. Pour essayer l’app sur un appareil, la construire sur GitHub depuis sa branche (`gh workflow run build.yml`, voir « Construire les installateurs »).
 
 La CI lance sous Linux le script des vérifications, `npm run verifier` (`outils/verifier.sh`). Il s’arrête à la première erreur. Il vérifie :
 
@@ -167,7 +167,7 @@ La CI lance sous Linux le script des vérifications, `npm run verifier` (`outils
 - les essais dans Chromium et WebKit, sur ce build en mode démo (`npx playwright test`, essais dans `e2e/`) : l’accessibilité (rôles et noms accessibles, ordre et visibilité du focus, fenêtres et menus au clavier), le parcours du bureau (canal, message, fil, « Mes fils », recherche, « Aller à… », thèmes), celui du téléphone (équipe, canal, message, fil, onglets Fils, Mentions et Rechercher, thèmes, bouton Retour et retour du système) et la non-régression des bugs corrigés, sur le bureau et le téléphone (un essai par bug visible dans la démo, liste en tête de `e2e/commun/non-regression.spec.ts`). Dans la CI, sous macOS, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) faites sur la même image. Les captures de référence n’ont qu’un rédacteur, DESIGN : ce sont des PNG, et un conflit sur ces fichiers ne se fusionne pas. Une PR qui change l’aspect ne committe pas de captures : son auteur prévient DESIGN, qui les refait après la fusion, dans une PR à lui, depuis l’artefact `captures-macos` du dernier lancement de `main` (voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
 - le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test --lib` (tous les essais du moteur sont dans la bibliothèque).
 
-Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance ces vérifications sous Linux, en parties parallèles : « Moteur (Linux) », « Interface et Chromium (Linux) » et « WebKit (Linux) ». Sur une PR, brouillon compris, seules tournent celles que concerne ce qu’elle touche. Le job « npm run verifier » en fait la synthèse : c’est la seule vérification que `main` exige. En local, `outils/verifier.sh` lance une seule partie (`moteur`, `interface`, `navigateurs`, `chromium` ou `webkit`). Le workflow tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, que `npm run verifier` ne compile sur aucun ordinateur : clippy pour la cible de l’iPhone, sans signature ni build de l’app, sur un runner macOS Intel (`macos-26-intel`). L’après-midi, GitHub manque de Mac arm64, et les Mac Intel sont un autre réservoir. « Code de Windows (clippy) » fait de même, sur un runner Windows, pour le code propre à Windows : notifications, et dépendances du bureau comme le gestionnaire d’identifiants. Un dernier job, « Navigateurs sur macOS », lance sous macOS tous les essais des navigateurs, captures de référence et essais propres au Mac compris. Sur une PR, ces trois jobs ne tournent que hors brouillon, et seulement si elle touche ce qu’ils vérifient : le moteur pour ceux de l’iPhone et de Windows, l’interface et ses essais pour celui des navigateurs. Une PR qui sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours. Sur main, un commit plus récent annule les jobs macOS du précédent, en file ou en cours : seul le dernier commit de main passe sur macOS. Les vérifications sous Linux et sous Windows, elles, tournent pour chaque commit. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
+Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance ces vérifications sous Linux, en parties parallèles : « Moteur (Linux) », « Interface et Chromium (Linux) » et « WebKit (Linux) ». Sur une PR, brouillon compris, seules tournent celles que concerne ce qu’elle touche. Le job « npm run verifier » en fait la synthèse : c’est la seule vérification que `main` exige. En local, `outils/verifier.sh` lance une seule partie (`moteur`, `interface`, `navigateurs`, `chromium` ou `webkit`). Le workflow tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, que `npm run verifier` ne compile sur aucun ordinateur : clippy pour la cible de l’iPhone, sans signature ni build de l’app, sur un runner macOS Intel (`macos-26-intel`). L’après-midi, GitHub manque de Mac arm64, et les Mac Intel sont un autre réservoir. « Code de Windows (clippy) » fait de même, sur un runner Windows, pour le code propre à Windows : notifications, et dépendances du bureau comme le gestionnaire d’identifiants. Un dernier job, « Navigateurs sur macOS », lance sous macOS tous les essais des navigateurs, captures de référence et essais propres au Mac compris. Les deux jobs macOS, « Code de l’iPhone (clippy) » et « Navigateurs sur macOS », ne tournent pas sur les PR : seulement sur main et à la demande (« Run workflow », sur n’importe quelle branche : `gh workflow run checks.yml --ref <branche>`). « Code de Windows (clippy) » tourne sur une PR hors brouillon qui touche le moteur, et une PR qui sort du brouillon relance ses vérifications. Sur main et à la demande, les trois tournent toujours. Sur main, un commit plus récent annule les jobs macOS du précédent, en file ou en cours : seul le dernier commit de main passe sur macOS. Les vérifications sous Linux et sous Windows, elles, tournent pour chaque commit. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
 
 Le workflow « Couverture du moteur » (`.github/workflows/couverture.yml`) mesure, avec cargo-llvm-cov, la part du code du moteur (`src-tauri/src`, hors fichiers d’essais `*_tests.rs`) qu’exerce `cargo test`. Il se lance à la main (onglet Actions, « Couverture du moteur », « Run workflow ») et tourne aussi dans une PR qui modifie son workflow. Le chiffre (lignes, fonctions, régions) et le détail fichier par fichier sont dans le résumé du lancement ; le rapport HTML, ligne par ligne, est dans l’artefact `couverture-html`.
 
@@ -180,7 +180,7 @@ Ni nom de collègue, ni identifiant Matrix, ni nom de salon, ni secret dans le d
 Une PR se fusionne quand :
 
 - `cargo fmt` et `tsc` sont propres en local ;
-- « npm run verifier » (Linux) est vert sur la PR : c’est la seule vérification qui bloque. « Navigateurs sur macOS », « Code de l’iPhone (clippy) » et « Code de Windows (clippy) » ne font qu’informer : GitHub n’a que peu de Mac à la fois, et les attendre bloquait toutes les PR ;
+- « npm run verifier » (Linux) est vert sur la PR : c’est la seule vérification qui bloque. « Code de Windows (clippy) » ne fait qu’informer, comme les jobs macOS quand on les lance sur une branche : GitHub n’a que peu de Mac à la fois, et les attendre bloquait toutes les PR ;
 - elle n’est plus en conflit avec `main` ;
 - la relecture est faite, quand elle est requise : une dépendance nouvelle, du code qui traite des entrées venues d’ailleurs (liens, fichiers, HTML ou Markdown, contenu des notifications), les secrets, la signature ou les droits de la CI.
 
@@ -387,17 +387,24 @@ Par exemple, pour la version 0.2.0 :
    git log v0.1.1..HEAD --format=%b | grep '^Pour les agents'
    ```
 
-2. Committer et pousser sur `main`, par une PR. Sur ce commit, la partie automatique de la [recette](docs/recette.md) : le workflow « Vérifications » de `main` doit être vert, jobs macOS compris, ainsi que les audits des dépendances, qui ne compilent rien :
+2. Committer et pousser sur `main`, par une PR (« Version X.Y.Z »), fusionnée comme les autres. Sur `main`, chaque fusion annule le job macOS en cours : sans pause des fusions, il n’irait pas au bout. La version se vérifie donc sur une branche `release/X.Y.Z`, posée sur le commit de cette PR, où rien ne l’annule :
+
+   ```bash
+   git push origin <commit>:refs/heads/release/0.2.0
+   gh workflow run checks.yml --ref release/0.2.0
+   ```
+
+   Ce lancement de « Vérifications » doit être vert, jobs macOS compris. Ce qui fusionne sur `main` entre-temps ira dans la version suivante. Reste la partie automatique de la [recette](docs/recette.md) : les audits des dépendances, qui ne compilent rien :
 
    ```bash
    npm audit
    cargo audit --file src-tauri/Cargo.lock
    ```
 
-   Tout doit passer avant le tag, qui lance les builds de toutes les plateformes (de 45 à 60 minutes). `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag et le pousser :
+   Tout doit passer avant le tag, qui lance les builds de toutes les plateformes (de 45 à 60 minutes). `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag sur ce même commit, celui de `release/0.2.0`, et le pousser :
 
    ```bash
-   git tag v0.2.0
+   git tag v0.2.0 <commit>
    git push origin v0.2.0
    ```
 
