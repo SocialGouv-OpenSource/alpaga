@@ -43,7 +43,7 @@ test.describe("repères et noms", () => {
     const liste = canaux(page);
     await expect(liste.getByRole("button", { name: /^équipe-produit, sur invitation, \d+ mentions?$/ })).toBeVisible();
     await expect(liste.getByRole("button", { name: /^prestataires, sur invitation, externes autorisés$/ })).toBeVisible();
-    await expect(liste.getByRole("button", { name: "annonces, non lu", exact: true })).toBeVisible();
+    await expect(liste.getByRole("button", { name: "annonces, 1 non lu", exact: true })).toBeVisible();
     await expect(liste.getByRole("button", { name: "général", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(
       page.getByRole("navigation", { name: "Équipes" }).getByRole("button", { name: /^Direction du numérique, \d+ mentions?$/ }),
