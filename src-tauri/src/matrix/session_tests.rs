@@ -10,7 +10,7 @@ use std::{
     fs,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -50,6 +50,10 @@ struct Seen {
     session: Mutex<Option<StoredSession>>,
     /// Trousseau illisible (verrouillé, accès refusé).
     locked: AtomicBool,
+    /// Comptes reçus par la pastille, dans l'ordre.
+    badges: Mutex<Vec<u32>>,
+    /// Pastille bloquée, comme un fil principal occupé : elle attend qu'on la libère.
+    badge_held: (Mutex<bool>, Condvar),
 }
 
 /// L'app autour du service, tout en mémoire.
@@ -88,6 +92,12 @@ impl Host for FakeHost {
 
     fn clear_session(&self) {
         *self.seen.session.lock().unwrap() = None;
+    }
+
+    fn set_badge(&self, count: u32) {
+        let (held, released) = &self.seen.badge_held;
+        let _held = released.wait_while(held.lock().unwrap(), |held| *held).unwrap();
+        self.seen.badges.lock().unwrap().push(count);
     }
 }
 
@@ -154,6 +164,18 @@ impl Bench {
         tokio::time::timeout(Duration::from_secs(10), opened).await.expect("page de connexion jamais ouverte")
     }
 
+    /// Bloque la pastille (`true`), comme un fil principal occupé, ou la libère.
+    pub(super) fn hold_badge(&self, hold: bool) {
+        let (held, released) = &self.seen.badge_held;
+        *held.lock().unwrap() = hold;
+        released.notify_all();
+    }
+
+    /// Comptes reçus par la pastille, dans l'ordre.
+    pub(super) fn badges(&self) -> Vec<u32> {
+        self.seen.badges.lock().unwrap().clone()
+    }
+
     /// Attend un état de session : le moteur y arrive par ses tâches de fond.
     async fn wait_state(&self, what: &str, expected: impl Fn(&SessionState) -> bool) -> SessionState {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -186,6 +208,8 @@ impl Bench {
 
 impl Drop for Bench {
     fn drop(&mut self) {
+        // Une pastille restée bloquée retiendrait la fin de l'essai.
+        self.hold_badge(false);
         // Une tâche de fond du moteur peut encore écrire dans une base pendant
         // la suppression, et y recréer un fichier : on recommence jusqu'à ce
         // que le dossier ait disparu.

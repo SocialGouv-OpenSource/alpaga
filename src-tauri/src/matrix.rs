@@ -85,7 +85,7 @@ use matrix_sdk_ui::{
 };
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
-use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot, watch};
 use url::Url;
 
 use crate::{
@@ -101,6 +101,7 @@ pub(crate) mod antivirus;
 pub(crate) mod compose;
 pub(crate) mod edits;
 mod host;
+mod http;
 #[cfg(test)]
 mod messages_tests;
 #[cfg(test)]
@@ -209,6 +210,9 @@ pub struct MatrixService {
     login_cancel: StdMutex<Option<Arc<Notify>>>,
     sso_wait: StdMutex<Option<SsoWait>>,
     rooms: StdMutex<RoomsUpdate>,
+    /// Compte de la pastille, déposé par la liste des salons sans attendre :
+    /// `badge_task` l'applique (#253).
+    badge: watch::Sender<u32>,
     /// Demande de recalcul de la liste des salons sans changement de la liste
     /// elle-même (sections modifiées dans les réglages du compte).
     rooms_refresh: Arc<Notify>,
@@ -276,6 +280,7 @@ impl MatrixService {
             login_cancel: StdMutex::new(None),
             sso_wait: StdMutex::new(None),
             rooms: StdMutex::new(RoomsUpdate::default()),
+            badge: watch::Sender::new(0),
             rooms_refresh: Arc::new(Notify::new()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
@@ -367,6 +372,8 @@ impl MatrixService {
         // (valeur par défaut du SDK) ; l'extension de notification prend le sien.
         Client::builder()
             .homeserver_url(homeserver)
+            // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
+            .http_client(http::client()?)
             .sqlite_store(dir, Some(passphrase))
             .with_encryption_settings(EncryptionSettings {
                 auto_enable_cross_signing: false,
@@ -581,7 +588,10 @@ impl MatrixService {
             client.account().get_display_name().await.ok().flatten().unwrap_or_else(|| localpart(&user_id));
         let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
         *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
+        // Abonnée avant la liste des salons : aucun compte de la pastille ne se perd.
+        let badge_counts = self.badge.subscribe();
         let tasks = vec![
+            tauri::async_runtime::spawn(self.clone().badge_task(badge_counts)),
             tauri::async_runtime::spawn(self.clone().rooms_task(client.clone(), sync.clone(), spaces.clone())),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
@@ -1226,13 +1236,26 @@ impl MatrixService {
                 }
             }
             let update = self.build_rooms_update(&client, &spaces, &rooms).await;
-            if let Some(alerts) = &self.alerts {
-                alerts.set_badge(notifications::badge_count(&update));
-            }
+            // La pastille peut attendre le fil principal : la liste ne l'attend pas (#253).
+            self.badge.send_replace(notifications::badge_count(&update));
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
         }
         drop(controller);
+    }
+
+    /// Pastille de l'app, hors de la liste des salons (#253). Sur le bureau,
+    /// elle passe par le fil principal, qui peut tarder : la liste dépose son
+    /// compte sans attendre, et cette tâche applique le dernier, hors des fils
+    /// du moteur. Si elle reste bloquée, seule la pastille prend du retard.
+    async fn badge_task(self: Arc<Self>, mut counts: watch::Receiver<u32>) {
+        while counts.changed().await.is_ok() {
+            let count = *counts.borrow_and_update();
+            let this = self.clone();
+            if tauri::async_runtime::spawn_blocking(move || this.app.set_badge(count)).await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Fils de discussion : le SDK compte les non-lus de chacun (accusés de
