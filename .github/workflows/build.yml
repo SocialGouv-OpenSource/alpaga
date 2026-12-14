@@ -9,8 +9,8 @@
 # - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie. Android et iPhone
 #   s'y construisent sans signature : de quoi vérifier que tout se construit.
 # Ni les PR ni les envois sur main ne lancent ce workflow.
-# Les secrets de signature d'Android et de l'iPhone ne servent qu'aux tags v* (environnement
-# « versions » ; README, « Publier une version »).
+# Les secrets de signature du Mac, d'Android et de l'iPhone ne servent qu'aux tags v*
+# (environnement « versions » ; README, « Publier une version »).
 name: Build
 
 on:
@@ -80,7 +80,13 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 90
+    # Les secrets de signature ne servent qu'aux tags (README, « Publier une version »).
+    environment: ${{ github.event_name == 'push' && 'versions' || '' }}
+    # Le build universel, puis la notarisation de l'app et du .dmg par Apple.
+    timeout-minutes: 120
+    outputs:
+      # adhoc, developer-id ou notarisee : lu par « publication », pour les notes de version.
+      signature: ${{ steps.mac.outputs.signature }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -111,15 +117,88 @@ jobs:
 
       - run: npm ci
 
-      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+      # Sur un tag, avec le certificat « Developer ID Application » de l'environnement « versions » :
+      # signature Apple, puis, avec la clé d'API App Store Connect, notarisation de l'app et du
+      # .dmg. S'il manque un de ces secrets, le build continue, avec un avertissement qui le dit.
+      # Sur demande, ou sans ce certificat : signature ad hoc de tout le bundle. Sans elle, un Mac
+      # Apple Silicon dit l'app téléchargée « endommagée », sans bouton « Ouvrir quand même ».
+      - name: Construire et signer l'app Mac
+        id: mac
         env:
-          # Signature ad hoc de tout le bundle. Sans elle, un Mac Apple Silicon dit l'app
-          # téléchargée « endommagée », sans bouton « Ouvrir quand même ». Prime sur
-          # bundle.macOS.signingIdentity. La signature Developer ID et la notarisation
-          # viendront plus tard, avec le compte Apple Developer de la DNUM.
-          APPLE_SIGNING_IDENTITY: "-"
-        with:
-          args: --target universal-apple-darwin
+          APPLE_CERTIFICATE: ${{ github.event_name == 'push' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ github.event_name == 'push' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_KEY: ${{ github.event_name == 'push' && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_ISSUER: ${{ github.event_name == 'push' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_API_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.APPLE_API_PRIVATE_KEY || '' }}
+        run: |
+          cle="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY.p8"
+          trap 'rm -f "$cle" "$RUNNER_TEMP/certificat.p12"' EXIT
+          signature=adhoc
+          if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_CERTIFICATE_PASSWORD" ]; then
+            # Le nom de l'identité de signature contient celui du titulaire du compte Apple. Il est
+            # lu dans le certificat, puis masqué dans les journaux, publics, avant que Tauri
+            # l'affiche.
+            trousseau="$RUNNER_TEMP/lecture.keychain-db"
+            printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificat.p12"
+            mdp=$(uuidgen)
+            security create-keychain -p "$mdp" "$trousseau"
+            security unlock-keychain -p "$mdp" "$trousseau"
+            security import "$RUNNER_TEMP/certificat.p12" -k "$trousseau" -P "$APPLE_CERTIFICATE_PASSWORD" >/dev/null
+            pem=$(security find-certificate -a -p -c "Developer ID Application:" "$trousseau" || true)
+            security delete-keychain "$trousseau"
+            if [ "$(grep -c -- '-----BEGIN CERTIFICATE-----' <<<"$pem")" -ne 1 ]; then
+              echo "::error::APPLE_CERTIFICATE doit contenir un seul certificat « Developer ID Application », avec sa clé privée."
+              exit 1
+            fi
+            sujet=$(/usr/bin/openssl x509 -noout -subject -nameopt multiline,-esc_msb,utf8 <<<"$pem")
+            identite=$(sed -n 's/^ *commonName *= //p' <<<"$sujet")
+            organisation=$(sed -n 's/^ *organizationName *= //p' <<<"$sujet")
+            titulaire=${identite#*: }
+            titulaire=${titulaire% (*}
+            for nom in "$identite" "$organisation" "$titulaire"; do
+              if [ -n "$nom" ]; then echo "::add-mask::$nom"; fi
+            done
+            signature=developer-id
+            if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_ISSUER" ] && [ -n "$APPLE_API_PRIVATE_KEY" ]; then
+              (umask 077 && printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$cle")
+              export APPLE_API_KEY_PATH="$cle"
+              signature=notarisee
+            else
+              unset APPLE_API_KEY APPLE_API_ISSUER
+              echo "::warning::Sans la clé d'API App Store Connect (APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_PRIVATE_KEY), l'app Mac est signée par Apple mais pas notarisée : macOS demandera une confirmation à son premier lancement."
+            fi
+          else
+            # Vides, Tauri les lirait quand même : il chercherait à importer un certificat vide.
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY APPLE_API_ISSUER
+            export APPLE_SIGNING_IDENTITY=-
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "::warning::Sans le certificat Developer ID (APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD), l'app Mac est signée ad hoc : macOS demandera une confirmation à son premier lancement, et l'accès au trousseau à chaque mise à jour."
+            fi
+          fi
+          unset APPLE_API_PRIVATE_KEY
+          echo "signature=$signature" >> "$GITHUB_OUTPUT"
+
+          npm run tauri build -- --target universal-apple-darwin
+
+          # Tauri notarise l'app, mais pas le .dmg, qu'il signe : Gatekeeper refuse un .dmg signé
+          # qui n'est pas notarisé.
+          if [ "$signature" = notarisee ]; then
+            dmg=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+            if [ "${#dmg[@]}" -ne 1 ] || [ ! -f "${dmg[0]}" ]; then
+              echo "::error::Il faut un seul .dmg : ${dmg[*]}"
+              exit 1
+            fi
+            notaire=(--key "$cle" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+            reponse=$(xcrun notarytool submit "${dmg[0]}" "${notaire[@]}" --wait --timeout 45m --output-format json) || true
+            statut=$(jq -r '.status // empty' <<<"$reponse" || true)
+            if [ "$statut" != Accepted ]; then
+              echo "::error::Apple n'a pas notarisé le .dmg (statut : ${statut:-inconnu})."
+              id=$(jq -r '.id // empty' <<<"$reponse" || true)
+              if [ -n "$id" ]; then xcrun notarytool log "$id" "${notaire[@]}" || true; fi
+              exit 1
+            fi
+            xcrun stapler staple "${dmg[0]}"
+          fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -130,7 +209,9 @@ jobs:
       # Après l'envoi de l'artefact, pour pouvoir examiner un .dmg refusé. Un échec ici empêche la
       # publication.
       - name: Vérifier le .dmg
-        run: outils/verifier-dmg.sh src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+        env:
+          SIGNATURE: ${{ steps.mac.outputs.signature }}
+        run: outils/verifier-dmg.sh --signature "$SIGNATURE" src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
 
   # APK des téléphones 64 bits (arm64-v8a). Sur un tag : signé par la clé de l'utilisateur, puis
   # vérifié ; il reste un artefact, sa publication n'est pas décidée. Sur demande : sans signature,
@@ -384,7 +465,7 @@ jobs:
           NOTES: |
             Version de test d’Alpaga, client de bureau pour Tchap. Application non officielle : Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap.
 
-            - **Mac** (Apple Silicon et Intel, macOS 11 ou plus) : `Alpaga-macOS.dmg`. L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».
+            - **Mac** (Apple Silicon et Intel, macOS 11 ou plus) : `Alpaga-macOS.dmg`. ${{ needs.macos.outputs.signature == 'notarisee' && 'L’app est signée et notarisée par Apple : ouvrir le fichier, puis glisser Alpaga dans Applications.' || 'L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».' }}
             - **Windows** (10 ou 11, 64 bits) : `Alpaga-Windows-x64-setup.exe`, qui s’installe sans droits d’administrateur (le `.msi` installe Alpaga pour tout le poste et demande ces droits). L’installateur n’est pas signé : dans l’avertissement de SmartScreen, cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
 
             Site : https://socialgouv-opensource.github.io/alpaga-website/

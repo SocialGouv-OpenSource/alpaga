@@ -255,9 +255,11 @@ APPLE_SIGNING_IDENTITY="Apple Development: Prénom Nom (ÉQUIPE)" npm run tauri 
 
 Un certificat « Apple Development » s’obtient avec un identifiant Apple, depuis Xcode (Réglages, Comptes, Gérer les certificats). Il ne sert qu’au développement : pour distribuer l’app, il faut un Developer ID et la notarisation.
 
-Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows, et le `.dmg` universel pour Mac (Apple Silicon et Intel), ainsi que l’APK Android et l’app iPhone (voir « Version mobile »). Pour une version (tag `v*`), il construit tout. Sur demande, depuis l’onglet Actions (« Run workflow »), il construit `windows`, `macos`, `android`, `ios` ou `toutes` ; Android et iPhone s’y construisent alors sans signature. Ni les PR ni les push sur `main` ne le lancent. Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Les installateurs sont joints à l’exécution, onglet « Artifacts ». Le job `macos` vérifie le `.dmg` (`outils/verifier-dmg.sh`) : signature ad hoc, deux architectures, version, macOS 11 au minimum. Pour une version, le job `publication` dépose aussi les installateurs dans une version en brouillon du dépôt public `alpaga-website`.
+Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows, et le `.dmg` universel pour Mac (Apple Silicon et Intel), ainsi que l’APK Android et l’app iPhone (voir « Version mobile »). Pour une version (tag `v*`), il construit tout. Sur demande, depuis l’onglet Actions (« Run workflow »), il construit `windows`, `macos`, `android`, `ios` ou `toutes` ; Android et iPhone s’y construisent alors sans signature. Ni les PR ni les push sur `main` ne le lancent. Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Les installateurs sont joints à l’exécution, onglet « Artifacts ». Le job `macos` vérifie le `.dmg` (`outils/verifier-dmg.sh`) : signature, deux architectures, version, macOS 11 au minimum. Pour une version, le job `publication` dépose aussi les installateurs dans une version en brouillon du dépôt public `alpaga-website`.
 
-Les installateurs ne sont **pas signés** par un certificat. L’app Mac est signée « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`), par le workflow : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper et Windows SmartScreen affichent donc un avertissement (voir « Installer une version de test »). La signature Developer ID et la notarisation viendront plus tard, avec le compte Apple Developer de la DNUM ; pour Windows, il faudra un certificat de signature de code.
+Sur un tag, le job `macos` signe l’app Mac avec le certificat « Developer ID Application » de l’équipe 76GBKHVK25, puis Apple notarise l’app et le `.dmg`. macOS les ouvre alors sans avertissement, et le trousseau reconnaît chaque nouvelle version : il ne redemande plus l’accès à la session. Il faut pour cela les secrets `APPLE_CERTIFICATE` et `APPLE_CERTIFICATE_PASSWORD`, et la clé d’API App Store Connect de l’iPhone pour la notarisation (voir « Une fois pour toutes : les secrets de signature »). Le nom de l’identité de signature contient celui du titulaire du compte Apple : il est lu dans le certificat pendant le build, et masqué dans les journaux, qui sont publics.
+
+Sur demande, ou sans ce certificat, l’app Mac est signée « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`) : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper affiche alors un avertissement, comme Windows SmartScreen pour l’installateur Windows, qui n’est pas signé (voir « Installer une version de test »). Pour Windows, il faudra un certificat de signature de code.
 
 ## Publier une version
 
@@ -283,14 +285,16 @@ Sans ce secret, le job `publication` échoue avec un message qui le dit. Les ins
 
 ### Une fois pour toutes : les secrets de signature
 
-Les jobs `ios` et `android` de `build.yml` signent les versions avec des secrets que l’utilisateur crée et range lui-même : personne d’autre n’en voit la valeur. Ils ne servent qu’aux tags `v*`. Le mieux est de les ranger dans un environnement `versions`, réservé à ces tags : Settings > Environments > New environment `versions`, puis « Deployment branches and tags » > « Selected branches and tags », avec la règle de tag `v*`. Une PR ou une branche ne peut alors pas les lire. Sans cet environnement, retirer `--env versions` des commandes.
+Les jobs `macos`, `ios` et `android` de `build.yml` signent les versions avec des secrets que l’utilisateur crée et range lui-même : personne d’autre n’en voit la valeur. Ils ne servent qu’aux tags `v*`. Le mieux est de les ranger dans un environnement `versions`, réservé à ces tags : Settings > Environments > New environment `versions`, puis « Deployment branches and tags » > « Selected branches and tags », avec la règle de tag `v*`. Une PR ou une branche ne peut alors pas les lire. Sans cet environnement, retirer `--env versions` des commandes.
 
 | Secret | Contenu | Où l’obtenir |
 | --- | --- | --- |
 | `IOS_CERTIFICATE` | certificat « Apple Distribution » de l’équipe 76GBKHVK25, avec sa clé privée : `.p12`, en base64 | Trousseaux d’accès > Mes certificats > Exporter. S’il manque : Xcode > Réglages > Comptes > Gérer les certificats > « + » (rôle Admin) |
 | `IOS_CERTIFICATE_PASSWORD` | mot de passe de ce `.p12` | choisi à l’export |
 | `IOS_MOBILE_PROVISION` | profil « App Store Connect » de `fr.gouv.social.alpaga`, lié à ce certificat, en base64 | developer.apple.com > Profiles > « + » |
-| `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_PRIVATE_KEY` | Key ID, Issuer ID et fichier `.p8` d’une clé d’API App Store Connect, accès « Developer » | App Store Connect > Utilisateurs et accès > Intégrations > « + » (rôle Admin ; le `.p8` ne se télécharge qu’une fois) |
+| `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_PRIVATE_KEY` | Key ID, Issuer ID et fichier `.p8` d’une clé d’API App Store Connect, accès « Developer » : envoi sur TestFlight, notarisation de l’app Mac | App Store Connect > Utilisateurs et accès > Intégrations > « + » (rôle Admin ; le `.p8` ne se télécharge qu’une fois) |
+| `APPLE_CERTIFICATE` | certificat « Developer ID Application » de l’équipe 76GBKHVK25, seul, avec sa clé privée : `.p12`, en base64 | Xcode > Réglages > Comptes > Gérer les certificats > « + » > « Developer ID Application » : seul le titulaire du compte (Account Holder) peut le créer. Puis Trousseaux d’accès > Mes certificats > Exporter ce seul certificat |
+| `APPLE_CERTIFICATE_PASSWORD` | mot de passe de ce `.p12` | choisi à l’export |
 | `ANDROID_KEYSTORE` | la clé Android (voir « Android : version de test signée »), en base64 | `~/.alpaga/signature-android.p12` |
 | `ANDROID_KEYSTORE_PASSWORD` | son mot de passe | le trousseau de macOS (« Alpaga Android ») |
 
@@ -303,11 +307,13 @@ base64 -i profil.mobileprovision | gh secret set IOS_MOBILE_PROVISION --env vers
 gh secret set APPLE_API_KEY --env versions -R SocialGouv-OpenSource/alpaga
 gh secret set APPLE_API_ISSUER --env versions -R SocialGouv-OpenSource/alpaga
 gh secret set APPLE_API_PRIVATE_KEY --env versions -R SocialGouv-OpenSource/alpaga < AuthKey_CLE.p8
+base64 -i developer-id.p12 | gh secret set APPLE_CERTIFICATE --env versions -R SocialGouv-OpenSource/alpaga
+gh secret set APPLE_CERTIFICATE_PASSWORD --env versions -R SocialGouv-OpenSource/alpaga
 base64 -i ~/.alpaga/signature-android.p12 | gh secret set ANDROID_KEYSTORE --env versions -R SocialGouv-OpenSource/alpaga
 security find-generic-password -s "Alpaga Android" -a signature -w | gh secret set ANDROID_KEYSTORE_PASSWORD --env versions -R SocialGouv-OpenSource/alpaga
 ```
 
-Le certificat et le profil durent un an. Il faut les refaire à l’échéance, ou quand l’app gagne une capacité, par exemple les notifications push. Sans ces secrets, les jobs `ios` et `android` d’un tag échouent avec un message qui le dit. La publication de Windows et de Mac n’en dépend pas.
+Le certificat « Apple Distribution » et le profil durent un an, le certificat Developer ID cinq ans. Il faut les refaire à l’échéance, ou quand l’app gagne une capacité, par exemple les notifications push. Sans ces secrets, les jobs `ios` et `android` d’un tag échouent avec un message qui le dit. Le job `macos`, lui, continue avec un avertissement : l’app est signée ad hoc sans le certificat Developer ID, et n’est pas notarisée sans la clé d’API. La publication de Windows et de Mac ne dépend d’aucun de ces secrets.
 
 ### À chaque version
 
