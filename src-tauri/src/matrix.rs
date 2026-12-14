@@ -100,6 +100,8 @@ pub(crate) mod edits;
 mod host;
 #[cfg(test)]
 mod messages_tests;
+#[cfg(test)]
+mod rooms_tests;
 mod sending;
 #[cfg(test)]
 mod session_tests;
