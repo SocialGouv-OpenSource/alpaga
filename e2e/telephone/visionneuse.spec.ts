@@ -194,8 +194,7 @@ test("un doigt dont la fin n'est jamais arrivée ne fait pas pincer le suivant",
   const entiere = await cadre(dialog);
   const centre = { x: entiere.x + entiere.width / 2, y: entiere.y + entiere.height / 2 };
   const geste = doigts(dialog);
-  // Un geste repris par le système (le menu d'iOS sur un appui long, par exemple) : la page
-  // peut ne jamais recevoir sa fin.
+  // Un geste repris par le système : la page peut ne jamais recevoir sa fin.
   await geste.envoyer("pointerdown", 11, centre, true);
   // Le doigt suivant, seul à l'écran, glisse vers le bas : la visionneuse se ferme.
   await geste.glisser(centre, { x: centre.x, y: centre.y + 200 }, 12);
