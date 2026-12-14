@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDialogFocus } from "../lib/focus";
-import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
+import { errorText, fold, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   browseTeam,
@@ -53,6 +53,7 @@ import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
 import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
 import type { Account, BrowseItem, Channel, Members, NotificationPrefs, Person, RoomSettings, Team } from "../lib/types";
+import { ImageViewer } from "./Attachments";
 import { AvatarCropper } from "./AvatarCropper";
 import {
   IconAlert,
@@ -659,6 +660,25 @@ export function BrowseDialog() {
   );
 }
 
+// ---------------------------------------------------------------- nom saisi (#437)
+
+/** Un nom saisi, mais sans caractère visible : refusé (#437). Vide, le champ obligatoire suffit. */
+const invisibleName = (name: string) => name !== "" && !hasVisibleText(name);
+
+/** Attributs du champ de nom : invalide, et relié au message qui dit pourquoi. */
+const nameFieldError = (name: string, errorId: string) =>
+  invisibleName(name) ? { "aria-invalid": true as const, "aria-describedby": errorId } : {};
+
+/** Le message sous le champ, annoncé dès qu’il paraît. */
+function InvisibleNameError({ id, name }: { id: string; name: string }) {
+  if (!invisibleName(name)) return null;
+  return (
+    <p id={id} className="row-error" role="alert">
+      Ce nom ne contient aucun caractère visible. Écrivez au moins une lettre, un chiffre ou un emoji.
+    </p>
+  );
+}
+
 // ---------------------------------------------------------------- nouveau canal
 
 export function CreateChannelDialog() {
@@ -674,7 +694,7 @@ export function CreateChannelDialog() {
   const [external, setExternal] = useState(false);
   const [busy, setBusy] = useState(false);
   const available = canCreateChannels();
-  const ready = name.trim().length > 0 && available && allowed && !busy;
+  const ready = hasVisibleText(name) && available && allowed && !busy;
 
   const submit = async () => {
     if (!ready) return;
@@ -723,7 +743,9 @@ export function CreateChannelDialog() {
               maxLength={100}
               placeholder="ex. : Projet Atlas"
               onChange={(e) => setName(e.target.value)}
+              {...nameFieldError(name, "cname-error")}
             />
+            <InvisibleNameError id="cname-error" name={name} />
           </div>
           <div>
             <label htmlFor="cpurpose" className="label">
@@ -1002,7 +1024,7 @@ export function RoomSettingsDialog() {
 
   const ofWhat = isTeam ? "de l’équipe" : "du canal";
   const changed = !!settings && (name.trim() !== settings.name || topic.trim() !== settings.topic);
-  const ready = changed && name.trim().length > 0 && !busy;
+  const ready = changed && hasVisibleText(name) && !busy;
   const readOnly = !!settings && !settings.canEditName && !settings.canEditTopic;
 
   const submit = async () => {
@@ -1045,7 +1067,10 @@ export function RoomSettingsDialog() {
               autoComplete="off"
               disabled={!settings?.canEditName}
               onChange={(e) => setName(e.target.value)}
+              {...nameFieldError(settings?.canEditName ? name : "", "sname-error")}
             />
+            {/* Nom venu d’un autre compte, qu’on ne peut pas changer : rien à demander. */}
+            <InvisibleNameError id="sname-error" name={settings?.canEditName ? name : ""} />
           </div>
           <div>
             <label htmlFor="stopic" className="label">
@@ -1610,6 +1635,7 @@ export function Modals() {
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "viewer") return <ImageViewer />;
   return null;
 }
 
@@ -1770,7 +1796,7 @@ export function SectionNameDialog() {
   const [busy, setBusy] = useState(false);
 
   const n = name.trim();
-  const ready = n.length > 0 && !busy && (!renaming || (!!section && n !== section.name));
+  const ready = hasVisibleText(n) && !busy && (!renaming || (!!section && n !== section.name));
   const title = renaming ? "Renommer la section" : "Nouvelle section";
 
   const submit = async () => {
@@ -1808,7 +1834,9 @@ export function SectionNameDialog() {
               autoFocus
               placeholder="Projets, Équipe, Veille…"
               onChange={(e) => setName(e.target.value)}
+              {...nameFieldError(name, "section-name-error")}
             />
+            <InvisibleNameError id="section-name-error" name={name} />
           </div>
           {channel && (
             <p className="field-hint" style={{ margin: 0 }}>

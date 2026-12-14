@@ -60,12 +60,25 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Messages
 
 - [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
+- [ ] Une plateforme : depuis Tchap web, le second compte nomme un canal d’un seul caractère invisible (par exemple U+200B) et prend un nom d’affichage fait d’espaces. La liste des salons, l’en-tête et le titre de la fenêtre disent « Canal sans nom » ; ses messages portent le nom tiré de son identifiant (#381). Son message direct à deux, lui, porte ce même nom dans la liste, l’en-tête et la bannière, et un groupe nommé de blancs reste « Conversation sans nom » (#436).
+- [ ] « Nouveau canal », puis « Nouvelle section », avec un nom fait seulement d’espaces ou de caractères invisibles (U+200B, U+2800…). Le message « Ce nom ne contient aucun caractère visible » s’affiche sous le champ, et le bouton reste grisé ; une lettre le débloque (#437).
 - [ ] Réseau coupé, un message envoyé reste « en cours d’envoi » ; le réseau rétabli, il part sans relancer l’app, et les messages suivants aussi.
 - [ ] Une réaction choisie dans le sélecteur (« Réagir » sur le bureau, « Plus de réactions » après un appui long sur le téléphone) et une réponse dans un fil apparaissent des deux côtés (#299).
 - [ ] iPhone et Android, au doigt et avec le clavier du téléphone : le bouton Emoji ouvre le sélecteur, qui insère l’emoji touché ; `:pou` propose 👍 ; `:)` suivi d’une espace devient 🙂. Sur iPhone, après l’insertion, la barre de suggestions du clavier ne propose plus l’ancien mot (#298). `:thumbsup:` devient 👍 même quand le clavier corrige le mot, et l’emoji proposé par le clavier pendant un code prend sa place, sans deux-points en trop (#227).
 - [ ] Un message commencé dans un canal, et un autre dans un fil, sans les envoyer : après avoir quitté l’app (retirée des apps récentes sur le téléphone) puis l’avoir rouverte, chacun est toujours dans sa zone de saisie. Envoyé, il n’y revient plus.
 - [ ] Une image et un PDF envoyés depuis Tchap web, dans un canal chiffré puis dans un canal en clair : « Analyse antivirus… », puis l'image (avec sa légende) et la carte « PDF · taille ».
 - [ ] Le fichier de test EICAR envoyé depuis Tchap web arrive en carte rouge « Bloqué par l'antivirus de Tchap », sans aperçu.
+- [ ] Une image s'ouvre en grand au clic ; Échap, « Fermer » ou un clic sur le fond la referment, et le focus revient sur la vignette.
+- [ ] Téléphone : une photo de plusieurs Mo touchée s'ouvre en grand. Pincer, puis toucher deux fois, zooment sur le point touché, et l'image reste nette ; zoomée, elle suit le doigt sans laisser de vide au bord. Glissée vers le bas, ou par le Retour d'Android, elle se referme ; un petit glissement la remet en place. Un appui long sur l'image n'ouvre aucun menu du système, et le geste suivant marche encore.
+- [ ] Téléphone, thème clair : image ouverte en grand, l'heure et les icônes de la barre d'état (et, sur Android, celles de la barre de navigation) sont claires sur le noir. Image fermée, elles redeviennent foncées, et la page n'a pas changé de thème entre-temps (#336).
+- [ ] « Copier l'image » sur une photo de plusieurs Mo, puis la coller dans Aperçu (Fichier > Nouveau depuis le presse-papiers) ou dans un document.
+- [ ] « Télécharger » le même PDF deux fois : « nom.pdf », puis « nom (1).pdf » dans Téléchargements ; « Afficher dans le dossier » montre le second.
+- [ ] Le fichier enregistré est marqué comme venu d’Internet. Sur Mac, `xattr -p com.apple.quarantine` suivi du chemin du fichier donne une valeur, et non « No such xattr ». Sous Windows, ses Propriétés montrent « Ce fichier provient d’un autre ordinateur ». Aucun job de la CI ne le vérifie : elle ne lance les essais du moteur ni sur Mac ni sous Windows.
+- [ ] Le trombone ouvre le choix du Finder ; un PDF et une photo envoyés dans un salon chiffré s'ouvrent dans Tchap web, la photo à la bonne taille.
+- [ ] Un fichier glissé depuis le Finder sur la conversation, puis une capture d'écran collée (⌘V), se joignent au message ; un fichier lâché sur la liste des canaux ne remplace pas l'app.
+- [ ] Une vidéo de plus de 20 Mio reste en rouge, « Trop volumineux », et ne part pas.
+- [ ] Une photo prise au téléphone, avec sa position, envoyée depuis Alpaga : téléchargée depuis Tchap web, elle est à l'endroit, et ses informations (sur Mac, Aperçu > Outils > Afficher l'inspecteur) ne montrent ni position ni appareil (#365).
+- [ ] Un fichier SVG arrive dans Tchap web en fichier à télécharger, pas en image.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Bureau : un lien glissé depuis le navigateur et lâché sur la liste des messages s’ouvre dans le navigateur ; la fenêtre d’Alpaga ne change pas (#364).
 - [ ] Téléphone : un lien dont le texte ne montre pas le site (« cliquez ici ») affiche le site et l’adresse complète avant de s’ouvrir ; un appui long sur un lien montre son adresse sans l’ouvrir (#245).
@@ -86,8 +99,10 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Nouveaux messages
 
 - [ ] Bureau : un canal lu sur Tchap web jusqu’à un message, puis trois messages du second compte. En ouvrant le canal, une ligne « Nouveaux messages » précède le premier des trois ; elle reste jusqu’à ce qu’on quitte le canal, et n’est plus là à la visite suivante (#358).
+- [ ] Un canal ouvert, puis Alpaga mis en arrière-plan (téléphone), sa fenêtre fermée ou Alpaga quitté (bureau) : sur Tchap web, la position lue du compte est au dernier message, et à la réouverture, la ligne « Nouveaux messages » ne revient pas au-dessus de messages déjà vus (#390).
 - [ ] Bureau : en lisant plus haut dans un canal, un message du second compte fait apparaître « ↓ 1 nouveau message » au-dessus de la zone de saisie ; le bouton ramène en bas (#358).
-- [ ] Liste des salons : un canal non lu montre son nombre de messages non lus dans une pastille grise, et une mention garde la pastille rouge. Une réponse de fil seule ne compte pas dans ce nombre (#358).
+- [ ] Liste des salons : un canal non lu montre son nombre de messages non lus dans une pastille grise, et une mention garde la pastille rouge. Une réponse de fil seule ne compte pas dans ce nombre (#358). Les canaux lus passent en retrait, au téléphone comme au bureau (#410).
+- [ ] Téléphone : un canal mis en sourdine (Notifications : Aucune) reste en retrait, sans gras ni nombre, même avec des messages non lus ; seules ses mentions gardent la pastille rouge (#410).
 - [ ] Mac et Windows, avec les installateurs de la version : la pastille de l’icône (Dock, barre des menus, barre des tâches) suit les non-lus sans se figer. Elle monte à l’arrivée d’un message du second compte, et baisse quand on le lit, aussi dans Tchap web. Après une déconnexion, elle revient à zéro et ne réapparaît pas (#372).
 - [ ] Bureau : après une mise en veille d’une demi-heure, un message du second compte apparaît dans la liste et dans le canal ouvert, sans relancer Alpaga (#253).
 
@@ -116,6 +131,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Les boutons de la zone de saisie, répartis sur sa largeur, et les catégories du sélecteur d’emoji se touchent sans erreur (#321).
 - [ ] iPhone, clavier ouvert : la recherche du sélecteur de la feuille d’actions (appui long, « Plus de réactions ») montre une rangée de plus, sans vide en bas (#304).
 - [ ] iPhone réglé en français : les menus dessinés par le système sont en français, dont le choix du trombone (« Photothèque », « Prendre une photo », « Choisir un fichier »), l’appareil photo et le menu Copier-Coller (#382).
+- [ ] Android, une fois l’appareil photo proposé à l’envoi (#336) : une photo prise puis envoyée, une autre retirée de la zone de saisie, puis une prise annulée. Ensuite, `adb shell ls /sdcard/Android/data/fr.gouv.social.alpaga/files/Pictures` ne montre aucun fichier (#383).
 
 ### Accessibilité
 

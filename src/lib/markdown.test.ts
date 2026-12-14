@@ -71,25 +71,38 @@ describe("messages piégés : la pile", () => {
   });
 });
 
+/** Le peu que les essais de temps prennent de Node, sans ajouter @types/node aux dépendances. */
+declare const process: {
+  /** Temps du processeur pris par ce processus, en µs : depuis le début, ou depuis `depuis`. */
+  cpuUsage(depuis?: { user: number; system: number }): { user: number; system: number };
+};
+
 describe("messages piégés : le temps de calcul", () => {
   // Chaque forme est lue à deux longueurs : 10 000 caractères, juste sous le plafond
   // pour que le Markdown soit lu, et 625. Un texte long est comparé à 16 textes courts,
   // soit autant de caractères. Si le temps croît comme la longueur, les deux coûtent
   // autant : rapport vers 1. S'il croît comme son carré, le long coûte 16 fois plus.
   //
-  // Les deux mesures alternent, pour subir la même charge, et chacune garde le meilleur
-  // de 7 essais : une machine chargée en ralentit certains, rarement tous. Une borne
-  // de 200 ms seule échouait à tort sur un Mac chargé (239 ms, #212), et laissait
-  // passer une forme devenue quadratique tant qu'elle restait en dessous.
+  // Le temps compté est celui du processeur pour ce processus, pas celui de l'horloge
+  // (#421). Sur une machine chargée, l'essai attend son tour, et ces attentes tombaient
+  // surtout dans la lecture longue : à l'horloge, le rapport montait jusqu'à 190 pour
+  // une borne de 64. Le temps du processeur ne compte pas les attentes. Vitest lance
+  // chaque fichier d'essais dans son propre processus (`pool: "forks"`, dans
+  // vitest.config.ts) : les autres fichiers ne comptent pas non plus.
   //
-  // Sur les runners partagés de la CI, le rapport dépassait encore la borne de temps
-  // en temps, sans que le code y soit pour rien (5,43 puis 11,11 pour une borne de 4,
-  // #282). La mesure est donc refaite, 5 fois au plus, tant qu'il la dépasse : un vrai
-  // retour en arrière la dépasse à chaque fois.
+  // Restent les à-coups qui coûtent vraiment au processeur : caches vidés par les autres
+  // programmes, cœurs plus lents, ramasse-miettes. Les deux mesures alternent donc, et
+  // chacune garde le meilleur de 7 essais. La mesure est refaite, 5 fois au plus, tant
+  // que le rapport n'est pas du bon côté de la borne : un vrai retour en arrière la
+  // dépasse à chaque fois (#212, #282).
   const LONG = 10_000;
   const COURT = LONG / 16;
   /** `motif` répété, sur moins de `n` caractères. */
   const repete = (motif: string) => (n: number) => motif.repeat(Math.floor(n / motif.length) - 1);
+  // Délai de Vitest de ces essais seulement. Le temps du processeur ne dépend pas de la
+  // charge, celui de l'horloge si : sous une charge de 400 pour 14 cœurs, une seconde de
+  // processeur en prend 30 à l'horloge. Ce délai n'arrête qu'une lecture sans fin.
+  const DELAI = 120_000;
 
   // [cas, texte d'au plus `n` caractères, temps qui croît comme le carré de la longueur]
   const formes: [string, (n: number) => string, boolean][] = [
@@ -108,76 +121,106 @@ describe("messages piégés : le temps de calcul", () => {
     ["« # » suivi d'espaces", (n) => "#" + " ".repeat(n - 10) + "#x", false],
   ];
 
-  /** Durée, en ms, de `fois` lectures du texte. */
-  function lire(texte: string, fois: number): number {
-    const debut = performance.now();
-    for (let k = 0; k < fois; k++) parseMarkdown(texte);
-    return performance.now() - debut;
+  type Lecture = (texte: string) => unknown;
+
+  /** Temps du processeur, en ms, de `fois` lectures du texte. */
+  function lire(texte: string, fois: number, lecture: Lecture): number {
+    const debut = process.cpuUsage();
+    for (let k = 0; k < fois; k++) lecture(texte);
+    const { user, system } = process.cpuUsage(debut);
+    return (user + system) / 1000;
   }
 
   /** Meilleur temps d'une lecture du texte long, et son rapport à 16 textes courts. */
-  function croissance(forme: (n: number) => string): { rapport: number; long: number } {
+  function croissance(forme: (n: number) => string, lecture: Lecture): { rapport: number; long: number } {
     const long = forme(LONG);
     const court = forme(COURT);
     expect(long.length).toBeLessThanOrEqual(LONG);
-    lire(long, 1);
-    // Au moins 5 ms par mesure : en dessous, l'horloge, les appels et les à-coups d'une
-    // machine partagée pèsent trop. Le nombre de lectures se règle sur la plus rapide
-    // de 3 : une seule lecture lente le ferait trop petit.
-    const unique = Math.min(lire(long, 1), lire(long, 1), lire(long, 1));
+    lire(long, 1, lecture);
+    // Au moins 5 ms par mesure : en dessous, les appels et les à-coups pèsent trop. Le
+    // nombre de lectures se règle sur la plus rapide de 3 : une seule lecture lente le
+    // ferait trop petit.
+    const unique = Math.min(lire(long, 1, lecture), lire(long, 1, lecture), lire(long, 1, lecture));
     const fois = Math.ceil(5 / Math.max(unique, 0.001));
-    lire(court, 16 * fois);
+    lire(court, 16 * fois, lecture);
     let tLong = Infinity;
     let tCourts = Infinity;
     for (let essai = 0; essai < 7; essai++) {
-      tLong = Math.min(tLong, lire(long, fois));
-      tCourts = Math.min(tCourts, lire(court, 16 * fois));
+      tLong = Math.min(tLong, lire(long, fois, lecture));
+      tCourts = Math.min(tCourts, lire(court, 16 * fois, lecture));
     }
     return { rapport: tLong / tCourts, long: tLong / fois };
   }
 
-  /** Rapports mesurés, jusqu'au premier sous la borne (5 au plus), et meilleur temps long. */
-  function sousLaBorne(forme: (n: number) => string, borne: number): { rapports: number[]; long: number } {
+  /** Rapports mesurés jusqu'au premier qui convient (5 au plus), et meilleur temps long. */
+  function mesurer(
+    forme: (n: number) => string,
+    lecture: Lecture,
+    convient: (rapport: number) => boolean,
+  ): { rapports: number[]; long: number } {
     const rapports: number[] = [];
     let long = Infinity;
     for (let tour = 0; tour < 5; tour++) {
-      const mesure = croissance(forme);
+      const mesure = croissance(forme, lecture);
       rapports.push(mesure.rapport);
       long = Math.min(long, mesure.long);
-      if (mesure.rapport < borne) break;
+      if (convient(mesure.rapport)) break;
     }
     return { rapports, long };
   }
 
-  /** Le meilleur rapport, sous la borne, avec tous les rapports mesurés en cas d'échec. */
-  function attendreSous(rapports: number[], borne: number) {
-    const lus = rapports.map((r) => r.toFixed(2).replace(".", ",")).join(" ; ");
-    expect(Math.min(...rapports), `rapports mesurés : ${lus}`).toBeLessThan(borne);
-  }
+  /** Les rapports mesurés, pour le message d'un échec. */
+  const lus = (rapports: number[]) => rapports.map((r) => r.toFixed(2).replace(".", ",")).join(" ; ");
 
   // Le cube de la longueur donnerait un rapport de 256 : la borne de 64 sépare le carré
-  // (16) du cube, et celle de 4 la longueur (1) du carré. Une seconde au plafond laisse
-  // une marge large : les formes les plus lentes y prennent moins de 100 ms sur un Mac
-  // sans charge.
+  // (16) du cube, et celle de 4 la longueur (1) du carré. Une seconde de processeur au
+  // plafond laisse une marge large : les formes les plus lentes y prennent moins de
+  // 100 ms sur un Mac sans charge.
   it.each(formes.filter(([, , carre]) => !carre))(
     "%s : temps qui croît comme la longueur",
     (_, forme) => {
-      const { rapports, long } = sousLaBorne(forme, 4);
-      attendreSous(rapports, 4);
+      const { rapports, long } = mesurer(forme, parseMarkdown, (r) => r < 4);
+      expect(Math.min(...rapports), `rapports mesurés : ${lus(rapports)}`).toBeLessThan(4);
       expect(long).toBeLessThan(1000);
     },
-    30_000,
+    DELAI,
   );
 
   // Les formes pour lesquelles le Markdown s'arrête à 10 000 caractères.
   it.each(formes.filter(([, , carre]) => carre))(
     "%s : pas pire que le carré de la longueur, et moins d'une seconde",
     (_, forme) => {
-      const { rapports, long } = sousLaBorne(forme, 64);
-      attendreSous(rapports, 64);
+      const { rapports, long } = mesurer(forme, parseMarkdown, (r) => r < 64);
+      expect(Math.min(...rapports), `rapports mesurés : ${lus(rapports)}`).toBeLessThan(64);
       expect(long).toBeLessThan(1000);
     },
-    30_000,
+    DELAI,
+  );
+
+  // Contre-essais : la même mesure voit toujours une lecture qui croît comme le carré de
+  // la longueur, ou comme son cube. Chacune fait `longueur ** puissance / diviseur` tours
+  // d'une boucle simple, quelques dizaines de millisecondes pour le texte long.
+  /** Où les contre-essais rangent leur résultat : une boucle sans effet pourrait être retirée. */
+  const puits = new Int32Array(1);
+  const enPuissance =
+    (puissance: number, diviseur: number): Lecture =>
+    (texte) => {
+      const tours = Math.floor(texte.length ** puissance / diviseur);
+      let somme = 0;
+      for (let i = 0; i < tours; i++) somme = (somme + texte.charCodeAt(i % texte.length) * i) | 0;
+      puits[0] ^= somme;
+    };
+
+  it.each([
+    ["une lecture qui croît comme le carré de la longueur dépasse la borne de 4", enPuissance(2, 4), 4],
+    ["une lecture qui croît comme le cube de la longueur dépasse la borne de 64", enPuissance(3, 40_000), 64],
+  ] as const)(
+    "contre-essai : %s",
+    (_, lecture, borne) => {
+      const { rapports } = mesurer(repete("a"), lecture, (r) => r > borne);
+      expect(Math.max(...rapports), `rapports mesurés : ${lus(rapports)}`).toBeGreaterThan(borne);
+    },
+    DELAI,
   );
 });
 

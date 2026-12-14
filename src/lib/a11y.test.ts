@@ -158,6 +158,13 @@ describe("noms des rangées", () => {
       "migration-tchap, forum public, externes autorisés, invitation à rejoindre",
     );
     expect(channelRowLabel(channel({ notify: "mute" }), false)).toBe("migration-tchap, notifications coupées");
+    // En sourdine (#391) : ni nombre ni « non lu », seulement les mentions.
+    expect(channelRowLabel(channel({ notify: "mute", unread: true, unreadCount: 3 }), false)).toBe(
+      "migration-tchap, notifications coupées",
+    );
+    expect(channelRowLabel(channel({ notify: "mute", unread: true, mentions: 2 }), false)).toBe(
+      "migration-tchap, notifications coupées, 2 mentions",
+    );
   });
 
   it("le nombre de non-lus, quand le moteur le donne ; les mentions d’abord (#358)", () => {

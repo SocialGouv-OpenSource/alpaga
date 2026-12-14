@@ -42,6 +42,8 @@ use tauri_plugin_notification::NotificationExt;
 #[cfg(desktop)]
 use crate::icons;
 use crate::model::{NotifyMode, RoomsUpdate};
+// Caractères invisibles et contrôles du sens d'écriture : une seule liste (#448).
+use crate::texte::{invisible, is_direction_control};
 
 #[cfg(desktop)]
 const TRAY: &str = "main";
@@ -121,6 +123,47 @@ struct Session {
     known: HashSet<String>,
 }
 
+/// Pastille de l'app : les derniers non-lus de la liste des salons (#358), ce
+/// qui a été envoyé au fil principal, et si une session peut encore la
+/// changer (#372).
+#[derive(Default)]
+struct BadgeState {
+    unread: Unread,
+    shown: Option<Badge>,
+    /// Hors session, un compte en retard, parti avant la fin de la session,
+    /// ne réaffiche pas la pastille remise à zéro.
+    open: bool,
+}
+
+impl BadgeState {
+    /// La pastille à montrer pour ces non-lus, avec la précédente : aucune si
+    /// rien ne change, ou si les non-lus arrivent hors session.
+    fn set(&mut self, unread: Unread, counts: BadgeCount) -> Option<(Badge, Option<Badge>)> {
+        if !self.open {
+            return None;
+        }
+        self.unread = unread;
+        self.show(badge(unread, counts))
+    }
+
+    /// Le réglage a changé : la pastille des mêmes non-lus.
+    fn refresh(&mut self, counts: BadgeCount) -> Option<(Badge, Option<Badge>)> {
+        self.show(badge(self.unread, counts))
+    }
+
+    /// Fin de session : plus rien, fermée aux non-lus en retard.
+    fn close(&mut self) -> Option<(Badge, Option<Badge>)> {
+        self.open = false;
+        self.unread = Unread::default();
+        self.show(Badge::Nothing)
+    }
+
+    fn show(&mut self, badge: Badge) -> Option<(Badge, Option<Badge>)> {
+        let previous = self.shown.replace(badge);
+        (previous != Some(badge)).then_some((badge, previous))
+    }
+}
+
 /// Ce que dit un message, pour sa bannière.
 enum What {
     Says(String),
@@ -139,9 +182,9 @@ pub struct Alerts {
     active_room: Mutex<Option<String>>,
     /// Derniers événements signalés : le SDK peut revoir un même événement.
     seen: Mutex<VecDeque<String>>,
-    /// Non-lus d'après la dernière liste des salons, et ce que la pastille montre.
-    unread: Mutex<Unread>,
-    badge: Mutex<Option<Badge>>,
+    /// Non-lus d'après la dernière liste des salons, pastille montrée et
+    /// session ouverte, sous un seul verrou (#358, #372).
+    badge: Mutex<BadgeState>,
     /// iPhone : réveil en arrière-plan en cours (`refresh.rs`).
     catching_up: AtomicBool,
 }
@@ -161,8 +204,7 @@ impl Alerts {
             session: Mutex::new(None),
             active_room: Mutex::new(None),
             seen: Mutex::new(VecDeque::new()),
-            unread: Mutex::new(Unread::default()),
-            badge: Mutex::new(None),
+            badge: Mutex::new(BadgeState::default()),
             catching_up: AtomicBool::new(false),
         }
     }
@@ -174,9 +216,11 @@ impl Alerts {
     pub fn set_prefs(&self, prefs: NotificationPrefs) {
         self.saved.lock().unwrap().notifications = prefs;
         self.save();
-        // La pastille suit aussitôt ce qu'elle doit compter.
-        let unread = *self.unread.lock().unwrap();
-        self.apply_badge(unread);
+        // La pastille suit aussitôt ce qu'elle doit compter, sous le même
+        // verrou que les comptes de la liste.
+        let mut badge = self.badge.lock().unwrap();
+        let change = badge.refresh(prefs.badge);
+        self.send_badge(change);
     }
 
     fn save(&self) {
@@ -201,6 +245,7 @@ impl Alerts {
     /// Début d'une synchronisation : ce qui la précède n'est pas signalé.
     pub fn session_started(&self, known: HashSet<String>) {
         *self.session.lock().unwrap() = Some(Session { started: Instant::now(), started_ms: now_ms(), known });
+        self.badge.lock().unwrap().open = true;
         // Téléphone : les bannières demandent l'accord de la personne, une fois.
         // L'appel attend sa réponse : posé à part, il ne retarde pas la
         // synchronisation, qui démarre juste après.
@@ -243,7 +288,12 @@ impl Alerts {
         *self.session.lock().unwrap() = None;
         *self.active_room.lock().unwrap() = None;
         self.seen.lock().unwrap().clear();
-        self.set_badge(Unread::default());
+        // Verrou tenu jusqu'à l'envoi, comme dans `set_badge` : la remise à
+        // zéro part la dernière, et un compte encore en route n'y change plus
+        // rien (#372).
+        let mut badge = self.badge.lock().unwrap();
+        let change = badge.close();
+        self.send_badge(change);
     }
 
     /// Un clic sur une bannière ramène Alpaga et ouvre le canal concerné.
@@ -358,6 +408,13 @@ impl Alerts {
             return;
         }
         let mut builder = self.app.notification().builder().title(title).body(body);
+        // Android : la petite icône d'Alpaga (#389), dans res/drawable-*. Le greffon
+        // ne se règle pas dans la configuration de Tauri ; sans elle, c'est le « i »
+        // d'Android.
+        #[cfg(target_os = "android")]
+        {
+            builder = builder.icon("ic_stat_alpaga");
+        }
         if let Some(room_id) = room_id {
             builder = builder.extra("roomId", room_id);
         }
@@ -412,22 +469,24 @@ impl Alerts {
     /// notification (Linux) y attend sinon sa réponse, et l'appelant restait
     /// bloqué tant que le fil principal était occupé.
     pub fn set_badge(&self, unread: Unread) {
-        *self.unread.lock().unwrap() = unread;
-        self.apply_badge(unread);
+        // Verrou tenu jusqu'à l'envoi : les pastilles partent vers le fil
+        // principal dans l'ordre où elles sont décidées (#372).
+        let counts = self.prefs().badge;
+        let mut badge = self.badge.lock().unwrap();
+        let change = badge.set(unread, counts);
+        self.send_badge(change);
     }
 
-    // Téléphone : aucune pastille après le `return`.
-    #[cfg_attr(mobile, allow(clippy::needless_return))]
-    fn apply_badge(&self, unread: Unread) {
-        let badge = badge(unread, self.prefs().badge);
-        let previous = self.badge.lock().unwrap().replace(badge);
-        if previous == Some(badge) {
-            return;
-        }
+    /// Envoie une pastille au fil principal, sans l'attendre. Téléphone :
+    /// aucune pastille par ce chemin.
+    #[cfg_attr(mobile, allow(unused_variables))]
+    fn send_badge(&self, change: Option<(Badge, Option<Badge>)>) {
         #[cfg(desktop)]
         {
-            let app = self.app.clone();
-            let _ = self.app.run_on_main_thread(move || show_badge(&app, badge, previous));
+            if let Some((badge, previous)) = change {
+                let app = self.app.clone();
+                let _ = self.app.run_on_main_thread(move || show_badge(&app, badge, previous));
+            }
         }
     }
 }
@@ -673,12 +732,6 @@ fn clean(body: &str) -> String {
     if text.chars().count() > 200 { format!("{}…", text.chars().take(199).collect::<String>()) } else { text }
 }
 
-/// Caractère qui marque, force ou isole le sens d'écriture : U+061C, U+200E,
-/// U+200F, U+202A à U+202E et U+2066 à U+2069 (#334).
-fn is_direction_control(c: char) -> bool {
-    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-}
-
 /// Le texte sans ses caractères de contrôle du sens d'écriture. Une
 /// notification du système ne sait pas isoler un morceau de son texte : venus
 /// d'un nom, d'un salon ou d'un message, ces caractères y mettraient le reste
@@ -713,11 +766,39 @@ fn compose_invite(inviter: &str, room: &str, direct: bool, space: bool) -> (Stri
     (without_direction_controls(title), without_direction_controls(&body))
 }
 
-/// Un nom qu'on peut lire : il lui reste un caractère visible, une fois ôtés
-/// les contrôles du sens d'écriture et les espaces. Fait seulement de ces
-/// caractères, un nom laisserait la bannière sans dire qui écrit, ni où.
+/// Un nom qu'on peut lire : il lui reste un caractère visible (#342, #381).
+/// Fait seulement de caractères invisibles, un nom laisserait une rangée, un
+/// en-tête ou une bannière sans dire qui écrit, ni où, et un autre compte
+/// pourrait s'en servir pour se cacher.
 pub(crate) fn readable(name: &str) -> bool {
-    !without_direction_controls(name).trim().is_empty()
+    name.chars().any(|c| !invisible(c))
+}
+
+/// Libellés neutres d'un lieu sans nom lisible (#381).
+pub(crate) const UNNAMED_CHANNEL: &str = "Canal sans nom";
+pub(crate) const UNNAMED_DIRECT: &str = "Conversation sans nom";
+pub(crate) const UNNAMED_TEAM: &str = "Équipe sans nom";
+
+/// Le nom, s'il a un caractère visible ; sinon le libellé neutre donné.
+pub(crate) fn named(name: String, unnamed: &str) -> String {
+    if readable(&name) { name } else { unnamed.to_owned() }
+}
+
+/// Le nom d'un salon, s'il a un caractère visible. Sinon : pour un message
+/// direct à deux (`direct`, les personnes visées), le nom de l'autre personne,
+/// tiré de son identifiant (#436) ; pour une conversation de groupe, une équipe
+/// ou un canal, un libellé neutre (#381). La liste des salons, l'en-tête et les
+/// bannières disent ainsi la même chose.
+pub(crate) fn room_label(name: String, space: bool, direct: &[String]) -> String {
+    if readable(&name) {
+        return name;
+    }
+    match direct {
+        [peer] => crate::matrix::person_name(None, peer),
+        [] if space => UNNAMED_TEAM.to_owned(),
+        [] => UNNAMED_CHANNEL.to_owned(),
+        _ => UNNAMED_DIRECT.to_owned(),
+    }
 }
 
 /// Nom de l'auteur dans la bannière : son nom dans le salon, sinon celui tiré
@@ -727,19 +808,11 @@ async fn member_name(room: &Room, user_id: &UserId) -> String {
     crate::matrix::person_name(member.as_ref().and_then(|member| member.display_name()), user_id.as_str())
 }
 
-/// Nom du salon dans la bannière.
+/// Nom du salon dans la bannière, comme dans la liste des salons.
 async fn room_name(room: &Room) -> String {
     let name = room.display_name().await.map(|name| name.to_string()).unwrap_or_else(|_| "Alpaga".to_owned());
-    place_name(name, room.is_space())
-}
-
-/// Le nom d'un canal ou d'une équipe ; sans rien de lisible, un libellé neutre.
-fn place_name(name: String, space: bool) -> String {
-    match (readable(&name), space) {
-        (true, _) => name,
-        (false, true) => "Équipe sans nom".to_owned(),
-        (false, false) => "Canal sans nom".to_owned(),
-    }
+    let direct: Vec<String> = room.direct_targets().iter().map(|target| target.as_str().to_owned()).collect();
+    room_label(name, room.is_space(), &direct)
 }
 
 fn now_ms() -> u64 {
@@ -844,6 +917,30 @@ mod tests {
             assert_eq!(serde_json::from_str::<NotificationPrefs>(json).unwrap().badge, counts);
         }
         assert_eq!(serde_json::to_value(NotificationPrefs::default()).unwrap()["badge"], "all");
+    }
+
+    /// La pastille ne change que pendant une session : un compte parti avant
+    /// la déconnexion, et arrivé après, ne réaffiche pas la pastille remise à
+    /// zéro (#372).
+    #[test]
+    fn badge_after_session_end() {
+        let unread = |mentions, messages| Unread { mentions, messages };
+        let mut badge = BadgeState::default();
+        assert_eq!(badge.set(unread(2, 0), BadgeCount::All), None, "avant la session");
+        badge.open = true;
+        assert_eq!(badge.set(unread(3, 0), BadgeCount::All), Some((Badge::Count(3), None)));
+        assert_eq!(badge.set(unread(3, 5), BadgeCount::All), None, "rien de changé");
+        assert_eq!(badge.close(), Some((Badge::Nothing, Some(Badge::Count(3)))));
+        // Les non-lus en retard : sans effet, et le réglage n'y change rien.
+        assert_eq!(badge.set(unread(3, 0), BadgeCount::All), None);
+        assert_eq!(badge.refresh(BadgeCount::Mentions), None);
+        assert_eq!(badge.shown, Some(Badge::Nothing));
+        // Session suivante : le point, puis rien selon le réglage.
+        badge.open = true;
+        assert_eq!(badge.set(unread(0, 4), BadgeCount::All), Some((Badge::Dot, Some(Badge::Nothing))));
+        assert_eq!(badge.refresh(BadgeCount::Mentions), Some((Badge::Nothing, Some(Badge::Dot))));
+        // Fin de session sans pastille : aucun envoi.
+        assert_eq!(badge.close(), None);
     }
 
     #[test]
@@ -954,7 +1051,7 @@ mod tests {
         );
         // Message de canal, canal « U+2066 U+2069 ».
         assert_eq!(
-            compose(says(), "Julie", &place_name("\u{2066}\u{2069}".into(), false), false, false, true),
+            compose(says(), "Julie", &room_label("\u{2066}\u{2069}".into(), false, &[]), false, false, true),
             ("Canal sans nom".into(), "Julie\u{a0}: bonjour".into())
         );
         // Mention, auteur « U+200F ».
@@ -964,18 +1061,18 @@ mod tests {
         );
         // Invitation, auteur « U+202E », canal « U+2068 U+2069 ».
         assert_eq!(
-            compose_invite(&person("\u{202E}"), &place_name("\u{2068}\u{2069}".into(), false), false, false),
+            compose_invite(&person("\u{202E}"), &room_label("\u{2068}\u{2069}".into(), false, &[]), false, false),
             ("Canal sans nom".into(), "Julie Martin vous invite à rejoindre ce canal".into())
         );
 
         // Invitation à une conversation privée, équipe sans nom lisible, nom
         // fait d'espaces.
         assert_eq!(compose_invite(&person("\u{202E}"), "", true, false).0, "Julie Martin");
-        assert_eq!(place_name(" \u{200E}\u{a0}".into(), true), "Équipe sans nom");
+        assert_eq!(room_label(" \u{200E}\u{a0}".into(), true, &[]), "Équipe sans nom");
         assert_eq!(person(" \u{a0} "), "Julie Martin");
         // Un nom lisible reste, ses contrôles retirés ensuite par la bannière.
         assert_eq!(person("\u{2067}سلمى\u{2069}"), "\u{2067}سلمى\u{2069}");
-        assert_eq!(place_name("DNU".into(), false), "DNU");
+        assert_eq!(room_label("DNU".into(), false, &[]), "DNU");
         // Sans nom : celui de l'identifiant. S'il n'a lui-même rien de
         // lisible, l'identifiant entier, dont le serveur reste visible.
         assert_eq!(crate::matrix::person_name(None, id), "Julie Martin");
@@ -985,6 +1082,47 @@ mod tests {
             compose(says(), &crate::matrix::person_name(None, hidden), "DNU", true, false, true).0,
             "@:serveur.exemple"
         );
+    }
+
+    /// Une famille de caractères invisibles par essai (#381) : fait seulement
+    /// d'eux, un nom est tenu pour absent ; avec une lettre, il reste.
+    #[test]
+    fn noms_sans_caractere_visible_par_famille() {
+        let familles = [
+            ("espaces", " \u{a0}\u{2003}\u{3000}\t"),
+            ("contrôles du sens d'écriture", "\u{202E}\u{2066}\u{200F}\u{061C}"),
+            ("largeur nulle et joints", "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}"),
+            ("autres Default_Ignorable", "\u{00AD}\u{034F}\u{180E}\u{FE0F}\u{E0041}\u{1D173}"),
+            ("blancs dessinés", "\u{3164}\u{115F}\u{1160}\u{FFA0}\u{2800}"),
+        ];
+        for (famille, nom) in familles {
+            assert!(!readable(nom), "{famille} : {nom:?} tenu pour lisible");
+            assert_eq!(named(nom.to_owned(), UNNAMED_CHANNEL), "Canal sans nom", "{famille}");
+            assert!(readable(&format!("{nom}a{nom}")), "{famille} : une lettre ne suffit plus");
+        }
+        // Un emoji avec son sélecteur de variante reste lisible.
+        assert!(readable("❤\u{FE0F}"));
+        assert_eq!(named("\u{200B}".to_owned(), UNNAMED_DIRECT), "Conversation sans nom");
+        assert_eq!(room_label("\u{3164}".into(), true, &[]), "Équipe sans nom");
+        // Une personne : le nom tiré de son identifiant.
+        assert_eq!(
+            crate::matrix::person_name(Some("\u{2800}\u{200B}"), "@julie.martin-dnu.fr:serveur"),
+            "Julie Martin"
+        );
+    }
+
+    /// Un salon sans nom lisible (#436) : pour un message direct à deux, le nom
+    /// de l'autre personne ; pour un groupe, un canal ou une équipe, un libellé
+    /// neutre. Un nom lisible reste tel quel.
+    #[test]
+    fn salon_sans_nom_selon_les_personnes_visees() {
+        let julie = "@julie.martin-dnu.fr:serveur".to_owned();
+        let karim = "@karim.benali-dnu.fr:serveur".to_owned();
+        assert_eq!(room_label("\u{202E}\u{200B}".into(), false, std::slice::from_ref(&julie)), "Julie Martin");
+        assert_eq!(room_label("\u{200B}".into(), false, &[julie.clone(), karim]), "Conversation sans nom");
+        assert_eq!(room_label("\u{2800}".into(), false, &[]), "Canal sans nom");
+        assert_eq!(room_label("\u{3164}".into(), true, &[]), "Équipe sans nom");
+        assert_eq!(room_label("Julie M.".into(), false, &[julie]), "Julie M.");
     }
 }
 

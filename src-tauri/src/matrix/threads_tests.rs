@@ -428,3 +428,35 @@ async fn nombre_de_reponses_des_fils_d_un_canal() {
     assert_eq!(shown_counts(&bench).get(ROOT_DEAD), Some(&None), "la racine restée sans réponse n'a pas de fil");
     once(&events_asked(&server).await);
 }
+
+/// Un canal en sourdine se tait aussi dans « Mes fils » : un fil non lu n'y
+/// compte plus, sauf si une réponse mentionne l'utilisateur (`m.mentions`).
+/// La règle de sourdine passe avant celles des mentions : le SDK ne les voit
+/// pas, elles se lisent dans la réponse (#378).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mes_fils_d_un_canal_en_sourdine() {
+    const ROOT_MENTION: &str = "$racine-mention";
+    let me = user_id();
+    let mut sync = sync_response();
+    sync["account_data"] = json!({ "events": [{ "type": "m.push_rules", "content": { "global": {
+        "override": [{
+            "rule_id": ROOM, "default": false, "enabled": true, "actions": [],
+            "conditions": [{ "kind": "event_match", "key": "room_id", "pattern": ROOM }],
+        }],
+        "room": [], "content": [], "sender": [], "underride": [],
+    } } }] });
+    let server = MatrixMockServer::new().await;
+    let bench = session_synced(&server, sync).await;
+    let mut mention = thread_root(ROOT_MENTION, "Avis demandé", 1, "$reponse-mention", OTHER, 32);
+    mention["unsigned"]["m.relations"]["m.thread"]["latest_event"]["content"]["m.mentions"] =
+        json!({ "user_ids": [me.as_str()] });
+    let _listed = threads_listed(
+        &server,
+        json!([thread_root(ROOT_UNREAD, "Question ouverte ?", 2, REPLY_UNREAD, OTHER, 30), mention]),
+    )
+    .await;
+
+    let update = participated(&bench).await;
+    assert_eq!(thread(&update, ROOT_UNREAD)["unread"], json!(false), "sourdine : {update:#}");
+    assert_eq!(thread(&update, ROOT_MENTION)["unread"], json!(true), "mention : {update:#}");
+}

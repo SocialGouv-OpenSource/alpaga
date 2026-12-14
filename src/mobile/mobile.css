@@ -522,8 +522,12 @@ html.keyboard .m-tabbar {
 .m-row.unread .m-row-name {
   font-weight: 700;
 }
+/* Salon lu, en sourdine ou de basse priorité : en retrait, comme au bureau (#384, #410),
+   pour que les non-lus ressortent d'un coup d'œil. Le texte garde 5,8:1 en clair et 6,2:1
+   en sombre (RGAA 3.2) ; l'icône et les pastilles ne pâlissent pas. */
+.m-row.read,
 .m-row.muted {
-  opacity: 0.7;
+  color: var(--muted);
 }
 .m-row-action {
   margin-top: 12px;
@@ -560,12 +564,13 @@ html.keyboard .m-tabbar {
   height: 100%;
   border-radius: 0;
 }
+/* Non lu sans nombre : un point de la couleur du texte, comme au bureau. */
 .m-unread-dot {
   flex: none;
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--primary);
+  background: currentColor;
 }
 .m-empty {
   display: flex;

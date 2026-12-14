@@ -1,6 +1,6 @@
 # Alpaga
 
-Client de bureau pour **Tchap**, pour Mac et Windows. Il reprend l’organisation de Mattermost : des équipes, des canaux et des fils de discussion.
+Client pour **Tchap**, sur Mac, Windows et Linux, avec une version de test pour iPhone et Android. Il reprend l’organisation de Mattermost : des équipes, des canaux et des fils de discussion.
 
 > **Nom.** « Alpaga » (identifiant `fr.gouv.social.alpaga`) remplace « Causerie », le nom de travail. Avant toute diffusion publique, dans les magasins d’applications par exemple, le nom doit être validé par le service juridique.
 >
@@ -23,11 +23,13 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Fonction | État |
 | --- | --- |
 | Connexion Tchap : page du serveur ouverte dans le navigateur, jamais de mot de passe dans l’app | ✅ |
-| Session gardée dans le trousseau (macOS), le gestionnaire d’identifiants (Windows) ou le trousseau du bureau par Secret Service (Linux) | ✅ |
+| Session gardée dans le trousseau (macOS, iPhone), le gestionnaire d’identifiants (Windows), le trousseau du bureau par Secret Service (Linux) ou un fichier chiffré par une clé du Keystore (Android) | ✅ |
 | Vérification de la session depuis un autre appareil (comparaison d’emojis) ou avec la clé de récupération | ✅ |
 | Équipes (espaces), canaux, messages directs, invitations, favoris, basse priorité | ✅ |
 | Sections personnelles de la barre latérale (créer, renommer, monter ou descendre, supprimer ; ranger un canal par son bouton « … » ou un clic droit), au format d’Element : les mêmes que dans Tchap web | ✅ |
-| Lecture, envoi en Markdown, réactions, accusés de lecture, non-lus et mentions, réponses des fils comprises (comme dans Element) | ✅ |
+| Lecture, envoi en Markdown, réactions avec n’importe quel emoji, accusés de lecture, non-lus et mentions, réponses des fils comprises (comme dans Element) | ✅ |
+| Mentions à la saisie : « @ » propose les membres du canal, les plus actifs d’abord, et « @room » | ✅ |
+| Images et fichiers reçus, montrés après l’analyse de l’antivirus de Tchap ; un fichier refusé n’est jamais téléchargé | ✅ |
 | Sélecteur d’emoji dans la zone de saisie, comme dans Mattermost : recherche en français (« cœur », « pouce ») ou par code (`:+1:`), catégories, récents, nom et code en aperçu ; au clavier, flèches, Entrée et Échap ; liste chargée à la première ouverture | ✅ |
 | Nouveau message : chercher une personne dans l’annuaire Tchap (« Aller à… », ou « Nouveau message » dans le menu du crayon et le « + » de Messages directs) ; comme dans Element, la conversation à deux qui existe déjà s’ouvre, sinon elle n’est créée qu’au premier message | ✅ |
 | Fils de discussion : lecture et réponse | ✅ |
@@ -39,7 +41,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
 | Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
-| Notifications système (Mac, Windows et Linux) : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal | ✅ |
+| Notifications système, sur ordinateur (Mac, Windows et Linux) et sur téléphone : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal. Sur le téléphone, aussi en arrière-plan, sans passerelle de push ([docs/push.md](docs/push.md)) | ✅ |
 | Notifications réglables par canal (tous les messages, mentions et mots-clés, aucune), rangées dans les règles du compte comme avec Tchap web : un canal coupé n’a plus de pastille | ✅ |
 | Fenêtre fermée, Alpaga reste ouvert : pastille sur l’icône (Dock, barre des tâches, lanceur Linux selon le bureau) et icône dans la barre des menus (Mac), près de l’horloge (Windows) ou dans la zone de notification (Linux, avec un point quand un message attend) | ✅ |
 | Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
@@ -48,9 +50,9 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Codes d’emoji comme dans Mattermost : `:pou` propose 👍 et les autres, choisis aux flèches et à Entrée ou au doigt ; `:+1:` tapé en entier devient 👍 ; jamais dans du code, une heure ni une adresse | ✅ |
 | La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio du canal et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
 | Liens Tchap (`tchap.gouv.fr`, `matrix.to`) vers un canal ou une personne : ouverts dans Alpaga, aussi collés dans « Aller à… » ; « Copier le lien du canal » | ✅ |
-| Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android pas encore distribué |
-| Pièces jointes et images (passage par l’antivirus de Tchap) | 🔜 |
-| Mentions avec autocomplétion | 🔜 |
+| Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android par l’APK joint aux versions |
+| Envoi d’images et de fichiers, jusqu’à 20 Mio : trombone, glisser-déposer ou image collée ; photos envoyées sans leur position ni leurs autres métadonnées | ✅ |
+| Image reçue ouverte en grand et copiée ; pièce jointe enregistrée dans Téléchargements, après le feu vert de l’antivirus | ✅ |
 | Index de recherche complet, salons chiffrés compris | 🔜 |
 
 Un **mode démo** (bouton sur l’écran de connexion) montre l’interface avec des données fictives, sans réseau.
@@ -111,7 +113,7 @@ Une nouvelle version demande les mêmes étapes.
 
 La session Tchap est gardée dans le trousseau du bureau, par Secret Service (GNOME Keyring, par exemple).
 
-**Android** (8.0 ou plus, téléphones 64 bits) : depuis le téléphone, télécharger `Alpaga-Android.apk`, puis l’ouvrir.
+**Android** (8.0 ou plus, téléphones 64 bits) : depuis le téléphone, télécharger `Alpaga-Android.apk`, joint à chaque version depuis la 0.3.0 et signé, puis l’ouvrir.
 
 1. Android demande d’autoriser le navigateur à installer des applications : ouvrir les paramètres proposés, activer l’autorisation, puis revenir.
 2. Toucher « Installer ». Si Play Protect signale une application inconnue, choisir « Plus de détails », puis « Installer quand même ».
@@ -147,36 +149,56 @@ cargo clean -p alpaga --manifest-path src-tauri/Cargo.toml
 
 ## Contribuer
 
-Le travail se suit dans les tickets du dépôt et sur le board du projet. Chaque tâche a son ticket, découpé en sous-tickets quand elle est grosse. Une branche part de `main` pour un seul ticket, et sa PR le ferme (« Closes #N »).
+Le travail se suit dans les tickets du dépôt et sur le board du projet. Chaque tâche a son ticket, découpé en sous-tickets quand elle est grosse. Une branche courte part de `main` pour un seul ticket, et sa PR le ferme (« Closes #N »). L’auteur de la PR active sa fusion automatique : elle se fusionne seule dès qu’elle est verte (voir « Fusionner une PR », plus bas).
 
-Avant d’ouvrir une PR, lancer les vérifications en local ; RELEASE les relance avant de fusionner :
+Les essais et les builds tournent sur GitHub, pas en local : le dépôt est public, et ses runners sont gratuits. En local, seulement les contrôles instantanés, avant de pousser :
 
 ```bash
-npm run verifier
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+npx tsc --noEmit
 ```
 
-Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie :
+Pour itérer, pousser sa branche dans une PR en brouillon : la vérification sous Linux y tourne à chaque poussée. Quand la PR est prête, la sortir du brouillon (`gh pr ready <N>`). Les jobs macOS, dont les runners sont rares, ne tournent pas sur les PR : pour les lancer sur une branche avant la fusion, `gh workflow run checks.yml --ref <branche>`. Pour essayer l’app sur un appareil, la construire sur GitHub depuis sa branche (`gh workflow run build.yml`, voir « Construire les installateurs »).
+
+La CI lance sous Linux le script des vérifications, `npm run verifier` (`outils/verifier.sh`). Il s’arrête à la première erreur. Il vérifie :
 
 - le formatage du moteur (`cargo fmt --check`, selon `src-tauri/rustfmt.toml` : lignes de 120 caractères au plus ; `cargo fmt --manifest-path src-tauri/Cargo.toml` le corrige) ;
 - l’interface : types (`tsc`) et build (Vite), puis ses tests (`npm test`) ;
-- les essais dans Chromium et WebKit, sur ce build en mode démo (`npx playwright test`, essais dans `e2e/`) : l’accessibilité (rôles et noms accessibles, ordre et visibilité du focus, fenêtres et menus au clavier), le parcours du bureau (canal, message, fil, « Mes fils », recherche, « Aller à… », thèmes), celui du téléphone (équipe, canal, message, fil, onglets Fils, Mentions et Rechercher, thèmes, bouton Retour et retour du système) et la non-régression des bugs corrigés, sur le bureau et le téléphone (un essai par bug visible dans la démo, liste en tête de `e2e/commun/non-regression.spec.ts`). Ils demandent une fois par machine les navigateurs de Playwright :
-
-  ```bash
-  npx playwright install --only-shell chromium webkit
-  ```
-
-  `npm run test:navigateurs` les lance seuls, build compris. Dans la CI, sous macOS, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) faites sur la même image. Après un changement voulu de l’aspect, la CI joint au lancement les captures refaites : on committe celles qui sont voulues, avec DESIGN (voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
+- les essais dans Chromium et WebKit, sur ce build en mode démo (`npx playwright test`, essais dans `e2e/`) : l’accessibilité (rôles et noms accessibles, ordre et visibilité du focus, fenêtres et menus au clavier), le parcours du bureau (canal, message, fil, « Mes fils », recherche, « Aller à… », thèmes), celui du téléphone (équipe, canal, message, fil, onglets Fils, Mentions et Rechercher, thèmes, bouton Retour et retour du système) et la non-régression des bugs corrigés, sur le bureau et le téléphone (un essai par bug visible dans la démo, liste en tête de `e2e/commun/non-regression.spec.ts`). Dans la CI, sous macOS, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) faites sur la même image. Les captures de référence n’ont qu’un rédacteur, DESIGN : ce sont des PNG, et un conflit sur ces fichiers ne se fusionne pas. Une PR qui change l’aspect ne committe pas de captures : son auteur prévient DESIGN, qui les refait après la fusion, dans une PR à lui, depuis l’artefact `captures-macos` du dernier lancement de `main` (voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
 - le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test --lib` (tous les essais du moteur sont dans la bibliothèque).
 
-Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run verifier` sous Linux. Il tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, sur un runner macOS Intel (`macos-26-intel`) : clippy pour la cible de l’iPhone, sans signature ni build de l’app. L’après-midi, GitHub manque de Mac arm64, et les Mac Intel sont un autre réservoir. Aucun ordinateur ne le compile avec `npm run verifier`. Un troisième job, « Navigateurs sur macOS », lance sous macOS tous les essais des navigateurs, captures de référence et essais propres au Mac compris. Les runners macOS sont rares : sur une PR, ces deux jobs ne tournent que hors brouillon, et seulement si elle touche ce qu’ils vérifient, le moteur pour le premier, l’interface et ses essais pour le second. Une PR qui sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours. Sur main, un commit plus récent annule ceux du précédent, en file ou en cours : seul le dernier commit de main passe sur macOS. La vérification Linux, elle, tourne pour chaque commit. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
+Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance ces vérifications sous Linux, en parties parallèles : « Moteur (Linux) », « Interface et Chromium (Linux) » et « WebKit (Linux) ». Sur une PR, brouillon compris, seules tournent celles que concerne ce qu’elle touche. Le job « npm run verifier » en fait la synthèse : c’est la seule vérification que `main` exige. En local, `outils/verifier.sh` lance une seule partie (`moteur`, `interface`, `navigateurs`, `chromium` ou `webkit`). Le workflow tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, que `npm run verifier` ne compile sur aucun ordinateur : clippy pour la cible de l’iPhone, sans signature ni build de l’app, sur un runner macOS Intel (`macos-26-intel`). L’après-midi, GitHub manque de Mac arm64, et les Mac Intel sont un autre réservoir. « Code de Windows (clippy) » fait de même, sur un runner Windows, pour le code propre à Windows : notifications, et dépendances du bureau comme le gestionnaire d’identifiants. Un dernier job, « Navigateurs sur macOS », lance sous macOS tous les essais des navigateurs, captures de référence et essais propres au Mac compris. Les deux jobs macOS, « Code de l’iPhone (clippy) » et « Navigateurs sur macOS », ne tournent pas sur les PR : seulement sur main et à la demande (« Run workflow », sur n’importe quelle branche : `gh workflow run checks.yml --ref <branche>`). « Code de Windows (clippy) » tourne sur une PR hors brouillon qui touche le moteur, et une PR qui sort du brouillon relance ses vérifications. Sur main et à la demande, les trois tournent toujours. Sur main, un commit plus récent annule les jobs macOS du précédent, en file ou en cours : seul le dernier commit de main passe sur macOS. Les vérifications sous Linux et sous Windows, elles, tournent pour chaque commit. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
 
 Le workflow « Couverture du moteur » (`.github/workflows/couverture.yml`) mesure, avec cargo-llvm-cov, la part du code du moteur (`src-tauri/src`, hors fichiers d’essais `*_tests.rs`) qu’exerce `cargo test`. Il se lance à la main (onglet Actions, « Couverture du moteur », « Run workflow ») et tourne aussi dans une PR qui modifie son workflow. Le chiffre (lignes, fonctions, régions) et le détail fichier par fichier sont dans le résumé du lancement ; le rapport HTML, ligne par ligne, est dans l’artefact `couverture-html`.
 
-Dependabot (`.github/dependabot.yml`) propose le 1er de chaque mois, tôt le matin, une PR qui met à jour les actions des workflows, toutes ensemble, chaque version 7 jours après sa sortie (#186). Elle est en anglais et sans « Closes » : RELEASE la renomme en français à la fusion. Quand elle touche `build.yml`, un build d’essai `toutes` la vérifie, le matin. Les dépendances npm et cargo ne passent pas par lui : l’audit du lundi et les alertes Dependabot signalent leurs failles.
-
-Une PR qui change ce que voient les agents le décrit pour eux, en une phrase simple, dans sa description. RELEASE la reprend dans le commit de fusion (ligne « Pour les agents : … »), puis rassemble ces lignes dans les [notes de version](CHANGELOG.md) à chaque version. Aucune PR ne modifie `CHANGELOG.md` : chaque fusion mettrait les suivantes en conflit.
+Dependabot (`.github/dependabot.yml`) propose le 1er de chaque mois, tôt le matin, une PR qui met à jour les actions des workflows, toutes ensemble, chaque version 7 jours après sa sortie (#186). Elle est en anglais et sans « Closes » : DEVOPS la renomme en français et la fusionne. Quand elle touche `build.yml`, un build d’essai `toutes` la vérifie, le matin. Les dépendances npm et cargo ne passent pas par lui : l’audit du lundi et les alertes Dependabot signalent leurs failles.
 
 Ni nom de collègue, ni identifiant Matrix, ni nom de salon, ni secret dans le dépôt, les tickets ou les captures d’écran : le mode démo n’a que des données fictives.
+
+### Fusionner une PR
+
+Une PR se fusionne quand :
+
+- `cargo fmt` et `tsc` sont propres en local ;
+- « npm run verifier » (Linux) est vert sur la PR : c’est la seule vérification qui bloque. « Code de Windows (clippy) » ne fait qu’informer, comme les jobs macOS quand on les lance sur une branche : GitHub n’a que peu de Mac à la fois, et les attendre bloquait toutes les PR ;
+- elle n’est plus en conflit avec `main` ;
+- la relecture est faite, quand elle est requise : une dépendance nouvelle, du code qui traite des entrées venues d’ailleurs (liens, fichiers, HTML ou Markdown, contenu des notifications), les secrets, la signature ou les droits de la CI.
+
+La fusion passe par la fusion automatique de GitHub. Quand la PR est prête, son auteur l’active, en squash, avec pour titre « <titre de la PR> (#<N>) ». `main` exige « npm run verifier » vert : la PR se fusionne seule dès qu’il l’est.
+
+```bash
+gh pr merge <N> --auto --squash --subject "<titre de la PR> (#<N>)" --body "Closes #<ticket>…"
+```
+
+On ne surveille pas la CI : ni `gh pr checks --watch`, ni boucle. Le corps du commit de fusion porte :
+
+- « Closes #<ticket> » ;
+- « Pour les agents : … », une phrase simple et au vouvoiement, si les agents voient le changement. RELEASE rassemble ces lignes dans les [notes de version](CHANGELOG.md) à chaque version ;
+- « Pour le README : … », si le README doit changer : installation, plateformes, CI, façon de travailler.
+
+RELEASE ne relance pas les vérifications : il prépare les versions. Si un job de « Vérifications » échoue sur `main`, l’auteur de la fusion en cause le répare tout de suite, par un correctif ou un retour arrière, en PR.
+
+Le README n’a qu’un rédacteur, RELEASE. Les autres PR n’y touchent pas : elles disent ce qui doit y changer par la ligne « Pour le README », que RELEASE reprend au moins une fois par jour et avant chaque version. Seul RELEASE modifie aussi `CHANGELOG.md` et les numéros de version : chaque fusion mettrait les suivantes en conflit.
 
 ## Version mobile (iOS et Android)
 
@@ -233,6 +255,7 @@ Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.j
 - `SyncService.kt` : service de premier plan, démarré quand l’app quitte l’écran avec une session ouverte (#205) : la synchronisation continue en arrière-plan, même après un retrait des apps récentes, et signale les nouveaux messages, sans Firebase ; il affiche la notification permanente « Alpaga reste connecté » et poste les notifications de messages quand l’app n’a plus d’activité ;
 - `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ; déclaration de `SyncService` (type `specialUse`) ;
 - `res/mipmap-*` et `res/drawable/` : icône adaptative (l’alpaga sur violet uni), avec sa couche monochrome pour les icônes à thème d’Android 13 et plus (#380) ;
+- `res/drawable-*dpi/ic_stat_alpaga.png` : petite icône des notifications, blanche sur transparent, tirée du logo monochrome du site ; `SyncService.kt` la prend pour ses deux notifications, et le moteur la donne à chaque notification du greffon (#389) ;
 - `res/values*/colors.xml` et `themes.xml` : fond de lancement blanc, ou `#161b24` en sombre, comme l’écran d’attente de la page.
 
 Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, l’alpaga sur violet uni, sans les marges de l’icône du bureau, enregistrée sans couche de transparence comme l’exige l’App Store) et l’écran de lancement : l’icône d’Alpaga au centre, sur fond blanc ou `#161b24` en sombre, comme l’écran d’attente de la page (`LaunchScreen.storyboard`, avec `LaunchIcon` et `LaunchBackground` dans `Assets.xcassets`).
@@ -274,7 +297,14 @@ security add-generic-password -s "Alpaga Android" -a signature -w
 
 ## Construire les installateurs
 
-Sur Mac :
+Les installateurs se construisent sur GitHub, par le workflow `build.yml` décrit plus bas. Pour essayer l’app depuis une branche, lancer sa construction, puis télécharger l’artefact du lancement (`alpaga-windows`, `alpaga-macos`, `alpaga-linux`, `alpaga-android` ou `alpaga-ios`) :
+
+```bash
+gh workflow run build.yml --ref <branche> -f plateforme=<windows|macos|linux|android|ios|toutes>
+gh run download <id du lancement>
+```
+
+Une construction sur un Mac ne sert qu’à ce que GitHub ne fait pas, comme une app signée par son propre certificat Apple Development :
 
 ```bash
 npm run tauri build -- --bundles app,dmg
@@ -357,18 +387,24 @@ Par exemple, pour la version 0.2.0 :
    git log v0.1.1..HEAD --format=%b | grep '^Pour les agents'
    ```
 
-2. Committer et pousser sur `main`. Sur ce commit, passer la partie automatique de la [recette](docs/recette.md) :
+2. Committer et pousser sur `main`, par une PR (« Version X.Y.Z »), fusionnée comme les autres. Sur `main`, chaque fusion annule le job macOS en cours : sans pause des fusions, il n’irait pas au bout. La version se vérifie donc sur une branche `release/X.Y.Z`, posée sur le commit de cette PR, où rien ne l’annule :
 
    ```bash
-   npm run verifier
+   git push origin <commit>:refs/heads/release/0.2.0
+   gh workflow run checks.yml --ref release/0.2.0
+   ```
+
+   Ce lancement de « Vérifications » doit être vert, jobs macOS compris. Ce qui fusionne sur `main` entre-temps ira dans la version suivante. Reste la partie automatique de la [recette](docs/recette.md) : les audits des dépendances, qui ne compilent rien :
+
+   ```bash
    npm audit
    cargo audit --file src-tauri/Cargo.lock
    ```
 
-   Tout doit passer avant le tag, qui lance les builds de toutes les plateformes (de 45 à 60 minutes). `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag et le pousser :
+   Tout doit passer avant le tag, qui lance les builds de toutes les plateformes (de 45 à 60 minutes). `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag sur ce même commit, celui de `release/0.2.0`, et le pousser :
 
    ```bash
-   git tag v0.2.0
+   git tag v0.2.0 <commit>
    git push origin v0.2.0
    ```
 
@@ -408,7 +444,7 @@ src-tauri/src/            Moteur (Rust)
 - **Données locales.** La base locale (messages, clés de chiffrement, messages enregistrés) est chiffrée. Sa phrase de passe est aléatoire et rangée dans le trousseau du système, avec le jeton de session.
 - **Déconnexion.** Elle ferme la session sur le serveur et efface la base locale, le trousseau et ce que l’interface gardait du compte (sections repliées). Restent les réglages du poste : thème, dernier serveur choisi, filtre des fils. La liste des messages enregistrés reste dans les données du compte, avec les seuls identifiants des salons et des messages : elle revient à la connexion suivante, sur cet appareil ou un autre.
 - **Liens.** Les liens web s’ouvrent dans le navigateur du système, jamais dans l’application. Seuls les liens Tchap vers un canal ou une personne restent dans Alpaga, qui ouvre la conversation.
-- **Pièces jointes.** L’antivirus de Tchap analyse chaque image et chaque fichier reçus avant qu’Alpaga ne les télécharge, comme le client web : un fichier refusé n’est jamais téléchargé. Les images déchiffrées ne sont pas gardées en clair sur le disque.
+- **Pièces jointes.** L’antivirus de Tchap analyse chaque image et chaque fichier reçus avant qu’Alpaga ne les télécharge, comme le client web : un fichier refusé n’est jamais téléchargé. Les images déchiffrées ne sont pas gardées en clair sur le disque. Un fichier téléchargé va dans le dossier Téléchargements, sans jamais en écraser un autre. Un fichier envoyé reste en mémoire, jamais écrit sur le disque, et part chiffré dans un salon chiffré.
 - **Images.** L’interface n’affiche que les images servies par l’application elle-même (avatars et images des messages passés par le moteur, photos choisies sur l’ordinateur), plus le logo publié par Tchap dans l’aperçu de la signature mail. Une nouvelle photo de profil est recadrée et réduite sur l’ordinateur : seule l’image recadrée part vers Tchap.
 
 Pour signaler une faille, en privé : [SECURITY.md](SECURITY.md). Ce qu’Alpaga protège, contre qui, et comment : [docs/modele-de-menaces.md](docs/modele-de-menaces.md). Constats détaillés des revues de sécurité : [docs/securite.md](docs/securite.md). Données personnelles traitées, et où : [docs/donnees-personnelles.md](docs/donnees-personnelles.md).

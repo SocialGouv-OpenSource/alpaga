@@ -52,8 +52,8 @@ export interface Channel {
   /**
    * Messages non lus de la conversation principale, hors fils (#366), comptés par le SDK
    * parmi ceux qu’il a reçus. `unread` peut être vrai avec 0 : réponses de fil seules, salon
-   * marqué non lu, messages pas encore reçus. 0 pour un canal en sourdine (#24). Absent de la
-   * démo pour l’instant.
+   * marqué non lu, messages pas encore reçus. 0 pour un canal en sourdine (#24). La démo le
+   * simule (`DEMO_FIRST_NEW`, #358).
    */
   unreadCount?: number;
   mentions: number;
@@ -377,6 +377,28 @@ export interface BackendEvents {
   savedMessages(list: SavedMessage[]): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
+  /** Avancée de l’envoi d’un fichier joint. */
+  uploadProgress(progress: UploadProgress): void;
+}
+
+/** Fichier joint à envoyer, décrit pour le moteur. */
+export interface OutgoingFile {
+  /** Identifiant donné par la page, repris dans l’avancée de l’envoi. */
+  id: string;
+  roomId: string;
+  threadRoot: string | null;
+  name: string;
+  /** Type donné par le navigateur ; vide quand il ne le connaît pas. */
+  mimetype: string;
+  /** Dimensions d’une image. */
+  width: number | null;
+  height: number | null;
+}
+
+/** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
+export interface UploadProgress {
+  id: string;
+  percent: number;
 }
 
 /** Ce que l'interface attend d'un moteur : Tchap réel (Tauri) ou démo. */
@@ -384,10 +406,23 @@ export interface Backend {
   readonly mode: "tauri" | "demo";
   /** Adresse d’image d’un avatar `mxc://` (vignette servie par le moteur). */
   avatarSrc(mxc: string): string | null;
-  /** Adresse de l’image d’un message, à demander après le feu vert de l’antivirus. */
-  mediaSrc(eventId: string): string | null;
+  /**
+   * Adresse de l’image d’un message, à demander après le feu vert de
+   * l’antivirus : sa vignette, ou l’image entière (`full`, visionneuse).
+   */
+  mediaSrc(eventId: string, full?: boolean): string | null;
   /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message affiché. */
   mediaScan(eventId: string): Promise<MediaVerdict>;
+  /** Image entière d’un message, après le feu vert de l’antivirus (copie). */
+  mediaImage(eventId: string): Promise<ArrayBuffer>;
+  /** Enregistre la pièce jointe d’un message dans Téléchargements ; rend le nom du fichier écrit. */
+  mediaSave(eventId: string): Promise<string>;
+  /** Montre dans son dossier le fichier enregistré pour ce message. */
+  mediaReveal(eventId: string): Promise<void>;
+  /** Plus grande pièce jointe que le serveur accepte, en octets. */
+  uploadLimit(): Promise<number>;
+  /** Envoie un fichier joint dans le canal ou le fil ; l’avancée arrive par `uploadProgress`. */
+  sendFile(file: OutgoingFile, bytes: ArrayBuffer): Promise<void>;
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;
