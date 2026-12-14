@@ -58,6 +58,11 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
    - Sur le téléphone, avec #170 : le curseur se pose sur le titre du canal, et la liste du dessous n’est plus lue.
 4. **Lire les messages.**
    - Pour chaque message : l’auteur, l’heure, puis le texte. Sur le bureau viennent ensuite ses actions : trois réactions rapides (« Réagir 👍 »…), « Réagir », « Répondre dans le fil », « Plus d’actions »…
+   - Bureau, au clavier (#133) : la liste des messages est un seul arrêt de Tab.
+     - Depuis la zone de saisie, Maj + Tab pose le focus sur le dernier message. Il est lu comme un « message », avec son auteur, son heure et son texte, y compris quand il suit un message de la même personne.
+     - ↑ et ↓ passent d’un message à l’autre ; Début et Fin vont au premier et au dernier message chargés.
+     - Tab entre dans les actions du message, puis va à la zone de saisie. Échap masque d’abord la barre d’actions, puis rend le focus à la zone de saisie.
+     - Même chose dans un fil, message racine compris ; Échap n’y ferme pas le fil.
    - Une réaction est lue avec son nombre et la vôtre : « 👍 : 3 personnes », « 👍 : vous et 2 autres personnes ». « Réagir » ouvre la fenêtre « Réagir avec un emoji » ; Échap la ferme et rend le focus au bouton (#299).
    - Les avatars ne sont pas lus. Les lecteurs se lisent en une phrase, par exemple « Lu par Prénom Nom, Prénom Nom, Prénom Nom et 2 autres personnes ».
 5. **Envoyer un message.** Écrire, puis Entrée (bureau) ou « Envoyer » (téléphone). Le message part et la zone de saisie se vide. Votre propre message n’est pas annoncé.
