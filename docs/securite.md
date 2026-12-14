@@ -64,7 +64,7 @@ Deux permissions ont été retirées :
 
 ### Commandes du moteur
 
-L'interface dispose de 62 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`, les quatre des messages enregistrés (#101, #26) : `saved_list`, `saved_add`, `saved_remove` et `saved_import`, les quatre des pièces jointes (#143, #144) : `media_scan`, `media_image`, `media_save` et `media_reveal`, et les deux des brouillons (#317) : `draft_load` et `draft_save`.
+L'interface dispose de 63 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`, les quatre des messages enregistrés (#101, #26) : `saved_list`, `saved_add`, `saved_remove` et `saved_import`, les quatre des pièces jointes (#143, #144) : `media_scan`, `media_image`, `media_save` et `media_reveal`, et les deux des brouillons (#317) : `draft_load` et `draft_save`.
 
 - **Identifiants.** Ceux des salons, des messages et des personnes passent par les types de Matrix (`RoomId::parse`, `EventId::parse`, `UserId::parse`) avant tout usage. Le serveur vérifie ensuite les droits.
 - **Fichiers.** Aucune commande ne lit ni n'écrit un fichier choisi par la page.

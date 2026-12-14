@@ -17,12 +17,14 @@ import {
   knownThreads,
   loadOlder,
   mainLabel,
+  NOTIFY_CHOICES,
   openMembers,
   openModal,
   openThread,
   railTeams,
   send,
   sendFirstMessage,
+  setNotifyMode,
   setState,
   setThreadsFilter,
   teamLabel,
@@ -34,6 +36,7 @@ import type { Channel, Person } from "../lib/types";
 import { Composer } from "./Composer";
 import {
   IconAlert,
+  IconCheck,
   IconChevron,
   IconLink,
   IconLock,
@@ -46,7 +49,7 @@ import {
 } from "./icons";
 import { BottomScroller, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Bookmarks, VisioButton } from "./Suite";
-import { accessLabel, Avatar, channelIntro, EmptyState, useMenu } from "./ui";
+import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, sentence, useMenu } from "./ui";
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
@@ -88,7 +91,7 @@ function ChannelHeader({ c }: { c: Channel }) {
 function InviteView({ c }: { c: Channel }) {
   return (
     <div className="invite">
-      <h2>Invitation à rejoindre {channelTitle(c)}</h2>
+      <h2>Invitation à rejoindre {channelName(c)}</h2>
       <p>{c.topic || "Vous avez été invité dans cette conversation."}</p>
       <div className="actions">
         <button type="button" className="btn btn-secondary" onClick={() => void declineInvite(c.id)}>
@@ -139,7 +142,7 @@ function ChannelView({ c }: { c: Channel }) {
             {atStart ? (
               <div className="intro">
                 <div className="intro-title">
-                  {isDirect(c) ? `Conversation avec ${c.name}` : `Début de ${channelTitle(c)}`}
+                  {isDirect(c) ? sentence`Conversation avec ${c.name}` : sentence`Début de ${channelName(c)}`}
                 </div>
                 <p>{channelIntro(c, teamName, external)}</p>
               </div>
@@ -291,7 +294,9 @@ function ThreadsView() {
                   onClick={() => void openThread(roomId, rootId)}
                 >
                   <span className="card-where">
-                    {channelTitle(c)} · {teamLabel(getState(), c)}
+                    <span>
+                      {channelName(c)} · {isolated(teamLabel(getState(), c))}
+                    </span>
                     {fresh && <span className="card-new">Nouvelles réponses</span>}
                   </span>
                   <span className="card-row">
@@ -302,7 +307,7 @@ function ThreadsView() {
                       <span className="card-meta">
                         {plural(root.thread.count, "réponse", "réponses")}
                         {root.thread.latestTs ? ` · dernière ${formatRelative(root.thread.latestTs)}` : ""}
-                        {root.thread.latestSender ? ` par ${root.thread.latestSender}` : ""}
+                        {root.thread.latestSender ? sentence` par ${root.thread.latestSender}` : ""}
                       </span>
                     </span>
                   </span>
@@ -357,6 +362,27 @@ function ChannelMenu({ c }: { c: Channel }) {
             <IconSettings />
             Paramètres du canal
           </button>
+          <div className="menu-sep" />
+          <div role="group" aria-labelledby="channel-notify-label">
+            <div className="menu-label" id="channel-notify-label">
+              Notifications
+            </div>
+            {NOTIFY_CHOICES.map((choice) => (
+              <button
+                key={choice.label}
+                type="button"
+                role="menuitemradio"
+                aria-checked={choice.mode === c.notify}
+                className="menu-item"
+                onClick={pick(() => {
+                  if (choice.mode !== c.notify) void setNotifyMode(c.id, choice.mode);
+                })}
+              >
+                <span className="menu-check">{choice.mode === c.notify && <IconCheck />}</span>
+                {choice.label}
+              </button>
+            ))}
+          </div>
           <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("visio", c.id))}>
             <IconVideo />
@@ -421,11 +447,11 @@ function DirectDraftView({ person }: { person: Person }) {
           <div style={{ marginBottom: 12 }}>
             <Avatar id={person.userId ?? person.name} name={person.name} size={56} avatar={person.avatar} />
           </div>
-          <div className="intro-title">Conversation avec {person.name}</div>
+          <div className="intro-title">Conversation avec {isolated(person.name)}</div>
           <p>
             {sending
               ? "Création de la conversation…"
-              : `Votre premier message crée la conversation : elle sera chiffrée, et ${person.name} recevra une invitation.`}
+              : sentence`Votre premier message crée la conversation : elle sera chiffrée, et ${person.name} recevra une invitation.`}
           </p>
         </div>
       </BottomScroller>

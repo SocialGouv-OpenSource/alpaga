@@ -31,6 +31,7 @@ use matrix_sdk::{
         },
     },
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
+    notification_settings::{NotificationSettings, RoomNotificationMode},
     room::ListThreadsOptions,
     ruma::{
         EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedServerName, OwnedUserId, RoomId,
@@ -110,6 +111,8 @@ mod key_recovery_tests;
 #[cfg(test)]
 mod messages_tests;
 #[cfg(test)]
+mod notify_tests;
+#[cfg(test)]
 mod reactions_tests;
 #[cfg(test)]
 mod rooms_tests;
@@ -182,6 +185,9 @@ struct Active {
     client: Client,
     sync: Arc<SyncService>,
     spaces: Arc<SpaceService>,
+    /// Règles de notification du compte, partagées avec la liste des salons :
+    /// un réglage changé ici s'y voit sans attendre la synchronisation.
+    notification_settings: NotificationSettings,
     tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
     timelines: HashMap<String, TimelineHandle>,
     store_dir: PathBuf,
@@ -602,11 +608,26 @@ impl MatrixService {
             client.account().get_display_name().await.ok().flatten().unwrap_or_else(|| localpart(&user_id));
         let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
         *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
+        // Réglages des notifications par canal : Tchap web et Element les
+        // changent aussi, dans les règles de notification du compte.
+        let notification_settings = client.notification_settings().await;
+        let mut rules_changes = notification_settings.subscribe_to_changes();
+        let refresh = self.rooms_refresh.clone();
         // Abonnée avant la liste des salons : aucun compte de la pastille ne se perd.
         let badge_counts = self.badge.subscribe();
         let tasks = vec![
             tauri::async_runtime::spawn(self.clone().badge_task(badge_counts)),
-            tauri::async_runtime::spawn(self.clone().rooms_task(client.clone(), sync.clone(), spaces.clone())),
+            tauri::async_runtime::spawn(self.clone().rooms_task(
+                client.clone(),
+                sync.clone(),
+                spaces.clone(),
+                notification_settings.clone(),
+            )),
+            tauri::async_runtime::spawn(async move {
+                while let Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) = rules_changes.recv().await {
+                    refresh.notify_one();
+                }
+            }),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
@@ -615,8 +636,16 @@ impl MatrixService {
         // un refus déjà reçu lance aussitôt `teardown`, qui doit trouver la
         // session à fermer. Sinon elle continuerait en arrière-plan.
         let mut active = self.active.lock().await;
-        let active =
-            active.insert(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir, passphrase });
+        let active = active.insert(Active {
+            client,
+            sync,
+            spaces,
+            notification_settings,
+            tasks,
+            timelines: HashMap::new(),
+            store_dir,
+            passphrase,
+        });
         active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
         Ok(())
     }
@@ -1215,7 +1244,13 @@ impl MatrixService {
 
     // ----------------------------------------------------------------- salons
 
-    async fn rooms_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>, spaces: Arc<SpaceService>) {
+    async fn rooms_task(
+        self: Arc<Self>,
+        client: Client,
+        sync: Arc<SyncService>,
+        spaces: Arc<SpaceService>,
+        notification_settings: NotificationSettings,
+    ) {
         let service = sync.room_list_service();
         let all = match service.all_rooms().await {
             Ok(list) => list,
@@ -1257,7 +1292,7 @@ impl MatrixService {
                     _ = refresh.notified() => {}
                 }
             }
-            let update = self.build_rooms_update(&client, &spaces, &rooms).await;
+            let update = self.build_rooms_update(&client, &spaces, &notification_settings, &rooms).await;
             // La pastille peut attendre le fil principal : la liste ne l'attend pas (#253).
             self.badge.send_replace(notifications::badge_count(&update));
             *self.rooms.lock().unwrap() = update.clone();
@@ -1379,6 +1414,7 @@ impl MatrixService {
         &self,
         client: &Client,
         spaces: &SpaceService,
+        notification_settings: &NotificationSettings,
         rooms: &Vector<RoomListItem>,
     ) -> RoomsUpdate {
         let filters = spaces.space_filters().await;
@@ -1463,6 +1499,12 @@ impl MatrixService {
             };
             // Réponses dans les fils : comptées à part, comme dans Element.
             let (unread_threads, thread_mentions) = self.thread_unreads(client, room.room_id()).await;
+            let notify =
+                notification_settings.get_user_defined_room_notification_mode(room.room_id()).await.map(notify_mode);
+            // Canal coupé : ni gras ni pastille, comme dans Element, sauf s'il
+            // a été marqué non lu à la main. Les compteurs du serveur peuvent
+            // dater d'avant le réglage.
+            let muted = notify == Some(NotifyMode::Mute);
             channels.push(Channel {
                 section,
                 avatar,
@@ -1474,17 +1516,24 @@ impl MatrixService {
                 encrypted: room.encryption_state().is_encrypted(),
                 topic: room.topic().unwrap_or_default(),
                 member_count: room.joined_members_count(),
-                unread: room.num_unread_messages() > 0
-                    || counts.notification_count > 0
-                    || room.is_marked_unread()
-                    || !unread_threads.is_empty(),
+                unread: room.is_marked_unread()
+                    || !muted
+                        && (room.num_unread_messages() > 0
+                            || counts.notification_count > 0
+                            || !unread_threads.is_empty()),
                 // Le compteur du SDK seul : celui du serveur compte aussi les
-                // réponses des fils, qui ont leur propre vue (#366).
-                unread_count: room.num_unread_messages(),
-                mentions: (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count),
+                // réponses des fils, qui ont leur propre vue (#366). Rien pour
+                // un canal en sourdine (#24).
+                unread_count: if muted { 0 } else { room.num_unread_messages() },
+                mentions: if muted {
+                    0
+                } else {
+                    (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count)
+                },
                 unread_threads,
                 favourite: room.is_favourite(),
                 low_priority: room.is_low_priority(),
+                notify,
                 invited: room.state() == RoomState::Invited,
                 order: order as u32,
                 aliases: room
@@ -1591,6 +1640,24 @@ impl MatrixService {
         let client = self.client().await?;
         let room = RoomId::parse(&room_id).ok().and_then(|id| client.get_room(&id)).context("canal inconnu")?;
         self.place_room(&room, &target).await
+    }
+
+    /// Notifications d'un canal : tous les messages, mentions et mots-clés, ou
+    /// aucune (`None` : le réglage par défaut du compte). Le choix va dans les
+    /// règles de notification du compte, comme avec Tchap web et Element : il
+    /// vaut aussi sur le téléphone.
+    pub async fn set_notify_mode(&self, room_id: String, mode: Option<NotifyMode>) -> Result<()> {
+        let settings = self.active.lock().await.as_ref().context("non connecté")?.notification_settings.clone();
+        let room_id = RoomId::parse(&room_id).context("canal inconnu")?;
+        match mode {
+            Some(mode) => settings.set_room_notification_mode(&room_id, room_notification_mode(mode)).await,
+            None => settings.delete_user_defined_room_rules(&room_id).await,
+        }
+        .context("Tchap a refusé le réglage")?;
+        // Les règles gardées ici sont déjà à jour : la liste suit sans attendre
+        // que la synchronisation les rapporte.
+        self.rooms_refresh.notify_one();
+        Ok(())
     }
 
     /// Comme avec Element, un salon n'est qu'à une place : Favoris, Basse
@@ -2796,6 +2863,22 @@ async fn room_levels(room: &Room) -> Option<RoomPowerLevels> {
             tracing::warn!("droits illisibles dans {} : {error}", room.room_id());
             None
         }
+    }
+}
+
+fn notify_mode(mode: RoomNotificationMode) -> NotifyMode {
+    match mode {
+        RoomNotificationMode::AllMessages => NotifyMode::All,
+        RoomNotificationMode::MentionsAndKeywordsOnly => NotifyMode::Mentions,
+        RoomNotificationMode::Mute => NotifyMode::Mute,
+    }
+}
+
+fn room_notification_mode(mode: NotifyMode) -> RoomNotificationMode {
+    match mode {
+        NotifyMode::All => RoomNotificationMode::AllMessages,
+        NotifyMode::Mentions => RoomNotificationMode::MentionsAndKeywordsOnly,
+        NotifyMode::Mute => RoomNotificationMode::Mute,
     }
 }
 

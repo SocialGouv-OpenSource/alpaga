@@ -41,7 +41,7 @@ use tauri_plugin_notification::NotificationExt;
 
 #[cfg(desktop)]
 use crate::icons;
-use crate::model::RoomsUpdate;
+use crate::model::{NotifyMode, RoomsUpdate};
 
 #[cfg(desktop)]
 const TRAY: &str = "main";
@@ -489,14 +489,26 @@ fn tray_icon(app: &AppHandle) -> tauri::image::Image<'static> {
     icons::tray(scale.is_some_and(|scale| scale > 1.0))
 }
 
-/// Nombre de la pastille : les mentions, plus les messages privés en attente.
+/// Nombre de la pastille : les mentions, plus les messages privés en attente,
+/// selon le réglage de chaque canal : un canal réglé sur « tous les messages »
+/// compte comme un message privé, une conversation réglée sur les mentions
+/// comme un canal. Un canal coupé ne compte pas (le moteur n'y voit ni non-lu
+/// ni mention).
 pub fn badge_count(update: &RoomsUpdate) -> u32 {
     let total: u64 = update
         .channels
         .iter()
         .map(|channel| {
-            let direct = channel.kind == "dm" || channel.kind == "group";
-            if direct && (channel.unread || channel.mentions > 0) { channel.mentions.max(1) } else { channel.mentions }
+            let every_message = match channel.notify {
+                Some(NotifyMode::All) => true,
+                Some(NotifyMode::Mentions | NotifyMode::Mute) => false,
+                None => channel.kind == "dm" || channel.kind == "group",
+            };
+            if every_message && (channel.unread || channel.mentions > 0) {
+                channel.mentions.max(1)
+            } else {
+                channel.mentions
+            }
         })
         .sum();
     u32::try_from(total).unwrap_or(u32::MAX)
@@ -649,6 +661,53 @@ fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Channel;
+
+    /// Un canal de la liste, avec ce qui compte pour la pastille.
+    fn channel(kind: &'static str, unread: bool, mentions: u64, notify: Option<NotifyMode>) -> Channel {
+        Channel {
+            id: format!("!{kind}-{unread}-{mentions}:localhost"),
+            team_ids: Vec::new(),
+            name: kind.to_owned(),
+            avatar: None,
+            kind,
+            peer: None,
+            external: None,
+            encrypted: true,
+            topic: String::new(),
+            member_count: 2,
+            unread,
+            unread_count: u64::from(unread),
+            mentions,
+            unread_threads: Vec::new(),
+            favourite: false,
+            low_priority: false,
+            notify,
+            invited: false,
+            order: 0,
+            section: None,
+            aliases: Vec::new(),
+        }
+    }
+
+    fn badge(channels: Vec<Channel>) -> u32 {
+        badge_count(&RoomsUpdate { channels, ..RoomsUpdate::default() })
+    }
+
+    #[test]
+    fn pastille_selon_le_reglage_de_chaque_canal() {
+        // Par défaut : un message privé non lu compte pour un, un canal pour ses mentions.
+        assert_eq!(badge(vec![channel("dm", true, 0, None), channel("team", true, 0, None)]), 1);
+        assert_eq!(badge(vec![channel("group", true, 0, None), channel("team", true, 2, None)]), 3);
+        // Tous les messages : le canal compte comme un message privé.
+        assert_eq!(badge(vec![channel("team", true, 0, Some(NotifyMode::All))]), 1);
+        assert_eq!(badge(vec![channel("forum", true, 3, Some(NotifyMode::All))]), 3);
+        // Mentions et mots-clés : la conversation compte comme un canal.
+        assert_eq!(badge(vec![channel("dm", true, 0, Some(NotifyMode::Mentions))]), 0);
+        assert_eq!(badge(vec![channel("dm", true, 1, Some(NotifyMode::Mentions))]), 1);
+        // Coupé : le moteur n'y voit ni non-lu ni mention.
+        assert_eq!(badge(vec![channel("dm", false, 0, Some(NotifyMode::Mute))]), 0);
+    }
 
     #[test]
     fn fresh_messages() {

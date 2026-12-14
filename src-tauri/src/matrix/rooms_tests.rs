@@ -36,12 +36,12 @@ const OTHER: &str = "@autre:localhost";
 const SECTION: &str = "element.io.section.0d6c3b1e-2f4a-4c8e-9b7d-5a1f3e2c4b6d";
 
 /// Un événement d'état, tel que le serveur l'envoie à la synchronisation.
-fn state(kind: &str, key: &str, sender: &str, id: &str, ts: u64, content: Value) -> Value {
+pub(super) fn state(kind: &str, key: &str, sender: &str, id: &str, ts: u64, content: Value) -> Value {
     json!({ "type": kind, "state_key": key, "sender": sender, "event_id": id, "origin_server_ts": ts, "content": content })
 }
 
 /// Un salon rejoint : son état et ses données propres, sans message.
-fn joined(state_events: Vec<Value>, account_data: Vec<Value>) -> Value {
+pub(super) fn joined(state_events: Vec<Value>, account_data: Vec<Value>) -> Value {
     json!({
         "state": { "events": state_events },
         "timeline": { "events": [], "limited": false, "prev_batch": "p0" },
@@ -145,7 +145,7 @@ fn second_sync() -> Value {
 }
 
 /// Une session ouverte sur le faux serveur, sans salon.
-async fn open_session(server: &MatrixMockServer) -> Bench {
+pub(super) async fn open_session(server: &MatrixMockServer) -> Bench {
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");
@@ -158,7 +158,7 @@ async fn open_session(server: &MatrixMockServer) -> Bench {
 /// Une synchronisation classique, plus simple à simuler que la synchronisation
 /// glissante de l'app : la base locale est la même à l'arrivée, et c'est d'elle
 /// que la liste des salons est tirée.
-async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) {
+pub(super) async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) {
     let client = bench.service.client().await.unwrap();
     let _sync = Mock::given(method("GET"))
         .and(path("/_matrix/client/v3/sync"))
@@ -170,7 +170,7 @@ async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) {
 
 /// La liste telle que l'interface la reçoit, dès que `ready` la juge à jour :
 /// le moteur la recalcule un quart de seconde après les changements.
-async fn rooms_when(bench: &Bench, what: &str, ready: impl Fn(&Value) -> bool) -> Value {
+pub(super) async fn rooms_when(bench: &Bench, what: &str, ready: impl Fn(&Value) -> bool) -> Value {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let rooms = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
@@ -183,7 +183,7 @@ async fn rooms_when(bench: &Bench, what: &str, ready: impl Fn(&Value) -> bool) -
 }
 
 /// Un canal de la liste, par son identifiant.
-fn channel<'a>(rooms: &'a Value, id: &str) -> Option<&'a Value> {
+pub(super) fn channel<'a>(rooms: &'a Value, id: &str) -> Option<&'a Value> {
     rooms["channels"].as_array()?.iter().find(|room| room["id"] == id)
 }
 

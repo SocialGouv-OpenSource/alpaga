@@ -4,7 +4,7 @@
 import { useEffect, useRef } from "react";
 import { Composer } from "../components/Composer";
 import { BottomScroller, MessageRows } from "../components/Messages";
-import { channelIntro } from "../components/ui";
+import { channelIntro, channelName, sentence } from "../components/ui";
 import { plural } from "../lib/format";
 import {
   channelTitle,
@@ -45,7 +45,7 @@ function Invite({ c }: { c: Channel }) {
   return (
     <div className="m-invite">
       <RoomIcon c={c} size={56} />
-      <h2>Invitation à rejoindre {channelTitle(c)}</h2>
+      <h2>Invitation à rejoindre {channelName(c)}</h2>
       <p>{c.topic || "Vous avez été invité dans cette conversation."}</p>
       <div className="m-invite-actions">
         <button type="button" className="btn btn-secondary" onClick={() => void declineInvite(c.id)}>
@@ -113,7 +113,9 @@ export function ChannelScreen({ c, covered }: { c: Channel; covered: boolean }) 
           <BottomScroller resetKey={c.id} onNearTop={() => void loadOlder(c.id, null)}>
             {timeline?.atStart ? (
               <div className="intro">
-                <div className="intro-title">{direct ? `Conversation avec ${c.name}` : `Début de ${channelTitle(c)}`}</div>
+                <div className="intro-title">
+                  {direct ? sentence`Conversation avec ${c.name}` : sentence`Début de ${channelName(c)}`}
+                </div>
                 <p>{channelIntro(c, teamName, external)}</p>
               </div>
             ) : (
