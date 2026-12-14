@@ -25,13 +25,13 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 
 | Donnée | Où | Protection | Effacée |
 | --- | --- | --- | --- |
-| Session : adresse du serveur, identifiants du compte et de l’appareil, jetons d’accès, phrase de passe de la base locale | Trousseau (Mac, iPhone), gestionnaire d’identification (Windows), fichier du dossier privé de l’app (Android) | Celle du système. Sur Android, le fichier est chiffré par une clé du Keystore | À la déconnexion |
+| Session : adresse du serveur, identifiants du compte et de l’appareil, jetons d’accès, phrase de passe de la base locale | Trousseau (Mac, iPhone), gestionnaire d’identification (Windows), trousseau du bureau par Secret Service (Linux), fichier du dossier privé de l’app (Android) | Celle du système. Sur Android, le fichier est chiffré par une clé du Keystore | À la déconnexion |
 | Base locale du SDK : salons, membres, messages reçus, clés de chiffrement, avatars | Dossier de données de l’app. Sur iPhone, dossier du groupe d’apps, que l’extension de notification lit aussi pour déchiffrer les messages (#124) | Contenus chiffrés, mais pas la structure des fichiers | À la déconnexion |
 | Messages enregistrés : texte, auteur, salon, date | Base locale du compte | Chiffrés, par une clé protégée par la phrase de passe de la session (#101) | À la déconnexion |
 | Avatars affichés | Cache disque de la WebView | Aucune | Restent après la déconnexion (#148) |
 | Réglages : thème, dernier serveur choisi, sections repliées, filtre des fils | Stockage local de la WebView | Aucune | Restent après la déconnexion (#148) |
 | Notifications : nom du salon ou de l’auteur et, par défaut, le début du message (200 caractères au plus) | Centre de notifications du système | Celle du système | Par l’agent ou par le système |
-| Journaux du moteur : erreurs et étapes, parfois l’identifiant d’un salon. Ni jeton, ni clé, ni texte de message | Sortie standard (Mac, Windows), journal du système (iPhone), logcat (Android) | Celle du système | Selon le système |
+| Journaux du moteur : erreurs et étapes, parfois l’identifiant d’un salon. Ni jeton, ni clé, ni texte de message | Sortie standard (Mac, Windows, Linux), journal du système (iPhone), logcat (Android) | Celle du système | Selon le système |
 
 « Mes fils » contient le début de messages déchiffrés. Cette liste n’est jamais écrite sur le disque.
 
@@ -41,12 +41,13 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 - **iPhone** : la base locale (dossier `stores`) est exclue des sauvegardes, iCloud ou sur ordinateur (#198). La session reste dans le trousseau, réservée à cet iPhone (#124) : elle ne passe sur aucun autre appareil, même par une sauvegarde restaurée. Sur un nouvel iPhone, il faut se reconnecter. Le stockage de la WebView (réglages) entre encore dans les sauvegardes.
 - **Mac** : si Time Machine est actif, il sauvegarde le dossier de données (contenus chiffrés, messages enregistrés compris) et celui de la WebView.
 - **Windows** : Alpaga ne prévoit rien. Tout dépend des sauvegardes du poste.
+- **Linux** : de même, tout dépend des sauvegardes du poste.
 
 ## Vers les serveurs de Tchap
 
 Alpaga parle au serveur Tchap du compte, choisi à la connexion. Pour retrouver une personne par son adresse e-mail, il parle aussi au serveur d’identité de Tchap. Il y envoie ce qu’envoie un client Tchap :
 
-- **Connexion** : elle se fait dans le navigateur, sur la page du serveur. Alpaga ne voit pas le mot de passe. Dans la liste des appareils du compte, l’appareil créé s’appelle « Alpaga (Mac) », « Alpaga (Windows) », « Alpaga (iOS) » ou « Alpaga (Android) ».
+- **Connexion** : elle se fait dans le navigateur, sur la page du serveur. Alpaga ne voit pas le mot de passe. Dans la liste des appareils du compte, l’appareil créé s’appelle « Alpaga (Mac) », « Alpaga (Windows) », « Alpaga (Linux) », « Alpaga (iOS) » ou « Alpaga (Android) ».
 - **Messages** : ce que l’agent écrit ou fait dans un salon. Dans un salon chiffré, le serveur ne lit pas le contenu. Il voit qui écrit, où, quand, la taille, et à quel message se rattache une réaction, une modification ou une réponse dans un fil. Alpaga n’envoie pas encore de pièce jointe, et il ne télécharge que les avatars.
 - **Lecture** : les accusés de lecture sont publics. Les membres d’un salon voient jusqu’où l’agent a lu, comme dans Tchap. Alpaga n’envoie pas l’indication « en train d’écrire ».
 - **Profil** :

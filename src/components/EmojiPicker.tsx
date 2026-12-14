@@ -21,15 +21,17 @@ interface Section {
 interface Props {
   /** L’emoji choisi, à insérer ; `byKeyboard` : choisi par Entrée, et non au doigt ou à la souris. */
   onPick: (unicode: string, byKeyboard: boolean) => void;
-  /** Fermeture sans choix ; `back` : rendre le focus à la zone de saisie. */
+  /** Fermeture sans choix ; `back` : par Échap, le focus revient à ce qui a ouvert le sélecteur. */
   onClose: (back: boolean) => void;
   /** Nom de la fenêtre pour le lecteur d’écran : « Réagir avec un emoji » pour une réaction (#299). */
   label?: string;
+  /** Le sélecteur prend le focus à l’ouverture, sauf quand la fenêtre qui le contient s’en charge (feuille d’actions). */
+  focusOnOpen?: boolean;
 }
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-export function EmojiPicker({ onPick, onClose, label = "Emoji" }: Props) {
+export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = true }: Props) {
   const id = useId();
   const [all, setAll] = useState<Emoji[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -55,9 +57,13 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji" }: Props) {
     };
   }, []);
 
-  // Au bureau, la recherche prend le focus ; au téléphone, le clavier cacherait la grille.
+  // Le focus entre dans le sélecteur. Au bureau, dans sa recherche ; au téléphone, sur son
+  // cadre : VoiceOver et TalkBack l’annoncent, et le clavier, qui cacherait la grille, reste
+  // fermé (#320).
   useEffect(() => {
-    if (!IS_MOBILE) search.current?.focus();
+    if (!focusOnOpen) return;
+    if (IS_MOBILE) root.current?.focus({ preventScroll: true });
+    else search.current?.focus();
   }, []);
 
   // Un appui ailleurs ferme le sélecteur ; son bouton, dans la zone de saisie, le referme lui-même.
@@ -112,14 +118,16 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji" }: Props) {
     onPick(e.unicode, byKeyboard);
   };
 
+  /** Échap, où que soit le focus dans le sélecteur, au téléphone aussi (#320). */
+  const onEscape = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+    // Ferme le sélecteur seulement : ni la modification en cours, ni le fil, ni la feuille.
+    e.preventDefault();
+    e.stopPropagation();
+    onClose(true);
+  };
+
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Escape") {
-      // Ferme le sélecteur seulement : ni la modification en cours, ni le fil.
-      e.preventDefault();
-      e.stopPropagation();
-      onClose(true);
-      return;
-    }
     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (current) pick(current, true);
@@ -161,7 +169,7 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji" }: Props) {
   ];
   let at = 0;
   return (
-    <div ref={root} className="emoji-picker" role="dialog" aria-label={label}>
+    <div ref={root} className="emoji-picker" role="dialog" aria-label={label} tabIndex={-1} onKeyDown={onEscape}>
       <div className="emoji-search">
         <IconSearch size={16} />
         <input
