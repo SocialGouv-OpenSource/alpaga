@@ -191,7 +191,28 @@ async fn non_lus_mentions_et_pastille() {
 
     // La pastille : les mentions, plus un par message direct en attente.
     assert_eq!(badge_count(&bench.service.rooms_snapshot()), 2);
-    // Pour le point et pour le réglage qui compte tout (#358) : les messages
-    // non lus du canal et du message direct, et des salons non lus.
-    assert_eq!(unread(&bench.service.rooms_snapshot()), Unread { mentions: 2, all: 4, any: true });
+    // Pour le point de la pastille (#358) : les messages non lus hors fils,
+    // que le SDK compte parmi ceux qu'il a reçus (#366). Aucun encore ici :
+    // seulement les comptes du serveur.
+    assert_eq!(unread(&bench.service.rooms_snapshot()), Unread { mentions: 2, messages: 0 });
+
+    // Un message ordinaire arrive dans le canal : il compte pour le point.
+    let message = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$bonjour", "origin_server_ts": 100,
+        "content": { "msgtype": "m.text", "body": "Bonjour" },
+    });
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": "s2",
+            "rooms": { "join": { CHANNEL: {
+                "timeline": { "events": [message], "limited": false },
+                "unread_notifications": { "notification_count": 4, "highlight_count": 1 },
+            } } },
+        })))
+        .mount_as_scoped(server.server())
+        .await;
+    bench.service.client().await.unwrap().sync_once(SyncSettings::default()).await.unwrap();
+    rooms_when(&bench, |rooms| channel(rooms, CHANNEL).is_some_and(|c| c["unreadCount"] == 1)).await;
+    assert_eq!(unread(&bench.service.rooms_snapshot()), Unread { mentions: 2, messages: 1 });
 }

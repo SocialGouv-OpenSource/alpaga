@@ -293,7 +293,7 @@ async fn la_liste_n_attend_pas_la_pastille() {
     // dont le message direct à compter.
     bench.hold_badge(false);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while bench.badges().last().map(|unread| (unread.mentions, unread.any)) != Some((1, true)) {
+    while bench.badges().last().map(|unread| (unread.mentions, unread.messages > 0)) != Some((1, true)) {
         assert!(Instant::now() < deadline, "pastille : {:?}", bench.badges());
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

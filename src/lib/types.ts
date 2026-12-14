@@ -347,8 +347,7 @@ export interface NotificationPrefs {
   sound: boolean;
   /** Texte du message dans la bannière ; sinon, seulement son auteur. */
   preview: boolean;
-  /** Ce que compte la pastille de l’app (#358) : les mentions et les messages
-   * privés, avec un point pour les autres non-lus ; ou tous les non-lus. */
+  /** Ce que compte la pastille de l'app (#358). */
   badge: "mentions" | "all";
 }
 

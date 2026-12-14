@@ -72,25 +72,35 @@ pub struct NotificationPrefs {
     pub sound: bool,
     /// Texte du message dans la bannière ; sinon, seulement son auteur.
     pub preview: bool,
-    /// Ce que compte la pastille de l'app (#358).
+    /// Ce que compte la pastille de l'app (#358). Absent d'un fichier de
+    /// réglages d'avant #358 : la pastille reste comme elle était.
+    #[serde(default = "BadgeCount::before_358")]
     pub badge: BadgeCount,
 }
 
 impl Default for NotificationPrefs {
     fn default() -> Self {
-        Self { enabled: true, sound: true, preview: true, badge: BadgeCount::Mentions }
+        Self { enabled: true, sound: true, preview: true, badge: BadgeCount::All }
     }
 }
 
 /// Ce que compte la pastille de l'app (#358).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BadgeCount {
-    /// Les mentions et les messages privés ; un point pour les autres non-lus.
-    #[default]
+    /// Les mentions et les messages privés seulement : la pastille d'avant
+    /// #358, sans rien pour les autres non-lus.
     Mentions,
-    /// Tous les messages non lus.
+    /// Tous les non-lus, par défaut : le nombre des mentions et des messages
+    /// privés, et un point quand il ne reste que d'autres messages non lus.
     All,
+}
+
+impl BadgeCount {
+    /// Pour un fichier de réglages d'avant #358.
+    fn before_358() -> Self {
+        Self::Mentions
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -547,21 +557,15 @@ fn tray_icon(app: &AppHandle) -> tauri::image::Image<'static> {
 pub struct Unread {
     /// Les mentions, plus les messages privés en attente ([`badge_count`]).
     pub mentions: u32,
-    /// Tous les messages non lus, hors fils, et au moins les précédents.
-    pub all: u32,
-    /// Au moins un salon non lu : message, fil, mention, ou marqué non lu.
-    pub any: bool,
+    /// Messages non lus de tous les salons, hors fils : la somme des
+    /// `unread_count` (#366).
+    pub messages: u32,
 }
 
 /// Les non-lus de la liste des salons.
 pub fn unread(update: &RoomsUpdate) -> Unread {
-    let mentions = badge_count(update);
-    let all: u64 = update.channels.iter().map(|channel| channel.unread_count).sum();
-    Unread {
-        mentions,
-        all: u32::try_from(all).unwrap_or(u32::MAX).max(mentions),
-        any: update.channels.iter().any(|channel| channel.unread || channel.mentions > 0),
-    }
+    let messages: u64 = update.channels.iter().map(|channel| channel.unread_count).sum();
+    Unread { mentions: badge_count(update), messages: u32::try_from(messages).unwrap_or(u32::MAX) }
 }
 
 /// Ce que montre la pastille de l'app.
@@ -573,16 +577,13 @@ pub enum Badge {
     Dot,
 }
 
-/// La pastille, selon ce qu'elle compte : le nombre s'il y a quelque chose à
-/// compter, sinon un point s'il reste des non-lus.
+/// La pastille : le nombre des mentions et des messages privés ; sans eux,
+/// un point s'il reste d'autres messages non lus et que le réglage compte
+/// tous les non-lus.
 pub fn badge(unread: Unread, counts: BadgeCount) -> Badge {
-    let count = match counts {
-        BadgeCount::Mentions => unread.mentions,
-        BadgeCount::All => unread.all,
-    };
-    match (count, unread.any) {
-        (0, false) => Badge::Nothing,
-        (0, true) => Badge::Dot,
+    match (unread.mentions, counts) {
+        (0, BadgeCount::All) if unread.messages > 0 => Badge::Dot,
+        (0, _) => Badge::Nothing,
         (count, _) => Badge::Count(count),
     }
 }
@@ -748,33 +749,42 @@ fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_u
 mod tests {
     use super::*;
 
-    /// La pastille (#358) : le nombre choisi dans les réglages, sinon un point
-    /// s'il reste des non-lus, sinon rien.
+    /// La pastille (#358) : le nombre des mentions et des messages privés ;
+    /// sans eux, un point pour les autres messages non lus, si le réglage
+    /// compte tous les non-lus.
     #[test]
     fn badge_number_or_dot() {
-        let unread = |mentions, all, any| Unread { mentions, all, any };
-        assert_eq!(badge(unread(0, 0, false), BadgeCount::Mentions), Badge::Nothing);
-        assert_eq!(badge(unread(0, 0, false), BadgeCount::All), Badge::Nothing);
-        // Des messages ordinaires seulement : un point, ou leur nombre.
-        assert_eq!(badge(unread(0, 7, true), BadgeCount::Mentions), Badge::Dot);
-        assert_eq!(badge(unread(0, 7, true), BadgeCount::All), Badge::Count(7));
-        // Une mention ou un message privé : le nombre choisi.
-        assert_eq!(badge(unread(1, 8, true), BadgeCount::Mentions), Badge::Count(1));
-        assert_eq!(badge(unread(1, 8, true), BadgeCount::All), Badge::Count(8));
-        // Un salon marqué non lu, sans message à compter : un point.
-        assert_eq!(badge(unread(0, 0, true), BadgeCount::All), Badge::Dot);
+        let unread = |mentions, messages| Unread { mentions, messages };
+        for counts in [BadgeCount::All, BadgeCount::Mentions] {
+            assert_eq!(badge(unread(0, 0), counts), Badge::Nothing);
+            // Une mention ou un message privé : leur nombre, dans les deux cas.
+            assert_eq!(badge(unread(2, 9), counts), Badge::Count(2));
+        }
+        // Des messages ordinaires seulement : un point, ou rien comme avant #358.
+        assert_eq!(badge(unread(0, 7), BadgeCount::All), Badge::Dot);
+        assert_eq!(badge(unread(0, 7), BadgeCount::Mentions), Badge::Nothing);
     }
 
-    /// Le réglage se relit d'un fichier d'avant #358 : la pastille compte alors
-    /// les mentions et les messages privés, comme avant.
+    /// Par défaut, la pastille compte tous les non-lus (le point). Un fichier
+    /// de réglages d'avant #358 garde la pastille d'avant : les mentions et les
+    /// messages privés seulement.
     #[test]
-    fn badge_setting_defaults_to_mentions() {
+    fn badge_setting_defaults() {
+        assert_eq!(NotificationPrefs::default().badge, BadgeCount::All);
         let old: NotificationPrefs = serde_json::from_str(r#"{"enabled":true,"sound":false,"preview":true}"#).unwrap();
         assert_eq!(old.badge, BadgeCount::Mentions);
         assert!(!old.sound);
-        let all: NotificationPrefs = serde_json::from_str(r#"{"badge":"all"}"#).unwrap();
-        assert_eq!(all.badge, BadgeCount::All);
-        assert_eq!(serde_json::to_value(NotificationPrefs::default()).unwrap()["badge"], "mentions");
+        let saved: Saved =
+            serde_json::from_str(r#"{"notifications":{"enabled":true,"sound":true,"preview":false}}"#).unwrap();
+        assert_eq!(saved.notifications.badge, BadgeCount::Mentions);
+        let fresh: Saved = serde_json::from_str("{}").unwrap();
+        assert_eq!(fresh.notifications.badge, BadgeCount::All);
+        for (json, counts) in
+            [(r#"{"badge":"all"}"#, BadgeCount::All), (r#"{"badge":"mentions"}"#, BadgeCount::Mentions)]
+        {
+            assert_eq!(serde_json::from_str::<NotificationPrefs>(json).unwrap().badge, counts);
+        }
+        assert_eq!(serde_json::to_value(NotificationPrefs::default()).unwrap()["badge"], "all");
     }
 
     #[test]

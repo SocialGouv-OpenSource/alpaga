@@ -73,7 +73,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.
 ### Notifications
 
 - [ ] Bureau, fenêtre fermée : un message direct du second compte affiche une bannière ; un clic ouvre la conversation ; la pastille de l’icône compte le message.
-- [ ] Bureau : un message ordinaire du second compte dans un canal, sans mention, met un point. Mac : « • » sur l’icône du Dock, et l’alpaga à point dans la barre des menus, clair comme sombre. Windows : un point sur le bouton de la barre des tâches. Le point disparaît quand tout est lu ; avec le réglage « tous les non-lus », le nombre remplace le point.
+- [ ] Bureau : un message ordinaire du second compte dans un canal, sans mention, met un point. Mac : « • » sur l’icône du Dock, et l’alpaga à point dans la barre des menus, clair comme sombre. Windows : un point sur le bouton de la barre des tâches. Le point disparaît quand tout est lu. Avec le réglage « mentions et messages privés », rien ne s’affiche pour ces messages, comme avant.
 - [ ] Linux : la bannière joue le son du bureau ; l’icône de la zone de notification prend un point tant qu’un message attend.
 - [ ] Mac et téléphone : à la première connexion, le système demande une fois l’autorisation d’afficher les notifications.
 - [ ] Une mention dans un canal affiche une bannière ; un message ordinaire n’en affiche pas, sauf dans un canal réglé sur « tous les messages ».
