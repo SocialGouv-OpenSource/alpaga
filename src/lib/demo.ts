@@ -129,6 +129,13 @@ const teamTopics: Record<string, string> = {
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * `?arrivees` dans l'adresse (essais, maquettes) : un collègue écrit dans la conversation
+ * ouverte toutes les 4 secondes, comme une discussion qui avance pendant qu'on lit (#358).
+ */
+const ARRIVALS = typeof location !== "undefined" && new URLSearchParams(location.search).has("arrivees");
+const ARRIVAL_EVERY = 4000;
+
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
   { id: "!atlas:demo", name: "Projet Atlas", avatar: "mxc://demo/atlas", memberCount: 34, canAddChannels: true },
@@ -457,6 +464,8 @@ export function createDemoBackend(): Backend {
   const messages = withDemoReaders(seedMessages());
   const replies = seedReplies();
   let counter = 0;
+  /** Minuterie de `?arrivees`. */
+  let arrivals = 0;
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true };
@@ -615,6 +624,19 @@ export function createDemoBackend(): Backend {
       later(() => handlers?.session(session));
     },
     timelineOpen: async (roomId, threadRoot) => {
+      if (ARRIVALS) {
+        // La dernière conversation ouverte (canal ou fil) reçoit les messages.
+        window.clearInterval(arrivals);
+        arrivals = window.setInterval(() => {
+          const sent: Message = {
+            ...message(`arrivee${++counter}`, "kb", "00:00", `Message arrivé pendant la lecture, n° ${counter}.`),
+            ts: Date.now(),
+          };
+          if (threadRoot) (replies[threadRoot] ??= []).push(sent);
+          else (messages[roomId] ??= []).push(sent);
+          emitTimeline(roomId, threadRoot);
+        }, ARRIVAL_EVERY);
+      }
       later(() => {
         emitTimeline(roomId, threadRoot);
         if (!threadRoot) emitPins(roomId);
