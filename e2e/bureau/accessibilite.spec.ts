@@ -135,13 +135,16 @@ test.describe("clavier", () => {
 // Liste des messages en un seul arrêt (#133) : ↑ ↓ Début Fin d'un message à l'autre, Tab
 // dans le message choisi, Échap vers la zone de saisie. Le fil suit la même règle.
 test.describe("liste des messages au clavier (#133)", () => {
-  // La barre d'actions d'un message se montre au survol comme au focus (lib/hoverbar.ts).
-  // Avant les touches, le pointeur quitte la liste, et la page finit de charger polices et
-  // images : sous charge, une image qui arrive tard déplace la liste sous un pointeur
-  // immobile. Le navigateur envoie alors survol et sortie, qui montrent ou masquent la barre
+  // Les essais partent de la zone de saisie, qui reçoit le focus au démarrage : sous charge,
+  // un peu après l'arrivée de la page. Une touche pressée avant partirait de la page, et le
+  // dernier message ne serait jamais choisi. La barre d'actions d'un message se montre au
+  // survol comme au focus (lib/hoverbar.ts) : avant les touches, le pointeur quitte la
+  // liste, et la page finit de charger polices et images. Une image qui arrive tard déplace
+  // la liste sous un pointeur immobile, et survol et sortie montrent ou masquent la barre
   // sans le clavier.
   test.beforeEach(async ({ page, depart }) => {
     await ouvrirDemo(page, depart);
+    await expect(saisie(page)).toBeFocused();
     await page.mouse.move(1, 1);
     await page.evaluate(async () => {
       await document.fonts.ready;
@@ -242,8 +245,11 @@ test.describe("liste des messages au clavier (#133)", () => {
     await expect(saisie(page)).toBeFocused();
     // Depuis un bouton de la barre, qui a le focus : la zone de saisie tout de suite.
     await page.keyboard.press(precedent);
+    await expect(dernier).toBeFocused();
     await page.keyboard.press(suivant);
-    expect(await barre.evaluate((b) => b.contains(document.activeElement)), await quiALeFocus(page)).toBe(true);
+    await expect
+      .poll(() => barre.evaluate((b) => b.contains(document.activeElement)), { message: "le focus doit être dans la barre" })
+      .toBe(true);
     await page.keyboard.press("Escape");
     await expect(saisie(page)).toBeFocused();
   });
