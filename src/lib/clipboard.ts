@@ -9,6 +9,9 @@ export async function copyText(text: string): Promise<void> {
   } catch {
     // repli ci-dessous
   }
+  // Le champ caché prend le focus le temps de la copie : il le rend ensuite à qui l'avait,
+  // sans quoi il tomberait sur la page (#386).
+  const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const area = document.createElement("textarea");
   area.value = text;
   area.setAttribute("readonly", "");
@@ -18,6 +21,7 @@ export async function copyText(text: string): Promise<void> {
   area.select();
   const ok = document.execCommand("copy");
   area.remove();
+  if (before?.isConnected && before !== document.body) before.focus({ preventScroll: true });
   if (!ok) throw new Error("La copie a échoué : sélectionnez le texte et copiez-le à la main.");
 }
 

@@ -284,6 +284,22 @@ export const IconArrowRight = ({ size }: P) => (
   </Icon>
 );
 
+/** Élargir le panneau de droite : son bord gauche part vers la gauche (#344). */
+export const IconChevronsLeft = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="m11 17-5-5 5-5" />
+    <path d="m18 17-5-5 5-5" />
+  </Icon>
+);
+
+/** Rétrécir le panneau de droite. */
+export const IconChevronsRight = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="m6 17 5-5-5-5" />
+    <path d="m13 17 5-5-5-5" />
+  </Icon>
+);
+
 export const IconArrowUp = ({ size }: P) => (
   <Icon size={size}>
     <path d="M12 19V5" />
