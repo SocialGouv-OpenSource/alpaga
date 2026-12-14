@@ -111,19 +111,19 @@ export function arrivalText(m: Message, place: string): string {
   const intro = m.highlighted ? `${who} vous mentionne${where}` : `${who}${where}`;
   switch (m.kind) {
     case "image":
-      return `${intro} : une image`;
+      return `${intro} : une image`;
     case "video":
-      return `${intro} : une vidéo`;
+      return `${intro} : une vidéo`;
     case "audio":
-      return `${intro} : un message audio`;
+      return `${intro} : un message audio`;
     case "file":
-      return `${intro} : fichier ${m.body}`;
+      return `${intro} : fichier ${m.body}`;
     case "utd":
-      return `${intro} : message chiffré, illisible pour l’instant`;
+      return `${intro} : message chiffré, illisible pour l’instant`;
     case "emote":
       return `${who} ${preview(m.body)}${where ? ` (${place})` : ""}`;
     default:
-      return `${intro} : ${preview(m.body)}`;
+      return `${intro} : ${preview(m.body)}`;
   }
 }
 
