@@ -1,7 +1,8 @@
 // Essais dans de vrais moteurs de navigateur (#137), sur le mode démo de l'app
 // construite : rôles et noms accessibles, ordre et visibilité du focus, fenêtres.
 // Chromium tient lieu de Windows (WebView2) et d'Android, WebKit de l'app Mac et
-// de l'iPhone. Ni capture d'écran, ni vidéo, ni trace.
+// de l'iPhone. Ni vidéo ni trace, et des captures seulement pour les références
+// de l'aspect (#119), rangées dans `e2e/captures/<projet>/`.
 //
 //   npx playwright install --only-shell chromium webkit   (une fois par machine)
 //   npm run test:navigateurs                              (build, puis essais)
@@ -23,6 +24,15 @@ export default defineConfig<Options>({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   reporter: "list",
+  // Captures de référence (#119) : une image par vue, thème et projet, à la taille
+  // CSS de la fenêtre, sans le suffixe du système (elles ne sont faites que sur Mac).
+  // Seuil de 0,02 par pixel : d'un lancement à l'autre, le bord de quelques lettres
+  // varie d'un niveau de couleur sur 255 (écart de 0,004 au plus), qu'il ignore ; il
+  // voit un fond éclairci de 6 niveaux. Celui de Playwright, 0,2, laisserait passer
+  // un gris éclairci de 50 niveaux.
+  expect: {
+    toHaveScreenshot: { pathTemplate: "{testDir}/captures/{projectName}/{arg}{ext}", scale: "css", threshold: 0.02 },
+  },
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
     locale: "fr-FR",

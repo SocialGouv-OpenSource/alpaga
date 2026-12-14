@@ -21,7 +21,7 @@ import {
 } from "../lib/store";
 import type { VerificationUpdate } from "../lib/types";
 import { IconAlert } from "./icons";
-import coucou from "../mobile/mascotte/coucou.webp";
+import aguets from "../mobile/mascotte/aguets.webp";
 import icone from "../mobile/mascotte/icone.webp";
 
 const SERVER_KEY = "alpaga.server";
@@ -44,7 +44,7 @@ function Card({ children }: { children: ReactNode }) {
     <main className="welcome">
       <div className="welcome-card">
         {/* Sur ordinateur, la mascotte se penche par-dessus le bord de la carte. */}
-        {!IS_MOBILE && <img className="welcome-peek" src={coucou} alt="" draggable={false} />}
+        {!IS_MOBILE && <img className="welcome-peek" src={aguets} alt="" draggable={false} />}
         <Brand />
         {children}
       </div>
@@ -173,6 +173,7 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
         </label>
         <input
           id="recovery"
+          required
           className="field"
           type="password"
           value={key}

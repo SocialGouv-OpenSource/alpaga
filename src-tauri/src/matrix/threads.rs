@@ -22,7 +22,6 @@ use matrix_sdk::{
     },
 };
 use serde::Serialize;
-use tauri::Emitter;
 
 use super::{
     Arc, Client, Context, Duration, EventId, HashMap, HashSet, Instant, ListThreadsOptions, MatrixService, MessageType,

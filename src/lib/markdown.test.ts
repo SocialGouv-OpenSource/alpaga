@@ -72,31 +72,86 @@ describe("messages piégés : la pile", () => {
 });
 
 describe("messages piégés : le temps de calcul", () => {
-  // Juste sous le plafond de 10 000 caractères, pour que le Markdown soit lu.
-  // Une analyse dont le temps croît comme le carré de la longueur y prendrait
-  // plusieurs secondes.
-  const cases: [string, string][] = [
-    ["« *a » sans fermeture", "*a".repeat(4_999)],
-    ["« _a » sans fermeture", "_a".repeat(4_999)],
-    ["« ~~a » sans fermeture", "~~a".repeat(3_333)],
-    ["« ` » sans fermeture", "`a".repeat(4_999)],
-    ["« [ » répétés", "[".repeat(9_999)],
-    ["« ![ » répétés", "![".repeat(4_999)],
-    ["« [x]( » sans fermeture", "[x](".repeat(2_499)],
-    ["« < » d'autoliens sans fermeture", "<https://".repeat(1_111)],
-    ["adresse suivie de points", "https://exemple.fr/" + ".".repeat(9_970)],
-    ["adresse suivie de « ) »", "https://exemple.fr/" + ")".repeat(9_970)],
-    ["clôture ``` piégée", "```" + "a ".repeat(4_990) + "`"],
-    ["titre suivi d'espaces", "# titre" + " ".repeat(9_980) + "x"],
-    ["« # » suivi d'espaces", "#" + " ".repeat(9_990) + "#x"],
+  // Chaque forme est lue à deux longueurs : 10 000 caractères, juste sous le plafond
+  // pour que le Markdown soit lu, et 625. Un texte long est comparé à 16 textes courts,
+  // soit autant de caractères. Si le temps croît comme la longueur, les deux coûtent
+  // autant : rapport vers 1. S'il croît comme son carré, le long coûte 16 fois plus.
+  //
+  // Les deux mesures alternent, pour subir la même charge, et chacune garde le meilleur
+  // de 7 essais : une machine chargée en ralentit certains, rarement tous. Une borne
+  // de 200 ms seule échouait à tort sur un Mac chargé (239 ms, #212), et laissait
+  // passer une forme devenue quadratique tant qu'elle restait en dessous.
+  const LONG = 10_000;
+  const COURT = LONG / 16;
+  /** `motif` répété, sur moins de `n` caractères. */
+  const repete = (motif: string) => (n: number) => motif.repeat(Math.floor(n / motif.length) - 1);
+
+  // [cas, texte d'au plus `n` caractères, temps qui croît comme le carré de la longueur]
+  const formes: [string, (n: number) => string, boolean][] = [
+    ["« *a » sans fermeture", repete("*a"), false],
+    ["« _a » sans fermeture", repete("_a"), false],
+    ["« ~~a » sans fermeture", repete("~~a"), false],
+    ["« ` » sans fermeture", repete("`a"), false],
+    ["« [ » répétés", repete("["), true],
+    ["« ![ » répétés", repete("!["), true],
+    ["« [x]( » sans fermeture", repete("[x]("), true],
+    ["« < » d'autoliens sans fermeture", repete("<https://"), false],
+    ["adresse suivie de points", (n) => "https://exemple.fr/" + ".".repeat(n - 30), false],
+    ["adresse suivie de « ) »", (n) => "https://exemple.fr/" + ")".repeat(n - 30), false],
+    ["clôture ``` piégée", (n) => "```" + "a ".repeat(n / 2 - 10) + "`", false],
+    ["titre suivi d'espaces", (n) => "# titre" + " ".repeat(n - 20) + "x", true],
+    ["« # » suivi d'espaces", (n) => "#" + " ".repeat(n - 10) + "#x", false],
   ];
 
-  it.each(cases)("%s : moins de 200 ms", (_, body) => {
-    expect(body.length).toBeLessThanOrEqual(10_000);
-    const start = performance.now();
-    parseMarkdown(body);
-    expect(performance.now() - start).toBeLessThan(200);
-  });
+  /** Durée, en ms, de `fois` lectures du texte. */
+  function lire(texte: string, fois: number): number {
+    const debut = performance.now();
+    for (let k = 0; k < fois; k++) parseMarkdown(texte);
+    return performance.now() - debut;
+  }
+
+  /** Meilleur temps d'une lecture du texte long, et son rapport à 16 textes courts. */
+  function croissance(forme: (n: number) => string): { rapport: number; long: number } {
+    const long = forme(LONG);
+    const court = forme(COURT);
+    expect(long.length).toBeLessThanOrEqual(LONG);
+    lire(long, 1);
+    // Au moins 2 ms par mesure : en dessous, l'horloge et les appels pèsent trop.
+    const fois = Math.ceil(2 / Math.max(lire(long, 1), 0.001));
+    lire(court, 16 * fois);
+    let tLong = Infinity;
+    let tCourts = Infinity;
+    for (let essai = 0; essai < 7; essai++) {
+      tLong = Math.min(tLong, lire(long, fois));
+      tCourts = Math.min(tCourts, lire(court, 16 * fois));
+    }
+    return { rapport: tLong / tCourts, long: tLong / fois };
+  }
+
+  // Le cube de la longueur donnerait un rapport de 256 : la borne de 64 sépare le carré
+  // (16) du cube, et celle de 4 la longueur (1) du carré. Une seconde au plafond laisse
+  // une marge large : les formes les plus lentes y prennent moins de 100 ms sur un Mac
+  // sans charge.
+  it.each(formes.filter(([, , carre]) => !carre))(
+    "%s : temps qui croît comme la longueur",
+    (_, forme) => {
+      const { rapport, long } = croissance(forme);
+      expect(rapport).toBeLessThan(4);
+      expect(long).toBeLessThan(1000);
+    },
+    30_000,
+  );
+
+  // Les formes pour lesquelles le Markdown s'arrête à 10 000 caractères.
+  it.each(formes.filter(([, , carre]) => carre))(
+    "%s : pas pire que le carré de la longueur, et moins d'une seconde",
+    (_, forme) => {
+      const { rapport, long } = croissance(forme);
+      expect(rapport).toBeLessThan(64);
+      expect(long).toBeLessThan(1000);
+    },
+    30_000,
+  );
 });
 
 describe("plafond de 10 000 caractères", () => {
