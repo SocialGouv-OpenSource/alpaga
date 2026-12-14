@@ -5,7 +5,7 @@
 # - pour une version (tag v*) : toutes les plateformes. Le job « publication » dépose ensuite les
 #   installateurs Windows et Mac, sous des noms stables, dans une version en brouillon du dépôt
 #   public alpaga-website, à relire puis publier (secret ALPAGA_WEBSITE_TOKEN). Le job « ios »
-#   envoie l'app sur TestFlight ; l'APK reste un artefact ;
+#   envoie l'app sur TestFlight. L'APK signé rejoint les installateurs de la version ;
 # - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie. Android et iPhone
 #   s'y construisent sans signature : de quoi vérifier que tout se construit.
 # Ni les PR ni les envois sur main ne lancent ce workflow.
@@ -133,8 +133,8 @@ jobs:
         run: outils/verifier-dmg.sh src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
 
   # APK des téléphones 64 bits (arm64-v8a). Sur un tag : signé par la clé de l'utilisateur, puis
-  # vérifié ; il reste un artefact, sa publication n'est pas décidée. Sur demande : sans signature,
-  # pour vérifier que tout se construit.
+  # vérifié ; « publication » le joint à la version. Sur demande : sans signature, pour vérifier
+  # que tout se construit.
   android:
     if: github.event_name == 'push' || inputs.plateforme == 'android' || inputs.plateforme == 'toutes'
     runs-on: ubuntu-latest
@@ -337,9 +337,11 @@ jobs:
   # Sur un tag v*, une fois les builds Windows et Mac réussis : version en brouillon dans le dépôt
   # public alpaga-website, invisible du public tant qu'elle n'est pas publiée. Un seul job la
   # crée ; si ce job échoue, « Re-run failed jobs » ne relance que lui.
+  # Windows et Mac sont indispensables. L'APK n'est joint que si le job « android » a réussi :
+  # signé, puis vérifié. Sinon, la version part sans lui, avec un avertissement.
   publication:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macos]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' }}
+    needs: [windows, macos, android]
     runs-on: ubuntu-latest
     # Aucun droit : les artefacts de cette exécution se téléchargent sans le jeton du
     # workflow, et la version en brouillon passe par ALPAGA_WEBSITE_TOKEN.
@@ -362,6 +364,8 @@ jobs:
           path: artefacts
 
       - name: Donner aux installateurs leurs noms stables
+        env:
+          ANDROID: ${{ needs.android.result }}
         run: |
           mkdir publication
           copier() { # copier <motif> <nom stable> : un seul fichier des artefacts doit correspondre
@@ -375,6 +379,12 @@ jobs:
           copier '*.dmg' Alpaga-macOS.dmg
           copier '*.msi' Alpaga-Windows-x64.msi
           copier '*-setup.exe' Alpaga-Windows-x64-setup.exe
+          # Le nom que le job « android » donne à l'APK signé, jamais à un APK non signé.
+          if [ "$ANDROID" = success ]; then
+            copier Alpaga-Android.apk Alpaga-Android.apk
+          else
+            echo "::warning::Version sans APK : le job android n'a pas réussi ($ANDROID). Sur un tag, il lui faut les secrets ANDROID_KEYSTORE et ANDROID_KEYSTORE_PASSWORD (README, « Publier une version »). Un APK non signé n'est jamais publié."
+          fi
           ls -l publication
 
       - name: Créer ou compléter la version en brouillon
@@ -382,10 +392,11 @@ jobs:
           # GITHUB_TOKEN ne peut pas écrire dans un autre dépôt.
           GH_TOKEN: ${{ secrets.ALPAGA_WEBSITE_TOKEN }}
           NOTES: |
-            Version de test d’Alpaga, client de bureau pour Tchap. Application non officielle : Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap.
+            Version de test d’Alpaga, client pour Tchap. Application non officielle : Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap.
 
             - **Mac** (Apple Silicon et Intel, macOS 11 ou plus) : `Alpaga-macOS.dmg`. L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».
             - **Windows** (10 ou 11, 64 bits) : `Alpaga-Windows-x64-setup.exe`, qui s’installe sans droits d’administrateur (le `.msi` installe Alpaga pour tout le poste et demande ces droits). L’installateur n’est pas signé : dans l’avertissement de SmartScreen, cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
+            ${{ needs.android.result == 'success' && '- **Android** (8.0 ou plus, téléphones 64 bits) : `Alpaga-Android.apk`, à télécharger depuis le téléphone, puis à ouvrir. Android demande d’autoriser l’installation depuis le navigateur : l’accepter, puis installer. Si Play Protect avertit, choisir « Plus de détails », puis « Installer quand même ».' || '' }}
 
             Site : https://socialgouv-opensource.github.io/alpaga-website/
         run: |
