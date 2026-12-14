@@ -3962,6 +3962,9 @@ html.mobile .attach-acts {
   border-radius: 10px;
   background: var(--surface);
 }
+/* Le type en pastille (« PDF ») : le violet des textes, --link, et non celui des fonds.
+   Sur --primary-soft, il fait 5,3:1 en clair et 6,7:1 en sombre, où --primary ne
+   faisait que 2,9:1 (#434). */
 .attachment-type {
   width: 36px;
   height: 36px;
@@ -3971,7 +3974,7 @@ html.mobile .attach-acts {
   justify-content: center;
   border-radius: 8px;
   background: var(--primary-soft);
-  color: var(--primary);
+  color: var(--link);
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.02em;
@@ -4006,14 +4009,16 @@ html.mobile .attach-acts {
   border-width: 2px;
   vertical-align: -1px;
 }
-/* Refusé par l'antivirus : rouge, sans aperçu ni téléchargement. */
+/* Refusé par l'antivirus : rouge, sans aperçu ni téléchargement. L'icône d'alerte, à la
+   place du type, a la couleur du texte d'erreur, comme la ligne du dessous : 8:1 en clair,
+   au lieu de 4,1:1 avec --danger-text (#434). */
 .attachment.blocked {
   border-color: transparent;
   background: var(--error-bg);
 }
 .attachment.blocked .attachment-type {
   background: transparent;
-  color: var(--danger-text);
+  color: var(--error-text);
 }
 .attachment.blocked .attachment-meta {
   color: var(--error-text);
@@ -4187,7 +4192,7 @@ html.mobile .viewer-settle .viewer-bar {
 }
 .composer-file.error .attachment-type {
   background: transparent;
-  color: var(--danger-text);
+  color: var(--error-text);
 }
 .composer-file.error .attachment-meta {
   color: var(--error-text);
