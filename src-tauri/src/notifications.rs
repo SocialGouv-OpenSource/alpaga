@@ -713,11 +713,54 @@ fn compose_invite(inviter: &str, room: &str, direct: bool, space: bool) -> (Stri
     (without_direction_controls(title), without_direction_controls(&body))
 }
 
-/// Un nom qu'on peut lire : il lui reste un caractère visible, une fois ôtés
-/// les contrôles du sens d'écriture et les espaces. Fait seulement de ces
-/// caractères, un nom laisserait la bannière sans dire qui écrit, ni où.
+/// Un nom qu'on peut lire : il lui reste un caractère visible (#342, #381).
+/// Fait seulement de caractères invisibles, un nom laisserait une rangée, un
+/// en-tête ou une bannière sans dire qui écrit, ni où, et un autre compte
+/// pourrait s'en servir pour se cacher.
 pub(crate) fn readable(name: &str) -> bool {
-    !without_direction_controls(name).trim().is_empty()
+    name.chars().any(|c| !invisible(c))
+}
+
+/// Caractère qui ne s'affiche pas, ou seulement comme un blanc : espaces,
+/// contrôles du sens d'écriture, caractères « Default_Ignorable_Code_Point »
+/// d'Unicode (U+200B, U+2060, U+FEFF…), et ceux qui se dessinent comme un
+/// blanc (U+3164, U+115F, U+1160, U+FFA0, U+2800).
+fn invisible(c: char) -> bool {
+    c.is_whitespace()
+        || is_direction_control(c)
+        || matches!(
+            c,
+            // Default_Ignorable_Code_Point (Unicode 16, DerivedCoreProperties.txt).
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{061C}'
+                | '\u{115F}'..='\u{1160}'
+                | '\u{17B4}'..='\u{17B5}'
+                | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FEFF}'
+                | '\u{FFA0}'
+                | '\u{FFF0}'..='\u{FFF8}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0000}'..='\u{E0FFF}'
+                // Blancs dessinés : remplissage de hangeul, braille vide.
+                | '\u{2800}'
+        )
+}
+
+/// Libellés neutres d'un lieu sans nom lisible (#381).
+pub(crate) const UNNAMED_CHANNEL: &str = "Canal sans nom";
+pub(crate) const UNNAMED_DIRECT: &str = "Conversation sans nom";
+pub(crate) const UNNAMED_TEAM: &str = "Équipe sans nom";
+
+/// Le nom, s'il a un caractère visible ; sinon le libellé neutre donné.
+pub(crate) fn named(name: String, unnamed: &str) -> String {
+    if readable(&name) { name } else { unnamed.to_owned() }
 }
 
 /// Nom de l'auteur dans la bannière : son nom dans le salon, sinon celui tiré
@@ -735,11 +778,7 @@ async fn room_name(room: &Room) -> String {
 
 /// Le nom d'un canal ou d'une équipe ; sans rien de lisible, un libellé neutre.
 fn place_name(name: String, space: bool) -> String {
-    match (readable(&name), space) {
-        (true, _) => name,
-        (false, true) => "Équipe sans nom".to_owned(),
-        (false, false) => "Canal sans nom".to_owned(),
-    }
+    named(name, if space { UNNAMED_TEAM } else { UNNAMED_CHANNEL })
 }
 
 fn now_ms() -> u64 {
@@ -984,6 +1023,33 @@ mod tests {
         assert_eq!(
             compose(says(), &crate::matrix::person_name(None, hidden), "DNU", true, false, true).0,
             "@:serveur.exemple"
+        );
+    }
+
+    /// Une famille de caractères invisibles par essai (#381) : fait seulement
+    /// d'eux, un nom est tenu pour absent ; avec une lettre, il reste.
+    #[test]
+    fn noms_sans_caractere_visible_par_famille() {
+        let familles = [
+            ("espaces", " \u{a0}\u{2003}\u{3000}\t"),
+            ("contrôles du sens d'écriture", "\u{202E}\u{2066}\u{200F}\u{061C}"),
+            ("largeur nulle et joints", "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}"),
+            ("autres Default_Ignorable", "\u{00AD}\u{034F}\u{180E}\u{FE0F}\u{E0041}\u{1D173}"),
+            ("blancs dessinés", "\u{3164}\u{115F}\u{1160}\u{FFA0}\u{2800}"),
+        ];
+        for (famille, nom) in familles {
+            assert!(!readable(nom), "{famille} : {nom:?} tenu pour lisible");
+            assert_eq!(named(nom.to_owned(), UNNAMED_CHANNEL), "Canal sans nom", "{famille}");
+            assert!(readable(&format!("{nom}a{nom}")), "{famille} : une lettre ne suffit plus");
+        }
+        // Un emoji avec son sélecteur de variante reste lisible.
+        assert!(readable("❤\u{FE0F}"));
+        assert_eq!(named("\u{200B}".to_owned(), UNNAMED_DIRECT), "Conversation sans nom");
+        assert_eq!(place_name("\u{3164}".into(), true), "Équipe sans nom");
+        // Une personne : le nom tiré de son identifiant.
+        assert_eq!(
+            crate::matrix::person_name(Some("\u{2800}\u{200B}"), "@julie.martin-dnu.fr:serveur"),
+            "Julie Martin"
         );
     }
 }
