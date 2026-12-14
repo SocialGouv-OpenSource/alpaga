@@ -58,6 +58,8 @@ block2 = "0.6"
 # iPhone : la fenêtre suit le thème choisi dans Alpaga (`appearance.rs`).
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
+# Réveils en arrière-plan (BackgroundTasks) : déjà utilisé pour le Mac.
+block2 = "0.6"
 
 # Android : les journaux Rust vont dans logcat (`adb logcat -s alpaga`) ;
 # la vérification des certificats de reqwest passe par le système (Java).

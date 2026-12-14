@@ -505,6 +505,30 @@ impl MatrixService {
         }
     }
 
+    /// iPhone, réveil en arrière-plan (`refresh.rs`) : la synchronisation
+    /// reprend quelques secondes, le temps de recevoir et de signaler les
+    /// nouveaux messages. iOS accorde une trentaine de secondes.
+    #[cfg(target_os = "ios")]
+    pub async fn catch_up(&self) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        self.alerts.set_catching_up(true);
+        // App lancée par le réveil : la session se restaure d'abord.
+        let sync = loop {
+            if let Some(active) = self.active.lock().await.as_ref() {
+                break Some(active.sync.clone());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break None;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        };
+        if let Some(sync) = sync {
+            sync.start().await;
+            tokio::time::sleep_until(deadline).await;
+        }
+        self.alerts.caught_up();
+    }
+
     /// Suit l'état de vérification de la session : sans vérification, les
     /// autres appareils n'envoient plus les clés des nouveaux messages.
     async fn verification_task(self: Arc<Self>, client: Client) {
