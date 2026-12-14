@@ -245,6 +245,14 @@ function persist(key: string, value: unknown) {
   }
 }
 
+function forget(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Stockage local indisponible : rien n'y est gardé.
+  }
+}
+
 let backend: Backend = isTauri() ? createTauriBackend() : createDemoBackend();
 
 /** Adresse d’image d’un avatar `mxc://` ; rien si l’on garde les initiales. */
@@ -276,7 +284,7 @@ let state: State = {
   rhs: null,
   modal: null,
   modalRoom: null,
-  collapsed: load(COLLAPSED_KEY, {}),
+  collapsed: backend.mode === "tauri" ? load(COLLAPSED_KEY, {}) : {},
   drafts: {},
   editing: {},
   deleting: null,
@@ -548,37 +556,68 @@ export function onSession(session: SessionState) {
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "loggedOut") {
-    resetSaved();
-    // Ancienne liste en clair d'une session qui n'a pas pu la reprendre. Une
-    // session encore rangée (trousseau refusé) la reprendra au lancement suivant.
-    if (!session.kept) forgetLegacySaved();
-    setState({
-      teams: [],
-      channels: [],
-      sections: [],
-      sectionOrder: [],
-      timelines: {},
-      external: {},
-      channelId: null,
-      teamId: "",
-      teamChosen: false,
-      view: "channel",
-      directDraft: null,
-      rhs: null,
-      modal: null,
-      editing: {},
-      deleting: null,
-      rights: {},
-      mentionRefs: {},
-      mentionable: {},
-      saved: [],
-      participated: [],
-      participatedLoading: false,
-      threadsRead: {},
-      search: NO_FILTERS,
-    });
-    resetThreads();
+    forgetAccount();
+    // Ce que l'interface garde sur le disque pour le compte : sections repliées,
+    // ancienne liste en clair d'une session qui n'a pas pu la reprendre. Une
+    // session encore rangée (trousseau refusé) les retrouve au lancement suivant.
+    if (!session.kept) {
+      forget(COLLAPSED_KEY);
+      forget(LEGACY_SAVED_KEY);
+    }
+    setState(emptyAccount());
   }
+}
+
+/**
+ * Ce que l'état tient du compte, ou de la démo : vidé à la déconnexion et au
+ * changement de moteur. Restent les réglages du poste (thème, filtre des fils).
+ */
+function emptyAccount(): Partial<State> {
+  return {
+    teams: [],
+    channels: [],
+    sections: [],
+    sectionOrder: [],
+    timelines: {},
+    pins: {},
+    external: {},
+    teamId: "",
+    teamChosen: false,
+    channelId: null,
+    lastChannel: {},
+    view: "channel",
+    directDraft: null,
+    directSending: false,
+    rhs: null,
+    modal: null,
+    modalRoom: null,
+    collapsed: {},
+    drafts: {},
+    editing: {},
+    deleting: null,
+    rights: {},
+    mentionRefs: {},
+    mentionable: {},
+    saved: [],
+    showRecovery: false,
+    verification: null,
+    participated: [],
+    participatedLoading: false,
+    threadsRead: {},
+    search: NO_FILTERS,
+    searchIndex: { kind: "none" },
+  };
+}
+
+/** Ce que le module tient de la session : listes à relire, demandes et minuteries en attente. */
+function forgetAccount() {
+  resetSaved();
+  resetThreads();
+  pendingOpen = null;
+  pendingPlaces.clear();
+  pendingLayout = null;
+  markTimers.forEach((timer) => window.clearTimeout(timer));
+  markTimers.clear();
 }
 
 function onRooms(update: RoomsUpdate) {
@@ -718,38 +757,8 @@ function switchBackend(next: Backend) {
   unbind = null;
   backend = next;
   sentActiveRoom = undefined;
-  resetSaved();
-  setState({
-    mode: next.mode,
-    session: { kind: "loading" },
-    teams: [],
-    channels: [],
-    sections: [],
-    sectionOrder: [],
-    timelines: {},
-    pins: {},
-    external: {},
-    teamId: "",
-    teamChosen: false,
-    channelId: null,
-    lastChannel: {},
-    view: "channel",
-    directDraft: null,
-    directSending: false,
-    rhs: null,
-    modal: null,
-    drafts: {},
-    editing: {},
-    deleting: null,
-    rights: {},
-    mentionRefs: {},
-    mentionable: {},
-    saved: [],
-    participated: [],
-    participatedLoading: false,
-    threadsRead: {},
-  });
-  resetThreads();
+  forgetAccount();
+  setState({ mode: next.mode, session: { kind: "loading" }, ...emptyAccount() });
 }
 
 export async function enterDemo() {
@@ -940,11 +949,10 @@ export const openModal = (modal: Modal, room: string | null = null) => setState(
 export const closeModal = () => setState({ modal: null, modalRoom: null });
 
 export function toggleSection(id: string) {
-  setState((s) => {
-    const collapsed = { ...s.collapsed, [id]: !s.collapsed[id] };
-    persist(COLLAPSED_KEY, collapsed);
-    return { collapsed };
-  });
+  const collapsed = { ...state.collapsed, [id]: !state.collapsed[id] };
+  setState({ collapsed });
+  // La démo garde les siennes en mémoire, à part de celles du compte.
+  if (backend.mode === "tauri") persist(COLLAPSED_KEY, collapsed);
 }
 
 export function setDraft(key: string, value: string) {
@@ -1199,23 +1207,15 @@ async function readSaved(target: Backend): Promise<SavedMessage[]> {
   if (Array.isArray(legacy) && legacy.length > 0) {
     try {
       const saved = await target.savedImport(legacy);
-      forgetLegacySaved();
+      forget(LEGACY_SAVED_KEY);
       return saved;
     } catch (e) {
       console.warn("reprise des messages enregistrés impossible :", errorText(e));
       return target.savedList();
     }
   }
-  forgetLegacySaved();
+  forget(LEGACY_SAVED_KEY);
   return target.savedList();
-}
-
-function forgetLegacySaved() {
-  try {
-    localStorage.removeItem(LEGACY_SAVED_KEY);
-  } catch {
-    // Stockage local indisponible : rien n'y est gardé.
-  }
 }
 
 /** Fin de session ou changement de moteur : la liste lue n'est plus la bonne. */

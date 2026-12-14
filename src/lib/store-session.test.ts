@@ -4,10 +4,13 @@
 // pour tout le fichier.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getState, onSession } from "./store";
+import { getState, NO_FILTERS, onSession, openSearch, setDraft, toggleSection } from "./store";
+
+/** Sections repliées d'un compte, déjà sur le disque au chargement du store. */
+const COLLAPSED = JSON.stringify({ channels: true });
 
 const stored = vi.hoisted(() => {
-  const map = new Map<string, string>();
+  const map = new Map<string, string>([["alpaga.collapsed", JSON.stringify({ channels: true })]]);
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => map.get(key) ?? null,
     setItem: (key: string, value: string) => void map.set(key, value),
@@ -31,6 +34,12 @@ const LEGACY = JSON.stringify([
   },
 ]);
 
+it("au chargement, la démo ne lit pas les sections repliées du compte", () => {
+  expect(getState().mode).toBe("demo");
+  expect(getState().collapsed).toEqual({});
+  expect(stored.get("alpaga.collapsed")).toBe(COLLAPSED);
+});
+
 describe("ancienne liste des messages enregistrés", () => {
   beforeEach(() => {
     stored.clear();
@@ -53,5 +62,41 @@ describe("ancienne liste des messages enregistrés", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(getState().saved).toEqual([]);
     expect(stored.get("alpaga.saved")).toBe(LEGACY);
+  });
+});
+
+describe("sections repliées du compte", () => {
+  beforeEach(() => {
+    stored.clear();
+    stored.set("alpaga.collapsed", COLLAPSED);
+  });
+
+  it("restent tant que la session est rangée, même illisible", () => {
+    onSession({ kind: "loggedOut", error: "Impossible de lire le trousseau : accès refusé", kept: true });
+    expect(stored.get("alpaga.collapsed")).toBe(COLLAPSED);
+  });
+
+  it("partent à la déconnexion", () => {
+    onSession({ kind: "loggedOut", error: null, kept: false });
+    expect(stored.has("alpaga.collapsed")).toBe(false);
+  });
+
+  it("ne sont pas écrites par la démo", () => {
+    expect(getState().collapsed).toEqual({});
+    toggleSection("dms");
+    expect(getState().collapsed).toEqual({ dms: true });
+    expect(stored.get("alpaga.collapsed")).toBe(COLLAPSED);
+  });
+});
+
+describe("mémoire de l'interface", () => {
+  it("est vidée à toute fin de session, même si la session reste rangée", () => {
+    setDraft("general", "Brouillon du message");
+    toggleSection("channels");
+    openSearch({ text: "budget", sender: "@alice:example.org" });
+    onSession({ kind: "loggedOut", error: "Impossible de lire le trousseau : accès refusé", kept: true });
+    expect(getState().drafts).toEqual({});
+    expect(getState().collapsed).toEqual({});
+    expect(getState().search).toEqual(NO_FILTERS);
   });
 });

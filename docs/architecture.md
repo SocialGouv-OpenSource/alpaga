@@ -98,7 +98,7 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 - `lib/suite.ts` reconnaît les liens de La Suite numérique ; `lib/permalinks.ts`, les liens Tchap (`tchap.gouv.fr`, `matrix.to`) ; `lib/links.ts` ouvre les autres dans le navigateur, seulement en `http`, `https` et `mailto`.
 - `components/` : colonne des équipes et barre latérale (`Navigation.tsx`), canal et vues (`Main.tsx`), messages (`Messages.tsx`), zone de saisie (`Composer.tsx`), panneau de droite (`RightPanel.tsx` : fil, mentions, messages enregistrés, membres), fenêtres (`Dialogs.tsx`), écrans d’accueil et de vérification (`Welcome.tsx`).
 
-Ce que l’interface garde sur l’appareil, dans le stockage local de la WebView (clés `alpaga.*`) : le thème, le dernier serveur choisi, les sections repliées et le filtre des fils. Rien de secret. Les messages enregistrés sont dans la base chiffrée du compte : l’interface les lit au moteur à l’ouverture de la session et lui confie chaque changement (la démo les garde en mémoire).
+Ce que l’interface garde sur l’appareil, dans le stockage local de la WebView (clés `alpaga.*`) : le thème, le dernier serveur choisi et le filtre des fils, réglages du poste ; les sections repliées du compte, effacées à la déconnexion. Rien de secret. À la déconnexion, l’état du compte quitte aussi la mémoire (`emptyAccount` dans `store.ts`). Les messages enregistrés sont dans la base chiffrée du compte : l’interface les lit au moteur à l’ouverture de la session et lui confie chaque changement (la démo les garde en mémoire).
 
 ## Mobile
 
