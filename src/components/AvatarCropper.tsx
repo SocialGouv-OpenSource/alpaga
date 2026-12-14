@@ -58,7 +58,7 @@ export function AvatarCropper({ file, busy, onCancel, onDone, onError }: Props) 
   useEffect(() => {
     setCrop(null);
     if (file.size > MAX_FILE) {
-      report.current("Photo trop lourde : 30 Mo au plus.");
+      report.current("Photo trop lourde : 30 Mo au plus.");
       return;
     }
     const url = URL.createObjectURL(file);
@@ -145,7 +145,7 @@ export function AvatarCropper({ file, busy, onCancel, onDone, onError }: Props) 
         style={{ width: VIEW, height: VIEW }}
         tabIndex={0}
         role="img"
-        aria-label="Cadrage de la photo : glissez ou utilisez les flèches pour la déplacer, + et − pour zoomer"
+        aria-label="Cadrage de la photo : glissez ou utilisez les flèches pour la déplacer, + et − pour zoomer"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

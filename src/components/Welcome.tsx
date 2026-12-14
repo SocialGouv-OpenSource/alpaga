@@ -112,7 +112,7 @@ export function LoginScreen({ error }: { error?: string | null }) {
         </button>
       </form>
       <div className="welcome-alt">
-        <span>Envie de voir l’interface d’abord ?</span>
+        <span>Envie de voir l’interface d’abord ?</span>
         <button type="button" className="btn-link" onClick={() => void enterDemo()}>
           Mode démo
         </button>
@@ -184,7 +184,7 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
           onChange={(e) => setKey(e.target.value)}
         />
         <p className="field-hint">
-          Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par « Es » :
+          Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par « Es » :
           cherchez-la dans vos fichiers ou votre gestionnaire de mots de passe.
         </p>
       </div>
@@ -211,8 +211,8 @@ function VerificationSteps({ update }: { update: VerificationUpdate }) {
           />
           <p className="welcome-hint">
             {IS_MOBILE
-              ? "Ouvrez Tchap sur votre ordinateur ou sur un autre téléphone : une demande de vérification s’y affiche."
-              : "Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur : une demande de vérification s’y affiche."}{" "}
+              ? "Ouvrez Tchap sur votre ordinateur ou sur un autre téléphone : une demande de vérification s’y affiche."
+              : "Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur : une demande de vérification s’y affiche."}{" "}
             Acceptez-la.
           </p>
           <button type="button" className="btn btn-secondary" onClick={cancelVerification}>
@@ -224,7 +224,7 @@ function VerificationSteps({ update }: { update: VerificationUpdate }) {
                   en arrière-plan sur un téléphone) ignore la demande : une fois
                   Tchap ouvert là-bas, la renvoyer suffit. */}
               <p className="welcome-hint">
-                Rien ne s’affiche ? Laissez Tchap ouvert sur l’autre appareil quelques secondes, puis renvoyez la
+                Rien ne s’affiche ? Laissez Tchap ouvert sur l’autre appareil quelques secondes, puis renvoyez la
                 demande.
               </p>
               <button type="button" className="btn-link welcome-later" onClick={startVerification}>
@@ -237,7 +237,7 @@ function VerificationSteps({ update }: { update: VerificationUpdate }) {
     case "emojis":
       return (
         <div className="welcome-form">
-          <p className="welcome-hint">Votre autre appareil affiche-t-il les mêmes emojis, dans le même ordre ?</p>
+          <p className="welcome-hint">Votre autre appareil affiche-t-il les mêmes emojis, dans le même ordre ?</p>
           <ol className="sas-emojis" aria-label="Emojis à comparer">
             {update.emojis.map((emoji, i) => (
               <li key={i}>
@@ -304,8 +304,8 @@ function VerifySession({ error, onLater }: { error?: string | null; onLater: () 
 }
 
 const VERIFY_INTRO = IS_MOBILE
-  ? "Pour lire vos messages chiffrés sur ce téléphone, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre ordinateur, par exemple), ou avec la clé de récupération de votre compte."
-  : "Pour lire vos messages chiffrés sur cet ordinateur, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre téléphone, par exemple), ou avec la clé de récupération de votre compte.";
+  ? "Pour lire vos messages chiffrés sur ce téléphone, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre ordinateur, par exemple), ou avec la clé de récupération de votre compte."
+  : "Pour lire vos messages chiffrés sur cet ordinateur, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre téléphone, par exemple), ou avec la clé de récupération de votre compte.";
 
 export function RecoveryScreen({ error }: { error?: string | null }) {
   return (
