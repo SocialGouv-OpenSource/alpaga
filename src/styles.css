@@ -3022,6 +3022,13 @@ button.head-members.on {
   gap: 6px;
 }
 /* Personne ou canal cité : un lien qui s’ouvre dans Alpaga. */
+/* Liens du texte des messages : soulignés, au repos comme au survol (RGAA 3.1, 10.6). C'est
+   le style par défaut du navigateur, qui ne vise que les ancres ayant une adresse ; la règle
+   le garde, quoi qu'on retouche ailleurs. Les pastilles de personne et de canal, déclarées
+   après, ne le sont qu'au survol. */
+.md a:any-link {
+  text-decoration: underline;
+}
 .md a.pill {
   text-decoration: none;
   cursor: pointer;

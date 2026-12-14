@@ -6,7 +6,7 @@ Grille d’Alpaga au 13 décembre 2026, sur `main` (5418969). Cette version comp
 - les contrastes (#171) ;
 - les essais d’accessibilité (#175).
 
-Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nombre de résultats d’une recherche annoncé (#174), titre de la fenêtre, zone principale et listes (#194), barre d’actions au survol, étiquette de la saisie et champs obligatoires (#196).
+Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nombre de résultats d’une recherche annoncé (#174), titre de la fenêtre, zone principale et listes (#194), barre d’actions au survol, étiquette de la saisie et champs obligatoires (#196), liens des messages, déjà soulignés : constat corrigé (#195).
 
 C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle sert à suivre les corrections et à préparer la [déclaration d’accessibilité](declaration.md). Les passages avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)) la confirmeront ou la corrigeront.
 
@@ -14,12 +14,12 @@ C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle ser
 
 | | Critères |
 |---|---|
-| Conformes (C) | 58 |
-| Non conformes (NC) | 5 |
+| Conformes (C) | 60 |
+| Non conformes (NC) | 3 |
 | Non applicables (NA) | 42 |
 | À vérifier sur appareil (AV) | 1 |
 
-**Taux de conformité : 92 %** (58 critères conformes sur 63 évalués). Avec le critère à vérifier, il sera de 91 % ou de 92 %. Alpaga est donc **partiellement conforme** (de 50 % à 99 %).
+**Taux de conformité : 95 %** (60 critères conformes sur 63 évalués). Avec le critère à vérifier, il sera de 94 % ou de 95 %. Alpaga est donc **partiellement conforme** (de 50 % à 99 %).
 
 Le taux suit la méthode du RGAA :
 - un critère est conforme s’il l’est sur tous les écrans de l’échantillon où il s’applique ;
@@ -30,7 +30,6 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 
 | Non-conformité | Critères | Suite |
 |---|---|---|
-| Liens du texte des messages distingués par la couleur seule | 3.1, 10.6 | #180 |
 | Téléphone : actions d’un message seulement par appui long | 7.1, 7.3 | #180 |
 | Fenêtre étroite (320 px) : des contrôles sortent de l’écran | 10.11 | #160 (PR #173) |
 
@@ -95,7 +94,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 
 | Critère | Résultat | Constat |
 |---|---|---|
-| 3.1 Information pas seulement par la couleur | **NC** | Liens du texte des messages : distingués par leur seule couleur, à 2,5:1 du texte en clair et 1,8:1 en sombre (3:1 attendu). Le survol ne change que la couleur. Le reste est conforme : rangée ouverte (filet, #171), onglet actif du téléphone (trait, #171), non-lus (gras et pastille chiffrée). → #180 |
+| 3.1 Information pas seulement par la couleur | C | Les liens du texte des messages sont soulignés, au repos comme au survol, en clair comme en sombre : la couleur n’est pas seule. C’était déjà le style par défaut du navigateur ; #195 l’écrit dans le style d’Alpaga. Une version précédente de cette grille les disait distingués par leur seule couleur : c’était une erreur de constat. Le reste est conforme : rangée ouverte (filet, #171), onglet actif du téléphone (trait, #171), non-lus (gras et pastille chiffrée). → #180 |
 | 3.2 Contraste du texte | C | Mesuré dans Chromium, en clair et en sombre, après corrections (#30, #171) : plus aucun texte sous 4,5:1. Les couleurs sont les mêmes dans WebKit ; restent à regarder à la recette les contrôles natifs de WebKit. |
 | 3.3 Contraste des composants et éléments graphiques | C | Bords des champs à 3:1 au moins (#171), focus de 3,4 à 5,6:1, icônes au-dessus de 3:1. |
 
@@ -159,7 +158,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 10.3 Compréhensible sans CSS | C | L’ordre du document suit l’écran. |
 | 10.4 Texte à 200 % | AV | Bureau : conforme depuis #161 (⌘ + et Ctrl +, rien de coupé à 200 % dans une fenêtre de 1280 × 800). Téléphone : à vérifier sur appareil, avec la taille du texte du système (cases du protocole). |
 | 10.5 Couleurs de fond et de police | C | Couleurs de texte et de fond déclarées ensemble, par les variables du thème. Vérification partielle. |
-| 10.6 Liens visibles | **NC** | Les liens du texte des messages ne sont ni soulignés ni assez contrastés avec le texte (voir 3.1). → #180 |
+| 10.6 Liens visibles | C | Les liens du texte des messages sont soulignés (voir 3.1). Les pastilles de personne et de canal se distinguent par leur fond et leur gras. |
 | 10.7 Focus visible | C | Contour à chaque arrêt, en clair et en sombre, dans Chromium et WebKit (essais automatiques). |
 | 10.8 Contenus cachés | C | Depuis #170, les écrans recouverts du téléphone sont inertes. Les zones réservées aux lecteurs d’écran (`sr-only`) ont vocation à être lues. |
 | 10.9, 10.10 Forme, taille ou position | C | Aucune information portée par la seule forme, taille ou position : l’état d’une rangée est aussi dans son nom. |
