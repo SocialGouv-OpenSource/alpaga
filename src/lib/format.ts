@@ -81,13 +81,13 @@ export const needsIsolation = (text: string) => MAY_REORDER.test(text);
 export const stripBidiControls = (text: string) => text.replace(BIDI_CONTROLS, "");
 
 /**
- * Caractères qui ne s’affichent pas, ou seulement comme un blanc : espaces, caractères
- * « Default_Ignorable_Code_Point » d’Unicode (contrôles du sens d’écriture, U+200B, U+2060,
- * U+FEFF, U+3164…) et braille vide (U+2800). La règle `readable` du moteur (#381), sur la
- * même liste (caracteres-invisibles.json, #448) : `\s` n’y suffit pas, il oublie U+0085,
- * un blanc pour le moteur.
+ * Caractères qui ne s’affichent pas, ou seulement comme un blanc : espaces, contrôles C0
+ * et C1 (#468, U+0085 compris, que `\s` oublie), caractères « Default_Ignorable_Code_Point »
+ * d’Unicode (contrôles du sens d’écriture, U+200B, U+2060, U+FEFF, U+3164…) et braille vide
+ * (U+2800). La règle `readable` du moteur (#381), sur la même liste
+ * (caracteres-invisibles.json, #448).
  */
-const INVISIBLE = /[\s\u0085\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const INVISIBLE = /[\s\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
 /** Un nom qu’on peut lire : il lui reste un caractère visible (#381, #437). */
 export const hasVisibleText = (name: string) => name.replace(INVISIBLE, "").length > 0;

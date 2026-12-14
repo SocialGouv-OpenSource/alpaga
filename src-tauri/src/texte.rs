@@ -92,10 +92,11 @@ pub(crate) fn is_filler(c: char) -> bool {
 }
 
 /// Caractère qui ne s'affiche pas, ou seulement comme un blanc : espaces,
-/// caractères Default_Ignorable (contrôles du sens d'écriture compris) et
-/// remplissages. Un nom fait seulement de ceux-là est tenu pour absent (#381).
+/// contrôles C0 et C1 (#468), caractères Default_Ignorable (contrôles du sens
+/// d'écriture compris) et remplissages. Un nom fait seulement de ceux-là est
+/// tenu pour absent (#381).
 pub(crate) fn invisible(c: char) -> bool {
-    c.is_whitespace() || is_default_ignorable(c) || is_filler(c)
+    c.is_whitespace() || c.is_control() || is_default_ignorable(c) || is_filler(c)
 }
 
 #[cfg(test)]
@@ -152,6 +153,8 @@ pub(crate) mod tests {
         }
         assert!(['\u{115F}', '\u{1160}', '\u{3164}', '\u{FFA0}'].into_iter().all(is_default_ignorable));
         assert!(!is_default_ignorable('\u{2800}') && !is_format('\u{2800}') && invisible('\u{2800}'));
+        // Les contrôles C0 et C1 (#468).
+        assert!(['\u{1}', '\u{1B}', '\u{7F}', '\u{90}', '\u{9F}'].into_iter().all(invisible));
         for c in ['a', 'é', 'Ж', '\u{05E9}', '\u{0628}', '中', '7', '_', '😀'] {
             assert!(!invisible(c) && !is_format(c), "U+{:04X}", c as u32);
         }
