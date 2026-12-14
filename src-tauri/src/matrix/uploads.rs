@@ -10,9 +10,11 @@
 //!
 //! Seules les images dont la page montre un aperçu (PNG, JPEG, GIF, WebP)
 //! partent en image (`m.image`), sans leurs métadonnées (`photos.rs`, #365).
-//! Les autres, un SVG par exemple, partent en fichier quelconque (`m.file`) :
-//! un SVG peut contenir du script, et d'autres clients l'ouvriraient comme
-//! un document.
+//! Leur format se lit à leurs premiers octets, pas au type annoncé par le
+//! navigateur, qui vient du nom du fichier (#370). Les autres, un SVG par
+//! exemple, partent en fichier quelconque (`m.file`) : un SVG peut contenir
+//! du script, et d'autres clients l'ouvriraient comme un document. Une photo
+//! HEIC part ainsi en fichier, mais sans ses métadonnées elle aussi.
 //!
 //! Le nom du fichier part sans caractère de contrôle ni de mise en forme
 //! invisible, remplacés par « _ » (`antivirus::visible_name`, #371) : venu du
@@ -35,14 +37,17 @@ use super::{MatrixService, antivirus, photos, sending};
 /// (`PREVIEWABLE`, `src/lib/uploads.ts`).
 const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
 
-/// Type sous lequel le fichier part. Le SDK en déduit la sorte de message :
-/// une image hors de `IMAGE_TYPES`, ou un type inconnu, part en fichier
-/// quelconque.
-fn sent_type(mimetype: &str) -> &str {
-    match mimetype {
-        "" => "application/octet-stream",
-        image if image.starts_with("image/") && !IMAGE_TYPES.contains(&image) => "application/octet-stream",
-        other => other,
+/// Type sous lequel le fichier part : pour une image, son format, lu à ses
+/// premiers octets (`photos::image_type`, #370) ; sinon, le type annoncé par
+/// le navigateur. Le SDK en déduit la sorte de message. Partent en fichier
+/// quelconque : une image hors de `IMAGE_TYPES` (HEIC…), un fichier annoncé
+/// comme image sans en être une, et un type inconnu.
+fn sent_type<'a>(format: Option<&'static str>, declared: &'a str) -> &'a str {
+    match format {
+        Some(image) if IMAGE_TYPES.contains(&image) => image,
+        Some(_) => "application/octet-stream",
+        None if declared.is_empty() || declared.starts_with("image/") => "application/octet-stream",
+        None => declared,
     }
 }
 
@@ -84,9 +89,13 @@ impl MatrixService {
             return Err(anyhow!("fichier trop volumineux\u{a0}: {} octets, pour {limit} au plus", bytes.len()));
         }
         let timeline = self.timeline(&upload.room_id, upload.thread_root.as_deref()).await?;
-        let mimetype = sent_type(&upload.mimetype);
-        // Une photo part sans sa position ni ses autres métadonnées (#365).
-        let bytes = photos::without_metadata(mimetype, bytes);
+        let format = photos::image_type(&bytes);
+        let mimetype = sent_type(format, &upload.mimetype);
+        // Une photo part sans sa position ni ses autres métadonnées (#365, #370).
+        let bytes = match format {
+            Some(format) => photos::without_metadata(format, bytes),
+            None => bytes,
+        };
         let config = AttachmentConfig { info: Some(info(mimetype, &upload, bytes.len())), ..Default::default() };
         sending::wake(timeline.room());
         let source = AttachmentSource::Data { bytes, filename: antivirus::visible_name(&upload.name) };
@@ -158,13 +167,18 @@ mod tests {
     #[test]
     fn only_previewable_images_are_sent_as_images() {
         for image in ["image/png", "image/jpeg", "image/gif", "image/webp"] {
-            assert_eq!(sent_type(image), image);
+            assert_eq!(sent_type(Some(image), image), image);
         }
-        for other in ["image/svg+xml", "image/heic", "image/tiff", ""] {
-            assert_eq!(sent_type(other), "application/octet-stream", "{other}");
+        // Le format lu l'emporte sur le type annoncé : une photo JPEG nommée « .png » (#370).
+        assert_eq!(sent_type(Some("image/jpeg"), "image/png"), "image/jpeg");
+        // HEIC : la page n'en montre pas d'aperçu.
+        assert_eq!(sent_type(Some("image/heic"), "image/heic"), "application/octet-stream");
+        // Annoncé comme image sans en être une connue : SVG, TIFF, fichier renommé ; type inconnu.
+        for declared in ["image/svg+xml", "image/tiff", "image/png", ""] {
+            assert_eq!(sent_type(None, declared), "application/octet-stream", "{declared}");
         }
-        assert_eq!(sent_type("application/pdf"), "application/pdf");
-        assert_eq!(sent_type("video/mp4"), "video/mp4");
+        assert_eq!(sent_type(None, "application/pdf"), "application/pdf");
+        assert_eq!(sent_type(None, "video/mp4"), "video/mp4");
     }
 
     #[test]
