@@ -459,7 +459,7 @@ export function createDemoBackend(): Backend {
   let counter = 0;
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
-  let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true };
+  let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true, badge: "all" };
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
   let redList = false;

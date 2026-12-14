@@ -327,6 +327,8 @@ export interface NotificationPrefs {
   sound: boolean;
   /** Texte du message dans la bannière ; sinon, seulement son auteur. */
   preview: boolean;
+  /** Ce que compte la pastille de l'app (#358). */
+  badge: "mentions" | "all";
 }
 
 export interface BackendEvents {

@@ -1227,6 +1227,40 @@ export function NotificationsDialog() {
               <span className="choice-desc">Sinon, seulement leur auteur : utile en réunion ou en partage d’écran.</span>
             </span>
           </label>
+          {/* Pastille de l'icône (#358) : sur l'ordinateur, quand le moteur connaît ce réglage. */}
+          {!IS_MOBILE && prefs && prefs.badge !== undefined && (
+            <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
+              <legend className="label" style={{ padding: 0 }}>
+                Pastille de l’icône d’Alpaga
+              </legend>
+              <label className={`choice${prefs.badge === "all" ? " on" : ""}`}>
+                <input type="radio" name="badge" checked={prefs.badge === "all"} onChange={() => change({ badge: "all" })} />
+                <span>
+                  <span className="choice-title">Tous les messages non lus</span>
+                  <span className="choice-desc">
+                    Le nombre des mentions et des messages privés, et un point pour les autres messages.
+                  </span>
+                </span>
+              </label>
+              <label className={`choice${prefs.badge === "mentions" ? " on" : ""}`}>
+                <input
+                  type="radio"
+                  name="badge"
+                  checked={prefs.badge === "mentions"}
+                  onChange={() => change({ badge: "mentions" })}
+                />
+                <span>
+                  <span className="choice-title">Mentions et messages privés seulement</span>
+                  <span className="choice-desc">Les autres messages ne changent pas la pastille.</span>
+                </span>
+              </label>
+              <p className="field-hint" style={{ margin: 0 }}>
+                {IS_MAC
+                  ? "Dans le Dock et la barre des menus."
+                  : "Sur le bouton de la barre des tâches, et sur l’icône près de l’horloge."}
+              </p>
+            </fieldset>
+          )}
           <div className="note">
             <span>
               Vos réglages Tchap s’appliquent aussi : un canal en sourdine reste silencieux, un canal réglé sur « Tous
