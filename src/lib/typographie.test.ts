@@ -54,7 +54,7 @@ describe("typographie (#211)", () => {
     expect(fautes("a.tsx", "const a = <p>Visible dans « Parcourir »</p>;")).toHaveLength(1);
     expect(fautes("a.tsx", "const a = <p>{nom} : texte</p>;")).toHaveLength(1);
     expect(fautes("a.ts", "const a = `${nom} : texte`;")).toHaveLength(1);
-    expect(fautes("a.ts", 'const a = "Supprimer ?"; // « commentaire »')).toEqual([]);
+    expect(fautes("a.ts", 'const a = "Supprimer\u00a0?"; // « commentaire »')).toEqual([]);
     expect(fautes("a.ts", 'const a = "08:30 https://exemple.fr/?q=1";')).toEqual([]);
   });
 
