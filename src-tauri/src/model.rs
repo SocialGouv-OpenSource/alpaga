@@ -80,6 +80,19 @@ pub struct NewChannel {
     pub external: bool,
 }
 
+/// Notifications d'un canal, au choix de la personne : les mêmes que dans
+/// Tchap web et Element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NotifyMode {
+    /// Tous les messages.
+    All,
+    /// Mentions et mots-clés seulement.
+    Mentions,
+    /// Aucune notification, ni pastille.
+    Mute,
+}
+
 /// Un canal = un salon (ou une conversation directe).
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,6 +124,10 @@ pub struct Channel {
     pub unread_threads: Vec<String>,
     pub favourite: bool,
     pub low_priority: bool,
+    /// Réglage des notifications propre au canal, rangé dans les règles de
+    /// notification du compte : Tchap web et Element le montrent aussi.
+    /// `None` : le réglage par défaut du compte.
+    pub notify: Option<NotifyMode>,
     pub invited: bool,
     /// Rang dans l'ordre d'activité récente calculé par le SDK.
     pub order: u32,

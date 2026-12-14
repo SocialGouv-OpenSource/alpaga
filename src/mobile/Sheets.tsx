@@ -1,7 +1,9 @@
-// Feuilles d’actions (bas de l’écran) : message (appui long), canal, équipe.
+// Feuilles d’actions (bas de l’écran) : message (appui long), canal, équipe, lien.
 
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  IconBell,
+  IconBellOff,
   IconBookmark,
   IconCheck,
   IconCopy,
@@ -16,6 +18,7 @@ import {
   IconUserPlus,
   IconUsers,
 } from "../components/icons";
+import { channelName } from "../components/ui";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, quotePreview } from "../lib/format";
@@ -28,6 +31,7 @@ import {
   getState,
   isDirect,
   notify,
+  NOTIFY_CHOICES,
   openMembers,
   openModal,
   openChannel,
@@ -35,6 +39,7 @@ import {
   placeChannel,
   savedKey,
   sectionOrderOf,
+  setNotifyMode,
   startEdit,
   toggleSaved,
   tlKey,
@@ -43,10 +48,8 @@ import {
 import { addReaction, reactedWith, toggleReaction, useQuickReactions } from "../lib/reactions";
 import type { Channel, Message, Section } from "../lib/types";
 import { closeSheet, useNav, type Sheet } from "./nav";
-import { IS_ANDROID } from "./platform";
-
-/** Android 13 et plus confirme lui-même chaque copie. */
-const SYSTEM_COPY_FEEDBACK = IS_ANDROID && Number(/Android (\d+)/.exec(navigator.userAgent)?.[1] ?? 0) >= 13;
+import { LinkSheet } from "./LinkSheet";
+import { SYSTEM_COPY_FEEDBACK } from "./platform";
 
 const EmojiPicker = lazy(() => import("../components/EmojiPicker"));
 
@@ -216,13 +219,36 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const [placing, setPlacing] = useState(false);
+  const [notifying, setNotifying] = useState(false);
   if (!c) return null;
   const { current, choices } = placeChoices(c, sections, order);
   const label = choices.find((x) => x.id === current)?.label ?? "";
+  if (notifying)
+    return (
+      <>
+        <div className="m-sheet-title">Notifications de {channelTitle(c)}</div>
+        {NOTIFY_CHOICES.map((choice) => (
+          <button
+            key={choice.label}
+            type="button"
+            className="m-sheet-item"
+            role="menuitemradio"
+            aria-checked={choice.mode === c.notify}
+            onClick={() => {
+              closeSheet();
+              if (choice.mode !== c.notify) void setNotifyMode(c.id, choice.mode);
+            }}
+          >
+            <span className="m-sheet-check">{choice.mode === c.notify && <IconCheck size={18} />}</span>
+            {choice.label}
+          </button>
+        ))}
+      </>
+    );
   if (placing)
     return (
       <>
-        <div className="m-sheet-title">Ranger {channelTitle(c)} dans</div>
+        <div className="m-sheet-title">Ranger {channelName(c)} dans</div>
         {choices.map((choice) => (
           <button
             key={choice.id}
@@ -253,6 +279,13 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
           <IconFolder size={20} />
           <span className="m-sheet-grow">Ranger dans…</span>
           <span className="m-sheet-value">{label}</span>
+        </button>
+      )}
+      {!c.invited && (
+        <button type="button" className="m-sheet-item" onClick={() => setNotifying(true)}>
+          {c.notify === "mute" ? <IconBellOff size={20} /> : <IconBell size={20} />}
+          <span className="m-sheet-grow">Notifications</span>
+          <span className="m-sheet-value">{NOTIFY_CHOICES.find((x) => x.mode === c.notify)?.label}</span>
         </button>
       )}
       {!c.invited && (
@@ -296,6 +329,7 @@ const SHEET_LABEL: Record<Sheet["kind"], string> = {
   message: "Actions du message",
   channel: "Options du canal",
   team: "Options de l’équipe",
+  link: "Adresse du lien",
 };
 
 /** Feuille ouverte : fenêtre modale, comme sur le bureau (focus gardé, Échap la ferme). */
@@ -321,6 +355,7 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
         {sheet.kind === "message" && <MessageSheet sheet={sheet} />}
         {sheet.kind === "channel" && <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} />}
         {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
+        {sheet.kind === "link" && <LinkSheet href={sheet.href} text={sheet.text} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
           Annuler
         </button>

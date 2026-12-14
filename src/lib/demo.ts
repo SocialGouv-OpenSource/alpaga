@@ -160,6 +160,7 @@ function channel(seed: Seed): Channel {
     unreadThreads: [],
     favourite: false,
     lowPriority: false,
+    notify: null,
     invited: false,
     order: 0,
     section: null,
@@ -443,6 +444,16 @@ function seedMessages(): Record<string, Message[]> {
     annonces: [
       message("a1", "jm", "08:00", "À partir du 5 janvier, Tchap devient la messagerie de la direction. Mattermost passera en lecture seule le même jour."),
     ],
+    // Une personne qui écrit son nom en arabe (#333) : ni la date qui le suit dans un
+    // résultat de recherche ni le texte d’Alpaga autour de lui ne changent de place.
+    cafe: [
+      {
+        ...message("c1", "jm", "11:05", "Il reste des croissants en salle 4, servez-vous."),
+        sender: "@salma:demo",
+        senderName: "سلمى بن علي",
+        senderAvatar: null,
+      },
+    ],
     "dm-ml": [message("d1", "ml", "10:20", "Tu as cinq minutes pour un point sur la migration ?")],
     "atlas-dev": [message("x1", "lp", "09:48", "Revue de code ouverte sur le module d’import. Qui peut regarder avant midi ?")],
     "dev-front": [
@@ -552,7 +563,12 @@ export function createDemoBackend(): Backend {
   // Comme le moteur : une étiquette de section supprimée ne range plus rien.
   const snapshot = () => ({
     teams: TEAMS.map((t) => ({ ...t })),
-    channels: channels.map((c) => ({ ...c, section: sections.some((x) => x.id === c.section) ? c.section : null })),
+    channels: channels.map((c) => ({
+      ...c,
+      section: sections.some((x) => x.id === c.section) ? c.section : null,
+      // Comme le moteur : un canal coupé n’a ni non-lu ni mention.
+      ...(c.notify === "mute" && { unread: false, mentions: 0 }),
+    })),
     sections: sections.map((x) => ({ ...x })),
     sectionOrder: [...sectionOrder],
   });
@@ -1045,6 +1061,13 @@ export function createDemoBackend(): Backend {
     setChannelSection: async (roomId, target) => {
       await pause(300);
       placeIn(roomId, target);
+      later(emitRooms);
+    },
+    setNotifyMode: async (roomId, mode) => {
+      await pause(300);
+      const c = channels.find((x) => x.id === roomId);
+      if (!c) throw new Error("canal introuvable");
+      c.notify = mode;
       later(emitRooms);
     },
     notificationPrefs: async () => ({ ...notificationPrefs }),

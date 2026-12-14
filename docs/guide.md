@@ -147,6 +147,8 @@ Ouvrez le menu de votre compte, puis « Notifications ». Ces réglages valent p
 
 Les messages qui vous concernent suivent les règles de votre compte Tchap : messages privés, mentions, mots-clés, invitations.
 
+**Canal par canal**, ouvrez le menu du canal (son nom, en haut) et choisissez « Par défaut », « Tous les messages », « Mentions et mots-clés » ou « Aucune ». Sur iPhone, appuyez longuement sur le canal dans la liste, puis touchez « Notifications ». Ce choix vaut aussi dans Tchap web et sur votre téléphone. Un canal sans notification n’a plus de pastille, et une cloche barrée le signale dans la liste.
+
 **Sur Mac**, macOS vous demande une fois d’autoriser les notifications d’Alpaga. Un clic sur une notification ouvre le canal.
 
 **Quand vous fermez la fenêtre**, Alpaga reste ouvert pour vous prévenir :
@@ -189,6 +191,8 @@ Dans un canal :
 L’app pour iPhone reprend les mêmes canaux, fils et messages directs, dans une interface faite pour le téléphone. Elle est en test, et ne vous prévient pas encore quand elle est fermée.
 
 Pour changer d’équipe, touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Une pastille sur cette image signale des messages non lus dans une autre équipe.
+
+Quand le texte d’un lien ne montre pas le site où il mène, par exemple « Plan de migration », Alpaga vous montre ce site et l’adresse complète avant de l’ouvrir. Un appui long sur un lien montre son adresse sans l’ouvrir, et permet de la copier.
 
 ## Vos données
 

@@ -58,13 +58,13 @@ flowchart LR
 - Le salon ouvert reçoit un abonnement, comme dans Element X : sans lui, les messages épinglés n’arrivent pas.
 - Chaque canal ou fil ouvert a sa `Timeline` (matrix-sdk-ui). Le moteur la traduit en messages pour l’interface (événement `timeline`) ; l’historique se charge par 40 messages.
 - Les non-lus des fils viennent de leurs propres accusés de lecture, comme dans Element : le moteur relève les fils dans les événements de chaque salon et ajoute leurs non-lus et mentions à ceux du salon.
-- Chaque salon de la liste porte aussi son nombre de messages non lus, hors fils (`unreadCount`) : le compteur du SDK, qui ne compte que les messages qu’il a reçus. Celui du serveur compte aussi les réponses des fils : il sert seulement à dire si le salon est non lu (#366).
+- Chaque salon de la liste porte aussi son nombre de messages non lus, hors fils (`unreadCount`) : le compteur du SDK, qui ne compte que les messages qu’il a reçus. Celui du serveur compte aussi les réponses des fils : il sert seulement à dire si le salon est non lu (#366). Un canal en sourdine n’a ni non-lu, ni nombre, ni mention (#24), sauf s’il est marqué non lu à la main.
 - La dernière position lue du compte (`m.fully_read`) est partagée avec Tchap web. Avec les messages d’un canal, le moteur donne à l’interface le premier qui la suit (`readMarker`), pour le repère « Nouveaux messages ». Quand on quitte le canal, il l’avance jusqu’au dernier message, comme Element X : le repère ne bouge pas pendant la visite (#366).
 - Les bannières : le SDK évalue chaque événement reçu avec les règles de notification du compte Tchap (`register_notification_handler`) ; `notifications.rs` décide de l’afficher.
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 59 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 60 :
 
 | Domaine | Commandes |
 | --- | --- |
@@ -81,7 +81,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Rangement | `create_section`, `rename_section`, `delete_section`, `set_section_order`, `set_channel_section` |
 | Membres et annuaire | `members`, `search_people`, `invite`, `open_to_externals`, `set_role`, `remove_member` |
 | Compte | `account`, `set_avatar`, `remove_avatar`, `set_red_list` |
-| Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification` |
+| Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification`, `set_notify_mode` (réglage d’un canal) |
 | Apparence | `set_window_theme` (iPhone seulement) |
 
 Le moteur prévient l’interface par 10 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils »), `saved-messages` (messages enregistrés changés sur un autre appareil) et `notice` (bandeau, pour un refus du serveur arrivé tard).

@@ -157,6 +157,7 @@ describe("noms des rangées", () => {
     expect(channelRowLabel(channel({ kind: "forum", invited: true }), true)).toBe(
       "migration-tchap, forum public, externes autorisés, invitation à rejoindre",
     );
+    expect(channelRowLabel(channel({ notify: "mute" }), false)).toBe("migration-tchap, notifications coupées");
   });
 
   it("le nombre de non-lus, quand le moteur le donne ; les mentions d’abord (#358)", () => {

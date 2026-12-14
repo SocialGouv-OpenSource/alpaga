@@ -1177,6 +1177,12 @@ html.mobile .m-sheet-picker .emoji-picker {
   font-weight: 600;
 }
 
+/* Canal coupé : cloche barrée, discrète. */
+.m-row-mute {
+  flex: none;
+  display: flex;
+  color: var(--muted);
+}
 /* Étiquette « externes » : lisible sur fond clair comme sombre. */
 .m-row .ext-tag {
   border-color: var(--warn-line);
@@ -1198,6 +1204,27 @@ html.mobile .m-sheet-picker .emoji-picker {
   font-size: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Feuille d’un lien (#245) : son texte, le site où il mène, en grand, puis son adresse complète. */
+.m-sheet-link-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.m-sheet-link-site {
+  color: var(--text);
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.m-sheet-link-href {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .m-row.pressed {
   background: var(--hover);
