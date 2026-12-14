@@ -13,6 +13,8 @@ mod matrix;
 mod media;
 mod model;
 mod notifications;
+#[cfg(target_os = "ios")]
+mod refresh;
 mod sections;
 mod storage;
 
@@ -412,6 +414,9 @@ pub fn run() {
             }
             let service = Arc::new(MatrixService::new(app.handle().clone(), alerts));
             app.manage(service.clone());
+            // iPhone : iOS réveillera l'app de temps en temps pour les nouveaux messages.
+            #[cfg(target_os = "ios")]
+            refresh::register(app.handle());
             // Les installateurs déclarent le lien ; on le redéclare au lancement
             // pour une app copiée à la main ou lancée en développement.
             #[cfg(any(windows, target_os = "linux"))]
@@ -438,6 +443,13 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
                 window.state::<Arc<Alerts>>().closed_to_background();
+            }
+            // iPhone : en arrière-plan, ce qui précède est vu ; les messages
+            // suivants attendent un réveil (`refresh.rs`).
+            #[cfg(target_os = "ios")]
+            if let tauri::WindowEvent::Suspended = event {
+                window.state::<Arc<Alerts>>().mark_seen();
+                refresh::schedule();
             }
         })
         .invoke_handler(tauri::generate_handler![
