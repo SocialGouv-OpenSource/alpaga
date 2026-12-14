@@ -19,6 +19,7 @@ use std::{
 use anyhow::{Result, anyhow};
 use matrix_sdk::{
     authentication::matrix::MatrixSession,
+    ruma::{UInt, event_id, mxc_uri, room_id},
     test_utils::{
         client::{mock_session_meta, mock_session_tokens},
         mocks::MatrixMockServer,
@@ -32,7 +33,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use url::Url;
 
-use super::{Host, MatrixService, URL_SCHEME, antivirus::Verdict};
+use super::{Host, MatrixService, URL_SCHEME, antivirus::Verdict, uploads::Upload};
 use crate::{
     model::SessionState,
     storage::{StoredSession, random_hex},
@@ -558,4 +559,109 @@ async fn piece_jointe_enregistree_dans_telechargements() {
 
     service.clone().logout().await.unwrap();
     assert!(service.media_reveal("$rapport:example.org".to_owned()).is_err(), "chemin oublié");
+}
+
+/// Un fichier joint part en événement à part, avec son nom, son type et sa
+/// taille, et une image avec ses dimensions ; l'avancée arrive à la page. Un
+/// fichier plus gros que la limite du serveur n'est même pas téléversé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fichier_joint_envoye_dans_le_salon() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    server.mock_logout().ok().mount().await;
+    server.mock_authenticated_media_config().ok(UInt::from(1000u32)).mount().await;
+    server.mock_media_config().ok(UInt::from(1000u32)).mount().await;
+    server.mock_room_state_encryption().plain().mount().await;
+    server
+        .mock_upload()
+        .expect_mime_type("application/pdf")
+        .ok(mxc_uri!("mxc://example.org/rapport"))
+        .mock_once()
+        .named("fichier téléversé une fois")
+        .mount()
+        .await;
+    server
+        .mock_upload()
+        .expect_mime_type("image/png")
+        .ok(mxc_uri!("mxc://example.org/plan"))
+        .mock_once()
+        .named("image téléversée une fois")
+        .mount()
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.file",
+            "body": "rapport.pdf",
+            "url": "mxc://example.org/rapport",
+            "info": { "mimetype": "application/pdf", "size": 16 },
+        }))
+        .ok(event_id!("$rapport"))
+        .mock_once()
+        .named("événement du fichier")
+        .mount()
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.image",
+            "body": "plan.png",
+            "url": "mxc://example.org/plan",
+            "info": { "mimetype": "image/png", "size": 8, "w": 1200, "h": 540 },
+        }))
+        .ok(event_id!("$plan"))
+        .mock_once()
+        .named("événement de l'image")
+        .mount()
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/_matrix/media/v3/upload"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .named("téléversement de trop")
+        .mount(server.server())
+        .await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.service.clone().restore().await;
+    let client = bench.service.client().await.unwrap();
+    let room_id = room_id!("!salon:example.org");
+    server.sync_joined_room(&client, room_id).await;
+    let upload = |id: &str, name: &str, mimetype: &str, size: Option<(u32, u32)>| Upload {
+        id: id.to_owned(),
+        room_id: room_id.to_string(),
+        thread_root: None,
+        name: name.to_owned(),
+        mimetype: mimetype.to_owned(),
+        width: size.map(|(width, _)| width),
+        height: size.map(|(_, height)| height),
+    };
+    let service = &bench.service;
+
+    service
+        .clone()
+        .send_file(upload("u1", "rapport.pdf", "application/pdf", None), b"%PDF-1.7 rapport".to_vec())
+        .await
+        .unwrap();
+    service
+        .clone()
+        .send_file(upload("u2", "plan.png", "image/png", Some((1200, 540))), b"\x89PNG\r\n\x1a\n".to_vec())
+        .await
+        .unwrap();
+    let error =
+        service.clone().send_file(upload("u3", "video.mp4", "video/mp4", None), vec![0; 1001]).await.unwrap_err();
+    assert!(error.to_string().contains("trop volumineux"), "{error:#}");
+
+    let progress: Vec<Value> = bench
+        .seen
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name == "upload-progress")
+        .map(|(_, json)| json.clone())
+        .collect();
+    assert!(progress.iter().any(|p| p["id"] == "u1"), "avancée du fichier : {progress:?}");
+    assert!(progress.iter().all(|p| p["id"] != "u3"), "avancée d'un fichier refusé : {progress:?}");
 }

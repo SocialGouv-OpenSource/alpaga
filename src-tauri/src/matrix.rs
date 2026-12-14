@@ -113,6 +113,7 @@ mod sso;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+pub(crate) mod uploads;
 
 use host::Host;
 

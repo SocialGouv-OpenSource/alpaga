@@ -230,3 +230,67 @@ test("pièces jointes : enregistrées dans Téléchargements, sans rien écraser
   await page.keyboard.press("Escape");
   await expect(conversation.locator(".attachment.blocked").getByRole("button")).toHaveCount(0);
 });
+
+test("fichiers joints : joindre, retirer, envoyer avant le texte, refuser", async ({ page, depart, browserName }) => {
+  await ouvrirDemo(page, depart);
+  const fichiers = page.getByRole("list", { name: "Fichiers joints" });
+  const saisie = page.getByRole("textbox", { name: "Message dans #général" });
+  // Le trombone ouvre le choix du système ; une image y gagne son aperçu.
+  const [choix] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.getByRole("button", { name: "Joindre un fichier" }).click(),
+  ]);
+  await choix.setFiles("src-tauri/icons/32x32.png");
+  await expect(fichiers.getByRole("listitem")).toHaveCount(1);
+  await expect(fichiers.locator("img")).toHaveCount(1);
+  await fichiers.getByRole("button", { name: "Retirer 32x32.png" }).click();
+  await expect(fichiers).toHaveCount(0);
+  await expect(saisie).toBeFocused();
+
+  // Glisser-déposer sur la conversation : le voile, puis les cartes.
+  const depot = await page.evaluateHandle(() => {
+    const transfert = new DataTransfer();
+    transfert.items.add(new File([new Uint8Array(1_258_291)], "compte-rendu.pdf", { type: "application/pdf" }));
+    transfert.items.add(new File([new Uint8Array(21 * 1024 * 1024)], "reunion.mp4", { type: "video/mp4" }));
+    transfert.items.add(new File(["X5O!P%@AP"], "eicar.com", { type: "application/octet-stream" }));
+    return transfert;
+  });
+  const cible = page.locator(".drop-target");
+  await cible.dispatchEvent("dragenter", { dataTransfer: depot });
+  await expect(page.locator(".drop-zone")).toHaveText(
+    "Déposez les fichiers pour les envoyer dans « #général »20 Mio au plus par fichier",
+  );
+  await cible.dispatchEvent("drop", { dataTransfer: depot });
+  await expect(page.locator(".drop-zone")).toHaveCount(0);
+  await expect(fichiers.getByRole("listitem")).toHaveCount(3);
+  await expect(fichiers.getByRole("listitem").nth(0)).toContainText("compte-rendu.pdfPDF · 1,2 Mo");
+  const tropGros = fichiers.getByRole("listitem").nth(1);
+  await expect(tropGros).toContainText("Trop volumineux : 21 Mio");
+  await expect(tropGros).toHaveAttribute("title", "20 Mio au plus par fichier");
+
+  // Les fichiers partent d'abord, chacun en événement à part, puis le texte.
+  await saisie.fill("Le compte rendu de jeudi");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(fichiers).toContainText("Envoi…");
+  const conversation = page.getByRole("main");
+  await expect(conversation.locator(".attachment", { hasText: "compte-rendu.pdf" })).toBeVisible();
+  await expect(conversation.getByText("Le compte rendu de jeudi")).toBeVisible();
+  const lignes = await conversation.locator(".msg[data-id]").allTextContents();
+  const fichier = lignes.findIndex((l) => l.includes("compte-rendu.pdf"));
+  expect(fichier).toBeGreaterThanOrEqual(0);
+  expect(lignes.findIndex((l) => l.includes("Le compte rendu de jeudi"))).toBeGreaterThan(fichier);
+  // Trop volumineux ou refusé par le serveur : la carte reste, en rouge, et le fichier ne part pas.
+  await expect(fichiers.locator(".composer-file.error")).toHaveCount(2);
+  await expect(fichiers.getByRole("listitem").nth(1)).toContainText("Refusé à l’envoi");
+  await expect(conversation.locator(".attachment", { hasText: "eicar.com" })).toHaveCount(0);
+
+  // Une image collée se joint aussi (WebKit ne crée pas d'événement de collage avec des fichiers).
+  if (browserName === "chromium") {
+    await saisie.evaluate((zone) => {
+      const transfert = new DataTransfer();
+      transfert.items.add(new File(["png"], "capture.png", { type: "image/png" }));
+      zone.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfert, bubbles: true, cancelable: true }));
+    });
+    await expect(fichiers.getByRole("listitem").last()).toContainText("capture.png");
+  }
+});

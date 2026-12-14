@@ -147,6 +147,29 @@ async fn media_save(service: Service<'_>, event_id: String) -> Result<String, St
     service.inner().clone().media_save(event_id).await.map_err(fail)
 }
 
+/// Plus grande pièce jointe que le serveur accepte, en octets.
+#[tauri::command]
+async fn media_upload_limit(service: Service<'_>) -> Result<u64, String> {
+    service.upload_limit().await.map_err(fail)
+}
+
+/// Envoie un fichier joint (#146). Ses octets arrivent tels quels dans le corps
+/// de la requête, sans passer par du JSON ; sa description, en JSON, dans
+/// l'en-tête `alpaga-upload` (la page y échappe tout caractère non ASCII).
+#[tauri::command]
+async fn media_send(service: Service<'_>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("octets du fichier absents".into());
+    };
+    let upload = request
+        .headers()
+        .get("alpaga-upload")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| serde_json::from_str(value).ok())
+        .ok_or("description du fichier absente")?;
+    service.inner().clone().send_file(upload, bytes.clone()).await.map_err(fail)
+}
+
 /// Montre dans son dossier le fichier enregistré pour ce message. L'appel attend
 /// le Finder, l'Explorateur ou D-Bus : il passe hors du fil principal, comme la
 /// commande d'opener.
@@ -505,6 +528,8 @@ pub fn run() {
             media_image,
             media_save,
             media_reveal,
+            media_upload_limit,
+            media_send,
             mark_read,
             pin_link,
             set_pinned,

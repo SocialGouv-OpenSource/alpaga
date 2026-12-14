@@ -11,6 +11,18 @@ import { IS_MOBILE } from "./mobile/platform";
 
 initTheme();
 
+// Glisser-déposer (#146) : un fichier lâché hors d’une zone de dépôt ne doit
+// pas remplacer l’app par son contenu.
+const carriesFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
+window.addEventListener("dragover", (e) => {
+  if (!carriesFiles(e) || e.defaultPrevented) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+});
+window.addEventListener("drop", (e) => {
+  if (carriesFiles(e)) e.preventDefault();
+});
+
 // Téléphone : interface mobile, chargée à part (le bureau ne la télécharge pas).
 const MobileApp = lazy(() => import("./mobile/MobileApp"));
 if (IS_MOBILE) document.documentElement.classList.add("mobile");

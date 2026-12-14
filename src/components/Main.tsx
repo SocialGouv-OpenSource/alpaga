@@ -44,6 +44,7 @@ import {
 } from "./icons";
 import { BottomScroller, MessageRows } from "./Messages";
 import { Bookmarks, VisioButton } from "./Suite";
+import { DropTarget } from "./Uploads";
 import { accessLabel, Avatar, channelIntro, EmptyState, useMenu } from "./ui";
 
 function SessionBanner() {
@@ -118,7 +119,7 @@ function ChannelView({ c }: { c: Channel }) {
       {c.invited ? (
         <InviteView c={c} />
       ) : (
-        <>
+        <DropTarget draftKey={tlKey(c.id, null)} place={`« ${channelTitle(c)} »`}>
           <BottomScroller resetKey={c.id} onNearTop={() => void loadOlder(c.id, null)}>
             {atStart ? (
               <div className="intro">
@@ -147,7 +148,7 @@ function ChannelView({ c }: { c: Channel }) {
             placeholder={`Écrire dans ${channelTitle(c)}`}
             onSend={(body) => void send(c.id, null, body)}
           />
-        </>
+        </DropTarget>
       )}
     </>
   );

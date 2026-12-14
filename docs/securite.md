@@ -57,13 +57,20 @@ Deux permissions ont été retirées :
 - **Marqué comme venu d'Internet.** Comme dans les navigateurs, le fichier enregistré porte la marque des fichiers téléchargés, et le système le vérifie avant de l'ouvrir. Sur Mac, c'est l'attribut `com.apple.quarantine`, posé par Foundation comme pièce jointe d'une messagerie : Gatekeeper s'applique, et macOS note la date et l'application dans son historique des quarantaines, sans le nom du fichier ni d'adresse. Sous Windows, c'est le flux `Zone.Identifier` en zone 3 (Internet) : SmartScreen et le mode protégé d'Office s'appliquent. Linux n'a pas d'équivalent. Si la marque ne peut pas être posée (disque qui ne la garde pas), le fichier reste enregistré, comme dans les navigateurs, et le journal le signale. Essais : `saved_files_are_quarantined` (Mac), `internet_zone_stream` (partout), `saved_files_carry_the_internet_zone` (Windows seulement).
 - **Afficher dans le dossier.** Le moteur garde le chemin des fichiers enregistrés pendant la session ; la page ne le connaît pas et ne peut montrer que ceux-là. Les fichiers enregistrés restent dans Téléchargements après la déconnexion : ils appartiennent à l'agent, comme dans un navigateur.
 
+### Fichiers joints envoyés (#146)
+
+- **Choix des fichiers.** Le trombone, le glisser-déposer ou une image collée : la page ne reçoit que les fichiers que la personne a choisis. Le glisser-déposer natif de Tauri est coupé (`dragDropEnabled: false`), qui donnait à la page le chemin des fichiers : seul celui du navigateur reste, sans chemin. Un fichier lâché hors de la conversation n'est pas ouvert à la place de l'app.
+- **Transport.** La page donne les octets au moteur dans le corps de la commande `media_send`, sans passer par du JSON ; la description du fichier (nom, type, dimensions d'une image) arrive en JSON dans un en-tête, en ASCII. Le fichier reste en mémoire, jamais écrit sur le disque ; l'aperçu d'une image est une adresse `blob:`, rendue à la mémoire quand la carte part ou à la déconnexion.
+- **Limite.** Le moteur compare chaque fichier à la limite du serveur (`m.upload.size`) avant tout envoi : un fichier trop gros n'est pas téléversé. Essai : `fichier_joint_envoye_dans_le_salon`.
+- **Chiffrement.** Dans un salon chiffré, le SDK chiffre le fichier avant de le téléverser, comme dans les autres clients Matrix : le serveur ne reçoit que le fichier chiffré.
+
 ### Lien de retour de connexion
 
 À la fin de la connexion, le navigateur rouvre Alpaga par `fr.gouv.social.alpaga://sso?state=…`. Le moteur n'accepte que ce schéma, l'hôte `sso` et le code aléatoire de la connexion en cours. Ce code fait 128 bits, tirés de l'aléa du système, et ne sert qu'une fois. Tout autre lien est ignoré ; le journal note l'hôte, sans le reste de l'adresse. Ce contrôle est dans `src-tauri/src/matrix/sso.rs`, avec ses essais (#56).
 
 ### Commandes du moteur
 
-L'interface dispose de 59 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`, les trois des messages enregistrés (#101) : `saved_list`, `saved_set` et `saved_import`, et les quatre des pièces jointes (#143, #144) : `media_scan`, `media_image`, `media_save` et `media_reveal`.
+L'interface dispose de 61 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`, les trois des messages enregistrés (#101) : `saved_list`, `saved_set` et `saved_import`, et les six des pièces jointes (#143, #144, #146) : `media_scan`, `media_image`, `media_save`, `media_reveal`, `media_upload_limit` et `media_send`.
 
 - **Identifiants.** Ceux des salons, des messages et des personnes passent par les types de Matrix (`RoomId::parse`, `EventId::parse`, `UserId::parse`) avant tout usage. Le serveur vérifie ensuite les droits.
 - **Fichiers.** Aucune commande ne lit ni n'écrit un fichier choisi par la page.
