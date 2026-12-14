@@ -7,6 +7,9 @@
 //!   légendes) et les commentaires. Seule l'orientation est gardée, dans un
 //!   EXIF réduit à elle : sans elle, une photo prise en portrait arriverait
 //!   couchée. Le profil de couleur et le reste de l'image ne changent pas.
+//!   Rien ne part après la fin de l'image (`FF D9`) : les « photos animées »
+//!   y mettent une vidéo, avec son et parfois position, et les images
+//!   secondaires (MPF) leurs propres métadonnées.
 //! - **PNG** : les morceaux `eXIf` (sauf l'orientation, gardée de même),
 //!   `tEXt`, `zTXt` et `iTXt`.
 //! - **WebP** : les morceaux `EXIF` et `XMP `. Les navigateurs n'y lisent pas
@@ -107,9 +110,9 @@ fn jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
                 pos += 2;
                 continue;
             }
-            // Fin de l'image avant son début : rien de plus à trier.
+            // Fin de l'image : ce qui suit ne part pas.
             0xD9 => {
-                out.extend_from_slice(&bytes[pos..]);
+                out.extend_from_slice(&bytes[pos..pos + 2]);
                 break;
             }
             _ => {}
@@ -137,10 +140,20 @@ fn jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
             out.extend_from_slice(segment);
         }
         pos = end;
-        // Début de l'image : la suite est copiée telle quelle.
+        // Début d'une passe : ses données compressées, jusqu'au marqueur
+        // suivant (autre passe d'un JPEG progressif, ou fin de l'image). Sans
+        // marqueur, fichier tronqué : le reste part tel quel.
         if marker == 0xDA {
-            out.extend_from_slice(&bytes[pos..]);
-            break;
+            match next_marker(bytes, pos) {
+                Some(at) => {
+                    out.extend_from_slice(&bytes[pos..at]);
+                    pos = at;
+                }
+                None => {
+                    out.extend_from_slice(&bytes[pos..]);
+                    break;
+                }
+            }
         }
     }
     if let (Some(at), Some(orientation)) = (exif_at, orientation.filter(|value| *value != 1)) {
@@ -150,6 +163,21 @@ fn jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
         out.splice(at..at, segment);
     }
     Some(out)
+}
+
+/// Position du prochain marqueur dans des données compressées. Un `FF` y est
+/// suivi de `00` (un octet `FF` des données), de `FF` (remplissage) ou d'un
+/// `RSTn` ; tout autre octet en fait un marqueur.
+fn next_marker(bytes: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
+    loop {
+        let found = at + bytes.get(at..)?.iter().position(|&byte| byte == 0xFF)?;
+        match *bytes.get(found + 1)? {
+            0x00 | 0xD0..=0xD7 => at = found + 2,
+            0xFF => at = found + 1,
+            _ => return Some(found),
+        }
+    }
 }
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -214,14 +242,29 @@ fn webp(bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let declared = usize::try_from(u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?)).ok()?;
-    let riff_end = declared.checked_add(8)?.min(bytes.len());
-    let mut chunks = Vec::with_capacity(bytes.len());
+    // La taille déclarée tient dans le fichier et laisse la place d'un morceau
+    // au moins ; sinon, fichier abîmé : il part tel quel.
+    let riff_end = declared.checked_add(8)?;
+    if riff_end < 20 || riff_end > bytes.len() {
+        return None;
+    }
+    let mut chunks = Vec::with_capacity(riff_end);
     let mut pos = 12;
     while pos < riff_end {
-        let size = usize::try_from(u32::from_le_bytes(bytes.get(pos + 4..pos + 8)?.try_into().ok()?)).ok()?;
-        // Un morceau de taille impaire est suivi d'un octet de bourrage.
-        let end = pos.checked_add(8)?.checked_add(size)?.checked_add(size & 1)?.min(riff_end);
-        let chunk = bytes.get(pos..end)?;
+        let data = pos.checked_add(8)?;
+        if data > riff_end {
+            return None;
+        }
+        let size = usize::try_from(u32::from_le_bytes(bytes.get(pos + 4..data)?.try_into().ok()?)).ok()?;
+        let end = data.checked_add(size)?;
+        // Un morceau qui déborde : fichier abîmé, il part tel quel.
+        if end > riff_end {
+            return None;
+        }
+        // Un morceau de taille impaire est suivi d'un octet de bourrage, qui
+        // manque parfois au dernier.
+        let end = end.checked_add(size & 1)?.min(riff_end);
+        let chunk = &bytes[pos..end];
         match &chunk[..4] {
             b"EXIF" | b"XMP " => {}
             b"VP8X" if chunk.len() > 8 => {
@@ -392,6 +435,186 @@ mod tests {
         ]);
         let sent = without_metadata("image/webp", photo);
         assert_eq!(sent, riff(vec![vp8x(0x10), chunk(b"VP8L", b"image")]));
+    }
+
+    /// Une « photo animée » : après la fin de l'image (`FF D9`), une seconde
+    /// image avec son EXIF, puis une vidéo. Rien de cela ne part.
+    #[test]
+    fn jpeg_rien_apres_la_fin_de_l_image() {
+        let photo = phone_jpeg(true, 6);
+        let trailer = [phone_jpeg(false, 3), b"\0\0\0\x18ftypmp42 video GPS48N".to_vec()].concat();
+        let sent = without_metadata("image/jpeg", [photo.clone(), trailer].concat());
+        assert_eq!(sent, without_metadata("image/jpeg", photo));
+        assert!(sent.ends_with(&[0xFF, 0xD9]));
+        assert!(!contains(&sent, b"GPS48N") && !contains(&sent, b"ftyp"));
+    }
+
+    /// JPEG progressif : plusieurs passes, séparées par d'autres segments. La
+    /// fin de l'image est le marqueur `FF D9`, pas deux octets d'une table.
+    #[test]
+    fn jpeg_progressif_garde_toutes_ses_passes() {
+        let photo = [
+            vec![0xFF, 0xD8],
+            segment(0xDA, b"\0\x01\x01\0"),
+            // Un octet FF des données (FF 00), un RST3, du remplissage.
+            b"passe 1 \xFF\0 \xFF\xD3 \xFF\xFF".to_vec(),
+            segment(0xC4, b"\x10table \xFF\xD9 de Huffman"),
+            segment(0xDA, b"\0\x01\x02\0"),
+            b"passe 2".to_vec(),
+            vec![0xFF, 0xD9],
+        ]
+        .concat();
+        assert_eq!(without_metadata("image/jpeg", photo.clone()), photo);
+    }
+
+    // Essais de robustesse proposés par QUALITE (relecture de #365) : aucune
+    // entrée ne doit faire paniquer le moteur, qui s'arrêterait (`panic = "abort"`).
+
+    fn sample_png() -> Vec<u8> {
+        [
+            PNG_SIGNATURE.to_vec(),
+            png_chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]),
+            png_chunk(b"eXIf", &phone_exif(false, 3)),
+            png_chunk(b"tEXt", b"Comment\0GPS48N"),
+            png_chunk(b"IDAT", b"image"),
+            png_chunk(b"IEND", b""),
+        ]
+        .concat()
+    }
+
+    fn webp_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut chunk = [kind.as_slice(), &u32::try_from(data.len()).unwrap().to_le_bytes(), data].concat();
+        if data.len() % 2 == 1 {
+            chunk.push(0);
+        }
+        chunk
+    }
+
+    fn sample_webp() -> Vec<u8> {
+        let body = [
+            webp_chunk(b"VP8X", &[0x1C, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            webp_chunk(b"VP8L", b"image"),
+            webp_chunk(b"EXIF", &phone_exif(false, 6)),
+            webp_chunk(b"XMP ", b"<x:xmpmeta>GPS48N</x:xmpmeta>"),
+        ]
+        .concat();
+        [b"RIFF".as_slice(), &u32::try_from(4 + body.len()).unwrap().to_le_bytes(), b"WEBP", &body].concat()
+    }
+
+    /// Lance `without_metadata` sans laisser une panique arrêter l'essai : `Err` la décrit.
+    fn tries(mime: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        let bytes = bytes.to_vec();
+        let mime = mime.to_owned();
+        std::panic::catch_unwind(move || without_metadata(&mime, bytes)).map_err(|e| {
+            e.downcast_ref::<String>()
+                .cloned()
+                .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default()
+        })
+    }
+
+    /// La taille RIFF déclarée coupe la tête d'un morceau : le fichier part
+    /// tel quel, sans panique.
+    #[test]
+    fn webp_riff_plus_court_que_le_contenu() {
+        for declared in [5u32, 7] {
+            let mut photo = sample_webp();
+            photo[4..8].copy_from_slice(&declared.to_le_bytes());
+            assert_eq!(tries("image/webp", &photo), Ok(photo));
+        }
+    }
+
+    #[test]
+    fn troncatures() {
+        let mut panics = Vec::new();
+        for (mime, photo) in
+            [("image/jpeg", phone_jpeg(true, 6)), ("image/png", sample_png()), ("image/webp", sample_webp())]
+        {
+            for cut in 0..=photo.len() {
+                if let Err(e) = tries(mime, &photo[..cut]) {
+                    panics.push(format!("{mime} coupé à {cut} : {e}"));
+                }
+            }
+        }
+        assert!(panics.is_empty(), "{} paniques, dont : {:?}", panics.len(), &panics[..panics.len().min(5)]);
+    }
+
+    #[test]
+    fn octets_alteres() {
+        // Générateur xorshift : les mêmes altérations à chaque essai, sans dépendance.
+        let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut panics = Vec::new();
+        for (mime, photo) in
+            [("image/jpeg", phone_jpeg(false, 6)), ("image/png", sample_png()), ("image/webp", sample_webp())]
+        {
+            for _ in 0..20_000 {
+                let mut bytes = photo.clone();
+                for _ in 0..(1 + next() % 4) {
+                    let at = (next() as usize) % bytes.len();
+                    bytes[at] = next() as u8;
+                }
+                if let Err(e) = tries(mime, &bytes) {
+                    panics.push(format!("{mime} : {e}"));
+                }
+            }
+        }
+        panics.sort();
+        panics.dedup();
+        assert!(panics.is_empty(), "{} paniques distinctes : {:?}", panics.len(), &panics[..panics.len().min(5)]);
+    }
+
+    #[test]
+    fn longueurs_incoherentes_et_morceaux_vides() {
+        let mut panics = Vec::new();
+        let mut check = |what: &str, mime: &str, bytes: Vec<u8>| {
+            if let Err(e) = tries(mime, &bytes) {
+                panics.push(format!("{what} : {e}"));
+            }
+        };
+        // JPEG : longueurs 0, 1, 2 et 0xFFFF ; APP1 « Exif » vide ; IFD hors des données.
+        for len in [0u16, 1, 2, 0xFFFF] {
+            let photo = [vec![0xFF, 0xD8, 0xFF, 0xE1], len.to_be_bytes().to_vec(), b"Exif\0\0".to_vec()].concat();
+            check(&format!("jpeg longueur {len}"), "image/jpeg", photo);
+        }
+        let empty_exif =
+            [vec![0xFF, 0xD8], segment(0xE1, b"Exif\0\0"), segment(0xDA, b"\0"), vec![0xFF, 0xD9]].concat();
+        check("jpeg exif vide", "image/jpeg", empty_exif);
+        let far_ifd =
+            [vec![0xFF, 0xD8], segment(0xE1, b"Exif\0\0MM\0\x2a\xff\xff\xff\xf0"), segment(0xDA, b"\0")].concat();
+        check("jpeg ifd au loin", "image/jpeg", far_ifd);
+        check("jpeg 0xFF à la fin", "image/jpeg", vec![0xFF, 0xD8, 0xFF, 0xFF, 0xFF]);
+        // PNG : longueur énorme, eXIf vide.
+        check("png longueur max", "image/png", [PNG_SIGNATURE.to_vec(), vec![0xFF; 4], b"IHDR".to_vec()].concat());
+        let empty_png_exif = [PNG_SIGNATURE.to_vec(), png_chunk(b"eXIf", b""), png_chunk(b"IEND", b"")].concat();
+        check("png exif vide", "image/png", empty_png_exif);
+        // WebP : tailles déclarées incohérentes, morceaux vides.
+        for declared in [0u32, 3, 4, 5, 7, 11, u32::MAX] {
+            let mut photo = sample_webp();
+            photo[4..8].copy_from_slice(&declared.to_le_bytes());
+            check(&format!("webp riff {declared}"), "image/webp", photo);
+        }
+        let body = [webp_chunk(b"VP8X", b""), webp_chunk(b"EXIF", b""), webp_chunk(b"VP8L", b"x")].concat();
+        let empty_chunks =
+            [b"RIFF".as_slice(), &u32::try_from(4 + body.len()).unwrap().to_le_bytes(), b"WEBP", &body].concat();
+        check("webp morceaux vides", "image/webp", empty_chunks);
+        assert!(panics.is_empty(), "{panics:#?}");
+    }
+
+    /// Une taille RIFF de 0 à 4 ne laisse la place d'aucun morceau : le
+    /// fichier part tel quel, et pas un WebP vide à la place de l'image.
+    #[test]
+    fn webp_sans_place_pour_un_morceau_tel_quel() {
+        for declared in [0u32, 3, 4, 11] {
+            let mut photo = sample_webp();
+            photo[4..8].copy_from_slice(&declared.to_le_bytes());
+            assert_eq!(without_metadata("image/webp", photo.clone()), photo, "taille déclarée {declared}");
+        }
     }
 
     #[test]
