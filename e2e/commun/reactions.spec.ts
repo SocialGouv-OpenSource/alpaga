@@ -137,3 +137,65 @@ test("téléphone, clavier ouvert : la feuille et les résultats restent au-dess
   const anneau = await page.evaluate(() => document.activeElement?.matches(":focus-visible") ?? false);
   expect(anneau, `focus sur ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`).toBe(false);
 });
+
+/** Appui long sur le dernier message de #général, « Plus de réactions », puis « coeur » dans la recherche. */
+async function chercherDansLaFeuille(page: Page) {
+  const message = await dernierMessage(page, true);
+  const cadre = await message.boundingBox();
+  if (!cadre) throw new Error("message invisible");
+  await page.mouse.move(cadre.x + 30, cadre.y + 10);
+  await page.mouse.down();
+  const feuille = page.getByRole("dialog", { name: "Actions du message" });
+  await expect(feuille).toBeVisible();
+  await page.mouse.up();
+  await feuille.getByRole("button", { name: "Plus de réactions" }).tap();
+  const selecteur = feuille.getByRole("dialog", { name: "Réagir avec un emoji" });
+  await selecteur.getByRole("combobox", { name: "Rechercher un emoji" }).tap();
+  await page.keyboard.type("coeur");
+  return { feuille, premier: selecteur.getByRole("option").first() };
+}
+
+test("téléphone, clavier ouvert : la feuille perd la marge de la barre d'accueil (#304)", async ({ page, depart, isMobile }) => {
+  test.skip(!isMobile, "le clavier du téléphone");
+  await ouvrirDemo(page, depart);
+  // La barre d'accueil de l'iPhone : 34 px sous la feuille, clavier fermé.
+  await page.addStyleTag({ content: ":root { --sab: 34px !important; }" });
+  const { feuille } = await chercherDansLaFeuille(page);
+  const marge = () => feuille.evaluate((el) => getComputedStyle(el).paddingBottom);
+  expect(await marge()).toBe("42px");
+  // Le clavier s'ouvre : la page rétrécit, comme sur l'iPhone.
+  const taille = page.viewportSize();
+  if (!taille) throw new Error("taille inconnue");
+  await page.setViewportSize({ width: taille.width, height: taille.height - 330 });
+  await expect(page.locator("html")).toHaveClass(/\bkeyboard\b/);
+  await expect.poll(marge).toBe("8px");
+});
+
+test("téléphone, WebView sans focusVisible : pas d'anneau avant une touche du clavier (#304)", async ({
+  page,
+  depart,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "la feuille du téléphone");
+  // Comme la WebView d'Android de l'émulateur (Chrome 133) : focus() ignore l'option focusVisible.
+  await page.addInitScript(() => {
+    const focus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (options?: FocusOptions) {
+      focus.call(this, { preventScroll: options?.preventScroll });
+    };
+  });
+  await ouvrirDemo(page, depart);
+  const { feuille, premier } = await chercherDansLaFeuille(page);
+  await premier.tap();
+  await expect(feuille).toBeHidden();
+  const focus = () =>
+    page.evaluate(() => {
+      const el = document.activeElement;
+      return el ? { anneau: el.matches(":focus-visible"), trait: getComputedStyle(el).outlineStyle } : null;
+    });
+  // Le navigateur garde l'indication du clavier, mais l'anneau ne se dessine pas…
+  expect(await focus()).toEqual({ anneau: true, trait: "none" });
+  // … jusqu'à la prochaine touche du clavier.
+  await page.keyboard.press("Shift");
+  expect(await focus()).toEqual({ anneau: true, trait: "solid" });
+});

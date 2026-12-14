@@ -1023,6 +1023,11 @@ html.mobile .toast {
   user-select: none;
   -webkit-touch-callout: none;
 }
+/* Clavier ouvert (recherche du sélecteur d’emoji) : il cache la barre d’accueil, dont la
+   marge ne sert plus. Une rangée de résultats de plus tient au-dessus (#304). */
+html.keyboard .m-sheet {
+  padding-bottom: 8px;
+}
 .m-sheet-grip {
   width: 36px;
   height: 5px;

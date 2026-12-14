@@ -318,6 +318,12 @@ button:disabled {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* Focus rendu après un choix au doigt, là où focus({ focusVisible: false }) ne suffit pas :
+   pas d’anneau jusqu’à la prochaine touche du clavier (#304). Il l’emporte sur les anneaux
+   propres à un élément. */
+.quiet-focus:focus-visible {
+  outline: none !important;
+}
 /* Liens d'évitement (RGAA 12.7) : au-dessus de la fenêtre jusqu'à ce qu'ils aient le focus. */
 .skip-links a {
   position: fixed;
