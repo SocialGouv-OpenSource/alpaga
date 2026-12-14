@@ -433,7 +433,7 @@ fn encrypted_body(key: Curve25519PublicKey, file: &EncryptedFile) -> Result<Encr
     let plain = serde_json::to_vec(&Plain { file })?;
     let message = PkEncryption::from_key(key)
         .encrypt(&plain)
-        .map_err(|error| anyhow!("chiffrement pour l'antivirus : {error}"))?;
+        .map_err(|error| anyhow!("chiffrement pour l'antivirus\u{a0}: {error}"))?;
     Ok(EncryptedBody {
         ciphertext: base64_encode(&message.ciphertext),
         mac: base64_encode(&message.mac),

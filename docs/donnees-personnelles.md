@@ -2,12 +2,12 @@
 
 Ce qu’Alpaga traite, où, et qui peut le voir. Page interne, pour l’équipe et pour un avis éventuel du délégué à la protection des données.
 
-Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications push sur iPhone de #54, pas encore fusionnées. Elle est à revoir à chaque changement de ce qui sort de l’appareil. Le détail de la connexion, de la session et de la base locale est dans [`connexion-et-donnees.md`](connexion-et-donnees.md).
+Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications push sur iPhone de #54, pas encore fusionnées, et les messages enregistrés de #101 et #26 (2026-12-14). Elle est à revoir à chaque changement de ce qui sort de l’appareil. Le détail de la connexion, de la session et de la base locale est dans [`connexion-et-donnees.md`](connexion-et-donnees.md).
 
 ## En bref
 
 - Alpaga est un client de Tchap. Les comptes, les salons et les messages sont sur les serveurs de Tchap, comme avec les applis officielles. Alpaga n’a aucun serveur qui les reçoive.
-- Sur l’appareil, la session est confiée au système et la base locale est chiffrée. Restent lisibles : les messages enregistrés (#101), les avatars en cache, quelques réglages et les notifications affichées.
+- Sur l’appareil, la session est confiée au système et la base locale est chiffrée. Restent lisibles : les avatars en cache, quelques réglages et les notifications affichées.
 - Pour le push sur iPhone, une passerelle d’Alpaga hébergée chez Cloudflare, puis Apple, voient des identifiants techniques et l’heure de chaque notification. Ils ne voient jamais le texte, l’auteur ni le nom du salon.
 - Il n’y a aucune statistique d’usage, aucun rapport d’erreur, aucun service tiers.
 
@@ -15,8 +15,8 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 
 | Où | Quoi | Durée |
 | --- | --- | --- |
-| Appareil de l’agent | Session ; base locale chiffrée (salons, messages reçus, clés) ; réglages et messages enregistrés de l’interface ; notifications ; journaux | Jusqu’à la déconnexion. Les messages enregistrés, les avatars en cache, les réglages et les notifications restent après |
-| Serveurs de Tchap | Ce que traite tout client Tchap : compte, salons, messages (chiffrés de bout en bout dans les salons chiffrés), accusés de lecture, appareils. Sur iPhone, l’abonnement push | Selon Tchap |
+| Appareil de l’agent | Session ; base locale chiffrée (salons, messages reçus, clés, messages enregistrés) ; réglages de l’interface ; notifications ; journaux | Jusqu’à la déconnexion. Les avatars en cache, les réglages et les notifications restent après |
+| Serveurs de Tchap | Ce que traite tout client Tchap : compte, salons, messages (chiffrés de bout en bout dans les salons chiffrés), accusés de lecture, appareils. Sur iPhone, l’abonnement push. La liste des messages enregistrés, sans leur texte (#26) | Selon Tchap. La liste des messages enregistrés reste après la déconnexion |
 | Passerelle push, chez Cloudflare (iPhone) | Jeton de l’iPhone, identifiants du salon et du message, nombre de non-lus | La passerelle ne garde rien. Les journaux de Cloudflare, sans le contenu des requêtes, sont gardés 7 jours au plus |
 | Apple (APNs, iPhone) | Jeton de l’iPhone, identifiants du salon et du message, nombre de non-lus, texte fixe « Nouveau message » | Selon Apple |
 | Google (FCM) | Rien : Alpaga n’a pas de push sur Android | — |
@@ -25,13 +25,13 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 
 | Donnée | Où | Protection | Effacée |
 | --- | --- | --- | --- |
-| Session : adresse du serveur, identifiants du compte et de l’appareil, jetons d’accès, phrase de passe de la base locale | Trousseau (Mac, iPhone), gestionnaire d’identification (Windows), fichier du dossier privé de l’app (Android) | Celle du système. Sur Android, le fichier est chiffré par une clé du Keystore | À la déconnexion |
+| Session : adresse du serveur, identifiants du compte et de l’appareil, jetons d’accès, phrase de passe de la base locale | Trousseau (Mac, iPhone), gestionnaire d’identification (Windows), trousseau du bureau par Secret Service (Linux), fichier du dossier privé de l’app (Android) | Celle du système. Sur Android, le fichier est chiffré par une clé du Keystore | À la déconnexion |
 | Base locale du SDK : salons, membres, messages reçus, clés de chiffrement, avatars, pièces jointes reçues (cache des médias du SDK) | Dossier de données de l’app. Sur iPhone, dossier du groupe d’apps, que l’extension de notification lit aussi pour déchiffrer les messages (#124) | Contenus chiffrés, mais pas la structure des fichiers | À la déconnexion |
-| Messages enregistrés : texte, auteur, salon | Stockage local de la WebView | Aucune | Restent après la déconnexion (#101) |
+| Messages enregistrés : texte, auteur, salon, date | Base locale du compte | Chiffrés, par une clé protégée par la phrase de passe de la session (#101) | À la déconnexion |
 | Avatars affichés | Cache disque de la WebView | Aucune | Restent après la déconnexion (#148) |
 | Réglages : thème, dernier serveur choisi, sections repliées, filtre des fils | Stockage local de la WebView | Aucune | Restent après la déconnexion (#148) |
 | Notifications : nom du salon ou de l’auteur et, par défaut, le début du message (200 caractères au plus) | Centre de notifications du système | Celle du système | Par l’agent ou par le système |
-| Journaux du moteur : erreurs et étapes, parfois l’identifiant d’un salon. Ni jeton, ni clé, ni texte de message | Sortie standard (Mac, Windows), journal du système (iPhone), logcat (Android) | Celle du système | Selon le système |
+| Journaux du moteur : erreurs et étapes, parfois l’identifiant d’un salon. Ni jeton, ni clé, ni texte de message | Sortie standard (Mac, Windows, Linux), journal du système (iPhone), logcat (Android) | Celle du système | Selon le système |
 | Pièces jointes enregistrées (#144) | Dossier Téléchargements, marquées comme venues d’Internet | Aucune | Restent après la déconnexion : c’est à l’agent de les supprimer |
 | Mac : historique des quarantaines de macOS, avec la date, l’application et le type de chaque pièce jointe enregistrée, sans nom de fichier ni adresse | Base `QuarantineEventsV2` du système | Celle du système | Par le système |
 
@@ -40,21 +40,23 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 ### Sauvegardes
 
 - **Android** : rien de l’app n’entre dans les sauvegardes, ni dans les transferts vers un autre téléphone.
-- **iPhone** : la base locale (dossier `stores`) est exclue des sauvegardes, iCloud ou sur ordinateur (#198). La session reste dans le trousseau, réservée à cet iPhone (#124) : elle ne passe sur aucun autre appareil, même par une sauvegarde restaurée. Sur un nouvel iPhone, il faut se reconnecter. Le stockage de la WebView, messages enregistrés compris, entre encore dans les sauvegardes.
-- **Mac** : si Time Machine est actif, il sauvegarde le dossier de données (contenus chiffrés) et celui de la WebView, messages enregistrés compris.
+- **iPhone** : la base locale (dossier `stores`) est exclue des sauvegardes, iCloud ou sur ordinateur (#198). La session reste dans le trousseau, réservée à cet iPhone (#124) : elle ne passe sur aucun autre appareil, même par une sauvegarde restaurée. Sur un nouvel iPhone, il faut se reconnecter. Le stockage de la WebView (réglages) entre encore dans les sauvegardes.
+- **Mac** : si Time Machine est actif, il sauvegarde le dossier de données (contenus chiffrés, messages enregistrés compris) et celui de la WebView.
 - **Windows** : Alpaga ne prévoit rien. Tout dépend des sauvegardes du poste.
+- **Linux** : de même, tout dépend des sauvegardes du poste.
 
 ## Vers les serveurs de Tchap
 
 Alpaga parle au serveur Tchap du compte, choisi à la connexion. Pour retrouver une personne par son adresse e-mail, il parle aussi au serveur d’identité de Tchap. Il y envoie ce qu’envoie un client Tchap :
 
-- **Connexion** : elle se fait dans le navigateur, sur la page du serveur. Alpaga ne voit pas le mot de passe. Dans la liste des appareils du compte, l’appareil créé s’appelle « Alpaga (Mac) », « Alpaga (Windows) », « Alpaga (iOS) » ou « Alpaga (Android) ».
+- **Connexion** : elle se fait dans le navigateur, sur la page du serveur. Alpaga ne voit pas le mot de passe. Dans la liste des appareils du compte, l’appareil créé s’appelle « Alpaga (Mac) », « Alpaga (Windows) », « Alpaga (Linux) », « Alpaga (iOS) » ou « Alpaga (Android) ».
 - **Messages** : ce que l’agent écrit ou fait dans un salon. Dans un salon chiffré, le serveur ne lit pas le contenu. Il voit qui écrit, où, quand, la taille, et à quel message se rattache une réaction, une modification ou une réponse dans un fil. Alpaga n’envoie pas encore de pièce jointe, et il ne télécharge que les avatars.
 - **Lecture** : les accusés de lecture sont publics. Les membres d’un salon voient jusqu’où l’agent a lu, comme dans Tchap. Alpaga n’envoie pas l’indication « en train d’écrire ».
 - **Profil** :
   - la photo choisie, recadrée et réduite sur l’appareil ;
   - la « liste rouge » de Tchap (`im.vector.hide_profile`), qui retire le compte de l’annuaire.
 - **Sections de la barre latérale** : leurs noms et les salons rangés, dans les données du compte, au format de Tchap web (`im.vector.web.settings` et étiquettes des salons).
+- **Messages enregistrés** (#26) : la liste, dans les données du compte (`fr.gouv.social.alpaga.saved_messages`), pour la retrouver sur tous les appareils. Pour chaque message, seulement les identifiants du salon, du message et de son fil : ni texte, ni auteur. Ces données ne sont pas chiffrées sur le serveur, qui voit donc quels messages l’agent a enregistrés. Elles restent après la déconnexion, jusqu’à leur retrait dans Alpaga. Un message enregistré sur un autre appareil est relu dans son salon, comme tout message chargé.
 - **Recherche d’une personne** : le texte tapé part vers l’annuaire du serveur. Une adresse e-mail part :
   - hachée (SHA-256, avec le sel donné par le serveur) vers le serveur d’identité, pour trouver le compte ;
   - si ce serveur ne répond pas, vers l’annuaire, sous la forme d’un identifiant Tchap (« @ » devenu « - ») ;
@@ -104,9 +106,9 @@ L’abonnement demande au serveur le format `event_id_only`. Le serveur n’envo
 
 ## Limites connues
 
-- Les messages enregistrés sont gardés en clair, même après la déconnexion (#101).
+- La liste des messages enregistrés (identifiants des salons et des messages) est dans les données du compte, que le serveur ne chiffre pas (#26).
 - Après la déconnexion, la WebView garde aussi les avatars en cache et les réglages (#148).
-- Sur iPhone, le stockage de la WebView, messages enregistrés compris, entre dans les sauvegardes.
+- Sur iPhone, le stockage de la WebView (réglages) entre dans les sauvegardes.
 - La base locale chiffre les contenus, pas le fichier entier.
 - Par défaut, les notifications montrent le début du message, qui reste dans le centre de notifications du système. Le réglage « Montrer le texte des messages », dans la fenêtre Notifications, l’enlève.
 

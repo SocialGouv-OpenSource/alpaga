@@ -68,6 +68,36 @@ test("sélecteur d'emoji : un clic sur un emoji l'insère à la place du curseur
   await expect(saisie).toHaveValue("a😀b");
 });
 
+test("téléphone : le focus entre dans le sélecteur sans ouvrir le clavier, Échap le rend au bouton (#320)", async ({
+  page,
+  depart,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "au bureau, la recherche prend le focus : essais précédents");
+  await ouvrirDemo(page, depart);
+  const { zone } = await saisieDeGeneral(page, isMobile);
+  // La saisie a le focus, clavier ouvert : le sélecteur le prend, et le clavier se ferme.
+  const bouton = zone.getByRole("button", { name: "Insérer un emoji" });
+  await bouton.tap();
+  const selecteur = page.getByRole("dialog", { name: "Emoji" });
+  await expect(selecteur).toBeVisible();
+  // Le cadre a le focus : un lecteur d'écran annonce la fenêtre, et aucun champ n'ouvre le clavier.
+  await expect(selecteur).toBeFocused();
+  // Échap, d'un clavier branché, le ferme où que soit le focus dedans.
+  await page.keyboard.press("Tab");
+  await expect(selecteur.getByRole("combobox", { name: "Rechercher un emoji" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(selecteur).toBeHidden();
+  await expect(bouton).toBeFocused();
+  await expect(bouton).toHaveAttribute("aria-expanded", "false");
+  // Rouvert, puis Échap depuis le cadre.
+  await bouton.press("Enter");
+  await expect(selecteur).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(selecteur).toBeHidden();
+  await expect(bouton).toBeFocused();
+});
+
 test("codes :nom: : suggestions pendant la frappe, et un code complet devient son emoji (#286)", async ({ page, depart, isMobile }) => {
   await ouvrirDemo(page, depart);
   const { saisie } = await saisieDeGeneral(page, isMobile);
@@ -100,4 +130,52 @@ test("codes :nom: : suggestions pendant la frappe, et un code complet devient so
     await page.keyboard.type("u");
     await expect(liste).toBeHidden();
   }
+});
+
+test("emoji, raccourci et mention insérés comme une frappe, que le clavier du téléphone suit (#298)", async ({
+  page,
+  depart,
+  isMobile,
+}) => {
+  await ouvrirDemo(page, depart);
+  const { saisie } = await saisieDeGeneral(page, isMobile);
+  // Une insertion par l'édition du navigateur s'annonce par un événement « input », comme
+  // une frappe : le clavier d'iOS le suit pour sa barre de suggestions. Écrire la valeur
+  // directement ne l'émet pas, et iOS gardait l'ancien mot.
+  await saisie.evaluate((el) => {
+    const w = window as unknown as { insertions: string[] };
+    w.insertions = [];
+    el.addEventListener("input", (e) => {
+      const frappe = e as InputEvent;
+      // Plus d'une unité de texte : pas une touche tapée ici (rien que de l'ASCII), mais une insertion.
+      if (frappe.inputType === "insertText" && (frappe.data ?? "").length > 1) w.insertions.push(frappe.data ?? "");
+    });
+  });
+  const insertions = () => page.evaluate(() => (window as unknown as { insertions: string[] }).insertions);
+
+  await page.keyboard.type("Bravo :pou");
+  const emojis = page.getByRole("listbox", { name: "Emojis" });
+  await expect(emojis.getByRole("option").first()).toHaveAccessibleName(/^pouce vers le haut/i);
+  if (isMobile) await emojis.getByRole("option").first().tap();
+  else await page.keyboard.press("Enter");
+  await expect(saisie).toHaveValue("Bravo 👍 ");
+
+  // Raccourci, puis Retour arrière qui rend le texte tapé (#258).
+  await page.keyboard.type(":) ");
+  await expect(saisie).toHaveValue("Bravo 👍 🙂 ");
+  await page.keyboard.press("Backspace");
+  await expect(saisie).toHaveValue("Bravo 👍 :) ");
+
+  await page.keyboard.type("@soph");
+  const personnes = page.getByRole("listbox", { name: "Personnes à mentionner" });
+  const sophie = personnes.getByRole("option", { name: /Sophie Martin/ });
+  if (isMobile) await sophie.tap();
+  else await sophie.click();
+  await expect(personnes).toBeHidden();
+  await expect(saisie).toHaveValue("Bravo 👍 :) @Sophie Martin ");
+  await expect(saisie).toBeFocused();
+  expect(await insertions()).toEqual(["👍 ", "🙂", ":)", "@Sophie Martin "]);
+  // La frappe continue derrière la mention.
+  await page.keyboard.type("merci");
+  await expect(saisie).toHaveValue("Bravo 👍 :) @Sophie Martin merci");
 });

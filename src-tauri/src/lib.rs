@@ -17,6 +17,8 @@ mod notifications;
 mod refresh;
 mod sections;
 mod storage;
+#[cfg(test)]
+mod typographie_tests;
 
 use std::sync::Arc;
 
@@ -354,7 +356,7 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .windows
         .iter()
         .find(|w| w.label == "main")
-        .ok_or("fenêtre « main » absente de tauri.conf.json")?;
+        .ok_or("fenêtre «\u{a0}main\u{a0}» absente de tauri.conf.json")?;
     let builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
@@ -542,7 +544,8 @@ pub fn run() {
             matrix::edits::message_redact,
             matrix::edits::room_rights,
             matrix::saved::saved_list,
-            matrix::saved::saved_set,
+            matrix::saved::saved_add,
+            matrix::saved::saved_remove,
             matrix::saved::saved_import,
         ])
         .build(tauri::generate_context!())
