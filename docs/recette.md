@@ -112,6 +112,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Android : le bouton Retour ferme la page du dessus, puis met Alpaga en arrière-plan sans le quitter.
 - [ ] Les boutons de la zone de saisie, répartis sur sa largeur, et les catégories du sélecteur d’emoji se touchent sans erreur (#321).
 - [ ] iPhone, clavier ouvert : la recherche du sélecteur de la feuille d’actions (appui long, « Plus de réactions ») montre une rangée de plus, sans vide en bas (#304).
+- [ ] iPhone réglé en français : les menus dessinés par le système sont en français, dont le choix du trombone (« Photothèque », « Prendre une photo », « Choisir un fichier »), l’appareil photo et le menu Copier-Coller (#382).
 
 ### Accessibilité
 
