@@ -11,6 +11,10 @@ export function formatMib(bytes: number): string {
   return `${String(shown).replace(".", ",")} Mio`;
 }
 
+/** Plafond appliqué tant que le serveur n’a pas donné sa limite : sans lui, un
+ * fichier de plusieurs Go serait lu en entier avant que le moteur ne le refuse. */
+export const FALLBACK_UPLOAD_LIMIT = 100 * 1024 * 1024;
+
 /** Images dont la page montre un aperçu et lit les dimensions. */
 export const PREVIEWABLE = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 

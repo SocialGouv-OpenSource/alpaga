@@ -25,7 +25,7 @@ use matrix_sdk::{
         mocks::MatrixMockServer,
         wiremock::{
             Mock, ResponseTemplate,
-            matchers::{any, method, path, path_regex},
+            matchers::{any, body_bytes, header, method, path, path_regex},
         },
     },
 };
@@ -569,7 +569,8 @@ async fn piece_jointe_enregistree_dans_telechargements() {
 
 /// Un fichier joint part en événement à part, avec son nom, son type et sa
 /// taille, et une image avec ses dimensions ; l'avancée arrive à la page. Un
-/// fichier plus gros que la limite du serveur n'est même pas téléversé.
+/// fichier plus gros que la limite du serveur n'est même pas téléversé. Un
+/// SVG part en fichier quelconque, et une photo sans ses métadonnées (#365).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fichier_joint_envoye_dans_le_salon() {
     let server = MatrixMockServer::new().await;
@@ -620,6 +621,64 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .named("événement de l'image")
         .mount()
         .await;
+    server
+        .mock_upload()
+        .expect_mime_type("application/octet-stream")
+        .ok(mxc_uri!("mxc://example.org/logo"))
+        .mock_once()
+        .named("SVG téléversé comme fichier")
+        .mount()
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.file",
+            "body": "logo.svg",
+            "url": "mxc://example.org/logo",
+            "info": { "mimetype": "application/octet-stream" },
+        }))
+        .ok(event_id!("$logo"))
+        .mock_once()
+        .named("événement du SVG, en fichier")
+        .mount()
+        .await;
+    // Une photo avec son EXIF, position comprise : elle part sans lui.
+    let segment = |marker: u8, payload: &[u8]| {
+        let len = u16::try_from(payload.len() + 2).unwrap();
+        [[0xFF, marker].as_slice(), &len.to_be_bytes(), payload].concat()
+    };
+    let photo = [
+        vec![0xFF, 0xD8],
+        segment(0xE1, b"Exif\0\0MM\0\x2a\0\0\0\x08\0\0\0\0\0\0 GPS48N"),
+        segment(0xDA, b"\0\x01\x01\0"),
+        b"image".to_vec(),
+        vec![0xFF, 0xD9],
+    ]
+    .concat();
+    let cleaned = super::photos::without_metadata("image/jpeg", photo.clone());
+    assert!(!cleaned.windows(6).any(|w| w == b"GPS48N") && cleaned.len() < photo.len());
+    Mock::given(method("POST"))
+        .and(path("/_matrix/media/v3/upload"))
+        .and(header("content-type", "image/jpeg"))
+        .and(body_bytes(cleaned.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "content_uri": "mxc://example.org/photo" })))
+        .expect(1)
+        .named("photo téléversée sans ses métadonnées")
+        .mount(server.server())
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.image",
+            "body": "photo.jpg",
+            "url": "mxc://example.org/photo",
+            "info": { "mimetype": "image/jpeg", "size": cleaned.len() },
+        }))
+        .ok(event_id!("$photo"))
+        .mock_once()
+        .named("événement de la photo")
+        .mount()
+        .await;
     Mock::given(method("POST"))
         .and(path("/_matrix/media/v3/upload"))
         .respond_with(ResponseTemplate::new(500))
@@ -655,6 +714,12 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .send_file(upload("u2", "plan.png", "image/png", Some((1200, 540))), b"\x89PNG\r\n\x1a\n".to_vec())
         .await
         .unwrap();
+    service
+        .clone()
+        .send_file(upload("u4", "logo.svg", "image/svg+xml", None), b"<svg><script/></svg>".to_vec())
+        .await
+        .unwrap();
+    service.clone().send_file(upload("u5", "photo.jpg", "image/jpeg", Some((4, 3))), photo).await.unwrap();
     let error =
         service.clone().send_file(upload("u3", "video.mp4", "video/mp4", None), vec![0; 1001]).await.unwrap_err();
     assert!(error.to_string().contains("trop volumineux"), "{error:#}");

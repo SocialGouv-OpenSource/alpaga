@@ -9,7 +9,7 @@ import { isTauri, openExternal } from "./links";
 import { editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
 import { createTauriBackend } from "./tauri";
-import { fileName, formatMib, PREVIEWABLE } from "./uploads";
+import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploads";
 import type {
   Account,
   Attachment,
@@ -1086,6 +1086,18 @@ export async function loadUploadLimit(): Promise<number | null> {
   return state.uploadLimit;
 }
 
+/** La limite du serveur, relue si elle manque encore ; sans elle, le plafond de repli. */
+async function uploadLimitOrFallback(): Promise<number> {
+  return (await loadUploadLimit()) ?? FALLBACK_UPLOAD_LIMIT;
+}
+
+/** Fichier refusé avant d’être lu : sa taille dépasse la limite. */
+const tooBig = (size: number, limit: number): Pick<ComposerFile, "state" | "error" | "errorTitle"> => ({
+  state: "error",
+  error: `Trop volumineux : ${formatMib(size)}`,
+  errorTitle: `${formatMib(limit)} au plus par fichier`,
+});
+
 const setComposerFiles = (key: string, files: ComposerFile[]) =>
   setState({ composerFiles: { ...state.composerFiles, [key]: files } });
 
@@ -1110,21 +1122,19 @@ async function imageSize(file: File): Promise<{ width: number; height: number } 
 /** Joint des fichiers à une zone de saisie : trombone, glisser-déposer ou image collée. */
 export async function attachFiles(key: string, files: File[]) {
   if (!files.length) return;
-  const limit = await loadUploadLimit();
+  const limit = await uploadLimitOrFallback();
   const added = await Promise.all(
     files.map(async (file): Promise<ComposerFile> => {
-      const tooBig = limit !== null && file.size > limit;
-      const size = !tooBig && PREVIEWABLE.has(file.type) ? await imageSize(file) : null;
+      const refused = file.size > limit;
+      const size = !refused && PREVIEWABLE.has(file.type) ? await imageSize(file) : null;
       return {
         id: `fichier-${++attachedCount}`,
         file,
         preview: size ? URL.createObjectURL(file) : null,
         width: size?.width ?? null,
         height: size?.height ?? null,
-        state: tooBig ? "error" : "ready",
         percent: 0,
-        error: tooBig ? `Trop volumineux : ${formatMib(file.size)}` : null,
-        errorTitle: tooBig && limit !== null ? `${formatMib(limit)} au plus par fichier` : null,
+        ...(refused ? tooBig(file.size, limit) : { state: "ready" as const, error: null, errorTitle: null }),
       };
     }),
   );
@@ -1149,6 +1159,12 @@ function forgetComposerFiles() {
  * saisie ; un fichier refusé y reste, en rouge, et ne part pas. */
 async function sendComposerFiles(key: string, roomId: string, threadRoot: string | null) {
   for (const f of (state.composerFiles[key] ?? []).filter((f) => f.state === "ready")) {
+    // Contrôlé avant de lire le fichier en mémoire : la limite a pu arriver depuis.
+    const limit = await uploadLimitOrFallback();
+    if (f.file.size > limit) {
+      updateComposerFile(f.id, tooBig(f.file.size, limit));
+      continue;
+    }
     updateComposerFile(f.id, { state: "sending", percent: 0 });
     try {
       const file = { id: f.id, roomId, threadRoot, name: fileName(f.file), mimetype: f.file.type, width: f.width, height: f.height };

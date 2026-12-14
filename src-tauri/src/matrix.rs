@@ -103,6 +103,7 @@ pub(crate) mod edits;
 mod host;
 #[cfg(test)]
 mod messages_tests;
+mod photos;
 #[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;

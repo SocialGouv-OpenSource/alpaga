@@ -7,6 +7,12 @@
 //! avant de le téléverser). L'envoi est direct, hors de la file d'envoi : un
 //! fichier refusé ne bloque pas les messages qui suivent. L'avancée part vers
 //! la page (`upload-progress`) ; le fichier ne passe jamais par le disque.
+//!
+//! Seules les images dont la page montre un aperçu (PNG, JPEG, GIF, WebP)
+//! partent en image (`m.image`), sans leurs métadonnées (`photos.rs`, #365).
+//! Les autres, un SVG par exemple, partent en fichier quelconque (`m.file`) :
+//! un SVG peut contenir du script, et d'autres clients l'ouvriraient comme
+//! un document.
 
 use std::{future::IntoFuture, sync::Arc};
 
@@ -18,7 +24,22 @@ use matrix_sdk::{
 use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource};
 use serde::{Deserialize, Serialize};
 
-use super::{MatrixService, sending};
+use super::{MatrixService, photos, sending};
+
+/// Images envoyées comme telles : celles dont la page montre un aperçu
+/// (`PREVIEWABLE`, `src/lib/uploads.ts`).
+const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// Type sous lequel le fichier part. Le SDK en déduit la sorte de message :
+/// une image hors de `IMAGE_TYPES`, ou un type inconnu, part en fichier
+/// quelconque.
+fn sent_type(mimetype: &str) -> &str {
+    match mimetype {
+        "" => "application/octet-stream",
+        image if image.starts_with("image/") && !IMAGE_TYPES.contains(&image) => "application/octet-stream",
+        other => other,
+    }
+}
 
 /// Fichier à envoyer, décrit par la page.
 #[derive(Debug, Deserialize)]
@@ -58,7 +79,9 @@ impl MatrixService {
             return Err(anyhow!("fichier trop volumineux\u{a0}: {} octets, pour {limit} au plus", bytes.len()));
         }
         let timeline = self.timeline(&upload.room_id, upload.thread_root.as_deref()).await?;
-        let mimetype = if upload.mimetype.is_empty() { "application/octet-stream" } else { upload.mimetype.as_str() };
+        let mimetype = sent_type(&upload.mimetype);
+        // Une photo part sans sa position ni ses autres métadonnées (#365).
+        let bytes = photos::without_metadata(mimetype, bytes);
         let config = AttachmentConfig { info: Some(info(mimetype, &upload, bytes.len())), ..Default::default() };
         sending::wake(timeline.room());
         let source = AttachmentSource::Data { bytes, filename: upload.name.clone() };
@@ -125,6 +148,18 @@ mod tests {
         assert_eq!(percent(128, 200), 64);
         assert_eq!(percent(200, 200), 100);
         assert_eq!(percent(300, 200), 100);
+    }
+
+    #[test]
+    fn only_previewable_images_are_sent_as_images() {
+        for image in ["image/png", "image/jpeg", "image/gif", "image/webp"] {
+            assert_eq!(sent_type(image), image);
+        }
+        for other in ["image/svg+xml", "image/heic", "image/tiff", ""] {
+            assert_eq!(sent_type(other), "application/octet-stream", "{other}");
+        }
+        assert_eq!(sent_type("application/pdf"), "application/pdf");
+        assert_eq!(sent_type("video/mp4"), "video/mp4");
     }
 
     #[test]
