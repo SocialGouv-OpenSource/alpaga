@@ -218,17 +218,23 @@ test("équipes cachées par défaut : glissement vers la droite, Retour, bouton 
   await expect(titreCanaux(page)).toContainText("Direction du numérique");
 });
 
-test("équipes : un vrai glissement du doigt ouvre le tiroir, puis un autre le referme (Chromium, comme la WebView d'Android)", async ({ page, depart, browserName }) => {
+test("équipes : un vrai glissement du doigt ouvre le tiroir, un autre le referme, et le toucher qui suit passe (Chromium, comme la WebView d'Android)", async ({ page, depart, browserName }) => {
   test.skip(browserName !== "chromium", "glissement au doigt par le protocole de Chromium");
   await ouvrirDemo(page, depart);
   const cdp = await page.context().newCDPSession(page);
   /** Un doigt posé, déplacé en 6 pas, puis levé : le navigateur décide seul s'il fait défiler. */
-  const glisser = async (x: number, y: number, dx: number) => {
+  const glisser = async (x: number, y: number, dx: number, dy = 6) => {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     for (let i = 1; i <= 6; i++)
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (dx * i) / 6, y: y + i }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (dx * i) / 6, y: y + (dy * i) / 6 }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
+  // Un glissement vertical fait toujours défiler la liste : seul le geste horizontal la bloque.
+  const liste = page.locator(".m-home > .m-scroll");
+  await glisser(200, 600, 0, -150);
+  await expect.poll(() => liste.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await liste.evaluate((el) => el.scrollTo(0, 0));
+
   const ligne = await ecranCanaux(page).getByRole("button", { name: /^général(,|$)/ }).boundingBox();
   if (!ligne) throw new Error("liste invisible");
   // La liste défile verticalement : le glissement horizontal doit rester à la page (#269).
@@ -238,6 +244,14 @@ test("équipes : un vrai glissement du doigt ouvre le tiroir, puis un autre le r
   // Aussitôt après, pendant que le tiroir glisse encore, un glissement vers la gauche le referme.
   await glisser(300, 400, -150);
   await expect(tiroirEquipes(page)).toBeHidden();
+
+  // Ouvert par un glissement rapide, le tiroir prend aussitôt le toucher suivant (#277). Sous
+  // Android, l'élan de Chromium perdait ce toucher ; le Chromium des essais n'a pas cet élan :
+  // l'essai ne vérifie que le parcours, l'appareil le reste.
+  await glisser(ligne.x + 60, ligne.y + 10, 150);
+  await tiroirEquipes(page).getByRole("button", { name: /^Projet Atlas/ }).tap();
+  await expect(tiroirEquipes(page)).toBeHidden();
+  await expect(titreCanaux(page)).toContainText("Projet Atlas");
 });
 
 test("onglets sans bandeau (#270) : un filet sous le titre dès que la liste défile, « Compte » à la hauteur des autres titres", async ({ page, depart }) => {

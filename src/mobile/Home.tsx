@@ -2,7 +2,7 @@
 // Les équipes (espaces Tchap), s’il y en a plusieurs, attendent dans un tiroir caché
 // par défaut (#269) : le bouton de l’en-tête ou un glissement vers la droite l’ouvre.
 
-import { useLayoutEffect, useMemo, useRef, type PointerEvent } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, type PointerEvent } from "react";
 import { IconAlert, IconChevron, IconGlobe, IconGrid, IconHash, IconHome, IconLock, IconSearch, IconUsers } from "../components/icons";
 import { Avatar, AvatarImage, RoomImage } from "../components/ui";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
@@ -102,12 +102,50 @@ function swallowClick() {
  * Glissement franc du doigt vers la gauche ou la droite (60 px au moins, plus en largeur
  * qu’en hauteur). Il peut partir de n’importe où, pas seulement du bord : sur Android, le
  * bord gauche appartient au geste Retour du système.
+ *
+ * Au doigt, dès que le geste part à l’horizontale, la page ne défile plus du tout. Sinon,
+ * sous Android, Chromium lançait un élan et prenait le toucher suivant pour l’arrêt de cet
+ * élan, sans clic : l’équipe touchée aussitôt après n’était pas choisie (#277).
  */
 function useSwipe(onSwipe: (dx: number) => void) {
   const start = useRef<{ x: number; y: number; id: number } | null>(null);
   const done = useRef(onSwipe);
   done.current = onSwipe;
+  // Écouteurs natifs : ceux de React sont passifs, preventDefault n’y ferait rien.
+  const ref = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    let origin: { x: number; y: number } | null = null;
+    let across = false;
+    const down = (e: TouchEvent) => {
+      const t = e.touches[0];
+      origin = e.touches.length === 1 && t ? { x: t.clientX, y: t.clientY } : null;
+      across = false;
+    };
+    const move = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!origin || !t) return;
+      if (!across) {
+        const dx = Math.abs(t.clientX - origin.x);
+        const dy = Math.abs(t.clientY - origin.y);
+        if (Math.max(dx, dy) < 10) return;
+        // Le premier mouvement net décide : en hauteur, la liste défile comme d’habitude.
+        if (dx <= dy) {
+          origin = null;
+          return;
+        }
+        across = true;
+      }
+      if (e.cancelable) e.preventDefault();
+    };
+    el.addEventListener("touchstart", down, { passive: true });
+    el.addEventListener("touchmove", move, { passive: false });
+    return () => {
+      el.removeEventListener("touchstart", down);
+      el.removeEventListener("touchmove", move);
+    };
+  }, []);
   return {
+    ref,
     onPointerDown: (e: PointerEvent<HTMLElement>) => {
       start.current = e.isPrimary ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null;
     },
