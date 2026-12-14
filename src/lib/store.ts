@@ -968,7 +968,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   } catch (e) {
     setDraft(key, text);
     setMentionRefs(key, refs);
-    notify(`Message non envoyé : ${errorText(e)}`);
+    notify(`Message non envoyé : ${errorText(e)}`);
   }
 }
 
@@ -1075,7 +1075,7 @@ export async function saveEdit(key: string) {
   } catch (e) {
     // Le texte revient dans la zone de saisie, pour réessayer.
     setState((s) => ({ editing: { ...s.editing, [key]: { ...edit, text } } }));
-    notify(`Modification non enregistrée : ${errorText(e)}`);
+    notify(`Modification non enregistrée : ${errorText(e)}`);
   }
 }
 
@@ -1363,7 +1363,7 @@ export async function placeChannel(roomId: string, target: Placement) {
     window.setTimeout(release, SETTLE_MS);
   } catch (e) {
     release();
-    notify(`Rangement impossible : ${errorText(e)}`);
+    notify(`Rangement impossible : ${errorText(e)}`);
     await resyncRooms();
   }
 }
@@ -1420,7 +1420,7 @@ export async function moveSection(id: string, shown: string[], step: -1 | 1) {
   const at = order.indexOf(neighbour);
   order.splice(step < 0 ? at : at + 1, 0, id);
   const failure = await changeLayout(state.sections, order, () => backend.setSectionOrder(order));
-  if (failure) notify(`Déplacement impossible : ${failure}`);
+  if (failure) notify(`Déplacement impossible : ${failure}`);
 }
 
 // ------------------------------------------------- conversations directes
@@ -1473,7 +1473,7 @@ export async function sendFirstMessage(body: string) {
   } catch (e) {
     setDraft(key, text);
     setState({ directSending: false });
-    notify(`Message non envoyé : ${errorText(e)}`);
+    notify(`Message non envoyé : ${errorText(e)}`);
     return;
   }
   if (state.channels.some((c) => c.id === roomId && !c.invited)) {
@@ -1484,7 +1484,7 @@ export async function sendFirstMessage(body: string) {
   window.setTimeout(() => {
     if (state.view !== "direct" || state.directDraft !== person || !state.directSending) return;
     setState({ directSending: false });
-    notify("Message envoyé : la conversation apparaîtra dans Messages directs.");
+    notify("Message envoyé : la conversation apparaîtra dans Messages directs.");
   }, 20000);
 }
 
@@ -1549,7 +1549,7 @@ export async function shareLink(roomId: string, url: string, title: string | nul
 export async function copyChannelLink(roomId: string) {
   try {
     await copyText(roomPermalink(roomId));
-    notify("Lien du canal copié : collé dans un document, il ouvre le canal dans Tchap.");
+    notify("Lien du canal copié : collé dans un document, il ouvre le canal dans Tchap.");
   } catch (e) {
     notify(errorText(e));
   }
@@ -1567,7 +1567,7 @@ export async function copyMessageText(m: Message) {
 export async function copyMessageLink(roomId: string, eventId: string) {
   try {
     await copyText(messagePermalink(roomId, eventId));
-    notify("Lien du message copié : collé dans un document, il ouvre le message dans Tchap.");
+    notify("Lien du message copié : collé dans un document, il ouvre le message dans Tchap.");
   } catch (e) {
     notify(errorText(e));
   }
@@ -1618,6 +1618,6 @@ export function openPermalink(target: Permalink, href: string) {
     return;
   }
   // Un lien matrix.to vers un salon Tchap s’ouvre dans Tchap web, pas sur matrix.to.
-  notify("Vous n’êtes pas membre de ce canal : il s’ouvre dans Tchap, dans votre navigateur.");
+  notify("Vous n’êtes pas membre de ce canal : il s’ouvre dans Tchap, dans votre navigateur.");
   openExternal(/^https:\/\/matrix\.to\//i.test(href) ? roomPermalink(target.id) : href);
 }
