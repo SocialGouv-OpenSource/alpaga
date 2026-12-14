@@ -26,7 +26,7 @@ Le workflow « Vérifications » tourne sur chaque PR et chaque commit de main. 
 
 Les parcours du bureau (#116) et du téléphone (#117) et la non-régression des bugs corrigés (#118), en mode démo, vérifient l’interface seule, sans le moteur Rust, Tchap ni la fenêtre native. Sur le téléphone, ils ne remplacent pas un vrai appareil : clavier à l’écran, geste retour d’iOS, encoche. Ils ne retirent donc aucune case de la partie manuelle. À venir : les tests du moteur avec un faux serveur Matrix (#42), qui retireront des cases de la partie manuelle.
 
-Sur Mac, les essais dans les navigateurs comparent aussi les vues principales à des captures de référence (#119) : canal et fils de discussion sur le bureau, liste des canaux et canal sur le téléphone, en clair et en sombre. Ils repèrent un changement de l’aspect de ces vues, voulu ou non, sans dire s’il est réussi : ils ne retirent aucune case de la partie manuelle.
+Dans la CI, sous macOS (#260), les essais dans les navigateurs comparent aussi les vues principales à des captures de référence (#119) : canal et fils de discussion sur le bureau, liste des canaux et canal sur le téléphone, en clair et en sombre. Ils repèrent un changement de l’aspect de ces vues, voulu ou non, sans dire s’il est réussi : ils ne retirent aucune case de la partie manuelle.
 
 ## Ce qui reste à faire à la main
 
@@ -55,6 +55,8 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (
 - [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
 - [ ] Réseau coupé, un message envoyé reste « en cours d’envoi » ; le réseau rétabli, il part sans relancer l’app, et les messages suivants aussi.
 - [ ] Une réaction et une réponse dans un fil apparaissent des deux côtés.
+- [ ] Une image et un PDF envoyés depuis Tchap web, dans un canal chiffré puis dans un canal en clair : « Analyse antivirus… », puis l'image (avec sa légende) et la carte « PDF · taille ».
+- [ ] Le fichier de test EICAR envoyé depuis Tchap web arrive en carte rouge « Bloqué par l'antivirus de Tchap », sans aperçu.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
 - [ ] « Nouveau message » trouve le second compte dans l’annuaire et ouvre la conversation.

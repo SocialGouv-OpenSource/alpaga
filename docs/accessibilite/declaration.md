@@ -27,9 +27,9 @@ Alpaga est **partiellement conforme** avec le référentiel général d’améli
 ## Résultats des tests
 
 L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **98 % des critères du RGAA version 4.1.2 sont respectés** :
-- 62 critères conformes ;
+- 63 critères conformes ;
 - 1 non conforme ;
-- 42 non applicables ;
+- 41 non applicables ;
 - 1 critère encore à vérifier sur téléphone.
 
 Le détail est dans la grille d’évaluation : [lien vers la grille].
@@ -38,7 +38,7 @@ Le détail est dans la grille d’évaluation : [lien vers la grille].
 
 ### Non-conformités
 
-- Dans une fenêtre très étroite (320 px), des contrôles sortent de l’écran sur ordinateur (critère 10.11).
+- Sur téléphone, le sélecteur d’emoji de la zone de saisie s’ouvre sans y mettre le focus, et Échap ne le ferme pas (critère 12.8).
 
 ### Dérogations pour charge disproportionnée
 
@@ -68,7 +68,7 @@ Cette déclaration a été établie le [date de publication]. Elle a été mise 
 
 ### Outils pour évaluer l’accessibilité
 
-- Essais automatiques (Playwright) : noms et rôles, repères, ordre et visibilité du focus, fenêtres et menus au clavier.
+- Essais automatiques (Playwright) : noms et rôles, repères, ordre et visibilité du focus, fenêtres et menus au clavier, contrastes des composants revus.
 - Relevés par script : contrastes, structure, listes, champs de formulaire, espacement du texte.
 - Contrôle manuel du code et des écrans.
 

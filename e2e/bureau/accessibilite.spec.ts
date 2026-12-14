@@ -3,6 +3,7 @@
 
 import type { Locator, Page } from "@playwright/test";
 import {
+  contrastesFaibles,
   depuisLeDebut,
   enAttente,
   expect,
@@ -452,12 +453,12 @@ test.describe("survol, étiquettes et champs obligatoires (#196)", () => {
     await expect(barre).toHaveCSS("opacity", "0");
     await expect(reaction).toBeFocused();
     // Le focus entre dans la barre : elle revient, et Échap ne cache pas ce qui a le focus.
-    const approuve = barre.getByRole("button", { name: "J’approuve" });
-    await approuve.focus();
+    const reagir = barre.getByRole("button", { name: "Réagir", exact: true });
+    await reagir.focus();
     await expect(barre).toHaveCSS("opacity", "1");
     await page.keyboard.press("Escape");
     await expect(barre).toHaveCSS("opacity", "1");
-    await expect(approuve).toBeFocused();
+    await expect(reagir).toBeFocused();
   });
 
   test("fil ouvert : Échap masque la barre d'une réponse sans fermer le fil, puis le ferme", async ({ page, depart }) => {
@@ -499,5 +500,118 @@ test.describe("survol, étiquettes et champs obligatoires (#196)", () => {
     const objet = fenetre.getByRole("textbox", { name: /^Objet/ });
     await expect(objet).toHaveJSProperty("required", false);
     await expect(fenetre.getByText("(facultatif)")).toBeVisible();
+  });
+});
+
+// Depuis l'auto-évaluation RGAA (#184) : sélecteur d'emoji (#275) et réactions (#301),
+// revus dans #315.
+test.describe("emoji et réactions (#315)", () => {
+  /** Ouvre un canal dont des messages ont des réactions. */
+  async function canalAvecReactions(page: Page) {
+    const nom = /^migration-tchap/;
+    await canaux(page).getByRole("button", { name: nom }).or(canaux(page).getByRole("link", { name: nom })).first().click();
+    await expect(page.locator("main .reactions").first()).toBeVisible();
+  }
+
+  test("sélecteur d'emoji au clavier (#275) : recherche, flèches, nombre annoncé, Échap rend le focus à la saisie", async ({
+    page,
+    depart,
+  }) => {
+    await ouvrirDemo(page, depart);
+    const bouton = page.getByRole("button", { name: "Insérer un emoji" });
+    await expect(bouton).toHaveAttribute("aria-haspopup", "dialog");
+    await bouton.focus();
+    await page.keyboard.press("Enter");
+    const selecteur = page.getByRole("dialog", { name: "Emoji" });
+    const recherche = selecteur.getByRole("combobox", { name: "Rechercher un emoji" });
+    await expect(recherche).toBeFocused();
+    await expect(selecteur.getByRole("option").first()).toBeVisible();
+    expect(await sansNom(selecteur)).toEqual([]);
+    // L'emoji actif est dit par aria-activedescendant ; les flèches le déplacent.
+    const actif = () =>
+      recherche.evaluate((r) => document.getElementById(r.getAttribute("aria-activedescendant") ?? "")?.getAttribute("aria-label") ?? null);
+    const premier = await actif();
+    expect(premier).not.toBeNull();
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(actif).not.toBe(premier);
+    await page.keyboard.type("pouce");
+    await expect(selecteur.getByRole("status")).toHaveText(/^\d+ emojis? trouvés?$/);
+    await page.keyboard.press("Escape");
+    await expect(selecteur).toBeHidden();
+    await expect(saisie(page)).toBeFocused();
+  });
+
+  test("« Réagir » au clavier (#301) : focus dans la recherche, Échap le rend au bouton", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const message = page.getByRole("main", { name: "#général" }).locator(".msg[data-id]").filter({ has: page.locator(".acts") }).last();
+    await message.hover();
+    const reagir = message.locator(".acts").getByRole("button", { name: "Réagir", exact: true });
+    await expect(reagir).toHaveAttribute("aria-haspopup", "dialog");
+    await reagir.focus();
+    await page.keyboard.press("Enter");
+    const selecteur = page.getByRole("dialog", { name: "Réagir avec un emoji" });
+    await expect(selecteur.getByRole("combobox", { name: "Rechercher un emoji" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(selecteur).toBeHidden();
+    await expect(reagir).toBeFocused();
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(theme === "light" ? "thème clair" : "thème sombre", () => {
+      test.use({ colorScheme: theme });
+
+      test("canal avec réactions : chaque arrêt du focus se voit, pastilles bien contrastées", async ({
+        page,
+        depart,
+        suivant,
+        precedent,
+      }) => {
+        await ouvrirDemo(page, depart);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        await canalAvecReactions(page);
+        expect(await contrastesFaibles(page, "main .reactions"), "pastilles").toEqual([]);
+        await depuisLeDebut(page, precedent);
+        const { arrets } = await parcours(page, suivant);
+        expect(arrets.some((a) => /personnes? »$|Ajouter une réaction/.test(a.quoi)), "les pastilles sont atteintes").toBe(true);
+        expect(await focusSansIndication(page), "arrêts dont l'aspect ne change pas avec le focus").toEqual([]);
+      });
+
+      test("sélecteur d'emoji : chaque catégorie montre son focus, textes bien contrastés", async ({ page, depart, suivant }) => {
+        await ouvrirDemo(page, depart);
+        await page.getByRole("button", { name: "Insérer un emoji" }).click();
+        const selecteur = page.getByRole("dialog", { name: "Emoji" });
+        await expect(selecteur.getByRole("combobox", { name: "Rechercher un emoji" })).toBeFocused();
+        await expect(selecteur.getByRole("option").first()).toBeVisible();
+        expect(await contrastesFaibles(page, ".emoji-picker"), "sélecteur").toEqual([]);
+        const { arrets } = await parcours(page, suivant, 9);
+        expect(arrets.every((a) => a.zone === "saisie" || a.visible), "catégories visibles").toBe(true);
+        expect(await focusSansIndication(page), "catégories dont l'aspect ne change pas avec le focus").toEqual([]);
+        // Le sélecteur est resté ouvert : les catégories ont bien été mesurées.
+        await expect(selecteur).toBeVisible();
+      });
+    });
+  }
+});
+
+// Fenêtre très étroite (RGAA 10.11) : depuis #173, la colonne des canaux passe en tiroir.
+// Vérifié à nouveau dans #315, et gardé ici.
+test.describe("fenêtre de 320 px (#160)", () => {
+  test.use({ viewport: { width: 320, height: 800 } });
+
+  test("aucun contrôle ne sort de l'écran, sans défilement horizontal", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const releve = await page.evaluate(() => {
+      const largeur = document.documentElement.clientWidth;
+      const sortis = [...document.querySelectorAll("button, a[href], input, textarea, [tabindex='0']")]
+        .filter((el) => {
+          const r = el.getBoundingClientRect();
+          const visible = r.width > 0 && r.height > 0 && getComputedStyle(el).visibility === "visible";
+          return visible && !el.closest("[inert]") && (r.right > largeur + 1 || r.left < -1);
+        })
+        .map((el) => (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 40));
+      return { defilement: document.documentElement.scrollWidth > largeur, sortis };
+    });
+    expect(releve.sortis, "contrôles hors de l'écran").toEqual([]);
+    expect(releve.defilement, "défilement horizontal").toBe(false);
   });
 });
