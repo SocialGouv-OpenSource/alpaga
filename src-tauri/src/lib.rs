@@ -303,6 +303,30 @@ fn set_window_theme(app: AppHandle, theme: Option<tauri::Theme>) {
     let _ = (app, theme);
 }
 
+/// Fenêtre principale, décrite dans tauri.conf.json avec `create: false` :
+/// créée ici comme Tauri l'aurait fait, pour lui ajouter un gestionnaire. Sur
+/// le bureau, elle reprend le titre de la page, qui dit l'écran affiché
+/// (« #général – Alpaga ») : la barre des tâches, Alt+Tab, le menu Fenêtre et
+/// les lecteurs d'écran le lisent (#206, RGAA 8.6).
+fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .ok_or("fenêtre « main » absente de tauri.conf.json")?;
+    let builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
+    #[cfg(desktop)]
+    let builder = builder.on_document_title_changed(|window, title| {
+        if let Err(e) = window.set_title(&title) {
+            tracing::debug!("titre de la fenêtre inchangé : {e}");
+        }
+    });
+    builder.build()?;
+    Ok(())
+}
+
 /// Remet la fenêtre au premier plan (retour du navigateur, second lancement,
 /// clic sur une notification ou sur l'icône de la barre des menus).
 pub(crate) fn show_main(app: &AppHandle) {
@@ -366,6 +390,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .setup(|app| {
+            main_window(app.handle())?;
             let alerts = Arc::new(Alerts::new(app.handle().clone()));
             app.manage(alerts.clone());
             alerts.listen_clicks();
