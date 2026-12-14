@@ -2,7 +2,16 @@
 
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { captionOf } from "../lib/attachments";
-import { formatDay, formatRelative, formatTime, frenchList, plural, stripReplyFallback } from "../lib/format";
+import {
+  formatDay,
+  formatRelative,
+  formatTime,
+  frenchList,
+  needsIsolation,
+  plural,
+  stripBidiControls,
+  stripReplyFallback,
+} from "../lib/format";
 import { RichBody, type MessageLink } from "../lib/markdown";
 import {
   askDelete,
@@ -40,14 +49,22 @@ import {
 } from "./icons";
 import { QuickReactions, ReactButton } from "./Reactions";
 import { LinkCards } from "./Suite";
-import { Avatar, useMenu } from "./ui";
+import { Avatar, isolated, sentence, useMenu } from "./ui";
 
 function SystemLine({ items }: { items: Message[] }) {
   const shown = items.slice(0, 3).map((m) => m.body);
   const more = items.length - shown.length;
   return (
     <div className="msg-system">
-      {shown.join(" · ")}
+      {/* Chaque changement porte un nom : isolé des autres s’il le faut (#333). */}
+      {shown.some(needsIsolation)
+        ? shown.map((body, i) => (
+            <Fragment key={i}>
+              {i > 0 && " · "}
+              {isolated(body)}
+            </Fragment>
+          ))
+        : shown.join(" · ")}
       {more > 0 && ` · et ${plural(more, "autre changement", "autres changements")}`}
     </div>
   );
@@ -109,7 +126,7 @@ function MessageContent({ m }: { m: Message }) {
         <RichBody
           body={m.body}
           html={m.html}
-          prefix={<em className="emote-who">* {m.senderName} </em>}
+          prefix={<em className="emote-who">* {isolated(m.senderName)} </em>}
           after={cards}
         />
       );
@@ -130,7 +147,8 @@ function Readers({ m }: { m: Message }) {
   const shown = m.readers.slice(0, IS_MOBILE ? 1 : 3);
   const more = m.readersCount - shown.length;
   const unnamed = m.readersCount - m.readers.length;
-  const names = m.readers.map((r) => r.name);
+  // Une infobulle ne peut pas isoler un nom : on y retire ce qui force le sens d’écriture (#333).
+  const names = m.readers.map((r) => stripBidiControls(r.name));
   if (unnamed > 0) names.push(plural(unnamed, "autre personne", "autres personnes"));
   const label = `Lu par ${frenchList(names)}`;
   return (
@@ -329,7 +347,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         {threadUnread && <span className="card-new">Nouvelles réponses</span>}
         <span className="thread-last">
           {m.thread.latestTs ? `Dernière réponse ${formatRelative(m.thread.latestTs)}` : ""}
-          {m.thread.latestSender ? ` · ${m.thread.latestSender}` : ""}
+          {m.thread.latestSender ? sentence` · ${m.thread.latestSender}` : ""}
         </span>
       </button>
     ) : null;

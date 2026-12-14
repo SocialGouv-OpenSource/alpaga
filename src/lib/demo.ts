@@ -410,6 +410,16 @@ function seedMessages(): Record<string, Message[]> {
     annonces: [
       message("a1", "jm", "08:00", "À partir du 5 janvier, Tchap devient la messagerie de la direction. Mattermost passera en lecture seule le même jour."),
     ],
+    // Une personne qui écrit son nom en arabe (#333) : ni la date qui le suit dans un
+    // résultat de recherche ni le texte d’Alpaga autour de lui ne changent de place.
+    cafe: [
+      {
+        ...message("c1", "jm", "11:05", "Il reste des croissants en salle 4, servez-vous."),
+        sender: "@salma:demo",
+        senderName: "سلمى بن علي",
+        senderAvatar: null,
+      },
+    ],
     "dm-ml": [message("d1", "ml", "10:20", "Tu as cinq minutes pour un point sur la migration ?")],
     "atlas-dev": [message("x1", "lp", "09:48", "Revue de code ouverte sur le module d’import. Qui peut regarder avant midi ?")],
     "dev-front": [
