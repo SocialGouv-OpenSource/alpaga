@@ -9,6 +9,9 @@
 # - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie. Android et iPhone
 #   s'y construisent sans signature : de quoi vérifier que tout se construit. Avec
 #   « essai-publication », un essai de publication, sans rien construire ni publier.
+#   Règle de l'équipe (#367) : un build d'essai seulement pour une PR qui change le job
+#   concerné. Pour macos, ios et toutes : le matin, avant 14 h UTC. L'après-midi, GitHub
+#   manque de Mac arm64, et un build macos en occupe un 45 à 54 minutes.
 # Ni les PR ni les envois sur main ne lancent ce workflow.
 # Les secrets de signature du Mac, d'Android et de l'iPhone ne servent qu'aux tags v*
 # (environnement « versions » ; README, « Publier une version »).
