@@ -141,7 +141,7 @@ Deux cas sortent de ce modèle :
 
 - **Les essais automatiques du lien de retour** de la connexion : #56.
 - **La passerelle push**, qui n’est pas encore dans main. Sa revue est dans #41, et la limite de débit dans #169.
-- **Les faiblesses pas encore corrigées.** Elles ne sont pas décrites ici. Chacune est suivie en privé, puis ajoutée à cette page une fois corrigée.
+- **Les faiblesses pas encore corrigées.** Elles ne sont pas décrites ici. Chacune est suivie en privé, puis ajoutée à cette page une fois corrigée. Pour en signaler une : [SECURITY.md](../SECURITY.md).
 
 ## Tenir cette page à jour
 
