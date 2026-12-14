@@ -79,7 +79,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
      - Entrée insère l’emoji ; Échap ferme la fenêtre et rend le focus à la zone de saisie.
 
      Sur le téléphone, le curseur n’entre pas encore dans la fenêtre à son ouverture : c’est l’écart connu #320, que corrige #324. Noter ce qu’on entend.
-   - Taper `:pou` dans la zone de saisie ouvre la liste « Emojis » au-dessus d’elle (#286). Les flèches la parcourent, chaque emoji lu par son nom, et Entrée insère celui qu’on a choisi.
+   - Taper `:pou` dans la zone de saisie ouvre la liste « Emojis » au-dessus d’elle (#286). Les flèches la parcourent, chaque emoji lu par son nom, et Entrée insère celui qu’on a choisi. Noter ce que le lecteur d’écran annonce quand un code tapé en entier, comme `:+1:`, ou un raccourci comme `:)` devient son emoji.
 6. **Recevoir un message**, introduit par #155. Le second compte écrit dans le canal ouvert. Le lecteur d’écran annonce le message une fois, sans couper ce qu’il lisait :
    - un message : « Prénom Nom dans #canal : texte » ;
    - une mention : « Prénom Nom vous mentionne dans #canal : texte » ;
