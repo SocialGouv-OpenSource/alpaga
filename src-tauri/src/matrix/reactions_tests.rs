@@ -3,8 +3,7 @@
 //! reçues (emoji, nombre, qui a réagi), dans un canal et dans un fil. Sur le
 //! banc d'essai de `session_tests` : faux serveur Matrix, faux hôte, sans réseau.
 
-use std::time::{Duration, Instant};
-
+use futures_util::StreamExt;
 use matrix_sdk::{
     config::SyncSettings,
     ruma::event_id,
@@ -20,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::{
     messages_tests::{received, segment_after},
-    session_tests::{Bench, open_for, user_id},
+    session_tests::{Bench, PATIENCE, open_for, user_id},
 };
 
 /// Le salon du faux serveur, déjà rejoint par l'utilisateur.
@@ -125,26 +124,27 @@ async fn session_with_room(server: &MatrixMockServer) -> Bench {
 /// Réactions du message `event_id` dans la dernière timeline envoyée à la page
 /// pour le canal ou l'un de ses fils, une fois qu'elles sont celles attendues.
 async fn reactions_shown(bench: &Bench, thread: Option<&str>, event_id: &str, expected: Value) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let shown = bench
-            .emitted("timeline")
-            .into_iter()
-            .rev()
-            .find(|update| update["roomId"] == ROOM && update["threadRoot"] == json!(thread))
-            .and_then(|update| {
-                let items = update["items"].as_array()?.clone();
-                items
-                    .into_iter()
-                    .find(|message| message["eventId"] == event_id)
-                    .map(|message| message["reactions"].clone())
-            });
-        if shown.as_ref() == Some(&expected) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "réactions montrées : {shown:?}\nattendues : {expected}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    bench
+        .until_emitted(|| {
+            let shown = bench
+                .emitted("timeline")
+                .into_iter()
+                .rev()
+                .find(|update| update["roomId"] == ROOM && update["threadRoot"] == json!(thread))
+                .and_then(|update| {
+                    let items = update["items"].as_array()?.clone();
+                    items
+                        .into_iter()
+                        .find(|message| message["eventId"] == event_id)
+                        .map(|message| message["reactions"].clone())
+                });
+            if shown.as_ref() == Some(&expected) {
+                Ok(())
+            } else {
+                Err(format!("réactions montrées : {shown:?}\nattendues : {expected}"))
+            }
+        })
+        .await;
 }
 
 /// Attend l'écho de la réaction de l'utilisateur : le SDK connaît alors son
@@ -159,7 +159,10 @@ async fn reactions_shown(bench: &Bench, thread: Option<&str>, event_id: &str, ex
 async fn reaction_echoed(bench: &Bench, thread: Option<&str>, target: &str, key: &str) {
     let timeline = bench.service.timeline(ROOM, thread).await.unwrap();
     let me = user_id();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Abonné avant le premier constat : tout changement qui suit le réveille.
+    let (_, changes) = timeline.subscribe().await;
+    tokio::pin!(changes);
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     loop {
         let state = timeline.items().await.iter().filter_map(|item| item.as_event()).find_map(|event| {
             if event.event_id()?.as_str() != target {
@@ -171,8 +174,11 @@ async fn reaction_echoed(bench: &Bench, thread: Option<&str>, target: &str, key:
         if matches!(state, Some(None)) {
             return;
         }
-        assert!(Instant::now() < deadline, "réaction sans écho : {state:?}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        match tokio::time::timeout_at(deadline, changes.next()).await {
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("timeline fermée, réaction sans écho : {state:?}"),
+            Err(_) => panic!("réaction sans écho au bout de {PATIENCE:?} : {state:?}"),
+        }
     }
 }
 
@@ -194,11 +200,13 @@ async fn reaction_envoyee_puis_retiree() {
     // À l'écran tout de suite, avec l'utilisateur pour seule personne.
     let me = json!({ "userId": user_id(), "name": "Moi Même" });
     reactions_shown(&bench, None, MESSAGE, json!([{ "key": "👍", "count": 1, "mine": true, "senders": [me] }])).await;
+    // L'écho suit la réponse du serveur : la requête est donc déjà là.
+    reaction_echoed(&bench, None, MESSAGE, "👍").await;
     let sent = received(&server, "/send/m.reaction/", 1).await;
     assert_eq!(segment_after(&sent[0].0, "rooms"), ROOM);
     assert_eq!(sent[0].1, annotation(MESSAGE, "👍"));
 
-    reaction_echoed(&bench, None, MESSAGE, "👍").await;
+    // Le retrait attend la réponse du serveur à la suppression.
     bench.service.clone().toggle_reaction(ROOM.into(), None, MESSAGE.into(), "👍".into()).await.unwrap();
     reactions_shown(&bench, None, MESSAGE, json!([])).await;
     let redactions = received(&server, "/redact/", 1).await;

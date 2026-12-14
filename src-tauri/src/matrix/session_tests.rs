@@ -38,11 +38,19 @@ use crate::{
     storage::{StoredSession, random_hex},
 };
 
+/// Garde-fou des attentes sur un événement : au-delà, l'essai échoue au lieu
+/// de rester bloqué. Ce n'est pas une durée attendue. Chaque attente finit
+/// sur l'événement qu'elle guette, en quelques millisecondes d'habitude, en
+/// quelques secondes sur une machine saturée (#405).
+pub(super) const PATIENCE: Duration = Duration::from_secs(120);
+
 /// Ce que le faux hôte a vu passer.
 #[derive(Default)]
 struct Seen {
     /// Événements envoyés à l'interface : nom et contenu.
     events: Mutex<Vec<(String, Value)>>,
+    /// Réveille ceux qui attendent un événement, à chaque envoi.
+    event_sent: Notify,
     /// Pages ouvertes dans le « navigateur ».
     pages: Mutex<Vec<String>>,
     page_opened: Notify,
@@ -65,6 +73,7 @@ struct FakeHost {
 impl Host for FakeHost {
     fn emit_json(&self, event: &str, json: String) -> Result<()> {
         self.seen.events.lock().unwrap().push((event.to_owned(), serde_json::from_str(&json)?));
+        self.seen.event_sent.notify_waiters();
         Ok(())
     }
 
@@ -195,6 +204,27 @@ impl Bench {
             }
             assert!(Instant::now() < deadline, "{what} : état toujours {state:?}, après {:?}", self.session_kinds());
             tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Attend que `check` réussisse, en le reposant à chaque événement envoyé à
+    /// l'interface. Au bout de [`PATIENCE`], l'essai échoue avec son dernier
+    /// constat.
+    pub(super) async fn until_emitted<T>(&self, mut check: impl FnMut() -> Result<T, String>) -> T {
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            // Inscrit avant le constat : un événement envoyé entre les deux
+            // réveille quand même l'attente.
+            let next = self.seen.event_sent.notified();
+            tokio::pin!(next);
+            next.as_mut().enable();
+            let last = match check() {
+                Ok(found) => return found,
+                Err(last) => last,
+            };
+            if tokio::time::timeout_at(deadline, next).await.is_err() {
+                panic!("rien de tel au bout de {PATIENCE:?} : {last}");
+            }
         }
     }
 
