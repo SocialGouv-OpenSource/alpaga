@@ -133,7 +133,7 @@ function ChannelView({ c }: { c: Channel }) {
       {c.invited ? (
         <InviteView c={c} />
       ) : (
-        <DropTarget draftKey={tlKey(c.id, null)} place={<>« {channelName(c)} »</>}>
+        <DropTarget draftKey={tlKey(c.id, null)} place={<>« {channelName(c)} »</>}>
           <BottomScroller
             resetKey={c.id}
             onNearTop={() => void loadOlder(c.id, null)}
