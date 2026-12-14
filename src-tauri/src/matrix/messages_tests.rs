@@ -243,7 +243,6 @@ async fn envoi_avec_et_sans_mention() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "défaut #158 : une suppression refusée par le serveur s'affiche comme faite"]
 async fn suppression_refusee_par_le_serveur() {
     let server = MatrixMockServer::new().await;
     server.mock_room_redact().respond_with_code_and_json(403, forbidden()).mount().await;
@@ -255,7 +254,6 @@ async fn suppression_refusee_par_le_serveur() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "défaut #158 : une modification refusée par le serveur s'affiche comme faite"]
 async fn modification_refusee_par_le_serveur() {
     let server = MatrixMockServer::new().await;
     server.mock_room_send().respond_with_code_and_json(403, forbidden()).mount().await;
@@ -267,7 +265,6 @@ async fn modification_refusee_par_le_serveur() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "défaut #159 : après une coupure, la file d'envoi du salon reste en pause"]
 async fn envoi_apres_une_coupure() {
     let server = MatrixMockServer::new().await;
     // Coupure : le serveur répond 503 aux trois essais du premier message.
