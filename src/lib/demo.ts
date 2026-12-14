@@ -18,6 +18,7 @@ import type {
   Person,
   Placement,
   RoomSettings,
+  SavedMessage,
   Section,
   SessionState,
   Team,
@@ -456,6 +457,8 @@ export function createDemoBackend(): Backend {
   const messages = withDemoReaders(seedMessages());
   const replies = seedReplies();
   let counter = 0;
+  /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
+  let saved: SavedMessage[] = [];
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true };
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
@@ -684,6 +687,12 @@ export function createDemoBackend(): Backend {
       }
       return { canRedactOwn: true, canRedactOthers: admin };
     },
+    savedList: async () => saved,
+    savedSet: async (list) => {
+      saved = list;
+    },
+    // Rien à reprendre : l’ancienne liste était celle d’un compte, pas de la démo.
+    savedImport: async () => saved,
     pinLink: async (roomId, url, title, replace) => {
       const sent: Message = {
         ...message(`me${++counter}`, "me", "00:00", title ? `${title} : ${url}` : url),

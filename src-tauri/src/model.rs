@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 pub enum SessionState {
     /// Démarrage : lecture de la session enregistrée.
     Loading,
-    /// Aucune session : écran de connexion.
-    LoggedOut { error: Option<String> },
+    /// Aucune session ouverte : écran de connexion. `kept` : une session reste
+    /// rangée dans le trousseau, illisible pour l'instant (accès refusé). Elle
+    /// reprendra au lancement suivant : l'interface garde ce qu'elle a pour elle.
+    LoggedOut { error: Option<String>, kept: bool },
     /// Connexion en cours dans le navigateur.
     LoggingIn { homeserver: String },
     /// Connecté, première synchronisation en cours.
@@ -334,4 +336,19 @@ pub struct Person {
     pub email: Option<String>,
     /// Compte (ou adresse) du serveur des externes.
     pub external: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// L'interface lit `kept` pour garder ce qui appartient à une session encore rangée.
+    #[test]
+    fn logged_out_says_whether_a_session_is_kept() {
+        let state = SessionState::LoggedOut { error: Some("Impossible de lire le trousseau".into()), kept: true };
+        assert_eq!(
+            serde_json::to_value(state).unwrap(),
+            serde_json::json!({"kind": "loggedOut", "error": "Impossible de lire le trousseau", "kept": true})
+        );
+    }
 }

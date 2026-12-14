@@ -8,7 +8,12 @@ export type SearchIndex = { kind: "none" } | { kind: "building"; progress: numbe
 
 export type SessionState =
   | { kind: "loading" }
-  | { kind: "loggedOut"; error?: string | null }
+  /**
+   * `kept` : une session reste rangée dans le trousseau, illisible pour l’instant
+   * (accès refusé) ; elle reprendra au lancement suivant. Rien de ce que
+   * l’interface garde pour elle n’est effacé.
+   */
+  | { kind: "loggedOut"; error?: string | null; kept?: boolean }
   | { kind: "loggingIn"; homeserver: string }
   | { kind: "syncing"; userId: string }
   | { kind: "needsRecovery"; userId: string; error?: string | null }
@@ -191,6 +196,19 @@ export interface RoomRights {
   canRedactOthers: boolean;
 }
 
+/** Message enregistré : de quoi l’afficher dans « Messages enregistrés » et y revenir. */
+export interface SavedMessage {
+  key: string;
+  roomId: string;
+  threadRoot: string | null;
+  sender: string;
+  senderName: string;
+  /** Absent des enregistrements faits avant l’arrivée des avatars. */
+  senderAvatar?: string | null;
+  body: string;
+  ts: number;
+}
+
 export interface BrowseItem {
   id: string;
   name: string;
@@ -365,6 +383,15 @@ export interface Backend {
   /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
   roomRights(roomId: string): Promise<RoomRights>;
+  /** Messages enregistrés du compte : chiffrés dans sa base locale (la démo : en mémoire). */
+  savedList(): Promise<SavedMessage[]>;
+  /** Remplace la liste des messages enregistrés. */
+  savedSet(list: SavedMessage[]): Promise<void>;
+  /**
+   * Reprend la liste que l’interface gardait en clair avant #101, pour les seuls
+   * salons du compte, et rend la liste complète.
+   */
+  savedImport(legacy: unknown[]): Promise<SavedMessage[]>;
   /**
    * Envoie un lien dans le canal et l’épingle (visio du canal, signet) ; rend
    * l’identifiant du message. `replace` : message épinglé qui laisse sa place.

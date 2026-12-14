@@ -1,7 +1,9 @@
 //! Protocole `alpaga-media://` : la page demande les avatars et les images
 //! des messages à cette adresse, le moteur les sert depuis le cache du SDK ou
 //! le serveur Tchap. La page n'a ainsi jamais le jeton d'accès, ni les clés
-//! des fichiers chiffrés.
+//! des fichiers chiffrés. Le cache est celui de la base chiffrée du compte,
+//! effacée à la déconnexion : la WebView ne garde aucune image sur le disque
+//! (`no-store`).
 //!
 //! Adresses (sous Windows : `http://alpaga-media.localhost/…`), construites
 //! par `convertFileSrc` côté page :
@@ -32,16 +34,14 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
         let response = match target {
             None => empty(StatusCode::BAD_REQUEST),
             Some(Target::Avatar { server, media_id }) => match service.avatar(&server, &media_id).await {
-                Ok(bytes) => image(bytes, "max-age=86400"),
+                Ok(bytes) => image_response(bytes),
                 Err(error) => {
                     tracing::debug!("avatar indisponible : {error:#}");
                     empty(StatusCode::NOT_FOUND)
                 }
             },
-            // Image déchiffrée : jamais dans le cache du navigateur, qui
-            // l'écrirait en clair sur le disque. Celui du SDK est chiffré.
             Some(Target::Message { event_id }) => match service.message_image(&event_id).await {
-                Ok(bytes) => image(bytes, "no-store"),
+                Ok(bytes) => image_response(bytes),
                 Err(error) => {
                     tracing::debug!("image de message indisponible : {error:#}");
                     empty(StatusCode::NOT_FOUND)
@@ -52,10 +52,12 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
     });
 }
 
-fn image(bytes: Vec<u8>, cache: &'static str) -> Response<Vec<u8>> {
+/// Image pour la page : la WebView ne la garde pas sur le disque, le cache est
+/// celui du SDK, dans la base chiffrée du compte.
+fn image_response(bytes: Vec<u8>) -> Response<Vec<u8>> {
     Response::builder()
         .header(header::CONTENT_TYPE, image_type(&bytes))
-        .header(header::CACHE_CONTROL, cache)
+        .header(header::CACHE_CONTROL, "no-store")
         .body(bytes)
         .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR))
 }
@@ -154,6 +156,13 @@ mod tests {
         assert_eq!(target("/%24a%2Fb%2Bc"), Some(Target::Message { event_id: "$a/b+c".to_owned() }));
         assert_eq!(target("/%24avec%20espace"), None);
         assert_eq!(target(&format!("/%24{}", "a".repeat(255))), None);
+    }
+
+    #[test]
+    fn images_stay_out_of_the_webview_cache() {
+        let response = image_response(b"\x89PNG\r\n\x1a\n".to_vec());
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
     }
 
     #[test]

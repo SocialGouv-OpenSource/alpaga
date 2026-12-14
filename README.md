@@ -35,7 +35,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Parcourir les canaux d’une équipe et les rejoindre | ✅ |
 | Repère « externes autorisés » (règle d’accès Tchap) | ✅ |
 | Recherche et mentions (un seul panneau, avec ses filtres), « Tous les fils » | ⚠️ limitées aux messages déjà chargés sur l’appareil |
-| Messages enregistrés | ⚠️ gardés sur l’appareil, pas encore synchronisés |
+| Messages enregistrés | ⚠️ gardés sur l’appareil, chiffrés, jusqu’à la déconnexion ; pas encore synchronisés |
 | Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
 | Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
@@ -44,6 +44,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
 | Thème clair, sombre ou celui du système (menu du compte, Apparence) ; sur Mac, barre de titre aux couleurs de l’application | ✅ |
 | Raccourcis d’emoji transformés pendant la saisie : `:)` devient 🙂, de même `:(` `;)` `:D` `:P` `8)` `<3` et `:'(` ; jamais dans du code ni au milieu d’un mot ; Retour arrière juste après garde le texte tapé ; réglage dans Apparence | ✅ |
+| Codes d’emoji comme dans Mattermost : `:pou` propose 👍 et les autres, choisis aux flèches et à Entrée ou au doigt ; `:+1:` tapé en entier devient 👍 ; jamais dans du code, une heure ni une adresse | ✅ |
 | La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio du canal et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
 | Liens Tchap (`tchap.gouv.fr`, `matrix.to`) vers un canal ou une personne : ouverts dans Alpaga, aussi collés dans « Aller à… » ; « Copier le lien du canal » | ✅ |
 | Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android pas encore distribué |
@@ -143,10 +144,12 @@ Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie
   npx playwright install --only-shell chromium webkit
   ```
 
-  `npm run test:navigateurs` les lance seuls, build compris. Sur Mac, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) : un changement voulu de l’aspect les met à jour, avec DESIGN (`npx playwright test captures --update-snapshots`, après le build ; voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
+  `npm run test:navigateurs` les lance seuls, build compris. Dans la CI, sous macOS, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) faites sur la même image. Après un changement voulu de l’aspect, la CI joint au lancement les captures refaites : on committe celles qui sont voulues, avec DESIGN (voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
 - le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test`.
 
-Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run verifier` sous Linux. Il tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, sur un runner macOS : clippy pour la cible de l’iPhone, sans signature ni build de l’app. Aucun ordinateur ne le compile avec `npm run verifier`. Les captures de référence ne se comparent que sur Mac. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
+Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run verifier` sous Linux. Il tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, sur un runner macOS : clippy pour la cible de l’iPhone, sans signature ni build de l’app. Aucun ordinateur ne le compile avec `npm run verifier`. Un troisième job, « Navigateurs sur macOS », lance sous macOS tous les essais des navigateurs, captures de référence et essais propres au Mac compris. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
+
+Le workflow « Couverture du moteur » (`.github/workflows/couverture.yml`) mesure, avec cargo-llvm-cov, la part du code du moteur (`src-tauri/src`, hors fichiers d’essais `*_tests.rs`) qu’exerce `cargo test`. Il se lance à la main (onglet Actions, « Couverture du moteur », « Run workflow ») et tourne aussi dans une PR qui modifie son workflow. Le chiffre (lignes, fonctions, régions) et le détail fichier par fichier sont dans le résumé du lancement ; le rapport HTML, ligne par ligne, est dans l’artefact `couverture-html`.
 
 Une PR qui change ce que voient les agents le décrit pour eux, en une phrase simple, dans sa description. RELEASE la reprend dans le commit de fusion (ligne « Pour les agents : … »), puis rassemble ces lignes dans les [notes de version](CHANGELOG.md) à chaque version. Aucune PR ne modifie `CHANGELOG.md` : chaque fusion mettrait les suivantes en conflit.
 
@@ -204,7 +207,8 @@ Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.j
 
 - `MainActivity.kt` : barre d’état qui suit l’apparence du téléphone ; marges des barres du système et hauteur du clavier transmises à la page (`window.AlpagaAndroid`), car la WebView ne les donne pas en affichage bord à bord ; bouton Retour qui ferme la page du dessus puis met Alpaga en arrière-plan sans le quitter ;
 - `app/build.gradle.kts` : composant Java de `rustls-platform-verifier` (vérification des certificats des serveurs par Android), à la version de Cargo.lock ; signature de l’APK de version par une clé gardée hors du dépôt (voir « Android : version de test signée ») ;
-- `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ;
+- `SyncService.kt` : service de premier plan, démarré quand l’app quitte l’écran avec une session ouverte (#205) : la synchronisation continue en arrière-plan, même après un retrait des apps récentes, et signale les nouveaux messages, sans Firebase ; il affiche la notification permanente « Alpaga reste connecté » et poste les notifications de messages quand l’app n’a plus d’activité ;
+- `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ; déclaration de `SyncService` (type `specialUse`) ;
 - `res/mipmap-*` et `res/drawable/` : icône adaptative (l’alpaga sur dégradé violet) ;
 - `res/values*/colors.xml` et `themes.xml` : fond de lancement blanc, ou `#161b24` en sombre, comme l’écran d’attente de la page.
 
@@ -224,7 +228,7 @@ Le build apparaît dans App Store Connect, onglet TestFlight, après quelques mi
 
 Limites actuelles :
 
-- **Notifications** : seulement quand l’app tourne. Les notifications « push », app fermée, demandent une passerelle (Sygnal) et des clés Apple (APNs) et Google (FCM) propres à Alpaga : celles de Tchap sont liées à l’app officielle.
+- **Notifications** : pas de push. Alpaga prévient quand il se synchronise : sur ordinateur, tant qu’il tourne ; sur iPhone, quand iOS le réveille, parfois après plusieurs heures ; sur Android, tant que son service de premier plan tourne. Le push demanderait une passerelle et des clés Apple (APNs) et Google (FCM) propres à Alpaga : celles de Tchap sont liées à l’app officielle. Détail : [docs/push.md](docs/push.md).
 - **Session sur Android** : `keyring` n’a pas de trousseau Android. La session est chiffrée (AES-256-GCM) avec une clé du Keystore Android, créée dans le téléphone, dans sa puce de sécurité quand il en a une, et qui n’en sort pas (`SessionCipher.kt` dans le projet Android). Le fichier chiffré est rangé dans le dossier privé de l’app, exclu des sauvegardes en ligne et des transferts vers un autre téléphone (`res/xml/data_extraction_rules.xml` et `backup_rules.xml` du projet Android). Une session enregistrée en clair par une version précédente est chiffrée à la première ouverture. Sur iOS, elle est dans le trousseau.
 
 ### Android : version de test signée
@@ -378,8 +382,8 @@ src-tauri/src/            Moteur (Rust)
 ## Sécurité
 
 - **Mot de passe.** L’application ne le voit jamais : la connexion se fait sur la page du serveur Tchap, dans le navigateur. À la fin, le navigateur rouvre l’application par son lien `fr.gouv.social.alpaga://`, comme l’appli Tchap de bureau avec le sien ; un code aléatoire écarte tout lien qui ne vient pas de la connexion en cours. Le pare-feu de Tchap refuse les retours vers une adresse locale (`127.0.0.1`).
-- **Données locales.** La base locale (messages, clés de chiffrement) est chiffrée. Sa phrase de passe est aléatoire et rangée dans le trousseau du système, avec le jeton de session.
-- **Déconnexion.** Elle ferme la session sur le serveur et efface la base locale et le trousseau.
+- **Données locales.** La base locale (messages, clés de chiffrement, messages enregistrés) est chiffrée. Sa phrase de passe est aléatoire et rangée dans le trousseau du système, avec le jeton de session.
+- **Déconnexion.** Elle ferme la session sur le serveur et efface la base locale, le trousseau et ce que l’interface gardait du compte (messages enregistrés, sections repliées). Restent les réglages du poste : thème, dernier serveur choisi, filtre des fils.
 - **Liens.** Les liens web s’ouvrent dans le navigateur du système, jamais dans l’application. Seuls les liens Tchap vers un canal ou une personne restent dans Alpaga, qui ouvre la conversation.
 - **Pièces jointes.** L’antivirus de Tchap analyse chaque image et chaque fichier reçus avant qu’Alpaga ne les télécharge, comme le client web : un fichier refusé n’est jamais téléchargé. Les images déchiffrées ne sont pas gardées en clair sur le disque.
 - **Images.** L’interface n’affiche que les images servies par l’application elle-même (avatars et images des messages passés par le moteur, photos choisies sur l’ordinateur), plus le logo publié par Tchap dans l’aperçu de la signature mail. Une nouvelle photo de profil est recadrée et réduite sur l’ordinateur : seule l’image recadrée part vers Tchap.

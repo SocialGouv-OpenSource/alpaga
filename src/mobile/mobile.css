@@ -994,9 +994,15 @@ html.mobile .toast {
 }
 
 /* Feuilles d’actions */
+/* Le fond suit la hauteur de l’app (--app-h), comme .m-app : sur l’iPhone, seule la zone
+   visible rétrécit quand le clavier s’ouvre, et la feuille, posée en bas, passait dessous
+   (recherche du sélecteur d’emoji, #299). */
 .m-sheet-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-h, 100%);
   z-index: 50;
   display: flex;
   align-items: flex-end;
@@ -1060,6 +1066,50 @@ html.mobile .toast {
 .m-sheet-emoji.mine {
   background: var(--primary-soft);
   box-shadow: inset 0 0 0 2px var(--primary);
+}
+/* Réagir avec n’importe quel emoji (#299) : « Plus de réactions » après les six récentes,
+   puis le sélecteur à la place des actions. Sur un petit écran, les boutons se serrent. */
+.m-sheet-reactions {
+  gap: 4px;
+}
+.m-sheet-emoji {
+  flex: 0 1 46px;
+  min-width: 0;
+}
+.m-sheet-more-emoji {
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+}
+.m-sheet-picker:focus {
+  outline: none;
+}
+html.mobile .m-sheet-picker .emoji-picker {
+  position: static;
+  flex: 0 1 auto;
+  min-height: 0;
+  height: min(420px, 55vh);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+}
+/* Clavier ouvert, la feuille est plus courte : le sélecteur rétrécit et sa grille défile.
+   La recherche et ses premiers résultats restent visibles au-dessus du clavier. */
+.m-sheet:has(> .m-sheet-picker) {
+  display: flex;
+  flex-direction: column;
+}
+.m-sheet-picker {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* La feuille empêche la sélection (appui long) : la recherche doit rester modifiable. */
+.m-sheet-picker input {
+  -webkit-user-select: text;
+  user-select: text;
 }
 .m-sheet-item {
   display: flex;
@@ -1142,4 +1192,44 @@ html.mobile .emoji-cell[aria-selected="true"] {
 }
 html.mobile .emoji-preview {
   display: none;
+}
+
+/* Moins de barres (#270) : les pages des onglets n’ont plus de bandeau en haut. Leur
+   titre, plus grand, est posé sur le fond de la page, et seule reste la barre des
+   onglets, en bas. Les pages ouvertes par-dessus (canal, fil, fenêtres) gardent la leur,
+   avec son bouton Retour. */
+.m-page .m-head,
+html.mobile .m-page .m-panel-tab .rhs-head {
+  border-bottom-color: transparent;
+  background: var(--bg);
+  color: var(--text);
+  transition: border-bottom-color 0.15s;
+}
+/* Dès que la liste défile (data-scrolled, posé par MobileApp), un filet sépare le titre
+   de ce qui passe dessous, comme sur iOS et Android. */
+.m-page:has([data-scrolled]) .m-head,
+html.mobile .m-page:has([data-scrolled]) .m-panel-tab .rhs-head {
+  border-bottom-color: var(--line);
+}
+.m-page .m-head-title,
+html.mobile .m-page .m-panel-tab .rhs-title {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+/* Un titre sans sous-titre (Compte) reste à la hauteur des autres : la ligne du
+   sous-titre (12,5 px, interligne 1,45) reste vide. */
+.m-page .m-head-text > .m-head-title:only-child {
+  margin-bottom: calc(12.5px * 1.45);
+}
+/* Le nom de l’équipe garde sa place à côté de son bouton et de « Nouveau canal ». */
+.m-page .m-head-h .m-head-text {
+  padding: 0 4px;
+}
+.m-page .m-head-sub,
+html.mobile .m-page .m-panel-tab .rhs-sub {
+  color: var(--muted);
+}
+.m-page .m-head-teams .m-rail-badge,
+.m-page .m-head-teams .m-rail-dot {
+  box-shadow: 0 0 0 2px var(--bg);
 }

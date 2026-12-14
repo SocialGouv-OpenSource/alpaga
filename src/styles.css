@@ -1227,6 +1227,49 @@ button.head-members.on {
 .reaction:hover {
   border-color: var(--accent-line);
 }
+/* Réagir (#299) : « Ajouter une réaction » au bout des réactions, visible au survol et au
+   focus du message, comme la barre d’actions. */
+.reaction-add {
+  color: var(--muted);
+  opacity: 0;
+}
+.msg:hover .reaction-add,
+.msg:focus-within .reaction-add,
+.msg.menu-open .reaction-add {
+  opacity: 1;
+}
+.reaction-add:hover,
+.reaction-add[aria-expanded="true"] {
+  color: var(--text);
+}
+/* Trois réactions rapides, puis « Réagir », séparés des autres actions par un filet. */
+.acts .quick-reaction {
+  font-size: 17px;
+  line-height: 1;
+}
+.acts .quick-reaction[aria-pressed="true"] {
+  background: var(--primary-soft);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.acts-sep {
+  flex: none;
+  width: 1px;
+  margin: 5px 2px;
+  background: var(--line);
+}
+/* Le sélecteur d’emoji de la zone de saisie (#264), en position fixe sous le bouton. */
+.react-picker {
+  position: fixed;
+  z-index: 40;
+  width: 352px;
+  height: min(400px, 60vh);
+}
+.react-picker .emoji-picker {
+  position: static;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+}
 .thread-link {
   margin-top: 6px;
   display: inline-flex;
@@ -3738,4 +3781,17 @@ html.mobile .mention-hint {
 }
 .attachment.blocked .attachment-meta {
   color: var(--error-text);
+}
+
+/* Suggestions d’emojis pendant un code « :nom: » (#286) : la liste des mentions, l’emoji à la
+   place de l’image de la personne. */
+.emoji-suggest-char {
+  flex: none;
+  width: 24px;
+  font-size: 20px;
+  line-height: 1;
+  text-align: center;
+}
+.emoji-suggest .mention-name::first-letter {
+  text-transform: uppercase;
 }

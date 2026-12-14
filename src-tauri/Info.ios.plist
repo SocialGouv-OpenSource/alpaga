@@ -18,5 +18,15 @@
 	     de conformité à chaque build, qui part directement aux testeurs TestFlight. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- Réveils en arrière-plan : iOS relance Alpaga de temps en temps pour signaler les
+	     nouveaux messages par des notifications locales (src/refresh.rs). -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>fr.gouv.social.alpaga.actualisation</string>
+	</array>
 </dict>
 </plist>
