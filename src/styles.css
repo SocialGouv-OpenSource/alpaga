@@ -1639,15 +1639,45 @@ button.head-members.on {
   gap: 8px;
 }
 
-/* Panneau de droite */
+/* Panneau de droite : 440 px au départ, puis la largeur choisie (#344, PanelResizer). */
 .rhs {
-  width: 380px;
+  position: relative;
+  width: 440px;
   flex: none;
   border-left: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   min-height: 0;
   background: var(--bg);
+}
+/* Poignée, à cheval sur le bord gauche du panneau : 9 px de prise, un filet au survol,
+   un trait de la couleur du focus au clavier. */
+.rhs-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -5px;
+  z-index: 3;
+  width: 9px;
+  padding: 0 3px;
+  background-clip: content-box;
+  cursor: col-resize;
+  touch-action: none;
+}
+.rhs-resize:hover,
+.panel-resizing .rhs-resize {
+  background-color: var(--accent-line);
+}
+.rhs-resize:focus-visible {
+  outline: none;
+  padding: 0 2px;
+  background-color: var(--focus);
+}
+/* Pendant le glissement : le curseur reste celui de la poignée, et rien ne se sélectionne. */
+.panel-resizing,
+.panel-resizing * {
+  cursor: col-resize !important;
+  user-select: none;
 }
 .rhs-head {
   flex: none;
@@ -2729,7 +2759,7 @@ button.head-members.on {
     right: 0;
     bottom: 0;
     z-index: 10;
-    width: 380px;
+    width: 440px;
     box-shadow: -12px 0 32px rgba(15, 22, 36, 0.16);
   }
 }
