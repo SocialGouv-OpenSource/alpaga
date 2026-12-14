@@ -98,6 +98,7 @@ export function createTauriBackend(): Backend {
         listen<VerificationUpdate>("verification", (e) => handlers.verification(e.payload)),
         listen<string>("open-room", (e) => handlers.openRoom(e.payload)),
         listen<ParticipatedUpdate>("participated-threads", (e) => handlers.participatedThreads(e.payload)),
+        listen<string>("notice", (e) => handlers.notice(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());
     },

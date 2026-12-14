@@ -1,0 +1,402 @@
+//! Cycle de la session contre un faux serveur Matrix (`MatrixMockServer`, de
+//! l'option `testing` de matrix-sdk, en dépendance de test seulement) :
+//! connexion et lien de retour, annulation, reprise, jeton refusé,
+//! déconnexion. Sans réseau ni navigateur, et jamais le vrai trousseau : le
+//! faux hôte garde la session en mémoire, et chaque test a son propre dossier
+//! de bases, temporaire. Le banc d'essai sert aussi aux tests de l'envoi des
+//! messages (`messages_tests`).
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::{Result, anyhow};
+use matrix_sdk::{
+    authentication::matrix::MatrixSession,
+    test_utils::{
+        client::{mock_session_meta, mock_session_tokens},
+        mocks::MatrixMockServer,
+        wiremock::{Mock, ResponseTemplate, matchers::any},
+    },
+};
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+use url::Url;
+
+use super::{Host, MatrixService, URL_SCHEME};
+use crate::{
+    model::SessionState,
+    storage::{StoredSession, random_hex},
+};
+
+/// Ce que le faux hôte a vu passer.
+#[derive(Default)]
+struct Seen {
+    /// Événements envoyés à l'interface : nom et contenu.
+    events: Mutex<Vec<(String, Value)>>,
+    /// Pages ouvertes dans le « navigateur ».
+    pages: Mutex<Vec<String>>,
+    page_opened: Notify,
+    /// La session « dans le trousseau ».
+    session: Mutex<Option<StoredSession>>,
+    /// Trousseau illisible (verrouillé, accès refusé).
+    locked: AtomicBool,
+}
+
+/// L'app autour du service, tout en mémoire.
+struct FakeHost {
+    root: PathBuf,
+    seen: Arc<Seen>,
+}
+
+impl Host for FakeHost {
+    fn emit_json(&self, event: &str, json: String) -> Result<()> {
+        self.seen.events.lock().unwrap().push((event.to_owned(), serde_json::from_str(&json)?));
+        Ok(())
+    }
+
+    fn data_dir(&self) -> Result<PathBuf> {
+        Ok(self.root.clone())
+    }
+
+    fn open_browser(&self, url: &str) -> Result<()> {
+        self.seen.pages.lock().unwrap().push(url.to_owned());
+        self.seen.page_opened.notify_one();
+        Ok(())
+    }
+
+    fn load_session(&self) -> Result<Option<StoredSession>> {
+        if self.seen.locked.load(Ordering::Relaxed) {
+            return Err(anyhow!("accès refusé"));
+        }
+        Ok(self.seen.session.lock().unwrap().clone())
+    }
+
+    fn save_session(&self, session: &StoredSession) -> Result<()> {
+        *self.seen.session.lock().unwrap() = Some(session.clone());
+        Ok(())
+    }
+
+    fn clear_session(&self) {
+        *self.seen.session.lock().unwrap() = None;
+    }
+}
+
+/// Un service neuf, ce que voit son faux hôte, et son dossier de données.
+pub(super) struct Bench {
+    pub(super) service: Arc<MatrixService>,
+    seen: Arc<Seen>,
+    /// Dossier de données temporaire, supprimé à la fin du test.
+    root: PathBuf,
+}
+
+impl Bench {
+    pub(super) fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("alpaga-essai-{}", random_hex(8).unwrap()));
+        fs::create_dir_all(root.join("stores")).unwrap();
+        let seen = Arc::new(Seen::default());
+        let host = FakeHost { root: root.clone(), seen: seen.clone() };
+        Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root }
+    }
+
+    /// Dossier des bases locales, comme dans l'app.
+    fn stores_dir(&self) -> PathBuf {
+        self.root.join("stores")
+    }
+
+    /// Bases locales présentes, par ordre alphabétique.
+    fn stores(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.stores_dir())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    pub(super) fn add_store(&self, name: &str) {
+        fs::create_dir_all(self.stores_dir().join(name)).unwrap();
+    }
+
+    fn stored(&self) -> Option<StoredSession> {
+        self.seen.session.lock().unwrap().clone()
+    }
+
+    /// Une session « dans le trousseau », pour l'utilisateur du faux serveur.
+    pub(super) fn store_session(&self, homeserver: &str, store_id: &str) {
+        *self.seen.session.lock().unwrap() = Some(StoredSession {
+            homeserver: homeserver.to_owned(),
+            session: MatrixSession { meta: mock_session_meta(), tokens: mock_session_tokens() },
+            passphrase: random_hex(32).unwrap(),
+            store_id: store_id.to_owned(),
+        });
+    }
+
+    /// Attend que la page de connexion soit ouverte, et la rend.
+    async fn login_page(&self) -> Url {
+        let opened = async {
+            loop {
+                if let Some(page) = self.seen.pages.lock().unwrap().last() {
+                    return Url::parse(page).unwrap();
+                }
+                self.seen.page_opened.notified().await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), opened).await.expect("page de connexion jamais ouverte")
+    }
+
+    /// Attend un état de session : le moteur y arrive par ses tâches de fond.
+    async fn wait_state(&self, what: &str, expected: impl Fn(&SessionState) -> bool) -> SessionState {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let state = self.service.session_state();
+            if expected(&state) {
+                return state;
+            }
+            assert!(Instant::now() < deadline, "{what} : état toujours {state:?}, après {:?}", self.session_kinds());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// États de session envoyés à l'interface, dans l'ordre.
+    fn session_kinds(&self) -> Vec<String> {
+        let events = self.seen.events.lock().unwrap();
+        events
+            .iter()
+            .filter(|(event, _)| event == "session")
+            .map(|(_, state)| state["kind"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    }
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        // Une tâche de fond du moteur peut encore écrire dans une base pendant
+        // la suppression, et y recréer un fichier : on recommence jusqu'à ce
+        // que le dossier ait disparu.
+        for _ in 0..20 {
+            if fs::remove_dir_all(&self.root).is_ok() || !self.root.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Utilisateur des sessions du faux serveur.
+pub(super) fn user_id() -> String {
+    mock_session_meta().user_id.to_string()
+}
+
+/// Session ouverte pour cet utilisateur : synchronisation lancée.
+pub(super) fn open_for(state: &SessionState, user: &str) -> bool {
+    matches!(
+        state,
+        SessionState::Syncing { user_id } | SessionState::Ready { user_id, .. } | SessionState::NeedsRecovery { user_id, .. }
+            if user_id == user
+    )
+}
+
+fn link(url: &str) -> Url {
+    Url::parse(url).unwrap()
+}
+
+fn query(url: &Url, key: &str) -> Option<String> {
+    url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned())
+}
+
+/// Le `state` que le serveur devra recopier dans le lien de retour.
+fn sso_state(page: &Url) -> String {
+    let redirect = query(page, "redirectUrl").expect("lien de retour absent de la page de connexion");
+    let redirect = link(&redirect);
+    assert_eq!((redirect.scheme(), redirect.host_str()), (URL_SCHEME, Some("sso")), "{redirect}");
+    query(&redirect, "state").expect("state absent du lien de retour")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connexion_par_le_lien_de_retour_puis_deconnexion() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    server.mock_login().ok().expect(1).named("connexion").mount().await;
+    server.mock_logout().ok().expect(1).named("déconnexion").mount().await;
+    let bench = Bench::new();
+    let login = tokio::spawn(bench.service.clone().login(server.uri()));
+
+    // La page de connexion du serveur, avec un lien de retour vers l'app.
+    let page = bench.login_page().await;
+    assert!(page.as_str().starts_with(&server.uri()), "{page}");
+    let state = sso_state(&page);
+    assert_eq!(state.len(), 32, "state de 128 bits");
+    assert!(matches!(bench.service.session_state(), SessionState::LoggingIn { .. }));
+    assert_eq!(bench.stores().len(), 1, "base neuve");
+
+    // Liens forgés : ignorés, la connexion attend toujours le sien.
+    let other = "0".repeat(32);
+    for forged in [
+        format!("https://sso?state={state}&loginToken=jeton"),
+        format!("{URL_SCHEME}://autre?state={state}&loginToken=jeton"),
+        format!("{URL_SCHEME}://sso?state={other}&loginToken=jeton"),
+        format!("{URL_SCHEME}://sso?loginToken=jeton"),
+    ] {
+        bench.service.open_url(link(&forged));
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!login.is_finished(), "un lien forgé a fait avancer la connexion");
+    assert!(bench.service.sso_wait.lock().unwrap().is_some());
+
+    // Le bon lien, qui ne sert qu'une fois.
+    bench.service.open_url(link(&format!("{URL_SCHEME}://sso?state={state}&loginToken=jeton")));
+    assert!(bench.service.sso_wait.lock().unwrap().is_none(), "le state resterait utilisable");
+    login.await.unwrap().unwrap();
+
+    let stored = bench.stored().expect("session enregistrée");
+    assert_eq!(stored.homeserver, server.uri());
+    assert_eq!(stored.session.meta.user_id.as_str(), user_id());
+    assert_eq!(stored.passphrase.len(), 64, "phrase secrète de 256 bits");
+    assert_eq!(bench.stores(), [stored.store_id.as_str()]);
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    let again = bench.service.clone().login(server.uri()).await;
+    assert_eq!(again.unwrap_err().to_string(), "Une session est déjà ouverte.");
+
+    // Déconnexion : le serveur en est prévenu, la base et la session sont effacées.
+    bench.service.clone().logout().await.unwrap();
+    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None, kept: false }));
+    assert!(bench.stored().is_none());
+    assert!(bench.stores().is_empty());
+    let kinds = bench.session_kinds();
+    assert_eq!(kinds.first().map(String::as_str), Some("loggingIn"), "{kinds:?}");
+    assert!(kinds.iter().any(|kind| kind == "syncing"), "{kinds:?}");
+    assert_eq!(kinds.last().map(String::as_str), Some("loggedOut"), "{kinds:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn annulation_de_la_connexion() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    server.mock_login().ok().never().named("connexion").mount().await;
+    let bench = Bench::new();
+    let login = tokio::spawn(bench.service.clone().login(server.uri()));
+    let state = sso_state(&bench.login_page().await);
+    assert_eq!(bench.stores().len(), 1, "base neuve");
+
+    bench.service.cancel_login();
+    let error = login.await.unwrap().unwrap_err();
+    assert_eq!(error.to_string(), "Connexion annulée.");
+    assert!(bench.stores().is_empty(), "la base neuve reste");
+    assert!(bench.stored().is_none());
+    assert!(
+        matches!(bench.service.session_state(), SessionState::LoggedOut { error: Some(ref e), kept: false } if e == "Connexion annulée."),
+        "{:?}",
+        bench.service.session_state()
+    );
+
+    // Le lien de retour qui arriverait après coup ne mène à rien.
+    bench.service.open_url(link(&format!("{URL_SCHEME}://sso?state={state}&loginToken=jeton")));
+    assert!(bench.service.sso_wait.lock().unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reprise_de_la_session_puis_deconnexion() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    server.mock_logout().ok().expect(1).named("déconnexion").mount().await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.add_store("ancienne-base");
+
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    assert_eq!(bench.stores(), ["base-actuelle"], "seule la base de la session reste");
+    assert!(bench.stored().is_some());
+
+    bench.service.clone().logout().await.unwrap();
+    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None, kept: false }));
+    assert!(bench.stored().is_none());
+    assert!(bench.stores().is_empty());
+}
+
+#[tokio::test]
+async fn sans_session_enregistree() {
+    let bench = Bench::new();
+    bench.add_store("ancienne-base");
+    bench.add_store("autre-base");
+
+    bench.service.clone().restore().await;
+    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None, kept: false }));
+    assert!(bench.stores().is_empty(), "bases orphelines gardées");
+}
+
+#[tokio::test]
+async fn trousseau_illisible() {
+    let bench = Bench::new();
+    bench.store_session("https://matrix.exemple.invalid", "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.seen.locked.store(true, Ordering::Relaxed);
+
+    bench.service.clone().restore().await;
+    match bench.service.session_state() {
+        SessionState::LoggedOut { error: Some(error), kept: true } => {
+            assert!(error.starts_with("Impossible de lire le trousseau"), "{error}")
+        }
+        state => panic!("{state:?}"),
+    }
+    assert_eq!(bench.stores(), ["base-actuelle"], "rien n'est effacé");
+    assert!(bench.stored().is_some(), "la session reste dans le trousseau");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reprise_impossible_base_illisible() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    let bench = Bench::new();
+    // Base chiffrée avec une autre phrase secrète que celle du trousseau.
+    let dir = bench.stores_dir().join("base-actuelle");
+    drop(MatrixService::build_client(&server.uri(), &dir, "autre-phrase").await.unwrap());
+    bench.store_session(&server.uri(), "base-actuelle");
+
+    bench.service.clone().restore().await;
+    match bench.service.session_state() {
+        SessionState::LoggedOut { error: Some(error), kept: false } => {
+            assert_eq!(error, "Votre session a expiré. Reconnectez-vous.")
+        }
+        state => panic!("{state:?}"),
+    }
+    assert!(bench.stored().is_none(), "session effacée");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn jeton_refuse_par_le_serveur() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    // Fin de session décidée par le serveur : pas de déconnexion à lui demander.
+    server.mock_logout().ok().never().named("déconnexion").mount().await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+            "errcode": "M_UNKNOWN_TOKEN",
+            "error": "Jeton inconnu",
+            "soft_logout": false,
+        })))
+        .mount(server.server())
+        .await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+
+    bench.service.clone().restore().await;
+    let state = bench.wait_state("fin de session", |state| matches!(state, SessionState::LoggedOut { .. })).await;
+    match state {
+        SessionState::LoggedOut { error: Some(error), kept: false } => {
+            assert!(error.starts_with("Votre session a été fermée"), "{error}")
+        }
+        state => panic!("{state:?}"),
+    }
+    assert!(bench.stored().is_none(), "session gardée");
+    assert!(bench.stores().is_empty(), "base gardée");
+}

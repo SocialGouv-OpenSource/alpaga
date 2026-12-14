@@ -1,19 +1,19 @@
 #!/bin/bash
 # Construit sur ce Mac l'app Mac d'une version (.dmg universel, signature ad hoc, comme le faisait
-# la CI), la vérifie, puis la dépose dans le brouillon de cette version du dépôt public
-# alpaga-website, que le job « publication » a créé avec les fichiers Windows.
+# la CI), la vérifie, puis la dépose dans le brouillon de cette version, dans les versions du
+# dépôt alpaga, que le job « publication » a créé avec les fichiers Windows.
 #
 # Usage, depuis une copie propre au commit du tag :
 #   outils/version-mac.sh v0.2.0            construit, vérifie et dépose
 #   outils/version-mac.sh v0.2.0 --deposer  dépose le .dmg déjà construit et vérifié
 #
-# Prérequis : la cible Intel de Rust (rustup target add x86_64-apple-darwin) et gh connecté au
-# compte propriétaire d'alpaga-website.
+# Prérequis : la cible Intel de Rust (rustup target add x86_64-apple-darwin) et gh connecté à
+# un compte qui peut écrire dans le dépôt alpaga.
 set -euo pipefail
 
 TAG=${1:?Usage : outils/version-mac.sh vX.Y.Z [--deposer]}
 MODE=${2:-}
-DEPOT=gary-van-woerkens/alpaga-website
+DEPOT=SocialGouv-OpenSource/alpaga
 LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 cd "$(git rev-parse --show-toplevel)"

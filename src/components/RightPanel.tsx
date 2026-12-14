@@ -1,46 +1,82 @@
-// Panneau de droite : fil de discussion, recherche, mentions, messages enregistrés, membres.
+// Panneau de droite : fil de discussion, recherche et mentions, messages enregistrés, membres.
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDrawer } from "../lib/drawer";
 import { usePanelFocus } from "../lib/focus";
-import { errorText, fold, formatTime, plainPreview, plural } from "../lib/format";
+import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
+import { countLabel, hasQuery, mentionsOnly, searchHits } from "../lib/search";
 import {
   channelTitle,
   closeRhs,
   getState,
-  loadedMessages,
   loadMembers,
   openChannel,
   openModal,
-  openPanel,
   removeMember,
   setMemberRole,
   openThread,
   removeSaved,
   send,
+  setSearch,
   teamLabel,
   tlKey,
   useStore,
+  type SearchFilters,
   type State,
 } from "../lib/store";
-import type { Member, MemberRole, Members, Message } from "../lib/types";
+import type { Member, MemberRole, Members } from "../lib/types";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
-import { IconClose, IconLock, IconMore, IconUserPlus } from "./icons";
+import { IndexNote, Marked, SearchFilterBar, openHit } from "./Search";
+import { IconClose, IconMore, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows } from "./Messages";
 import { Avatar, EmptyState } from "./ui";
 
-function Panel({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
+const TITLES = {
+  thread: "Fil de discussion",
+  search: "Recherche",
+  saved: "Messages enregistrés",
+} as const;
+
+/** Titre d'un panneau : son titre à l'écran, et celui de la fenêtre sur le téléphone. */
+export function panelTitle(rhs: NonNullable<State["rhs"]>): string {
+  if (rhs.kind === "members") return rhs.scope === "team" ? "Membres de l’équipe" : "Membres";
+  return TITLES[rhs.kind];
+}
+
+interface PanelProps {
+  title: string;
+  sub: string;
+  /**
+   * Ce que la région d'annonce dit de `sub`. La région existe dès l'ouverture du panneau :
+   * un lecteur d'écran ne lit que ce qui y change. Avec elle, `sub` lui est caché, pour
+   * ne pas être lu deux fois.
+   */
+  status?: string;
+  children: ReactNode;
+}
+
+function Panel({ title, sub, status, children }: PanelProps) {
   // Sur le téléphone, le panneau est un écran à lui seul (onglet ou couche) :
   // son titre est le h1. Sur le bureau, il vient après le h1 du canal.
   const Title = IS_MOBILE ? "h1" : "h2";
+  // Fenêtre très étroite : sous le tiroir ouvert, le panneau ne se lit ni ne s'atteint.
+  const drawer = useDrawer();
   return (
-    <aside className="rhs" aria-label={title}>
+    <aside className="rhs" aria-label={title} inert={drawer}>
       <div className="rhs-head">
         <div style={{ flex: 1, minWidth: 0 }}>
           <Title className="rhs-title" tabIndex={-1}>
             {title}
           </Title>
-          <div className="rhs-sub ellipsis">{sub}</div>
+          <div className="rhs-sub ellipsis" aria-hidden={status !== undefined || undefined}>
+            {sub}
+          </div>
+          {status !== undefined && (
+            <div className="sr-only" role="status">
+              {status}
+            </div>
+          )}
         </div>
         <button
           type="button"
@@ -62,22 +98,6 @@ function where(s: State, roomId: string): string {
   return c ? `${channelTitle(c)} · ${teamLabel(s, c)}` : "Canal quitté";
 }
 
-function highlight(text: string, query: string): ReactNode {
-  if (!query) return text;
-  const folded = fold(text);
-  const q = fold(query);
-  const parts: ReactNode[] = [];
-  let from = 0;
-  let index = folded.indexOf(q);
-  while (index >= 0 && parts.length < 40) {
-    parts.push(text.slice(from, index), <mark key={index}>{text.slice(index, index + q.length)}</mark>);
-    from = index + q.length;
-    index = folded.indexOf(q, from);
-  }
-  parts.push(text.slice(from));
-  return parts;
-}
-
 interface ResultProps {
   roomId: string;
   threadRoot: string | null;
@@ -88,13 +108,16 @@ interface ResultProps {
   body: string;
   query?: string;
   extra?: ReactNode;
+  /** Autre ouverture que le canal ou le fil (un résultat de recherche : jusqu’au message). */
+  onOpen?: () => void;
 }
 
-function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, body, query = "", extra }: ResultProps) {
+function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, body, query = "", extra, onOpen }: ResultProps) {
   const label = useStore((s) => where(s, roomId));
-  const open = () => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true));
+  const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true)));
+  // Toujours dans une liste (RGAA 9.3) : recherche, mentions, enregistrés.
   return (
-    <div style={{ position: "relative" }}>
+    <div role="listitem" style={{ position: "relative" }}>
       <button type="button" className="result" onClick={open}>
         <span className="result-where">
           {label}
@@ -109,7 +132,9 @@ function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, bo
                 {new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} {formatTime(ts)}
               </span>
             </span>
-            <span className="result-text">{highlight(plainPreview(body), query)}</span>
+            <span className="result-text">
+              <Marked text={quotePreview(body)} query={query} />
+            </span>
           </span>
         </span>
       </button>
@@ -131,7 +156,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const count = Math.max(replies.length, root?.thread?.count ?? 0);
 
   return (
-    <Panel title="Fil de discussion" sub={channel ? `dans ${channelTitle(channel)}` : ""}>
+    <Panel title={TITLES.thread} sub={channel ? `dans ${channelTitle(channel)}` : ""}>
       <FollowScroller dep={items.length}>
         {root ? (
           <MessageItem
@@ -163,141 +188,137 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
 
 // ---------------------------------------------------------------- recherche
 
-/** Texte à chercher demandé ailleurs (« Aller à… »), repris par le panneau qui s'ouvre. */
-let asked = "";
-const ASK = "alpaga-search";
-
-/** Ouvre la recherche dans les messages sur `text` (ou la met à jour si elle est ouverte). */
-export function searchMessages(text: string) {
-  asked = text;
-  if (getState().rhs?.kind !== "search") openPanel("search");
-  window.dispatchEvent(new CustomEvent<string>(ASK, { detail: text }));
+/**
+ * Ce que dit une région d'annonce : `text`, une fois que `query` et `text` n'ont plus
+ * changé depuis `delay` ms. La région se vide dès que `query` change : le même texte
+ * est donc dit de nouveau après une autre recherche (« Aucun message », deux fois).
+ */
+function useSettled(text: string, query: string, delay: number) {
+  const [said, setSaid] = useState<{ query: string; text: string }>();
+  useEffect(() => {
+    const timer = setTimeout(() => setSaid({ query, text }), delay);
+    return () => clearTimeout(timer);
+  }, [text, query, delay]);
+  return said?.query === query ? said.text : "";
 }
 
-export function SearchPanel() {
-  const [query, setQuery] = useState(() => {
-    const text = asked;
-    asked = "";
-    return text;
-  });
-  useEffect(() => {
-    const onAsk = (e: Event) => {
-      asked = "";
-      setQuery((e as CustomEvent<string>).detail);
-    };
-    window.addEventListener(ASK, onAsk);
-    return () => window.removeEventListener(ASK, onAsk);
-  }, []);
+interface SearchPanelProps {
+  filters: SearchFilters;
+  onChange: (patch: Partial<SearchFilters>) => void;
+  /** Avant les messages : sur le téléphone, les canaux et les personnes trouvés. */
+  before?: ReactNode;
+}
+
+/**
+ * Recherche dans les messages (#178), et Mentions : le même panneau, « Mentions de moi »
+ * allumé. Sur le bureau, il suit la recherche du store ; l’onglet Mentions du téléphone
+ * a la sienne.
+ */
+export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
   const timelines = useStore((s) => s.timelines);
-  const mode = useStore((s) => s.mode);
-  const results = useMemo(() => {
-    const q = fold(query.trim());
-    if (q.length < 2) return [];
-    return loadedMessages(getState())
-      .filter(({ m }) => m.kind !== "membership" && m.kind !== "utd" && fold(m.body).includes(q))
-      .sort((a, b) => b.m.ts - a.m.ts)
-      .slice(0, 100);
+  const channels = useStore((s) => s.channels);
+  const asked = useStore((s) => s.searchAsked);
+  const input = useRef<HTMLInputElement>(null);
+  const hits = useMemo(
+    () => searchHits(getState(), filters),
     // timelines : relance la recherche quand de nouveaux messages arrivent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, timelines]);
-  const short = query.trim().length < 2;
+    [filters, timelines],
+  );
+  // Demandée d’ailleurs (« Aller à… », ⌘ Entrée) : le champ reprend le focus.
+  useEffect(() => {
+    if (asked) input.current?.focus();
+  }, [asked]);
+  const pure = mentionsOnly(filters);
+  const unreadRooms = pure ? channels.filter((c) => c.mentions > 0) : [];
+  const unreadId = useId();
+  const count = countLabel(filters, hits.length);
+  // Annoncé quand la frappe se pose, pas à chaque lettre : le lecteur d'écran ne
+  // coupe pas la saisie, et ne dit que le dernier nombre (#174).
+  const spoken = useSettled(count, JSON.stringify(filters), 1000);
 
   return (
-    <Panel title="Recherche" sub={short ? "Tapez au moins deux caractères" : plural(results.length, "résultat", "résultats")}>
+    <Panel
+      title={filters.mentions ? "Mentions" : TITLES.search}
+      sub={pure ? "Messages qui vous citent, toutes équipes" : count}
+      status={spoken}
+    >
       <div className="rhs-search">
         <label htmlFor="search">Rechercher dans les messages</label>
         <input
+          ref={input}
           id="search"
           className="field"
           type="search"
-          value={query}
-          autoFocus
-          placeholder="Mot, personne…"
-          onChange={(e) => setQuery(e.target.value)}
+          value={filters.text}
+          autoFocus={!filters.mentions}
+          placeholder="Mot, expression…"
+          onChange={(e) => onChange({ text: e.target.value })}
         />
-        <div className="rhs-note">
-          <IconLock size={12} />
-          <span>
-            {mode === "demo"
-              ? "Recherche locale sur cet appareil, salons chiffrés compris."
-              : "Recherche locale dans les messages déjà chargés sur cet appareil, salons chiffrés compris. L’index complet de l’historique arrive bientôt."}
-          </span>
-        </div>
+        <SearchFilterBar filters={filters} onChange={onChange} />
+        <IndexNote />
       </div>
       <div className="rhs-list">
-        {results.map(({ roomId, threadRoot, m }) => (
-          <Result
-            key={m.eventId ?? m.id}
-            roomId={roomId}
-            threadRoot={threadRoot}
-            senderId={m.sender}
-            senderName={m.senderName}
-            senderAvatar={m.senderAvatar}
-            ts={m.ts}
-            body={m.body}
-            query={query.trim()}
-          />
-        ))}
-        {!short && results.length === 0 && <EmptyState pose="perplexe">Aucun message ne correspond.</EmptyState>}
+        {before}
+        {unreadRooms.length > 0 && (
+          <div className="rhs-group">
+            <div className="result-where" id={unreadId}>
+              Non lues
+            </div>
+            <div role="list" aria-labelledby={unreadId}>
+              {unreadRooms.map((c) => (
+                <div key={c.id} role="listitem">
+                  <button
+                    type="button"
+                    className="switch-item"
+                    style={{ height: 34 }}
+                    onClick={() => void openChannel(c.id, true)}
+                  >
+                    <span className="ellipsis" style={{ flex: 1 }}>
+                      {channelTitle(c)}
+                    </span>
+                    <span className="badge">{c.mentions}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {hits.length > 0 && (
+          <div role="list" aria-label="Messages trouvés">
+            {hits.map((h) => (
+              <Result
+                key={h.m.eventId ?? h.m.id}
+                roomId={h.roomId}
+                threadRoot={h.threadRoot}
+                senderId={h.m.sender}
+                senderName={h.m.senderName}
+                senderAvatar={h.m.senderAvatar}
+                ts={h.m.ts}
+                body={h.m.body}
+                query={filters.text}
+                onOpen={() => openHit(h)}
+              />
+            ))}
+          </div>
+        )}
+        {hasQuery(filters) &&
+          hits.length === 0 &&
+          unreadRooms.length === 0 &&
+          (pure ? (
+            <EmptyState pose="lunettes">Personne ne vous a mentionné récemment.</EmptyState>
+          ) : (
+            <EmptyState pose="perplexe">Aucun message ne correspond.</EmptyState>
+          ))}
       </div>
     </Panel>
   );
 }
 
-// ---------------------------------------------------------------- mentions
-
-export function MentionsPanel() {
-  const timelines = useStore((s) => s.timelines);
-  const channels = useStore((s) => s.channels);
-  const mentioned = useMemo(
-    () =>
-      loadedMessages(getState())
-        .filter(({ m }) => m.highlighted && !m.own)
-        .sort((a, b) => b.m.ts - a.m.ts),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines],
-  );
-  const unreadRooms = channels.filter((c) => c.mentions > 0);
-  return (
-    <Panel title="Mentions récentes" sub="Messages qui vous citent, toutes équipes">
-      <div className="rhs-list">
-        {unreadRooms.length > 0 && (
-          <div style={{ padding: "10px 16px", borderBottom: "1px solid var(--line-soft)" }}>
-            <div className="result-where">Non lues</div>
-            {unreadRooms.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                className="switch-item"
-                style={{ height: 34 }}
-                onClick={() => void openChannel(c.id, true)}
-              >
-                <span className="ellipsis" style={{ flex: 1 }}>
-                  {channelTitle(c)}
-                </span>
-                <span className="badge">{c.mentions}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        {mentioned.map(({ roomId, threadRoot, m }: { roomId: string; threadRoot: string | null; m: Message }) => (
-          <Result
-            key={m.eventId ?? m.id}
-            roomId={roomId}
-            threadRoot={threadRoot}
-            senderId={m.sender}
-            senderName={m.senderName}
-            senderAvatar={m.senderAvatar}
-            ts={m.ts}
-            body={m.body}
-          />
-        ))}
-        {mentioned.length === 0 && unreadRooms.length === 0 && (
-          <EmptyState pose="coucou">Personne ne vous a mentionné récemment.</EmptyState>
-        )}
-      </div>
-    </Panel>
-  );
+/** Le panneau du bureau : la recherche du store. */
+function DesktopSearch() {
+  const filters = useStore((s) => s.search);
+  return <SearchPanel filters={filters} onChange={setSearch} />;
 }
 
 // ---------------------------------------------------------------- enregistrés
@@ -305,32 +326,36 @@ export function MentionsPanel() {
 function SavedPanel() {
   const saved = useStore((s) => s.saved);
   return (
-    <Panel title="Messages enregistrés" sub="Visibles de vous seul, sur cet appareil">
+    <Panel title={TITLES.saved} sub="Visibles de vous seul, sur cet appareil">
       <div className="rhs-list">
-        {saved.map((x) => (
-          <Result
-            key={x.key}
-            roomId={x.roomId}
-            threadRoot={x.threadRoot}
-            senderId={x.sender}
-            senderName={x.senderName}
-            senderAvatar={x.senderAvatar}
-            ts={x.ts}
-            body={x.body}
-            extra={
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ position: "absolute", top: 8, right: 8 }}
-                aria-label="Retirer des enregistrés"
-                title="Retirer des enregistrés"
-                onClick={() => removeSaved(x.key)}
-              >
-                <IconClose size={14} />
-              </button>
-            }
-          />
-        ))}
+        {saved.length > 0 && (
+          <div role="list">
+            {saved.map((x) => (
+              <Result
+                key={x.key}
+                roomId={x.roomId}
+                threadRoot={x.threadRoot}
+                senderId={x.sender}
+                senderName={x.senderName}
+                senderAvatar={x.senderAvatar}
+                ts={x.ts}
+                body={x.body}
+                extra={
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ position: "absolute", top: 8, right: 8 }}
+                    aria-label="Retirer des enregistrés"
+                    title="Retirer des enregistrés"
+                    onClick={() => removeSaved(x.key)}
+                  >
+                    <IconClose size={14} />
+                  </button>
+                }
+              />
+            ))}
+          </div>
+        )}
         {saved.length === 0 && (
           <EmptyState pose="cafe">
             {IS_MOBILE
@@ -394,7 +419,7 @@ function MemberRow({
   };
 
   return (
-    <div className={`member${open ? " open" : ""}`}>
+    <div className={`member${open ? " open" : ""}`} role="listitem">
       <div className="member-row" title={m.userId}>
         <Avatar id={m.userId} name={m.name} size={28} avatar={m.avatar} />
         <span className="member-name ellipsis">
@@ -496,12 +521,14 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
   const shown = (info?.members ?? []).filter((m) => !q || fold(m.name).includes(q) || m.userId.includes(q));
   const present = shown.filter((m) => !m.invited);
   const invited = shown.filter((m) => m.invited);
+  const presentId = useId();
+  const invitedId = useId();
   const row = (m: Member) =>
     roomId &&
     info && <MemberRow key={m.userId} m={m} me={m.userId === myId} roomId={roomId} team={team} myRole={info.myRole} />;
 
   return (
-    <Panel title={team ? "Membres de l’équipe" : "Membres"} sub={title}>
+    <Panel title={panelTitle({ kind: "members", scope })} sub={title}>
       {!roomId ? (
         <p className="empty">
           {team ? "Ces salons ne sont rangés dans aucune équipe." : "Ouvrez un canal pour voir ses membres."}
@@ -545,12 +572,22 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
             {error && <p className="empty">Impossible de lire les membres : {error}</p>}
             {info && (
               <>
-                <div className="members-group">{plural(present.length, "membre", "membres")}</div>
-                {present.map(row)}
+                <div className="members-group" id={presentId}>
+                  {plural(present.length, "membre", "membres")}
+                </div>
+                {present.length > 0 && (
+                  <div role="list" aria-labelledby={presentId}>
+                    {present.map(row)}
+                  </div>
+                )}
                 {invited.length > 0 && (
                   <>
-                    <div className="members-group">Invités, pas encore entrés</div>
-                    {invited.map(row)}
+                    <div className="members-group" id={invitedId}>
+                      Invités, pas encore entrés
+                    </div>
+                    <div role="list" aria-labelledby={invitedId}>
+                      {invited.map(row)}
+                    </div>
                   </>
                 )}
                 {shown.length === 0 && <p className="empty">Aucun membre ne correspond.</p>}
@@ -579,9 +616,7 @@ export function RightPanel() {
     case "thread":
       return <ThreadPanel key={rhs.rootId} roomId={rhs.roomId} rootId={rhs.rootId} />;
     case "search":
-      return <SearchPanel />;
-    case "mentions":
-      return <MentionsPanel />;
+      return <DesktopSearch />;
     case "saved":
       return <SavedPanel />;
     case "members":

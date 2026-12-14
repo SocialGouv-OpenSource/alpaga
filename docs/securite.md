@@ -4,6 +4,8 @@ Ce document rassemble les constats des revues de sécurité du code et de la con
 
 ## Modèle de menace
 
+Le modèle complet est dans [modele-de-menaces.md](modele-de-menaces.md). Il dit ce qu'Alpaga protège, contre qui, et où se vérifie chaque défense. En résumé :
+
 L'interface ne charge que ses propres fichiers : aucune page distante, aucun script venu du réseau. Le risque principal est donc un message piégé (HTML, Markdown, lien) qui réussirait à exécuter du code dans la page. Ce code pourrait appeler toutes les commandes du moteur : envoyer des messages, inviter, changer des rôles, se déconnecter.
 
 Deux défenses s'y opposent :
@@ -64,10 +66,16 @@ L'interface dispose de 55 commandes, dont les deux de « Mes fils » (#59), les 
 
 Aucun secret dans l'historique : 33 commits, sur toutes les branches. Le `.gitignore` écarte les clés, les certificats, les profils Apple, les fichiers `.env` et `.dev.vars`, et le dossier `.wrangler/`.
 
-## Revues à venir
+## Revues
 
-- Rendu des messages : #36.
-- Journaux : #40.
-- Dépendances : #37.
-- CI : #51.
-- Passerelle push : #41.
+- **Faites :**
+  - configuration Tauri (#39) ;
+  - secrets (#38) ;
+  - rendu des messages (#36) ;
+  - journaux (#40) ;
+  - dépendances (#37) ;
+  - CI (#51) ;
+  - passerelle push (#41).
+- **À venir :**
+  - essais du lien de retour de la connexion (#56) ;
+  - mises à jour des actions de la CI (#186).

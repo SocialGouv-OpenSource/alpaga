@@ -84,24 +84,32 @@ function TeamRail({ teams, current }: { teams: RailTeam[]; current: string }) {
   const channels = useStore((s) => s.channels);
   return (
     <nav className="m-rail" aria-label="Équipes">
-      {teams.map((t) => {
-        const own = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
-        const mentions = own.reduce((n, c) => n + c.mentions, 0);
-        const unread = own.some((c) => c.unread);
-        return (
-          <button
-            key={t.id}
-            type="button"
-            className="m-rail-team"
-            aria-pressed={t.id === current}
-            aria-label={teamRowLabel(t.name, mentions, unread)}
-            onClick={() => selectTeam(t.id)}
-          >
-            <TeamAvatar team={t} />
-            {mentions > 0 ? <span className="m-rail-badge">{mentions}</span> : unread ? <span className="m-rail-dot" /> : null}
-          </button>
-        );
-      })}
+      {/* Une liste (RGAA 9.3) : un lecteur d'écran annonce le nombre d'équipes. */}
+      <div className="flex-list" role="list">
+        {teams.map((t) => {
+          const own = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
+          const mentions = own.reduce((n, c) => n + c.mentions, 0);
+          const unread = own.some((c) => c.unread);
+          return (
+            <div key={t.id} role="listitem">
+              <button
+                type="button"
+                className="m-rail-team"
+                aria-pressed={t.id === current}
+                aria-label={teamRowLabel(t.name, mentions, unread)}
+                onClick={() => selectTeam(t.id)}
+              >
+                <TeamAvatar team={t} />
+                {mentions > 0 ? (
+                  <span className="m-rail-badge">{mentions}</span>
+                ) : unread ? (
+                  <span className="m-rail-dot" />
+                ) : null}
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </nav>
   );
 }
@@ -191,9 +199,15 @@ export function Home() {
                     {section.label}
                   </button>
                 </h2>
-                {items.map((c) => (
-                  <Row key={c.id} c={c} />
-                ))}
+                {items.length > 0 && (
+                  <div role="list">
+                    {items.map((c) => (
+                      <div key={c.id} role="listitem">
+                        <Row c={c} />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}

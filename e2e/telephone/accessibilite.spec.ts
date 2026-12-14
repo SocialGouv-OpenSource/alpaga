@@ -3,7 +3,7 @@
 // le focus. Un lecteur d'écran lit dans l'ordre de cet arbre, en balayant.
 
 import type { Page } from "@playwright/test";
-import { enAttente, expect, focusDans, ouvrirDemo, quiALeFocus, sansNom, test } from "../outils";
+import { expect, focusDans, listesMalFormees, ouvrirDemo, quiALeFocus, sansNom, test } from "../outils";
 
 const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
 
@@ -51,6 +51,19 @@ test("aucun contrôle, image ni fenêtre sans nom, dans chaque onglet et dans un
   expect(await sansNom(canal), "canal").toEqual([]);
 });
 
+test("recherche : le nombre de résultats est annoncé, et suit les résultats (#174)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: /^Rechercher$/ }).tap();
+  const panneau = page.getByRole("complementary", { name: "Recherche" });
+  const annonce = panneau.getByRole("status");
+  await expect(annonce).toHaveText("Tapez au moins deux caractères");
+  await panneau.getByRole("searchbox").fill("migration");
+  await expect(annonce).toHaveText(/^\d+ messages?$/);
+  const n = await panneau.locator(".result").count();
+  expect(n).toBeGreaterThan(0);
+  await expect(annonce).toHaveText(`${n} ${n > 1 ? "messages" : "message"}`);
+});
+
 test("écran d'un canal : retour, zone de saisie et mise en forme nommés", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const canal = await ouvrirGeneral(page);
@@ -96,10 +109,35 @@ test("actions d'un message, à l'appui long : fenêtre nommée, focus dedans, An
   await expect(feuille).toBeHidden();
 });
 
-// Après #170 (titres, écrans recouverts inertes, focus sur le titre) : retirer `enAttente`.
+test("actions d'un message sans appui long : « Plus d'actions », pour le clavier et les lecteurs d'écran (#197)", async ({
+  page,
+  depart,
+  suivant,
+  precedent,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirGeneral(page);
+  const bouton = canal.locator(".msg[data-id]").last().getByRole("button", { name: "Plus d’actions" });
+  // Dans l'arbre accessible, lu après le texte du message ; invisible au doigt.
+  await expect(bouton).toBeAttached();
+  expect((await bouton.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
+  // Le clavier y arrive (Tab, ou ⌥ Tab dans WebKit), et le bouton se montre.
+  await bouton.focus();
+  await page.keyboard.press(precedent);
+  await page.keyboard.press(suivant);
+  await expect(bouton).toBeFocused();
+  expect((await bouton.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(40);
+  await page.keyboard.press("Enter");
+  const feuille = page.getByRole("dialog", { name: "Actions du message" });
+  await expect(feuille).toBeVisible();
+  expect(await focusDans(feuille), `le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(feuille).toBeHidden();
+  await expect(bouton).toBeFocused();
+});
+
 test.describe("écrans et titres (#170)", () => {
   test("l'écran recouvert par un canal n'est plus lu ni atteint", async ({ page, depart }) => {
-    enAttente("#170");
     await ouvrirDemo(page, depart);
     await ouvrirGeneral(page);
     const exposes = await page.evaluate(() =>
@@ -111,7 +149,6 @@ test.describe("écrans et titres (#170)", () => {
   });
 
   test("à l'ouverture d'un canal, le focus va à son titre", async ({ page, depart }) => {
-    enAttente("#170");
     await ouvrirDemo(page, depart);
     const canal = await ouvrirGeneral(page);
     const titre = canal.getByRole("heading", { level: 1 });
@@ -122,7 +159,6 @@ test.describe("écrans et titres (#170)", () => {
   });
 
   test("un seul titre de niveau 1 par écran", async ({ page, depart }) => {
-    enAttente("#170");
     await ouvrirDemo(page, depart);
     const h1 = () =>
       page.evaluate(
@@ -139,5 +175,49 @@ test.describe("écrans et titres (#170)", () => {
     await onglets(page).getByRole("button", { name: /^Canaux/ }).tap();
     await ouvrirGeneral(page);
     expect(await h1(), "canal").toBe(1);
+  });
+});
+
+test.describe("structure (#194)", () => {
+  test("titre de la fenêtre : l'écran du dessus", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await expect(page).toHaveTitle("Canaux – Alpaga");
+    const canal = await ouvrirGeneral(page);
+    await expect(page).toHaveTitle("#général – Alpaga");
+    await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+    await expect(page).toHaveTitle("Canaux – Alpaga");
+    await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+    await expect(page).toHaveTitle("Compte – Alpaga");
+  });
+
+  test("une seule zone principale, qui contient l'écran du dessus", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const main = page.getByRole("main");
+    await expect(main).toHaveCount(1);
+    await expect(main.getByRole("region", { name: "Canaux" })).toBeVisible();
+    await ouvrirGeneral(page);
+    await expect(main).toHaveCount(1);
+    await expect(main.getByRole("region", { name: "#général" })).toBeVisible();
+    // Les onglets restent hors de la zone principale.
+    await expect(main.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
+  });
+
+  test("listes : équipes, canaux, messages, groupes du Compte", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const equipes = page.getByRole("navigation", { name: "Équipes" });
+    await expect(equipes.getByRole("listitem")).toHaveCount(await equipes.locator("button[aria-pressed]").count());
+    const general = page.getByRole("button", { name: "général", exact: true });
+    await expect(page.getByRole("list").getByRole("listitem").filter({ has: general })).toHaveCount(1);
+    expect(await listesMalFormees(page), "Canaux").toEqual([]);
+
+    const canal = await ouvrirGeneral(page);
+    await expect(canal.getByRole("list").first().getByRole("listitem").first()).toBeVisible();
+    expect(await listesMalFormees(page), "canal").toEqual([]);
+    await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+
+    await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+    const compte = page.getByRole("region", { name: "Compte" });
+    await expect(compte.getByRole("list").getByRole("listitem").filter({ hasText: "Notifications" })).toHaveCount(1);
+    expect(await listesMalFormees(page), "Compte").toEqual([]);
   });
 });

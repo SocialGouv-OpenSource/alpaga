@@ -1,6 +1,6 @@
 # Notes de version
 
-Ce qui change pour vous, agents, à chaque version d’Alpaga. Les versions se téléchargent sur le [site d’Alpaga](https://gary-van-woerkens.github.io/alpaga-website/).
+Ce qui change pour vous, agents, à chaque version d’Alpaga. Les versions se téléchargent sur le [site d’Alpaga](https://socialgouv-opensource.github.io/alpaga-website/).
 
 <!--
 Pour les contributeurs : aucune PR ne modifie ce fichier. Une PR qui change ce
@@ -18,14 +18,17 @@ de description à la version publiée.
 Pour Mac et Windows.
 
 - **Nouvelle apparence.** Thème clair en blanc et gris, avec un accent violet. La mascotte d’Alpaga apparaît sur la page de connexion, dans les listes vides et dans « À propos d’Alpaga » (menu du compte), qui donne la version et le site. Nouvelle icône : l’alpaga sur fond violet, aussi dans la barre des menus (Mac) et près de l’horloge (Windows).
-- **Modifier et supprimer vos messages.** Par le menu « ⋯ » d’un message, ou avec la flèche du haut pour modifier votre dernier message. Ce menu copie aussi le lien d’un message, pour le coller dans un document.
-- **Mes fils.** La vue « Fils de discussion » montre d’abord les fils auxquels vous avez participé, dans tous vos canaux et conversations, et non plus seulement ceux des canaux ouverts sur cet appareil. Les fils qui ont de nouvelles réponses passent en tête. « Tous les fils » reste proposé, et Alpaga retient votre choix.
+- **Modifier et supprimer vos messages.** Par le menu « ⋯ » d’un message, ou avec la flèche du haut pour modifier votre dernier message. Ce menu copie aussi le lien d’un message, pour le coller dans un document. Si le serveur refuse une modification ou une suppression, Alpaga vous le dit et le message reste tel qu’il était.
+- **Mes fils.** La vue « Fils de discussion » montre d’abord les fils auxquels vous avez participé, dans tous vos canaux et conversations, et non plus seulement ceux des canaux ouverts sur cet appareil. Les fils qui ont de nouvelles réponses passent en tête. « Tous les fils » reste proposé, et Alpaga retient votre choix. Dans un panneau de fil étroit, le lien vers les réponses tient sur une ligne, et la pastille « Nouvelles réponses » reste lisible.
 - **Mentions.** Tapez « @ » pour choisir une personne du canal dans une liste : elle est prévenue. Les modérateurs peuvent aussi prévenir tout le canal avec « @room », qui s’affiche en pastille ambre. Votre nom cité dans un message, même sans lien (« @Prénom », « @Prénom Nom » ou « Prénom Nom »), est mis en avant, comme dans Mattermost. Une personne citée apparaît sous son vrai nom, et non plus sous le texte choisi par l’auteur du message ; son identifiant s’affiche au survol.
 - **« Lu par ».** Les avatars de ceux qui ont lu un message s’affichent à droite de sa dernière ligne, sans faire bouger la conversation.
 - **Barre du haut sur Mac.** Boutons Précédent et Suivant entre les canaux ouverts, et « Aller à… » au centre (⌘ K), qui trouve aussi les équipes et peut chercher un texte dans les messages.
 - **Boutons.** Envoyer, la visio de l’en-tête et les boutons des cartes de lien n’affichent plus qu’une icône, avec une infobulle ; « Inviter des personnes » devient « Inviter ».
-- **Lisibilité.** Textes et repères mieux contrastés, surtout en thème sombre (indications dans les champs, pastilles rouges, bouton Supprimer). Au clavier, le contour de l’élément choisi se voit partout.
+- **Lisibilité.** Textes et repères mieux contrastés, surtout en thème sombre (indications dans les champs, pastilles rouges, bouton Supprimer). Les champs de saisie ont un bord plus visible, et le canal ouvert est marqué d’un trait violet à gauche dans la liste. Au clavier, le contour de l’élément choisi se voit partout.
+- **Clavier et lecteurs d’écran.** Au premier Tab, des liens mènent à la zone de saisie ou à la liste des canaux. Les fenêtres et les menus gardent le focus puis le rendent à la fermeture, et les menus se parcourent avec les flèches. Sur Mac, Tab passe par tous les boutons et champs d’une fenêtre, même quand la navigation au clavier de macOS est coupée. Avec un lecteur d’écran, les messages qui arrivent dans le canal ou le fil ouvert sont annoncés, les pastilles de mentions et de non-lus sont lues avec le nom du canal, et les grandes zones de l’écran sont nommées. Vous pouvez aussi aller de titre en titre : la colonne des canaux et chacune de ses sections ont le leur.
+- **Zoom.** ⌘ + et ⌘ − (Ctrl + et Ctrl − sous Windows) agrandissent ou réduisent l’interface, et ⌘ 0 la remet à sa taille ; elle reste utilisable jusqu’à 200 %. Dans une fenêtre très étroite ou très agrandie, la liste des canaux se range dans un tiroir : ouvrez-la avec le bouton ☰ en haut à gauche, refermez-la avec Échap ou d’un clic à côté. Si vous avez demandé à votre système de réduire les animations, Alpaga les réduit aussi.
 - **Messages piégés.** Un message piégé ne peut plus bloquer Alpaga. Un très long message envoyé sans mise en forme (plus de 10 000 caractères) s’affiche en texte brut.
+- **Après une coupure du réseau.** Alpaga reprend de lui-même, sans redémarrage : les nouveaux messages arrivent de nouveau, et les vôtres en attente partent, en général dans la minute qui suit le retour de la connexion.
 - **Mise à jour sur Mac.** À la première ouverture de cette version, macOS demande une fois l’accès au trousseau, où Alpaga garde votre session : saisissez le mot de passe de votre session Mac, puis choisissez « Toujours autoriser ».
 
 ## 0.1.1 — 13 décembre 2026
