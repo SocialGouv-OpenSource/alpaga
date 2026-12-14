@@ -253,3 +253,30 @@ test("équipes : un vrai glissement du doigt ouvre le tiroir, un autre le referm
   await expect(tiroirEquipes(page)).toBeHidden();
   await expect(titreCanaux(page)).toContainText("Projet Atlas");
 });
+
+test("onglets sans bandeau (#270) : un filet sous le titre dès que la liste défile, « Compte » à la hauteur des autres titres", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const transparent = "rgba(0, 0, 0, 0)";
+  const tete = page.locator(".m-page .m-head");
+  const liste = page.locator(".m-page .m-scroll");
+  await expect(tete).toHaveCSS("border-bottom-color", transparent);
+  await liste.evaluate((el) => el.scrollTo(0, 120));
+  await expect.poll(() => liste.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect(tete).not.toHaveCSS("border-bottom-color", transparent);
+  await liste.evaluate((el) => el.scrollTo(0, 0));
+  await expect(tete).toHaveCSS("border-bottom-color", transparent);
+
+  // La liste d'un autre onglet arrive en haut : pas de filet.
+  await liste.evaluate((el) => el.scrollTo(0, 120));
+  await expect(tete).not.toHaveCSS("border-bottom-color", transparent);
+  await onglets(page).getByRole("button", { name: /^Fils/ }).tap();
+  await expect(page.getByRole("heading", { level: 1, name: "Fils de discussion" })).toBeVisible();
+  await expect(tete).toHaveCSS("border-bottom-color", transparent);
+
+  // Sans sous-titre, « Compte » garde la place du titre des autres onglets.
+  const hautDuTitre = () => page.locator(".m-page .m-head-title").evaluate((t) => t.getBoundingClientRect().top);
+  const fils = await hautDuTitre();
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  await expect(page.getByRole("heading", { level: 1, name: "Compte" })).toBeVisible();
+  expect(Math.abs((await hautDuTitre()) - fils)).toBeLessThanOrEqual(1);
+});
