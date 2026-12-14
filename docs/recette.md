@@ -26,17 +26,17 @@ Le workflow « Vérifications » tourne sur chaque PR et chaque commit de main. 
 
 Les parcours du bureau (#116) et du téléphone (#117) et la non-régression des bugs corrigés (#118), en mode démo, vérifient l’interface seule, sans le moteur Rust, Tchap ni la fenêtre native. Ils essaient aussi les nouveautés de l’interface : sélecteur d’emoji, codes `:nom:` et raccourcis comme `:)`, réactions, recherche, tiroir des équipes du téléphone. Sur le téléphone, ils ne remplacent pas un vrai appareil : clavier à l’écran, geste retour d’iOS, encoche. Pour ces nouveautés, la partie à la main ne garde donc que ce que le mode démo ne voit pas : Tchap, le clavier et le doigt.
 
-Les essais du moteur (`cargo test`, #42) passent par un faux serveur Matrix, sans réseau. Ils couvrent la connexion par le lien de retour, son annulation, la reprise et la fin de la session, le jeton refusé, l’envoi, la modification et la suppression des messages, l’envoi après une coupure, la liste des salons et les sections, « Mes fils » et les accusés de lecture, les règles des bannières, les non-lus et la pastille. Ils ne voient ni Tchap, ni le système : trousseau, notifications, navigateur, réseau. Une case à la main où seule la logique du moteur est en jeu se passe donc sur une seule plateforme, au choix : elle porte la mention « une plateforme ».
+Les essais du moteur (`cargo test`, #42) passent par un faux serveur Matrix, sans réseau. Ils couvrent la connexion par le lien de retour, son annulation, la reprise et la fin de la session, le jeton refusé, la clé de récupération (#316), le nombre de réponses des fils (#288), les non-lus et la dernière position lue (#366), l’envoi, la modification et la suppression des messages, l’envoi après une coupure, la liste des salons et les sections, « Mes fils » et les accusés de lecture, les règles des bannières, les non-lus et la pastille. Ils ne voient ni Tchap, ni le système : trousseau, notifications, navigateur, réseau. Une case à la main où seule la logique du moteur est en jeu se passe donc sur une seule plateforme, au choix : elle porte la mention « une plateforme ».
 
 Dans la CI, sous macOS (#260), les essais dans les navigateurs comparent aussi les vues principales à des captures de référence (#119) : canal et fils de discussion sur le bureau, liste des canaux et canal sur le téléphone, en clair et en sombre. Ils repèrent un changement de l’aspect de ces vues, voulu ou non, sans dire s’il est réussi : ils ne retirent aucune case de la partie manuelle.
 
 ## Ce qui reste à faire à la main
 
-Après le tag, avant de publier : avec les fichiers du brouillon (`Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Android.apk`) et le build de TestFlight. Le brouillon reste invisible du public tant qu’il n’est pas publié.
+Après le tag, avant de publier : avec les fichiers du brouillon (`Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Linux-x64.deb`, `Alpaga-Linux-x64.AppImage`, `Alpaga-Android.apk`) et le build de TestFlight. Le brouillon reste invisible du public tant qu’il n’est pas publié.
 
 **Préparation.** Un compte Tchap de test, pas un compte personnel. Un second compte, pour les messages directs et les notifications. Tchap web ouvert avec le compte de test, pour voir les deux côtés.
 
-Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.deb` et AppImage), **iPhone** (build de TestFlight), **Android** (`Alpaga-Android.apk`). Une case vaut pour chaque plateforme, sauf mention contraire.
+Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`), **iPhone** (build de TestFlight), **Android** (`Alpaga-Android.apk`). Une case vaut pour chaque plateforme, sauf mention contraire.
 
 ### Installation
 
@@ -54,6 +54,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.
 - [ ] Une plateforme : annuler pendant l’attente du navigateur ramène à l’écran de connexion.
 - [ ] Vérification de la session : par comparaison d’emojis avec un autre appareil, ou avec la clé de récupération. Dans Tchap web, la liste des appareils connectés montre alors la session d’Alpaga vérifiée (#325).
 - [ ] Après une relance, la session reprend sans nouvelle connexion.
+- [ ] Une plateforme : l’écran « Vérifiez cette session » ouvert, fermer la session d’Alpaga depuis Tchap web (liste des appareils connectés). Alpaga revient à l’écran de connexion et y reste ; à la connexion suivante, la clé de récupération est de nouveau demandée (#338).
 - [ ] Linux : la session est dans le trousseau du bureau (« Mots de passe et clés » sous GNOME) ; le lien de retour rouvre l’app installée par le `.deb` comme l’AppImage déjà lancée une fois.
 
 ### Messages
@@ -61,18 +62,31 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.
 - [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
 - [ ] Réseau coupé, un message envoyé reste « en cours d’envoi » ; le réseau rétabli, il part sans relancer l’app, et les messages suivants aussi.
 - [ ] Une réaction choisie dans le sélecteur (« Réagir » sur le bureau, « Plus de réactions » après un appui long sur le téléphone) et une réponse dans un fil apparaissent des deux côtés (#299).
-- [ ] iPhone et Android, au doigt et avec le clavier du téléphone : le bouton Emoji ouvre le sélecteur, qui insère l’emoji touché ; `:pou` propose 👍 ; `:)` suivi d’une espace devient 🙂. Sur iPhone, après l’insertion, la barre de suggestions du clavier ne propose plus l’ancien mot (#298).
+- [ ] iPhone et Android, au doigt et avec le clavier du téléphone : le bouton Emoji ouvre le sélecteur, qui insère l’emoji touché ; `:pou` propose 👍 ; `:)` suivi d’une espace devient 🙂. Sur iPhone, après l’insertion, la barre de suggestions du clavier ne propose plus l’ancien mot (#298). `:thumbsup:` devient 👍 même quand le clavier corrige le mot, et l’emoji proposé par le clavier pendant un code prend sa place, sans deux-points en trop (#227).
 - [ ] Une image et un PDF envoyés depuis Tchap web, dans un canal chiffré puis dans un canal en clair : « Analyse antivirus… », puis l'image (avec sa légende) et la carte « PDF · taille ».
 - [ ] Le fichier de test EICAR envoyé depuis Tchap web arrive en carte rouge « Bloqué par l'antivirus de Tchap », sans aperçu.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
+- [ ] Bureau : un lien glissé depuis le navigateur et lâché sur la liste des messages s’ouvre dans le navigateur ; la fenêtre d’Alpaga ne change pas (#364).
+- [ ] Téléphone : un lien dont le texte ne montre pas le site (« cliquez ici ») affiche le site et l’adresse complète avant de s’ouvrir ; un appui long sur un lien montre son adresse sans l’ouvrir (#245).
 - [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
 - [ ] « Nouveau message » trouve le second compte dans l’annuaire et ouvre la conversation.
+- [ ] Bureau : un canal de test au nom écrit en arabe, où le second compte écrit. La ligne « Début de #… », le titre de la fenêtre et la bannière restent dans l’ordre, et la date d’un résultat de recherche reste à droite du nom (#333, #334, #360).
+- [ ] Une plateforme : un message enregistré sur l’ordinateur apparaît dans « Enregistrés » sur le téléphone, et inversement (#26).
 
 ### Fils
 
 - [ ] Une plateforme : « Mes fils » montre un fil où l’on a répondu, même dans un canal pas encore ouvert sur l’appareil.
 - [ ] Une réponse du second compte dans ce fil met le canal en gras et le fil en tête, avec « Nouvelles réponses ».
 - [ ] Ouvrir le fil le marque comme lu, aussi dans Tchap web.
+- [ ] Bureau : le panneau de droite (fil, recherche, membres) s’ouvre plus large ; son bord gauche se glisse à la souris, et au clavier (Tab, puis ← et →) ; la largeur est gardée après une relance (#344).
+- [ ] Bureau, au clavier : Maj + Tab depuis la zone de saisie va au dernier message ; ↑ et ↓ passent d’un message à l’autre ; Tab entre dans ses actions ; Échap revient à la zone de saisie (#133).
+
+### Nouveaux messages
+
+- [ ] Bureau : un canal lu sur Tchap web jusqu’à un message, puis trois messages du second compte. En ouvrant le canal, une ligne « Nouveaux messages » précède le premier des trois ; elle reste jusqu’à ce qu’on quitte le canal, et n’est plus là à la visite suivante (#358).
+- [ ] Bureau : en lisant plus haut dans un canal, un message du second compte fait apparaître « ↓ 1 nouveau message » au-dessus de la zone de saisie ; le bouton ramène en bas (#358).
+- [ ] Liste des salons : un canal non lu montre son nombre de messages non lus dans une pastille grise, et une mention garde la pastille rouge. Une réponse de fil seule ne compte pas dans ce nombre (#358).
+- [ ] Bureau : après une mise en veille d’une demi-heure, un message du second compte apparaît dans la liste et dans le canal ouvert, sans relancer Alpaga (#253).
 
 ### Notifications
 
@@ -80,6 +94,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.
 - [ ] Linux : la bannière joue le son du bureau ; l’icône de la zone de notification prend un point tant qu’un message attend.
 - [ ] Mac et téléphone : à la première connexion, le système demande une fois l’autorisation d’afficher les notifications.
 - [ ] Une plateforme : une mention dans un canal affiche une bannière ; un message ordinaire n’en affiche pas, sauf dans un canal réglé sur « tous les messages ».
+- [ ] Une plateforme : dans le menu du canal, ses notifications. « Tous les messages » : un message ordinaire du second compte affiche une bannière ; « Mentions et mots-clés » : seulement une mention ; « Aucune » : rien. Le choix se retrouve dans Tchap web (#24).
 - [ ] Téléphone, app ouverte : un message direct du second compte affiche une bannière.
 - [ ] Android, app en arrière-plan, puis retirée des apps récentes : la notification « Alpaga reste connecté » reste affichée ; un message direct du second compte est signalé, et le toucher ouvre Alpaga (#205).
 - [ ] iPhone, app en arrière-plan, sans l’avoir fermée d’un balayage vers le haut : un message direct reçu entre-temps est signalé au réveil suivant, choisi par iOS, de quelques minutes à plusieurs heures. Laisser le téléphone une demi-journée (#204).
@@ -94,6 +109,8 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.
 
 - [ ] Le bouton de l’équipe, à gauche de l’en-tête, ou un glissement du doigt vers la droite sur la liste des canaux, ouvre le tiroir des équipes ; choisir une équipe le referme (#269).
 - [ ] Android : le bouton Retour ferme la page du dessus, puis met Alpaga en arrière-plan sans le quitter.
+- [ ] Les boutons de la zone de saisie, répartis sur sa largeur, et les catégories du sélecteur d’emoji se touchent sans erreur (#321).
+- [ ] iPhone, clavier ouvert : la recherche du sélecteur de la feuille d’actions (appui long, « Plus de réactions ») montre une rangée de plus, sans vide en bas (#304).
 
 ### Accessibilité
 
@@ -102,7 +119,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.
 ### Déconnexion
 
 - [ ] La déconnexion ramène à l’écran de connexion ; après une relance, aucune session n’est reprise.
-- [ ] Après une reconnexion, le thème choisi est gardé ; les messages enregistrés et les sections repliées de la barre latérale ne le sont pas (#147, #148).
+- [ ] Après une reconnexion, le thème choisi est gardé, et les messages enregistrés reviennent, puisqu’ils sont dans le compte ; les sections repliées de la barre latérale ne sont pas gardées (#148, #26).
 - [ ] Dans Tchap web, l’appareil d’Alpaga a disparu de la liste des appareils connectés.
 - [ ] Session d’Alpaga fermée depuis Tchap web (liste des appareils connectés) : Alpaga revient à l’écran de connexion, avec « Votre session a été fermée ». Après une relance, aucune session n’est reprise.
 
