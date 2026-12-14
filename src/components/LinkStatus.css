@@ -1,0 +1,25 @@
+/* Adresse du lien qui a le focus, en bas de la fenêtre (LinkStatus.tsx). Ordre dans la
+   cascade : src/components/index.css. */
+/* Adresse du lien qui a le focus du clavier, comme la barre d’état d’un navigateur (#245). */
+.link-status {
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  z-index: 45;
+  max-width: min(480px, calc(100vw - 16px));
+  padding: 3px 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  box-shadow: 0 2px 8px rgba(15, 22, 36, 0.12);
+  color: var(--text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.link-status.right {
+  right: 8px;
+  left: auto;
+}

@@ -1,0 +1,553 @@
+/* Fil des messages : messages, texte enrichi, menu d'un message (Messages.tsx). Ordre
+   dans la cascade : src/components/index.css. */
+/* Fil des messages */
+.scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column-reverse;
+}
+.scroller-inner {
+  padding: 8px 0 12px;
+}
+/* « ↓ N nouveaux messages » (#358) : posé sur le bas de la conversation, au-dessus de
+   la zone de saisie, quand des messages arrivent pendant qu'on lit plus haut. Le
+   support, de hauteur nulle, ne change rien à la disposition. */
+.new-below {
+  position: relative;
+  z-index: 4;
+  height: 0;
+}
+.new-below-btn {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 16px;
+  background: var(--btn);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(20, 29, 46, 0.25);
+  animation: new-below-in 0.16s ease-out;
+}
+.new-below-btn:hover {
+  background: var(--btn-hover);
+}
+@keyframes new-below-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
+.history-status {
+  padding: 12px 20px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* Repère « Nouveaux messages » (#358) : une ligne rouge, comme les pastilles des mentions,
+   avant le premier message arrivé depuis la dernière lecture. 4,7:1 en clair, 7,6:1 en
+   sombre. Le salon qui s'ouvre dessus la laisse un peu sous le haut de la zone. */
+.new-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 20px 2px;
+  color: var(--danger-text);
+  font-size: 12px;
+  font-weight: 700;
+  scroll-margin-top: 24px;
+}
+.new-line::before {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--danger);
+}
+.intro {
+  padding: 40px 20px 8px;
+}
+.intro-title {
+  font-size: 22px;
+  font-weight: 700;
+}
+.intro p {
+  margin: 6px 0 0;
+  max-width: 560px;
+  color: var(--muted);
+}
+.day {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 20px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.day::before,
+.day::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.day span:first-letter {
+  text-transform: uppercase;
+}
+.msg {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  padding: 8px 20px;
+}
+.msg.grouped {
+  padding-top: 1px;
+  padding-bottom: 1px;
+}
+/* Survol, message choisi au clavier (#133) ou l'un de ses contrôles qui a le focus. Le
+   message qui a pris le focus d'un clic dans son texte ne change pas. `:where` garde
+   la spécificité de `.msg` : surlignage, barre masquée par Échap, etc. l'emportent. */
+.msg:where(:hover, :focus-visible, :focus-within:not(:focus)) {
+  background: var(--msg-hover);
+}
+/* À l'intérieur du message : l'anneau n'est pas coupé par la zone défilante. */
+.msg:focus-visible {
+  outline-offset: -2px;
+}
+.msg.highlight {
+  background: var(--highlight);
+}
+.msg-gutter {
+  width: 36px;
+  flex: none;
+  text-align: right;
+}
+.msg-gutter time {
+  visibility: hidden;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 21px;
+}
+.msg:where(:hover, :focus-visible) .msg-gutter time {
+  visibility: visible;
+}
+.msg-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  /* Place des lecteurs (.readers), gardée sur chaque message comme dans
+     Element : rien ne bouge quand quelqu'un lit. */
+  padding-right: 72px;
+}
+.msg-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.msg-name {
+  font-weight: 700;
+}
+.msg-time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.msg-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--link);
+}
+.msg-state {
+  font-size: 12px;
+  color: var(--muted);
+}
+.msg-state.failed {
+  color: var(--danger-text);
+}
+.msg.pending .md {
+  opacity: 0.6;
+}
+.msg-system {
+  padding: 2px 20px 2px 68px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.msg-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-style: italic;
+}
+.msg-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  max-width: 100%;
+}
+.msg-file small {
+  color: var(--muted);
+}
+.acts {
+  position: absolute;
+  top: -12px;
+  right: 20px;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(20, 29, 46, 0.1);
+  opacity: 0;
+  pointer-events: none;
+}
+.msg:where(:hover, :focus-visible, :focus-within:not(:focus)) .acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Échap masque la barre sans bouger le pointeur ni le focus (RGAA 10.13). Elle revient
+   quand le pointeur quitte le message ou que le focus bouge (lib/hoverbar.ts). */
+.msg[data-acts-off] .acts {
+  opacity: 0;
+  pointer-events: none;
+}
+.acts .icon-btn {
+  width: 30px;
+  height: 30px;
+}
+/* Premier message après le repère « Nouveaux messages » (#358) : sa barre reste dans le
+   message, sans cacher l'étiquette du repère. */
+.new-line + .msg .acts {
+  top: 2px;
+}
+.acts .icon-btn.on {
+  color: var(--link);
+}
+.thread-link {
+  margin-top: 6px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  /* Une seconde ligne commencerait sous le bord du lien : elle reste cachée. */
+  gap: 12px 8px;
+  height: 30px;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 6px 10px 6px 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  white-space: nowrap;
+}
+/* Toujours sur une ligne, même étroit (téléphone, colonne réduite par le panneau
+   du fil) : l'icône, le nombre de réponses et la pastille gardent leur place.
+   « Dernière réponse » prend le reste, coupée par des points de suspension ;
+   s'il reste moins de 8em, elle passe à la ligne, hors de vue. */
+.thread-link > * {
+  flex: none;
+}
+.thread-link > .thread-last {
+  flex: 1 1 0;
+  min-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thread-link:hover {
+  background: var(--hover);
+}
+.thread-count {
+  white-space: nowrap;
+  color: var(--link);
+  font-weight: 600;
+  font-size: 13px;
+}
+.thread-last {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Dernière ligne d'un message : fil ou réactions. */
+.msg-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.msg-foot > .reactions,
+.msg-foot > .thread-link {
+  min-width: 0;
+}
+/* Lecteurs : hors du flux, à droite, centrés sur la dernière ligne du message
+   (texte, réactions ou lien du fil), dans la place que garde .msg-body. */
+.readers {
+  --ring: var(--bg);
+  position: absolute;
+  right: -6px;
+  bottom: 2px;
+  display: flex;
+  align-items: center;
+  cursor: default;
+}
+.msg-foot > .reactions + .readers {
+  bottom: 3px;
+}
+.msg-foot > .thread-link + .readers {
+  bottom: 6px;
+}
+.msg:where(:hover, :focus-visible, :focus-within:not(:focus)) .readers {
+  --ring: var(--msg-hover);
+}
+.msg.highlight .readers {
+  --ring: var(--highlight);
+}
+.readers .avatar {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.readers .avatar + .avatar {
+  margin-left: -4px;
+}
+.readers-more {
+  margin-right: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* Texte enrichi */
+.md {
+  overflow-wrap: anywhere;
+}
+/* Mise en forme des messages (HTML reçu ou Markdown) : blocs sans marges
+   propres, espacés entre eux. */
+.md :where(p, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, hr, details, .md-table) {
+  margin: 0;
+}
+.md > * + *,
+.md blockquote > * + *,
+.md li > * + *,
+.md details > * + * {
+  margin-top: 6px;
+}
+.md > * + :is(h1, h2, h3, h4) {
+  margin-top: 12px;
+}
+.md :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text);
+}
+.md h1 {
+  font-size: 20px;
+}
+.md h2 {
+  font-size: 18px;
+}
+.md h3 {
+  font-size: 16px;
+}
+.md h4 {
+  font-size: 15px;
+}
+.md h5 {
+  font-size: 14px;
+}
+.md h6 {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.md :is(ul, ol) {
+  padding-left: 22px;
+}
+.md li + li {
+  margin-top: 2px;
+}
+.md li > :is(ul, ol) {
+  margin-top: 2px;
+}
+.md code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--code);
+  border: 1px solid var(--line);
+}
+.md pre {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--code);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+}
+.md pre code {
+  padding: 0;
+  border: none;
+  background: none;
+}
+.md blockquote {
+  padding: 2px 10px;
+  border-left: 3px solid var(--field);
+  color: var(--text-2);
+}
+.md hr {
+  border: none;
+  border-top: 1px solid var(--line);
+}
+.md-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.md :is(th, td) {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  /* Pas de mot coupé en plein milieu (« Responsabl/e ») : un tableau trop large défile
+     dans son cadre. */
+  overflow-wrap: normal;
+}
+.md th {
+  background: var(--chip);
+  font-weight: 600;
+}
+.md summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.md .emote-who {
+  color: var(--text-2);
+}
+/* Mention d'une personne ou d'un salon (lien matrix.to). Le nom est isolé du texte
+   qui l'entoure (#333) : écrit de droite à gauche, il ne déplace pas la phrase. */
+.md .pill {
+  unicode-bidi: isolate;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--link-hover);
+  font-weight: 600;
+}
+/* Mention écrite sans lien qui vous concerne : « @room » (tout le canal) ou votre nom.
+   Même famille que le surlignage du message, en plus soutenu ; les personnes citées
+   restent en violet. */
+.md .pill.me,
+.md .pill.everyone {
+  background: var(--mention-me);
+  color: var(--mention-me-text);
+}
+/* Texte masqué : un pavé uni jusqu'au clic. */
+.spoiler {
+  border-radius: 4px;
+  cursor: pointer;
+}
+.spoiler:not(.shown) .spoiler-text {
+  border-radius: 4px;
+  background: var(--text-2);
+  color: transparent;
+}
+.spoiler:not(.shown) .spoiler-text * {
+  visibility: hidden;
+}
+.spoiler-reason {
+  margin-right: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.spoiler:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.md-emote {
+  height: 1.5em;
+  width: auto;
+  vertical-align: -0.35em;
+}
+/* Personne ou canal cité : un lien qui s’ouvre dans Alpaga. */
+/* Liens du texte des messages : soulignés, au repos comme au survol (RGAA 3.1, 10.6). C'est
+   le style par défaut du navigateur, qui ne vise que les ancres ayant une adresse ; la règle
+   le garde, quoi qu'on retouche ailleurs. Les pastilles de personne et de canal, déclarées
+   après, ne le sont qu'au survol. */
+.md a:any-link {
+  text-decoration: underline;
+}
+.md a.pill {
+  text-decoration: none;
+  cursor: pointer;
+}
+.md a.pill:hover {
+  text-decoration: underline;
+}
+
+/* =====================================================================
+   #21 Modifier et supprimer ses messages
+   Préparé par DESIGN : à ajouter à la fin de src/styles.css. Balisage de
+   référence : reference-maquette.tsx ; explications : LISEZ-MOI.md.
+   ===================================================================== */
+
+/* Menu « Plus d’actions » ouvert : le message garde son survol et sa barre. */
+.msg.menu-open {
+  background: var(--msg-hover);
+}
+.msg.menu-open .acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+.acts .icon-btn[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+/* Le menu : `.menu.menu-pop.msg-menu`, en position fixe sous le bouton « ⋯ », son bord
+   droit aligné sur celui du bouton (au-dessus du bouton s’il n’a pas la place dessous). */
+.menu.msg-menu {
+  width: 220px;
+}
+
+/* Modification sur place : la zone de saisie (même composant, en mode modification)
+   remplace le texte du message ; Échap annule, Entrée enregistre. */
+.msg.editing {
+  background: var(--selected);
+}
+.msg.editing .acts {
+  display: none;
+}
+.msg-edit {
+  margin: 4px 0 2px;
+}
+
+/* Téléphone : « Modifier » et « Supprimer » dans la feuille du message (appui long) ;
+   la modification se fait dans la zone de saisie du bas, sous un bandeau. */
+.m-sheet-item.danger {
+  color: var(--danger-text);
+}
+/* Anneau des avatars de lecture : la couleur du fond du message. */
+.msg.menu-open .readers {
+  --ring: var(--msg-hover);
+}
+.msg.editing .readers {
+  --ring: var(--selected);
+}

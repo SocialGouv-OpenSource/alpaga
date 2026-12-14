@@ -1,0 +1,162 @@
+/* Écrans d'accueil : connexion, clé de récupération, vérification (Welcome.tsx). Ordre
+   dans la cascade : src/components/index.css. */
+/* Écrans d'accueil (connexion, clé de récupération, synchronisation) */
+.welcome {
+  height: 100%;
+  display: flex;
+  /* La carte se centre par ses marges : dans une fenêtre trop basse, elle
+     défile au lieu d’être coupée en haut. */
+  align-items: flex-start;
+  justify-content: center;
+  background: var(--side);
+  /* En haut, la place de la mascotte penchée sur la carte. */
+  padding: 96px 24px 24px;
+  overflow-y: auto;
+}
+/* Sur téléphone, l’accueil est en plein écran : ni halos ni carte (mobile.css). */
+:root[data-theme="dark"]:not(.mobile) .welcome {
+  background:
+    radial-gradient(circle at 20% 10%, rgba(122, 84, 220, 0.2), transparent 45%),
+    radial-gradient(circle at 85% 90%, rgba(122, 84, 220, 0.12), transparent 40%),
+    var(--rail);
+}
+.welcome-card {
+  position: relative;
+  width: 440px;
+  max-width: 100%;
+  margin: auto 0;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 32px 32px 28px;
+  box-shadow:
+    0 1px 2px rgba(20, 22, 26, 0.05),
+    0 16px 40px rgba(20, 22, 26, 0.08);
+}
+:root[data-theme="dark"]:not(.mobile) .welcome-card {
+  border-color: transparent;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+}
+/* La mascotte se penche : le rebord dessiné sous ses pattes se pose sur le bord haut de la carte.
+   L'image est carrée, avec des marges transparentes : le dessin fait 128 px de large. */
+.welcome-peek {
+  position: absolute;
+  top: -109px;
+  right: 30px;
+  width: 152px;
+  height: auto;
+  pointer-events: none;
+  user-select: none;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+/* Logo : l’icône de l’app, l’alpaga sur fond violet. */
+.brand-mark {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  user-select: none;
+}
+.brand-name {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.brand-sub {
+  font-size: 13px;
+  color: var(--muted);
+}
+.welcome-card h1 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.welcome-card > p {
+  margin: 0 0 18px;
+  color: var(--muted);
+}
+.welcome-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.welcome-form .btn {
+  height: 42px;
+  width: 100%;
+}
+.error {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--error-bg);
+  color: var(--error-text);
+  font-size: 13px;
+}
+.error .icon {
+  margin-top: 2px;
+}
+.welcome-alt {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--code);
+  margin-bottom: 16px;
+}
+
+/* Vérification de la session (autre appareil ou clé de récupération) */
+.welcome-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.welcome-later {
+  align-self: center;
+  font-size: 13px;
+}
+.welcome-form .waiting {
+  margin-bottom: 0;
+}
+.sas-emojis {
+  list-style: none;
+  margin: 0;
+  padding: 16px 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px 4px;
+  border-radius: 10px;
+  background: var(--code);
+}
+.sas-emojis li {
+  width: 23%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.sas-symbol {
+  font-size: 34px;
+  line-height: 1.1;
+}
+.sas-label {
+  font-size: 12px;
+  color: var(--text-2);
+}
