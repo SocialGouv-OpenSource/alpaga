@@ -36,6 +36,9 @@ class MainActivity : TauriActivity() {
   /** La page, pour lui signaler la fin d'un enregistrement (`PageBridge.saveToDownloads`). */
   @Volatile private var page: WebView? = null
 
+  /** Copie déchiffrée confiée à la feuille de partage (#336), effacée au retour dans Alpaga. */
+  @Volatile private var shared: File? = null
+
   // Retour géré ici : wry fermerait l'activité, et l'app avec, une fois
   // l'historique de la page épuisé.
   override val handleBackNavigation: Boolean = false
@@ -47,6 +50,19 @@ class MainActivity : TauriActivity() {
     // (`PageBridge.systemBars`).
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
+  }
+
+  /**
+   * Retour dans Alpaga après la feuille de partage : l'app choisie a pris la copie
+   * (elle la lit pendant que son écran est ouvert, ou garde le fichier ouvert), ou le
+   * partage est annulé. La copie déchiffrée ne reste pas derrière (#336).
+   */
+  override fun onResume() {
+    super.onResume()
+    shared?.let {
+      it.delete()
+      shared = null
+    }
   }
 
   /**
@@ -156,7 +172,8 @@ class MainActivity : TauriActivity() {
     /**
      * Feuille de partage d'Android pour une copie déchiffrée d'une pièce jointe
      * (#336), écrite par le moteur (`media_export`). L'app choisie la lit par le
-     * FileProvider, en lecture seule. `false` : rien à partager.
+     * FileProvider, en lecture seule ; la copie est effacée au retour dans Alpaga
+     * (`onResume`). `false` : rien à partager.
      */
     @JavascriptInterface
     fun share(path: String): Boolean {
@@ -169,6 +186,7 @@ class MainActivity : TauriActivity() {
         clipData = ClipData.newRawUri(file.name, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
+      shared = file
       runOnUiThread { startActivity(Intent.createChooser(send, null)) }
       return true
     }

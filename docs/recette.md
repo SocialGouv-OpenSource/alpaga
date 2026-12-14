@@ -125,7 +125,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] iPhone : « Partager », sur une image ouverte en grand, ouvre la feuille de partage d’iOS ; « Enregistrer l’image » l’ajoute à Photos, après l’autorisation demandée. Sur la carte d’un PDF, « Partager » puis « Enregistrer dans Fichiers » le range sous son nom. Sur iPad, la feuille s’ouvre en bulle au milieu de l’écran (#336).
 - [ ] Android 10 et plus : « Enregistrer dans Téléchargements », sur une image puis sur un PDF, les range dans Téléchargements ; le message donne le nom gardé (« nom (1).pdf » la seconde fois). « Partager » ouvre la feuille d’Android, et l’app choisie (Gmail, Drive…) reçoit le fichier sous son nom (#336).
 - [ ] Un fichier bloqué par l’antivirus n’a ni « Partager » ni « Enregistrer dans Téléchargements », ni sur sa carte, ni dans les actions de son message (#336).
-- [ ] Android, après un partage puis une déconnexion : le dossier des copies est vide (`adb shell run-as fr.gouv.social.alpaga ls cache/partage`) (#336).
+- [ ] Aucune copie ne reste. Android, de retour dans Alpaga après un partage, puis après un enregistrement dans Téléchargements : le dossier des copies est vide (`adb shell run-as fr.gouv.social.alpaga ls cache/partage`). iPhone, la feuille de partage fermée : `Library/Caches` du conteneur de l’app (`xcrun simctl get_app_container booted fr.gouv.social.alpaga data`) n’a plus de dossier `partage` rempli (#336).
 
 ### Accessibilité
 
