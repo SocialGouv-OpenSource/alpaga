@@ -12,6 +12,12 @@
 //! parlent que HTTP/1.1, et n'ont rien à y perdre : reqwest y sonde déjà les
 //! connexions TCP inactives (après 15 s, trois essais espacés de 15 s). Le
 //! serveur des externes (`matrix.i.tchap.gouv.fr`) parle HTTP/2.
+//!
+//! Batterie (#372) : hyper n'envoie un ping qu'après 15 s sans rien recevoir.
+//! Sur une connexion qui attend la synchronisation (30 s sans nouvelle), la
+//! sonde TCP de reqwest part au même moment, après 15 s de silence : le ping
+//! ne réveille pas la radio d'un téléphone plus souvent, il y ajoute quelques
+//! octets.
 
 use std::time::Duration;
 
@@ -143,9 +149,29 @@ mod tests {
         assert!(elapsed >= Duration::from_secs(7), "{elapsed:?}");
     }
 
-    /// Le client du moteur se construit (TLS du système, HTTP/2 avec pings).
-    #[test]
-    fn le_client_se_construit() {
-        client().unwrap();
+    /// Le client du moteur garde les réglages de celui que matrix-sdk
+    /// construirait (#372) : une mise à jour du SDK qui en change un fait
+    /// échouer cet essai. Comparés : ce que reqwest décrit (en-têtes par
+    /// défaut, dont le User-Agent, compression, proxys, redirections, délais),
+    /// puis ce qui part sur le fil. TLS 1.2 au moins ne se voit pas sans TLS :
+    /// le rappel en tête de ce fichier reste à suivre.
+    #[tokio::test]
+    async fn le_client_garde_les_reglages_du_sdk() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/reglages")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
+        let sdk = matrix_sdk::Client::builder().homeserver_url(server.uri()).build().await.unwrap();
+        let sdk = sdk.http_client().raw().clone();
+        let ours = client().unwrap();
+
+        assert_eq!(format!("{ours:?}"), format!("{sdk:?}"));
+
+        for client in [&sdk, &ours] {
+            let response = client.get(format!("{}/reglages", server.uri())).send().await.unwrap();
+            assert_eq!(response.status(), 200);
+        }
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1].headers, requests[0].headers);
+        assert_eq!(requests[1].headers["user-agent"], "matrix-rust-sdk");
     }
 }

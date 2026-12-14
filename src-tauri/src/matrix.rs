@@ -1319,7 +1319,11 @@ impl MatrixService {
         while counts.changed().await.is_ok() {
             let unread = *counts.borrow_and_update();
             let this = self.clone();
-            if tauri::async_runtime::spawn_blocking(move || this.app.set_badge(unread)).await.is_err() {
+            if let Err(error) = tauri::async_runtime::spawn_blocking(move || this.app.set_badge(unread)).await {
+                // Une panique dans `set_badge`, hors de l'app livrée, où elle
+                // ferme l'app (`panic = "abort"`) : la pastille ne bouge plus
+                // jusqu'à la session suivante (#372).
+                tracing::warn!("pastille figée jusqu'à la session suivante : {error}");
                 return;
             }
         }

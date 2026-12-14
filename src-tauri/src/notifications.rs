@@ -121,6 +121,47 @@ struct Session {
     known: HashSet<String>,
 }
 
+/// Pastille de l'app : les derniers non-lus de la liste des salons (#358), ce
+/// qui a été envoyé au fil principal, et si une session peut encore la
+/// changer (#372).
+#[derive(Default)]
+struct BadgeState {
+    unread: Unread,
+    shown: Option<Badge>,
+    /// Hors session, un compte en retard, parti avant la fin de la session,
+    /// ne réaffiche pas la pastille remise à zéro.
+    open: bool,
+}
+
+impl BadgeState {
+    /// La pastille à montrer pour ces non-lus, avec la précédente : aucune si
+    /// rien ne change, ou si les non-lus arrivent hors session.
+    fn set(&mut self, unread: Unread, counts: BadgeCount) -> Option<(Badge, Option<Badge>)> {
+        if !self.open {
+            return None;
+        }
+        self.unread = unread;
+        self.show(badge(unread, counts))
+    }
+
+    /// Le réglage a changé : la pastille des mêmes non-lus.
+    fn refresh(&mut self, counts: BadgeCount) -> Option<(Badge, Option<Badge>)> {
+        self.show(badge(self.unread, counts))
+    }
+
+    /// Fin de session : plus rien, fermée aux non-lus en retard.
+    fn close(&mut self) -> Option<(Badge, Option<Badge>)> {
+        self.open = false;
+        self.unread = Unread::default();
+        self.show(Badge::Nothing)
+    }
+
+    fn show(&mut self, badge: Badge) -> Option<(Badge, Option<Badge>)> {
+        let previous = self.shown.replace(badge);
+        (previous != Some(badge)).then_some((badge, previous))
+    }
+}
+
 /// Ce que dit un message, pour sa bannière.
 enum What {
     Says(String),
@@ -139,9 +180,9 @@ pub struct Alerts {
     active_room: Mutex<Option<String>>,
     /// Derniers événements signalés : le SDK peut revoir un même événement.
     seen: Mutex<VecDeque<String>>,
-    /// Non-lus d'après la dernière liste des salons, et ce que la pastille montre.
-    unread: Mutex<Unread>,
-    badge: Mutex<Option<Badge>>,
+    /// Non-lus d'après la dernière liste des salons, pastille montrée et
+    /// session ouverte, sous un seul verrou (#358, #372).
+    badge: Mutex<BadgeState>,
     /// iPhone : réveil en arrière-plan en cours (`refresh.rs`).
     catching_up: AtomicBool,
 }
@@ -161,8 +202,7 @@ impl Alerts {
             session: Mutex::new(None),
             active_room: Mutex::new(None),
             seen: Mutex::new(VecDeque::new()),
-            unread: Mutex::new(Unread::default()),
-            badge: Mutex::new(None),
+            badge: Mutex::new(BadgeState::default()),
             catching_up: AtomicBool::new(false),
         }
     }
@@ -174,9 +214,11 @@ impl Alerts {
     pub fn set_prefs(&self, prefs: NotificationPrefs) {
         self.saved.lock().unwrap().notifications = prefs;
         self.save();
-        // La pastille suit aussitôt ce qu'elle doit compter.
-        let unread = *self.unread.lock().unwrap();
-        self.apply_badge(unread);
+        // La pastille suit aussitôt ce qu'elle doit compter, sous le même
+        // verrou que les comptes de la liste.
+        let mut badge = self.badge.lock().unwrap();
+        let change = badge.refresh(prefs.badge);
+        self.send_badge(change);
     }
 
     fn save(&self) {
@@ -201,6 +243,7 @@ impl Alerts {
     /// Début d'une synchronisation : ce qui la précède n'est pas signalé.
     pub fn session_started(&self, known: HashSet<String>) {
         *self.session.lock().unwrap() = Some(Session { started: Instant::now(), started_ms: now_ms(), known });
+        self.badge.lock().unwrap().open = true;
         // Téléphone : les bannières demandent l'accord de la personne, une fois.
         // L'appel attend sa réponse : posé à part, il ne retarde pas la
         // synchronisation, qui démarre juste après.
@@ -243,7 +286,12 @@ impl Alerts {
         *self.session.lock().unwrap() = None;
         *self.active_room.lock().unwrap() = None;
         self.seen.lock().unwrap().clear();
-        self.set_badge(Unread::default());
+        // Verrou tenu jusqu'à l'envoi, comme dans `set_badge` : la remise à
+        // zéro part la dernière, et un compte encore en route n'y change plus
+        // rien (#372).
+        let mut badge = self.badge.lock().unwrap();
+        let change = badge.close();
+        self.send_badge(change);
     }
 
     /// Un clic sur une bannière ramène Alpaga et ouvre le canal concerné.
@@ -412,22 +460,24 @@ impl Alerts {
     /// notification (Linux) y attend sinon sa réponse, et l'appelant restait
     /// bloqué tant que le fil principal était occupé.
     pub fn set_badge(&self, unread: Unread) {
-        *self.unread.lock().unwrap() = unread;
-        self.apply_badge(unread);
+        // Verrou tenu jusqu'à l'envoi : les pastilles partent vers le fil
+        // principal dans l'ordre où elles sont décidées (#372).
+        let counts = self.prefs().badge;
+        let mut badge = self.badge.lock().unwrap();
+        let change = badge.set(unread, counts);
+        self.send_badge(change);
     }
 
-    // Téléphone : aucune pastille après le `return`.
-    #[cfg_attr(mobile, allow(clippy::needless_return))]
-    fn apply_badge(&self, unread: Unread) {
-        let badge = badge(unread, self.prefs().badge);
-        let previous = self.badge.lock().unwrap().replace(badge);
-        if previous == Some(badge) {
-            return;
-        }
+    /// Envoie une pastille au fil principal, sans l'attendre. Téléphone :
+    /// aucune pastille par ce chemin.
+    #[cfg_attr(mobile, allow(unused_variables))]
+    fn send_badge(&self, change: Option<(Badge, Option<Badge>)>) {
         #[cfg(desktop)]
         {
-            let app = self.app.clone();
-            let _ = self.app.run_on_main_thread(move || show_badge(&app, badge, previous));
+            if let Some((badge, previous)) = change {
+                let app = self.app.clone();
+                let _ = self.app.run_on_main_thread(move || show_badge(&app, badge, previous));
+            }
         }
     }
 }
@@ -844,6 +894,30 @@ mod tests {
             assert_eq!(serde_json::from_str::<NotificationPrefs>(json).unwrap().badge, counts);
         }
         assert_eq!(serde_json::to_value(NotificationPrefs::default()).unwrap()["badge"], "all");
+    }
+
+    /// La pastille ne change que pendant une session : un compte parti avant
+    /// la déconnexion, et arrivé après, ne réaffiche pas la pastille remise à
+    /// zéro (#372).
+    #[test]
+    fn badge_after_session_end() {
+        let unread = |mentions, messages| Unread { mentions, messages };
+        let mut badge = BadgeState::default();
+        assert_eq!(badge.set(unread(2, 0), BadgeCount::All), None, "avant la session");
+        badge.open = true;
+        assert_eq!(badge.set(unread(3, 0), BadgeCount::All), Some((Badge::Count(3), None)));
+        assert_eq!(badge.set(unread(3, 5), BadgeCount::All), None, "rien de changé");
+        assert_eq!(badge.close(), Some((Badge::Nothing, Some(Badge::Count(3)))));
+        // Les non-lus en retard : sans effet, et le réglage n'y change rien.
+        assert_eq!(badge.set(unread(3, 0), BadgeCount::All), None);
+        assert_eq!(badge.refresh(BadgeCount::Mentions), None);
+        assert_eq!(badge.shown, Some(Badge::Nothing));
+        // Session suivante : le point, puis rien selon le réglage.
+        badge.open = true;
+        assert_eq!(badge.set(unread(0, 4), BadgeCount::All), Some((Badge::Dot, Some(Badge::Nothing))));
+        assert_eq!(badge.refresh(BadgeCount::Mentions), Some((Badge::Nothing, Some(Badge::Dot))));
+        // Fin de session sans pastille : aucun envoi.
+        assert_eq!(badge.close(), None);
     }
 
     #[test]
