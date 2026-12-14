@@ -197,7 +197,17 @@ jobs:
         env:
           ALPAGA_ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
         run: |
-          npm run tauri android build -- --apk --target aarch64
+          # Maven Central refuse parfois les téléchargements de Gradle depuis les runners de
+          # GitHub (« 429 Too Many Requests ») : deux nouveaux essais, une minute plus tard. Les
+          # dépendances du moteur, déjà compilées, ne le sont pas une seconde fois.
+          set -o pipefail
+          journal="$RUNNER_TEMP/build-android.log"
+          for essai in 1 2 3; do
+            if npm run tauri android build -- --apk --target aarch64 2>&1 | tee "$journal"; then break; fi
+            if [ "$essai" -eq 3 ] || ! grep -q 'status code 429' "$journal"; then exit 1; fi
+            echo "::warning::Maven Central a refusé des téléchargements (429) : essai $((essai + 1)) sur 3 dans une minute."
+            sleep 60
+          done
           sortie=src-tauri/gen/android/app/build/outputs/apk/universal/release
           apks=("$sortie"/*.apk)
           if [ "${#apks[@]}" -ne 1 ] || [ ! -f "${apks[0]}" ]; then
