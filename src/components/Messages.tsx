@@ -85,7 +85,7 @@ function MessageContent({ m }: { m: Message }) {
     case "video":
     case "audio":
       return (
-        <div className="msg-file" title="Aperçu et téléchargement : bientôt disponibles">
+        <div className="msg-file" title="Aperçu et téléchargement : bientôt disponibles">
           <IconFile />
           <span className="ellipsis">{m.body}</span>
           <small>{FILE_LABEL[m.kind]}</small>

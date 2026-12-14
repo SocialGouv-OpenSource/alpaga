@@ -1,16 +1,16 @@
-# Construit les installateurs d'Alpaga, joints à chaque exécution (onglet « Artifacts ») :
-# Windows (.msi et .exe) et macOS universel (Apple Silicon et Intel, .dmg).
-# Ces builds coûtent cher : sur un dépôt privé d'un compte gratuit, GitHub offre 2 000 minutes
-# par mois, et une minute Windows en compte deux, une minute Mac dix. Ils ne tournent donc que :
-# - pour une version (tag v*) : Windows seulement, puis le job « publication ». L'app Mac de la
-#   version se construit sur un Mac avec outils/version-mac.sh, qui économise environ
-#   240 minutes par version ;
-# - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie ; ou, avec
+# Construit les versions d'Alpaga, jointes à chaque exécution (onglet « Artifacts ») : Windows
+# (.msi et .exe), macOS universel (Apple Silicon et Intel, .dmg), Android (.apk, téléphones
+# 64 bits) et iPhone (.ipa).
+# Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Le workflow tourne :
+# - pour une version (tag v*) : toutes les plateformes. Le job « publication » dépose ensuite les
+#   installateurs Windows et Mac, et l'APK signé, sous des noms stables, dans une version en
+#   brouillon de ce dépôt, à relire puis publier. Le job « ios » envoie l'app sur TestFlight ;
+# - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie. Android et iPhone
+#   s'y construisent sans signature : de quoi vérifier que tout se construit. Avec
 #   « essai-publication », un essai de publication, sans rien construire ni publier.
 # Ni les PR ni les envois sur main ne lancent ce workflow.
-# Sur un tag v*, le job « publication » dépose ensuite les installateurs Windows, sous des noms
-# stables, dans une version en brouillon de ce dépôt ; outils/version-mac.sh y ajoute le .dmg.
-# Le brouillon est à relire puis publier (README, « Publier une version »).
+# Les secrets de signature du Mac, d'Android et de l'iPhone ne servent qu'aux tags v*
+# (environnement « versions » ; README, « Publier une version »).
 name: Build
 
 on:
@@ -21,7 +21,7 @@ on:
       plateforme:
         description: Plateforme à construire
         type: choice
-        options: [windows, macos, toutes, essai-publication]
+        options: [windows, macos, android, ios, toutes, essai-publication]
         default: windows
 
 # Aucun droit par défaut : chaque job demande les siens.
@@ -75,13 +75,18 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/*.exe
 
-  # Sur demande seulement : l'app Mac d'une version se construit sur un Mac (outils/version-mac.sh).
   macos:
-    if: github.event_name == 'workflow_dispatch' && (inputs.plateforme == 'macos' || inputs.plateforme == 'toutes')
+    if: github.event_name == 'push' || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes'
     runs-on: macos-latest
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 90
+    # Les secrets de signature ne servent qu'aux tags (README, « Publier une version »).
+    environment: ${{ github.event_name == 'push' && 'versions' || '' }}
+    # Le build universel, puis la notarisation de l'app et du .dmg par Apple.
+    timeout-minutes: 120
+    outputs:
+      # adhoc, developer-id ou notarisee : lu par « publication », pour les notes de version.
+      signature: ${{ steps.mac.outputs.signature }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -112,15 +117,88 @@ jobs:
 
       - run: npm ci
 
-      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+      # Sur un tag, avec le certificat « Developer ID Application » de l'environnement « versions » :
+      # signature Apple, puis, avec la clé d'API App Store Connect, notarisation de l'app et du
+      # .dmg. S'il manque un de ces secrets, le build continue, avec un avertissement qui le dit.
+      # Sur demande, ou sans ce certificat : signature ad hoc de tout le bundle. Sans elle, un Mac
+      # Apple Silicon dit l'app téléchargée « endommagée », sans bouton « Ouvrir quand même ».
+      - name: Construire et signer l'app Mac
+        id: mac
         env:
-          # Signature ad hoc de tout le bundle. Sans elle, un Mac Apple Silicon dit l'app
-          # téléchargée « endommagée », sans bouton « Ouvrir quand même ». Prime sur
-          # bundle.macOS.signingIdentity. La signature Developer ID et la notarisation
-          # viendront plus tard, avec le compte Apple Developer de la DNUM.
-          APPLE_SIGNING_IDENTITY: "-"
-        with:
-          args: --target universal-apple-darwin
+          APPLE_CERTIFICATE: ${{ github.event_name == 'push' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ github.event_name == 'push' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_KEY: ${{ github.event_name == 'push' && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_ISSUER: ${{ github.event_name == 'push' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_API_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.APPLE_API_PRIVATE_KEY || '' }}
+        run: |
+          cle="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY.p8"
+          trap 'rm -f "$cle" "$RUNNER_TEMP/certificat.p12"' EXIT
+          signature=adhoc
+          if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_CERTIFICATE_PASSWORD" ]; then
+            # Le nom de l'identité de signature contient celui du titulaire du compte Apple. Il est
+            # lu dans le certificat, puis masqué dans les journaux, publics, avant que Tauri
+            # l'affiche.
+            trousseau="$RUNNER_TEMP/lecture.keychain-db"
+            printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificat.p12"
+            mdp=$(uuidgen)
+            security create-keychain -p "$mdp" "$trousseau"
+            security unlock-keychain -p "$mdp" "$trousseau"
+            security import "$RUNNER_TEMP/certificat.p12" -k "$trousseau" -P "$APPLE_CERTIFICATE_PASSWORD" >/dev/null
+            pem=$(security find-certificate -a -p -c "Developer ID Application:" "$trousseau" || true)
+            security delete-keychain "$trousseau"
+            if [ "$(grep -c -- '-----BEGIN CERTIFICATE-----' <<<"$pem")" -ne 1 ]; then
+              echo "::error::APPLE_CERTIFICATE doit contenir un seul certificat « Developer ID Application », avec sa clé privée."
+              exit 1
+            fi
+            sujet=$(/usr/bin/openssl x509 -noout -subject -nameopt multiline,-esc_msb,utf8 <<<"$pem")
+            identite=$(sed -n 's/^ *commonName *= //p' <<<"$sujet")
+            organisation=$(sed -n 's/^ *organizationName *= //p' <<<"$sujet")
+            titulaire=${identite#*: }
+            titulaire=${titulaire% (*}
+            for nom in "$identite" "$organisation" "$titulaire"; do
+              if [ -n "$nom" ]; then echo "::add-mask::$nom"; fi
+            done
+            signature=developer-id
+            if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_ISSUER" ] && [ -n "$APPLE_API_PRIVATE_KEY" ]; then
+              (umask 077 && printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$cle")
+              export APPLE_API_KEY_PATH="$cle"
+              signature=notarisee
+            else
+              unset APPLE_API_KEY APPLE_API_ISSUER
+              echo "::warning::Sans la clé d'API App Store Connect (APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_PRIVATE_KEY), l'app Mac est signée par Apple mais pas notarisée : macOS demandera une confirmation à son premier lancement."
+            fi
+          else
+            # Vides, Tauri les lirait quand même : il chercherait à importer un certificat vide.
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY APPLE_API_ISSUER
+            export APPLE_SIGNING_IDENTITY=-
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "::warning::Sans le certificat Developer ID (APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD), l'app Mac est signée ad hoc : macOS demandera une confirmation à son premier lancement, et l'accès au trousseau à chaque mise à jour."
+            fi
+          fi
+          unset APPLE_API_PRIVATE_KEY
+          echo "signature=$signature" >> "$GITHUB_OUTPUT"
+
+          npm run tauri build -- --target universal-apple-darwin
+
+          # Tauri notarise l'app, mais pas le .dmg, qu'il signe : Gatekeeper refuse un .dmg signé
+          # qui n'est pas notarisé.
+          if [ "$signature" = notarisee ]; then
+            dmg=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+            if [ "${#dmg[@]}" -ne 1 ] || [ ! -f "${dmg[0]}" ]; then
+              echo "::error::Il faut un seul .dmg : ${dmg[*]}"
+              exit 1
+            fi
+            notaire=(--key "$cle" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+            reponse=$(xcrun notarytool submit "${dmg[0]}" "${notaire[@]}" --wait --timeout 45m --output-format json) || true
+            statut=$(jq -r '.status // empty' <<<"$reponse" || true)
+            if [ "$statut" != Accepted ]; then
+              echo "::error::Apple n'a pas notarisé le .dmg (statut : ${statut:-inconnu})."
+              id=$(jq -r '.id // empty' <<<"$reponse" || true)
+              if [ -n "$id" ]; then xcrun notarytool log "$id" "${notaire[@]}" || true; fi
+              exit 1
+            fi
+            xcrun stapler staple "${dmg[0]}"
+          fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -128,13 +206,223 @@ jobs:
           if-no-files-found: error
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
 
-  # Sur un tag v*, une fois le build Windows réussi : version en brouillon de ce dépôt, invisible
-  # du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job échoue, « Re-run
-  # failed jobs » ne relance que lui. outils/version-mac.sh y ajoute ensuite le .dmg construit sur
-  # un Mac.
+      # Après l'envoi de l'artefact, pour pouvoir examiner un .dmg refusé. Un échec ici empêche la
+      # publication.
+      - name: Vérifier le .dmg
+        env:
+          SIGNATURE: ${{ steps.mac.outputs.signature }}
+        run: outils/verifier-dmg.sh --signature "$SIGNATURE" src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+  # APK des téléphones 64 bits (arm64-v8a). Sur un tag : signé par la clé de l'utilisateur, puis
+  # vérifié ; « publication » le joint à la version. Sur demande : sans signature, pour vérifier
+  # que tout se construit.
+  android:
+    if: github.event_name == 'push' || inputs.plateforme == 'android' || inputs.plateforme == 'toutes'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    # Les secrets de signature ne servent qu'aux tags (README, « Publier une version »).
+    environment: ${{ github.event_name == 'push' && 'versions' || '' }}
+    timeout-minutes: 90
+    env:
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Vérifier que le tag correspond à la version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version de src-tauri/tauri.conf.json ($version)."
+            exit 1
+          fi
+
+      # Avant le build : sans clé, un tag échoue tout de suite.
+      - name: Clé de signature
+        if: github.event_name == 'push'
+        env:
+          CLE: ${{ secrets.ANDROID_KEYSTORE }}
+          MOT_DE_PASSE: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$CLE" ] || [ -z "$MOT_DE_PASSE" ]; then
+            echo "::error::Secrets ANDROID_KEYSTORE et ANDROID_KEYSTORE_PASSWORD absents (README, « Publier une version »)."
+            exit 1
+          fi
+          base64 --decode <<<"$CLE" > "$RUNNER_TEMP/signature-android.p12"
+          echo "ALPAGA_ANDROID_KEYSTORE=$RUNNER_TEMP/signature-android.p12" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+        with:
+          targets: aarch64-linux-android
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+
+      # Le JDK 17 et le SDK Android sont déjà sur le runner ; le NDK de la version voulue s'y ajoute.
+      - name: JDK 17 et NDK Android
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - run: npm ci
+
+      # Avec ALPAGA_ANDROID_KEYSTORE et son mot de passe, Gradle signe l'APK
+      # (src-tauri/gen/android/app/build.gradle.kts) ; sans eux, l'APK n'est pas signé.
+      - name: Construire l'APK
+        env:
+          ALPAGA_ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+        run: |
+          # Maven Central refuse parfois les téléchargements de Gradle depuis les runners de
+          # GitHub (« 429 Too Many Requests ») : deux nouveaux essais, une minute plus tard. Les
+          # dépendances du moteur, déjà compilées, ne le sont pas une seconde fois.
+          set -o pipefail
+          journal="$RUNNER_TEMP/build-android.log"
+          for essai in 1 2 3; do
+            if npm run tauri android build -- --apk --target aarch64 2>&1 | tee "$journal"; then break; fi
+            if [ "$essai" -eq 3 ] || ! grep -q 'status code 429' "$journal"; then exit 1; fi
+            echo "::warning::Maven Central a refusé des téléchargements (429) : essai $((essai + 1)) sur 3 dans une minute."
+            sleep 60
+          done
+          sortie=src-tauri/gen/android/app/build/outputs/apk/universal/release
+          apks=("$sortie"/*.apk)
+          if [ "${#apks[@]}" -ne 1 ] || [ ! -f "${apks[0]}" ]; then
+            echo "::error::Il faut un seul APK dans $sortie : ${apks[*]}"
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then nom=Alpaga-Android.apk; else nom=Alpaga-Android-non-signe.apk; fi
+          mv "${apks[0]}" "$sortie/$nom"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: alpaga-android
+          if-no-files-found: error
+          path: src-tauri/gen/android/app/build/outputs/apk/universal/release/Alpaga-Android*.apk
+
+      # Version, arm64-v8a et, sur un tag, signature qui n'est pas celle de débogage.
+      - name: Vérifier l'APK
+        run: |
+          sortie=src-tauri/gen/android/app/build/outputs/apk/universal/release
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            outils/verifier-apk.sh "$sortie/Alpaga-Android.apk"
+          else
+            outils/verifier-apk.sh --non-signe "$sortie/Alpaga-Android-non-signe.apk"
+          fi
+
+  # Sur un tag : archive signée pour l'App Store, puis envoi sur TestFlight. Sur demande : build
+  # pour le simulateur, sans signature, pour vérifier que tout se construit.
+  ios:
+    if: github.event_name == 'push' || inputs.plateforme == 'ios' || inputs.plateforme == 'toutes'
+    runs-on: macos-latest
+    permissions:
+      contents: read # la copie du dépôt
+    # Les secrets de signature ne servent qu'aux tags (README, « Publier une version »).
+    environment: ${{ github.event_name == 'push' && 'versions' || '' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Vérifier que le tag correspond à la version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version de src-tauri/tauri.conf.json ($version)."
+            exit 1
+          fi
+
+      # Avant le build : sans eux, un tag échoue tout de suite.
+      - name: Vérifier les secrets de signature
+        if: github.event_name == 'push'
+        env:
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          manquants=""
+          for nom in IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION APPLE_API_KEY APPLE_API_ISSUER APPLE_API_PRIVATE_KEY; do
+            if [ -z "${!nom}" ]; then manquants="$manquants $nom"; fi
+          done
+          if [ -n "$manquants" ]; then
+            echo "::error::Secrets absents :$manquants (README, « Publier une version »)."
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+
+      # Tauri importe le certificat dans un trousseau temporaire et installe le profil : signature
+      # manuelle, sans compte connecté dans Xcode.
+      - name: Archive signée pour l'App Store
+        if: github.event_name == 'push'
+        env:
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
+        run: npm run tauri ios build -- --export-method app-store-connect
+
+      - name: Build pour le simulateur, sans signature
+        if: github.event_name != 'push'
+        run: npm run tauri ios build -- --debug --target aarch64-sim
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'push'
+        with:
+          name: alpaga-ios
+          if-no-files-found: error
+          path: src-tauri/gen/apple/build/arm64/*.ipa
+
+      # La clé d'API App Store Connect, là où altool la cherche.
+      - name: Envoyer sur TestFlight
+        if: github.event_name == 'push'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          ipas=(src-tauri/gen/apple/build/arm64/*.ipa)
+          if [ "${#ipas[@]}" -ne 1 ] || [ ! -f "${ipas[0]}" ]; then
+            echo "::error::Il faut un seul .ipa dans src-tauri/gen/apple/build/arm64 : ${ipas[*]}"
+            exit 1
+          fi
+          mkdir -p ~/.appstoreconnect/private_keys
+          (umask 077 && printf '%s\n' "$APPLE_API_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_"$APPLE_API_KEY".p8)
+          xcrun altool --upload-app --type ios --file "${ipas[0]}" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
+
+  # Sur un tag v*, une fois les builds Windows et Mac réussis : version en brouillon de ce dépôt,
+  # invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job échoue,
+  # « Re-run failed jobs » ne relance que lui.
+  # Windows et Mac sont indispensables. L'APK n'est joint que si le job « android » a réussi :
+  # signé, puis vérifié. Sinon, la version part sans lui, avec un avertissement.
   publication:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' }}
+    needs: [windows, macos, android]
     runs-on: ubuntu-latest
     # Écrire dans les versions du dépôt : créer le brouillon et y déposer les installateurs. Les
     # artefacts de cette exécution se téléchargent sans ce droit.
@@ -151,6 +439,8 @@ jobs:
           path: artefacts
 
       - name: Donner aux installateurs leurs noms stables
+        env:
+          ANDROID: ${{ needs.android.result }}
         run: |
           mkdir publication
           copier() { # copier <motif> <nom stable> : un seul fichier des artefacts doit correspondre
@@ -161,18 +451,26 @@ jobs:
             fi
             cp "$trouves" "publication/$2"
           }
+          copier '*.dmg' Alpaga-macOS.dmg
           copier '*.msi' Alpaga-Windows-x64.msi
           copier '*-setup.exe' Alpaga-Windows-x64-setup.exe
+          # Le nom que le job « android » donne à l'APK signé, jamais à un APK non signé.
+          if [ "$ANDROID" = success ]; then
+            copier Alpaga-Android.apk Alpaga-Android.apk
+          else
+            echo "::warning::Version sans APK : le job android n'a pas réussi ($ANDROID). Sur un tag, il lui faut les secrets ANDROID_KEYSTORE et ANDROID_KEYSTORE_PASSWORD (README, « Publier une version »). Un APK non signé n'est jamais publié."
+          fi
           ls -l publication
 
       - name: Créer ou compléter la version en brouillon
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: |
-            Version de test d’Alpaga, client de bureau pour Tchap. Application non officielle : Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap.
+            Version de test d’Alpaga, client pour Tchap. Application non officielle : Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap.
 
-            - **Mac** (Apple Silicon et Intel, macOS 11 ou plus) : `Alpaga-macOS.dmg`. L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».
+            - **Mac** (Apple Silicon et Intel, macOS 11 ou plus) : `Alpaga-macOS.dmg`. ${{ needs.macos.outputs.signature == 'notarisee' && 'L’app est signée et notarisée par Apple : ouvrir le fichier, puis glisser Alpaga dans Applications.' || 'L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».' }}
             - **Windows** (10 ou 11, 64 bits) : `Alpaga-Windows-x64-setup.exe`, qui s’installe sans droits d’administrateur (le `.msi` installe Alpaga pour tout le poste et demande ces droits). L’installateur n’est pas signé : dans l’avertissement de SmartScreen, cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
+            ${{ needs.android.result == 'success' && '- **Android** (8.0 ou plus, téléphones 64 bits) : `Alpaga-Android.apk`, à télécharger depuis le téléphone, puis à ouvrir. Android demande d’autoriser l’installation depuis le navigateur : l’accepter, puis installer. Si Play Protect avertit, choisir « Plus de détails », puis « Installer quand même ».' || '' }}
 
             Site : https://socialgouv-opensource.github.io/alpaga-website/
         run: |

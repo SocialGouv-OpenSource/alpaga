@@ -186,7 +186,7 @@ export function channelIntro(c: Channel, teamName: string, external: boolean | n
       : "Conversation privée.";
   const base =
     c.kind === "team"
-      ? `Les membres de ${teamName} trouvent ce canal dans « Parcourir les canaux » et le rejoignent en un clic.`
+      ? `Les membres de ${teamName} trouvent ce canal dans « Parcourir les canaux » et le rejoignent en un clic.`
       : c.kind === "forum"
         ? "Forum ouvert à tous les agents de Tchap."
         : "Seules les personnes invitées voient ce canal.";
