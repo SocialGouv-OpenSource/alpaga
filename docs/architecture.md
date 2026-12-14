@@ -44,11 +44,12 @@ flowchart LR
 | `matrix/drafts.rs` | Brouillons des zones de saisie, un par canal et par fil : rangés par le SDK dans la base chiffrée du compte (`Room::save_composer_draft`), pour survivre à un redémarrage de la page ou de l’app. |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
 | `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows, Secret Service sous Linux (GNOME Keyring, KWallet) ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
-| `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). |
+| `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). La pastille compte les mentions et les messages privés. Quand il ne reste que d’autres messages non lus, un point le dit, si le réglage compte tous les non-lus (par défaut) : « • » dans le Dock, alpaga à point dans la barre des menus, point sur le bouton de la barre des tâches (#358). |
 | `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur ; images des messages, après le feu vert de l’antivirus. La WebView n’en garde aucune (`no-store`). |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element web. |
 | `appearance.rs` | iPhone : la fenêtre suit le thème choisi dans Alpaga (`overrideUserInterfaceStyle` sur la fenêtre UIKit), barre d’état et clavier compris. Sans effet ailleurs ; Android règle sa barre d’état dans `MainActivity.kt`. |
 | `icons.rs` | Petites icônes dessinées à la volée (pastille de la barre des tâches de Windows, icône de la barre des menus du Mac). Bureau seulement. |
+| `logs.rs` | Journal du bureau dans un fichier : dossier des journaux de l’app, deux fichiers de 5 Mo au plus, effacés à la déconnexion (#345). Bureau seulement. |
 
 ### Synchronisation
 
@@ -58,13 +59,13 @@ flowchart LR
 - Le salon ouvert reçoit un abonnement, comme dans Element X : sans lui, les messages épinglés n’arrivent pas.
 - Chaque canal ou fil ouvert a sa `Timeline` (matrix-sdk-ui). Le moteur la traduit en messages pour l’interface (événement `timeline`) ; l’historique se charge par 40 messages.
 - Les non-lus des fils viennent de leurs propres accusés de lecture, comme dans Element : le moteur relève les fils dans les événements de chaque salon et ajoute leurs non-lus et mentions à ceux du salon.
-- Chaque salon de la liste porte aussi son nombre de messages non lus, hors fils (`unreadCount`) : le compteur du SDK, qui ne compte que les messages qu’il a reçus. Celui du serveur compte aussi les réponses des fils : il sert seulement à dire si le salon est non lu (#366).
+- Chaque salon de la liste porte aussi son nombre de messages non lus, hors fils (`unreadCount`) : le compteur du SDK, qui ne compte que les messages qu’il a reçus. Celui du serveur compte aussi les réponses des fils : il sert seulement à dire si le salon est non lu (#366). Un canal en sourdine n’a ni non-lu, ni nombre, ni mention (#24), sauf s’il est marqué non lu à la main.
 - La dernière position lue du compte (`m.fully_read`) est partagée avec Tchap web. Avec les messages d’un canal, le moteur donne à l’interface le premier qui la suit (`readMarker`), pour le repère « Nouveaux messages ». Quand on quitte le canal, il l’avance jusqu’au dernier message, comme Element X : le repère ne bouge pas pendant la visite (#366).
 - Les bannières : le SDK évalue chaque événement reçu avec les règles de notification du compte Tchap (`register_notification_handler`) ; `notifications.rs` décide de l’afficher.
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 59 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 60 :
 
 | Domaine | Commandes |
 | --- | --- |
@@ -81,7 +82,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Rangement | `create_section`, `rename_section`, `delete_section`, `set_section_order`, `set_channel_section` |
 | Membres et annuaire | `members`, `search_people`, `invite`, `open_to_externals`, `set_role`, `remove_member` |
 | Compte | `account`, `set_avatar`, `remove_avatar`, `set_red_list` |
-| Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification` |
+| Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification`, `set_notify_mode` (réglage d’un canal) |
 | Apparence | `set_window_theme` (iPhone seulement) |
 
 Le moteur prévient l’interface par 10 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils »), `saved-messages` (messages enregistrés changés sur un autre appareil) et `notice` (bandeau, pour un refus du serveur arrivé tard).
@@ -116,7 +117,16 @@ Ce que l’interface garde sur l’appareil, dans le stockage local de la WebVie
 
 ## Journaux
 
-Le moteur écrit ses journaux avec `tracing`, au niveau `alpaga_lib=info,matrix_sdk=warn` (variable `RUST_LOG` pour changer). Ils ne contiennent ni jeton, ni clé, ni texte de message. Sur Mac et Windows, ils vont sur la sortie standard, visible en développement ; sur iOS, dans le journal du système ; sur Android, dans logcat (`adb logcat -s alpaga`).
+Le moteur écrit ses journaux avec `tracing`, au niveau `alpaga_lib=info,matrix_sdk=warn` (variable `RUST_LOG` pour changer). Ils ne contiennent ni jeton, ni clé, ni texte de message, mais des identifiants de salons et de personnes : sur Tchap, celui d’une personne reprend son adresse e-mail, et chaque message indéchiffrable fait écrire son salon et son expéditeur. Sur iOS, ils vont dans le journal du système ; sur Android, dans logcat (`adb logcat -s alpaga`).
+
+Sur le bureau, ils vont sur la sortie standard, visible en développement, et dans un fichier (#345, `logs.rs`) : une version installée écrit sa sortie standard dans le vide.
+- **Où** : `alpaga.log`, dans le dossier des journaux de l’app. Sur Mac, `~/Library/Logs/fr.gouv.social.alpaga/`, lisible dans l’app Console ; sous Windows et Linux, `fr.gouv.social.alpaga/logs/` dans le dossier des données locales.
+- **Droits** : sur Mac et Linux, le dossier en 0700 et les fichiers en 0600 : seule la session de l’agent les lit. Sous Windows, le profil de l’agent les protège.
+- **Taille** : au-delà de 5 Mo, au lancement comme en cours de route, le fichier devient `alpaga.1.log` et un nouveau commence. Il reste donc au plus deux fichiers, avec les 5 à 10 derniers Mo.
+- **Effacement** : à la déconnexion, et quand le serveur ferme la session. Une seule ligne reste alors, qui note la fin de session.
+- **Synchronisation** : chaque changement d’état y laisse une ligne d’information (« synchronisation : en marche », « hors ligne, en attente du serveur », « à l’arrêt »…). Un incident comme #253 s’y lit sans relancer l’app.
+
+Pour plus de détails sur une version installée, il faut la quitter, puis la relancer depuis un terminal avec `RUST_LOG` : par exemple, sur Mac, `RUST_LOG="alpaga_lib=debug,matrix_sdk_ui::sync_service=debug,matrix_sdk::sliding_sync=debug,matrix_sdk=warn" /Applications/Alpaga.app/Contents/MacOS/alpaga`. Le fichier reçoit alors les mêmes lignes : avec `debug` ou `trace`, il peut contenir des noms de salons et de personnes, des requêtes, voire des contenus d’événements. Se déconnecter ensuite l’efface.
 
 ## Pour aller plus loin
 

@@ -172,8 +172,8 @@ let skip = 0;
 
 /**
  * Appui long : sur un message, ses actions (réagir, répondre, copier,
- * enregistrer) ; sur un canal de la liste, les siennes (membres, rangement…) ;
- * sur un lien, où il mène (#245).
+ * enregistrer) ; sur une de ses réactions, qui a réagi (#300) ; sur un canal de
+ * la liste, les siennes (membres, rangement…) ; sur un lien, où il mène (#245).
  */
 function useLongPress() {
   useEffect(() => {
@@ -204,8 +204,20 @@ function useLongPress() {
         return () => openSheet({ kind: "link", href, text: link.textContent ?? "" });
       }
       const msg = target.closest<HTMLElement>(".msg[data-id]");
+      const layer = msg?.closest<HTMLElement>("[data-room]");
+      // Sur une réaction : qui a réagi (#300). Le doigt levé ne la retire ni ne l’ajoute.
+      const chip = target.closest<HTMLElement>(".reaction[data-reaction]");
+      if (chip?.dataset.reaction && msg?.dataset.id && layer?.dataset.room) {
+        const sheet = {
+          kind: "reactions" as const,
+          roomId: layer.dataset.room,
+          threadRoot: layer.dataset.thread || null,
+          messageId: msg.dataset.id,
+          key: chip.dataset.reaction,
+        };
+        return () => openSheet(sheet);
+      }
       if (!msg || target.closest("button, a, input, textarea, .spoiler")) return null;
-      const layer = msg.closest<HTMLElement>("[data-room]");
       if (!layer?.dataset.room) return null;
       return () => {
         msg.classList.add("pressed");

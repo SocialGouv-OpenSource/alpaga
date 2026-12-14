@@ -165,6 +165,16 @@ export const IconBell = ({ size }: P) => (
     <path d="M13.73 21a2 2 0 0 1-3.46 0" />
   </Icon>
 );
+/** Cloche barrée : notifications coupées. */
+export const IconBellOff = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+    <path d="M18.63 13A17.89 17.89 0 0 1 18 8" />
+    <path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14" />
+    <path d="M18 8a6 6 0 0 0-9.33-5" />
+    <path d="m1 1 22 22" />
+  </Icon>
+);
 
 export const IconMore = ({ size }: P) => (
   <Icon size={size} width={2.5}>
@@ -271,6 +281,22 @@ export const IconArrowRight = ({ size }: P) => (
   <Icon size={size}>
     <path d="M5 12h14" />
     <path d="m13 6 6 6-6 6" />
+  </Icon>
+);
+
+/** Élargir le panneau de droite : son bord gauche part vers la gauche (#344). */
+export const IconChevronsLeft = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="m11 17-5-5 5-5" />
+    <path d="m18 17-5-5 5-5" />
+  </Icon>
+);
+
+/** Rétrécir le panneau de droite. */
+export const IconChevronsRight = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="m6 17 5-5-5-5" />
+    <path d="m13 17 5-5-5-5" />
   </Icon>
 );
 

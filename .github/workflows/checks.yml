@@ -8,7 +8,9 @@
 # - Les jobs macOS attendent longtemps un runner (#357). Sur une PR, ils ne tournent donc que
 #   hors brouillon, et seulement si elle touche ce qu'ils vérifient : le moteur pour
 #   « Code de l'iPhone », l'interface et ses essais pour « Navigateurs sur macOS ». Une PR qui
-#   sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours.
+#   sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours ;
+#   sur main, un commit plus récent annule ceux du précédent (#367). L'après-midi, GitHub manque
+#   de Mac arm64 : « Code de l'iPhone » tourne donc sur un Mac Intel, un autre réservoir.
 # - Chaque lundi, et à la demande : les dépendances connues comme vulnérables (npm audit,
 #   cargo audit). Pas sur les PR : une alerte publiée le jour même ferait échouer une PR qui
 #   n'y est pour rien.
@@ -17,6 +19,8 @@
 # d'un fork n'a aucun secret. Seul main enregistre le cache de Rust, qu'une PR ne peut donc
 # pas altérer.
 # Actions épinglées par SHA, version en commentaire : une étiquette peut être déplacée.
+# dtolnay/rust-toolchain n'a pas d'étiquette de version : il est épinglé sur un commit de sa
+# branche master, que GitHub garde, et `toolchain: stable` choisit Rust (#362).
 name: Vérifications
 
 on:
@@ -34,9 +38,11 @@ on:
 permissions: {}
 
 # Un nouveau commit sur une PR remplace la vérification en cours : seule la dernière compte.
-# Sur main, les lancements attendent leur tour, et l'audit du lundi a son propre groupe.
+# Ailleurs, chaque lancement a son groupe : sur main, la vérification Linux de chaque commit
+# part sans attendre la précédente, et seuls les jobs macOS suivent le dernier commit, par
+# leur propre `concurrency` (#367). L'audit du lundi a aussi son groupe.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -108,13 +114,21 @@ jobs:
   # Sur une PR, seulement hors brouillon, et si elle touche le moteur (#357). `!cancelled()` :
   # le job part aussi quand « Fichiers changés », réservé aux PR, est sauté ; et si ce dernier
   # échoue, sa sortie vide ne vaut pas « false » : le job tourne.
+  # Mac Intel (#367) : l'après-midi, GitHub manque de Mac arm64 et abandonne des jobs au bout
+  # d'environ 40 minutes. clippy vise l'iPhone de la même façon depuis un Mac Intel. Son cache
+  # de Rust lui est propre.
   iphone:
     name: Code de l'iPhone (clippy)
     needs: changements
     if: >-
       ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
       (!github.event.pull_request.draft && needs.changements.outputs.moteur != 'false')) }}
-    runs-on: macos-latest
+    # Sur main, seul le dernier commit compte : un commit plus récent annule ce job, en file ou
+    # en cours. Ailleurs, un groupe par lancement : rien n'est annulé ici.
+    concurrency:
+      group: ${{ github.workflow }}-iphone-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 60
@@ -126,8 +140,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
+          toolchain: stable
           targets: aarch64-apple-ios
           components: clippy
 
@@ -167,8 +182,9 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
+          toolchain: stable
           components: clippy, rustfmt
 
       - name: Bibliothèques système de Tauri
@@ -204,6 +220,10 @@ jobs:
     if: >-
       ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
       (!github.event.pull_request.draft && needs.changements.outputs.interface != 'false')) }}
+    # Sur main, seul le dernier commit compte, comme pour « Code de l'iPhone » (#367).
+    concurrency:
+      group: ${{ github.workflow }}-navigateurs-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: macos-26
     permissions:
       contents: read # la copie du dépôt

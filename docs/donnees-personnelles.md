@@ -2,12 +2,12 @@
 
 Ce qu’Alpaga traite, où, et qui peut le voir. Page interne, pour l’équipe et pour un avis éventuel du délégué à la protection des données.
 
-Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications push sur iPhone de #54, pas encore fusionnées, les messages enregistrés de #101 et #26 et la dernière position lue de #366 (2026-12-14). Elle est à revoir à chaque changement de ce qui sort de l’appareil. Le détail de la connexion, de la session et de la base locale est dans [`connexion-et-donnees.md`](connexion-et-donnees.md).
+Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications push sur iPhone de #54, pas encore fusionnées, les messages enregistrés de #101 et #26, la dernière position lue de #366 et le journal du bureau dans un fichier de #345 (2026-12-14). Elle est à revoir à chaque changement de ce qui sort de l’appareil. Le détail de la connexion, de la session et de la base locale est dans [`connexion-et-donnees.md`](connexion-et-donnees.md).
 
 ## En bref
 
 - Alpaga est un client de Tchap. Les comptes, les salons et les messages sont sur les serveurs de Tchap, comme avec les applis officielles. Alpaga n’a aucun serveur qui les reçoive.
-- Sur l’appareil, la session est confiée au système et la base locale est chiffrée. Restent lisibles : les avatars en cache, quelques réglages et les notifications affichées.
+- Sur l’appareil, la session est confiée au système et la base locale est chiffrée. Restent lisibles : les avatars en cache, quelques réglages, les notifications affichées et, sur ordinateur, le journal jusqu’à la déconnexion.
 - Pour le push sur iPhone, une passerelle d’Alpaga hébergée chez Cloudflare, puis Apple, voient des identifiants techniques et l’heure de chaque notification. Ils ne voient jamais le texte, l’auteur ni le nom du salon.
 - Il n’y a aucune statistique d’usage, aucun rapport d’erreur, aucun service tiers.
 
@@ -31,7 +31,7 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 | Avatars affichés | Cache disque de la WebView | Aucune | Restent après la déconnexion (#148) |
 | Réglages : thème, dernier serveur choisi, sections repliées, filtre des fils | Stockage local de la WebView | Aucune | Restent après la déconnexion (#148) |
 | Notifications : nom du salon ou de l’auteur et, par défaut, le début du message (200 caractères au plus) | Centre de notifications du système | Celle du système | Par l’agent ou par le système |
-| Journaux du moteur : erreurs et étapes, parfois l’identifiant d’un salon. Ni jeton, ni clé, ni texte de message | Sortie standard (Mac, Windows, Linux), journal du système (iPhone), logcat (Android) | Celle du système | Selon le système |
+| Journaux du moteur : erreurs et étapes, dont chaque changement d’état de la synchronisation. Des identifiants de salons et de personnes : sur Tchap, celui d’une personne reprend son adresse e-mail, et chaque message indéchiffrable fait écrire son salon et son expéditeur. Ni jeton, ni clé, ni texte de message au niveau par défaut | Ordinateur (Mac, Windows, Linux) : fichier `alpaga.log`, et le précédent `alpaga.1.log`, dans le dossier des journaux de l’app (Mac : `~/Library/Logs/fr.gouv.social.alpaga/`), 10 Mo au plus (#345). Téléphone : journal du système (iPhone), logcat (Android) | Ordinateur : fichier réservé à la session de l’agent (droits 0600, dossier 0700, sur Mac et Linux ; profil de l’agent sous Windows). Téléphone : celle du système | Ordinateur : à la déconnexion, et quand le serveur ferme la session ; les plus anciennes lignes partent d’elles-mêmes au-delà de 10 Mo. Téléphone : selon le système |
 
 « Mes fils » contient le début de messages déchiffrés. Cette liste n’est jamais écrite sur le disque.
 
@@ -39,9 +39,9 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 
 - **Android** : rien de l’app n’entre dans les sauvegardes, ni dans les transferts vers un autre téléphone.
 - **iPhone** : la base locale (dossier `stores`) est exclue des sauvegardes, iCloud ou sur ordinateur (#198). La session reste dans le trousseau, réservée à cet iPhone (#124) : elle ne passe sur aucun autre appareil, même par une sauvegarde restaurée. Sur un nouvel iPhone, il faut se reconnecter. Le stockage de la WebView (réglages) entre encore dans les sauvegardes.
-- **Mac** : si Time Machine est actif, il sauvegarde le dossier de données (contenus chiffrés, messages enregistrés compris) et celui de la WebView.
-- **Windows** : Alpaga ne prévoit rien. Tout dépend des sauvegardes du poste.
-- **Linux** : de même, tout dépend des sauvegardes du poste.
+- **Mac** : si Time Machine est actif, il sauvegarde le dossier de données (contenus chiffrés, messages enregistrés compris) et celui de la WebView. Le journal n’y entre pas : Time Machine exclut `~/Library/Logs`.
+- **Windows** : Alpaga ne prévoit rien. Tout dépend des sauvegardes du poste. Un outil qui sauvegarde le dossier personnel emporte aussi le journal.
+- **Linux** : de même, tout dépend des sauvegardes du poste, et le journal suit le dossier personnel.
 
 ## Vers les serveurs de Tchap
 
@@ -55,6 +55,7 @@ Alpaga parle au serveur Tchap du compte, choisi à la connexion. Pour retrouver 
   - la « liste rouge » de Tchap (`im.vector.hide_profile`), qui retire le compte de l’annuaire.
 - **Sections de la barre latérale** : leurs noms et les salons rangés, dans les données du compte, au format de Tchap web (`im.vector.web.settings` et étiquettes des salons).
 - **Messages enregistrés** (#26) : la liste, dans les données du compte (`fr.gouv.social.alpaga.saved_messages`), pour la retrouver sur tous les appareils. Pour chaque message, seulement les identifiants du salon, du message et de son fil : ni texte, ni auteur. Ces données ne sont pas chiffrées sur le serveur, qui voit donc quels messages l’agent a enregistrés. Elles restent après la déconnexion, jusqu’à leur retrait dans Alpaga. Un message enregistré sur un autre appareil est relu dans son salon, comme tout message chargé.
+- **Notifications d’un canal** : le réglage choisi (tous les messages, mentions et mots-clés, aucune), dans les règles de notification du compte, comme Tchap web les écrit : une règle par salon, qui porte son identifiant.
 - **Recherche d’une personne** : le texte tapé part vers l’annuaire du serveur. Une adresse e-mail part :
   - hachée (SHA-256, avec le sel donné par le serveur) vers le serveur d’identité, pour trouver le compte ;
   - si ce serveur ne répond pas, vers l’annuaire, sous la forme d’un identifiant Tchap (« @ » devenu « - ») ;

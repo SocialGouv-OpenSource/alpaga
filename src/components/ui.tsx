@@ -46,8 +46,12 @@ export function useMenu() {
     const button = () => root?.querySelector<HTMLElement>("[aria-expanded]") ?? null;
     const active = document.activeElement;
     if (active && active === button() && active.matches(":focus-visible")) items()[0]?.focus();
+    /** Fermé par un clic ailleurs : le focus va là où l'on a cliqué. */
+    let clickedAway = false;
     const close = (e: MouseEvent) => {
-      if (!root?.contains(e.target as Node)) setOpen(false);
+      if (root?.contains(e.target as Node)) return;
+      clickedAway = true;
+      setOpen(false);
     };
     const keys = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
@@ -89,6 +93,15 @@ export function useMenu() {
     return () => {
       window.removeEventListener("mousedown", close);
       window.removeEventListener("keydown", keys, true);
+      // Un choix qui n'ouvre pas de fenêtre (« Copier le lien du canal ») disparaît avec le
+      // menu : le focus tomberait sur la page (#386). Il revient au bouton du menu, une fois
+      // la fenêtre ou le panneau éventuels ouverts, s'ils n'ont pas pris le focus.
+      if (clickedAway) return;
+      const b = button();
+      requestAnimationFrame(() => {
+        const lost = !document.activeElement || document.activeElement === document.body;
+        if (lost && b?.isConnected) b.focus();
+      });
     };
   }, [open]);
   return { open, setOpen, ref };

@@ -442,10 +442,11 @@ button:disabled {
   background: transparent;
   color: var(--text-2);
 }
-.icon-btn:hover:not(:disabled) {
+.icon-btn:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--hover);
 }
-.icon-btn:disabled {
+.icon-btn:disabled,
+.icon-btn[aria-disabled="true"] {
   opacity: 0.45;
 }
 .icon-btn-lg {
@@ -838,6 +839,12 @@ button:disabled {
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--link);
+}
+/* Canal coupé : cloche barrée, discrète. */
+.srow-mute {
+  flex: none;
+  display: flex;
+  color: var(--muted);
 }
 .section {
   margin-top: 16px;
@@ -1324,6 +1331,31 @@ button.head-members.on {
 .reaction:hover {
   border-color: var(--accent-line);
 }
+/* Qui a réagi (#300) : au survol ou au focus du clavier, une infobulle comme les menus. Elle
+   se survole (RGAA 10.13) : le pointeur peut s'y arrêter pour la lire. */
+.reaction-tip {
+  position: fixed;
+  z-index: 45;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: 0 8px 24px rgba(15, 22, 36, 0.18);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.reaction-tip[hidden] {
+  display: none;
+}
+.reaction-tip-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
 /* Réagir (#299) : « Ajouter une réaction » au bout des réactions, visible au survol et au
    focus du message, comme la barre d’actions. */
 .reaction-add {
@@ -1740,15 +1772,45 @@ button.head-members.on {
   gap: 8px;
 }
 
-/* Panneau de droite */
+/* Panneau de droite : 440 px au départ, puis la largeur choisie (#344, PanelResizer). */
 .rhs {
-  width: 380px;
+  position: relative;
+  width: 440px;
   flex: none;
   border-left: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   min-height: 0;
   background: var(--bg);
+}
+/* Poignée, à cheval sur le bord gauche du panneau : 9 px de prise, un filet au survol,
+   un trait de la couleur du focus au clavier. */
+.rhs-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -5px;
+  z-index: 3;
+  width: 9px;
+  padding: 0 3px;
+  background-clip: content-box;
+  cursor: col-resize;
+  touch-action: none;
+}
+.rhs-resize:hover,
+.panel-resizing .rhs-resize {
+  background-color: var(--accent-line);
+}
+.rhs-resize:focus-visible {
+  outline: none;
+  padding: 0 2px;
+  background-color: var(--focus);
+}
+/* Pendant le glissement : le curseur reste celui de la poignée, et rien ne se sélectionne. */
+.panel-resizing,
+.panel-resizing * {
+  cursor: col-resize !important;
+  user-select: none;
 }
 .rhs-head {
   flex: none;
@@ -2854,7 +2916,7 @@ button.head-members.on {
     right: 0;
     bottom: 0;
     z-index: 10;
-    width: 380px;
+    width: 440px;
     box-shadow: -12px 0 32px rgba(15, 22, 36, 0.16);
   }
 }
