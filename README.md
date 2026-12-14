@@ -131,6 +131,16 @@ npm run dev
 
 Puis ouvrir http://localhost:1420.
 
+Les compilations de développement et d’essai du moteur n’ont pas d’informations de débogage (`[profile.dev]` de `src-tauri/Cargo.toml`) : elles sont plus petites et plus rapides, et une panique donne toujours son fichier et sa ligne. Pour déboguer avec lldb, les remettre le temps d’une session : `CARGO_PROFILE_DEV_DEBUG=true npm run tauri dev`.
+
+Cargo garde dans `src-tauri/target` une compilation du moteur par configuration (dépendances d’une autre branche, essais, clippy), et n’en efface aucune. À chaque nouveau ticket, ou si le disque se remplit, les retirer :
+
+```bash
+cargo clean -p alpaga --manifest-path src-tauri/Cargo.toml
+```
+
+`cargo clean --manifest-path src-tauri/Cargo.toml` vide tout le dossier : la compilation suivante reprend aussi toutes les dépendances, en quelques minutes.
+
 ## Contribuer
 
 Le travail se suit dans les tickets du dépôt et sur le board du projet. Chaque tâche a son ticket, découpé en sous-tickets quand elle est grosse. Une branche part de `main` pour un seul ticket, et sa PR le ferme (« Closes #N »).
@@ -152,7 +162,7 @@ Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie
   ```
 
   `npm run test:navigateurs` les lance seuls, build compris. Dans la CI, sous macOS, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) faites sur la même image. Après un changement voulu de l’aspect, la CI joint au lancement les captures refaites : on committe celles qui sont voulues, avec DESIGN (voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
-- le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test`.
+- le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test --lib` (tous les essais du moteur sont dans la bibliothèque).
 
 Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run verifier` sous Linux. Il tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, sur un runner macOS : clippy pour la cible de l’iPhone, sans signature ni build de l’app. Aucun ordinateur ne le compile avec `npm run verifier`. Un troisième job, « Navigateurs sur macOS », lance sous macOS tous les essais des navigateurs, captures de référence et essais propres au Mac compris. Les runners macOS sont rares : sur une PR, ces deux jobs ne tournent que hors brouillon, et seulement si elle touche ce qu’ils vérifient, le moteur pour le premier, l’interface et ses essais pour le second. Une PR qui sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
 
