@@ -82,7 +82,7 @@ export function countLabel(f: SearchFilters, n: number): string {
 export function indexLabel(index: SearchIndex, demo: boolean): string {
   if (index.kind === "ready") return "Tout l’historique, salons chiffrés compris, est indexé sur cet appareil.";
   if (index.kind === "building")
-    return `Indexation de l’historique : ${index.progress} %. En attendant, la recherche porte sur les messages déjà chargés.`;
+    return `Indexation de l’historique : ${index.progress} %. En attendant, la recherche porte sur les messages déjà chargés.`;
   return demo
     ? "Recherche locale sur cet appareil, salons chiffrés compris."
     : "Recherche locale dans les messages déjà chargés sur cet appareil, salons chiffrés compris. L’index de tout l’historique arrive bientôt.";

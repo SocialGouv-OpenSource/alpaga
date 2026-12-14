@@ -754,7 +754,7 @@ function Pill({
 function Spoiler({ reason, children }: { reason?: string; children: ReactNode }) {
   const [shown, setShown] = useState(false);
   if (shown) return <span className="spoiler shown">{children}</span>;
-  const label = reason ? `Texte masqué (${reason}) : cliquer pour l’afficher` : "Texte masqué : cliquer pour l’afficher";
+  const label = reason ? `Texte masqué (${reason}) : cliquer pour l’afficher` : "Texte masqué : cliquer pour l’afficher";
   return (
     <span
       className="spoiler"
