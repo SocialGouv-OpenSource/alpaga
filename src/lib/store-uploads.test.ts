@@ -113,17 +113,20 @@ describe("photos et vidéos impossibles à nettoyer de leur position (#450)", ()
     await boot();
   });
 
-  /** Envoie la zone de saisie, et attend la question. */
+  /**
+   * Envoie la zone de saisie, et attend la question. L’envoi, qui ne s’achève qu’avec la
+   * réponse, revient dans un objet : rendue seule, la promesse serait attendue ici.
+   */
   async function sendAndWaitForQuestion() {
     const sending = send(ROOM, null, "");
     await vi.waitFor(() => expect(getState().modal).toBe("uncleaned-files"));
-    return sending;
+    return { sending };
   }
 
   it("une seule question pour toutes, après les autres fichiers ; sans accord, rien ne part", async () => {
     const files = ["releve.pdf", "photo-1.dng", "photo-2.dng"].map((name) => attachment(name, 10).file);
     await attachFiles(ROOM, files);
-    const sending = await sendAndWaitForQuestion();
+    const { sending } = await sendAndWaitForQuestion();
     expect(getState().uncleaned).toEqual({ names: ["photo-1.dng", "photo-2.dng"] });
     expect(fake.sent).toEqual(["releve.pdf"]);
     answerUncleaned(false);
@@ -139,7 +142,7 @@ describe("photos et vidéos impossibles à nettoyer de leur position (#450)", ()
 
   it("« Envoyer quand même » les envoie, avec l’accord de l’agent", async () => {
     await attachFiles(ROOM, [attachment("photo.dng", 10).file]);
-    const sending = await sendAndWaitForQuestion();
+    const { sending } = await sendAndWaitForQuestion();
     answerUncleaned(true);
     await sending;
     expect(fake.sent).toEqual(["photo.dng (quand même)"]);
@@ -148,7 +151,7 @@ describe("photos et vidéos impossibles à nettoyer de leur position (#450)", ()
 
   it("fermer la question (Échap, clic à côté), c’est ne pas envoyer", async () => {
     await attachFiles(ROOM, [attachment("photo.dng", 10).file]);
-    const sending = await sendAndWaitForQuestion();
+    const { sending } = await sendAndWaitForQuestion();
     closeModal();
     await sending;
     expect(fake.sent).toEqual([]);
