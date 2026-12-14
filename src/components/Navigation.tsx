@@ -17,6 +17,7 @@ import {
   openChannel,
   openMembers,
   openModal,
+  openMentions,
   openPanel,
   firstTeam,
   OTHER_TEAM,
@@ -668,6 +669,7 @@ export function Sidebar() {
   const view = useStore((st) => st.view);
   const rhs = useStore((st) => st.rhs);
   const collapsed = useStore((st) => st.collapsed);
+  const mentionsOpen = useStore((st) => st.rhs?.kind === "search" && st.search.mentions);
   const timelines = useStore((st) => st.timelines);
   const participated = useStore((st) => st.participated);
   const threadsRead = useStore((st) => st.threadsRead);
@@ -711,8 +713,8 @@ export function Sidebar() {
       icon: <IconAt />,
       count: mentionCount,
       unread: plural(mentionCount, "non lue", "non lues"),
-      active: s.rhs?.kind === "mentions",
-      onClick: () => openPanel("mentions"),
+      active: mentionsOpen,
+      onClick: openMentions,
     },
     {
       key: "saved",
@@ -746,7 +748,7 @@ export function Sidebar() {
       <div style={{ padding: "0 12px 6px" }}>
         <button type="button" className="side-jump" onClick={() => openModal("switcher")}>
           <IconSearch />
-          <span style={{ flex: 1 }}>Aller à…</span>
+          <span style={{ flex: 1 }}>Aller à ou rechercher…</span>
           <kbd>{IS_MAC ? "⌘ K" : "Ctrl K"}</kbd>
         </button>
       </div>
