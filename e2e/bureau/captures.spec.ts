@@ -1,0 +1,30 @@
+// Captures de référence du bureau (#119) : les vues principales, en clair et en sombre,
+// dans Chromium (Windows) et WebKit (Mac). Elles repèrent un changement de leur aspect.
+// Réglages et mise à jour des références : `e2e/captures.ts`.
+import { expect, test } from "../outils";
+import { THEMES, attendreLaDemo, ouvrirPourCapture, reglerCaptures } from "../captures";
+
+reglerCaptures();
+
+for (const { theme, nom } of THEMES) {
+  test(`canal, en ${nom}`, async ({ page, depart }) => {
+    await ouvrirPourCapture(page, depart, theme);
+    await expect(page.getByRole("heading", { level: 1, name: "#général" })).toBeVisible();
+    await expect(page).toHaveScreenshot(`canal-${nom}.png`);
+  });
+
+  test(`fils de discussion, en ${nom}`, async ({ page, depart }) => {
+    await ouvrirPourCapture(page, depart, theme);
+    // Au clavier : la souris resterait sur la rangée, au survol.
+    await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Fils de discussion/ }).focus();
+    await page.keyboard.press("Enter");
+    await attendreLaDemo(page);
+    await expect(page.getByRole("heading", { level: 1, name: "Fils de discussion" })).toBeVisible();
+    // La liste du serveur est arrivée : la recherche est finie, avec la pastille
+    // « Nouvelles réponses » qu'elle apporte.
+    const vue = page.getByRole("main");
+    await expect(vue.getByRole("button", { name: /^#atlas-dev · .*Nouvelles réponses/ })).toBeVisible();
+    await expect(vue.getByText(/recherche en cours/)).toHaveCount(0);
+    await expect(page).toHaveScreenshot(`fils-${nom}.png`);
+  });
+}

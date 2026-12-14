@@ -26,9 +26,9 @@ Alpaga est **partiellement conforme** avec le référentiel général d’améli
 
 ## Résultats des tests
 
-L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **87 % des critères du RGAA version 4.1.2 sont respectés** :
-- 55 critères conformes ;
-- 8 non conformes ;
+L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **98 % des critères du RGAA version 4.1.2 sont respectés** :
+- 62 critères conformes ;
+- 1 non conforme ;
 - 42 non applicables ;
 - 1 critère encore à vérifier sur téléphone.
 
@@ -38,12 +38,7 @@ Le détail est dans la grille d’évaluation : [lien vers la grille].
 
 ### Non-conformités
 
-- Les liens écrits dans les messages ne se distinguent du texte que par leur couleur, trop proche de celle du texte (critères 3.1 et 10.6).
-- Sur téléphone, les actions d’un message s’ouvrent seulement par un appui long : réagir, répondre, modifier, supprimer. Elles restent possibles avec VoiceOver et TalkBack (toucher deux fois et maintenir), mais rien ne signale qu’elles existent, et un clavier n’y accède pas (critères 7.1 et 7.3).
 - Dans une fenêtre très étroite (320 px), des contrôles sortent de l’écran sur ordinateur (critère 10.11).
-- La barre d’actions qui apparaît au survol d’un message recouvre une partie du texte, et la touche Échap ne la masque pas (critère 10.13).
-- La zone de saisie d’un message n’a pas d’étiquette visible, seulement un texte indicatif (critère 11.1).
-- À la création d’un canal, le caractère obligatoire du nom n’est pas indiqué (critère 11.10).
 
 ### Dérogations pour charge disproportionnée
 

@@ -1,5 +1,11 @@
 // Types partagés avec le moteur Rust (src-tauri/src/model.rs).
 
+/**
+ * Index local de tout l’historique, salons chiffrés compris (#25) : absent (la recherche
+ * ne voit que les messages chargés sur l’appareil), en cours (`progress` : 0 à 100) ou à jour.
+ */
+export type SearchIndex = { kind: "none" } | { kind: "building"; progress: number } | { kind: "ready" };
+
 export type SessionState =
   | { kind: "loading" }
   | { kind: "loggedOut"; error?: string | null }

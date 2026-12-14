@@ -62,6 +62,10 @@ pub fn load() -> Result<Option<StoredSession>> {
     if let Err(e) = save(&stored) {
         tracing::warn!("session non reprise dans le trousseau : {e:#}");
     }
+    // iPhone : élément d'une version précédente, lisible seulement téléphone
+    // déverrouillé.
+    #[cfg(target_os = "ios")]
+    ios::share_with_extension(SERVICE, ACCOUNT);
     Ok(Some(stored))
 }
 
@@ -74,6 +78,8 @@ pub fn save(session: &StoredSession) -> Result<()> {
     #[cfg(target_os = "macos")]
     mac::delete(SERVICE, ACCOUNT)?;
     Entry::new(SERVICE, ACCOUNT)?.set_password(&json)?;
+    #[cfg(target_os = "ios")]
+    ios::share_with_extension(SERVICE, ACCOUNT);
     Ok(())
 }
 
@@ -174,6 +180,136 @@ mod mac {
         };
         anyhow::ensure!(status == ERR_SEC_SUCCESS, "suppression dans le trousseau impossible (erreur {status})");
         Ok(())
+    }
+}
+
+/// iPhone : l'extension de notification lit la session pendant que le
+/// téléphone est verrouillé. `keyring` crée l'élément lisible seulement
+/// téléphone déverrouillé : il le devient dès le premier déverrouillage qui
+/// suit le démarrage, et sur ce téléphone seulement. La base locale et
+/// l'appareil Matrix ne passent pas d'un téléphone à l'autre par une
+/// sauvegarde : sur un nouveau téléphone, on se reconnecte.
+///
+/// L'élément reste dans le groupe de trousseau de l'app, que l'extension
+/// partage (`alpaga_iOS.entitlements`).
+#[cfg(target_os = "ios")]
+mod ios {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    type CFTypeRef = *const c_void;
+    type OSStatus = i32;
+    const ERR_SEC_SUCCESS: OSStatus = 0;
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+
+    /// Contenu sans importance : seule leur adresse sert.
+    #[repr(C)]
+    struct KeyCallBacks {
+        _private: [usize; 6],
+    }
+    #[repr(C)]
+    struct ValueCallBacks {
+        _private: [usize; 5],
+    }
+
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        static kSecClass: CFTypeRef;
+        static kSecClassGenericPassword: CFTypeRef;
+        static kSecAttrService: CFTypeRef;
+        static kSecAttrAccount: CFTypeRef;
+        static kSecAttrAccessible: CFTypeRef;
+        static kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly: CFTypeRef;
+        fn SecItemUpdate(query: CFTypeRef, attributes_to_update: CFTypeRef) -> OSStatus;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFTypeDictionaryKeyCallBacks: KeyCallBacks;
+        static kCFTypeDictionaryValueCallBacks: ValueCallBacks;
+        fn CFStringCreateWithBytes(
+            allocator: CFTypeRef,
+            bytes: *const u8,
+            length: isize,
+            encoding: u32,
+            is_external: u8,
+        ) -> CFTypeRef;
+        fn CFDictionaryCreate(
+            allocator: CFTypeRef,
+            keys: *const CFTypeRef,
+            values: *const CFTypeRef,
+            count: isize,
+            key_callbacks: *const KeyCallBacks,
+            value_callbacks: *const ValueCallBacks,
+        ) -> CFTypeRef;
+        fn CFRelease(object: CFTypeRef);
+    }
+
+    pub fn share_with_extension(service: &str, account: &str) {
+        if let Err(e) = readable_after_first_unlock(service, account) {
+            tracing::warn!("session illisible pour l'extension de notification : {e:#}");
+        }
+    }
+
+    /// Change la protection de l'élément sans lire son contenu.
+    fn readable_after_first_unlock(service: &str, account: &str) -> anyhow::Result<()> {
+        let service = Owned::string(service)?;
+        let account = Owned::string(account)?;
+        // SAFETY : clés et valeurs sont des objets Core Foundation valides :
+        // constantes du système, ou chaînes créées juste au-dessus.
+        let status = unsafe {
+            let query = Owned::dictionary(&[
+                (kSecClass, kSecClassGenericPassword),
+                (kSecAttrService, service.0),
+                (kSecAttrAccount, account.0),
+            ])?;
+            let update = Owned::dictionary(&[(kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)])?;
+            SecItemUpdate(query.0, update.0)
+        };
+        anyhow::ensure!(status == ERR_SEC_SUCCESS, "protection inchangée dans le trousseau (erreur {status})");
+        Ok(())
+    }
+
+    /// Objet Core Foundation créé ici, libéré à la fin de sa portée.
+    struct Owned(CFTypeRef);
+
+    impl Owned {
+        fn string(text: &str) -> anyhow::Result<Self> {
+            // SAFETY : octets UTF-8 valides, de la longueur donnée.
+            let object = unsafe {
+                CFStringCreateWithBytes(ptr::null(), text.as_ptr(), text.len() as isize, K_CF_STRING_ENCODING_UTF8, 0)
+            };
+            Self::created(object)
+        }
+
+        /// SAFETY : clés et valeurs doivent être des objets Core Foundation valides.
+        unsafe fn dictionary(pairs: &[(CFTypeRef, CFTypeRef)]) -> anyhow::Result<Self> {
+            let (keys, values): (Vec<CFTypeRef>, Vec<CFTypeRef>) = pairs.iter().copied().unzip();
+            // SAFETY : tableaux de même longueur ; le dictionnaire retient son contenu.
+            let object = unsafe {
+                CFDictionaryCreate(
+                    ptr::null(),
+                    keys.as_ptr(),
+                    values.as_ptr(),
+                    pairs.len() as isize,
+                    &raw const kCFTypeDictionaryKeyCallBacks,
+                    &raw const kCFTypeDictionaryValueCallBacks,
+                )
+            };
+            Self::created(object)
+        }
+
+        fn created(object: CFTypeRef) -> anyhow::Result<Self> {
+            anyhow::ensure!(!object.is_null(), "objet Core Foundation non créé");
+            Ok(Self(object))
+        }
+    }
+
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            // SAFETY : objet rendu par une fonction « Create », libéré une seule fois.
+            unsafe { CFRelease(self.0) };
+        }
     }
 }
 

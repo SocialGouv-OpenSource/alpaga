@@ -7,6 +7,7 @@ import { RightPanel } from "./components/RightPanel";
 import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "./components/Welcome";
 import { pageTitle, sessionScreen } from "./lib/a11y";
 import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
+import { useHoverBarEscape } from "./lib/hoverbar";
 import { boot, closeModal, closeRhs, getState, mainLabel, markCurrentRead, openModal, useStore } from "./lib/store";
 
 function useShortcuts() {
@@ -18,6 +19,11 @@ function useShortcuts() {
         e.preventDefault();
         if (s.modal === "switcher") closeModal();
         else openModal("switcher");
+      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "f") {
+        // Le même champ, la recherche portant sur le canal ouvert (#178).
+        e.preventDefault();
+        if (s.modal === "switcher") closeModal();
+        else openModal("switcher", s.view === "channel" ? s.channelId : null);
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         if (s.modal) closeModal();
         else if (drawerOpen()) closeDrawer();
@@ -55,6 +61,7 @@ export default function App() {
   const session = useStore((s) => s.session);
   const drawer = useDrawer();
   useShortcuts();
+  useHoverBarEscape();
   useDrawerRules();
   usePageTitle();
   useEffect(() => {

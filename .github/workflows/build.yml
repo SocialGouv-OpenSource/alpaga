@@ -1,16 +1,13 @@
 # Construit les installateurs d'Alpaga, joints à chaque exécution (onglet « Artifacts ») :
 # Windows (.msi et .exe) et macOS universel (Apple Silicon et Intel, .dmg).
-# Ces builds coûtent cher : sur un dépôt privé d'un compte gratuit, GitHub offre 2 000 minutes
-# par mois, et une minute Windows en compte deux, une minute Mac dix. Ils ne tournent donc que :
-# - pour une version (tag v*) : Windows seulement, puis le job « publication ». L'app Mac de la
-#   version se construit sur un Mac avec outils/version-mac.sh, qui économise environ
-#   240 minutes par version ;
-# - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie.
+# Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Le workflow tourne :
+# - pour une version (tag v*) : Windows et Mac, puis le job « publication » ;
+# - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie ; ou, avec
+#   « essai-publication », un essai de publication, sans rien construire ni publier.
 # Ni les PR ni les envois sur main ne lancent ce workflow.
-# Sur un tag v*, le job « publication » dépose ensuite les installateurs Windows, sous des noms
-# stables, dans une version en brouillon du dépôt public alpaga-website ; outils/version-mac.sh
-# y ajoute le .dmg. Le brouillon est à relire puis publier (secret ALPAGA_WEBSITE_TOKEN ;
-# README, « Publier une version »).
+# Sur un tag v*, le job « publication » dépose ensuite les installateurs, sous des noms stables,
+# dans une version en brouillon de ce dépôt. Le brouillon est à relire puis publier (README,
+# « Publier une version »).
 name: Build
 
 on:
@@ -21,16 +18,18 @@ on:
       plateforme:
         description: Plateforme à construire
         type: choice
-        options: [windows, macos, toutes]
+        options: [windows, macos, toutes, essai-publication]
         default: windows
 
-permissions:
-  contents: read
+# Aucun droit par défaut : chaque job demande les siens.
+permissions: {}
 
 jobs:
   windows:
-    if: github.event_name == 'push' || inputs.plateforme != 'macos'
+    if: github.event_name == 'push' || inputs.plateforme == 'windows' || inputs.plateforme == 'toutes'
     runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
     timeout-minutes: 90
     env:
       # aws-lc (TLS) : objets NASM précompilés fournis par la bibliothèque.
@@ -73,10 +72,11 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/*.exe
 
-  # Sur demande seulement : l'app Mac d'une version se construit sur un Mac (outils/version-mac.sh).
   macos:
-    if: github.event_name == 'workflow_dispatch' && inputs.plateforme != 'windows'
+    if: github.event_name == 'push' || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes'
     runs-on: macos-latest
+    permissions:
+      contents: read # la copie du dépôt
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -124,26 +124,27 @@ jobs:
           if-no-files-found: error
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
 
-  # Sur un tag v*, une fois le build Windows réussi : version en brouillon dans le dépôt public
-  # alpaga-website, invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si
-  # ce job échoue, « Re-run failed jobs » ne relance que lui. outils/version-mac.sh y ajoute
-  # ensuite le .dmg construit sur un Mac.
+      # Après l'envoi de l'artefact, pour pouvoir examiner un .dmg refusé. Un échec ici empêche la
+      # publication.
+      - name: Vérifier le .dmg
+        run: outils/verifier-dmg.sh src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+  # Sur un tag v*, une fois les builds Windows et Mac réussis : version en brouillon de ce dépôt,
+  # invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job échoue,
+  # « Re-run failed jobs » ne relance que lui.
   publication:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows]
+    needs: [windows, macos]
     runs-on: ubuntu-latest
+    # Écrire dans les versions du dépôt : créer le brouillon et y déposer les installateurs. Les
+    # artefacts de cette exécution se téléchargent sans ce droit.
+    permissions:
+      contents: write
     timeout-minutes: 15
     env:
-      DEPOT: gary-van-woerkens/alpaga-website
+      DEPOT: ${{ github.repository }}
     steps:
-      - name: Vérifier le secret ALPAGA_WEBSITE_TOKEN
-        env:
-          GH_TOKEN: ${{ secrets.ALPAGA_WEBSITE_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::Secret ALPAGA_WEBSITE_TOKEN absent : jeton fine-grained limité à $DEPOT, Contents en lecture et écriture (README, « Publier une version »). Le créer, puis « Re-run failed jobs »."
-            exit 1
-          fi
+      # Les installateurs que les jobs précédents de cette exécution ont joints.
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -160,21 +161,21 @@ jobs:
             fi
             cp "$trouves" "publication/$2"
           }
+          copier '*.dmg' Alpaga-macOS.dmg
           copier '*.msi' Alpaga-Windows-x64.msi
           copier '*-setup.exe' Alpaga-Windows-x64-setup.exe
           ls -l publication
 
       - name: Créer ou compléter la version en brouillon
         env:
-          # GITHUB_TOKEN ne peut pas écrire dans un autre dépôt.
-          GH_TOKEN: ${{ secrets.ALPAGA_WEBSITE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           NOTES: |
             Version de test d’Alpaga, client de bureau pour Tchap. Application non officielle : Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap.
 
             - **Mac** (Apple Silicon et Intel, macOS 11 ou plus) : `Alpaga-macOS.dmg`. L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».
             - **Windows** (10 ou 11, 64 bits) : `Alpaga-Windows-x64-setup.exe`, qui s’installe sans droits d’administrateur (le `.msi` installe Alpaga pour tout le poste et demande ces droits). L’installateur n’est pas signé : dans l’avertissement de SmartScreen, cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
 
-            Site : https://gary-van-woerkens.github.io/alpaga-website/
+            Site : https://socialgouv-opensource.github.io/alpaga-website/
         run: |
           # Un brouillon existant (job relancé) : on remplace ses fichiers. Une version déjà
           # publiée : on n'y touche pas.
@@ -186,9 +187,36 @@ jobs:
             fi
             gh release upload "$GITHUB_REF_NAME" publication/* -R "$DEPOT" --clobber
           elif grep -q "release not found" "$erreur"; then
-            gh release create "$GITHUB_REF_NAME" publication/* -R "$DEPOT" --draft \
+            gh release create "$GITHUB_REF_NAME" publication/* -R "$DEPOT" --draft --verify-tag \
               --title "Alpaga $GITHUB_REF_NAME" --notes "$NOTES"
           else
-            echo "::error::$DEPOT injoignable avec ALPAGA_WEBSITE_TOKEN : $(tr '\n' ' ' < "$erreur")"
+            echo "::error::$DEPOT injoignable avec le jeton du workflow : $(tr '\n' ' ' < "$erreur")"
+            exit 1
+          fi
+
+  # Sur demande, plateforme « essai-publication » : vérifie que le jeton du workflow peut créer une
+  # version en brouillon dans ce dépôt, puis la supprime. Rien n'est construit ni publié, et aucun
+  # tag n'est créé : celui d'un brouillon ne l'est qu'à sa publication.
+  essai-publication:
+    if: github.event_name == 'workflow_dispatch' && inputs.plateforme == 'essai-publication'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # comme « publication »
+    timeout-minutes: 5
+    steps:
+      - name: Créer, relire puis supprimer un brouillon
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPOT: ${{ github.repository }}
+        run: |
+          nom="essai-publication-$GITHUB_RUN_ID"
+          echo "Essai de publication, exécution $GITHUB_RUN_ID" > "$RUNNER_TEMP/essai.txt"
+          gh release create "$nom" "$RUNNER_TEMP/essai.txt" -R "$DEPOT" --draft --target "$GITHUB_SHA" \
+            --title "Essai de publication" --notes "Brouillon d'essai, supprimé aussitôt."
+          trap 'gh release delete "$nom" -R "$DEPOT" --yes && echo "Brouillon supprimé."' EXIT
+          gh release view "$nom" -R "$DEPOT" --json isDraft,assets \
+            --jq '"Brouillon créé : brouillon=\(.isDraft), fichiers : \([.assets[].name] | join(", "))"'
+          if gh api "repos/$DEPOT/git/ref/tags/$nom" >/dev/null 2>&1; then
+            echo "::error::Le tag $nom a été créé : le supprimer à la main."
             exit 1
           fi

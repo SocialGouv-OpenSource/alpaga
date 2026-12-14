@@ -94,8 +94,8 @@ test("ouvrir depuis l'onglet Mentions un canal où l'on est cité, puis revenir"
   const nonLues = async () => Number((await ongletMentions.getAttribute("aria-label"))?.match(/(\d+) non lues?$/)?.[1] ?? 0);
   const avant = await nonLues();
   await ongletMentions.tap();
-  const mentions = page.getByRole("complementary", { name: "Mentions récentes" });
-  await expect(mentions.getByRole("heading", { level: 1, name: "Mentions récentes" })).toBeVisible();
+  const mentions = page.getByRole("complementary", { name: "Mentions" });
+  await expect(mentions.getByRole("heading", { level: 1, name: "Mentions" })).toBeVisible();
   const produit = mentions.getByRole("button", { name: /^#équipe-produit\s*2$/ });
   await produit.tap();
   const ecran = canal(page, "#équipe-produit");
@@ -104,9 +104,19 @@ test("ouvrir depuis l'onglet Mentions un canal où l'on est cité, puis revenir"
   await page.goBack();
   await expect(ecran).toBeHidden();
   // Ses deux mentions sont lues : le canal quitte la liste et la pastille de l'onglet baisse d'autant.
-  await expect(mentions.getByRole("heading", { level: 1, name: "Mentions récentes" })).toBeVisible();
+  await expect(mentions.getByRole("heading", { level: 1, name: "Mentions" })).toBeVisible();
   await expect(produit).toBeHidden();
   await expect.poll(nonLues).toBe(avant - 2);
+});
+
+test("l'onglet Rechercher trouve aussi les canaux et les personnes (#178)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: "Rechercher", exact: true }).tap();
+  const recherche = page.getByRole("complementary", { name: "Recherche" });
+  await recherche.getByRole("searchbox").fill("café");
+  const canaux = recherche.getByRole("list", { name: "Canaux" });
+  await canaux.getByRole("button", { name: /^#café/ }).tap();
+  await expect(canal(page, "#café")).toBeVisible();
 });
 
 test("chercher un message, l'ouvrir, puis revenir par le retour du système", async ({ page, depart }) => {
