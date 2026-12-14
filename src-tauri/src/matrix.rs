@@ -103,6 +103,8 @@ pub(crate) mod edits;
 mod host;
 mod http;
 #[cfg(test)]
+mod key_recovery_tests;
+#[cfg(test)]
 mod messages_tests;
 #[cfg(test)]
 mod reactions_tests;
