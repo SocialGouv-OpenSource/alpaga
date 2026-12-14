@@ -56,26 +56,73 @@ test("répondre dans un fil, puis le retrouver dans « Mes fils »", async ({ pa
   await expect(fil).toContainText("Je m’inscris pour le séminaire.");
 });
 
-test("chercher un message, puis aller à un canal avec ⌘ K", async ({ page, depart }) => {
+test("chercher un message avec ⌘ K, tous les résultats avec ⌘ Entrée, puis aller à un canal (#178)", async ({
+  page,
+  depart,
+}) => {
   await ouvrirDemo(page, depart);
-  await page.getByRole("button", { name: "Rechercher dans les messages" }).click();
-  const recherche = page.getByRole("complementary", { name: "Recherche" });
-  await expect(recherche.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+k");
+  const allerA = page.getByRole("dialog", { name: "Aller à ou rechercher" });
+  await expect(allerA.getByRole("combobox")).toBeFocused();
   await page.keyboard.type("Revue de code");
-  const resultat = recherche.getByRole("button", { name: /Revue de code ouverte/ });
-  await expect(resultat).toBeVisible();
-  // Le résultat ouvre son canal, dans une autre équipe.
-  await resultat.click();
+  // Après les canaux et les personnes : les messages les plus récents qui contiennent le texte.
+  const message = allerA.getByRole("option", { name: /Revue de code ouverte/ });
+  await expect(message).toBeVisible();
+  // Le message ouvre son canal, dans une autre équipe, et y est surligné.
+  await message.click();
+  await expect(allerA).toBeHidden();
   await expect(titre(page, "#atlas-dev")).toBeVisible();
+  await expect(page.getByRole("main").locator(".msg.found")).toContainText("Revue de code ouverte");
+
+  // ⌘ Entrée : tous les messages trouvés, dans le panneau de recherche.
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("migration");
+  await expect(allerA.getByRole("option", { name: /^Voir les \d+ messages qui contiennent « migration »/ })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(allerA).toBeHidden();
+  const recherche = page.getByRole("complementary", { name: "Recherche" });
+  await expect(recherche.getByRole("searchbox")).toHaveValue("migration");
+  await expect(recherche.getByRole("searchbox")).toBeFocused();
+  await expect(recherche.locator(".result").first()).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+k");
-  const allerA = page.getByRole("dialog", { name: "Aller à un canal, une personne ou une équipe" });
-  await expect(allerA).toBeVisible();
-  await expect(allerA.getByRole("combobox")).toBeFocused();
   await page.keyboard.type("café");
   await page.keyboard.press("Enter");
   await expect(allerA).toBeHidden();
   await expect(titre(page, "#café")).toBeVisible();
+});
+
+test("⌘ F cherche dans le canal ouvert ; Mentions est la recherche, filtrée (#178)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.keyboard.press("ControlOrMeta+f");
+  const fenetre = page.getByRole("dialog", { name: "Rechercher dans #général" });
+  await expect(fenetre.getByRole("combobox")).toBeFocused();
+  await page.keyboard.type("le");
+  await expect(fenetre.getByText("Messages de #général", { exact: true })).toBeVisible();
+  const trouves = fenetre.getByRole("option", { name: / · #général/ });
+  await expect(trouves.first()).toBeVisible();
+  expect(await fenetre.getByRole("option").filter({ hasNotText: "#général" }).count()).toBe(1);
+  // Le retour arrière, champ vide, retire la portée : on cherche partout.
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Backspace");
+  await expect(page.getByRole("dialog", { name: "Aller à ou rechercher" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Mentions : le panneau de recherche, « Mentions de moi » allumé.
+  await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Mentions/ }).click();
+  const mentions = page.getByRole("complementary", { name: "Mentions" });
+  const filtre = mentions.getByRole("button", { name: "Mentions de moi" });
+  await expect(filtre).toHaveAttribute("aria-pressed", "true");
+  const toutes = await mentions.locator(".result").count();
+  expect(toutes).toBeGreaterThan(1);
+  // Dans : un seul canal.
+  const dans = mentions.getByRole("combobox", { name: "Dans quel canal" });
+  await dans.selectOption({ label: "#équipe-produit" });
+  await expect(mentions.locator(".filter-chip.on", { hasText: "Dans : #équipe-produit" })).toBeVisible();
+  await expect(mentions.locator(".result")).not.toHaveCount(toutes);
+  for (const lieu of await mentions.locator(".result-where").allTextContents()) expect(lieu).toContain("#équipe-produit");
+  // Sans le filtre Mentions de moi, c'est la recherche.
+  await filtre.click();
+  await expect(page.getByRole("complementary", { name: "Recherche" })).toBeVisible();
 });
 
 test("thèmes clair et sombre, gardés d'un lancement à l'autre", async ({ page, depart }) => {
