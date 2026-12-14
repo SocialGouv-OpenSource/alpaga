@@ -98,6 +98,13 @@ Les lancements suivants se font normalement. Une nouvelle version demande les m�
 
 Une nouvelle version demande les mêmes étapes.
 
+**Android** (8.0 ou plus, téléphones 64 bits) : depuis le téléphone, télécharger `Alpaga-Android.apk`, puis l’ouvrir.
+
+1. Android demande d’autoriser le navigateur à installer des applications : ouvrir les paramètres proposés, activer l’autorisation, puis revenir.
+2. Toucher « Installer ». Si Play Protect signale une application inconnue, choisir « Plus de détails », puis « Installer quand même ».
+
+Une nouvelle version s’installe de la même façon, par-dessus la précédente : la session Tchap est gardée.
+
 ## Lancer en développement
 
 Prérequis : Node 20 ou plus, Rust stable (`rustup`). Sur Mac, les outils en ligne de commande Xcode.
@@ -235,7 +242,7 @@ keytool demande le mot de passe de la clé. Le ranger ensuite dans le trousseau 
 security add-generic-password -s "Alpaga Android" -a signature -w
 ```
 
-À chaque version, le tag `v*` lance le job `android` de `build.yml`. Il construit l’APK des téléphones 64 bits (arm64-v8a), signé par cette clé, puis vérifie sa signature, sa version et son architecture (`outils/verifier-apk.sh`). Il donne l’empreinte SHA-256 du certificat (la même à chaque version) et celle du fichier. L’APK est joint à l’exécution (artefact `alpaga-android`) ; il n’est pas publié : le joindre aux versions publiées, ou passer par Google Play, reste à décider.
+À chaque version, le tag `v*` lance le job `android` de `build.yml`. Il construit l’APK des téléphones 64 bits (arm64-v8a), signé par cette clé, puis vérifie sa signature, sa version et son architecture (`outils/verifier-apk.sh`). Il donne l’empreinte SHA-256 du certificat (la même à chaque version) et celle du fichier. Le job `publication` joint l’APK à la version, sous le nom `Alpaga-Android.apk`, avec les installateurs Windows et Mac. Sans les secrets Android, ou si le job `android` échoue, la version part sans l’APK, avec un avertissement : un APK non signé n’est jamais publié.
 
 ## Construire les installateurs
 
@@ -263,7 +270,7 @@ Sur demande, ou sans ce certificat, l’app Mac est signée « ad hoc » (`APPLE
 
 ## Publier une version
 
-Les installateurs sont publiés dans le dépôt public [`alpaga-website`](https://github.com/SocialGouv-OpenSource/alpaga-website), celui du site ; le dépôt `alpaga` n’a pas de versions. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour Windows et pour Mac. Si les deux réussissent, le job `publication` crée dans `alpaga-website` une version en brouillon, invisible du public, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Rien ne se construit sur un Mac.
+Les installateurs sont publiés dans le dépôt public [`alpaga-website`](https://github.com/SocialGouv-OpenSource/alpaga-website), celui du site ; le dépôt `alpaga` n’a pas de versions. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour Windows et pour Mac. Si les deux réussissent, le job `publication` crée dans `alpaga-website` une version en brouillon, invisible du public, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Rien ne se construit sur un Mac.
 
 ### Une fois pour toutes : le jeton de publication
 
@@ -351,11 +358,11 @@ Par exemple, pour la version 0.2.0 :
 
    Le workflow vérifie d’abord que le tag correspond à la version de `src-tauri/tauri.conf.json` ; sinon, il s’arrête avant de construire.
 
-3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows` et `macos` construisent les installateurs, `macos` vérifie le `.dmg`, puis `publication` les dépose dans le brouillon. Le job `ios` envoie l’app sur TestFlight, où elle apparaît après quelques minutes de traitement. Le job `android` joint l’APK signé à l’exécution (artefact `alpaga-android`). Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent.
+3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows` et `macos` construisent les installateurs, `macos` vérifie le `.dmg`, puis `publication` les dépose dans le brouillon. Le job `ios` envoie l’app sur TestFlight, où elle apparaît après quelques minutes de traitement. Le job `android` construit l’APK signé, que `publication` dépose aussi dans le brouillon. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent : un APK manquant, par exemple faute de secrets, s’ajoute ainsi au brouillon une fois les secrets créés.
 
-4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs du brouillon, le build de TestFlight et l’APK de l’exécution : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
+4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs et l’APK du brouillon, et le build de TestFlight : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
 
-5. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/SocialGouv-OpenSource/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
+5. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/SocialGouv-OpenSource/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi` et `Alpaga-Android.apk`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
 
 Les liens du site (`releases/latest/download/…`) mènent à la dernière version **publiée** : jamais à un brouillon ni à une préversion (« Set as a pre-release »). Tant que le brouillon n’est pas publié, ils restent sur la version précédente, ou ne mènent à rien avant la première.
 
