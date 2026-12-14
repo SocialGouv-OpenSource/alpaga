@@ -318,6 +318,12 @@ button:disabled {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* Focus rendu après un choix au doigt, là où focus({ focusVisible: false }) ne suffit pas :
+   pas d’anneau jusqu’à la prochaine touche du clavier (#304). Il l’emporte sur les anneaux
+   propres à un élément. */
+.quiet-focus:focus-visible {
+  outline: none !important;
+}
 /* Liens d'évitement (RGAA 12.7) : au-dessus de la fenêtre jusqu'à ce qu'ils aient le focus. */
 .skip-links a {
   position: fixed;
@@ -775,13 +781,45 @@ button:disabled {
   color: var(--side-text);
   text-align: left;
 }
+/* Salon lu, ou de basse priorité : en retrait (#358), pour que les non-lus ressortent
+   d'un coup d'œil. 5,3:1 en clair, 6:1 en sombre : le texte reste lisible (RGAA 3.2).
+   Avant le survol, qui le remet en couleur pleine. */
+.srow.read,
+.srow.muted {
+  color: var(--side-muted);
+}
 .srow:hover {
   background: var(--side-hover);
   color: var(--side-strong);
 }
 .srow.unread {
   color: var(--side-strong);
-  font-weight: 600;
+  font-weight: 700;
+}
+/* Non lu de basse priorité : en gras, mais en retrait. */
+.srow.unread.muted:not(:hover) {
+  color: var(--side-muted);
+}
+/* Nombre de non-lus d'un salon sans mention (#358) : une pastille neutre, à côté du rouge
+   des mentions. 11,8:1 en clair, 9,5:1 en sombre. Sur une rangée survolée ou ouverte,
+   elle prend le fond de la colonne pour rester visible. */
+.badge.neutral {
+  background: var(--side-active);
+  color: var(--side-strong);
+}
+.srow:hover .badge.neutral,
+.srow.active .badge.neutral {
+  background: var(--side);
+}
+/* Point d'un salon non lu sans nombre (réponses de fil seules, salon marqué non lu),
+   centré dans la colonne des pastilles. */
+.srow-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 .srow.active {
   position: relative;
@@ -800,9 +838,6 @@ button:disabled {
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--link);
-}
-.srow.muted {
-  opacity: 0.7;
 }
 .section {
   margin-top: 16px;
@@ -1037,11 +1072,68 @@ button.head-members.on {
 .scroller-inner {
   padding: 8px 0 12px;
 }
+/* « ↓ N nouveaux messages » (#358) : posé sur le bas de la conversation, au-dessus de
+   la zone de saisie, quand des messages arrivent pendant qu'on lit plus haut. Le
+   support, de hauteur nulle, ne change rien à la disposition. */
+.new-below {
+  position: relative;
+  z-index: 4;
+  height: 0;
+}
+.new-below-btn {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 16px;
+  background: var(--btn);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(20, 29, 46, 0.25);
+  animation: new-below-in 0.16s ease-out;
+}
+.new-below-btn:hover {
+  background: var(--btn-hover);
+}
+@keyframes new-below-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
 .history-status {
   padding: 12px 20px;
   text-align: center;
   font-size: 12px;
   color: var(--muted);
+}
+/* Repère « Nouveaux messages » (#358) : une ligne rouge, comme les pastilles des mentions,
+   avant le premier message arrivé depuis la dernière lecture. 4,7:1 en clair, 7,6:1 en
+   sombre. Le salon qui s'ouvre dessus la laisse un peu sous le haut de la zone. */
+.new-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 20px 2px;
+  color: var(--danger-text);
+  font-size: 12px;
+  font-weight: 700;
+  scroll-margin-top: 24px;
+}
+.new-line::before {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--danger);
 }
 .intro {
   padding: 40px 20px 8px;
@@ -1084,9 +1176,15 @@ button.head-members.on {
   padding-top: 1px;
   padding-bottom: 1px;
 }
-.msg:hover,
-.msg:focus-within {
+/* Survol, message choisi au clavier (#133) ou l'un de ses contrôles qui a le focus. Le
+   message qui a pris le focus d'un clic dans son texte ne change pas. `:where` garde
+   la spécificité de `.msg` : surlignage, barre masquée par Échap, etc. l'emportent. */
+.msg:where(:hover, :focus-visible, :focus-within:not(:focus)) {
   background: var(--msg-hover);
+}
+/* À l'intérieur du message : l'anneau n'est pas coupé par la zone défilante. */
+.msg:focus-visible {
+  outline-offset: -2px;
 }
 .msg.highlight {
   background: var(--highlight);
@@ -1102,7 +1200,7 @@ button.head-members.on {
   color: var(--muted);
   line-height: 21px;
 }
-.msg:hover .msg-gutter time {
+.msg:where(:hover, :focus-visible) .msg-gutter time {
   visibility: visible;
 }
 .msg-body {
@@ -1183,8 +1281,7 @@ button.head-members.on {
   opacity: 0;
   pointer-events: none;
 }
-.msg:hover .acts,
-.msg:focus-within .acts {
+.msg:where(:hover, :focus-visible, :focus-within:not(:focus)) .acts {
   opacity: 1;
   pointer-events: auto;
 }
@@ -1233,8 +1330,7 @@ button.head-members.on {
   color: var(--muted);
   opacity: 0;
 }
-.msg:hover .reaction-add,
-.msg:focus-within .reaction-add,
+.msg:where(:hover, :focus-visible, :focus-within:not(:focus)) .reaction-add,
 .msg.menu-open .reaction-add {
   opacity: 1;
 }
@@ -1341,8 +1437,7 @@ button.head-members.on {
 .msg-foot > .thread-link + .readers {
   bottom: 6px;
 }
-.msg:hover .readers,
-.msg:focus-within .readers {
+.msg:where(:hover, :focus-visible, :focus-within:not(:focus)) .readers {
   --ring: var(--msg-hover);
 }
 .msg.highlight .readers {
@@ -1574,6 +1669,10 @@ button.head-members.on {
   height: 18px;
   margin: 0 4px;
   background: var(--line);
+}
+/* Pousse « Envoyer » au bout de la barre. */
+.composer-bar .bar-grow {
+  flex: 1;
 }
 /* Saisie étroite (panneau du fil) : l'essentiel de la barre seulement. */
 @container (max-width: 480px) {
