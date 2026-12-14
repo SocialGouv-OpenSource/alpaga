@@ -1,0 +1,254 @@
+//! La liste des salons que le moteur envoie à l'interface (#112) : équipes et
+//! leurs canaux, messages directs, invitations et sections personnelles, puis
+//! sa mise à jour quand Tchap web change les réglages du compte ou les
+//! étiquettes des salons. Sur le banc d'essai de `session_tests` : faux serveur
+//! Matrix, faux hôte, sans réseau.
+
+use std::time::{Duration, Instant};
+
+use matrix_sdk::{
+    config::SyncSettings,
+    test_utils::{
+        mocks::MatrixMockServer,
+        wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path},
+        },
+    },
+};
+use serde_json::{Value, json};
+
+use super::session_tests::{Bench, open_for, user_id};
+
+/// L'équipe : un espace, et le canal qu'il contient.
+const TEAM: &str = "!equipe:localhost";
+const TEAM_CHANNEL: &str = "!canal-equipe:localhost";
+/// Un canal public, hors de l'équipe.
+const FORUM: &str = "!forum:localhost";
+/// Un message direct avec l'autre membre.
+const DIRECT: &str = "!direct:localhost";
+/// Une invitation de l'autre membre.
+const INVITED: &str = "!invitation:localhost";
+/// Un salon quitté : il n'apparaît pas.
+const LEFT: &str = "!quitte:localhost";
+const OTHER: &str = "@autre:localhost";
+/// Une section personnelle, au format d'Element.
+const SECTION: &str = "element.io.section.0d6c3b1e-2f4a-4c8e-9b7d-5a1f3e2c4b6d";
+
+/// Un événement d'état, tel que le serveur l'envoie à la synchronisation.
+fn state(kind: &str, key: &str, sender: &str, id: &str, ts: u64, content: Value) -> Value {
+    json!({ "type": kind, "state_key": key, "sender": sender, "event_id": id, "origin_server_ts": ts, "content": content })
+}
+
+/// Un salon rejoint : son état et ses données propres, sans message.
+fn joined(state_events: Vec<Value>, account_data: Vec<Value>) -> Value {
+    json!({
+        "state": { "events": state_events },
+        "timeline": { "events": [], "limited": false, "prev_batch": "p0" },
+        "account_data": { "events": account_data },
+    })
+}
+
+/// Étiquettes d'un salon (`m.tag`) : c'est là qu'Element range un salon dans
+/// une section.
+fn tags(tags: Value) -> Value {
+    json!({ "type": "m.tag", "content": { "tags": tags } })
+}
+
+/// Réglages d'Element : une section personnelle, placée avant les canaux et
+/// les messages directs, et un autre réglage d'Element.
+fn web_settings(section_name: &str) -> Value {
+    json!({
+        "type": "im.vector.web.settings",
+        "content": {
+            "RoomList.CustomSectionData": {
+                SECTION: { "tag": SECTION, "name": section_name, "spaceId": "home-space" },
+            },
+            "RoomList.OrderedCustomSections": [SECTION, "chats", "im.vector.fake.direct"],
+            "autreReglage": true,
+        },
+    })
+}
+
+/// Première synchronisation : l'équipe et son canal, rangé dans la section,
+/// un canal public, un message direct, une invitation et un salon quitté.
+fn first_sync() -> Value {
+    let me = user_id();
+    let me = me.as_str();
+    json!({
+        "next_batch": "s1",
+        "account_data": { "events": [
+            { "type": "m.direct", "content": { OTHER: [DIRECT] } },
+            web_settings("Projets"),
+        ] },
+        "rooms": {
+            "join": {
+                TEAM: joined(vec![
+                    state("m.room.create", "", me, "$equipe-creation", 1, json!({ "creator": me, "room_version": "10", "type": "m.space" })),
+                    state("m.room.member", me, me, "$equipe-arrivee", 2, json!({ "membership": "join" })),
+                    state("m.room.name", "", me, "$equipe-nom", 3, json!({ "name": "Équipe d'essai" })),
+                    state("m.space.child", TEAM_CHANNEL, me, "$equipe-enfant", 4, json!({ "via": ["localhost"] })),
+                ], vec![]),
+                TEAM_CHANNEL: joined(vec![
+                    state("m.room.create", "", OTHER, "$canal-creation", 5, json!({ "creator": OTHER, "room_version": "10" })),
+                    state("m.room.join_rules", "", OTHER, "$canal-regle", 6, json!({
+                        "join_rule": "restricted",
+                        "allow": [{ "type": "m.room_membership", "room_id": TEAM }],
+                    })),
+                    state("m.room.member", me, me, "$canal-arrivee", 7, json!({ "membership": "join" })),
+                    state("m.room.name", "", OTHER, "$canal-nom", 8, json!({ "name": "canal-equipe" })),
+                ], vec![tags(json!({ SECTION: {} }))]),
+                FORUM: joined(vec![
+                    state("m.room.create", "", OTHER, "$forum-creation", 9, json!({ "creator": OTHER, "room_version": "10" })),
+                    state("m.room.join_rules", "", OTHER, "$forum-regle", 10, json!({ "join_rule": "public" })),
+                    state("m.room.member", me, me, "$forum-arrivee", 11, json!({ "membership": "join" })),
+                    state("m.room.name", "", OTHER, "$forum-nom", 12, json!({ "name": "forum" })),
+                ], vec![]),
+                DIRECT: joined(vec![
+                    state("m.room.create", "", OTHER, "$direct-creation", 13, json!({ "creator": OTHER, "room_version": "10" })),
+                    state("m.room.member", OTHER, OTHER, "$direct-autre", 14, json!({ "membership": "join", "displayname": "Autre Membre" })),
+                    state("m.room.member", me, me, "$direct-arrivee", 15, json!({ "membership": "join" })),
+                ], vec![]),
+            },
+            "invite": {
+                INVITED: { "invite_state": { "events": [
+                    { "type": "m.room.create", "state_key": "", "sender": OTHER, "content": { "creator": OTHER, "room_version": "10" } },
+                    { "type": "m.room.name", "state_key": "", "sender": OTHER, "content": { "name": "Invitation" } },
+                    { "type": "m.room.member", "state_key": me, "sender": OTHER, "content": { "membership": "invite" } },
+                ] } },
+            },
+            "leave": {
+                LEFT: {
+                    "state": { "events": [
+                        state("m.room.create", "", OTHER, "$quitte-creation", 16, json!({ "creator": OTHER, "room_version": "10" })),
+                    ] },
+                    "timeline": { "events": [
+                        state("m.room.member", me, me, "$quitte-depart", 17, json!({ "membership": "leave" })),
+                    ], "limited": false },
+                },
+            },
+        },
+    })
+}
+
+/// Ce que Tchap web change ensuite : la section est renommée, le canal
+/// d'équipe en sort et le canal public y entre.
+fn second_sync() -> Value {
+    json!({
+        "next_batch": "s2",
+        "account_data": { "events": [web_settings("Projets renommés")] },
+        "rooms": { "join": {
+            TEAM_CHANNEL: { "account_data": { "events": [tags(json!({}))] } },
+            FORUM: { "account_data": { "events": [tags(json!({ SECTION: {} }))] } },
+        } },
+    })
+}
+
+/// Une session ouverte sur le faux serveur, sans salon.
+async fn open_session(server: &MatrixMockServer) -> Bench {
+    server.mock_versions().ok().mount().await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base");
+    bench.add_store("base");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    bench
+}
+
+/// Une synchronisation classique, plus simple à simuler que la synchronisation
+/// glissante de l'app : la base locale est la même à l'arrivée, et c'est d'elle
+/// que la liste des salons est tirée.
+async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) {
+    let client = bench.service.client().await.unwrap();
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount_as_scoped(server.server())
+        .await;
+    client.sync_once(SyncSettings::default()).await.unwrap();
+}
+
+/// La liste telle que l'interface la reçoit, dès que `ready` la juge à jour :
+/// le moteur la recalcule un quart de seconde après les changements.
+async fn rooms_when(bench: &Bench, what: &str, ready: impl Fn(&Value) -> bool) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let rooms = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
+        if ready(&rooms) {
+            return rooms;
+        }
+        assert!(Instant::now() < deadline, "{what} : {rooms:#}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Un canal de la liste, par son identifiant.
+fn channel<'a>(rooms: &'a Value, id: &str) -> Option<&'a Value> {
+    rooms["channels"].as_array()?.iter().find(|room| room["id"] == id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn equipes_canaux_messages_directs_et_invitations() {
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    sync(&bench, &server, first_sync()).await;
+    let rooms = rooms_when(&bench, "salons attendus", |rooms| {
+        [TEAM_CHANNEL, FORUM, DIRECT, INVITED].iter().all(|id| channel(rooms, id).is_some())
+    })
+    .await;
+
+    // L'espace est une équipe, pas un canal ; le salon quitté n'apparaît pas.
+    assert_eq!(rooms["teams"].as_array().map(Vec::len), Some(1), "{rooms:#}");
+    assert_eq!(rooms["teams"][0]["id"], TEAM);
+    assert_eq!(rooms["teams"][0]["name"], "Équipe d'essai");
+    assert!(channel(&rooms, TEAM).is_none(), "{rooms:#}");
+    assert!(channel(&rooms, LEFT).is_none(), "{rooms:#}");
+
+    // Ouvert aux membres de l'équipe, et rattaché à elle.
+    let team_channel = channel(&rooms, TEAM_CHANNEL).unwrap();
+    assert_eq!(team_channel["kind"], "team");
+    assert_eq!(team_channel["teamIds"], json!([TEAM]));
+    assert_eq!(team_channel["name"], "canal-equipe");
+    assert_eq!(team_channel["invited"], json!(false));
+
+    let forum = channel(&rooms, FORUM).unwrap();
+    assert_eq!(forum["kind"], "forum");
+    assert_eq!(forum["teamIds"], json!([]));
+
+    // Message direct : déclaré dans `m.direct`, avec l'autre personne.
+    let direct = channel(&rooms, DIRECT).unwrap();
+    assert_eq!(direct["kind"], "dm");
+    assert_eq!(direct["peer"], OTHER);
+
+    let invited = channel(&rooms, INVITED).unwrap();
+    assert_eq!(invited["invited"], json!(true));
+    assert_eq!(invited["name"], "Invitation");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sections_puis_changements_venus_de_tchap_web() {
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    sync(&bench, &server, first_sync()).await;
+
+    // La section et l'ordre viennent des réglages du compte ; le canal d'équipe
+    // y est rangé par son étiquette.
+    let rooms = rooms_when(&bench, "canal d'équipe dans la section", |rooms| {
+        channel(rooms, TEAM_CHANNEL).is_some_and(|room| room["section"] == SECTION)
+    })
+    .await;
+    assert_eq!(rooms["sections"], json!([{ "id": SECTION, "name": "Projets", "spaceId": null }]));
+    assert_eq!(rooms["sectionOrder"], json!([SECTION, "channels", "dms"]));
+    assert_eq!(channel(&rooms, FORUM).unwrap()["section"], Value::Null);
+
+    // Tchap web renomme la section et y range un autre canal : la liste suit,
+    // sans attendre de message.
+    sync(&bench, &server, second_sync()).await;
+    let rooms = rooms_when(&bench, "section renommée et canal déplacé", |rooms| {
+        rooms["sections"][0]["name"] == "Projets renommés"
+            && channel(rooms, FORUM).is_some_and(|room| room["section"] == SECTION)
+            && channel(rooms, TEAM_CHANNEL).is_some_and(|room| room["section"].is_null())
+    })
+    .await;
+    assert_eq!(rooms["sectionOrder"], json!([SECTION, "channels", "dms"]));
+}
