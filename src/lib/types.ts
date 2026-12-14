@@ -449,6 +449,18 @@ export interface Backend {
   threadsParticipated(): Promise<ParticipatedUpdate>;
   /** Redemande au serveur les fils d’un salon où l’utilisateur a participé. */
   threadsRefresh(roomId: string): Promise<void>;
+  /** Brouillon de la zone de saisie du canal, ou de son fil `threadRoot` (#317). */
+  draftLoad(roomId: string, threadRoot: string | null): Promise<Draft | null>;
+  /** Range ce brouillon dans la base chiffrée du compte ; null, ou un texte vide, l’efface. */
+  draftSave(roomId: string, threadRoot: string | null, draft: Draft | null): Promise<void>;
   /** Abonnement aux événements ; résolu une fois les écouteurs en place. */
   on(handlers: BackendEvents): Promise<() => void>;
+}
+
+/** Brouillon d’une zone de saisie, gardé par le moteur pour survivre à un redémarrage de la page ou de l’app. */
+export interface Draft {
+  /** Le texte, mentions comprises (« @Prénom Nom »). */
+  text: string;
+  /** Le même en HTML, où chaque mention choisie est un lien matrix.to ; null sans mention. */
+  html: string | null;
 }

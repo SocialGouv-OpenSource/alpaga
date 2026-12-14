@@ -99,6 +99,9 @@ use crate::{
 mod alerts_tests;
 pub(crate) mod antivirus;
 pub(crate) mod compose;
+pub(crate) mod drafts;
+#[cfg(test)]
+mod drafts_tests;
 pub(crate) mod edits;
 mod host;
 #[cfg(test)]

@@ -6,6 +6,7 @@ import type {
   Account,
   Backend,
   BrowseItem,
+  Draft,
   MediaVerdict,
   Members,
   NotificationPrefs,
@@ -93,6 +94,8 @@ export function createTauriBackend(): Backend {
     setActiveRoom: (roomId) => invoke("set_active_room", { roomId }),
     threadsParticipated: () => invoke<ParticipatedUpdate>("threads_participated"),
     threadsRefresh: (roomId) => invoke("threads_refresh", { roomId }),
+    draftLoad: (roomId, threadRoot) => invoke<Draft | null>("draft_load", { roomId, threadRoot }),
+    draftSave: (roomId, threadRoot, draft) => invoke("draft_save", { roomId, threadRoot, draft }),
     async on(handlers) {
       const unlisten = await Promise.all([
         listen<SessionState>("session", (e) => handlers.session(e.payload)),

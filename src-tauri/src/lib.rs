@@ -509,6 +509,8 @@ pub fn run() {
             set_window_theme,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
+            matrix::drafts::draft_load,
+            matrix::drafts::draft_save,
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
