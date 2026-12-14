@@ -231,7 +231,8 @@ impl MatrixService {
     /// Téléphone : copie déchiffrée de la pièce jointe d'un message, que le
     /// système partage ou enregistre (#336), après le feu vert de l'antivirus.
     /// Elle va dans `dir`, vidé avant : une seule copie à la fois, sous le nom
-    /// nettoyé de l'envoyeur. Rend son chemin.
+    /// nettoyé de l'envoyeur. Rend son chemin. Téléphone seulement (et essais).
+    #[cfg(any(mobile, test))]
     pub async fn media_export(&self, event_id: String, dir: &Path) -> Result<PathBuf> {
         let event_id = EventId::parse(&event_id)?;
         let (files, bytes) = self.clean_file(&event_id).await?;

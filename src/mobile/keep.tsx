@@ -48,7 +48,7 @@ export async function shareAttachment(eventId: string): Promise<void> {
     const path = await prepared(() => mediaExport(eventId));
     if (!bridge()?.share?.(path)) throw new Error("partage indisponible");
   } catch (e) {
-    notify(`Le partage a échoué : ${errorText(e)}`);
+    notify(`Le partage a échoué : ${errorText(e)}`);
   }
 }
 
@@ -57,9 +57,9 @@ export async function saveToDownloads(eventId: string): Promise<void> {
   try {
     const path = await prepared(() => mediaExport(eventId));
     const name = await androidSave(path);
-    notify(`Enregistré dans Téléchargements : ${name}`);
+    notify(`Enregistré dans Téléchargements : ${name}`);
   } catch (e) {
-    notify(`L’enregistrement a échoué : ${errorText(e)}`);
+    notify(`L’enregistrement a échoué : ${errorText(e)}`);
   }
 }
 
