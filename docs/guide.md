@@ -189,6 +189,8 @@ L’app pour iPhone reprend les mêmes canaux, fils et messages directs, dans un
 
 Pour changer d’équipe, touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Une pastille sur cette image signale des messages non lus dans une autre équipe.
 
+Quand le texte d’un lien ne montre pas le site où il mène, par exemple « Plan de migration », Alpaga vous montre ce site et l’adresse complète avant de l’ouvrir. Un appui long sur un lien montre son adresse sans l’ouvrir, et permet de la copier.
+
 ## Vos données
 
 Ce qu’Alpaga garde sur votre appareil, et ce qu’il envoie aux serveurs de Tchap, est décrit dans [Données personnelles](donnees-personnelles.md).

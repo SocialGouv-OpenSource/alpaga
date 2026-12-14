@@ -1,4 +1,4 @@
-// Feuilles d’actions (bas de l’écran) : message (appui long), canal, équipe.
+// Feuilles d’actions (bas de l’écran) : message (appui long), canal, équipe, lien.
 
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -43,10 +43,8 @@ import {
 import { addReaction, reactedWith, toggleReaction, useQuickReactions } from "../lib/reactions";
 import type { Channel, Message, Section } from "../lib/types";
 import { closeSheet, useNav, type Sheet } from "./nav";
-import { IS_ANDROID } from "./platform";
-
-/** Android 13 et plus confirme lui-même chaque copie. */
-const SYSTEM_COPY_FEEDBACK = IS_ANDROID && Number(/Android (\d+)/.exec(navigator.userAgent)?.[1] ?? 0) >= 13;
+import { LinkSheet } from "./LinkSheet";
+import { SYSTEM_COPY_FEEDBACK } from "./platform";
 
 const EmojiPicker = lazy(() => import("../components/EmojiPicker"));
 
@@ -294,6 +292,7 @@ const SHEET_LABEL: Record<Sheet["kind"], string> = {
   message: "Actions du message",
   channel: "Options du canal",
   team: "Options de l’équipe",
+  link: "Adresse du lien",
 };
 
 /** Feuille ouverte : fenêtre modale, comme sur le bureau (focus gardé, Échap la ferme). */
@@ -319,6 +318,7 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
         {sheet.kind === "message" && <MessageSheet sheet={sheet} />}
         {sheet.kind === "channel" && <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} />}
         {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
+        {sheet.kind === "link" && <LinkSheet href={sheet.href} text={sheet.text} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
           Annuler
         </button>
