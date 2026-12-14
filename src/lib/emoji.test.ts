@@ -2,7 +2,17 @@
 
 import type { CompactEmoji } from "emojibase";
 import { describe, expect, it } from "vitest";
-import { buildEmoji, emojiCodeBefore, emojiQuery, searchEmoji, searchFold, versionSamples } from "./emoji";
+import {
+  buildEmoji,
+  correctedCodeBefore,
+  emojiCodeBefore,
+  emojiQuery,
+  keyboardEmojiForCode,
+  onlyEmoji,
+  searchEmoji,
+  searchFold,
+  versionSamples,
+} from "./emoji";
 
 const data: CompactEmoji[] = [
   { group: 1, hexcode: "1F44E", label: "pouce vers le bas", order: 360, tags: ["-1", "bas", "non"], unicode: "👎" },
@@ -126,5 +136,48 @@ describe("emojiCodeBefore", () => {
     expect(emojiCodeBefore(":licorne:", 9, all)).toBeNull();
     expect(emojiCodeBefore("a:heart:", 8, all)).toBeNull();
     expect(emojiCodeBefore("` :heart:", 9, all)).toBeNull();
+  });
+});
+
+describe("correctedCodeBefore", () => {
+  const all = buildEmoji(data, codes, versions);
+  const typed = { start: 6, query: "thumbsup" };
+
+  it("le code tel qu’il a été tapé, quand le clavier l’a corrigé avant le deux-points final (#227)", () => {
+    expect(correctedCodeBefore("Bravo :thumbs up:", 17, typed, all)).toEqual({ start: 6, emoji: expect.objectContaining({ unicode: "👍" }) });
+    expect(correctedCodeBefore("Bravo :Thumbs-up:", 17, typed, all)?.emoji.unicode).toBe("👍");
+    expect(correctedCodeBefore(":thumbs up: et", 11, { start: 0, query: "thumbsup" }, all)?.emoji.unicode).toBe("👍");
+  });
+
+  it("rien si les lettres ont changé, pour un code inconnu, sans deux-points final, collé à un mot ou dans du code", () => {
+    expect(correctedCodeBefore("Bravo :thumbs:", 14, typed, all)).toBeNull();
+    expect(correctedCodeBefore("Bravo :licorne rose:", 20, { start: 6, query: "licornerose" }, all)).toBeNull();
+    expect(correctedCodeBefore("Bravo :thumbs up", 16, typed, all)).toBeNull();
+    expect(correctedCodeBefore("Bravo :thumbs\nup:", 17, typed, all)).toBeNull();
+    expect(correctedCodeBefore("a:thumbs up:", 12, { start: 1, query: "thumbsup" }, all)).toBeNull();
+    expect(correctedCodeBefore("` :thumbs up:", 13, { start: 2, query: "thumbsup" }, all)).toBeNull();
+  });
+});
+
+describe("keyboardEmojiForCode", () => {
+  it("l’emoji du clavier à la place du code : sans le deux-points ni le blanc qui le suit (#227)", () => {
+    expect(keyboardEmojiForCode("Bravo : 👍", 10, { start: 6 }, " 👍")).toEqual({ start: 6, text: "👍" });
+    expect(keyboardEmojiForCode(":❤️", 3, { start: 0 }, "❤️")).toEqual({ start: 0, text: "❤️" });
+  });
+
+  it("rien pour du texte, quand l’emoji ne remplace pas le code, ou collé à un mot", () => {
+    expect(keyboardEmojiForCode("Bravo : merci", 13, { start: 6 }, " merci")).toBeNull();
+    expect(keyboardEmojiForCode("Bravo :thumbsup👍", 17, { start: 6 }, "👍")).toBeNull();
+    expect(keyboardEmojiForCode("a: 👍", 5, { start: 1 }, " 👍")).toBeNull();
+  });
+});
+
+describe("onlyEmoji", () => {
+  it("des emojis, avec teintes, drapeaux, séquences et touches", () => {
+    for (const e of ["👍", "👍🏽", "❤️", "🇫🇷", "👨‍👩‍👧", "1️⃣", "😀😍"]) expect(onlyEmoji(e), e).toBe(true);
+  });
+
+  it("ni lettres, ni chiffres seuls, ni blancs", () => {
+    for (const t of ["", "a", "12", "#", "👍 ", "👍a"]) expect(onlyEmoji(t), t).toBe(false);
   });
 });
