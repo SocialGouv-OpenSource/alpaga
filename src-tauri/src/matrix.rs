@@ -1490,13 +1490,11 @@ impl MatrixService {
             let counts = room.unread_notification_counts();
             let name =
                 room.cached_display_name().map(|n| n.to_string()).or_else(|| room.name()).unwrap_or_else(|| id.clone());
-            // Sans caractère visible, un libellé neutre (#381) : la rangée, l'en-tête
-            // et le titre de la fenêtre disent quelque chose.
-            let direct = matches!(kind, "dm" | "group");
-            let name = notifications::named(
-                name,
-                if direct { notifications::UNNAMED_DIRECT } else { notifications::UNNAMED_CHANNEL },
-            );
+            // Sans caractère visible : le nom de l'autre personne pour un message
+            // direct à deux (#436), un libellé neutre sinon (#381). La rangée,
+            // l'en-tête et le titre de la fenêtre disent quelque chose.
+            let direct: Vec<String> = targets.iter().map(|target| target.as_str().to_owned()).collect();
+            let name = notifications::room_label(name, false, &direct);
             let peer = if targets.len() == 1 { targets.iter().next().map(|t| t.as_str().to_owned()) } else { None };
             // Message direct sans avatar propre : celui de l'autre personne.
             let mut avatar = room.avatar_url().map(|url| url.to_string());
