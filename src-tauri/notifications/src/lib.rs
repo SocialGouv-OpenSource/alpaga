@@ -128,6 +128,9 @@ pub unsafe extern "C" fn alpaga_notification_free(text: *mut c_char) {
     }
 }
 
+/// Pile du fil qui attend la réponse du SDK.
+const STACK: usize = 4 * 1024 * 1024;
+
 fn content(group: &Path, room_id: &str, event_id: &str) -> Answer {
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (Ok(room_id), Ok(event_id)) = (RoomId::parse(room_id), EventId::parse(event_id)) else {
@@ -136,10 +139,16 @@ fn content(group: &Path, room_id: &str, event_id: &str) -> Answer {
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() else {
         return Answer::keep("erreur");
     };
-    let answer = runtime.block_on(fetch(group, &room_id, &event_id)).unwrap_or_else(Answer::keep);
-    // La réponse part sans attendre les tâches de fond du SDK.
-    runtime.shutdown_timeout(Duration::from_millis(200));
-    answer
+    // Le fil d'iOS qui appelle n'a que 512 Kio de pile : trop peu pour le SDK,
+    // qui la dépasse pendant la requête (arrêt de l'extension par SIGBUS).
+    let group = group.to_path_buf();
+    let worker = std::thread::Builder::new().stack_size(STACK).spawn(move || {
+        let answer = runtime.block_on(fetch(&group, &room_id, &event_id)).unwrap_or_else(Answer::keep);
+        // La réponse part sans attendre les tâches de fond du SDK.
+        runtime.shutdown_timeout(Duration::from_millis(200));
+        answer
+    });
+    worker.ok().and_then(|worker| worker.join().ok()).unwrap_or_else(|| Answer::keep("erreur"))
 }
 
 async fn fetch(group: &Path, room_id: &RoomId, event_id: &EventId) -> Result<Answer, &'static str> {
@@ -172,8 +181,9 @@ async fn fetch(group: &Path, room_id: &RoomId, event_id: &EventId) -> Result<Ans
         .restore_session(stored.session, RoomLoadSettings::One(room_id.to_owned()))
         .await
         .map_err(|_| "session")?;
-    let notifications =
-        NotificationClient::new(client, NotificationProcessSetup::MultipleProcesses).await.map_err(|_| "base")?;
+    let notifications = NotificationClient::new(client, NotificationProcessSetup::MultipleProcesses)
+        .await
+        .map_err(|_| "notifications")?;
     let status = notifications.get_notification(room_id, event_id).await.map_err(|_| "serveur")?;
     Ok(match status {
         NotificationStatus::Event(item) => shown(*item),
