@@ -2,7 +2,7 @@
 // rapides et « Réagir » dans la barre d'actions, « Ajouter une réaction » au bout des
 // réactions. Au téléphone : « Plus de réactions » dans la feuille d'actions. Les réactions
 // rapides sont les emojis récents d'abord.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
 /** Le dernier message de #général. */
@@ -96,4 +96,44 @@ test("téléphone : « Plus de réactions » ouvre le sélecteur dans la feuille
   const premier = groupe.getByRole("button", { name: /^Réagir / }).first();
   await expect(premier).toHaveAccessibleName("Réagir 🦄");
   await expect(premier).toHaveAttribute("aria-pressed", "true");
+});
+
+test("téléphone, clavier ouvert : la feuille et les résultats restent au-dessus, sans anneau de focus ensuite", async ({
+  page,
+  depart,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "le clavier du téléphone");
+  await ouvrirDemo(page, depart);
+  const message = await dernierMessage(page, true);
+  // Appui long, comme au doigt.
+  const cadre = await message.boundingBox();
+  if (!cadre) throw new Error("message invisible");
+  await page.mouse.move(cadre.x + 30, cadre.y + 10);
+  await page.mouse.down();
+  const feuille = page.getByRole("dialog", { name: "Actions du message" });
+  await expect(feuille).toBeVisible();
+  await page.mouse.up();
+  await feuille.getByRole("button", { name: "Plus de réactions" }).tap();
+  const selecteur = feuille.getByRole("dialog", { name: "Réagir avec un emoji" });
+  const recherche = selecteur.getByRole("combobox", { name: "Rechercher un emoji" });
+  await recherche.tap();
+  await page.keyboard.type("coeur");
+  // Le clavier de l'iPhone réduit la zone visible, relevée dans --app-h, pas la page :
+  // 420 px restent au-dessus de lui.
+  await page.addStyleTag({ content: ":root { --app-h: 420px !important; }" });
+  const bas = async (cible: Locator) => {
+    const boite = await cible.boundingBox();
+    return boite ? boite.y + boite.height : Number.POSITIVE_INFINITY;
+  };
+  await expect.poll(() => bas(feuille)).toBeLessThanOrEqual(420);
+  const premier = selecteur.getByRole("option").first();
+  await expect(premier).toBeVisible();
+  expect(await bas(recherche)).toBeLessThanOrEqual(420);
+  expect(await bas(premier)).toBeLessThanOrEqual(420);
+  await premier.tap();
+  await expect(feuille).toBeHidden();
+  // Le focus rendu après la recherche ne montre pas l'anneau du clavier.
+  const anneau = await page.evaluate(() => document.activeElement?.matches(":focus-visible") ?? false);
+  expect(anneau, `focus sur ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`).toBe(false);
 });

@@ -19,8 +19,8 @@ interface Section {
 }
 
 interface Props {
-  /** L’emoji choisi, à insérer. */
-  onPick: (unicode: string) => void;
+  /** L’emoji choisi, à insérer ; `byKeyboard` : choisi par Entrée, et non au doigt ou à la souris. */
+  onPick: (unicode: string, byKeyboard: boolean) => void;
   /** Fermeture sans choix ; `back` : rendre le focus à la zone de saisie. */
   onClose: (back: boolean) => void;
   /** Nom de la fenêtre pour le lecteur d’écran : « Réagir avec un emoji » pour une réaction (#299). */
@@ -107,9 +107,9 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji" }: Props) {
     document.getElementById(optionId(index))?.scrollIntoView({ block: "nearest" });
   }, [index]);
 
-  const pick = (e: Emoji) => {
+  const pick = (e: Emoji, byKeyboard: boolean) => {
     rememberEmoji(e.unicode);
-    onPick(e.unicode);
+    onPick(e.unicode, byKeyboard);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -122,7 +122,7 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji" }: Props) {
     }
     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      if (current) pick(current);
+      if (current) pick(current, true);
       return;
     }
     if (!current) return;
@@ -230,7 +230,7 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji" }: Props) {
                           setActive(i);
                         }}
                         onMouseDown={(ev) => ev.preventDefault()}
-                        onClick={() => pick(e)}
+                        onClick={() => pick(e, false)}
                       >
                         {e.unicode}
                       </div>

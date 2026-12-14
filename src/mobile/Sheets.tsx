@@ -17,7 +17,7 @@ import {
   IconUsers,
 } from "../components/icons";
 import { copyText } from "../lib/clipboard";
-import { useDialogFocus } from "../lib/focus";
+import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, quotePreview } from "../lib/format";
 import {
   askDelete,
@@ -106,7 +106,9 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           <Suspense fallback={null}>
             <EmojiPicker
               label="Réagir avec un emoji"
-              onPick={(unicode) => {
+              onPick={(unicode, byKeyboard) => {
+                // Au doigt après une recherche : le focus rendu (titre du canal) sans l’anneau du clavier.
+                if (!byKeyboard) returnFocusQuietly();
                 closeSheet();
                 addReaction(sheet.roomId, threadRoot, m, unicode);
               }}
