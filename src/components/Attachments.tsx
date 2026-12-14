@@ -249,7 +249,7 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
           <strong className="ellipsis">{name}</strong>
           <span className="ellipsis">{meta}</span>
         </div>
-        {/* Téléphone : pas encore d’enregistrement ; l’appui long du système permet d’enregistrer l’image. */}
+        {/* Téléphone : pas encore d’enregistrement ni de partage (#336, point 2). */}
         {!IS_MOBILE && (
           <button
             type="button"

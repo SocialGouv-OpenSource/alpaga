@@ -266,8 +266,7 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
             show(FIT, { settle: true });
             break;
           }
-          // L’image part vers le bas, puis la visionneuse se ferme : après la fin du toucher, et
-          // non pendant. Retirée pendant pointerup, l’image ne recevait pas touchend (iOS).
+          // L’image part vers le bas, puis la visionneuse se ferme, une fois le toucher fini.
           show({ zoom: 1, x: 0, y: frame ? frame.stageHeight : dy }, { settle: true, fade: 1 });
           closing = window.setTimeout(() => dismiss.current(), DISMISS_DELAY);
           break;
@@ -284,9 +283,8 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
     // À la souris (?mobile dans un navigateur), l’image partirait en glisser-déposer au
     // premier mouvement, et la page ne recevrait plus rien du geste.
     const noDrag = (e: DragEvent) => e.preventDefault();
-    // Le doigt ne fait rien défiler sous la visionneuse. touch-action ne suffisait pas
-    // toujours dans la WebView d’iOS : la liste des messages, dessous, défilait parfois
-    // pendant un glissement, et la page ne recevait plus de clic ensuite.
+    // Le doigt ne fait rien défiler sous la visionneuse : dans la WebView d’iOS, malgré
+    // touch-action, la liste des messages, dessous, a défilé pendant un glissement.
     const noScroll = (e: TouchEvent) => {
       if (e.cancelable) e.preventDefault();
     };
