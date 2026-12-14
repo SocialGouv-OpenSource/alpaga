@@ -46,6 +46,7 @@ Deux permissions ont été retirées :
 - **Adresse.** Elle est vérifiée caractère par caractère : nom du serveur, puis identifiant du média. Une adresse invalide reçoit une erreur 400.
 - **Type.** Il est déduit des premiers octets : PNG, JPEG, GIF ou WebP, sinon `application/octet-stream`. Jamais de SVG, donc jamais de script dans une image.
 - **Lecture.** La page peut afficher ces images, mais pas lire leur contenu : `alpaga-media:` est absent de `connect-src`.
+- **Cache.** Les réponses portent `Cache-Control: no-store` : la WebView ne garde aucune image sur le disque. Le cache est celui du SDK, dans la base chiffrée du compte, effacée à la déconnexion (test : `images_stay_out_of_the_webview_cache`).
 
 ### Lien de retour de connexion
 
@@ -53,10 +54,11 @@ Deux permissions ont été retirées :
 
 ### Commandes du moteur
 
-L'interface dispose de 52 commandes, dont les deux de « Mes fils » (#59) et les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`.
+L'interface dispose de 55 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`, et les trois des messages enregistrés (#101) : `saved_list`, `saved_set` et `saved_import`.
 
 - **Identifiants.** Ceux des salons, des messages et des personnes passent par les types de Matrix (`RoomId::parse`, `EventId::parse`, `UserId::parse`) avant tout usage. Le serveur vérifie ensuite les droits.
 - **Fichiers.** Aucune commande ne lit ni n'écrit un fichier choisi par la page.
+- **Messages enregistrés.** La page confie la liste au moteur, qui la chiffre dans la base du compte : rien n'en reste dans le stockage de la WebView. `saved_import` ne reprend de l'ancienne liste en clair que les messages des salons dont le compte est membre.
 - **Liens épinglés.** Seulement en `https:` ou `http:`. Le titre et l'adresse sont échappés dans le HTML envoyé (test : `pinned_link_title_cannot_inject_html`).
 - **Serveur d'identité.** Son adresse est fixe : celui de Tchap. Une adresse e-mail n'y part que sous forme d'empreinte SHA-256, salée par le serveur.
 - **Serveur de connexion.** Il est choisi dans la liste des serveurs Tchap de l'écran de connexion (`servers.ts`). Le moteur ne revérifie pas ce choix, ce qui est sans conséquence : la commande est refusée quand une session est déjà ouverte. Le moteur ouvre la page de connexion du serveur dans le navigateur ; l'app ne voit jamais le mot de passe.

@@ -102,11 +102,14 @@ mod host;
 mod messages_tests;
 #[cfg(test)]
 mod rooms_tests;
+pub(crate) mod saved;
 mod sending;
 #[cfg(test)]
 mod session_tests;
 mod sso;
 pub(crate) mod threads;
+#[cfg(test)]
+mod threads_tests;
 
 use host::Host;
 
@@ -164,6 +167,8 @@ struct Active {
     tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
     timelines: HashMap<String, TimelineHandle>,
     store_dir: PathBuf,
+    /// Phrase de passe de la base, pour la clé des messages enregistrés (voir `saved`).
+    passphrase: String,
 }
 
 /// Connexion qui attend le retour du navigateur.
@@ -207,8 +212,14 @@ pub struct MatrixService {
     /// Une modification des sections à la fois : chacune relit les réglages
     /// que la précédente a écrits.
     section_writes: AsyncMutex<()>,
+    /// Clé des messages enregistrés de la session, ouverte au premier usage ;
+    /// son verrou fait passer les opérations sur la liste une à une.
+    saved_cipher: AsyncMutex<Option<saved::Cipher>>,
     access_rules: StdMutex<HashMap<String, Option<bool>>>,
     stop_asking_recovery: AtomicBool,
+    /// Une session est rangée dans le trousseau, qui n'a pas pu être lu au
+    /// lancement : elle n'est ni ouverte ni effacée (voir `logged_out`).
+    session_kept: AtomicBool,
     /// Session vérifiée ici (clé ou emojis) : elle reste affichée comme
     /// vérifiée le temps que le serveur diffuse les signatures.
     verified_here: AtomicBool,
@@ -262,8 +273,10 @@ impl MatrixService {
             rooms: StdMutex::new(RoomsUpdate::default()),
             rooms_refresh: Arc::new(Notify::new()),
             section_writes: AsyncMutex::new(()),
+            saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
             stop_asking_recovery: AtomicBool::new(false),
+            session_kept: AtomicBool::new(false),
             verified_here: AtomicBool::new(false),
             verifying: StdMutex::new(Verifying::default()),
             verification_busy: AtomicBool::new(false),
@@ -369,14 +382,14 @@ impl MatrixService {
             Ok(Some(stored)) => stored,
             Ok(None) => {
                 self.cleanup_stores(None);
-                self.set_state(SessionState::LoggedOut { error: None });
+                self.logged_out(None);
                 return;
             }
             Err(e) => {
                 tracing::warn!("trousseau illisible : {e:#}");
-                self.set_state(SessionState::LoggedOut {
-                    error: Some(format!("Impossible de lire le trousseau : {e}")),
-                });
+                // La session et sa base restent : elles reprendront quand l'accès sera accordé.
+                self.session_kept.store(true, Ordering::Relaxed);
+                self.logged_out(Some(format!("Impossible de lire le trousseau : {e}")));
                 return;
             }
         };
@@ -384,9 +397,8 @@ impl MatrixService {
         if let Err(e) = self.clone().resume(stored).await {
             tracing::warn!("reprise de session impossible : {e:#}");
             self.app.clear_session();
-            self.set_state(SessionState::LoggedOut {
-                error: Some("Votre session a expiré. Reconnectez-vous.".into())
-            });
+            self.session_kept.store(false, Ordering::Relaxed);
+            self.logged_out(Some("Votre session a expiré. Reconnectez-vous.".into()));
         }
     }
 
@@ -405,7 +417,7 @@ impl MatrixService {
         let dir = self.stores_root()?.join(&stored.store_id);
         let client = Self::build_client(&stored.homeserver, &dir, &stored.passphrase).await?;
         client.restore_session(stored.session.clone()).await.context("restauration de la session")?;
-        self.start(client, dir).await
+        self.start(client, dir, stored.passphrase).await
     }
 
     /// Connexion : ouvre la page de connexion du serveur dans le navigateur,
@@ -422,7 +434,7 @@ impl MatrixService {
         *self.login_cancel.lock().unwrap() = None;
         if let Err(e) = &result {
             tracing::warn!("connexion échouée : {e:#}");
-            self.set_state(SessionState::LoggedOut { error: Some(format!("{e:#}")) });
+            self.logged_out(Some(format!("{e:#}")));
         }
         result
     }
@@ -441,9 +453,10 @@ impl MatrixService {
         }
         let session = client.matrix_auth().session().context("session absente après la connexion")?;
         self.app
-            .save_session(&StoredSession { homeserver, session, passphrase, store_id })
+            .save_session(&StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id })
             .context("enregistrement de la session dans le trousseau")?;
-        self.start(client, dir).await
+        self.session_kept.store(false, Ordering::Relaxed);
+        self.start(client, dir, passphrase).await
     }
 
     async fn sso_login(&self, client: &Client, cancel: &Notify) -> Result<()> {
@@ -496,7 +509,7 @@ impl MatrixService {
         }
     }
 
-    async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf) -> Result<()> {
+    async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf, passphrase: String) -> Result<()> {
         // Jeton refusé : abonnement avant la première requête de la session. Le
         // SDK ne garde pas les refus d'avant l'abonnement (#149).
         let session_changes = client.subscribe_to_session_changes();
@@ -562,7 +575,8 @@ impl MatrixService {
         // un refus déjà reçu lance aussitôt `teardown`, qui doit trouver la
         // session à fermer. Sinon elle continuerait en arrière-plan.
         let mut active = self.active.lock().await;
-        let active = active.insert(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
+        let active =
+            active.insert(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir, passphrase });
         active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
         Ok(())
     }
@@ -970,6 +984,8 @@ impl MatrixService {
             let _ = std::fs::remove_dir_all(&dir);
         }
         self.app.clear_session();
+        self.session_kept.store(false, Ordering::Relaxed);
+        *self.saved_cipher.lock().await = None;
         if let Some(alerts) = &self.alerts {
             alerts.session_ended();
         }
@@ -988,7 +1004,15 @@ impl MatrixService {
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
-        self.set_state(SessionState::LoggedOut { error });
+        self.logged_out(error);
+    }
+
+    /// Écran de connexion. Le trousseau est vide ou vient d'être effacé, sauf
+    /// s'il n'a pas pu être lu au lancement : la session rangée l'est toujours
+    /// (`kept`), et l'interface garde ce qu'elle a pour elle.
+    fn logged_out(&self, error: Option<String>) {
+        let kept = self.session_kept.load(Ordering::Relaxed);
+        self.set_state(SessionState::LoggedOut { error, kept });
     }
 
     async fn client(&self) -> Result<Client> {
