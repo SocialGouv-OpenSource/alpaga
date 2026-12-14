@@ -182,6 +182,12 @@ impl Bench {
             .map(|(_, state)| state["kind"].as_str().unwrap_or_default().to_owned())
             .collect()
     }
+
+    /// Contenus des événements `event` envoyés à l'interface, dans l'ordre.
+    pub(super) fn sent(&self, event: &str) -> Vec<Value> {
+        let events = self.seen.events.lock().unwrap();
+        events.iter().filter(|(name, _)| name == event).map(|(_, payload)| payload.clone()).collect()
+    }
 }
 
 impl Drop for Bench {

@@ -78,9 +78,9 @@ use matrix_sdk_ui::{
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
     sync_service::SyncService,
     timeline::{
-        EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, Profile, RoomExt, Timeline, TimelineDetails,
-        TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking,
-        VirtualTimelineItem,
+        EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, Profile, ReactionInfo, RoomExt, Timeline,
+        TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent,
+        TimelineReadReceiptTracking, VirtualTimelineItem,
     },
 };
 use sha2::{Digest, Sha256};
@@ -103,6 +103,8 @@ pub(crate) mod edits;
 mod host;
 #[cfg(test)]
 mod messages_tests;
+#[cfg(test)]
+mod reactions_tests;
 #[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;
@@ -140,6 +142,11 @@ const AVATAR_SIZE: u32 = 96;
 
 /// Lecteurs envoyés à l'interface pour un message (le reste est compté).
 const READERS_SHOWN: usize = 12;
+
+/// Personnes envoyées à l'interface pour une réaction (le reste est compté) :
+/// assez pour la liste de l'appui long, sans alourdir la timeline quand une
+/// annonce reçoit des centaines de réactions.
+const REACTION_SENDERS_SHOWN: usize = 50;
 
 /// Fils dont on demande le nombre de réponses au serveur à l'ouverture d'un
 /// canal (les plus actifs d'abord).
@@ -2898,6 +2905,17 @@ fn attachment_of(msgtype: &MessageType) -> Option<Attachment> {
     })
 }
 
+/// Personnes à montrer pour une réaction, de la première à la dernière à
+/// avoir réagi : le SDK les garde dans l'ordre d'arrivée, qui n'est pas
+/// toujours celui des réactions (écho local, historique chargé ensuite).
+fn reaction_senders<'a>(
+    senders: impl IntoIterator<Item = (&'a OwnedUserId, &'a ReactionInfo)>,
+) -> impl Iterator<Item = &'a OwnedUserId> {
+    let mut senders: Vec<_> = senders.into_iter().collect();
+    senders.sort_by_key(|(_, info)| info.timestamp);
+    senders.into_iter().take(REACTION_SENDERS_SHOWN).map(|(user, _)| user)
+}
+
 /// Noms et avatars déjà connus, pour les personnes dont le SDK n'a pas la fiche.
 struct Known<'a> {
     names: &'a HashMap<String, String>,
@@ -3036,7 +3054,17 @@ fn map_event(
         reactions: event
             .reactions()
             .iter()
-            .map(|(key, senders)| Reaction { key: key.clone(), count: senders.len(), mine: senders.contains_key(own) })
+            .map(|(key, senders)| Reaction {
+                key: key.clone(),
+                count: senders.len(),
+                mine: senders.contains_key(own),
+                senders: reaction_senders(senders)
+                    .map(|user| ReactionSender {
+                        user_id: user.to_string(),
+                        name: names.get(user.as_str()).cloned().unwrap_or_else(|| fallback_name(user.as_str())),
+                    })
+                    .collect(),
+            })
             .collect(),
         thread,
         send_state,
@@ -3048,6 +3076,21 @@ fn map_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personnes_d_une_reaction_dans_l_ordre_et_plafonnees() {
+        use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, UInt};
+        let users: Vec<OwnedUserId> =
+            (0..60).map(|n| UserId::parse(format!("@membre{n}:localhost")).unwrap()).collect();
+        // Rangées par le SDK de la plus récente à la plus ancienne.
+        let infos: Vec<ReactionInfo> = (0..60u32)
+            .map(|n| ReactionInfo { timestamp: MilliSecondsSinceUnixEpoch(UInt::from(1000 - n)), send_state: None })
+            .collect();
+        let shown: Vec<&OwnedUserId> = reaction_senders(users.iter().zip(&infos)).collect();
+        assert_eq!(shown.len(), REACTION_SENDERS_SHOWN, "les autres sont seulement comptées");
+        assert_eq!(shown[0], &users[59], "la première à avoir réagi en tête");
+        assert_eq!(shown[REACTION_SENDERS_SHOWN - 1], &users[10]);
+    }
 
     #[test]
     fn readable_names_from_tchap_ids() {
