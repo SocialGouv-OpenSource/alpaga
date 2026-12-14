@@ -1,7 +1,7 @@
 # Déclaration d’accessibilité d’Alpaga : brouillon
 
 > **Brouillon, non publié.**
-> - Il suit le modèle officiel de la déclaration et reprend l’[auto-évaluation RGAA](audit-rgaa.md) du 13 décembre 2026, avec la relecture des écrans arrivés depuis, pour la 0.3.0 (#138). La grille, le taux et la version suivront.
+> - Il suit le modèle officiel de la déclaration et reprend l’[auto-évaluation RGAA](audit-rgaa.md) de la 0.3.0, du 14 décembre 2026 (#138).
 > - Les passages entre crochets sont à compléter par la DNUM : contact, schéma pluriannuel, plan d’actions.
 > - Avant de publier, mettre à jour le taux après les corrections en cours et le passage du [protocole des lecteurs d’écran](lecteurs-ecran.md).
 > - La déclaration sera publiée sur le site d’Alpaga. L’état de conformité doit aussi figurer dans l’app, par exemple dans « À propos d’Alpaga ».
@@ -16,8 +16,8 @@ Les ministères sociaux s’engagent à rendre leurs services numériques access
 - schéma pluriannuel de mise en accessibilité : [lien] ;
 - plan d’actions [année] : [lien].
 
-Cette déclaration d’accessibilité s’applique à **Alpaga**, l’application de messagerie Tchap des agents des ministères sociaux, dans sa version [0.2.0] :
-- sur ordinateur : macOS et Windows ;
+Cette déclaration d’accessibilité s’applique à **Alpaga**, l’application de messagerie Tchap des agents des ministères sociaux, dans sa version 0.3.0 :
+- sur ordinateur : macOS, Windows et Linux ;
 - sur téléphone : iPhone et Android.
 
 ## État de conformité
@@ -38,7 +38,7 @@ Le détail est dans la grille d’évaluation : [lien vers la grille].
 
 ### Non-conformités
 
-- Sur téléphone, le choix des notifications d’un canal, dans une feuille, utilise des éléments de menu hors d’un menu : VoiceOver et TalkBack peuvent taire le choix coché, qui reste écrit en toutes lettres (critère 7.1).
+- Quand un fichier joint est refusé, trop volumineux ou à l’envoi, l’erreur s’écrit dans sa ligne, sous la zone de saisie, sans être annoncée aux lecteurs d’écran (critère 7.5).
 
 ### Dérogations pour charge disproportionnée
 
@@ -79,14 +79,16 @@ Cette déclaration a été établie le [date de publication]. Elle a été mise 
   - canal ouvert, avec la liste des canaux ;
   - fil de discussion ;
   - recherche ;
-  - paramètres (notifications, apparence, compte).
+  - paramètres (notifications, apparence, compte) ;
+  - pièces jointes : envoi, réception, image en grand.
 - Téléphone :
   - connexion ;
   - liste des canaux ;
   - canal ouvert ;
   - fil de discussion ;
   - recherche ;
-  - compte.
+  - compte ;
+  - pièces jointes : envoi, réception, image en grand.
 
 ## Retour d’information et contact
 
