@@ -287,12 +287,13 @@ async fn la_liste_n_attend_pas_la_pastille() {
         channel(rooms, DIRECT).is_some_and(|room| room["unread"] == json!(true))
     })
     .await;
-    assert_eq!(bench.badges(), Vec::<u32>::new(), "la pastille bloquée a répondu");
+    assert_eq!(bench.badges(), vec![], "la pastille bloquée a répondu");
 
-    // Le fil principal se libère : la pastille reçoit le dernier compte.
+    // Le fil principal se libère : la pastille reçoit les derniers non-lus,
+    // dont le message direct à compter.
     bench.hold_badge(false);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while bench.badges().last() != Some(&1) {
+    while bench.badges().last().map(|unread| (unread.mentions, unread.messages > 0)) != Some((1, true)) {
         assert!(Instant::now() < deadline, "pastille : {:?}", bench.badges());
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

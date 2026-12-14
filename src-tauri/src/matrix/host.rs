@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{
-    notifications::Alerts,
+    notifications::{Alerts, Unread},
     storage::{self, StoredSession},
 };
 
@@ -27,9 +27,10 @@ pub(crate) trait Host: Send + Sync {
     fn load_session(&self) -> Result<Option<StoredSession>>;
     fn save_session(&self, session: &StoredSession) -> Result<()>;
     fn clear_session(&self);
-    /// Pastille de l'app : messages pour l'utilisateur. Peut attendre le fil
-    /// principal : le moteur l'appelle hors de ses tâches (`badge_task`).
-    fn set_badge(&self, count: u32);
+    /// Pastille de l'app, d'après les non-lus de la liste des salons. Peut
+    /// attendre le fil principal : le moteur l'appelle hors de ses tâches
+    /// (`badge_task`).
+    fn set_badge(&self, unread: Unread);
 }
 
 impl dyn Host {
@@ -64,9 +65,9 @@ impl Host for AppHandle {
         storage::clear();
     }
 
-    fn set_badge(&self, count: u32) {
+    fn set_badge(&self, unread: Unread) {
         if let Some(alerts) = self.try_state::<Arc<Alerts>>() {
-            alerts.set_badge(count);
+            alerts.set_badge(unread);
         }
     }
 }

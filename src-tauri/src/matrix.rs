@@ -232,9 +232,9 @@ pub struct MatrixService {
     login_cancel: StdMutex<Option<Arc<Notify>>>,
     sso_wait: StdMutex<Option<SsoWait>>,
     rooms: StdMutex<RoomsUpdate>,
-    /// Compte de la pastille, déposé par la liste des salons sans attendre :
-    /// `badge_task` l'applique (#253).
-    badge: watch::Sender<u32>,
+    /// Non-lus pour la pastille, déposés par la liste des salons sans attendre :
+    /// `badge_task` les applique (#253, #358).
+    badge: watch::Sender<notifications::Unread>,
     /// Demande de recalcul de la liste des salons sans changement de la liste
     /// elle-même (sections modifiées dans les réglages du compte).
     rooms_refresh: Arc<Notify>,
@@ -302,7 +302,7 @@ impl MatrixService {
             login_cancel: StdMutex::new(None),
             sso_wait: StdMutex::new(None),
             rooms: StdMutex::new(RoomsUpdate::default()),
-            badge: watch::Sender::new(0),
+            badge: watch::Sender::new(notifications::Unread::default()),
             rooms_refresh: Arc::new(Notify::new()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
@@ -1304,7 +1304,7 @@ impl MatrixService {
             }
             let update = self.build_rooms_update(&client, &spaces, &notification_settings, &rooms).await;
             // La pastille peut attendre le fil principal : la liste ne l'attend pas (#253).
-            self.badge.send_replace(notifications::badge_count(&update));
+            self.badge.send_replace(notifications::unread(&update));
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
         }
@@ -1315,11 +1315,11 @@ impl MatrixService {
     /// elle passe par le fil principal, qui peut tarder : la liste dépose son
     /// compte sans attendre, et cette tâche applique le dernier, hors des fils
     /// du moteur. Si elle reste bloquée, seule la pastille prend du retard.
-    async fn badge_task(self: Arc<Self>, mut counts: watch::Receiver<u32>) {
+    async fn badge_task(self: Arc<Self>, mut counts: watch::Receiver<notifications::Unread>) {
         while counts.changed().await.is_ok() {
-            let count = *counts.borrow_and_update();
+            let unread = *counts.borrow_and_update();
             let this = self.clone();
-            if tauri::async_runtime::spawn_blocking(move || this.app.set_badge(count)).await.is_err() {
+            if tauri::async_runtime::spawn_blocking(move || this.app.set_badge(unread)).await.is_err() {
                 return;
             }
         }
