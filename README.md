@@ -147,9 +147,14 @@ cargo clean -p alpaga --manifest-path src-tauri/Cargo.toml
 
 ## Contribuer
 
-Le travail se suit dans les tickets du dépôt et sur le board du projet. Chaque tâche a son ticket, découpé en sous-tickets quand elle est grosse. Une branche part de `main` pour un seul ticket, et sa PR le ferme (« Closes #N »).
+Le travail se suit dans les tickets du dépôt et sur le board du projet. Chaque tâche a son ticket, découpé en sous-tickets quand elle est grosse. Une branche courte part de `main` pour un seul ticket, et sa PR le ferme (« Closes #N »). L’auteur de la PR la fusionne lui-même, dès qu’elle est verte (voir « Fusionner une PR », plus bas).
 
-Avant d’ouvrir une PR, lancer les vérifications en local ; RELEASE les relance avant de fusionner :
+Avant de pousser, vérifier en local ce qu’on a touché :
+
+- le moteur : `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, puis `cargo test --lib <module>` ;
+- l’interface : `npx tsc --noEmit`, `npm test`, puis les seuls essais Playwright de sa zone (`npx playwright test <fichiers>`).
+
+La vérification complète est celle de la CI, qui lance sous Linux le script des vérifications. Le même script tourne aussi en local, par exemple pour reproduire un échec de la CI :
 
 ```bash
 npm run verifier
@@ -172,11 +177,27 @@ Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run
 
 Le workflow « Couverture du moteur » (`.github/workflows/couverture.yml`) mesure, avec cargo-llvm-cov, la part du code du moteur (`src-tauri/src`, hors fichiers d’essais `*_tests.rs`) qu’exerce `cargo test`. Il se lance à la main (onglet Actions, « Couverture du moteur », « Run workflow ») et tourne aussi dans une PR qui modifie son workflow. Le chiffre (lignes, fonctions, régions) et le détail fichier par fichier sont dans le résumé du lancement ; le rapport HTML, ligne par ligne, est dans l’artefact `couverture-html`.
 
-Dependabot (`.github/dependabot.yml`) propose le 1er de chaque mois, tôt le matin, une PR qui met à jour les actions des workflows, toutes ensemble, chaque version 7 jours après sa sortie (#186). Elle est en anglais et sans « Closes » : RELEASE la renomme en français à la fusion. Quand elle touche `build.yml`, un build d’essai `toutes` la vérifie, le matin. Les dépendances npm et cargo ne passent pas par lui : l’audit du lundi et les alertes Dependabot signalent leurs failles.
-
-Une PR qui change ce que voient les agents le décrit pour eux, en une phrase simple, dans sa description. RELEASE la reprend dans le commit de fusion (ligne « Pour les agents : … »), puis rassemble ces lignes dans les [notes de version](CHANGELOG.md) à chaque version. Aucune PR ne modifie `CHANGELOG.md` : chaque fusion mettrait les suivantes en conflit.
+Dependabot (`.github/dependabot.yml`) propose le 1er de chaque mois, tôt le matin, une PR qui met à jour les actions des workflows, toutes ensemble, chaque version 7 jours après sa sortie (#186). Elle est en anglais et sans « Closes » : DEVOPS la renomme en français et la fusionne. Quand elle touche `build.yml`, un build d’essai `toutes` la vérifie, le matin. Les dépendances npm et cargo ne passent pas par lui : l’audit du lundi et les alertes Dependabot signalent leurs failles.
 
 Ni nom de collègue, ni identifiant Matrix, ni nom de salon, ni secret dans le dépôt, les tickets ou les captures d’écran : le mode démo n’a que des données fictives.
+
+### Fusionner une PR
+
+L’auteur fusionne sa PR quand :
+
+- ses vérifications sont vertes sur la PR : « npm run verifier » (Linux) toujours, et « Navigateurs sur macOS », « Code de l’iPhone (clippy) » et « Code de Windows (clippy) » quand ils tournent ;
+- elle n’est plus en conflit avec `main` ;
+- la relecture est faite, quand elle est requise : une dépendance nouvelle, du code qui traite des entrées venues d’ailleurs (liens, fichiers, HTML ou Markdown, contenu des notifications), les secrets, la signature ou les droits de la CI.
+
+La fusion se fait en squash (`gh pr merge <N> --squash`), avec pour titre « <titre de la PR> (#<N>) ». L’auteur écrit dans le corps du commit de fusion :
+
+- « Closes #<ticket> » ;
+- « Pour les agents : … », une phrase simple et au vouvoiement, si les agents voient le changement. RELEASE rassemble ces lignes dans les [notes de version](CHANGELOG.md) à chaque version ;
+- « Pour le README : … », si le README doit changer : installation, plateformes, CI, façon de travailler.
+
+RELEASE ne relance pas les vérifications : il prépare les versions. Si un job de « Vérifications » échoue sur `main`, l’auteur de la fusion en cause le répare tout de suite, par un correctif ou un retour arrière, en PR.
+
+Le README n’a qu’un rédacteur, RELEASE. Les autres PR n’y touchent pas : elles disent ce qui doit y changer par la ligne « Pour le README », que RELEASE reprend au moins une fois par jour et avant chaque version. Seul RELEASE modifie aussi `CHANGELOG.md` et les numéros de version : chaque fusion mettrait les suivantes en conflit.
 
 ## Version mobile (iOS et Android)
 
