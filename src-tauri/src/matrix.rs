@@ -2624,7 +2624,8 @@ impl MatrixService {
             match account.fetch_user_profile_of(&user).await {
                 Ok(profile) => {
                     let field = |name: &str| profile.get(name).and_then(|v| v.as_str()).filter(|v| !v.is_empty());
-                    if let Some(name) = field("displayname") {
+                    // Un nom sans caractère visible n'entre pas dans le cache (#381).
+                    if let Some(name) = field("displayname").filter(|name| notifications::readable(name)) {
                         self.names.lock().unwrap().insert(user.to_string(), name.to_owned());
                         found = true;
                     }
