@@ -135,6 +135,31 @@ test.describe("clavier", () => {
 // Liste des messages en un seul arrêt (#133) : ↑ ↓ Début Fin d'un message à l'autre, Tab
 // dans le message choisi, Échap vers la zone de saisie. Le fil suit la même règle.
 test.describe("liste des messages au clavier (#133)", () => {
+  // La barre d'actions d'un message se montre au survol comme au focus (lib/hoverbar.ts).
+  // Avant les touches, le pointeur quitte la liste, et la page finit de charger polices et
+  // images : sous charge, une image qui arrive tard déplace la liste sous un pointeur
+  // immobile. Le navigateur envoie alors survol et sortie, qui montrent ou masquent la barre
+  // sans le clavier.
+  test.beforeEach(async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await page.mouse.move(1, 1);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all(
+        [...document.images]
+          .filter((image) => !image.complete)
+          .map(
+            (image) =>
+              new Promise((fin) => {
+                image.addEventListener("load", fin, { once: true });
+                image.addEventListener("error", fin, { once: true });
+              }),
+          ),
+      );
+      await new Promise((fin) => requestAnimationFrame(() => requestAnimationFrame(fin)));
+    });
+  });
+
   const messages = (zone: Locator) => zone.locator(".msg[data-id]");
   /** Le focus est sur un contrôle de `message`, pas sur le message lui-même. */
   const surUnControle = (message: Locator) =>
@@ -142,11 +167,9 @@ test.describe("liste des messages au clavier (#133)", () => {
 
   test("un seul arrêt : le dernier message, ses contrôles, puis la zone de saisie", async ({
     page,
-    depart,
     suivant,
     precedent,
   }) => {
-    await ouvrirDemo(page, depart);
     const dernier = messages(page.getByRole("main", { name: "#général" })).last();
     await page.keyboard.press(precedent);
     await expect(dernier).toBeFocused();
@@ -172,10 +195,8 @@ test.describe("liste des messages au clavier (#133)", () => {
 
   test("↑ et ↓ d'un message à l'autre, Début et Fin aux bouts ; la liste garde le message choisi", async ({
     page,
-    depart,
     precedent,
   }) => {
-    await ouvrirDemo(page, depart);
     await canaux(page).getByRole("button", { name: /^migration-tchap(,|$)/ }).click();
     const canal = page.getByRole("main", { name: "#migration-tchap" });
     const zone = canal.getByRole("textbox", { name: "Message dans #migration-tchap" });
@@ -207,11 +228,9 @@ test.describe("liste des messages au clavier (#133)", () => {
 
   test("Échap masque d'abord la barre d'actions, puis rend le focus à la zone de saisie", async ({
     page,
-    depart,
     suivant,
     precedent,
   }) => {
-    await ouvrirDemo(page, depart);
     const dernier = messages(page.getByRole("main", { name: "#général" })).last();
     const barre = dernier.locator(".acts");
     await page.keyboard.press(precedent);
@@ -229,8 +248,7 @@ test.describe("liste des messages au clavier (#133)", () => {
     await expect(saisie(page)).toBeFocused();
   });
 
-  test("message regroupé avec le précédent : son auteur est annoncé aussi", async ({ page, depart, precedent }) => {
-    await ouvrirDemo(page, depart);
+  test("message regroupé avec le précédent : son auteur est annoncé aussi", async ({ page, precedent }) => {
     for (const texte of ["Premier essai", "Second essai"]) {
       await saisie(page).fill(texte);
       await page.keyboard.press("Enter");
@@ -243,8 +261,7 @@ test.describe("liste des messages au clavier (#133)", () => {
     await expect(dernier).toHaveAccessibleName(/^Vous \d\d:\d\d Second essai$/);
   });
 
-  test("dans un fil : même règle, message racine compris ; Échap ne ferme pas le fil", async ({ page, depart, precedent }) => {
-    await ouvrirDemo(page, depart);
+  test("dans un fil : même règle, message racine compris ; Échap ne ferme pas le fil", async ({ page, precedent }) => {
     await canaux(page).getByRole("button", { name: /^équipe-produit(,|$)/ }).click();
     await page.getByRole("main").getByRole("button", { name: /^\d+ réponses?/ }).first().click();
     const fil = page.getByRole("complementary", { name: "Fil de discussion" });
