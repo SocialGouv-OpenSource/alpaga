@@ -97,7 +97,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - Si le serveur refuse la modification ou la suppression, Alpaga vous le dit, et le message reste tel qu’il était.
 - **Partager un message.** Le menu « Plus d’actions » propose aussi « Copier le texte » et « Copier le lien ». Le lien se colle dans un document.
 - **Savoir qui a lu.** Les avatars des personnes qui ont lu un message s’affichent à droite de sa dernière ligne.
-- **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Ces messages restent sur cet appareil : ils ne passent pas sur vos autres appareils.
+- **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Vous les retrouvez sur tous vos appareils connectés à votre compte, le bureau comme le téléphone, et vous seul les voyez. Un message en cours d’envoi s’enregistre une fois parti.
 
 Un canal qui a des messages non lus s’affiche en gras. Une pastille signale les messages qui vous mentionnent.
 
@@ -171,7 +171,7 @@ Le menu de votre compte, en bas de la barre des équipes, ouvre :
   - copier une signature mail « Me contacter sur Tchap » ;
 - **Notifications** et **Apparence**, décrits plus haut ;
 - **À propos d’Alpaga**, qui donne la version installée et l’adresse du site ;
-- **Se déconnecter.** Alpaga efface alors de cet appareil votre session et la copie de vos conversations. Pour l’instant, vos messages enregistrés y restent.
+- **Se déconnecter.** Alpaga efface alors de cet appareil votre session et la copie de vos conversations. Vos messages enregistrés restent dans votre compte : vous les retrouvez à la connexion suivante.
 
 ## La Suite numérique
 

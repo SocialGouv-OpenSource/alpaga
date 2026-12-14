@@ -515,7 +515,8 @@ pub fn run() {
             matrix::edits::message_redact,
             matrix::edits::room_rights,
             matrix::saved::saved_list,
-            matrix::saved::saved_set,
+            matrix::saved::saved_add,
+            matrix::saved::saved_remove,
             matrix::saved::saved_import,
         ])
         .build(tauri::generate_context!())

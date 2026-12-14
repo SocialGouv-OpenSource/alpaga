@@ -1023,6 +1023,11 @@ html.mobile .toast {
   user-select: none;
   -webkit-touch-callout: none;
 }
+/* Clavier ouvert (recherche du sélecteur d’emoji) : il cache la barre d’accueil, dont la
+   marge ne sert plus. Une rangée de résultats de plus tient au-dessus (#304). */
+html.keyboard .m-sheet {
+  padding-bottom: 8px;
+}
 .m-sheet-grip {
   width: 36px;
   height: 5px;
@@ -1192,6 +1197,19 @@ html.mobile .emoji-cell[aria-selected="true"] {
 }
 html.mobile .emoji-preview {
   display: none;
+}
+/* Au doigt (#227) : chaque catégorie prend sa part de la rangée, sur 44 px de haut, au lieu
+   d’une case de 30 px entre deux vides. La recherche prend toute la hauteur de son cadre. */
+html.mobile .emoji-groups {
+  padding: 0 4px 2px;
+}
+html.mobile .emoji-group {
+  flex: 1 1 0;
+  width: auto;
+  height: 44px;
+}
+html.mobile .emoji-search input {
+  align-self: stretch;
 }
 
 /* Moins de barres (#270) : les pages des onglets n’ont plus de bandeau en haut. Leur
