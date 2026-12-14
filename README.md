@@ -427,7 +427,10 @@ Détail du moteur, de l’interface et de la version mobile : [docs/architecture
 ```
 src/                      Interface (React + TypeScript)
   App.tsx                 Écrans selon l’état de session
-  components/             Barres, canal, fil, panneaux, fenêtres
+  App.css                 Règles des fenêtres étroites
+  styles.css              Variables (couleurs, thèmes) et styles communs
+  components/             Barres, canal, fil, panneaux, fenêtres, chacun avec sa feuille de style
+  components/index.css    Feuilles des composants, dans l’ordre de la cascade
   lib/store.ts            État de l’application et actions
   lib/tauri.ts            Pont vers le moteur Rust
   lib/demo.ts             Moteur de démonstration
