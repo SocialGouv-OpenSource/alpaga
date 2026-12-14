@@ -20,13 +20,15 @@ on:
         options: [windows, macos, toutes]
         default: windows
 
-permissions:
-  contents: read
+# Aucun droit par défaut : chaque job demande les siens.
+permissions: {}
 
 jobs:
   windows:
     if: github.event_name == 'push' || inputs.plateforme != 'macos'
     runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
     timeout-minutes: 90
     env:
       # aws-lc (TLS) : objets NASM précompilés fournis par la bibliothèque.
@@ -72,6 +74,8 @@ jobs:
   macos:
     if: github.event_name == 'push' || inputs.plateforme != 'windows'
     runs-on: macos-latest
+    permissions:
+      contents: read # la copie du dépôt
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -131,6 +135,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [windows, macos]
     runs-on: ubuntu-latest
+    # Aucun droit : les artefacts de cette exécution se téléchargent sans le jeton du
+    # workflow, et la version en brouillon passe par ALPAGA_WEBSITE_TOKEN.
+    permissions: {}
     timeout-minutes: 15
     env:
       DEPOT: SocialGouv-OpenSource/alpaga-website
