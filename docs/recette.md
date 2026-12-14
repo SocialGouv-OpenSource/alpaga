@@ -36,12 +36,13 @@ Après le tag, avant de publier : avec les fichiers du brouillon (`Alpaga-macOS.
 
 **Préparation.** Un compte Tchap de test, pas un compte personnel. Un second compte, pour les messages directs et les notifications. Tchap web ouvert avec le compte de test, pour voir les deux côtés.
 
-Plateformes : **Mac**, **Windows**, **iPhone** (build de TestFlight), **Android** (`Alpaga-Android.apk`). Une case vaut pour chaque plateforme, sauf mention contraire.
+Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.deb` et AppImage), **iPhone** (build de TestFlight), **Android** (`Alpaga-Android.apk`). Une case vaut pour chaque plateforme, sauf mention contraire.
 
 ### Installation
 
 - [ ] Mac : le `.dmg` s’ouvre, et l’app se lance sans avertissement de macOS : elle est signée et notarisée (#274). Si le job `macos` du tag a prévenu qu’il manquait les secrets d’Apple, elle est signée « ad hoc » : « Ouvrir quand même » laisse alors la lancer.
 - [ ] Windows : `Alpaga-Windows-x64-setup.exe` s’installe sans droits d’administrateur, après l’avertissement de SmartScreen.
+- [ ] Linux : le paquet `.deb` s’installe avec `sudo apt install ./<fichier>.deb` ; l’AppImage, rendue exécutable (`chmod +x`), se lance.
 - [ ] Android : `Alpaga-Android.apk`, téléchargé depuis le téléphone, s’installe après l’autorisation donnée au navigateur, puis « Installer quand même » si Play Protect le signale (#263).
 - [ ] iPhone : le build de la version arrive dans TestFlight et s’installe.
 - [ ] La version affichée dans « À propos d’Alpaga » (menu du compte) est celle du tag. Le bouton « Site » mène au site d’Alpaga, « Toutes les versions » à la page des versions de ce dépôt (#247).
@@ -53,6 +54,7 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build de TestFlight), **Android*
 - [ ] Une plateforme : annuler pendant l’attente du navigateur ramène à l’écran de connexion.
 - [ ] Vérification de la session : par comparaison d’emojis avec un autre appareil, ou avec la clé de récupération. Dans Tchap web, la liste des appareils connectés montre alors la session d’Alpaga vérifiée (#325).
 - [ ] Après une relance, la session reprend sans nouvelle connexion.
+- [ ] Linux : la session est dans le trousseau du bureau (« Mots de passe et clés » sous GNOME) ; le lien de retour rouvre l’app installée par le `.deb` comme l’AppImage déjà lancée une fois.
 
 ### Messages
 
@@ -75,6 +77,7 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build de TestFlight), **Android*
 ### Notifications
 
 - [ ] Bureau, fenêtre fermée : un message direct du second compte affiche une bannière ; un clic ouvre la conversation ; la pastille de l’icône compte le message.
+- [ ] Linux : la bannière joue le son du bureau ; l’icône de la zone de notification prend un point tant qu’un message attend.
 - [ ] Mac et téléphone : à la première connexion, le système demande une fois l’autorisation d’afficher les notifications.
 - [ ] Une plateforme : une mention dans un canal affiche une bannière ; un message ordinaire n’en affiche pas, sauf dans un canal réglé sur « tous les messages ».
 - [ ] Téléphone, app ouverte : un message direct du second compte affiche une bannière.

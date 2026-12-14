@@ -106,6 +106,8 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           <Suspense fallback={null}>
             <EmojiPicker
               label="Réagir avec un emoji"
+              // La feuille donne elle-même le focus au cadre du sélecteur.
+              focusOnOpen={false}
               onPick={(unicode, byKeyboard) => {
                 // Au doigt après une recherche : le focus rendu (titre du canal) sans l’anneau du clavier.
                 if (!byKeyboard) returnFocusQuietly();
