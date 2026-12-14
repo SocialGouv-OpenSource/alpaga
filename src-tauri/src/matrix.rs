@@ -79,14 +79,14 @@ use matrix_sdk_ui::{
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
     sync_service::SyncService,
     timeline::{
-        EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, Profile, RoomExt, Timeline, TimelineDetails,
-        TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking,
-        VirtualTimelineItem,
+        EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, Profile, ReactionInfo, RoomExt, Timeline,
+        TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent,
+        TimelineReadReceiptTracking, VirtualTimelineItem,
     },
 };
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
-use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot, watch};
 use url::Url;
 
 use crate::{
@@ -100,12 +100,20 @@ use crate::{
 mod alerts_tests;
 pub(crate) mod antivirus;
 pub(crate) mod compose;
+pub(crate) mod drafts;
+#[cfg(test)]
+mod drafts_tests;
 pub(crate) mod edits;
 mod host;
+mod http;
+#[cfg(test)]
+mod key_recovery_tests;
 #[cfg(test)]
 mod messages_tests;
 #[cfg(test)]
 mod notify_tests;
+#[cfg(test)]
+mod reactions_tests;
 #[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;
@@ -116,6 +124,8 @@ mod sso;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+#[cfg(test)]
+mod unread_tests;
 
 use host::Host;
 
@@ -143,6 +153,11 @@ const AVATAR_SIZE: u32 = 96;
 
 /// Lecteurs envoyés à l'interface pour un message (le reste est compté).
 const READERS_SHOWN: usize = 12;
+
+/// Personnes envoyées à l'interface pour une réaction (le reste est compté) :
+/// assez pour la liste de l'appui long, sans alourdir la timeline quand une
+/// annonce reçoit des centaines de réactions.
+const REACTION_SENDERS_SHOWN: usize = 50;
 
 /// Fils dont on demande le nombre de réponses au serveur à l'ouverture d'un
 /// canal (les plus actifs d'abord).
@@ -215,6 +230,9 @@ pub struct MatrixService {
     login_cancel: StdMutex<Option<Arc<Notify>>>,
     sso_wait: StdMutex<Option<SsoWait>>,
     rooms: StdMutex<RoomsUpdate>,
+    /// Compte de la pastille, déposé par la liste des salons sans attendre :
+    /// `badge_task` l'applique (#253).
+    badge: watch::Sender<u32>,
     /// Demande de recalcul de la liste des salons sans changement de la liste
     /// elle-même (sections modifiées dans les réglages du compte).
     rooms_refresh: Arc<Notify>,
@@ -282,6 +300,7 @@ impl MatrixService {
             login_cancel: StdMutex::new(None),
             sso_wait: StdMutex::new(None),
             rooms: StdMutex::new(RoomsUpdate::default()),
+            badge: watch::Sender::new(0),
             rooms_refresh: Arc::new(Notify::new()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
@@ -373,6 +392,8 @@ impl MatrixService {
         // (valeur par défaut du SDK) ; l'extension de notification prend le sien.
         Client::builder()
             .homeserver_url(homeserver)
+            // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
+            .http_client(http::client()?)
             .sqlite_store(dir, Some(passphrase))
             .with_encryption_settings(EncryptionSettings {
                 auto_enable_cross_signing: false,
@@ -592,7 +613,10 @@ impl MatrixService {
         let notification_settings = client.notification_settings().await;
         let mut rules_changes = notification_settings.subscribe_to_changes();
         let refresh = self.rooms_refresh.clone();
+        // Abonnée avant la liste des salons : aucun compte de la pastille ne se perd.
+        let badge_counts = self.badge.subscribe();
         let tasks = vec![
+            tauri::async_runtime::spawn(self.clone().badge_task(badge_counts)),
             tauri::async_runtime::spawn(self.clone().rooms_task(
                 client.clone(),
                 sync.clone(),
@@ -735,18 +759,24 @@ impl MatrixService {
 
     pub async fn recover(&self, key: String) -> Result<()> {
         let client = self.client().await?;
-        let me = self.me.lock().unwrap().clone().context("non connecté")?;
-        match client.encryption().recovery().recover(key.trim()).await {
+        let result = client.encryption().recovery().recover(key.trim()).await;
+        // Vérifiée seulement si le coffre avait la clé de signature des
+        // appareils : le SDK s'en sert alors pour signer celui-ci. Sans elle
+        // (coffre incomplet, ou secrets chiffrés avec une autre clé), la clé
+        // ouvre le coffre sans rien signer (#325).
+        let signed = result.is_ok()
+            && client.encryption().cross_signing_status().await.is_some_and(|status| status.has_self_signing);
+        // La session a pu prendre fin pendant l'appel au serveur (jeton
+        // refusé) : la réponse ne la rouvre pas, et rien n'en passe à la
+        // suivante. Verrou tenu jusqu'au bout : `teardown` retire la session
+        // avant de remettre les drapeaux à zéro.
+        let session = self.me.lock().unwrap();
+        let me = session.clone().context("session fermée pendant la vérification")?;
+        match result {
             Ok(()) => {
                 // Clé acceptée : on ne la redemande plus pendant cette session,
                 // même si l'état de vérification met un instant à se mettre à jour.
                 self.stop_asking_recovery.store(true, Ordering::Relaxed);
-                // Vérifiée seulement si le coffre avait la clé de signature des
-                // appareils : le SDK s'en sert alors pour signer celui-ci. Sans
-                // elle (coffre incomplet, ou secrets chiffrés avec une autre
-                // clé), la clé ouvre le coffre sans rien signer (#325).
-                let signed =
-                    client.encryption().cross_signing_status().await.is_some_and(|status| status.has_self_signing);
                 self.verified_here.store(signed, Ordering::Relaxed);
                 self.set_state(SessionState::Ready {
                     user_id: me.user_id,
@@ -768,15 +798,17 @@ impl MatrixService {
     }
 
     pub fn skip_recovery(&self) {
+        // Arrivé après la fin de la session : rien, le choix ne passe pas à la
+        // suivante. Verrou tenu, comme dans `recover`.
+        let session = self.me.lock().unwrap();
+        let Some(me) = session.clone() else { return };
         self.stop_asking_recovery.store(true, Ordering::Relaxed);
-        if let Some(me) = self.me.lock().unwrap().clone() {
-            self.set_state(SessionState::Ready {
-                user_id: me.user_id,
-                display_name: me.display_name,
-                avatar: me.avatar,
-                verified: false,
-            });
-        }
+        self.set_state(SessionState::Ready {
+            user_id: me.user_id,
+            display_name: me.display_name,
+            avatar: me.avatar,
+            verified: false,
+        });
     }
 
     // ----------------------------------------------------------- vérification
@@ -1261,13 +1293,26 @@ impl MatrixService {
                 }
             }
             let update = self.build_rooms_update(&client, &spaces, &notification_settings, &rooms).await;
-            if let Some(alerts) = &self.alerts {
-                alerts.set_badge(notifications::badge_count(&update));
-            }
+            // La pastille peut attendre le fil principal : la liste ne l'attend pas (#253).
+            self.badge.send_replace(notifications::badge_count(&update));
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
         }
         drop(controller);
+    }
+
+    /// Pastille de l'app, hors de la liste des salons (#253). Sur le bureau,
+    /// elle passe par le fil principal, qui peut tarder : la liste dépose son
+    /// compte sans attendre, et cette tâche applique le dernier, hors des fils
+    /// du moteur. Si elle reste bloquée, seule la pastille prend du retard.
+    async fn badge_task(self: Arc<Self>, mut counts: watch::Receiver<u32>) {
+        while counts.changed().await.is_ok() {
+            let count = *counts.borrow_and_update();
+            let this = self.clone();
+            if tauri::async_runtime::spawn_blocking(move || this.app.set_badge(count)).await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Fils de discussion : le SDK compte les non-lus de chacun (accusés de
@@ -1476,6 +1521,10 @@ impl MatrixService {
                         && (room.num_unread_messages() > 0
                             || counts.notification_count > 0
                             || !unread_threads.is_empty()),
+                // Le compteur du SDK seul : celui du serveur compte aussi les
+                // réponses des fils, qui ont leur propre vue (#366). Rien pour
+                // un canal en sourdine (#24).
+                unread_count: if muted { 0 } else { room.num_unread_messages() },
                 mentions: if muted {
                     0
                 } else {
@@ -2188,7 +2237,22 @@ impl MatrixService {
         let key = Self::key(&room_id, thread_root.as_deref());
         if let Some(active) = self.active.lock().await.as_mut() {
             let pins = thread_root.is_none().then(|| active.timelines.remove(&Self::pins_key(&room_id))).flatten();
-            for handle in [active.timelines.remove(&key), pins].into_iter().flatten() {
+            let main = active.timelines.remove(&key);
+            // En quittant le canal, la dernière position lue (m.fully_read,
+            // partagée avec Tchap web) avance jusqu'au dernier message, comme
+            // dans Element X (#366) : le repère « Nouveaux messages » reste en
+            // place pendant la visite, et la suivante repart d'ici.
+            if thread_root.is_none()
+                && let Some(handle) = &main
+            {
+                let timeline = handle.timeline.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
+                        tracing::warn!("dernière position lue non enregistrée : {e:#}");
+                    }
+                });
+            }
+            for handle in [main, pins].into_iter().flatten() {
                 handle.task.abort();
             }
             if thread_root.is_none()
@@ -2373,6 +2437,10 @@ impl MatrixService {
         }
         let mut messages = Vec::with_capacity(items.len());
         let mut at_start = false;
+        // Repère de lecture du compte (m.fully_read), placé par le SDK : le
+        // message qui le suit est le premier à lire (#366).
+        let mut after_read_marker = false;
+        let mut read_marker = None;
         let mut unknown = HashSet::new();
         let mut empty_roots = Vec::new();
         let mut mark = DefaultHasher::new();
@@ -2382,14 +2450,20 @@ impl MatrixService {
             let counts = self.thread_counts.lock().unwrap();
             for item in items.iter() {
                 if let Some(virtual_item) = item.as_virtual() {
-                    if matches!(virtual_item, VirtualTimelineItem::TimelineStart) {
-                        at_start = true;
+                    match virtual_item {
+                        VirtualTimelineItem::TimelineStart => at_start = true,
+                        VirtualTimelineItem::ReadMarker => after_read_marker = thread.is_none(),
+                        _ => {}
                     }
                     continue;
                 }
                 let Some(event) = item.as_event() else { continue };
                 let known = Known { names: &names, avatars: &avatars };
                 let Some(message) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
+                if after_read_marker {
+                    after_read_marker = false;
+                    read_marker = Some(message.id.clone());
+                }
                 self.antivirus.remember(event);
                 if big && !names.contains_key(event.sender().as_str()) {
                     unknown.insert(event.sender().to_owned());
@@ -2414,6 +2488,7 @@ impl MatrixService {
                 thread_root: thread.map(str::to_owned),
                 items: messages,
                 at_start,
+                read_marker,
             },
         );
 
@@ -2922,6 +2997,18 @@ fn profile_name(profile: &TimelineDetails<Profile>, user: &UserId, names: &HashM
     .unwrap_or_else(|| fallback_name(user.as_str()))
 }
 
+/// Nom d'une personne qu'on peut lire : le sien, s'il a un caractère visible
+/// ([`notifications::readable`]) ; sinon celui tiré de son identifiant ;
+/// sinon l'identifiant entier. Un nom fait seulement de caractères de
+/// contrôle du sens d'écriture ne cache pas ainsi qui écrit (#334).
+pub(crate) fn person_name(name: Option<&str>, user_id: &str) -> String {
+    [name.map(str::to_owned), Some(fallback_name(user_id))]
+        .into_iter()
+        .flatten()
+        .find(|name| notifications::readable(name))
+        .unwrap_or_else(|| user_id.to_owned())
+}
+
 /// Nombre de réponses que le serveur joint à la racine d'un fil.
 fn bundled_thread_count<T>(raw: &Raw<T>) -> Option<u32> {
     let unsigned: serde_json::Value = raw.get_field("unsigned").ok().flatten()?;
@@ -2978,6 +3065,17 @@ fn attachment_of(msgtype: &MessageType) -> Option<Attachment> {
         width: width.map(u64::from),
         height: height.map(u64::from),
     })
+}
+
+/// Personnes à montrer pour une réaction, de la première à la dernière à
+/// avoir réagi : le SDK les garde dans l'ordre d'arrivée, qui n'est pas
+/// toujours celui des réactions (écho local, historique chargé ensuite).
+fn reaction_senders<'a>(
+    senders: impl IntoIterator<Item = (&'a OwnedUserId, &'a ReactionInfo)>,
+) -> impl Iterator<Item = &'a OwnedUserId> {
+    let mut senders: Vec<_> = senders.into_iter().collect();
+    senders.sort_by_key(|(_, info)| info.timestamp);
+    senders.into_iter().take(REACTION_SENDERS_SHOWN).map(|(user, _)| user)
 }
 
 /// Noms et avatars déjà connus, pour les personnes dont le SDK n'a pas la fiche.
@@ -3118,7 +3216,17 @@ fn map_event(
         reactions: event
             .reactions()
             .iter()
-            .map(|(key, senders)| Reaction { key: key.clone(), count: senders.len(), mine: senders.contains_key(own) })
+            .map(|(key, senders)| Reaction {
+                key: key.clone(),
+                count: senders.len(),
+                mine: senders.contains_key(own),
+                senders: reaction_senders(senders)
+                    .map(|user| ReactionSender {
+                        user_id: user.to_string(),
+                        name: names.get(user.as_str()).cloned().unwrap_or_else(|| fallback_name(user.as_str())),
+                    })
+                    .collect(),
+            })
             .collect(),
         thread,
         send_state,
@@ -3130,6 +3238,21 @@ fn map_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personnes_d_une_reaction_dans_l_ordre_et_plafonnees() {
+        use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, UInt};
+        let users: Vec<OwnedUserId> =
+            (0..60).map(|n| UserId::parse(format!("@membre{n}:localhost")).unwrap()).collect();
+        // Rangées par le SDK de la plus récente à la plus ancienne.
+        let infos: Vec<ReactionInfo> = (0..60u32)
+            .map(|n| ReactionInfo { timestamp: MilliSecondsSinceUnixEpoch(UInt::from(1000 - n)), send_state: None })
+            .collect();
+        let shown: Vec<&OwnedUserId> = reaction_senders(users.iter().zip(&infos)).collect();
+        assert_eq!(shown.len(), REACTION_SENDERS_SHOWN, "les autres sont seulement comptées");
+        assert_eq!(shown[0], &users[59], "la première à avoir réagi en tête");
+        assert_eq!(shown[REACTION_SENDERS_SHOWN - 1], &users[10]);
+    }
 
     #[test]
     fn readable_names_from_tchap_ids() {

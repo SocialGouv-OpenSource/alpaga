@@ -79,12 +79,20 @@ fn first_sync(account_data: Vec<Value>) -> Value {
     ));
     let mut account_data = account_data;
     account_data.push(json!({ "type": "m.direct", "content": { OTHER: [DIRECT] } }));
+    // Un message non lu dans chaque canal : le SDK le compte (#366).
+    let with_message = |mut room: Value, name: &str| {
+        room["timeline"]["events"] = json!([{
+            "type": "m.room.message", "sender": OTHER, "event_id": format!("$message-{name}"),
+            "origin_server_ts": 5, "content": { "msgtype": "m.text", "body": "Bonjour" },
+        }]);
+        room
+    };
     json!({
         "next_batch": "s1",
         "account_data": { "events": account_data },
         "rooms": { "join": {
-            ALL: room("tous", (3, 1)),
-            MUTED: room("coupe", (3, 1)),
+            ALL: with_message(room("tous", (3, 1)), "tous"),
+            MUTED: with_message(room("coupe", (3, 1)), "coupe"),
             DIRECT: direct,
         } },
     })
@@ -119,14 +127,19 @@ async fn reglages_lus_dans_les_regles_du_compte_puis_changes_dans_tchap_web() {
     sync(&bench, &server, first_sync(vec![rules])).await;
 
     let rooms = rooms_when(&bench, "trois salons et leurs réglages", |rooms| {
-        notify_of(rooms, ALL) == "all" && notify_of(rooms, MUTED) == "mute" && notify_of(rooms, DIRECT) == "mentions"
+        notify_of(rooms, ALL) == "all"
+            && notify_of(rooms, MUTED) == "mute"
+            && notify_of(rooms, DIRECT) == "mentions"
+            && channel(rooms, ALL).is_some_and(|c| c["unreadCount"] == 1)
     })
     .await;
-    // Mêmes compteurs du serveur : le canal coupé n'a ni non-lu ni mention.
+    // Mêmes compteurs du serveur et du SDK : le canal coupé n'a ni non-lu, ni
+    // nombre de messages non lus (#366), ni mention.
     let all = channel(&rooms, ALL).unwrap();
-    assert_eq!((all["unread"].clone(), all["mentions"].clone()), (json!(true), json!(1)), "{all:#}");
+    let counts = |c: &Value| (c["unread"].clone(), c["unreadCount"].clone(), c["mentions"].clone());
+    assert_eq!(counts(all), (json!(true), json!(1), json!(1)), "{all:#}");
     let muted = channel(&rooms, MUTED).unwrap();
-    assert_eq!((muted["unread"].clone(), muted["mentions"].clone()), (json!(false), json!(0)), "{muted:#}");
+    assert_eq!(counts(muted), (json!(false), json!(0), json!(0)), "{muted:#}");
 
     // Marqué non lu à la main, le canal coupé le redevient, toujours sans mention.
     sync(

@@ -252,3 +252,48 @@ async fn sections_puis_changements_venus_de_tchap_web() {
     .await;
     assert_eq!(rooms["sectionOrder"], json!([SECTION, "channels", "dms"]));
 }
+
+/// Un message direct de l'autre membre, non lu.
+fn direct_message() -> Value {
+    json!({
+        "next_batch": "s3",
+        "rooms": { "join": { DIRECT: {
+            "timeline": {
+                "events": [{
+                    "type": "m.room.message", "sender": OTHER, "event_id": "$direct-message",
+                    "origin_server_ts": 20, "content": { "msgtype": "m.text", "body": "Bonjour" },
+                }],
+                "limited": false,
+                "prev_batch": "p1",
+            },
+            "unread_notifications": { "notification_count": 1, "highlight_count": 0 },
+        } } },
+    })
+}
+
+/// La pastille de l'app passe par le fil principal, qui peut tarder (icône de
+/// la barre des menus). La liste des salons ne l'attend pas, et la pastille
+/// reçoit le dernier compte dès qu'elle répond (#253).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_liste_n_attend_pas_la_pastille() {
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    bench.hold_badge(true);
+
+    sync(&bench, &server, first_sync()).await;
+    rooms_when(&bench, "salons listés, pastille bloquée", |rooms| channel(rooms, DIRECT).is_some()).await;
+    sync(&bench, &server, direct_message()).await;
+    rooms_when(&bench, "message direct non lu, pastille bloquée", |rooms| {
+        channel(rooms, DIRECT).is_some_and(|room| room["unread"] == json!(true))
+    })
+    .await;
+    assert_eq!(bench.badges(), Vec::<u32>::new(), "la pastille bloquée a répondu");
+
+    // Le fil principal se libère : la pastille reçoit le dernier compte.
+    bench.hold_badge(false);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while bench.badges().last() != Some(&1) {
+        assert!(Instant::now() < deadline, "pastille : {:?}", bench.badges());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
