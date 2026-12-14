@@ -22,12 +22,19 @@ function saved(): ThemeChoice {
 /** Android : pont avec MainActivity. */
 const androidBridge = () => (window as { AlpagaAndroid?: { systemBars?(dark: boolean): void } }).AlpagaAndroid;
 
+/** Téléphone : la visionneuse, noire quel que soit le thème, est ouverte (#336). */
+let darkScreen = false;
+
 /** Les styles lisent l’attribut data-theme de <html> : « light » ou « dark ». */
 function apply() {
+  // iPhone : sous la visionneuse, la fenêtre passe en sombre, et la page le prend pour un
+  // changement du système. Son thème attend la fermeture, que le système signale aussi.
+  if (darkScreen && !IS_ANDROID) return;
   const dark = choice === "dark" || (choice === "system" && prefersDark.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  // Android : icônes des barres du système foncées sur le thème clair, claires sur le sombre.
-  androidBridge()?.systemBars?.(dark);
+  // Android : icônes des barres du système foncées sur le thème clair, claires sur le
+  // sombre et sur le noir de la visionneuse.
+  androidBridge()?.systemBars?.(dark || darkScreen);
 }
 
 /**
@@ -38,14 +45,30 @@ function apply() {
 function applyToWindow() {
   if (!isTauri()) return;
   const theme = choice === "system" ? null : choice;
-  // iPhone : tao ne règle pas le thème, Alpaga s’en charge (appearance.rs).
-  const applied = IS_MOBILE && !IS_ANDROID ? invoke("set_window_theme", { theme }) : getCurrentWindow().setTheme(theme);
+  // iPhone : tao ne règle pas le thème, Alpaga s’en charge (appearance.rs). Sur le noir de
+  // la visionneuse, la fenêtre passe en sombre : l’heure et les icônes s’écrivent en clair.
+  const applied =
+    IS_MOBILE && !IS_ANDROID
+      ? invoke("set_window_theme", { theme: darkScreen ? "dark" : theme })
+      : getCurrentWindow().setTheme(theme);
   applied.catch(() => {
     // Le contenu suit déjà le thème choisi : seuls les éléments du système gardent le leur.
   });
 }
 
 export const themeChoice = () => choice;
+
+/**
+ * Téléphone : la visionneuse s’ouvre ou se ferme (#336). Tant qu’elle reste ouverte,
+ * l’heure et les icônes des barres du système passent en clair sur son noir ; elles
+ * reprennent ensuite les couleurs du thème.
+ */
+export function setDarkScreen(open: boolean) {
+  if (!IS_MOBILE || darkScreen === open) return;
+  darkScreen = open;
+  if (IS_ANDROID) apply();
+  else applyToWindow();
+}
 
 /** Enregistré sur cet ordinateur et appliqué aussitôt. */
 export function setThemeChoice(next: ThemeChoice) {

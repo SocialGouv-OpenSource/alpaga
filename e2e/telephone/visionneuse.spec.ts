@@ -245,3 +245,34 @@ test("au vrai doigt, le navigateur laisse les gestes à la visionneuse (Chromium
   await toucher("touchEnd", []);
   await expect(dialog).toBeHidden();
 });
+
+test("Android : l'heure et les icônes des barres du système en clair tant que l'image est ouverte", async ({
+  page,
+  depart,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "pont d'Android, simulé dans Chromium");
+  // Le pont de MainActivity, simulé : il garde chaque réglage des barres du système.
+  await page.addInitScript(() => {
+    const barres: boolean[] = [];
+    Object.assign(window, {
+      barres,
+      AlpagaAndroid: {
+        insets: () => JSON.stringify({ top: 0, right: 0, bottom: 0, left: 0, ime: false }),
+        systemBars: (sombre: boolean) => barres.push(sombre),
+      },
+    });
+  });
+  const dernierReglage = () =>
+    page.evaluate(() => {
+      const barres = (window as unknown as { barres: boolean[] }).barres;
+      return barres[barres.length - 1];
+    });
+  const dialog = await ouvrirImage(page, depart);
+  // Thème clair : icônes claires sur le noir de la visionneuse.
+  await expect.poll(dernierReglage).toBe(true);
+  await dialog.getByRole("button", { name: "Fermer" }).tap();
+  await expect(dialog).toBeHidden();
+  // Puis foncées, comme le thème.
+  await expect.poll(dernierReglage).toBe(false);
+});
