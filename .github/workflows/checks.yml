@@ -11,6 +11,8 @@
 #   sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours ;
 #   sur main, un commit plus récent annule ceux du précédent (#367). L'après-midi, GitHub manque
 #   de Mac arm64 : « Code de l'iPhone » tourne donc sur un Mac Intel, un autre réservoir.
+# - « Code de Windows » : clippy pour le code propre à Windows, sur un runner Windows (#374),
+#   avec les mêmes conditions que « Code de l'iPhone ».
 # - Chaque lundi, et à la demande : les dépendances connues comme vulnérables (npm audit,
 #   cargo audit). Pas sur les PR : une alerte publiée le jour même ferait échouer une PR qui
 #   n'y est pour rien.
@@ -161,6 +163,49 @@ jobs:
       # embarquée, ni npm ni le build de Vite ne sont nécessaires.
       - name: clippy pour l'iPhone, avertissements refusés
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --all-targets --locked -- -D warnings
+
+  # Le code réservé à Windows (`cfg(windows)` : notifications, et les dépendances du bureau sous
+  # Windows, comme le gestionnaire d'identifiants du trousseau) ne se compile ni sous Linux ni
+  # sur Mac : clippy le vérifie ici, sur un runner Windows (#374). Rien n'est construit ni signé.
+  # Sur une PR, seulement hors brouillon, et si elle touche le moteur, comme « Code de
+  # l'iPhone ». Les runners Windows ne manquent pas l'après-midi : du 12 au 14/12, chaque job
+  # Windows a eu le sien en 2 à 5 secondes.
+  windows:
+    name: Code de Windows (clippy)
+    needs: changements
+    if: >-
+      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
+      (!github.event.pull_request.draft && needs.changements.outputs.moteur != 'false')) }}
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    env:
+      # Sans informations de débogage : compilation plus rapide, cache plus petit.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      # aws-lc (TLS) : objets NASM précompilés fournis par la bibliothèque, comme dans build.yml.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          components: clippy
+
+      # Seul un lancement sur main enregistre le cache ; les autres le relisent.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sans la CLI de Tauri, l'app se compile en mode développement : l'interface n'est pas
+      # embarquée, ni npm ni le build de Vite ne sont nécessaires.
+      - name: clippy pour Windows, avertissements refusés
+        shell: bash
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
 
   verifier:
     name: npm run verifier
