@@ -334,7 +334,7 @@ export function QuickSwitcher() {
               >
                 <IconSearch />
                 <span className="ellipsis" style={{ flex: 1 }}>
-                  Rechercher « {item.text} » dans les messages
+                  Rechercher « {item.text} » dans les messages
                 </span>
               </button>
             ) : item.kind === "team" ? (
@@ -495,7 +495,7 @@ export function BrowseDialog() {
                   <div className="spinner" style={{ margin: "8px auto" }} />
                 </div>
               )}
-              {error && <p className="empty">Impossible de lire l’espace : {error}</p>}
+              {error && <p className="empty">Impossible de lire l’espace : {error}</p>}
               {shown.map((b) => (
                 <div className="browse-row" key={b.id}>
                   <span className="browse-icon" aria-hidden="true">
@@ -535,7 +535,7 @@ export function BrowseDialog() {
           </>
         ) : (
           <p className="empty" style={{ padding: "0 20px 12px" }}>
-            Ces salons ne sont rangés dans aucun espace Tchap : il n’y a rien à parcourir ici. Utilisez « Aller à… » ou
+            Ces salons ne sont rangés dans aucun espace Tchap : il n’y a rien à parcourir ici. Utilisez « Aller à… » ou
             demandez une invitation.
           </p>
         )}
@@ -585,7 +585,7 @@ export function CreateChannelDialog() {
           {!available && (
             <div className="note warn">
               <IconAlert />
-              <span>La création de canaux n’est pas disponible ici. Créez le canal depuis Tchap : il apparaîtra ici.</span>
+              <span>La création de canaux n’est pas disponible ici. Créez le canal depuis Tchap : il apparaîtra ici.</span>
             </div>
           )}
           {available && !allowed && (
@@ -609,7 +609,7 @@ export function CreateChannelDialog() {
               autoFocus
               autoComplete="off"
               maxLength={100}
-              placeholder="ex. : Projet Atlas"
+              placeholder="ex. : Projet Atlas"
               onChange={(e) => setName(e.target.value)}
             />
           </div>
@@ -622,21 +622,21 @@ export function CreateChannelDialog() {
               className="field"
               value={topic}
               autoComplete="off"
-              placeholder="À quoi sert ce canal ?"
+              placeholder="À quoi sert ce canal ?"
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
           {inTeam ? (
             <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
               <legend className="label" style={{ padding: 0 }}>
-                Qui peut le rejoindre ?
+                Qui peut le rejoindre ?
               </legend>
               <label className={`choice${access === "team" ? " on" : ""}`}>
                 <input type="radio" name="access" checked={access === "team"} onChange={() => setChoice("team")} />
                 <span>
                   <span className="choice-title">Toute l’équipe</span>
                   <span className="choice-desc">
-                    Visible dans « Parcourir les canaux ». Les membres de {team || "l’équipe"} le rejoignent en un clic,
+                    Visible dans « Parcourir les canaux ». Les membres de {team || "l’équipe"} le rejoignent en un clic,
                     sans invitation.
                   </span>
                 </span>
@@ -646,7 +646,7 @@ export function CreateChannelDialog() {
                 <span>
                   <span className="choice-title">Sur invitation</span>
                   <span className="choice-desc">
-                    Invisible pour les autres membres : vous y invitez ensuite qui vous voulez.
+                    Invisible pour les autres membres : vous y invitez ensuite qui vous voulez.
                   </span>
                 </span>
               </label>
@@ -661,7 +661,7 @@ export function CreateChannelDialog() {
             <span>
               <span className="choice-title">Autoriser les invités externes</span>
               <span className="choice-desc">
-                Prestataires et partenaires, invités nommément. Les messages restent chiffrés. Ce choix est définitif :
+                Prestataires et partenaires, invités nommément. Les messages restent chiffrés. Ce choix est définitif :
                 Tchap ne permet pas de refermer ensuite le canal aux externes.
               </span>
             </span>
@@ -776,7 +776,7 @@ export function InviteDialog() {
             <span>
               {isTeam ? "Cette équipe est fermée" : "Ce canal est fermé"} aux externes.{" "}
               {info?.canOpenToExternals
-                ? "Vous pouvez l’ouvrir, mais c’est définitif : Tchap ne permet pas de la refermer ensuite."
+                ? "Vous pouvez l’ouvrir, mais c’est définitif : Tchap ne permet pas de la refermer ensuite."
                 : `Seul un administrateur de ${place} peut l’ouvrir aux externes.`}
               {info?.canOpenToExternals && (
                 <button
@@ -789,7 +789,7 @@ export function InviteDialog() {
                   {opening === "busy"
                     ? "…"
                     : opening === "confirm"
-                      ? "Confirmer : ouvrir définitivement"
+                      ? "Confirmer : ouvrir définitivement"
                       : `Ouvrir ${isTeam ? "l’équipe" : "le canal"} aux externes`}
                 </button>
               )}
@@ -824,7 +824,7 @@ export function InviteDialog() {
                       )}
                     </div>
                     <div className="browse-info ellipsis">
-                      {personInfo(p, "Pas encore de compte Tchap : l’invitation partira par e-mail")}
+                      {personInfo(p, "Pas encore de compte Tchap : l’invitation partira par e-mail")}
                     </div>
                     {state && state !== "busy" && state !== "done" && <div className="row-error">{state}</div>}
                   </div>
@@ -949,7 +949,7 @@ export function RoomSettingsDialog() {
               rows={3}
               value={topic}
               disabled={!settings?.canEditTopic}
-              placeholder={isTeam ? "À quoi sert cette équipe ?" : "À quoi sert ce canal ?"}
+              placeholder={isTeam ? "À quoi sert cette équipe ?" : "À quoi sert ce canal ?"}
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
@@ -1006,7 +1006,7 @@ export function AppearanceDialog() {
             ))}
           </div>
           <p className="field-hint" style={{ margin: 0 }}>
-            « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
+            « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
             y compris quand il change au fil de la journée.
           </p>
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
@@ -1100,26 +1100,26 @@ export function NotificationsDialog() {
             />
             <span>
               <span className="choice-title">Montrer le texte des messages</span>
-              <span className="choice-desc">Sinon, seulement leur auteur : utile en réunion ou en partage d’écran.</span>
+              <span className="choice-desc">Sinon, seulement leur auteur : utile en réunion ou en partage d’écran.</span>
             </span>
           </label>
           <div className="note">
             <span>
-              Vos réglages Tchap s’appliquent aussi : un canal en sourdine reste silencieux, un canal réglé sur « Tous
+              Vos réglages Tchap s’appliquent aussi : un canal en sourdine reste silencieux, un canal réglé sur « Tous
               les messages » prévient à chaque message.
             </span>
           </div>
           {IS_MOBILE ? (
             <div className="note">
               <span>
-                Sur téléphone, Alpaga prévient tant qu’il est ouvert ou vient de passer en arrière-plan : les
+                Sur téléphone, Alpaga prévient tant qu’il est ouvert ou vient de passer en arrière-plan : les
                 notifications app fermée ne sont pas encore disponibles.
               </span>
             </div>
           ) : (
             <div className="note">
               <span>
-                Fermer la fenêtre ne quitte pas Alpaga. Pour le quitter :{" "}
+                Fermer la fenêtre ne quitte pas Alpaga. Pour le quitter :{" "}
                 {IS_MAC
                   ? "menu Alpaga, puis « Quitter Alpaga » (⌘Q)."
                   : "clic droit sur son icône près de l’horloge, puis « Quitter Alpaga »."}
@@ -1131,7 +1131,7 @@ export function NotificationsDialog() {
             <p className="field-hint" style={{ margin: 0 }}>
               {mode === "demo"
                 ? "En démo, aucune notification n’est envoyée."
-                : `Rien ne s’affiche ? Autorisez Alpaga dans ${settingsPath}.`}
+                : `Rien ne s’affiche ? Autorisez Alpaga dans ${settingsPath}.`}
             </p>
           )}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
@@ -1283,7 +1283,7 @@ export function AccountDialog() {
   return (
     <Overlay label="Mon compte" top={56}>
       <div className="dialog">
-        <DialogHead title="Mon compte" sub={mode === "demo" ? "Mode démo : données fictives" : "Votre profil Tchap"} />
+        <DialogHead title="Mon compte" sub={mode === "demo" ? "Mode démo : données fictives" : "Votre profil Tchap"} />
         <div className="dialog-body">
           {photo ? (
             <AvatarCropper
@@ -1367,10 +1367,10 @@ export function AccountDialog() {
                   onChange={(e) => toggleRedList(e.target.checked)}
                 />
                 <span>
-                  <span className="choice-title">Liste rouge : ne pas apparaître dans l’annuaire</span>
+                  <span className="choice-title">Liste rouge : ne pas apparaître dans l’annuaire</span>
                   <span className="choice-desc">
                     {account.redList === null
-                      ? "Réglage illisible pour le moment : réessayez plus tard."
+                      ? "Réglage illisible pour le moment : réessayez plus tard."
                       : "Les autres utilisateurs de Tchap ne vous trouveront plus en cherchant votre nom."}
                   </span>
                 </span>
@@ -1412,7 +1412,7 @@ export function AccountDialog() {
             <section className="account-section">
               <h3>Signature mail</h3>
               <p className="field-hint account-lead">
-                À coller dans la signature de votre messagerie : vos correspondants vous écrivent sur Tchap d’un clic.
+                À coller dans la signature de votre messagerie : vos correspondants vous écrivent sur Tchap d’un clic.
               </p>
               <div
                 ref={preview}
@@ -1482,10 +1482,10 @@ function AboutDialog() {
         <h2>Alpaga</h2>
         <p className="about-version">Version {version}</p>
         <p className="about-text">
-          Client {IS_MOBILE ? "mobile" : "de bureau"} pour Tchap, organisé comme Mattermost : des équipes, des canaux et
+          Client {IS_MOBILE ? "mobile" : "de bureau"} pour Tchap, organisé comme Mattermost : des équipes, des canaux et
           des fils de discussion.
         </p>
-        <p className="about-note">Application non officielle : Alpaga n’est édité ni par la DINUM ni par l’équipe Tchap.</p>
+        <p className="about-note">Application non officielle : Alpaga n’est édité ni par la DINUM ni par l’équipe Tchap.</p>
         <div className="about-links">
           <button type="button" className="btn btn-secondary" onClick={() => openExternal(SITE)}>
             Site d’Alpaga
@@ -1580,7 +1580,7 @@ export function NewMessageDialog() {
                       )}
                     </div>
                     <div className="browse-info ellipsis">
-                      {personInfo(p, "Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail")}
+                      {personInfo(p, "Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail")}
                     </div>
                   </div>
                   {p.userId && (
@@ -1695,7 +1695,7 @@ export function DeleteSectionDialog() {
   return (
     <Overlay label="Supprimer la section" top={56}>
       <div className="dialog">
-        <DialogHead title="Supprimer la section ?" sub={section?.name ?? ""} />
+        <DialogHead title="Supprimer la section ?" sub={section?.name ?? ""} />
         <div className="dialog-body">
           <p style={{ margin: 0 }}>
             Ses canaux retournent dans Canaux, et ses messages directs dans Messages directs. La section disparaît
@@ -1739,13 +1739,13 @@ export function DeleteMessageDialog() {
         <div className="dialog-head">
           <div style={{ flex: 1, minWidth: 0 }}>
             <h2 id={`${id}-title`}>
-              {target.own ? "Supprimer le message ?" : `Supprimer le message de ${target.senderName} ?`}
+              {target.own ? "Supprimer le message ?" : `Supprimer le message de ${target.senderName} ?`}
             </h2>
           </div>
         </div>
         <div className="dialog-body">
           <p id={`${id}-text`}>
-            Il sera remplacé par « Message supprimé » pour tous les membres du canal, sur Tchap aussi. Vous ne pourrez
+            Il sera remplacé par « Message supprimé » pour tous les membres du canal, sur Tchap aussi. Vous ne pourrez
             pas le récupérer.
           </p>
           <blockquote className="confirm-quote">
@@ -1850,7 +1850,7 @@ export function VisioDialog() {
               <ServiceMark service={visio.suite?.service ?? null} size={36} />
               <div className="link-card-text">
                 <div className="link-card-title ellipsis">Salle {room}</div>
-                <div className="link-card-sub">Épinglée : chacun la rejoint depuis l’en-tête.</div>
+                <div className="link-card-sub">Épinglée : chacun la rejoint depuis l’en-tête.</div>
               </div>
               <button type="button" className="btn btn-sm btn-primary" onClick={() => openExternal(visio.href)}>
                 Rejoindre
@@ -1868,8 +1868,8 @@ export function VisioDialog() {
             <p style={{ margin: 0 }}>Pour changer de salle, collez le lien d’une autre.</p>
           ) : (
             <p style={{ margin: 0 }}>
-              Un bouton « Rejoindre la visio » apparaîtra en haut de {where}, pour tous ses membres. Le lien est aussi
-              envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
+              Un bouton « Rejoindre la visio » apparaîtra en haut de {where}, pour tous ses membres. Le lien est aussi
+              envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
             </p>
           )}
           <div>
@@ -1890,7 +1890,7 @@ export function VisioDialog() {
               <p className="row-error">Ce n’est pas un lien de salle Visio (visio.numerique.gouv.fr/abc-defg-hij).</p>
             ) : (
               <p className="field-hint">
-                Pas encore de salle ?{" "}
+                Pas encore de salle ?{" "}
                 <button type="button" className="btn-link" onClick={() => openExternal(VISIO_HOME)}>
                   Créez-la sur Visio
                 </button>{" "}
@@ -1950,7 +1950,7 @@ export function BookmarkDialog() {
           {mayPin ? (
             <p style={{ margin: 0 }}>
               Le lien apparaîtra sous l’en-tête de {where}, pour tous ses membres. Il est aussi envoyé dans la
-              conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
+              conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
             </p>
           ) : (
             <PinRightsNote where={where} what="un signet" />
@@ -1979,7 +1979,7 @@ export function BookmarkDialog() {
               </p>
             ) : (
               <p className="field-hint">
-                Un document à créer ?{" "}
+                Un document à créer ?{" "}
                 {SUITE.filter((s) => s.id === "docs" || s.id === "grist").map((s, i) => (
                   <span key={s.id}>
                     {i > 0 && " ou "}
@@ -1988,7 +1988,7 @@ export function BookmarkDialog() {
                     </button>
                   </span>
                 ))}{" "}
-                s’ouvrent dans votre navigateur : copiez ensuite le lien du document ici.
+                s’ouvrent dans votre navigateur : copiez ensuite le lien du document ici.
               </p>
             )}
           </div>
@@ -2002,7 +2002,7 @@ export function BookmarkDialog() {
               value={title}
               maxLength={80}
               autoComplete="off"
-              placeholder={service ? service.item : "Ex. : Compte rendu des réunions"}
+              placeholder={service ? service.item : "Ex. : Compte rendu des réunions"}
               onChange={(e) => setTitle(e.target.value)}
             />
           </div>

@@ -42,7 +42,7 @@ export function ThreadsTab() {
       </header>
       <div className="m-scroll m-cards">
         {threads.length === 0 && (
-          <EmptyState pose="casque">Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.</EmptyState>
+          <EmptyState pose="casque">Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.</EmptyState>
         )}
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
         <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
@@ -126,7 +126,7 @@ export function AccountTab() {
         <div className="m-profile">
           <Avatar id={session.userId} name={session.displayName} size={64} avatar={session.avatar} />
           <div className="m-profile-name">{session.displayName}</div>
-          <div className="m-profile-id">{mode === "demo" ? "Mode démo : données fictives" : session.userId}</div>
+          <div className="m-profile-id">{mode === "demo" ? "Mode démo : données fictives" : session.userId}</div>
         </div>
         <div className="m-group" role="list">
           <Item icon={<IconUser size={20} />} label="Mon compte" onClick={() => openModal("account")} />
@@ -153,7 +153,7 @@ export function AccountTab() {
           />
         </div>
         <p className="m-note">
-          Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap : c’est un client Matrix qui se connecte aux serveurs
+          Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap : c’est un client Matrix qui se connecte aux serveurs
           Tchap avec votre compte.
         </p>
       </div>

@@ -137,10 +137,10 @@ test("#91 aide d'Apparence : le réglage de l'appareil où l'on est", async ({ p
   const fenetre = page.getByRole("dialog", { name: "Apparence" });
   await expect(fenetre).toBeVisible();
   if (isMobile) {
-    await expect(fenetre).toContainText(/Système » suit le réglage clair ou sombre du téléphone/);
+    await expect(fenetre).toContainText(/Système\s» suit le réglage clair ou sombre du téléphone/);
     await expect(fenetre).not.toContainText(/macOS|Windows/);
   } else {
-    await expect(fenetre).toContainText(/Système » suit le réglage clair ou sombre de (macOS|Windows)/);
+    await expect(fenetre).toContainText(/Système\s» suit le réglage clair ou sombre de (macOS|Windows)/);
   }
 });
 

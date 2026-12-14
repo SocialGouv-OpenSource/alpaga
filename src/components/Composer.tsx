@@ -470,7 +470,7 @@ export function Composer({
                 type="button"
                 className="icon-btn wide-only"
                 aria-label="Joindre un fichier (bientôt disponible)"
-                title="Pièces jointes : bientôt disponible"
+                title="Pièces jointes : bientôt disponible"
                 disabled
               >
                 <IconClip />
@@ -502,7 +502,7 @@ export function Composer({
           ) : (
             <>
               <span style={{ flex: 1 }} />
-              <span className="hint">Maj + Entrée : nouvelle ligne</span>
+              <span className="hint">Maj + Entrée : nouvelle ligne</span>
               <button
                 type="button"
                 className="btn btn-primary btn-sm btn-icon"

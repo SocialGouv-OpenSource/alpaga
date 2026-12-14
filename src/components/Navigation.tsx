@@ -136,7 +136,7 @@ function UserMenu() {
           <div className="menu-head">
             <div style={{ fontWeight: 700 }}>{session.displayName}</div>
             <div className="ellipsis" style={{ fontSize: 12, color: "var(--muted)" }}>
-              {mode === "demo" ? "Mode démo : données fictives" : session.userId}
+              {mode === "demo" ? "Mode démo : données fictives" : session.userId}
             </div>
           </div>
           <button
@@ -816,11 +816,11 @@ export function Sidebar() {
               {open && section.items.length === 0 && (
                 <div className="side-empty">
                   {section.custom
-                    ? "Section vide : rangez-y un canal avec son bouton « … »."
+                    ? "Section vide : rangez-y un canal avec son bouton « … »."
                     : !s.channels.length
                       ? "Chargement des salons…"
                       : section.add === "message"
-                        ? "Aucune conversation : « + » pour écrire à quelqu’un."
+                        ? "Aucune conversation : « + » pour écrire à quelqu’un."
                         : "Aucun canal rejoint ici."}
                 </div>
               )}
