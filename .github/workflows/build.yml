@@ -134,7 +134,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      DEPOT: gary-van-woerkens/alpaga-website
+      DEPOT: SocialGouv-OpenSource/alpaga-website
     steps:
       - name: Vérifier le secret ALPAGA_WEBSITE_TOKEN
         env:
@@ -174,7 +174,7 @@ jobs:
             - **Mac** (Apple Silicon et Intel, macOS 11 ou plus) : `Alpaga-macOS.dmg`. L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».
             - **Windows** (10 ou 11, 64 bits) : `Alpaga-Windows-x64-setup.exe`, qui s’installe sans droits d’administrateur (le `.msi` installe Alpaga pour tout le poste et demande ces droits). L’installateur n’est pas signé : dans l’avertissement de SmartScreen, cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
 
-            Site : https://gary-van-woerkens.github.io/alpaga-website/
+            Site : https://socialgouv-opensource.github.io/alpaga-website/
         run: |
           # Un brouillon existant (job relancé) : on remplace ses fichiers. Une version déjà
           # publiée : on n'y touche pas.

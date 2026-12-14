@@ -1,6 +1,6 @@
 # Notes de version
 
-Ce qui change pour vous, agents, à chaque version d’Alpaga. Les versions se téléchargent sur le [site d’Alpaga](https://gary-van-woerkens.github.io/alpaga-website/).
+Ce qui change pour vous, agents, à chaque version d’Alpaga. Les versions se téléchargent sur le [site d’Alpaga](https://socialgouv-opensource.github.io/alpaga-website/).
 
 <!--
 Pour les contributeurs : aucune PR ne modifie ce fichier. Une PR qui change ce

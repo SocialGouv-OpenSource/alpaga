@@ -73,7 +73,7 @@ Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation pa
 
 ## Installer une version de test
 
-Les installateurs se téléchargent sur le [site d’Alpaga](https://gary-van-woerkens.github.io/alpaga-website/) ou sur la [page des versions](https://github.com/gary-van-woerkens/alpaga-website/releases) du dépôt public `alpaga-website`, sans compte GitHub.
+Les installateurs se téléchargent sur le [site d’Alpaga](https://socialgouv-opensource.github.io/alpaga-website/) ou sur la [page des versions](https://github.com/SocialGouv-OpenSource/alpaga-website/releases) du dépôt public `alpaga-website`, sans compte GitHub.
 
 Les nouveautés de chaque version sont décrites dans les [notes de version](CHANGELOG.md).
 
@@ -272,7 +272,7 @@ Les installateurs ne sont **pas signés** par un certificat. L’app Mac est sig
 
 ## Publier une version
 
-Les installateurs sont publiés dans le dépôt public [`alpaga-website`](https://github.com/gary-van-woerkens/alpaga-website), celui du site ; le dépôt `alpaga` reste privé et n’a pas de versions. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour Windows. Si elle réussit, le job `publication` crée dans `alpaga-website` une version en brouillon, invisible du public, avec `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. L’app Mac se construit sur un Mac : `outils/version-mac.sh` ajoute `Alpaga-macOS.dmg` au brouillon.
+Les installateurs sont publiés dans le dépôt public [`alpaga-website`](https://github.com/SocialGouv-OpenSource/alpaga-website), celui du site ; le dépôt `alpaga` reste privé et n’a pas de versions. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour Windows. Si elle réussit, le job `publication` crée dans `alpaga-website` une version en brouillon, invisible du public, avec `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. L’app Mac se construit sur un Mac : `outils/version-mac.sh` ajoute `Alpaga-macOS.dmg` au brouillon.
 
 ### Une fois pour toutes : le jeton de publication
 
@@ -280,14 +280,14 @@ Le jeton que GitHub donne au workflow (`GITHUB_TOKEN`) n’écrit que dans le d�
 
 1. Créer le jeton sur GitHub : Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token (https://github.com/settings/personal-access-tokens/new).
    - Nom : par exemple « Alpaga, publication des versions ».
-   - Resource owner : `gary-van-woerkens`.
+   - Resource owner : `SocialGouv-OpenSource`.
    - Expiration : au choix. À l’échéance, régénérer le jeton et refaire l’étape 2.
-   - Repository access : « Only select repositories », puis `gary-van-woerkens/alpaga-website`.
+   - Repository access : « Only select repositories », puis `SocialGouv-OpenSource/alpaga-website`.
    - Permissions : **Contents** en « Read and write ». Metadata, en lecture seule, s’ajoute d’office.
 2. Copier le jeton, puis le ranger dans le secret, avec `gh` connecté au compte propriétaire du dépôt. La commande demande la valeur sans l’afficher :
 
    ```bash
-   gh secret set ALPAGA_WEBSITE_TOKEN -R gary-van-woerkens/alpaga
+   gh secret set ALPAGA_WEBSITE_TOKEN -R SocialGouv-OpenSource/alpaga
    ```
 
 Sans ce secret, le job `publication` échoue avec un message qui le dit. Les installateurs sont alors déjà construits : créer le secret, puis « Re-run failed jobs » ne relance que la publication.
@@ -339,7 +339,7 @@ Par exemple, pour la version 0.2.0 :
 
 4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs du brouillon et les builds de test du téléphone : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
 
-5. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/gary-van-woerkens/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
+5. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/SocialGouv-OpenSource/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
 
 Les liens du site (`releases/latest/download/…`) mènent à la dernière version **publiée** : jamais à un brouillon ni à une préversion (« Set as a pre-release »). Tant que le brouillon n’est pas publié, ils restent sur la version précédente, ou ne mènent à rien avant la première.
 
