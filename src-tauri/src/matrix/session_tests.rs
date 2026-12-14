@@ -35,6 +35,7 @@ use url::Url;
 use super::{Host, MatrixService, URL_SCHEME, antivirus::Verdict};
 use crate::{
     model::SessionState,
+    notifications::Unread,
     storage::{StoredSession, random_hex},
 };
 
@@ -52,8 +53,8 @@ struct Seen {
     locked: AtomicBool,
     /// Fichiers montrés dans leur dossier.
     revealed: Mutex<Vec<PathBuf>>,
-    /// Comptes reçus par la pastille, dans l'ordre.
-    badges: Mutex<Vec<u32>>,
+    /// Non-lus reçus par la pastille, dans l'ordre.
+    badges: Mutex<Vec<Unread>>,
     /// Pastille bloquée, comme un fil principal occupé : elle attend qu'on la libère.
     badge_held: (Mutex<bool>, Condvar),
 }
@@ -105,10 +106,10 @@ impl Host for FakeHost {
         Ok(())
     }
 
-    fn set_badge(&self, count: u32) {
+    fn set_badge(&self, unread: Unread) {
         let (held, released) = &self.seen.badge_held;
         let _held = released.wait_while(held.lock().unwrap(), |held| *held).unwrap();
-        self.seen.badges.lock().unwrap().push(count);
+        self.seen.badges.lock().unwrap().push(unread);
     }
 }
 
@@ -182,8 +183,8 @@ impl Bench {
         released.notify_all();
     }
 
-    /// Comptes reçus par la pastille, dans l'ordre.
-    pub(super) fn badges(&self) -> Vec<u32> {
+    /// Non-lus reçus par la pastille, dans l'ordre.
+    pub(super) fn badges(&self) -> Vec<Unread> {
         self.seen.badges.lock().unwrap().clone()
     }
 

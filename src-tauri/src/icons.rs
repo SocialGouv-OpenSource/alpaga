@@ -1,6 +1,7 @@
 //! Petites icônes : la pastille de la barre des tâches de Windows, dessinée à
 //! la volée, et l'alpaga de la barre des menus du Mac et de la zone de
-//! notification de Windows.
+//! notification de Windows. Avec un point, l'un et l'autre disent « des
+//! messages non lus » (#358).
 //!
 //! L'alpaga vient des icônes du site (dépôt `alpaga-website`, `icones/bureau/tray/`,
 //! #380), en images brutes RGBA (pas de décodeur PNG à embarquer) ; les PNG
@@ -84,6 +85,19 @@ pub fn count_badge(count: u32) -> Image<'static> {
     Image::new_owned(rgba, SIZE, SIZE)
 }
 
+/// Point rouge cerclé de blanc, sans nombre, posé sur le bouton d'Alpaga dans
+/// la barre des tâches de Windows : des messages non lus, sans mention ni
+/// message privé (#358).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn dot_badge() -> Image<'static> {
+    const SIZE: u32 = 32;
+    let mut rgba = vec![0; (SIZE * SIZE * 4) as usize];
+    let center = SIZE as f32 / 2.0;
+    paint(&mut rgba, SIZE, SIZE, WHITE, |x, y| disc(x, y, center, center, 11.0));
+    paint(&mut rgba, SIZE, SIZE, RED, |x, y| disc(x, y, center, center, 8.5));
+    Image::new_owned(rgba, SIZE, SIZE)
+}
+
 /// L'icône près de l'horloge, avec un point rouge en bas à droite : messages
 /// en attente (Windows).
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -98,12 +112,29 @@ pub fn with_dot(base: &Image<'_>) -> Image<'static> {
     Image::new_owned(rgba, width, height)
 }
 
+/// Taille des deux dessins de la barre des menus, en pixels : 16 × 22 pt,
+/// nets sur Retina.
+///
+/// Pour changer de dessin (#358) : remplacer `icons/tray/menu-bar-32x44.rgba`
+/// et `icons/tray/menu-bar-dot-32x44.rgba`, sans et avec point, en RGBA brut,
+/// noir sur transparent (image « template » : le Mac la met à la couleur de la
+/// barre). Les PNG voisins servent à les regarder. Pour une autre taille,
+/// changer ces fichiers et cette constante, rien d'autre.
+const MENU_BAR_SIZE: (u32, u32) = (32, 44);
+
 /// L'alpaga de profil, en noir sur transparent : le Mac l'adapte au thème de
-/// la barre des menus. 32 × 44 px pour 16 × 22 pt, nets sur Retina ; la
-/// silhouette fait environ 16 pt de haut.
+/// la barre des menus. La silhouette fait environ 16 pt de haut.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn menu_bar() -> Image<'static> {
-    Image::new(include_bytes!("../icons/tray/menu-bar-32x44.rgba"), 32, 44)
+    Image::new(include_bytes!("../icons/tray/menu-bar-32x44.rgba"), MENU_BAR_SIZE.0, MENU_BAR_SIZE.1)
+}
+
+/// L'alpaga de la barre des menus avec un point en haut à droite : des
+/// messages non lus, sans mention ni message privé (#358). Dessiné par DESIGN
+/// (`icons/tray/menu-bar-dot-32x44.png`), même format que [`menu_bar`].
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn menu_bar_dot() -> Image<'static> {
+    Image::new(include_bytes!("../icons/tray/menu-bar-dot-32x44.rgba"), MENU_BAR_SIZE.0, MENU_BAR_SIZE.1)
 }
 
 /// L'alpaga en blanc sur la tuile violette de l'icône, près de l'horloge :
@@ -124,9 +155,36 @@ mod tests {
     /// Les images brutes ont bien la taille annoncée.
     #[test]
     fn raw_icons_match_their_size() {
-        for icon in [menu_bar(), tray(false), tray(true)] {
+        for icon in [menu_bar(), menu_bar_dot(), tray(false), tray(true), dot_badge()] {
             assert_eq!(icon.rgba().len(), (icon.width() * icon.height() * 4) as usize);
         }
+    }
+
+    /// Les deux dessins de la barre des menus, quels qu'ils soient : même
+    /// taille, noir sur transparent (image « template »), et distincts. Rien
+    /// d'autre n'est imposé, pour qu'un nouveau dessin les remplace sans
+    /// toucher au code (#358).
+    #[test]
+    fn menu_bar_icons_are_templates() {
+        let (plain, dot) = (menu_bar(), menu_bar_dot());
+        assert_eq!((dot.width(), dot.height()), (plain.width(), plain.height()));
+        for icon in [&plain, &dot] {
+            for (i, pixel) in icon.rgba().chunks(4).enumerate() {
+                let (x, y) = (i as u32 % icon.width(), i as u32 / icon.width());
+                assert!(pixel[3] == 0 || pixel[..3] == [0, 0, 0], "pixel ({x}, {y}) ni noir ni transparent");
+            }
+        }
+        assert_ne!(plain.rgba(), dot.rgba(), "le point ne se voit pas");
+    }
+
+    /// Le point de la barre des tâches : rouge au centre, transparent aux coins.
+    #[test]
+    fn dot_badge_is_a_red_dot() {
+        let icon = dot_badge();
+        let pixel = |x: u32, y: u32| &icon.rgba()[((y * icon.width() + x) * 4) as usize..][..4];
+        assert_eq!(pixel(16, 16), &[RED[0], RED[1], RED[2], 255]);
+        assert_eq!(pixel(0, 0)[3], 0);
+        assert_eq!(pixel(31, 31)[3], 0);
     }
 
     /// Écrit les icônes en RGBA brut dans `$ALPAGA_ICON_DUMP`, pour les
@@ -139,6 +197,8 @@ mod tests {
             ("badge-3", count_badge(3)),
             ("badge-12", count_badge(12)),
             ("menu-bar", menu_bar()),
+            ("menu-bar-dot", menu_bar_dot()),
+            ("dot-badge", dot_badge()),
             ("dot", with_dot(&base)),
             ("tray", tray(false)),
             ("tray-dot", with_dot(&tray(false))),
