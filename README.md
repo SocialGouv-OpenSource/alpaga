@@ -206,19 +206,10 @@ Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri 
 Une fois pour toutes :
 
 - dans Xcode, Réglages, Comptes : se connecter avec un identifiant Apple membre de l’équipe « Fabrique numerique des ministeres sociaux » (76GBKHVK25). Le premier build crée alors l’identifiant `fr.gouv.social.alpaga`, le certificat « Apple Distribution » et le profil de l’app ;
-- dans App Store Connect, Apps, « + », Nouvelle app : iOS, identifiant de lot `fr.gouv.social.alpaga`. Créer l’app demande le rôle Admin ou Gestionnaire d’apps.
+- dans App Store Connect, Apps, « + », Nouvelle app : iOS, identifiant de lot `fr.gouv.social.alpaga`. Créer l’app demande le rôle Admin ou Gestionnaire d’apps ;
+- les secrets de signature de la CI : voir « Une fois pour toutes : les secrets de signature », dans « Publier une version ».
 
-À chaque version, augmenter `bundleVersion` dans `src-tauri/tauri.ios.conf.json` (l’App Store refuse deux builds de même numéro), puis :
-
-```bash
-npm run tauri ios build -- --export-method app-store-connect
-```
-
-L’archive est dans `src-tauri/gen/apple/build/alpaga_iOS.xcarchive` et l’`.ipa` dans `src-tauri/gen/apple/build/arm64/`. Pour l’envoyer avec le compte connecté dans Xcode :
-
-```bash
-xcodebuild -exportArchive -archivePath src-tauri/gen/apple/build/alpaga_iOS.xcarchive -exportOptionsPlist src-tauri/ExportOptions.upload.plist -exportPath src-tauri/gen/apple/build/upload -allowProvisioningUpdates
-```
+À chaque version, augmenter `bundleVersion` dans `src-tauri/tauri.ios.conf.json` : l’App Store refuse deux builds de même numéro. Le tag `v*` lance alors le job `ios` de `build.yml`, qui construit l’archive signée et l’envoie sur TestFlight. Rien ne se construit sur un Mac.
 
 Le build apparaît dans App Store Connect, onglet TestFlight, après quelques minutes de traitement. Il faut alors répondre à la question sur le chiffrement : l’app chiffre les messages (Olm et Megolm, algorithmes standard).
 
@@ -237,19 +228,13 @@ Une fois pour toutes, dans un terminal où `JAVA_HOME` est défini comme pour co
 mkdir -p ~/.alpaga && "$JAVA_HOME/bin/keytool" -genkeypair -keystore ~/.alpaga/signature-android.p12 -storetype PKCS12 -alias alpaga -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Alpaga, O=Fabrique numerique des ministeres sociaux, C=FR"
 ```
 
-keytool demande le mot de passe de la clé. Le ranger ensuite dans le trousseau de macOS, où le script de version le lit sans l’afficher :
+keytool demande le mot de passe de la clé. Le ranger ensuite dans le trousseau de macOS, d’où il passe dans un secret de GitHub sans être affiché (voir « Une fois pour toutes : les secrets de signature », dans « Publier une version ») :
 
 ```bash
 security add-generic-password -s "Alpaga Android" -a signature -w
 ```
 
-À chaque version, depuis une copie propre au commit du tag :
-
-```bash
-outils/version-android.sh v0.2.0
-```
-
-Le script construit l’APK des téléphones 64 bits (arm64-v8a), signé, puis vérifie sa signature, sa version et son architecture. Il donne son emplacement, l’empreinte SHA-256 du certificat (la même à chaque version) et celle du fichier. Il ne publie rien : joindre l’APK aux versions publiées, ou passer par Google Play, reste à décider.
+À chaque version, le tag `v*` lance le job `android` de `build.yml`. Il construit l’APK des téléphones 64 bits (arm64-v8a), signé par cette clé, puis vérifie sa signature, sa version et son architecture (`outils/verifier-apk.sh`). Il donne l’empreinte SHA-256 du certificat (la même à chaque version) et celle du fichier. L’APK est joint à l’exécution (artefact `alpaga-android`) ; il n’est pas publié : le joindre aux versions publiées, ou passer par Google Play, reste à décider.
 
 ## Construire les installateurs
 
@@ -269,7 +254,7 @@ APPLE_SIGNING_IDENTITY="Apple Development: Prénom Nom (ÉQUIPE)" npm run tauri 
 
 Un certificat « Apple Development » s’obtient avec un identifiant Apple, depuis Xcode (Réglages, Comptes, Gérer les certificats). Il ne sert qu’au développement : pour distribuer l’app, il faut un Developer ID et la notarisation.
 
-Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows, et le `.dmg` universel pour Mac (Apple Silicon et Intel). Pour une version (tag `v*`), il construit les deux. Sur demande, depuis l’onglet Actions (« Run workflow »), il construit `windows`, `macos` ou `toutes`. Ni les PR ni les push sur `main` ne le lancent. Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Les installateurs sont joints à l’exécution, onglet « Artifacts ». Le job `macos` vérifie le `.dmg` (`outils/verifier-dmg.sh`) : signature ad hoc, deux architectures, version, macOS 11 au minimum. Pour une version, le job `publication` dépose aussi les installateurs dans une version en brouillon du dépôt public `alpaga-website`.
+Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows, et le `.dmg` universel pour Mac (Apple Silicon et Intel), ainsi que l’APK Android et l’app iPhone (voir « Version mobile »). Pour une version (tag `v*`), il construit tout. Sur demande, depuis l’onglet Actions (« Run workflow »), il construit `windows`, `macos`, `android`, `ios` ou `toutes` ; Android et iPhone s’y construisent alors sans signature. Ni les PR ni les push sur `main` ne le lancent. Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Les installateurs sont joints à l’exécution, onglet « Artifacts ». Le job `macos` vérifie le `.dmg` (`outils/verifier-dmg.sh`) : signature ad hoc, deux architectures, version, macOS 11 au minimum. Pour une version, le job `publication` dépose aussi les installateurs dans une version en brouillon du dépôt public `alpaga-website`.
 
 Les installateurs ne sont **pas signés** par un certificat. L’app Mac est signée « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`), par le workflow : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper et Windows SmartScreen affichent donc un avertissement (voir « Installer une version de test »). La signature Developer ID et la notarisation viendront plus tard, avec le compte Apple Developer de la DNUM ; pour Windows, il faudra un certificat de signature de code.
 
@@ -295,6 +280,34 @@ Le jeton que GitHub donne au workflow (`GITHUB_TOKEN`) n’écrit que dans le d�
 
 Sans ce secret, le job `publication` échoue avec un message qui le dit. Les installateurs sont alors déjà construits : créer le secret, puis « Re-run failed jobs » ne relance que la publication.
 
+### Une fois pour toutes : les secrets de signature
+
+Les jobs `ios` et `android` de `build.yml` signent les versions avec des secrets que l’utilisateur crée et range lui-même : personne d’autre n’en voit la valeur. Ils ne servent qu’aux tags `v*`. Le mieux est de les ranger dans un environnement `versions`, réservé à ces tags : Settings > Environments > New environment `versions`, puis « Deployment branches and tags » > « Selected branches and tags », avec la règle de tag `v*`. Une PR ou une branche ne peut alors pas les lire. Sans cet environnement, retirer `--env versions` des commandes.
+
+| Secret | Contenu | Où l’obtenir |
+| --- | --- | --- |
+| `IOS_CERTIFICATE` | certificat « Apple Distribution » de l’équipe 76GBKHVK25, avec sa clé privée : `.p12`, en base64 | Trousseaux d’accès > Mes certificats > Exporter. S’il manque : Xcode > Réglages > Comptes > Gérer les certificats > « + » (rôle Admin) |
+| `IOS_CERTIFICATE_PASSWORD` | mot de passe de ce `.p12` | choisi à l’export |
+| `IOS_MOBILE_PROVISION` | profil « App Store Connect » de `fr.gouv.social.alpaga`, lié à ce certificat, en base64 | developer.apple.com > Profiles > « + » |
+| `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_PRIVATE_KEY` | Key ID, Issuer ID et fichier `.p8` d’une clé d’API App Store Connect, accès « Developer » | App Store Connect > Utilisateurs et accès > Intégrations > « + » (rôle Admin ; le `.p8` ne se télécharge qu’une fois) |
+| `ANDROID_KEYSTORE` | la clé Android (voir « Android : version de test signée »), en base64 | `~/.alpaga/signature-android.p12` |
+| `ANDROID_KEYSTORE_PASSWORD` | son mot de passe | le trousseau de macOS (« Alpaga Android ») |
+
+Chaque commande lit la valeur sur l’entrée standard, ou la demande sans l’afficher :
+
+```bash
+base64 -i certificat.p12 | gh secret set IOS_CERTIFICATE --env versions -R SocialGouv-OpenSource/alpaga
+gh secret set IOS_CERTIFICATE_PASSWORD --env versions -R SocialGouv-OpenSource/alpaga
+base64 -i profil.mobileprovision | gh secret set IOS_MOBILE_PROVISION --env versions -R SocialGouv-OpenSource/alpaga
+gh secret set APPLE_API_KEY --env versions -R SocialGouv-OpenSource/alpaga
+gh secret set APPLE_API_ISSUER --env versions -R SocialGouv-OpenSource/alpaga
+gh secret set APPLE_API_PRIVATE_KEY --env versions -R SocialGouv-OpenSource/alpaga < AuthKey_CLE.p8
+base64 -i ~/.alpaga/signature-android.p12 | gh secret set ANDROID_KEYSTORE --env versions -R SocialGouv-OpenSource/alpaga
+security find-generic-password -s "Alpaga Android" -a signature -w | gh secret set ANDROID_KEYSTORE_PASSWORD --env versions -R SocialGouv-OpenSource/alpaga
+```
+
+Le certificat et le profil durent un an. Il faut les refaire à l’échéance, ou quand l’app gagne une capacité, par exemple les notifications push. Sans ces secrets, les jobs `ios` et `android` d’un tag échouent avec un message qui le dit. La publication de Windows et de Mac n’en dépend pas.
+
 ### À chaque version
 
 Par exemple, pour la version 0.2.0 :
@@ -306,7 +319,7 @@ Par exemple, pour la version 0.2.0 :
    cargo update --workspace --manifest-path src-tauri/Cargo.toml
    ```
 
-   La première commande change `package.json` et `package-lock.json` ; la seconde reporte la version de `src-tauri/Cargo.toml` dans `src-tauri/Cargo.lock`, sans toucher aux dépendances.
+   La première commande change `package.json` et `package-lock.json` ; la seconde reporte la version de `src-tauri/Cargo.toml` dans `src-tauri/Cargo.lock`, sans toucher aux dépendances. Augmenter aussi `bundleVersion` dans `src-tauri/tauri.ios.conf.json` : l’App Store refuse deux builds de même numéro.
 
    Dans `CHANGELOG.md`, la section « À venir » prend le titre « 0.2.0 — » suivi de la date, avec les lignes « Pour les agents » des fusions faites depuis la version précédente ; une nouvelle section « À venir », vide, s’ouvre au-dessus. Ces lignes se retrouvent ainsi :
 
@@ -322,7 +335,7 @@ Par exemple, pour la version 0.2.0 :
    cargo audit --file src-tauri/Cargo.lock
    ```
 
-   Tout doit passer avant le tag, qui lance les builds Windows et Mac (de 45 à 60 minutes). `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag et le pousser :
+   Tout doit passer avant le tag, qui lance les builds de toutes les plateformes (de 45 à 60 minutes). `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag et le pousser :
 
    ```bash
    git tag v0.2.0
@@ -331,9 +344,9 @@ Par exemple, pour la version 0.2.0 :
 
    Le workflow vérifie d’abord que le tag correspond à la version de `src-tauri/tauri.conf.json` ; sinon, il s’arrête avant de construire.
 
-3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows` et `macos` construisent les installateurs, `macos` vérifie le `.dmg`, puis `publication` les dépose dans le brouillon. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent.
+3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows` et `macos` construisent les installateurs, `macos` vérifie le `.dmg`, puis `publication` les dépose dans le brouillon. Le job `ios` envoie l’app sur TestFlight, où elle apparaît après quelques minutes de traitement. Le job `android` joint l’APK signé à l’exécution (artefact `alpaga-android`). Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent.
 
-4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs du brouillon et les builds de test du téléphone : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
+4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs du brouillon, le build de TestFlight et l’APK de l’exécution : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
 
 5. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions d’alpaga-website](https://github.com/SocialGouv-OpenSource/alpaga-website/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ». La publication crée le tag `v0.2.0` dans `alpaga-website`.
 
