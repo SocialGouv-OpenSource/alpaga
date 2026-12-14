@@ -4,7 +4,7 @@
 //! déconnexion. Sur le banc d'essai de `session_tests` : faux hôte, et faux
 //! serveur Matrix quand il faut un client.
 
-use std::sync::atomic::Ordering;
+use std::{sync::atomic::Ordering, time::Duration};
 
 use matrix_sdk::{
     encryption::{VerificationState, recovery::RecoveryState},
@@ -140,6 +140,18 @@ async fn rien_ne_survit_a_la_deconnexion() {
     assert_eq!(shown(&bench), "non vérifiée", "rien de la session précédente");
 }
 
+/// Description de la clé du coffre : vecteur d'initialisation et code
+/// d'authentification, qui permettent de reconnaître la bonne clé.
+fn key_description() -> SecretStorageKeyEventContent {
+    SecretStorageKeyEventContent::new(
+        KEY_ID.into(),
+        SecretStorageEncryptionAlgorithm::V1AesHmacSha2(SecretStorageV1AesHmacSha2Properties::new(
+            Some(Base64::parse(KEY_IV).unwrap()),
+            Some(Base64::parse(KEY_MAC).unwrap()),
+        )),
+    )
+}
+
 /// Le faux serveur, avec un coffre de secrets : sa clé par défaut et la
 /// description de celle-ci, mais aucun secret dedans. Une donnée de compte
 /// absente reçoit un 404 `M_NOT_FOUND`, comme de Synapse. Pas de sauvegarde
@@ -149,14 +161,7 @@ async fn server_with_secret_storage() -> MatrixMockServer {
     server.mock_versions().ok().mount().await;
     let me = UserId::parse(user_id()).unwrap();
     server.mock_get_default_secret_storage_key().ok(&me, KEY_ID).mount().await;
-    let description = SecretStorageKeyEventContent::new(
-        KEY_ID.into(),
-        SecretStorageEncryptionAlgorithm::V1AesHmacSha2(SecretStorageV1AesHmacSha2Properties::new(
-            Some(Base64::parse(KEY_IV).unwrap()),
-            Some(Base64::parse(KEY_MAC).unwrap()),
-        )),
-    );
-    server.mock_get_secret_storage_key().ok(&me, &description).mount().await;
+    server.mock_get_secret_storage_key().ok(&me, &key_description()).mount().await;
     Mock::given(method("GET"))
         .and(path_regex("/account_data/"))
         .respond_with(
@@ -219,4 +224,49 @@ async fn bonne_cle_sans_cle_de_signature() {
     assert!(service.stop_asking_recovery.load(Ordering::Relaxed), "la clé juste est encore demandée");
     assert_eq!(shown(&bench), "non vérifiée", "session affichée vérifiée sans être signée (#325)");
     assert!(!service.verified_here.load(Ordering::Relaxed), "tenue pour vérifiée ici");
+}
+
+/// La session prend fin pendant que le serveur répond à la clé (jeton refusé,
+/// par exemple). La réponse, arrivée après la déconnexion, ne rouvre pas la
+/// session, et rien n'en passe à la suivante : sa clé sera demandée.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cle_arrivee_apres_la_deconnexion() {
+    let server = server_with_secret_storage().await;
+    // La description de la clé, lue par `recover`, n'arrive qu'après la
+    // déconnexion. Si la déconnexion durait plus longtemps, l'essai passerait
+    // sans rien prouver, mais n'échouerait pas à tort.
+    let key_path = format!("/account_data/m.secret_storage.key.{KEY_ID}");
+    Mock::given(method("GET"))
+        .and(path_regex(format!("{key_path}$")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(key_description()).set_delay(Duration::from_secs(2)))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    let bench = open_session(&server).await;
+    let service = bench.service.clone();
+    let recovering = tokio::spawn({
+        let service = service.clone();
+        async move { service.recover(RECOVERY_KEY.into()).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !server
+            .server()
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|r| r.url.path().ends_with(&key_path))
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("la clé n'a jamais été envoyée");
+
+    service.clone().logout().await.unwrap();
+    assert_eq!(shown(&bench), "déconnectée");
+    let _ = recovering.await.unwrap();
+    assert_eq!(shown(&bench), "déconnectée", "session rouverte par la réponse");
+    assert!(!service.stop_asking_recovery.load(Ordering::Relaxed), "la session suivante ne demandera pas la clé");
+    assert!(!service.verified_here.load(Ordering::Relaxed), "la session suivante passera pour vérifiée");
 }
