@@ -746,6 +746,13 @@ button:disabled {
 .side-jump:hover {
   border-color: var(--side-field-line-hover);
 }
+/* Colonne étroite : le libellé tient sur une ligne, coupé au besoin. */
+.side-jump > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .side-jump kbd {
   font-family: inherit;
   font-size: 11px;
@@ -1302,6 +1309,11 @@ button.head-members.on {
   width: 30px;
   height: 30px;
 }
+/* Premier message après le repère « Nouveaux messages » (#358) : sa barre reste dans le
+   message, sans cacher l'étiquette du repère. */
+.new-line + .msg .acts {
+  top: 2px;
+}
 .acts .icon-btn.on {
   color: var(--link);
 }
@@ -1583,6 +1595,9 @@ button.head-members.on {
   border: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
+  /* Pas de mot coupé en plein milieu (« Responsabl/e ») : un tableau trop large défile
+     dans son cadre. */
+  overflow-wrap: normal;
 }
 .md th {
   background: var(--chip);
