@@ -357,8 +357,11 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
     refocusRow = null;
     more.current?.focus();
   }, [c.id]);
-  const unread = c.unread || c.invited;
-  const count = c.invited ? 0 : (c.unreadCount ?? 0);
+  // Canal en sourdine (#391), comme dans Mattermost : en retrait, sans gras, sans nombre ni
+  // point, même non lu. Seule la pastille rouge de ses mentions se montre.
+  const quiet = c.notify === "mute" && !c.invited;
+  const unread = !quiet && (c.unread || c.invited);
+  const count = quiet || c.invited ? 0 : (c.unreadCount ?? 0);
   // Salon lu : en retrait, pour que les non-lus ressortent d'un coup d'œil (#358).
   const classes = [
     "srow",

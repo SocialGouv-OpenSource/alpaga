@@ -17,6 +17,8 @@ export function channelRowLabel(c: Channel, external: boolean | null): string {
   if (c.notify === "mute") parts.push("notifications coupées");
   if (c.invited) parts.push("invitation à rejoindre");
   else if (c.mentions > 0) parts.push(plural(c.mentions, "mention", "mentions"));
+  // En sourdine (#391) : la rangée ne dit ni nombre ni « non lu », comme elle ne les montre pas.
+  else if (c.notify === "mute") return parts.join(", ");
   else if (c.unreadCount) parts.push(plural(c.unreadCount, "non lu", "non lus"));
   else if (c.unread) parts.push("non lu");
   return parts.join(", ");
