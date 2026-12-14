@@ -1,10 +1,11 @@
 //! Petites icônes : la pastille de la barre des tâches de Windows, dessinée à
-//! la volée, et l'alpaga de profil de la barre des menus du Mac et de la zone
-//! de notification de Windows. Avec un point, l'un et l'autre disent « des
+//! la volée, et l'alpaga de la barre des menus du Mac et de la zone de
+//! notification de Windows. Avec un point, l'un et l'autre disent « des
 //! messages non lus » (#358).
 //!
-//! L'alpaga vient de `icons/tray/profil.svg`, rendu en images brutes RGBA
-//! (pas de décodeur PNG à embarquer) ; les PNG voisins servent à les regarder.
+//! L'alpaga vient des icônes du site (dépôt `alpaga-website`, `icones/bureau/tray/`,
+//! #380), en images brutes RGBA (pas de décodeur PNG à embarquer) ; les PNG
+//! voisins servent à les regarder.
 
 use tauri::image::Image;
 

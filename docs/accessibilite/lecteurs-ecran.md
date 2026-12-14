@@ -20,7 +20,8 @@ Copier les cases d’une plateforme dans le ticket de la version, puis cocher. U
   - l’ordre du focus, sans piège ;
   - un focus visible en clair et en sombre ;
   - dans les fenêtres, les menus et le panneau de droite, le focus entre, reste, puis revient au bouton qui les a ouverts ;
-- **le téléphone** : l’onglet courant est signalé, et les feuilles ont un nom et un bouton « Annuler ».
+- **le téléphone** : l’onglet courant est signalé, et les feuilles ont un nom et un bouton « Annuler » ;
+- **les nouveautés revues dans #315** : dans le tiroir des équipes, le focus va sur l’équipe affichée, y reste, puis revient au bouton ; le sélecteur d’emoji se parcourt au clavier et annonce le nombre d’emojis trouvés ; « Réagir » rend le focus à son bouton.
 
 Ce que ces essais ne savent pas : ce que prononce le lecteur d’écran, ses gestes, l’annonce d’un vrai message qui arrive, et la vraie app (WKWebView, WebView2, Android WebView). C’est l’objet de ce protocole.
 
@@ -31,7 +32,7 @@ L’[auto-évaluation RGAA](audit-rgaa.md) recense les autres écarts connus ; u
 ## Préparation
 
 - Le compte de test et le second compte de la recette. Avec le second, sur Tchap web, écrire dans le canal ouvert pour essayer les annonces.
-- Un canal de test avec quelques messages, dont un fil et une mention du compte de test.
+- Un canal de test avec quelques messages, dont un fil et une mention du compte de test. Le second compte y envoie aussi, depuis Tchap web, une image, un PDF et le fichier de test EICAR, que l’antivirus de Tchap refuse.
 - Le lecteur d’écran en français, à son débit habituel.
 
 **Ce qu’on entend ne se compare pas mot pour mot** : chaque lecteur d’écran a ses tournures. On vérifie que l’information y est (le nom, le rôle, l’état), dans un ordre qui a du sens.
@@ -56,6 +57,10 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
    - La rangée est lue avec son état : « équipe-produit, sur invitation, 2 mentions », « annonces, non lu ».
    - Sur le bureau, le canal s’ouvre et le focus va dans sa zone de saisie (« Message dans #canal »).
    - Sur le téléphone, avec #170 : le curseur se pose sur le titre du canal, et la liste du dessous n’est plus lue.
+   - Sur le téléphone, le tiroir des équipes (#277) :
+     - le bouton « Équipes », à gauche de l’en-tête, dit qu’il ouvre une fenêtre, et ce qui attend ailleurs : « Équipes, 2 mentions dans les autres équipes » ;
+     - l’activer ouvre la fenêtre « Équipes » : le curseur se pose sur l’équipe affichée, signalée comme choisie, et la liste annonce son nombre d’équipes. Chaque équipe est lue avec ses mentions ou ses non-lus ;
+     - choisir une équipe ferme la fenêtre et rend le curseur au bouton. Noter si le geste Échap la ferme aussi. Le glissement vers la droite, qui ouvre le tiroir sans lecteur d’écran, n’est pas nécessaire.
 4. **Lire les messages.**
    - Pour chaque message : l’auteur, l’heure, puis le texte. Sur le bureau viennent ensuite ses actions : trois réactions rapides (« Réagir 👍 »…), « Réagir », « Répondre dans le fil », « Plus d’actions »…
    - Bureau, au clavier (#133) : la liste des messages est un seul arrêt de Tab.
@@ -64,18 +69,33 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
      - Tab entre dans les actions du message, puis va à la zone de saisie. Échap masque d’abord la barre d’actions, puis rend le focus à la zone de saisie.
      - Même chose dans un fil, message racine compris ; Échap n’y ferme pas le fil.
    - Une réaction est lue avec son nombre et la vôtre : « 👍 : 3 personnes », « 👍 : vous et 2 autres personnes ». « Réagir » ouvre la fenêtre « Réagir avec un emoji » ; Échap la ferme et rend le focus au bouton (#299).
+   - Qui a réagi (#300) : la description de la réaction le dit, après son nom (« Julie Moreau, Karim Benali et vous avez réagi avec ✅ »). Au téléphone, toucher deux fois et maintenir sur la réaction ouvre la feuille « Qui a réagi » ; « Fermer » la ferme. Noter si TalkBack lit la description.
    - Les avatars ne sont pas lus. Les lecteurs se lisent en une phrase, par exemple « Lu par Prénom Nom, Prénom Nom, Prénom Nom et 2 autres personnes ».
+   - Une image ou un fichier reçus (#210), envoyés par le second compte depuis Tchap web :
+     - pendant l’analyse de l’antivirus de Tchap, on lit « Analyse antivirus… » ;
+     - une image est lue par son nom de fichier, puis « plan.png · 86 Ko » ;
+     - un fichier est lu par son nom, puis son type et sa taille : « rapport.pdf », « PDF · 120 Ko » ;
+     - un fichier refusé, par exemple le fichier de test EICAR : son nom, puis « Bloqué par l’antivirus de Tchap ».
 5. **Envoyer un message.** Écrire, puis Entrée (bureau) ou « Envoyer » (téléphone). Le message part et la zone de saisie se vide. Votre propre message n’est pas annoncé.
+   - Le bouton « Insérer un emoji », dans la zone de saisie, ouvre la fenêtre « Emoji » (#275) :
+     - le curseur va dans le champ « Rechercher un emoji » ;
+     - les flèches passent d’un emoji à l’autre, chacun lu par son nom, par exemple « pouce vers le haut » ;
+     - taper « pouce » annonce le nombre d’emojis trouvés, par exemple « 3 emojis trouvés » ;
+     - Entrée insère l’emoji ; Échap ferme la fenêtre et rend le focus à la zone de saisie.
+
+     Sur le téléphone, le curseur n’entre pas encore dans la fenêtre à son ouverture : c’est l’écart connu #320, que corrige #324. Noter ce qu’on entend.
+   - Taper `:pou` dans la zone de saisie ouvre la liste « Emojis » au-dessus d’elle (#286). Les flèches la parcourent, chaque emoji lu par son nom, et Entrée insère celui qu’on a choisi. Noter ce que le lecteur d’écran annonce quand un code tapé en entier, comme `:+1:`, ou un raccourci comme `:)` devient son emoji.
 6. **Recevoir un message**, introduit par #155. Le second compte écrit dans le canal ouvert. Le lecteur d’écran annonce le message une fois, sans couper ce qu’il lisait :
    - un message : « Prénom Nom dans #canal : texte » ;
    - une mention : « Prénom Nom vous mentionne dans #canal : texte » ;
    - un message direct : « Prénom Nom : texte » ;
-   - une image ou un fichier : « Prénom Nom dans #canal : une image » ;
+   - une image : « Prénom Nom dans #canal : une image » ; un fichier : « Prénom Nom dans #canal : fichier rapport.pdf » ;
    - plus de trois messages d’un coup : « 4 nouveaux messages dans #canal ».
 
    Rien n’est annoncé pour l’historique chargé en remontant, ni pour les arrivées et départs.
 7. **Ouvrir un fil, répondre, le fermer.**
    - Bureau : « Répondre dans le fil » ouvre le panneau « Fil de discussion », et le focus va dans sa zone de saisie. Une réponse du second compte est annoncée « … dans le fil ». Échap ferme le panneau et rend le focus au bouton.
+   - Bureau : le premier arrêt de Tab du panneau est sa poignée, lue comme un séparateur « Largeur du panneau », avec sa largeur (« 440 pixels »). ← l’élargit et → le rétrécit ; la nouvelle largeur est dite (#344). Après le titre, les boutons « Élargir le panneau » et « Rétrécir le panneau » font de même, de 64 pixels ; à la plus grande ou à la plus petite largeur, le bouton est dit indisponible.
    - Téléphone : « N réponses » ouvre le fil, et le titre « Fil de discussion » est seul lisible (#170). « Retour » le ferme, et le focus revient au bouton qui l’avait ouvert (#170).
 8. **Chercher.**
    - Bureau : dans « Aller à ou rechercher » (⌘ K), les messages trouvés suivent les canaux et les personnes, chacun une option lue avec son auteur, son canal et un extrait. ⌘ Entrée (Ctrl Entrée) ouvre le panneau « Recherche », et le champ prend le focus. ⌘ F (Ctrl F) ouvre la même fenêtre, nommée « Rechercher dans #canal » ; le retour arrière, champ vide, la remet sur tous les canaux. Sur le téléphone, c’est l’onglet « Rechercher », qui liste aussi les canaux et les personnes trouvés.
@@ -128,6 +148,10 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Tab suit le même ordre que sur Mac avec la navigation au clavier, et le contour du focus se voit.
 - [ ] Zoom : Ctrl +, Ctrl − et Ctrl 0, avec les mêmes attentes que sur Mac (#161).
 - [ ] Contraste élevé de Windows (Paramètres > Accessibilité > Thèmes de contraste) : le texte, les bords des boutons et des champs, les pastilles et le focus restent visibles.
+- [ ] Liste des messages, un seul arrêt de Tab (#133) :
+  - en mode navigation, Tab n’atteint que les contrôles du message choisi ; les touches B (boutons) et K (liens), et la liste NVDA + F7, trouvent ceux de tous les messages ;
+  - en lecture continue, noter si le texte d’un message est lu deux fois : d’abord comme nom du message, puis comme contenu. Si oui, ouvrir un ticket sous #30 : le nom pourrait se limiter à l’auteur et à l’heure, avec le texte en description.
+- [ ] Poignée du panneau de droite (#344) : noter s’il faut passer en mode formulaire (NVDA + Espace) pour que ← et → règlent la largeur. Si oui, le dire dans l’aide de la poignée.
 
 ## VoiceOver sur iPhone (build de test)
 

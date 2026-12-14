@@ -121,6 +121,8 @@ mod sending;
 #[cfg(test)]
 mod session_tests;
 mod sso;
+#[cfg(test)]
+mod state_messages_tests;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
@@ -1117,6 +1119,14 @@ impl MatrixService {
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
+        // Le journal du bureau part avec la session (#345) : il note des
+        // identifiants de salons, parfois de personnes.
+        #[cfg(desktop)]
+        {
+            crate::logs::clear();
+            let cause = if server_logout { "déconnexion" } else { "session fermée par le serveur" };
+            tracing::info!("fin de session ({cause}) : journal effacé");
+        }
         self.logged_out(error);
     }
 
@@ -2964,6 +2974,16 @@ fn hides_profile(json: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Un nom venu d'un autre compte, isolé du texte d'Alpaga qui l'entoure (#359) :
+/// écrit de droite à gauche, ou chargé de caractères de contrôle du sens
+/// d'écriture, il ne déplace pas « a rejoint le canal » ni les messages d'état
+/// voisins. Ses propres contrôles sont retirés d'abord, comme dans les
+/// notifications (#334) : un U+2069 caché dans le nom fermerait l'isolat trop
+/// tôt. L'isolat (U+2068 à U+2069) prend le sens de sa première lettre.
+fn isolated(name: &str) -> String {
+    format!("\u{2068}{}\u{2069}", notifications::without_direction_controls(name))
+}
+
 /// Nom lisible tiré d'un identifiant Tchap, en attendant le vrai nom :
 /// `@prenom.nom-domaine.gouv.fr:serveur` donne « Prenom Nom ». L'identifiant
 /// Tchap reprend l'adresse e-mail, `@` remplacé par `-`.
@@ -3155,10 +3175,13 @@ fn map_event(
             }
         }
         TimelineItemContent::MembershipChange(change) => {
+            // Un nom vide, ou fait seulement de contrôles du sens d'écriture, ne dit
+            // pas qui : celui des membres, ou celui tiré de l'identifiant, le remplace.
+            let readable = |name: &String| notifications::readable(name);
             let who = change
                 .display_name()
-                .filter(|name| !name.is_empty())
-                .or_else(|| names.get(change.user_id().as_str()).cloned())
+                .filter(readable)
+                .or_else(|| names.get(change.user_id().as_str()).cloned().filter(readable))
                 .unwrap_or_else(|| fallback_name(change.user_id().as_str()));
             let what = match change.change()? {
                 MembershipChange::Joined | MembershipChange::InvitationAccepted => "a rejoint le canal",
@@ -3168,7 +3191,7 @@ fn map_event(
                 MembershipChange::Banned | MembershipChange::KickedAndBanned => "a été banni",
                 _ => return None,
             };
-            ("membership", format!("{who} {what}"))
+            ("membership", format!("{} {what}", isolated(&who)))
         }
         _ => return None,
     };
@@ -3238,6 +3261,21 @@ fn map_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Messages d'état (#359) : le nom est isolé, sans ses propres contrôles
+    /// du sens d'écriture ; les lettres arabes et hébraïques restent.
+    #[test]
+    fn names_isolated_in_state_messages() {
+        assert_eq!(isolated("Julie Moreau"), "\u{2068}Julie Moreau\u{2069}");
+        assert_eq!(isolated("سلمى"), "\u{2068}سلمى\u{2069}");
+        assert_eq!(isolated("דנה כהן"), "\u{2068}דנה כהן\u{2069}");
+        // Un isolat fermé dans le nom, puis un forçage de droite à gauche : sans
+        // le retrait, le U+202E retournerait « a rejoint le canal ».
+        assert_eq!(isolated("Julie\u{2069}\u{202E}eilA"), "\u{2068}JulieeilA\u{2069}");
+        assert_eq!(isolated("\u{2067}\u{200F}Karim\u{202A}"), "\u{2068}Karim\u{2069}");
+        // Un nom fait seulement de contrôles : un isolat vide, le texte reste lisible.
+        assert_eq!(isolated("\u{202E}\u{2066}"), "\u{2068}\u{2069}");
+    }
 
     #[test]
     fn personnes_d_une_reaction_dans_l_ordre_et_plafonnees() {
