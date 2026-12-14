@@ -851,11 +851,6 @@ async fn room_name(room: &Room) -> String {
     room_label(name, room.is_space(), &direct)
 }
 
-/// Le nom d'un canal ou d'une équipe ; sans rien de lisible, un libellé neutre.
-fn place_name(name: String, space: bool) -> String {
-    room_label(name, space, &[])
-}
-
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
@@ -1092,7 +1087,7 @@ mod tests {
         );
         // Message de canal, canal « U+2066 U+2069 ».
         assert_eq!(
-            compose(says(), "Julie", &place_name("\u{2066}\u{2069}".into(), false), false, false, true),
+            compose(says(), "Julie", &room_label("\u{2066}\u{2069}".into(), false, &[]), false, false, true),
             ("Canal sans nom".into(), "Julie\u{a0}: bonjour".into())
         );
         // Mention, auteur « U+200F ».
@@ -1102,18 +1097,18 @@ mod tests {
         );
         // Invitation, auteur « U+202E », canal « U+2068 U+2069 ».
         assert_eq!(
-            compose_invite(&person("\u{202E}"), &place_name("\u{2068}\u{2069}".into(), false), false, false),
+            compose_invite(&person("\u{202E}"), &room_label("\u{2068}\u{2069}".into(), false, &[]), false, false),
             ("Canal sans nom".into(), "Julie Martin vous invite à rejoindre ce canal".into())
         );
 
         // Invitation à une conversation privée, équipe sans nom lisible, nom
         // fait d'espaces.
         assert_eq!(compose_invite(&person("\u{202E}"), "", true, false).0, "Julie Martin");
-        assert_eq!(place_name(" \u{200E}\u{a0}".into(), true), "Équipe sans nom");
+        assert_eq!(room_label(" \u{200E}\u{a0}".into(), true, &[]), "Équipe sans nom");
         assert_eq!(person(" \u{a0} "), "Julie Martin");
         // Un nom lisible reste, ses contrôles retirés ensuite par la bannière.
         assert_eq!(person("\u{2067}سلمى\u{2069}"), "\u{2067}سلمى\u{2069}");
-        assert_eq!(place_name("DNU".into(), false), "DNU");
+        assert_eq!(room_label("DNU".into(), false, &[]), "DNU");
         // Sans nom : celui de l'identifiant. S'il n'a lui-même rien de
         // lisible, l'identifiant entier, dont le serveur reste visible.
         assert_eq!(crate::matrix::person_name(None, id), "Julie Martin");
@@ -1144,7 +1139,7 @@ mod tests {
         // Un emoji avec son sélecteur de variante reste lisible.
         assert!(readable("❤\u{FE0F}"));
         assert_eq!(named("\u{200B}".to_owned(), UNNAMED_DIRECT), "Conversation sans nom");
-        assert_eq!(place_name("\u{3164}".into(), true), "Équipe sans nom");
+        assert_eq!(room_label("\u{3164}".into(), true, &[]), "Équipe sans nom");
         // Une personne : le nom tiré de son identifiant.
         assert_eq!(
             crate::matrix::person_name(Some("\u{2800}\u{200B}"), "@julie.martin-dnu.fr:serveur"),
@@ -1159,7 +1154,7 @@ mod tests {
     fn salon_sans_nom_selon_les_personnes_visees() {
         let julie = "@julie.martin-dnu.fr:serveur".to_owned();
         let karim = "@karim.benali-dnu.fr:serveur".to_owned();
-        assert_eq!(room_label("\u{202E}\u{200B}".into(), false, &[julie.clone()]), "Julie Martin");
+        assert_eq!(room_label("\u{202E}\u{200B}".into(), false, std::slice::from_ref(&julie)), "Julie Martin");
         assert_eq!(room_label("\u{200B}".into(), false, &[julie.clone(), karim]), "Conversation sans nom");
         assert_eq!(room_label("\u{2800}".into(), false, &[]), "Canal sans nom");
         assert_eq!(room_label("\u{3164}".into(), true, &[]), "Équipe sans nom");
