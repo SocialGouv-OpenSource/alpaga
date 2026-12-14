@@ -1,0 +1,176 @@
+# Essai répété (#438) : lance un essai donné N fois sur GitHub, pour savoir s'il est instable.
+# La machine de l'équipe ne sert plus aux essais de charge. Seulement à la main : onglet Actions,
+# « Essai répété », « Run workflow », ou par exemple :
+#   gh workflow run repeter.yml --ref <branche> -f partie=moteur \
+#     -f essai=matrix::reactions_tests::reaction_envoyee_puis_retiree -f fois=50
+#   gh workflow run repeter.yml --ref <branche> -f partie=navigateurs \
+#     -f essai=e2e/bureau/accessibilite.spec.ts:420 -f navigateur=webkit
+# Le résultat, « k échecs sur N » avec le premier échec, est dans le résumé du lancement.
+# Chaque lancement prend une place parmi les 20 jobs simultanés de l'organisation (offre
+# gratuite), et sur Mac, une des 5 places : à garder pour un essai suspect.
+# Même règles que checks.yml : aucun droit par défaut, la seule lecture du dépôt, jeton non
+# gardé dans la copie du dépôt, aucun secret, actions épinglées par SHA, aucune action qui n'y
+# soit déjà. L'essai demandé passe par une variable, jamais par le texte d'une commande.
+name: Essai répété
+
+on:
+  workflow_dispatch:
+    inputs:
+      partie:
+        description: Où vit l'essai
+        type: choice
+        options: [moteur, navigateurs]
+        default: moteur
+      essai:
+        description: "Moteur : nom complet de l'essai (module::essai). Navigateurs : fichier, ou fichier:ligne"
+        type: string
+        required: true
+      fois:
+        description: Nombre de fois (1 à 200)
+        type: number
+        default: 20
+      navigateur:
+        description: Navigateur (navigateurs seulement)
+        type: choice
+        options: [chromium, webkit]
+        default: chromium
+      systeme:
+        description: "Système : Linux, ou Mac Intel (rare : 5 places pour toute l'organisation)"
+        type: choice
+        options: [linux, mac-intel]
+        default: linux
+
+# Aucun droit par défaut : le job demande les siens.
+permissions: {}
+
+jobs:
+  repeter:
+    name: ${{ inputs.essai }} × ${{ inputs.fois }} (${{ inputs.partie }}, ${{ inputs.systeme }})
+    runs-on: ${{ inputs.systeme == 'mac-intel' && 'macos-26-intel' || 'ubuntu-latest' }}
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 120
+    env:
+      ESSAI: ${{ inputs.essai }}
+      FOIS: ${{ inputs.fois }}
+      NAVIGATEUR: ${{ inputs.navigateur }}
+      # Sans informations de débogage : compilation plus rapide, cache plus petit.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - name: Vérifier les entrées
+        run: |
+          case "$FOIS" in
+            '' | *[!0-9]*) echo "::error::« fois » doit être un nombre entier, entre 1 et 200 : $FOIS"; exit 1 ;;
+          esac
+          if [ "$FOIS" -lt 1 ] || [ "$FOIS" -gt 200 ]; then
+            echo "::error::« fois » doit être entre 1 et 200 : $FOIS"
+            exit 1
+          fi
+          if [ -z "$ESSAI" ]; then echo "::error::Aucun essai demandé."; exit 1; fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # --- Moteur ---
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        if: inputs.partie == 'moteur'
+        with:
+          toolchain: stable
+
+      - name: Bibliothèques système de Tauri
+        if: inputs.partie == 'moteur' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+
+      # Relit le cache de Rust que « Moteur (Linux) » de checks.yml enregistre sur main, sans
+      # jamais en enregistrer : un lancement à la main n'altère pas le cache de la CI.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: inputs.partie == 'moteur'
+        with:
+          workspaces: src-tauri -> target
+          shared-key: moteur
+          save-if: false
+
+      - name: Essai du moteur, répété
+        if: inputs.partie == 'moteur'
+        run: |
+          manifeste=src-tauri/Cargo.toml
+          # Compiler une fois, puis vérifier que l'essai existe, sous ce nom exact.
+          cargo test --manifest-path "$manifeste" --locked --lib --no-run
+          trouves=$(cargo test --manifest-path "$manifeste" --locked --lib -q -- --exact "$ESSAI" --list 2>/dev/null | grep -c ': test$' || true)
+          if [ "$trouves" != 1 ]; then
+            echo "::error::Essai du moteur introuvable sous ce nom exact : $ESSAI (attendu : module::essai, comme dans la sortie de cargo test)."
+            exit 1
+          fi
+          echecs=0
+          for i in $(seq 1 "$FOIS"); do
+            journal="$RUNNER_TEMP/essai-$i.log"
+            if ! cargo test --manifest-path "$manifeste" --locked --lib -q -- --exact "$ESSAI" > "$journal" 2>&1; then
+              echecs=$((echecs + 1))
+              [ -f "$RUNNER_TEMP/premier-echec.log" ] || { cp "$journal" "$RUNNER_TEMP/premier-echec.log"; echo "premier échec : passage $i"; }
+            fi
+          done
+          {
+            echo "## Essai répété : $ESSAI"
+            echo
+            echo "**$echecs échecs sur $FOIS** (moteur, $RUNNER_OS)."
+            if [ -f "$RUNNER_TEMP/premier-echec.log" ]; then
+              echo
+              echo "Premier échec :"
+              echo
+              echo '```'
+              tail -n 60 "$RUNNER_TEMP/premier-echec.log"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$echecs échecs sur $FOIS"
+          if [ "$echecs" -gt 0 ]; then exit 1; fi
+
+      # --- Navigateurs ---
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: inputs.partie == 'navigateurs'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Interface et navigateur de Playwright
+        if: inputs.partie == 'navigateurs'
+        run: |
+          npm ci
+          if [ "$RUNNER_OS" = Linux ]; then
+            npx playwright install --with-deps --only-shell "$NAVIGATEUR"
+          else
+            npx playwright install --only-shell "$NAVIGATEUR"
+          fi
+          # Les essais portent sur ce build (`dist/`, servi par vite preview).
+          npm run build
+
+      - name: Essai des navigateurs, répété
+        if: inputs.partie == 'navigateurs'
+        env:
+          # Les deux noms, selon la version de Playwright.
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/resultats.json
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/resultats.json
+        run: |
+          set +e
+          npx playwright test "$ESSAI" --project="*-$NAVIGATEUR" --repeat-each="$FOIS" --retries=0 --reporter=line,json
+          code=$?
+          set -e
+          resume=$(node -e '
+            const r = require(process.argv[1]);
+            const s = r.stats || {};
+            const total = (s.expected || 0) + (s.unexpected || 0) + (s.flaky || 0);
+            console.log(`${s.unexpected || 0} échecs sur ${total} passages (${s.skipped || 0} sautés)`);
+          ' "$PLAYWRIGHT_JSON_OUTPUT_FILE" 2>/dev/null || echo "résultats illisibles (code $code)")
+          {
+            echo "## Essai répété : $ESSAI"
+            echo
+            echo "**$resume** (navigateurs, $NAVIGATEUR, $RUNNER_OS, $FOIS fois chaque essai du filtre)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$resume"
+          exit "$code"
