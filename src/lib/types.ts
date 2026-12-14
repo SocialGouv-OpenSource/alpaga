@@ -52,8 +52,8 @@ export interface Channel {
   /**
    * Messages non lus de la conversation principale, hors fils (#366), comptés par le SDK
    * parmi ceux qu’il a reçus. `unread` peut être vrai avec 0 : réponses de fil seules, salon
-   * marqué non lu, messages pas encore reçus. 0 pour un canal en sourdine (#24). Absent de la
-   * démo pour l’instant.
+   * marqué non lu, messages pas encore reçus. 0 pour un canal en sourdine (#24). La démo le
+   * simule (`DEMO_FIRST_NEW`, #358).
    */
   unreadCount?: number;
   mentions: number;
