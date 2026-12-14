@@ -2,6 +2,7 @@
 name = "alpaga"
 version = "0.2.0"
 description = "Alpaga, client de bureau pour Tchap"
+license = "MIT"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -55,7 +56,7 @@ objc2-foundation = "0.3"
 objc2-user-notifications = "0.3"
 block2 = "0.6"
 
-# iPhone : la fenêtre suit le thème choisi dans Alpaga (`appearance.rs`).
+# iPhone : appels à UIKit (`appearance.rs`) et à Foundation (`app_group.rs`).
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 
