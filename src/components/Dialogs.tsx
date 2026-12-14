@@ -69,7 +69,7 @@ import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
-import { Avatar, AvatarImage, ChannelIcon } from "./ui";
+import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, sentence } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
 import { version } from "../../package.json";
 
@@ -108,7 +108,7 @@ function Overlay({ children, label, top = 80, alert }: OverlayProps) {
   );
 }
 
-function DialogHead({ title, sub }: { title: string; sub: string }) {
+function DialogHead({ title, sub }: { title: string; sub: ReactNode }) {
   return (
     <div className="dialog-head">
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -286,7 +286,7 @@ export function QuickSwitcher() {
       : "Aller à ou rechercher";
   const roomName = (id: string) => {
     const c = channels.find((x) => x.id === id);
-    return !c ? "Canal quitté" : isDirect(c) ? "Message privé" : channelTitle(c);
+    return !c ? "Canal quitté" : isDirect(c) ? "Message privé" : channelName(c);
   };
 
   useEffect(() => setIndex(0), [query]);
@@ -323,7 +323,7 @@ export function QuickSwitcher() {
           <IconSearch size={18} />
           {scoped && (
             <span className="switch-scope">
-              <span className="ellipsis">Dans {where}</span>
+              <span className="ellipsis">Dans {channelName(scoped)}</span>
               <button
                 type="button"
                 aria-label={`Chercher dans tous les canaux, pas seulement ${where}`}
@@ -400,7 +400,7 @@ export function QuickSwitcher() {
             ),
             i === firstMessage && (
               <div key="messages" className="switch-group" role="presentation">
-                {scoped ? `Messages de ${where}` : "Messages"}
+                {scoped ? sentence`Messages de ${channelName(scoped)}` : "Messages"}
               </div>
             ),
             item.kind === "search" ? (
@@ -439,7 +439,7 @@ export function QuickSwitcher() {
                 <Avatar id={item.h.m.sender} name={item.h.m.senderName} size={20} avatar={item.h.m.senderAvatar} />
                 <span className="switch-msg-text">
                   <span className="ellipsis">
-                    <strong>{item.h.m.senderName}</strong> · {roomName(item.h.roomId)}
+                    <strong>{isolated(item.h.m.senderName)}</strong> · {roomName(item.h.roomId)}
                     {item.h.threadRoot ? " · dans un fil" : ""}
                   </span>
                   <span className="switch-msg-body ellipsis">
@@ -584,7 +584,7 @@ export function BrowseDialog() {
       <div className="dialog dialog-wide">
         <DialogHead
           title="Parcourir les canaux"
-          sub={isSpace ? `${team} · canaux ouverts à toute l’équipe` : "Salons hors espace"}
+          sub={isSpace ? sentence`${team} · canaux ouverts à toute l’équipe` : "Salons hors espace"}
         />
         {isSpace ? (
           <>
@@ -617,12 +617,12 @@ export function BrowseDialog() {
                   </span>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 700 }}>
-                      {b.name}
+                      {isolated(b.name)}
                       {b.kind === "space" && <span className="msg-time"> · sous-espace</span>}
                     </div>
                     <div className="browse-info ellipsis">
                       {plural(b.memberCount, "membre", "membres")}
-                      {b.topic ? ` · ${b.topic}` : ""}
+                      {b.topic ? sentence` · ${b.topic}` : ""}
                     </div>
                   </div>
                   {b.joined ? (
@@ -687,7 +687,7 @@ export function CreateChannelDialog() {
   return (
     <Overlay label="Nouveau canal" top={56}>
       <div className="dialog">
-        <DialogHead title="Nouveau canal" sub={inTeam ? `Dans l’équipe ${team}` : "Hors équipe"} />
+        <DialogHead title="Nouveau canal" sub={inTeam ? sentence`Dans l’équipe ${team}` : "Hors équipe"} />
         <form
           className="dialog-body"
           onSubmit={(e) => {
@@ -705,8 +705,8 @@ export function CreateChannelDialog() {
             <div className="note warn">
               <IconAlert />
               <span>
-                Seuls les administrateurs de l’équipe {team} peuvent y ajouter un canal. Demandez-leur de le créer ou de
-                vous donner ce droit.
+                Seuls les administrateurs de l’équipe {isolated(team)} peuvent y ajouter un canal. Demandez-leur de le
+                créer ou de vous donner ce droit.
               </span>
             </div>
           )}
@@ -749,8 +749,8 @@ export function CreateChannelDialog() {
                 <span>
                   <span className="choice-title">Toute l’équipe</span>
                   <span className="choice-desc">
-                    Visible dans « Parcourir les canaux ». Les membres de {team || "l’équipe"} le rejoignent en un clic,
-                    sans invitation.
+                    Visible dans « Parcourir les canaux ». Les membres de {isolated(team || "l’équipe")} le rejoignent
+                    en un clic, sans invitation.
                   </span>
                 </span>
               </label>
@@ -804,13 +804,9 @@ const personKey = (p: Person) => p.userId ?? `email:${p.email}`;
 export function InviteDialog() {
   const roomId = useStore((s) => s.modalRoom ?? s.channelId);
   const isTeam = useStore((s) => s.teams.some((t) => t.id === (s.modalRoom ?? s.channelId)));
-  const sub = useStore((s) => {
-    const id = s.modalRoom ?? s.channelId;
-    const team = s.teams.find((t) => t.id === id);
-    if (team) return `Dans l’équipe ${team.name}`;
-    const c = s.channels.find((x) => x.id === id);
-    return c ? `Dans ${channelTitle(c)}` : "";
-  });
+  const team = useStore((s) => s.teams.find((t) => t.id === (s.modalRoom ?? s.channelId)));
+  const channel = useStore((s) => s.channels.find((x) => x.id === (s.modalRoom ?? s.channelId)));
+  const sub = team ? sentence`Dans l’équipe ${team.name}` : channel ? sentence`Dans ${channelName(channel)}` : "";
   const place = isTeam ? "cette équipe" : "ce canal";
   const [info, setInfo] = useState<Members | null>(null);
   const [query, setQuery] = useState("");
@@ -929,7 +925,7 @@ export function InviteDialog() {
                   <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="ellipsis" style={{ fontWeight: 700 }}>
-                      {p.name}
+                      {isolated(p.name)}
                       {p.external && (
                         <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
                           EXT
@@ -1228,6 +1224,40 @@ export function NotificationsDialog() {
               <span className="choice-desc">Sinon, seulement leur auteur : utile en réunion ou en partage d’écran.</span>
             </span>
           </label>
+          {/* Pastille de l'icône (#358) : sur l'ordinateur, quand le moteur connaît ce réglage. */}
+          {!IS_MOBILE && prefs && prefs.badge !== undefined && (
+            <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
+              <legend className="label" style={{ padding: 0 }}>
+                Pastille de l’icône d’Alpaga
+              </legend>
+              <label className={`choice${prefs.badge === "all" ? " on" : ""}`}>
+                <input type="radio" name="badge" checked={prefs.badge === "all"} onChange={() => change({ badge: "all" })} />
+                <span>
+                  <span className="choice-title">Tous les messages non lus</span>
+                  <span className="choice-desc">
+                    Le nombre des mentions et des messages privés, et un point pour les autres messages.
+                  </span>
+                </span>
+              </label>
+              <label className={`choice${prefs.badge === "mentions" ? " on" : ""}`}>
+                <input
+                  type="radio"
+                  name="badge"
+                  checked={prefs.badge === "mentions"}
+                  onChange={() => change({ badge: "mentions" })}
+                />
+                <span>
+                  <span className="choice-title">Mentions et messages privés seulement</span>
+                  <span className="choice-desc">Les autres messages ne changent pas la pastille.</span>
+                </span>
+              </label>
+              <p className="field-hint" style={{ margin: 0 }}>
+                {IS_MAC
+                  ? "Dans le Dock et la barre des menus."
+                  : "Sur le bouton de la barre des tâches, et sur l’icône près de l’horloge."}
+              </p>
+            </fieldset>
+          )}
           <div className="note">
             <span>
               Vos réglages Tchap s’appliquent aussi : un canal en sourdine reste silencieux, un canal réglé sur « Tous
@@ -1698,7 +1728,7 @@ export function NewMessageDialog() {
                   <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="ellipsis" style={{ fontWeight: 700 }}>
-                      {p.name}
+                      {isolated(p.name)}
                       {p.external && (
                         <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
                           EXT
@@ -1784,7 +1814,7 @@ export function SectionNameDialog() {
           </div>
           {channel && (
             <p className="field-hint" style={{ margin: 0 }}>
-              {channelTitle(channel)} y sera rangé.
+              {channelName(channel)} y sera rangé.
             </p>
           )}
           {error && <p className="row-error">{error}</p>}
@@ -1865,7 +1895,7 @@ export function DeleteMessageDialog() {
         <div className="dialog-head">
           <div style={{ flex: 1, minWidth: 0 }}>
             <h2 id={`${id}-title`}>
-              {target.own ? "Supprimer le message ?" : `Supprimer le message de ${target.senderName} ?`}
+              {target.own ? "Supprimer le message ?" : sentence`Supprimer le message de ${target.senderName} ?`}
             </h2>
           </div>
         </div>
@@ -1910,10 +1940,10 @@ function useModalChannel() {
   const roomId = useStore((s) => s.modalRoom ?? s.channelId);
   const channel = useStore((s) => s.channels.find((c) => c.id === (s.modalRoom ?? s.channelId)));
   const direct = channel?.kind === "dm" || channel?.kind === "group";
-  return { roomId, where: channel ? channelTitle(channel) : "ce canal", direct };
+  return { roomId, where: channel ? channelName(channel) : "ce canal", direct };
 }
 
-function PinRightsNote({ where, what }: { where: string; what: string }) {
+function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
   return (
     <div className="note warn">
       <IconAlert />

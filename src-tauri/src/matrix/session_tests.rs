@@ -10,7 +10,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -36,6 +36,7 @@ use url::Url;
 use super::{Host, MatrixService, URL_SCHEME, antivirus::Verdict, uploads::Upload};
 use crate::{
     model::SessionState,
+    notifications::Unread,
     storage::{StoredSession, random_hex},
 };
 
@@ -53,6 +54,10 @@ struct Seen {
     locked: AtomicBool,
     /// Fichiers montrés dans leur dossier.
     revealed: Mutex<Vec<PathBuf>>,
+    /// Non-lus reçus par la pastille, dans l'ordre.
+    badges: Mutex<Vec<Unread>>,
+    /// Pastille bloquée, comme un fil principal occupé : elle attend qu'on la libère.
+    badge_held: (Mutex<bool>, Condvar),
 }
 
 /// L'app autour du service, tout en mémoire.
@@ -100,6 +105,12 @@ impl Host for FakeHost {
     fn reveal(&self, path: &Path) -> Result<()> {
         self.seen.revealed.lock().unwrap().push(path.to_owned());
         Ok(())
+    }
+
+    fn set_badge(&self, unread: Unread) {
+        let (held, released) = &self.seen.badge_held;
+        let _held = released.wait_while(held.lock().unwrap(), |held| *held).unwrap();
+        self.seen.badges.lock().unwrap().push(unread);
     }
 }
 
@@ -166,6 +177,18 @@ impl Bench {
         tokio::time::timeout(Duration::from_secs(10), opened).await.expect("page de connexion jamais ouverte")
     }
 
+    /// Bloque la pastille (`true`), comme un fil principal occupé, ou la libère.
+    pub(super) fn hold_badge(&self, hold: bool) {
+        let (held, released) = &self.seen.badge_held;
+        *held.lock().unwrap() = hold;
+        released.notify_all();
+    }
+
+    /// Non-lus reçus par la pastille, dans l'ordre.
+    pub(super) fn badges(&self) -> Vec<Unread> {
+        self.seen.badges.lock().unwrap().clone()
+    }
+
     /// Attend un état de session : le moteur y arrive par ses tâches de fond.
     async fn wait_state(&self, what: &str, expected: impl Fn(&SessionState) -> bool) -> SessionState {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -198,6 +221,8 @@ impl Bench {
 
 impl Drop for Bench {
     fn drop(&mut self) {
+        // Une pastille restée bloquée retiendrait la fin de l'essai.
+        self.hold_badge(false);
         // Une tâche de fond du moteur peut encore écrire dans une base pendant
         // la suppression, et y recréer un fichier : on recommence jusqu'à ce
         // que le dossier ait disparu.

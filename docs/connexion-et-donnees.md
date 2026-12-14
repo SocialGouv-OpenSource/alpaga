@@ -67,7 +67,7 @@ Quatre fichiers SQLite, dans `<données de l’app>/stores/<identifiant>/` :
 
 | Fichier | Contenu |
 | --- | --- |
-| `matrix-sdk-state.sqlite3` | État des salons : noms, membres, réglages, données de compte ; messages enregistrés |
+| `matrix-sdk-state.sqlite3` | État des salons : noms, membres, réglages, données de compte ; messages enregistrés et brouillons |
 | `matrix-sdk-crypto.sqlite3` | Clés de chiffrement de l’appareil et des salons |
 | `matrix-sdk-event-cache.sqlite3` | Messages déjà reçus |
 | `matrix-sdk-media.sqlite3` | Médias en cache, dont les vignettes d’avatars |
@@ -83,6 +83,8 @@ Le dossier de données de l’app est `~/Library/Application Support/fr.gouv.soc
 Ce n’est pas un chiffrement du fichier entier : la structure des tables, la taille des enregistrements et quelques champs techniques restent lisibles. Les contenus (messages, clés, noms) ne le sont pas sans la phrase de passe.
 
 **Messages enregistrés.** Leur liste est rangée dans `matrix-sdk-state.sqlite3`, à côté des données du SDK (`set_custom_value`). Le SDK ne chiffre pas ces valeurs-là, seulement leur clé : Alpaga les chiffre avec le même outil (`StoreCipher`), une clé aléatoire gardée dans la base et protégée par la phrase de passe de la session (`matrix/saved.rs`). La liste suit donc le compte : un autre compte du poste ne la voit pas, et elle disparaît avec la base à la déconnexion. La démo garde la sienne en mémoire.
+
+**Brouillons.** Le texte en cours d’écriture, un par canal et par fil, est rangé par le SDK dans `matrix-sdk-state.sqlite3` (`Room::save_composer_draft`, `matrix/drafts.rs`), chiffré comme ses propres données, peu après la dernière frappe (#317). Les mentions choisies y sont des liens matrix.to, comme dans un message envoyé. Il survit ainsi à un redémarrage de la page (mort du processus de rendu sous Android, rechargement par iOS) comme à l’arrêt de l’app. Il est effacé à l’envoi, et disparaît avec la base à la déconnexion. La démo garde les siens dans l’onglet du navigateur (`sessionStorage`), et dans l’app en mémoire.
 
 **En mémoire seulement.** « Mes fils » contient le début de messages déchiffrés : la liste n’est jamais écrite sur le disque.
 

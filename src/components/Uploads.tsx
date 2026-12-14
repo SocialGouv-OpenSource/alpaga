@@ -68,7 +68,7 @@ function FileChip({ f, onRemove }: { f: ComposerFile; onRemove: () => void }) {
 const carriesFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
 
 /** La conversation et sa zone de saisie : un fichier qu’on y dépose s’y joint. */
-export function DropTarget({ draftKey, place, children }: { draftKey: string; place: string; children: ReactNode }) {
+export function DropTarget({ draftKey, place, children }: { draftKey: string; place: ReactNode; children: ReactNode }) {
   const [over, setOver] = useState(false);
   // dragenter et dragleave arrivent aussi des éléments survolés à l’intérieur.
   const depth = useRef(0);

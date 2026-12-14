@@ -157,6 +157,24 @@ describe("noms des rangées", () => {
     expect(channelRowLabel(channel({ kind: "forum", invited: true }), true)).toBe(
       "migration-tchap, forum public, externes autorisés, invitation à rejoindre",
     );
+    expect(channelRowLabel(channel({ notify: "mute" }), false)).toBe("migration-tchap, notifications coupées");
+    // En sourdine (#391) : ni nombre ni « non lu », seulement les mentions.
+    expect(channelRowLabel(channel({ notify: "mute", unread: true, unreadCount: 3 }), false)).toBe(
+      "migration-tchap, notifications coupées",
+    );
+    expect(channelRowLabel(channel({ notify: "mute", unread: true, mentions: 2 }), false)).toBe(
+      "migration-tchap, notifications coupées, 2 mentions",
+    );
+  });
+
+  it("le nombre de non-lus, quand le moteur le donne ; les mentions d’abord (#358)", () => {
+    expect(channelRowLabel(channel({ unread: true, unreadCount: 1 }), false)).toBe("migration-tchap, 1 non lu");
+    expect(channelRowLabel(channel({ unread: true, unreadCount: 150 }), false)).toBe("migration-tchap, 150 non lus");
+    expect(channelRowLabel(channel({ unread: true, unreadCount: 3, mentions: 1 }), false)).toBe(
+      "migration-tchap, 1 mention",
+    );
+    // Réponses de fil seules, ou salon marqué non lu : pas de nombre.
+    expect(channelRowLabel(channel({ unread: true, unreadCount: 0 }), false)).toBe("migration-tchap, non lu");
   });
 
   it("équipes du rail", () => {

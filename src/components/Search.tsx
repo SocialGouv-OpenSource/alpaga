@@ -4,8 +4,9 @@
 import { useMemo, type ReactNode } from "react";
 import { fold } from "../lib/format";
 import { DATES, indexLabel, roomGroups, senders, type Hit } from "../lib/search";
-import { channelTitle, getState, openChannel, openThread, useStore, type SearchFilters } from "../lib/store";
+import { getState, openChannel, openThread, useStore, type SearchFilters } from "../lib/store";
 import { IconAt, IconChevron, IconLock } from "./icons";
+import { channelName, isolated } from "./ui";
 
 /** Le texte, avec chaque passage qui contient `query` (sans accents ni majuscules) marqué. */
 export function Marked({ text, query }: { text: string; query: string }) {
@@ -62,8 +63,8 @@ interface ChipSelectProps {
   label: string;
   /** Nom du menu pour un lecteur d’écran, qui dit aussi l’option choisie. */
   name: string;
-  /** Option choisie, à côté du nom ; null : aucune (le filtre est éteint). */
-  shown: string | null;
+  /** Option choisie, à côté du nom, isolée s’il le faut (#333) ; null : aucune (le filtre est éteint). */
+  shown: ReactNode | null;
   value: string;
   onChange: (value: string) => void;
   children: ReactNode;
@@ -74,7 +75,15 @@ function ChipSelect({ label, name, shown, value, onChange, children }: ChipSelec
   return (
     <span className={`filter-chip filter-select${shown !== null ? " on" : ""}`}>
       <span className="ellipsis" aria-hidden="true">
-        {shown !== null ? `${label} : ${shown}` : label}
+        {shown === null ? (
+          label
+        ) : typeof shown === "string" ? (
+          `${label} : ${shown}`
+        ) : (
+          <>
+            {label} : {shown}
+          </>
+        )}
       </span>
       <IconChevron size={10} />
       <select aria-label={name} value={value} onChange={(e) => onChange(e.target.value)}>
@@ -115,7 +124,7 @@ export function SearchFilterBar({ filters, onChange }: FilterBarProps) {
       <ChipSelect
         label="Dans"
         name="Dans quel canal"
-        shown={room ? channelTitle(room) : null}
+        shown={room ? channelName(room) : null}
         value={filters.room ?? ""}
         onChange={(v) => onChange({ room: v || null })}
       >
@@ -133,7 +142,7 @@ export function SearchFilterBar({ filters, onChange }: FilterBarProps) {
       <ChipSelect
         label="De"
         name="Messages de"
-        shown={sender ? sender.name : null}
+        shown={sender ? isolated(sender.name) : null}
         value={filters.sender ?? ""}
         onChange={(v) => onChange({ sender: v || null })}
       >

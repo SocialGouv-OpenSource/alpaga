@@ -1,9 +1,10 @@
 // Zone principale : un canal (en-tête, messages, saisie) ou la vue « Fils de discussion ».
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
 import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatRelative, plainPreview, plural } from "../lib/format";
+import { newMessagesLine } from "../lib/readmarker";
 import {
   channelTitle,
   copyChannelLink,
@@ -16,15 +17,18 @@ import {
   knownThreads,
   loadOlder,
   mainLabel,
+  NOTIFY_CHOICES,
   openMembers,
   openModal,
   openThread,
   railTeams,
   send,
   sendFirstMessage,
+  setNotifyMode,
   setState,
   setThreadsFilter,
   teamLabel,
+  type TimelineState,
   tlKey,
   useStore,
 } from "../lib/store";
@@ -32,6 +36,7 @@ import type { Channel, Person } from "../lib/types";
 import { Composer } from "./Composer";
 import {
   IconAlert,
+  IconCheck,
   IconChevron,
   IconLink,
   IconLock,
@@ -42,10 +47,10 @@ import {
   IconUsers,
   IconVideo,
 } from "./icons";
-import { BottomScroller, MessageRows } from "./Messages";
+import { BottomScroller, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Bookmarks, VisioButton } from "./Suite";
 import { DropTarget } from "./Uploads";
-import { accessLabel, Avatar, channelIntro, EmptyState, useMenu } from "./ui";
+import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, sentence, useMenu } from "./ui";
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
@@ -87,7 +92,7 @@ function ChannelHeader({ c }: { c: Channel }) {
 function InviteView({ c }: { c: Channel }) {
   return (
     <div className="invite">
-      <h2>Invitation à rejoindre {channelTitle(c)}</h2>
+      <h2>Invitation à rejoindre {channelName(c)}</h2>
       <p>{c.topic || "Vous avez été invité dans cette conversation."}</p>
       <div className="actions">
         <button type="button" className="btn btn-secondary" onClick={() => void declineInvite(c.id)}>
@@ -108,8 +113,17 @@ function ChannelView({ c }: { c: Channel }) {
     const team = railTeams(s.teams, s.channels).find((t) => c.teamIds.includes(t.id));
     return team?.name ?? "l’équipe";
   });
+  const newFrom = useNewMessagesLine(c, timeline);
   const items = timeline?.items ?? [];
   const atStart = timeline?.atStart ?? false;
+  // Des messages arrivent pendant qu'on lit plus haut : un bouton ramène en bas (#358).
+  const scroller = useRef<HTMLDivElement>(null);
+  const below = useArrivedBelow(items);
+  const jump = () => {
+    below.reset();
+    scroller.current?.scrollTo({ top: 0, behavior: scrollBehavior() });
+    focusComposer();
+  };
 
   return (
     <>
@@ -119,12 +133,17 @@ function ChannelView({ c }: { c: Channel }) {
       {c.invited ? (
         <InviteView c={c} />
       ) : (
-        <DropTarget draftKey={tlKey(c.id, null)} place={`« ${channelTitle(c)} »`}>
-          <BottomScroller resetKey={c.id} onNearTop={() => void loadOlder(c.id, null)}>
+        <DropTarget draftKey={tlKey(c.id, null)} place={<>« {channelName(c)} »</>}>
+          <BottomScroller
+            resetKey={c.id}
+            onNearTop={() => void loadOlder(c.id, null)}
+            onBottom={below.onBottom}
+            scrollerRef={scroller}
+          >
             {atStart ? (
               <div className="intro">
                 <div className="intro-title">
-                  {isDirect(c) ? `Conversation avec ${c.name}` : `Début de ${channelTitle(c)}`}
+                  {isDirect(c) ? sentence`Conversation avec ${c.name}` : sentence`Début de ${channelName(c)}`}
                 </div>
                 <p>{channelIntro(c, teamName, external)}</p>
               </div>
@@ -138,8 +157,10 @@ function ChannelView({ c }: { c: Channel }) {
               threadRoot={null}
               items={items}
               onOpenThread={(m) => m.eventId && void openThread(c.id, m.eventId)}
+              newFrom={newFrom}
             />
           </BottomScroller>
+          <NewBelow count={below.count} onJump={jump} />
           <Composer
             draftKey={tlKey(c.id, null)}
             focusKey={c.id}
@@ -152,6 +173,65 @@ function ChannelView({ c }: { c: Channel }) {
       )}
     </>
   );
+}
+
+/**
+ * Repère « Nouveaux messages » du canal ouvert (#358), d'après le moteur (#366) : l'`id` du
+ * premier message nouveau, ou `null`. Il ne vaut que pour un canal non lu à l'ouverture.
+ * L'historique plus haut se charge s'il le faut pour le trouver. Il ne bouge plus ensuite
+ * pendant la visite, sauf pour aller au vrai repère quand l'historique chargé le fait
+ * apparaître. Le canal s'ouvre sur lui quand il est plus haut que l'écran, si l'on n'a pas
+ * déjà fait défiler soi-même.
+ */
+function useNewMessagesLine(c: Channel, timeline: TimelineState | undefined) {
+  // Les non-lus à l'ouverture, avant que la lecture ne les efface.
+  const [unread] = useState(() => Math.max(c.unreadCount ?? 0, c.unread ? 1 : 0));
+  const [pages, setPages] = useState(0);
+  const readMarker = timeline?.readMarker ?? null;
+  const { from, more } = newMessagesLine({
+    items: timeline?.items ?? [],
+    atStart: timeline?.atStart ?? false,
+    readMarker,
+    unread,
+    pages,
+  });
+  useEffect(() => {
+    if (!more) return;
+    let live = true;
+    void loadOlder(c.id, null).then(() => live && setPages((n) => n + 1));
+    return () => {
+      live = false;
+    };
+  }, [more, pages, c.id]);
+  const kept = useRef<string | null>(null);
+  if (from && (kept.current === null || from === readMarker)) kept.current = from;
+  const line = kept.current;
+
+  // Défilement fait par la personne, et non par le chargement de l'historique.
+  const moved = useRef(false);
+  useEffect(() => {
+    const scroller = document.querySelector<HTMLElement>("main .scroller");
+    if (!scroller) return;
+    const stop = () => {
+      moved.current = true;
+    };
+    const events = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+    events.forEach((e) => scroller.addEventListener(e, stop, { passive: true }));
+    return () => events.forEach((e) => scroller.removeEventListener(e, stop));
+  }, []);
+  // Une fois par visite : le canal s'ouvre sur le repère s'il est plus haut que l'écran.
+  const shown = useRef(false);
+  useLayoutEffect(() => {
+    if (!line || shown.current) return;
+    shown.current = true;
+    if (moved.current) return;
+    const el = document.querySelector<HTMLElement>("main .new-line");
+    const scroller = el?.closest<HTMLElement>(".scroller");
+    if (el && scroller && el.getBoundingClientRect().top < scroller.getBoundingClientRect().top) {
+      el.scrollIntoView({ block: "start" });
+    }
+  }, [line]);
+  return line;
 }
 
 function ThreadsView() {
@@ -215,7 +295,9 @@ function ThreadsView() {
                   onClick={() => void openThread(roomId, rootId)}
                 >
                   <span className="card-where">
-                    {channelTitle(c)} · {teamLabel(getState(), c)}
+                    <span>
+                      {channelName(c)} · {isolated(teamLabel(getState(), c))}
+                    </span>
                     {fresh && <span className="card-new">Nouvelles réponses</span>}
                   </span>
                   <span className="card-row">
@@ -226,7 +308,7 @@ function ThreadsView() {
                       <span className="card-meta">
                         {plural(root.thread.count, "réponse", "réponses")}
                         {root.thread.latestTs ? ` · dernière ${formatRelative(root.thread.latestTs)}` : ""}
-                        {root.thread.latestSender ? ` par ${root.thread.latestSender}` : ""}
+                        {root.thread.latestSender ? sentence` par ${root.thread.latestSender}` : ""}
                       </span>
                     </span>
                   </span>
@@ -281,6 +363,27 @@ function ChannelMenu({ c }: { c: Channel }) {
             <IconSettings />
             Paramètres du canal
           </button>
+          <div className="menu-sep" />
+          <div role="group" aria-labelledby="channel-notify-label">
+            <div className="menu-label" id="channel-notify-label">
+              Notifications
+            </div>
+            {NOTIFY_CHOICES.map((choice) => (
+              <button
+                key={choice.label}
+                type="button"
+                role="menuitemradio"
+                aria-checked={choice.mode === c.notify}
+                className="menu-item"
+                onClick={pick(() => {
+                  if (choice.mode !== c.notify) void setNotifyMode(c.id, choice.mode);
+                })}
+              >
+                <span className="menu-check">{choice.mode === c.notify && <IconCheck />}</span>
+                {choice.label}
+              </button>
+            ))}
+          </div>
           <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("visio", c.id))}>
             <IconVideo />
@@ -345,11 +448,11 @@ function DirectDraftView({ person }: { person: Person }) {
           <div style={{ marginBottom: 12 }}>
             <Avatar id={person.userId ?? person.name} name={person.name} size={56} avatar={person.avatar} />
           </div>
-          <div className="intro-title">Conversation avec {person.name}</div>
+          <div className="intro-title">Conversation avec {isolated(person.name)}</div>
           <p>
             {sending
               ? "Création de la conversation…"
-              : `Votre premier message crée la conversation : elle sera chiffrée, et ${person.name} recevra une invitation.`}
+              : sentence`Votre premier message crée la conversation : elle sera chiffrée, et ${person.name} recevra une invitation.`}
           </p>
         </div>
       </BottomScroller>
