@@ -4,6 +4,7 @@
 // copie ; une pièce jointe saine s’enregistre dans Téléchargements (#144).
 import { useEffect, useRef, useState } from "react";
 import {
+  attachmentName,
   copyImage,
   fileMeta,
   fileType,
@@ -152,6 +153,7 @@ function MessageImage({
   onBroken: () => void;
 }) {
   const box = imageBox(attachment);
+  const name = attachmentName(attachment.name);
   const src = scan === "clean" ? mediaSrc(eventId) : undefined;
   const download = useDownload(eventId);
   // La place de l’image est gardée pendant l’analyse : rien ne saute à son arrivée.
@@ -163,14 +165,14 @@ function MessageImage({
           type="button"
           className="msg-image-frame msg-image-open"
           style={size}
-          aria-label={`Ouvrir ${attachment.name}`}
+          aria-label={`Ouvrir ${name}`}
           onClick={(e) => {
             // WebKit ne donne pas le focus au bouton cliqué : il doit lui revenir à la fermeture.
             e.currentTarget.focus();
             openViewer(m);
           }}
         >
-          <img src={src} alt={attachment.name} width={box.width} height={box.height} onError={onBroken} />
+          <img src={src} alt={name} width={box.width} height={box.height} onError={onBroken} />
         </button>
       ) : (
         <div className="msg-image-frame" style={size} />
@@ -193,7 +195,7 @@ function MessageImage({
           <button
             type="button"
             className="icon-btn"
-            aria-label={`Télécharger ${attachment.name}`}
+            aria-label={`Télécharger ${name}`}
             title="Télécharger"
             disabled={download.busy}
             onClick={() => void download.save()}
@@ -232,15 +234,16 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
   // La vignette, déjà dans le cache, en attendant l’image entière.
   const [full, setFull] = useState(false);
   const download = useDownload(eventId);
+  const name = attachmentName(attachment.name);
   const meta = [m.senderName, formatTime(m.ts), attachment.size === null ? null : formatSize(attachment.size)]
     .filter(Boolean)
     .join(" · ");
   return (
-    <div ref={shell} className="viewer" role="dialog" aria-modal="true" aria-label={attachment.name}>
+    <div ref={shell} className="viewer" role="dialog" aria-modal="true" aria-label={name}>
       <div className="viewer-bar">
         <Avatar id={m.sender} name={m.senderName} size={32} avatar={m.senderAvatar} />
         <div className="viewer-who">
-          <strong className="ellipsis">{attachment.name}</strong>
+          <strong className="ellipsis">{name}</strong>
           <span className="ellipsis">{meta}</span>
         </div>
         {/* Téléphone : pas encore d’enregistrement ; l’appui long du système permet d’enregistrer l’image. */}
@@ -278,8 +281,8 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
           closeModal();
         }}
       >
-        {!full && <img src={mediaSrc(eventId)} alt={attachment.name} />}
-        <img src={mediaSrc(eventId, true)} alt={attachment.name} hidden={!full} onLoad={() => setFull(true)} />
+        {!full && <img src={mediaSrc(eventId)} alt={name} />}
+        <img src={mediaSrc(eventId, true)} alt={name} hidden={!full} onLoad={() => setFull(true)} />
       </div>
     </div>
   );
@@ -298,15 +301,16 @@ function FileCard({
 }) {
   const blocked = scan === "blocked";
   const download = useDownload(eventId);
-  const type = fileType(attachment.name);
+  const name = attachmentName(attachment.name);
+  const type = fileType(name);
   return (
     <div className={`attachment${blocked ? " blocked" : ""}`}>
       <span className="attachment-type" aria-hidden="true">
         {blocked ? <IconAlert size={20} /> : type || <IconFile size={18} />}
       </span>
       <span className="attachment-text">
-        <span className="attachment-name" title={attachment.name}>
-          {attachment.name}
+        <span className="attachment-name" title={name}>
+          {name}
         </span>
         <span className="attachment-meta">
           {scan === "scanning" ? (
@@ -328,7 +332,7 @@ function FileCard({
         <button
           type="button"
           className="icon-btn"
-          aria-label={`Télécharger ${attachment.name}`}
+          aria-label={`Télécharger ${name}`}
           title="Télécharger"
           disabled={download.busy}
           onClick={() => void download.save()}

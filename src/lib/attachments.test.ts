@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  attachmentName,
   captionOf,
   copyImage,
   fileMeta,
@@ -7,6 +8,7 @@ import {
   forgetVerdicts,
   formatSize,
   imageBox,
+  imageMeta,
   knownVerdict,
   scanAttachment,
 } from "./attachments";
@@ -41,6 +43,19 @@ describe("pièces jointes", () => {
     expect(fileMeta(file({ size: 1_258_291 })).replace(/\s/g, " ")).toBe("PDF · 1,2 Mo");
     expect(fileMeta(file())).toBe("PDF");
     expect(fileMeta(file({ name: "notes" }))).toBe("Fichier");
+  });
+
+  it("nom affiché : caractères de contrôle et de mise en forme invisibles remplacés", () => {
+    expect(attachmentName("rapport\u202Efdp.exe")).toBe("rapport_fdp.exe");
+    expect(attachmentName("photo\u2067gpj.\u2069app")).toBe("photo_gpj._app");
+    expect(attachmentName("note\u200F\u200B\uFEFF.txt")).toBe("note___.txt");
+    expect(attachmentName("ligne\nsuivante.txt")).toBe("ligne_suivante.txt");
+    // Le reste ne bouge pas : accents, autres écritures, emojis, espaces.
+    const plain = "Compte rendu – équipe 😀 \u05E9\u0628.pdf";
+    expect(attachmentName(plain)).toBe(plain);
+    // Sous une image et sur la carte.
+    expect(imageMeta(file({ name: "plan\u202Egnp.exe", size: 2048 }))).toBe("plan_gnp.exe · 2 Ko");
+    expect(fileMeta(file({ name: "rapport\u202Efdp.exe" }))).toBe("EXE");
   });
 
   it("place d’une image : 360 × 240 au plus, proportions gardées", () => {

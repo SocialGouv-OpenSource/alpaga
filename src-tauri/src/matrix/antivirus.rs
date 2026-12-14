@@ -225,14 +225,16 @@ impl MatrixService {
     }
 }
 
-/// Nom de fichier sûr : sans chemin, sans caractère de contrôle ni réservé,
-/// sans point au début (fichier caché) ni nom réservé de Windows ; « fichier »
-/// à défaut.
+/// Nom de fichier sûr : sans chemin, sans caractère de contrôle, de mise en
+/// forme ni réservé, sans point au début (fichier caché) ni nom réservé de
+/// Windows ; « fichier » à défaut.
 fn safe_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let cleaned: String = base
         .chars()
-        .map(|c| if c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .map(|c| {
+            if c.is_control() || is_format(c) || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }
+        })
         .collect();
     let trimmed = cleaned.trim().trim_start_matches('.').trim_end_matches(['.', ' ']);
     let mut name: String = trimmed.chars().take(160).collect();
@@ -246,8 +248,40 @@ fn safe_name(name: &str) -> String {
     if name.is_empty() { "fichier".to_owned() } else { name }
 }
 
+/// Caractère de mise en forme invisible (catégorie Unicode Cf, Unicode 16) :
+/// sens d'écriture (U+200E, U+202A à U+202E, U+2066 à U+2069…), espaces sans
+/// chasse, marques. Les navigateurs les retirent aussi des noms de fichiers
+/// téléchargés.
+fn is_format(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
+}
+
 /// Écrit `bytes` dans `dir` sous ce nom, ou « nom (1).ext », « nom (2).ext »…
 /// si le nom est pris : jamais par-dessus un fichier existant (création exclusive).
+/// Le fichier est marqué comme venu d'Internet (`mark_downloaded`).
 fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
     fs::create_dir_all(dir).context("dossier Téléchargements inaccessible")?;
     let (stem, ext) = match name.rfind('.') {
@@ -262,6 +296,12 @@ fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
                     let _ = fs::remove_file(&path);
                     return Err(error).context("écriture du fichier");
                 }
+                drop(file);
+                // Comme dans les navigateurs, un échec n'empêche pas l'enregistrement
+                // (dossier sur un disque qui ne garde pas la marque, par exemple).
+                if let Err(error) = mark_downloaded(&path) {
+                    tracing::warn!("fichier enregistré sans la marque « venu d'Internet » : {error:#}");
+                }
                 return Ok(path);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -269,6 +309,50 @@ fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
         }
     }
     Err(anyhow!("trop de fichiers du même nom dans Téléchargements"))
+}
+
+/// Marque un fichier enregistré comme venu d'Internet, comme le font les
+/// navigateurs : le système le vérifie avant de l'ouvrir (Gatekeeper sur Mac ;
+/// SmartScreen et le mode protégé d'Office sous Windows). Sur Mac, l'attribut
+/// `com.apple.quarantine`, posé par Foundation : pièce jointe d'une messagerie.
+#[cfg(target_os = "macos")]
+fn mark_downloaded(path: &Path) -> Result<()> {
+    use objc2::{rc::autoreleasepool, runtime::AnyObject};
+    use objc2_foundation::{NSDictionary, NSString, NSURL, NSURLQuarantinePropertiesKey};
+
+    let path = path.to_str().context("chemin du fichier illisible")?;
+    autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        // Clé et valeur de LaunchServices (LSQuarantine.h).
+        let key = NSString::from_str("LSQuarantineType");
+        let kind = NSString::from_str("LSQuarantineTypeInstantMessageAttachment");
+        let properties = NSDictionary::from_slices(&[&*key], &[&*kind]);
+        let value: &AnyObject = &properties;
+        // SAFETY : la valeur attendue pour NSURLQuarantinePropertiesKey est un dictionnaire.
+        unsafe { url.setResourceValue_forKey_error(Some(value), NSURLQuarantinePropertiesKey) }
+            .map_err(|error| anyhow!("{}", error.localizedDescription()))
+    })
+}
+
+#[cfg(windows)]
+fn mark_downloaded(path: &Path) -> Result<()> {
+    mark_internet_zone(path)
+}
+
+/// Rien de tel sous Linux ni sur téléphone.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn mark_downloaded(_path: &Path) -> Result<()> {
+    Ok(())
+}
+
+/// Sous Windows, la zone d'origine (« Mark of the Web ») : le flux NTFS
+/// `<fichier>:Zone.Identifier`, zone 3 = Internet. Compilé et essayé partout :
+/// ailleurs, ce chemin est un simple fichier voisin.
+#[cfg(any(windows, test))]
+fn mark_internet_zone(path: &Path) -> Result<()> {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    fs::write(PathBuf::from(stream), "[ZoneTransfer]\r\nZoneId=3\r\n").context("écriture de Zone.Identifier")
 }
 
 /// Fichiers de la pièce jointe d'un message (image, fichier, vidéo, son).
@@ -554,9 +638,76 @@ mod tests {
         assert_eq!(safe_name(".bashrc"), "bashrc");
         assert_eq!(safe_name("a:b*c?.txt"), "a_b_c_.txt");
         assert_eq!(safe_name("ligne\nsuivante.txt"), "ligne_suivante.txt");
+        // Caractères de mise en forme invisibles.
+        assert_eq!(safe_name("rapport\u{202E}fdp.exe"), "rapport_fdp.exe");
+        assert_eq!(safe_name("photo\u{2067}gpj.\u{2069}app"), "photo_gpj._app");
+        assert_eq!(safe_name("note\u{200F}\u{200B}\u{FEFF}.txt"), "note___.txt");
         assert_eq!(safe_name("nul.txt"), "_nul.txt");
         assert_eq!(safe_name("COM1"), "_COM1");
         assert_eq!(safe_name("  "), "fichier");
+    }
+
+    #[test]
+    fn format_characters() {
+        // Ceux qui changent le sens d'écriture, tous.
+        let bidi = ['\u{061C}', '\u{200E}', '\u{200F}']
+            .into_iter()
+            .chain('\u{202A}'..='\u{202E}')
+            .chain('\u{2066}'..='\u{2069}');
+        for c in bidi {
+            assert!(is_format(c), "U+{:04X}", c as u32);
+        }
+        // Les lettres (hébreu et arabe compris), les chiffres, les espaces visibles et les emojis restent.
+        for c in ['a', 'é', 'Ж', '\u{05E9}', '\u{0628}', '中', '7', ' ', '\u{a0}', '_', '😀'] {
+            assert!(!is_format(c), "U+{:04X}", c as u32);
+        }
+    }
+
+    /// La zone d'Internet écrite à côté du fichier : sous Windows, ce chemin est
+    /// le flux NTFS du fichier.
+    #[test]
+    fn internet_zone_stream() {
+        let dir = std::env::temp_dir().join(format!("alpaga-zone-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rapport.pdf");
+        fs::write(&path, b"%PDF").unwrap();
+        mark_internet_zone(&path).unwrap();
+        let zone = fs::read_to_string(dir.join("rapport.pdf:Zone.Identifier"));
+        let content = fs::read(&path);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(zone.unwrap(), "[ZoneTransfer]\r\nZoneId=3\r\n");
+        assert_eq!(content.unwrap(), b"%PDF");
+    }
+
+    /// Le fichier enregistré porte `com.apple.quarantine`, avec le drapeau des
+    /// fichiers téléchargés (0x0001) que vérifie Gatekeeper.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn saved_files_are_quarantined() {
+        let dir = std::env::temp_dir().join(format!("alpaga-quarantaine-{}", std::process::id()));
+        let path = write_new(&dir, "rapport.pdf", b"%PDF").unwrap();
+        let read = std::process::Command::new("/usr/bin/xattr")
+            .args(["-p", "com.apple.quarantine"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let value = String::from_utf8_lossy(&read.stdout).trim().to_owned();
+        assert!(read.status.success(), "pas de com.apple.quarantine");
+        let flags = u32::from_str_radix(value.split(';').next().unwrap_or_default(), 16).unwrap();
+        assert_eq!(flags & 0x0001, 0x0001, "{value}");
+    }
+
+    /// Le flux Zone.Identifier, lu après l'enregistrement.
+    #[cfg(windows)]
+    #[test]
+    fn saved_files_carry_the_internet_zone() {
+        let dir = std::env::temp_dir().join(format!("alpaga-zone-enregistre-{}", std::process::id()));
+        let path = write_new(&dir, "rapport.pdf", b"%PDF").unwrap();
+        let zone = fs::read_to_string(dir.join("rapport.pdf:Zone.Identifier"));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(zone.unwrap(), "[ZoneTransfer]\r\nZoneId=3\r\n");
+        assert_eq!(path, dir.join("rapport.pdf"));
     }
 
     #[test]

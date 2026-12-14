@@ -18,6 +18,15 @@ export function formatSize(bytes: number): string {
   return `${new Intl.NumberFormat("fr-FR", { maximumFractionDigits: digits }).format(value)} ${UNITS[unit]}`;
 }
 
+/**
+ * Nom d’une pièce jointe tel que la page l’affiche : chaque caractère de contrôle
+ * ou de mise en forme invisible (sens d’écriture compris) devient « _ », comme dans
+ * le nom du fichier enregistré par le moteur.
+ */
+export function attachmentName(name: string): string {
+  return name.replace(/[\p{Cc}\p{Cf}]/gu, "_");
+}
+
 /** Type affiché sur la carte d’un fichier : son extension, en capitales (PDF, CSV…). */
 export function fileType(name: string): string {
   return /\.([a-z0-9]{1,4})$/i.exec(name)?.[1].toUpperCase() ?? "";
@@ -26,12 +35,13 @@ export function fileType(name: string): string {
 /** « PDF · 1,2 Mo » : le type et la taille, ce qu’on en sait. */
 export function fileMeta(attachment: Attachment): string {
   const size = attachment.size != null ? formatSize(attachment.size) : "";
-  return [fileType(attachment.name), size].filter(Boolean).join(" · ") || "Fichier";
+  return [fileType(attachmentName(attachment.name)), size].filter(Boolean).join(" · ") || "Fichier";
 }
 
 /** « plan-de-bascule.png · 86 Ko » : sous une image. */
 export function imageMeta(attachment: Attachment): string {
-  return attachment.size != null ? `${attachment.name} · ${formatSize(attachment.size)}` : attachment.name;
+  const name = attachmentName(attachment.name);
+  return attachment.size != null ? `${name} · ${formatSize(attachment.size)}` : name;
 }
 
 /** Place d’une image dans le message : 360 × 240 au plus, proportions gardées. */
