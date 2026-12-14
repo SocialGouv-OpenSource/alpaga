@@ -1,10 +1,10 @@
 // État de l'application et actions. Un seul magasin, lu avec useStore().
 
 import { useSyncExternalStore } from "react";
-import { forgetVerdicts } from "./attachments";
+import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
-import { errorText, fold, stripReplyFallback } from "./format";
+import { errorText, fold, frenchList, needsIsolation, stripReplyFallback } from "./format";
 import { isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
@@ -1193,6 +1193,30 @@ const tooBig = (size: number, limit: number): Pick<ComposerFile, "state" | "erro
   errorTitle: `${formatMib(limit)} au plus par fichier`,
 });
 
+/** Un nom de fichier dans une annonce : tel que sa carte le montre, isolé s’il peut déranger l’ordre de la phrase (#379). */
+function announcedName(file: File): string {
+  const name = attachmentName(fileName(file));
+  return needsIsolation(name) ? `\u2068${name}\u2069` : name;
+}
+
+/**
+ * Annonce les fichiers refusés ou qui ne sont pas partis (RGAA 7.5, #452) : leur carte le
+ * dit, mais seulement à qui la voit. Une seule annonce pour tous : la région `status` n’en
+ * garde qu’une.
+ */
+function announceRefused(tooBigFiles: File[], limit: number, notSent: File[] = []) {
+  const parts: string[] = [];
+  if (tooBigFiles.length) {
+    const each = tooBigFiles.length > 1 ? " par fichier" : "";
+    parts.push(`${frenchList(tooBigFiles.map(announcedName))} : trop volumineux, ${formatMib(limit)} au plus${each}`);
+  }
+  if (notSent.length) {
+    const verb = notSent.length > 1 ? "n’ont pas pu être envoyés" : "n’a pas pu être envoyé";
+    parts.push(`${frenchList(notSent.map(announcedName))} ${verb}`);
+  }
+  if (parts.length) notify(parts.join(". "));
+}
+
 const setComposerFiles = (key: string, files: ComposerFile[]) =>
   setState({ composerFiles: { ...state.composerFiles, [key]: files } });
 
@@ -1234,6 +1258,7 @@ export async function attachFiles(key: string, files: File[]) {
     }),
   );
   setComposerFiles(key, [...(state.composerFiles[key] ?? []), ...added]);
+  announceRefused(files.filter((file) => file.size > limit), limit);
 }
 
 export function removeComposerFile(key: string, id: string) {
@@ -1253,11 +1278,15 @@ function forgetComposerFiles() {
 /** Envoie les fichiers prêts, un par un. Un fichier envoyé quitte la zone de
  * saisie ; un fichier refusé y reste, en rouge, et ne part pas. */
 async function sendComposerFiles(key: string, roomId: string, threadRoot: string | null) {
+  const tooBigFiles: File[] = [];
+  const notSent: File[] = [];
+  let limit = 0;
   for (const f of (state.composerFiles[key] ?? []).filter((f) => f.state === "ready")) {
     // Contrôlé avant de lire le fichier en mémoire : la limite a pu arriver depuis.
-    const limit = await uploadLimitOrFallback();
+    limit = await uploadLimitOrFallback();
     if (f.file.size > limit) {
       updateComposerFile(f.id, tooBig(f.file.size, limit));
+      tooBigFiles.push(f.file);
       continue;
     }
     updateComposerFile(f.id, { state: "sending", percent: 0 });
@@ -1267,8 +1296,10 @@ async function sendComposerFiles(key: string, roomId: string, threadRoot: string
       removeComposerFile(key, f.id);
     } catch (e) {
       updateComposerFile(f.id, { state: "error", error: "Refusé à l’envoi", errorTitle: errorText(e) });
+      notSent.push(f.file);
     }
   }
+  announceRefused(tooBigFiles, limit, notSent);
 }
 
 // ---------------------------------------------------------------- mentions

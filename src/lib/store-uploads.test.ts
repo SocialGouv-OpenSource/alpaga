@@ -31,6 +31,8 @@ const engine = vi.hoisted(() => {
       return fake.limit;
     },
     sendFile: async (file: OutgoingFile) => {
+      // Comme un serveur qui refuse le fichier (#452).
+      if (/^eicar/.test(file.name)) throw new Error("fichier refusé par le serveur");
       fake.sent.push(file.name);
     },
   };
@@ -100,5 +102,33 @@ describe("fichiers joints sans la limite du serveur", () => {
     expect(clip.arrayBuffer).toHaveBeenCalledTimes(1);
     expect(fake.sent).toEqual(["clip.mp4"]);
     expect(composer()).toEqual([]);
+  });
+});
+
+describe("fichiers refusés, annoncés aux lecteurs d'écran (RGAA 7.5, #452)", () => {
+  beforeEach(async () => {
+    Object.assign(fake, { limit: 20 * MIB, sent: [] });
+    onSession({ kind: "loggedOut", error: null, kept: false });
+    await boot();
+  });
+
+  it("trop volumineux à l'ajout : la carte le dit, l'annonce aussi", async () => {
+    await attachFiles(ROOM, [attachment("rapport.pdf", 25 * MIB).file]);
+    expect(composer()[0]).toMatchObject({ state: "error", error: "Trop volumineux : 25 Mio" });
+    expect(getState().toast).toBe("rapport.pdf : trop volumineux, 20 Mio au plus");
+  });
+
+  it("plusieurs fichiers refusés à la fois : une seule annonce, qui les nomme tous", async () => {
+    const files = [attachment("a.mp4", 21 * MIB), attachment("b.mp4", 30 * MIB), attachment("c.pdf", MIB)];
+    await attachFiles(ROOM, files.map((f) => f.file));
+    expect(getState().toast).toBe("a.mp4 et b.mp4 : trop volumineux, 20 Mio au plus par fichier");
+  });
+
+  it("refusé à l'envoi : la carte le dit, l'annonce aussi", async () => {
+    await attachFiles(ROOM, [attachment("eicar.com", MIB).file]);
+    await send(ROOM, null, "");
+    expect(composer()[0]).toMatchObject({ state: "error", error: "Refusé à l’envoi" });
+    expect(getState().toast).toBe("eicar.com n’a pas pu être envoyé");
+    expect(fake.sent).toEqual([]);
   });
 });
