@@ -1461,8 +1461,8 @@ export function Modals() {
 
 // ---------------------------------------------------------------- à propos
 
-const SITE = "https://gary-van-woerkens.github.io/alpaga-website/";
-const VERSIONS = "https://github.com/gary-van-woerkens/alpaga-website/releases";
+const SITE = "https://socialgouv-opensource.github.io/alpaga-website/";
+const VERSIONS = "https://github.com/SocialGouv-OpenSource/alpaga-website/releases";
 
 /** À propos d’Alpaga : la mascotte, la version, le site public. */
 function AboutDialog() {
