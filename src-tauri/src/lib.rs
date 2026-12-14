@@ -480,5 +480,29 @@ pub fn run() {
                 let service = _app.state::<Arc<MatrixService>>().inner().clone();
                 tauri::async_runtime::spawn(async move { service.resume_sync().await });
             }
+            // Android : retiré des apps récentes, Alpaga garde son moteur tant que
+            // le service de premier plan tourne (`SyncService.kt`, #205) : la
+            // synchronisation et les notifications continuent. À la réouverture,
+            // une nouvelle fenêtre se rattache à la nouvelle activité.
+            #[cfg(target_os = "android")]
+            match _event {
+                tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+                tauri::RunEvent::ActivityRequested { activity_id, .. } => reopen_main(_app, activity_id),
+                _ => {}
+            }
         });
+}
+
+/// Android : fenêtre principale recréée pour une activité ouverte alors que le
+/// moteur tournait encore.
+#[cfg(target_os = "android")]
+fn reopen_main(app: &AppHandle, activity_id: i32) {
+    let Some(config) = app.config().app.windows.iter().find(|window| window.label == "main").cloned() else {
+        return;
+    };
+    let window = tauri::WebviewWindowBuilder::from_config(app, &config)
+        .and_then(|builder| builder.activity_id(activity_id).build());
+    if let Err(e) = window {
+        tracing::warn!("fenêtre non recréée : {e}");
+    }
 }
