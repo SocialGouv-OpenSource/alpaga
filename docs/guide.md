@@ -101,7 +101,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 - **Savoir qui a lu.** Les avatars des personnes qui ont lu un message s’affichent à droite de sa dernière ligne.
 - **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Vous les retrouvez sur tous vos appareils connectés à votre compte, le bureau comme le téléphone, et vous seul les voyez. Un message en cours d’envoi s’enregistre une fois parti.
 
-Un canal qui a des messages non lus s’affiche en gras. Une pastille signale les messages qui vous mentionnent.
+Un canal qui a des messages non lus s’affiche en gras, avec leur nombre dans une pastille grise ; les canaux déjà lus passent en gris. Une pastille rouge signale les messages qui vous mentionnent.
 
 **Pas encore possible :** envoyer un fichier ou une image, ou ouvrir une pièce jointe reçue.
 
