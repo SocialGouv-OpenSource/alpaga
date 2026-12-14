@@ -16,6 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.File
 
 class MainActivity : TauriActivity() {
   private val bridge = PageBridge()
@@ -31,6 +32,17 @@ class MainActivity : TauriActivity() {
     // (`PageBridge.systemBars`).
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
+  }
+
+  /**
+   * En quittant l'écran, tant qu'une session est ouverte, Alpaga reste actif
+   * en arrière-plan pour signaler les nouveaux messages (`SyncService`).
+   * Android n'accepte ce démarrage que tant que l'app est encore visible.
+   */
+  override fun onPause() {
+    super.onPause()
+    val signedIn = File(dataDir, "session.enc").exists() || File(dataDir, "session.json").exists()
+    SyncService.update(this, signedIn)
   }
 
   /**
