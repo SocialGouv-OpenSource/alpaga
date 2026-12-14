@@ -139,24 +139,51 @@ export function ReactButton({
 
 /** Délai avant l’infobulle au survol, comme celles du système ; au focus du clavier, elle vient tout de suite. */
 const TIP_DELAY = 400;
+/**
+ * Délai avant de la fermer quand le pointeur quitte la réaction : le temps de passer sur
+ * l’infobulle, écart compris, pour la lire de près, avec une loupe par exemple (RGAA 10.13).
+ */
+const TIP_LEAVE_DELAY = 150;
 
 /**
  * Une réaction du message : touchée, elle s’ajoute ou se retire. Qui a réagi (#300) : au
  * bureau, une infobulle au survol ou au focus du clavier ; au téléphone, l’appui long sur la
  * réaction ouvre la liste (`data-reaction`, voir `MobileApp.tsx`). Le lecteur d’écran lit la
- * liste dans la description du bouton.
+ * liste dans la description du bouton. Comme le veut le critère 10.13 du RGAA, l’infobulle
+ * se survole, et Échap la ferme où que soit le focus.
  */
 export function ReactionChip({ roomId, threadRoot, m, r }: Target & { r: Reaction }) {
   const me = useStore(myUserId);
   const tipId = useId();
   const button = useRef<HTMLButtonElement>(null);
+  /** Ouverture ou fermeture en attente. */
   const timer = useRef<number | undefined>(undefined);
   const [open, setOpen] = useState(false);
+  const wait = (ms: number, next: boolean) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setOpen(next), ms);
+  };
+  /** Le pointeur revient sur la réaction ou entre dans l’infobulle : elle reste. */
+  const keep = () => window.clearTimeout(timer.current);
   const hide = useCallback(() => {
     window.clearTimeout(timer.current);
     setOpen(false);
   }, []);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  // Échap la ferme même si le focus est ailleurs, dans la zone de saisie par exemple : à
+  // l’écoute sur la page, avant tout le reste, tant qu’elle est ouverte. Il ne fait alors
+  // rien d’autre.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      hide();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open, hide]);
   return (
     <>
       <button
@@ -171,21 +198,24 @@ export function ReactionChip({ roomId, threadRoot, m, r }: Target & { r: Reactio
           hide();
           toggleReaction(roomId, threadRoot, m, r.key);
         }}
-        onMouseEnter={() => {
-          if (IS_MOBILE) return;
-          window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => setOpen(true), TIP_DELAY);
+        // Des événements de pointeur, comme sur l’infobulle : l’ordre entre la sortie de
+        // la réaction et l’entrée dans l’infobulle reste celui du pointeur. Pas au doigt.
+        onPointerEnter={(e) => {
+          if (IS_MOBILE || e.pointerType === "touch") return;
+          if (open) keep();
+          else wait(TIP_DELAY, true);
         }}
-        onMouseLeave={hide}
-        onFocus={(e) => e.currentTarget.matches(":focus-visible") && setOpen(true)}
+        onPointerLeave={(e) => {
+          if (e.pointerType === "touch") return;
+          if (open) wait(TIP_LEAVE_DELAY, false);
+          else keep();
+        }}
+        onFocus={(e) => {
+          if (!e.currentTarget.matches(":focus-visible")) return;
+          keep();
+          setOpen(true);
+        }}
         onBlur={hide}
-        onKeyDown={(e) => {
-          // Échap ferme l’infobulle, sans fermer ce qui est autour.
-          if (e.key === "Escape" && open) {
-            e.stopPropagation();
-            hide();
-          }
-        }}
       >
         <span aria-hidden="true">{r.key}</span>
         <span aria-hidden="true">{r.count}</span>
@@ -197,6 +227,8 @@ export function ReactionChip({ roomId, threadRoot, m, r }: Target & { r: Reactio
         text={reactorsText(r, me)}
         hint={r.mine ? "Retirer votre réaction" : "Ajouter cette réaction"}
         onScroll={hide}
+        onPointerEnter={keep}
+        onPointerLeave={() => wait(TIP_LEAVE_DELAY, false)}
       />
     </>
   );
@@ -215,6 +247,8 @@ function ReactionTip({
   text,
   hint,
   onScroll,
+  onPointerEnter,
+  onPointerLeave,
 }: {
   id: string;
   anchor: RefObject<HTMLElement | null>;
@@ -222,6 +256,9 @@ function ReactionTip({
   text: string;
   hint: string;
   onScroll: () => void;
+  /** Le pointeur entre dans l’infobulle, ou la quitte : elle se survole (RGAA 10.13). */
+  onPointerEnter: () => void;
+  onPointerLeave: () => void;
 }) {
   const tip = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -248,6 +285,8 @@ function ReactionTip({
       hidden={!open}
       // Mesurée avant d’être placée : invisible le temps d’un rendu.
       style={pos ?? { visibility: "hidden" }}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
     >
       <span id={id}>{text}</span>
       <span className="reaction-tip-hint" aria-hidden="true">

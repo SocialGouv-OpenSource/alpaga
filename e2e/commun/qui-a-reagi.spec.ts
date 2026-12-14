@@ -1,7 +1,7 @@
 // Qui a réagi (#300), en mode démo. Sur le bureau (Chromium, WebKit) : une infobulle au
-// survol ou au focus du clavier d'une réaction. Au téléphone (iPhone, Android) : la liste à
-// l'appui long sur la réaction. Partout, le lecteur d'écran lit la liste dans la
-// description du bouton.
+// survol ou au focus du clavier d'une réaction, qui se survole et que ferme Échap (RGAA
+// 10.13). Au téléphone (iPhone, Android) : la liste à l'appui long sur la réaction.
+// Partout, le lecteur d'écran lit la liste dans la description du bouton.
 import type { Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
@@ -63,6 +63,38 @@ test("bureau : l'infobulle au survol, puis au focus du clavier, et Échap la fer
   await page.keyboard.press("Escape");
   await expect(infobulle).toBeHidden();
   await expect(reaction).toBeFocused();
+});
+
+test("bureau : l'infobulle se survole, et Échap la ferme même le focus ailleurs (RGAA 10.13)", async ({
+  page,
+  depart,
+  isMobile,
+}) => {
+  test.skip(isMobile, "au téléphone, pas de survol");
+  await ouvrirDemo(page, depart);
+  const { reaction } = await reactionDuMessage(page, false);
+  const infobulle = page.getByRole("tooltip");
+
+  // Survolable : de la réaction à l'infobulle, elle reste, au-delà du délai de fermeture.
+  await reaction.hover();
+  await expect(infobulle).toBeVisible();
+  const bulle = await infobulle.boundingBox();
+  if (!bulle) throw new Error("infobulle invisible");
+  await page.mouse.move(bulle.x + bulle.width / 2, bulle.y + bulle.height / 2, { steps: 8 });
+  await page.waitForTimeout(400);
+  await expect(infobulle).toBeVisible();
+  // Quittée, elle se ferme.
+  await page.mouse.move(0, 0);
+  await expect(infobulle).toBeHidden();
+
+  // Échap, le focus dans la zone de saisie : elle se ferme, et le focus ne bouge pas.
+  const saisie = page.getByRole("textbox", { name: /^Message dans/ }).first();
+  await saisie.focus();
+  await reaction.hover();
+  await expect(infobulle).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(infobulle).toBeHidden();
+  await expect(saisie).toBeFocused();
 });
 
 test("téléphone : l'appui long sur une réaction montre qui a réagi, sans la changer", async ({ page, depart, isMobile }) => {

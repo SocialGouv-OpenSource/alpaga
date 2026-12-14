@@ -1227,7 +1227,8 @@ button.head-members.on {
 .reaction:hover {
   border-color: var(--accent-line);
 }
-/* Qui a réagi (#300) : au survol ou au focus du clavier, une infobulle comme les menus. */
+/* Qui a réagi (#300) : au survol ou au focus du clavier, une infobulle comme les menus. Elle
+   se survole (RGAA 10.13) : le pointeur peut s'y arrêter pour la lire. */
 .reaction-tip {
   position: fixed;
   z-index: 45;
@@ -1241,7 +1242,6 @@ button.head-members.on {
   font-size: 13px;
   line-height: 1.4;
   overflow-wrap: anywhere;
-  pointer-events: none;
 }
 .reaction-tip[hidden] {
   display: none;
