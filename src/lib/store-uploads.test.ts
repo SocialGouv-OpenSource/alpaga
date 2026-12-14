@@ -4,7 +4,7 @@
 // jamais lu en mémoire (`arrayBuffer`), même de plusieurs Go.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { answerUncleaned, attachFiles, boot, closeModal, getState, onSession, send } from "./store";
+import { answerUncleaned, attachFiles, boot, closeModal, getState, notify, onSession, send } from "./store";
 import type { Backend, OutgoingFile } from "./types";
 
 const engine = vi.hoisted(() => {
@@ -157,5 +157,25 @@ describe("photos et vidéos impossibles à nettoyer de leur position (#450)", ()
     expect(fake.sent).toEqual([]);
     expect(getState().uncleaned).toBeNull();
     expect(composer().map((f) => f.state)).toEqual(["ready"]);
+  });
+});
+
+describe("annonces de la région status", () => {
+  it("le même texte deux fois de suite : la région est vidée, puis relue (remarque de QUALITE sur #452)", async () => {
+    const text = "photo.dng n’a pas pu être envoyé";
+    notify(text);
+    expect(getState().toast).toBe(text);
+    notify(text);
+    expect(getState().toast).toBeNull();
+    await vi.waitFor(() => expect(getState().toast).toBe(text));
+  });
+
+  it("« A », « A », puis « B » dans les 100 ms : la réécriture de « A » n’écrase pas « B »", async () => {
+    notify("A");
+    notify("A");
+    notify("B");
+    expect(getState().toast).toBe("B");
+    await new Promise((done) => setTimeout(done, 200));
+    expect(getState().toast).toBe("B");
   });
 });

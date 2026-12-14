@@ -816,9 +816,19 @@ function openFromNotification(roomId: string) {
 // ------------------------------------------------------------------ actions
 
 let toastTimer: number | undefined;
+/**
+ * Message bref, dans la région `status`. Le même texte une seconde fois, avant que le
+ * premier ne s’efface, ne changerait pas la région, et les lecteurs d’écran ne le reliraient
+ * pas : elle est vidée, puis réécrite un peu après (remarque de QUALITE sur #452).
+ */
 export function notify(message: string) {
-  setState({ toast: message });
   window.clearTimeout(toastTimer);
+  if (state.toast === message) {
+    setState({ toast: null });
+    toastTimer = window.setTimeout(() => notify(message), 100);
+    return;
+  }
+  setState({ toast: message });
   toastTimer = window.setTimeout(() => setState({ toast: null }), 6000);
 }
 
