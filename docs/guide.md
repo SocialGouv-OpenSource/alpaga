@@ -189,6 +189,8 @@ L’app pour iPhone reprend les mêmes canaux, fils et messages directs, dans un
 
 Pour changer d’équipe, touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Une pastille sur cette image signale des messages non lus dans une autre équipe.
 
+Touchez une image pour la voir en grand. Pincez-la, ou touchez-la deux fois, pour zoomer ; zoomée, elle se déplace du doigt. Pour la fermer, faites-la glisser vers le bas, ou touchez « Fermer ».
+
 ## Vos données
 
 Ce qu’Alpaga garde sur votre appareil, et ce qu’il envoie aux serveurs de Tchap, est décrit dans [Données personnelles](donnees-personnelles.md).

@@ -30,6 +30,7 @@ import {
 } from "../lib/store";
 import type { Attachment, Message } from "../lib/types";
 import { IS_MOBILE } from "../mobile/platform";
+import { useViewerGestures } from "../mobile/zoom";
 import { IconAlert, IconClose, IconCopy, IconDownload, IconFile } from "./icons";
 import { Avatar } from "./ui";
 
@@ -220,7 +221,8 @@ function MessageImage({
 /**
  * Image en grand (#144) : par-dessus le reste de l’app. Le focus va sur
  * « Fermer » ; Échap, « Fermer » ou un clic sur le fond referment, et le focus
- * revient sur la vignette.
+ * revient sur la vignette. Au téléphone, les gestes du doigt (#336) : pincer ou
+ * toucher deux fois pour zoomer, glisser vers le bas pour fermer.
  */
 export function ImageViewer() {
   const viewing = useStore((s) => s.viewing);
@@ -231,6 +233,7 @@ export function ImageViewer() {
 function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Viewing; eventId: string }) {
   const shell = useRef<HTMLDivElement>(null);
   useDialogFocus(shell, closeModal);
+  useViewerGestures(shell, closeModal, IS_MOBILE);
   // La vignette, déjà dans le cache, en attendant l’image entière.
   const [full, setFull] = useState(false);
   const download = useDownload(eventId);
@@ -275,7 +278,8 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
       <div
         className="viewer-stage"
         onMouseDown={(e) => {
-          if (e.target !== e.currentTarget) return;
+          // Au téléphone, toucher le fond ne ferme pas : il peut commencer un double toucher.
+          if (IS_MOBILE || e.target !== e.currentTarget) return;
           // Sans quoi le navigateur déplacerait le focus après la fermeture, au lieu de le laisser sur la vignette.
           e.preventDefault();
           closeModal();
