@@ -373,3 +373,7 @@ src-tauri/src/            Moteur (Rust)
 - **Images.** L’interface n’affiche que les images servies par l’application elle-même (avatars passés par le moteur, photos choisies sur l’ordinateur), plus le logo publié par Tchap dans l’aperçu de la signature mail. Une nouvelle photo de profil est recadrée et réduite sur l’ordinateur : seule l’image recadrée part vers Tchap.
 
 Constats détaillés des revues de sécurité : [docs/securite.md](docs/securite.md). Données personnelles traitées, et où : [docs/donnees-personnelles.md](docs/donnees-personnelles.md).
+
+## Licence
+
+Le code d’Alpaga est publié sous [licence MIT](LICENSE), © 2026 Direction du numérique des ministères sociaux (DNUM).
