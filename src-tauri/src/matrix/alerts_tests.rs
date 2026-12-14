@@ -22,7 +22,7 @@ use matrix_sdk::{
 use serde_json::{Value, json};
 
 use super::session_tests::{Bench, open_for, user_id};
-use crate::notifications::{badge_count, wants_banner};
+use crate::notifications::{Unread, badge_count, unread, wants_banner};
 
 /// Un canal de trois membres, où l'utilisateur n'a réglé aucune notification.
 const CHANNEL: &str = "!canal:localhost";
@@ -191,4 +191,7 @@ async fn non_lus_mentions_et_pastille() {
 
     // La pastille : les mentions, plus un par message direct en attente.
     assert_eq!(badge_count(&bench.service.rooms_snapshot()), 2);
+    // Pour le point et pour le réglage qui compte tout (#358) : les messages
+    // non lus du canal et du message direct, et des salons non lus.
+    assert_eq!(unread(&bench.service.rooms_snapshot()), Unread { mentions: 2, all: 4, any: true });
 }

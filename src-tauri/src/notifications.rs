@@ -72,12 +72,25 @@ pub struct NotificationPrefs {
     pub sound: bool,
     /// Texte du message dans la bannière ; sinon, seulement son auteur.
     pub preview: bool,
+    /// Ce que compte la pastille de l'app (#358).
+    pub badge: BadgeCount,
 }
 
 impl Default for NotificationPrefs {
     fn default() -> Self {
-        Self { enabled: true, sound: true, preview: true }
+        Self { enabled: true, sound: true, preview: true, badge: BadgeCount::Mentions }
     }
+}
+
+/// Ce que compte la pastille de l'app (#358).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BadgeCount {
+    /// Les mentions et les messages privés ; un point pour les autres non-lus.
+    #[default]
+    Mentions,
+    /// Tous les messages non lus.
+    All,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -116,7 +129,9 @@ pub struct Alerts {
     active_room: Mutex<Option<String>>,
     /// Derniers événements signalés : le SDK peut revoir un même événement.
     seen: Mutex<VecDeque<String>>,
-    badge: Mutex<Option<u32>>,
+    /// Non-lus d'après la dernière liste des salons, et ce que la pastille montre.
+    unread: Mutex<Unread>,
+    badge: Mutex<Option<Badge>>,
     /// iPhone : réveil en arrière-plan en cours (`refresh.rs`).
     catching_up: AtomicBool,
 }
@@ -136,6 +151,7 @@ impl Alerts {
             session: Mutex::new(None),
             active_room: Mutex::new(None),
             seen: Mutex::new(VecDeque::new()),
+            unread: Mutex::new(Unread::default()),
             badge: Mutex::new(None),
             catching_up: AtomicBool::new(false),
         }
@@ -148,6 +164,9 @@ impl Alerts {
     pub fn set_prefs(&self, prefs: NotificationPrefs) {
         self.saved.lock().unwrap().notifications = prefs;
         self.save();
+        // La pastille suit aussitôt ce qu'elle doit compter.
+        let unread = *self.unread.lock().unwrap();
+        self.apply_badge(unread);
     }
 
     fn save(&self) {
@@ -214,7 +233,7 @@ impl Alerts {
         *self.session.lock().unwrap() = None;
         *self.active_room.lock().unwrap() = None;
         self.seen.lock().unwrap().clear();
-        self.set_badge(0);
+        self.set_badge(Unread::default());
     }
 
     /// Un clic sur une bannière ramène Alpaga et ouvre le canal concerné.
@@ -376,75 +395,109 @@ impl Alerts {
         }
     }
 
-    /// Pastille : mentions et messages privés en attente. Elle passe par le
-    /// fil principal, sans l'attendre (#253) : l'icône de la barre des menus
-    /// (Mac), près de l'horloge (Windows) ou dans la zone de notification
-    /// (Linux) y attend sinon sa réponse, et l'appelant restait bloqué tant que
-    /// le fil principal était occupé.
+    /// Pastille, d'après les non-lus de la liste des salons : le nombre choisi
+    /// dans les réglages, ou un point pour les autres non-lus (#358). Elle
+    /// passe par le fil principal, sans l'attendre (#253) : l'icône de la barre
+    /// des menus (Mac), près de l'horloge (Windows) ou dans la zone de
+    /// notification (Linux) y attend sinon sa réponse, et l'appelant restait
+    /// bloqué tant que le fil principal était occupé.
+    pub fn set_badge(&self, unread: Unread) {
+        *self.unread.lock().unwrap() = unread;
+        self.apply_badge(unread);
+    }
+
     // Téléphone : aucune pastille après le `return`.
     #[cfg_attr(mobile, allow(clippy::needless_return))]
-    pub fn set_badge(&self, count: u32) {
-        let previous = self.badge.lock().unwrap().replace(count);
-        if previous == Some(count) {
+    fn apply_badge(&self, unread: Unread) {
+        let badge = badge(unread, self.prefs().badge);
+        let previous = self.badge.lock().unwrap().replace(badge);
+        if previous == Some(badge) {
             return;
         }
         #[cfg(desktop)]
         {
             let app = self.app.clone();
-            let _ = self.app.run_on_main_thread(move || show_badge(&app, count, previous));
+            let _ = self.app.run_on_main_thread(move || show_badge(&app, badge, previous));
         }
     }
 }
 
 /// Pastille, sur le fil principal : sur l'icône de l'app, et dans la barre des
 /// menus (Mac), près de l'horloge (Windows) ou dans la zone de notification
-/// (Linux).
+/// (Linux). `previous` : ce qu'elle montrait, pour ne changer d'icône qu'au besoin.
 #[cfg(desktop)]
-#[cfg_attr(target_os = "macos", allow(unused_variables))]
-fn show_badge(app: &AppHandle, count: u32, previous: Option<u32>) {
+fn show_badge(app: &AppHandle, badge: Badge, previous: Option<Badge>) {
     #[cfg(target_os = "macos")]
     {
+        // Dock : le nombre, ou « • » comme Slack.
         if let Some(window) = app.get_webview_window("main") {
-            let _ = window.set_badge_count((count > 0).then_some(i64::from(count)));
+            let _ = match badge {
+                Badge::Count(count) => window.set_badge_count(Some(i64::from(count))),
+                Badge::Dot => window.set_badge_label(Some("•".to_owned())),
+                Badge::Nothing => window.set_badge_count(None),
+            };
         }
+        // Barre des menus : le nombre à côté de l'alpaga, ou l'alpaga à point.
         if let Some(tray) = app.tray_by_id(TRAY) {
-            let _ = tray.set_title((count > 0).then(|| count.to_string()));
+            let title = match badge {
+                Badge::Count(count) => Some(count.to_string()),
+                Badge::Dot | Badge::Nothing => None,
+            };
+            let _ = tray.set_title(title);
+            if previous.is_none_or(|previous| (previous == Badge::Dot) != (badge == Badge::Dot)) {
+                let icon = if badge == Badge::Dot { icons::menu_bar_dot() } else { icons::menu_bar() };
+                let _ = tray.set_icon_templated(Some(icon));
+            }
         }
     }
     #[cfg(windows)]
     {
+        // Bouton de la barre des tâches : le nombre, ou un point.
         if let Some(window) = app.get_webview_window("main") {
-            let _ = window.set_overlay_icon((count > 0).then(|| icons::count_badge(count)));
+            let overlay = match badge {
+                Badge::Count(count) => Some(icons::count_badge(count)),
+                Badge::Dot => Some(icons::dot_badge()),
+                Badge::Nothing => None,
+            };
+            let _ = window.set_overlay_icon(overlay);
         }
         if let Some(tray) = app.tray_by_id(TRAY) {
-            let tooltip = match count {
-                0 => "Alpaga".to_owned(),
-                1 => "Alpaga\u{a0}: 1 message pour vous".to_owned(),
-                n => format!("Alpaga\u{a0}: {n} messages pour vous"),
+            let tooltip = match badge {
+                Badge::Count(1) => "Alpaga : 1 message pour vous".to_owned(),
+                Badge::Count(n) => format!("Alpaga : {n} messages pour vous"),
+                Badge::Dot => "Alpaga : messages non lus".to_owned(),
+                Badge::Nothing => "Alpaga".to_owned(),
             };
             let _ = tray.set_tooltip(Some(tooltip));
-            if (previous.unwrap_or(0) > 0) != (count > 0) {
-                let base = tray_icon(app);
-                let icon = if count > 0 { icons::with_dot(&base) } else { base };
-                let _ = tray.set_icon(Some(icon));
-            }
+            show_tray_dot(app, &tray, badge, previous);
         }
     }
     // Linux : le nombre sur l'icône du lanceur, là où le bureau le permet
-    // (API Unity : Ubuntu, KDE), et un point sur l'icône de la barre, dont
-    // l'info-bulle ne s'affiche pas.
+    // (API Unity : Ubuntu, KDE), qui ne sait pas montrer un point ; et un point
+    // sur l'icône de la barre, dont l'info-bulle ne s'affiche pas.
     #[cfg(target_os = "linux")]
     {
         if let Some(window) = app.get_webview_window("main") {
-            let _ = window.set_badge_count((count > 0).then_some(i64::from(count)));
+            let count = match badge {
+                Badge::Count(count) => Some(i64::from(count)),
+                Badge::Dot | Badge::Nothing => None,
+            };
+            let _ = window.set_badge_count(count);
         }
-        if let Some(tray) = app.tray_by_id(TRAY)
-            && (previous.unwrap_or(0) > 0) != (count > 0)
-        {
-            let base = tray_icon(app);
-            let icon = if count > 0 { icons::with_dot(&base) } else { base };
-            let _ = tray.set_icon(Some(icon));
+        if let Some(tray) = app.tray_by_id(TRAY) {
+            show_tray_dot(app, &tray, badge, previous);
         }
+    }
+}
+
+/// Windows et Linux : un point sur l'icône près de l'horloge, pour tout non-lu.
+/// Changée seulement quand il apparaît ou disparaît.
+#[cfg(all(desktop, not(target_os = "macos")))]
+fn show_tray_dot(app: &AppHandle, tray: &tauri::tray::TrayIcon, badge: Badge, previous: Option<Badge>) {
+    if previous.is_none_or(|previous| (previous == Badge::Nothing) != (badge == Badge::Nothing)) {
+        let base = tray_icon(app);
+        let icon = if badge == Badge::Nothing { base } else { icons::with_dot(&base) };
+        let _ = tray.set_icon(Some(icon));
     }
 }
 
@@ -487,6 +540,51 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
 fn tray_icon(app: &AppHandle) -> tauri::image::Image<'static> {
     let scale = app.get_webview_window("main").and_then(|window| window.scale_factor().ok());
     icons::tray(scale.is_some_and(|scale| scale > 1.0))
+}
+
+/// Non-lus d'après la liste des salons, pour la pastille de l'app (#358).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unread {
+    /// Les mentions, plus les messages privés en attente ([`badge_count`]).
+    pub mentions: u32,
+    /// Tous les messages non lus, hors fils, et au moins les précédents.
+    pub all: u32,
+    /// Au moins un salon non lu : message, fil, mention, ou marqué non lu.
+    pub any: bool,
+}
+
+/// Les non-lus de la liste des salons.
+pub fn unread(update: &RoomsUpdate) -> Unread {
+    let mentions = badge_count(update);
+    let all: u64 = update.channels.iter().map(|channel| channel.unread_count).sum();
+    Unread {
+        mentions,
+        all: u32::try_from(all).unwrap_or(u32::MAX).max(mentions),
+        any: update.channels.iter().any(|channel| channel.unread || channel.mentions > 0),
+    }
+}
+
+/// Ce que montre la pastille de l'app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    Nothing,
+    Count(u32),
+    /// Des non-lus, mais rien à compter (#358).
+    Dot,
+}
+
+/// La pastille, selon ce qu'elle compte : le nombre s'il y a quelque chose à
+/// compter, sinon un point s'il reste des non-lus.
+pub fn badge(unread: Unread, counts: BadgeCount) -> Badge {
+    let count = match counts {
+        BadgeCount::Mentions => unread.mentions,
+        BadgeCount::All => unread.all,
+    };
+    match (count, unread.any) {
+        (0, false) => Badge::Nothing,
+        (0, true) => Badge::Dot,
+        (count, _) => Badge::Count(count),
+    }
 }
 
 /// Nombre de la pastille : les mentions, plus les messages privés en attente.
@@ -649,6 +747,35 @@ fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La pastille (#358) : le nombre choisi dans les réglages, sinon un point
+    /// s'il reste des non-lus, sinon rien.
+    #[test]
+    fn badge_number_or_dot() {
+        let unread = |mentions, all, any| Unread { mentions, all, any };
+        assert_eq!(badge(unread(0, 0, false), BadgeCount::Mentions), Badge::Nothing);
+        assert_eq!(badge(unread(0, 0, false), BadgeCount::All), Badge::Nothing);
+        // Des messages ordinaires seulement : un point, ou leur nombre.
+        assert_eq!(badge(unread(0, 7, true), BadgeCount::Mentions), Badge::Dot);
+        assert_eq!(badge(unread(0, 7, true), BadgeCount::All), Badge::Count(7));
+        // Une mention ou un message privé : le nombre choisi.
+        assert_eq!(badge(unread(1, 8, true), BadgeCount::Mentions), Badge::Count(1));
+        assert_eq!(badge(unread(1, 8, true), BadgeCount::All), Badge::Count(8));
+        // Un salon marqué non lu, sans message à compter : un point.
+        assert_eq!(badge(unread(0, 0, true), BadgeCount::All), Badge::Dot);
+    }
+
+    /// Le réglage se relit d'un fichier d'avant #358 : la pastille compte alors
+    /// les mentions et les messages privés, comme avant.
+    #[test]
+    fn badge_setting_defaults_to_mentions() {
+        let old: NotificationPrefs = serde_json::from_str(r#"{"enabled":true,"sound":false,"preview":true}"#).unwrap();
+        assert_eq!(old.badge, BadgeCount::Mentions);
+        assert!(!old.sound);
+        let all: NotificationPrefs = serde_json::from_str(r#"{"badge":"all"}"#).unwrap();
+        assert_eq!(all.badge, BadgeCount::All);
+        assert_eq!(serde_json::to_value(NotificationPrefs::default()).unwrap()["badge"], "mentions");
+    }
 
     #[test]
     fn fresh_messages() {

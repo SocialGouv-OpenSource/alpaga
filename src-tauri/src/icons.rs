@@ -1,6 +1,7 @@
 //! Petites icônes : la pastille de la barre des tâches de Windows, dessinée à
 //! la volée, et l'alpaga de profil de la barre des menus du Mac et de la zone
-//! de notification de Windows.
+//! de notification de Windows. Avec un point, l'un et l'autre disent « des
+//! messages non lus » (#358).
 //!
 //! L'alpaga vient de `icons/tray/profil.svg`, rendu en images brutes RGBA
 //! (pas de décodeur PNG à embarquer) ; les PNG voisins servent à les regarder.
@@ -83,6 +84,19 @@ pub fn count_badge(count: u32) -> Image<'static> {
     Image::new_owned(rgba, SIZE, SIZE)
 }
 
+/// Point rouge cerclé de blanc, sans nombre, posé sur le bouton d'Alpaga dans
+/// la barre des tâches de Windows : des messages non lus, sans mention ni
+/// message privé (#358).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn dot_badge() -> Image<'static> {
+    const SIZE: u32 = 32;
+    let mut rgba = vec![0; (SIZE * SIZE * 4) as usize];
+    let center = SIZE as f32 / 2.0;
+    paint(&mut rgba, SIZE, SIZE, WHITE, |x, y| disc(x, y, center, center, 11.0));
+    paint(&mut rgba, SIZE, SIZE, RED, |x, y| disc(x, y, center, center, 8.5));
+    Image::new_owned(rgba, SIZE, SIZE)
+}
+
 /// L'icône près de l'horloge, avec un point rouge en bas à droite : messages
 /// en attente (Windows).
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -105,6 +119,14 @@ pub fn menu_bar() -> Image<'static> {
     Image::new(include_bytes!("../icons/tray/menu-bar-32x44.rgba"), 32, 44)
 }
 
+/// L'alpaga de la barre des menus avec un point en haut à droite : des
+/// messages non lus, sans mention ni message privé (#358). Dessiné par DESIGN
+/// (`icons/tray/menu-bar-dot-32x44.png`), même format que [`menu_bar`].
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn menu_bar_dot() -> Image<'static> {
+    Image::new(include_bytes!("../icons/tray/menu-bar-dot-32x44.rgba"), 32, 44)
+}
+
 /// L'alpaga en blanc sur la tuile violette de l'icône, près de l'horloge :
 /// 16 px dessinés au pixel près pour un écran à 100 %, 32 px au-delà.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -123,9 +145,34 @@ mod tests {
     /// Les images brutes ont bien la taille annoncée.
     #[test]
     fn raw_icons_match_their_size() {
-        for icon in [menu_bar(), tray(false), tray(true)] {
+        for icon in [menu_bar(), menu_bar_dot(), tray(false), tray(true), dot_badge()] {
             assert_eq!(icon.rgba().len(), (icon.width() * icon.height() * 4) as usize);
         }
+    }
+
+    /// L'alpaga à point est l'alpaga, plus un point en haut à droite : rien
+    /// d'autre ne change, et il reste noir sur transparent (image « template »).
+    #[test]
+    fn menu_bar_dot_adds_only_a_dot() {
+        let (plain, dot) = (menu_bar(), menu_bar_dot());
+        assert_eq!((dot.width(), dot.height()), (plain.width(), plain.height()));
+        for (i, (a, b)) in plain.rgba().chunks(4).zip(dot.rgba().chunks(4)).enumerate() {
+            let (x, y) = (i as u32 % dot.width(), i as u32 / dot.width());
+            assert_eq!(&b[..3], &[0, 0, 0], "pixel ({x}, {y}) pas noir");
+            if a != b {
+                assert!(x >= 18 && y <= 14, "pixel ({x}, {y}) changé hors du coin du point");
+            }
+        }
+    }
+
+    /// Le point de la barre des tâches : rouge au centre, transparent aux coins.
+    #[test]
+    fn dot_badge_is_a_red_dot() {
+        let icon = dot_badge();
+        let pixel = |x: u32, y: u32| &icon.rgba()[((y * icon.width() + x) * 4) as usize..][..4];
+        assert_eq!(pixel(16, 16), &[RED[0], RED[1], RED[2], 255]);
+        assert_eq!(pixel(0, 0)[3], 0);
+        assert_eq!(pixel(31, 31)[3], 0);
     }
 
     /// Écrit les icônes en RGBA brut dans `$ALPAGA_ICON_DUMP`, pour les
@@ -138,6 +185,8 @@ mod tests {
             ("badge-3", count_badge(3)),
             ("badge-12", count_badge(12)),
             ("menu-bar", menu_bar()),
+            ("menu-bar-dot", menu_bar_dot()),
+            ("dot-badge", dot_badge()),
             ("dot", with_dot(&base)),
             ("tray", tray(false)),
             ("tray-dot", with_dot(&tray(false))),
