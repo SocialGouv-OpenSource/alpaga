@@ -33,6 +33,8 @@ const engine = vi.hoisted(() => {
     sendFile: async (file: OutgoingFile) => {
       // Une photo brute (DNG) : le moteur ne sait pas la nettoyer de sa position (#450).
       if (/\.dng$/.test(file.name) && !file.sendUncleaned) return "uncleaned";
+      // Comme un serveur qui refuse le fichier (#452) ; « eicar.dng », une fois l'accord donné.
+      if (/^eicar/.test(file.name)) throw new Error("fichier refusé par le serveur");
       fake.sent.push(file.sendUncleaned ? `${file.name} (quand même)` : file.name);
       return "sent";
     },
@@ -106,6 +108,34 @@ describe("fichiers joints sans la limite du serveur", () => {
   });
 });
 
+describe("fichiers refusés, annoncés aux lecteurs d'écran (RGAA 7.5, #452)", () => {
+  beforeEach(async () => {
+    Object.assign(fake, { limit: 20 * MIB, sent: [] });
+    onSession({ kind: "loggedOut", error: null, kept: false });
+    await boot();
+  });
+
+  it("trop volumineux à l'ajout : la carte le dit, l'annonce aussi", async () => {
+    await attachFiles(ROOM, [attachment("rapport.pdf", 25 * MIB).file]);
+    expect(composer()[0]).toMatchObject({ state: "error", error: "Trop volumineux : 25 Mio" });
+    expect(getState().toast).toBe("rapport.pdf : trop volumineux, 20 Mio au plus");
+  });
+
+  it("plusieurs fichiers refusés à la fois : une seule annonce, qui les nomme tous", async () => {
+    const files = [attachment("a.mp4", 21 * MIB), attachment("b.mp4", 30 * MIB), attachment("c.pdf", MIB)];
+    await attachFiles(ROOM, files.map((f) => f.file));
+    expect(getState().toast).toBe("a.mp4 et b.mp4 : trop volumineux, 20 Mio au plus par fichier");
+  });
+
+  it("refusé à l'envoi : la carte le dit, l'annonce aussi", async () => {
+    await attachFiles(ROOM, [attachment("eicar.com", MIB).file]);
+    await send(ROOM, null, "");
+    expect(composer()[0]).toMatchObject({ state: "error", error: "Refusé à l’envoi" });
+    expect(getState().toast).toBe("eicar.com n’a pas pu être envoyé");
+    expect(fake.sent).toEqual([]);
+  });
+});
+
 describe("photos et vidéos impossibles à nettoyer de leur position (#450)", () => {
   beforeEach(async () => {
     Object.assign(fake, { limit: 100 * MIB, sent: [] });
@@ -147,6 +177,15 @@ describe("photos et vidéos impossibles à nettoyer de leur position (#450)", ()
     await sending;
     expect(fake.sent).toEqual(["photo.dng (quand même)"]);
     expect(composer()).toEqual([]);
+  });
+
+  it("« Envoyer quand même », puis refusé par le serveur : annoncé aussi (#452)", async () => {
+    await attachFiles(ROOM, [attachment("eicar.dng", 10).file]);
+    const { sending } = await sendAndWaitForQuestion();
+    answerUncleaned(true);
+    await sending;
+    expect(composer()[0]).toMatchObject({ state: "error", error: "Refusé à l’envoi" });
+    expect(getState().toast).toBe("eicar.dng n’a pas pu être envoyé");
   });
 
   it("fermer la question (Échap, clic à côté), c’est ne pas envoyer", async () => {

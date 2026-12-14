@@ -8,7 +8,7 @@ Grille d’Alpaga au 13 décembre 2026, sur `main` (5418969). Cette version comp
 
 Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nombre de résultats d’une recherche annoncé (#174), titre de la fenêtre, zone principale et listes (#194), barre d’actions au survol, étiquette de la saisie et champs obligatoires (#196), liens des messages, déjà soulignés : constat corrigé (#195), actions d’un message au clavier sur le téléphone (#197), colonne en tiroir dans une fenêtre très étroite (#173), puis la revue de #315 : tiroir des équipes (#277), barre du bas (#278), sélecteur d’emoji (#275) et réactions (#301) ; image en grand au doigt (#336).
 
-**0.3.0** (14 décembre 2026, `main` à e76f469) : relecture des écrans arrivés depuis (#138). Elle porte sur les pièces jointes reçues et envoyées, l’image en grand, les nouveaux messages, « qui a réagi », les notifications par canal et la liste des salons. Les lignes changées sont 1.3, 3.2, 7.1, 7.5, 10.13 et 12.8.
+**0.3.0** (14 décembre 2026, `main` à e76f469) : relecture des écrans arrivés depuis (#138). Elle porte sur les pièces jointes reçues et envoyées, l’image en grand, les nouveaux messages, « qui a réagi », les notifications par canal et la liste des salons. Les lignes changées sont 1.3, 3.2, 7.1, 7.5, 10.13 et 12.8. Puis #452 : l’erreur d’un fichier joint est annoncée, et 7.5 redevient conforme.
 
 C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle sert à suivre les corrections et à préparer la [déclaration d’accessibilité](declaration.md). Les passages avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)) la confirmeront ou la corrigeront.
 
@@ -16,23 +16,19 @@ C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle ser
 
 | | Critères |
 |---|---|
-| Conformes (C) | 63 |
-| Non conformes (NC) | 1 |
+| Conformes (C) | 64 |
+| Non conformes (NC) | 0 |
 | Non applicables (NA) | 41 |
 | À vérifier sur appareil (AV) | 1 |
 
-**Taux de conformité : 98 %** (63 critères conformes sur 64 évalués). Avec le critère à vérifier, il sera de 97 % ou de 98 %. Alpaga est donc **partiellement conforme** (de 50 % à 99 %).
+**Taux de conformité : 100 % des critères évalués** (64 sur 64). Le critère à vérifier sur téléphone (10.4) le laissera à 100 %, ou le ramènera à 98 %. Tant qu’il n’est pas vérifié, Alpaga reste **partiellement conforme**.
 
 Le taux suit la méthode du RGAA :
 - un critère est conforme s’il l’est sur tous les écrans de l’échantillon où il s’applique ;
 - un seul écran en échec suffit à le rendre non conforme ;
 - il n’est non applicable que s’il l’est partout.
 
-Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux approcherait 100 % ; il restera à le confirmer avec les lecteurs d’écran.
-
-| Non-conformité | Critères | Suite |
-|---|---|---|
-| Pièce jointe refusée, trop volumineuse ou à l’envoi : l’erreur s’écrit dans sa ligne sans être annoncée | 7.5 | #452 |
+Aucune non-conformité n’est relevée ; une nouvelle aurait son ticket. Le résultat reste à confirmer avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)).
 
 ## Méthode
 
@@ -128,7 +124,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 7.2 Alternative pertinente | NA | Aucun script n’a d’alternative. |
 | 7.3 Contrôlables au clavier et au pointeur | C | Tout se fait au clavier sur le bureau. Depuis #172, ↓ et ↑ atteignent aussi les choix indisponibles d’un menu, sans s’y bloquer, et Tab ferme le menu « Ranger ». Sur le téléphone, la barre d’actions est masquée, mais Tab atteint « Plus d’actions » sur chaque message : invisible jusque-là, le bouton se montre avec le focus et ouvre la même feuille que l’appui long (#197). Au clavier aussi, sur le bureau : le sélecteur d’emoji (flèches, Entrée, Échap) et « Réagir », qui rend le focus à son bouton (#315). Depuis #133, ↑ et ↓ passent d’un message à l’autre, dans le canal comme dans le fil. |
 | 7.4 Changement de contexte | C | Aucun changement de contexte sans action de l’utilisateur : choisir un serveur ou un thème ne fait rien d’autre. |
-| 7.5 Messages de statut | **NC** | Annoncés :<br>- les messages qui arrivent (#155) ;<br>- les bandeaux (`role="status"`) ;<br>- les erreurs (`role="alert"`) ;<br>- le nombre de résultats d’une recherche, une fois la frappe posée (#174) ;<br>- les toasts (`role="status"`), dont l’enregistrement et la copie d’une pièce jointe (#238).<br>Pas annoncées : les erreurs d’un fichier joint, trop volumineux ou refusé à l’envoi. Elles s’écrivent seulement dans sa ligne, sous la zone de saisie (#257). → #452 |
+| 7.5 Messages de statut | C | Annoncés :<br>- les messages qui arrivent (#155) ;<br>- les bandeaux (`role="status"`) ;<br>- les erreurs (`role="alert"`) ;<br>- le nombre de résultats d’une recherche, une fois la frappe posée (#174) ;<br>- les toasts (`role="status"`), dont l’enregistrement et la copie d’une pièce jointe (#238) ;<br>- depuis #452, les erreurs d’un fichier joint, trop volumineux à l’ajout ou refusé à l’envoi : une seule annonce par le toast, qui nomme les fichiers (essai `fichiers-refuses.spec.ts`). |
 
 ### 8. Éléments obligatoires
 

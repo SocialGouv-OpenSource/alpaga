@@ -132,6 +132,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Les boutons de la zone de saisie, répartis sur sa largeur, et les catégories du sélecteur d’emoji se touchent sans erreur (#321).
 - [ ] iPhone, clavier ouvert : la recherche du sélecteur de la feuille d’actions (appui long, « Plus de réactions ») montre une rangée de plus, sans vide en bas (#304).
 - [ ] iPhone réglé en français : les menus dessinés par le système sont en français, dont le choix du trombone (« Photothèque », « Prendre une photo », « Choisir un fichier »), l’appareil photo et le menu Copier-Coller (#382).
+- [ ] Android, une fois l’appareil photo proposé à l’envoi (#336) : une photo prise puis envoyée, une autre retirée de la zone de saisie, puis une prise annulée. Ensuite, `adb shell ls /sdcard/Android/data/fr.gouv.social.alpaga/files/Pictures` ne montre aucun fichier (#383).
 
 ### Accessibilité
 
