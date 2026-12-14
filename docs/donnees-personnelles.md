@@ -2,7 +2,7 @@
 
 Ce qu’Alpaga traite, où, et qui peut le voir. Page interne, pour l’équipe et pour un avis éventuel du délégué à la protection des données.
 
-Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications push sur iPhone de #54, pas encore fusionnées, les messages enregistrés de #101 et #26, et le journal du bureau dans un fichier de #345 (2026-12-14). Elle est à revoir à chaque changement de ce qui sort de l’appareil. Le détail de la connexion, de la session et de la base locale est dans [`connexion-et-donnees.md`](connexion-et-donnees.md).
+Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications push sur iPhone de #54, pas encore fusionnées, les messages enregistrés de #101 et #26, la dernière position lue de #366 et le journal du bureau dans un fichier de #345 (2026-12-14). Elle est à revoir à chaque changement de ce qui sort de l’appareil. Le détail de la connexion, de la session et de la base locale est dans [`connexion-et-donnees.md`](connexion-et-donnees.md).
 
 ## En bref
 
@@ -26,7 +26,7 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 | Donnée | Où | Protection | Effacée |
 | --- | --- | --- | --- |
 | Session : adresse du serveur, identifiants du compte et de l’appareil, jetons d’accès, phrase de passe de la base locale | Trousseau (Mac, iPhone), gestionnaire d’identification (Windows), trousseau du bureau par Secret Service (Linux), fichier du dossier privé de l’app (Android) | Celle du système. Sur Android, le fichier est chiffré par une clé du Keystore | À la déconnexion |
-| Base locale du SDK : salons, membres, messages reçus, clés de chiffrement, avatars | Dossier de données de l’app. Sur iPhone, dossier du groupe d’apps, que l’extension de notification lit aussi pour déchiffrer les messages (#124) | Contenus chiffrés, mais pas la structure des fichiers | À la déconnexion |
+| Base locale du SDK : salons, membres, messages reçus, clés de chiffrement, avatars, brouillons | Dossier de données de l’app. Sur iPhone, dossier du groupe d’apps, que l’extension de notification lit aussi pour déchiffrer les messages (#124) | Contenus chiffrés, mais pas la structure des fichiers | À la déconnexion |
 | Messages enregistrés : texte, auteur, salon, date | Base locale du compte | Chiffrés, par une clé protégée par la phrase de passe de la session (#101) | À la déconnexion |
 | Avatars affichés | Cache disque de la WebView | Aucune | Restent après la déconnexion (#148) |
 | Réglages : thème, dernier serveur choisi, sections repliées, filtre des fils | Stockage local de la WebView | Aucune | Restent après la déconnexion (#148) |
@@ -49,7 +49,7 @@ Alpaga parle au serveur Tchap du compte, choisi à la connexion. Pour retrouver 
 
 - **Connexion** : elle se fait dans le navigateur, sur la page du serveur. Alpaga ne voit pas le mot de passe. Dans la liste des appareils du compte, l’appareil créé s’appelle « Alpaga (Mac) », « Alpaga (Windows) », « Alpaga (Linux) », « Alpaga (iOS) » ou « Alpaga (Android) ».
 - **Messages** : ce que l’agent écrit ou fait dans un salon. Dans un salon chiffré, le serveur ne lit pas le contenu. Il voit qui écrit, où, quand, la taille, et à quel message se rattache une réaction, une modification ou une réponse dans un fil. Alpaga n’envoie pas encore de pièce jointe, et il ne télécharge que les avatars.
-- **Lecture** : les accusés de lecture sont publics. Les membres d’un salon voient jusqu’où l’agent a lu, comme dans Tchap. Alpaga n’envoie pas l’indication « en train d’écrire ».
+- **Lecture** : les accusés de lecture sont publics. Les membres d’un salon voient jusqu’où l’agent a lu, comme dans Tchap. En quittant un canal, Alpaga avance aussi la dernière position lue (`m.fully_read`). Les autres membres ne la voient pas ; le serveur la garde dans les données du compte, et Tchap web et les autres appareils de l’agent la lisent (#366). Alpaga n’envoie pas l’indication « en train d’écrire ».
 - **Profil** :
   - la photo choisie, recadrée et réduite sur l’appareil ;
   - la « liste rouge » de Tchap (`im.vector.hide_profile`), qui retire le compte de l’annuaire.
@@ -105,6 +105,7 @@ L’abonnement demande au serveur le format `event_id_only`. Le serveur n’envo
 ## Limites connues
 
 - La liste des messages enregistrés (identifiants des salons et des messages) est dans les données du compte, que le serveur ne chiffre pas (#26).
+- La dernière position lue de chaque canal, et l’heure à laquelle l’agent le quitte, sont dans les données du compte, que le serveur ne chiffre pas (#366).
 - Après la déconnexion, la WebView garde aussi les avatars en cache et les réglages (#148).
 - Sur iPhone, le stockage de la WebView (réglages) entre dans les sauvegardes.
 - La base locale chiffre les contenus, pas le fichier entier.

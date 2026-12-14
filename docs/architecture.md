@@ -36,10 +36,12 @@ flowchart LR
 | `lib.rs` | Démarrage : journaux, greffons Tauri (lien de retour, ouverture des liens, notifications, instance unique sur le bureau), protocole `alpaga-media`, liste des commandes. La fenêtre est créée là, d’après `tauri.conf.json` : sur le bureau, elle reprend le titre de la page. Fermer la fenêtre la cache sans quitter Alpaga. |
 | `matrix.rs` | `MatrixService`, le cœur : connexion, session, synchronisation, liste des salons groupés par espace, timelines, envoi, réactions, épinglés, membres, invitations, annuaire, compte, vérification de la session. |
 | `matrix/sending.rs` | Après une coupure : la synchronisation repart, sans boucler si le serveur la refuse, et les files d’envoi en pause sont relancées. |
+| `matrix/http.rs` | Client HTTP du SDK, plus des pings HTTP/2 : une connexion morte après une veille est fermée en moins de 30 s, au lieu de bloquer les requêtes plusieurs minutes (#253). |
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
 | `matrix/antivirus.rs` | Pièces jointes reçues : l’antivirus de Tchap (proxy `/_matrix/media_proxy/unstable/`) rend son verdict avant tout téléchargement. Les clés d’un fichier chiffré lui parviennent chiffrées pour lui seul. Seul un fichier déclaré sain est téléchargé et déchiffré par le SDK, qui le garde dans son cache chiffré. Les clés et les verdicts restent en mémoire, oubliés à la déconnexion. |
 | `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Le changement s’affiche aussitôt, puis part par la file d’envoi du salon ; le moteur attend la réponse du serveur. S’il refuse, la requête est annulée : le message redevient tel qu’il était, et l’interface affiche l’erreur. |
 | `matrix/saved.rs` | Messages enregistrés : la liste dans les données du compte (`fr.gouv.social.alpaga.saved_messages`, seulement les références), retrouvée sur tous les appareils ; le texte, l’auteur et la date chiffrés dans la base locale (`StoreCipher`, clé protégée par la phrase de passe de la session). |
+| `matrix/drafts.rs` | Brouillons des zones de saisie, un par canal et par fil : rangés par le SDK dans la base chiffrée du compte (`Room::save_composer_draft`), pour survivre à un redémarrage de la page ou de l’app. |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
 | `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows, Secret Service sous Linux (GNOME Keyring, KWallet) ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
 | `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). |
@@ -57,11 +59,13 @@ flowchart LR
 - Le salon ouvert reçoit un abonnement, comme dans Element X : sans lui, les messages épinglés n’arrivent pas.
 - Chaque canal ou fil ouvert a sa `Timeline` (matrix-sdk-ui). Le moteur la traduit en messages pour l’interface (événement `timeline`) ; l’historique se charge par 40 messages.
 - Les non-lus des fils viennent de leurs propres accusés de lecture, comme dans Element : le moteur relève les fils dans les événements de chaque salon et ajoute leurs non-lus et mentions à ceux du salon.
+- Chaque salon de la liste porte aussi son nombre de messages non lus, hors fils (`unreadCount`) : le compteur du SDK, qui ne compte que les messages qu’il a reçus. Celui du serveur compte aussi les réponses des fils : il sert seulement à dire si le salon est non lu (#366).
+- La dernière position lue du compte (`m.fully_read`) est partagée avec Tchap web. Avec les messages d’un canal, le moteur donne à l’interface le premier qui la suit (`readMarker`), pour le repère « Nouveaux messages ». Quand on quitte le canal, il l’avance jusqu’au dernier message, comme Element X : le repère ne bouge pas pendant la visite (#366).
 - Les bannières : le SDK évalue chaque événement reçu avec les règles de notification du compte Tchap (`register_notification_handler`) ; `notifications.rs` décide de l’afficher.
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications et les messages enregistrés, dans `matrix/threads.rs`, `matrix/edits.rs` et `matrix/saved.rs`. Il y en a 57 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 59 :
 
 | Domaine | Commandes |
 | --- | --- |
@@ -71,6 +75,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Pièces jointes | `media_scan` |
 | Modifier et supprimer | `message_edit`, `message_redact`, `room_rights` |
 | Messages enregistrés | `saved_list`, `saved_add`, `saved_remove`, `saved_import` |
+| Brouillons | `draft_load`, `draft_save` |
 | Épinglés (visio, signets) | `pin_link`, `set_pinned` |
 | Fils | `threads_participated`, `threads_refresh` |
 | Salons | `browse`, `join`, `leave`, `create_channel`, `direct_room`, `start_direct`, `room_settings`, `update_room_settings` |
@@ -101,7 +106,7 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 - `lib/suite.ts` reconnaît les liens de La Suite numérique ; `lib/permalinks.ts`, les liens Tchap (`tchap.gouv.fr`, `matrix.to`) ; `lib/links.ts` ouvre les autres dans le navigateur, seulement en `http`, `https` et `mailto`.
 - `components/` : colonne des équipes et barre latérale (`Navigation.tsx`), canal et vues (`Main.tsx`), messages (`Messages.tsx`), zone de saisie (`Composer.tsx`), panneau de droite (`RightPanel.tsx` : fil, mentions, messages enregistrés, membres), fenêtres (`Dialogs.tsx`), écrans d’accueil et de vérification (`Welcome.tsx`).
 
-Ce que l’interface garde sur l’appareil, dans le stockage local de la WebView (clés `alpaga.*`) : le thème, le dernier serveur choisi et le filtre des fils, réglages du poste ; les sections repliées du compte, effacées à la déconnexion. Rien de secret. À la déconnexion, l’état du compte quitte aussi la mémoire (`emptyAccount` dans `store.ts`). Les messages enregistrés sont dans la base chiffrée du compte : l’interface les lit au moteur à l’ouverture de la session et lui confie chaque changement (la démo les garde en mémoire).
+Ce que l’interface garde sur l’appareil, dans le stockage local de la WebView (clés `alpaga.*`) : le thème, le dernier serveur choisi et le filtre des fils, réglages du poste ; les sections repliées du compte, effacées à la déconnexion. Rien de secret. À la déconnexion, l’état du compte quitte aussi la mémoire (`emptyAccount` dans `store.ts`). Les messages enregistrés sont dans la base chiffrée du compte : l’interface les lit au moteur à l’ouverture de la session et lui confie chaque changement (la démo les garde en mémoire). Les brouillons aussi : chaque zone de saisie reprend le sien au moteur à l’ouverture de son canal ou de son fil, puis le lui confie peu après chaque frappe, tout de suite quand le texte est vidé (envoi) et quand l’app quitte l’écran (la démo les garde dans l’onglet du navigateur, `sessionStorage`, et dans l’app en mémoire).
 
 ## Mobile
 

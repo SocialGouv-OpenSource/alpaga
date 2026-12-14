@@ -3,7 +3,7 @@
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { emojiCodeBefore, emojiQuery, rememberEmoji, type Emoji } from "../lib/emoji";
+import { correctedCodeBefore, emojiCodeBefore, emojiQuery, keyboardEmojiForCode, rememberEmoji, type Emoji } from "../lib/emoji";
 import { emoticonBefore } from "../lib/emoticones";
 import { quotePreview } from "../lib/format";
 import { mentionLabel, mentionQuery } from "../lib/mentions";
@@ -93,6 +93,14 @@ export function Composer({
   const converted = useRef<{ at: number; emoji: string; text: string } | null>(null);
   /** Le raccourci rendu par Retour arrière : l’envoi ne le transforme pas. */
   const kept = useRef<{ at: number; text: string } | null>(null);
+  /**
+   * Le code « :nom » en cours de frappe, tel que tapé : le clavier du téléphone peut le
+   * corriger, ou le remplacer par son propre emoji, juste avant le deux-points final (#227).
+   * `erased` : le clavier vient d’en effacer le mot d’un coup, comme Gboard avant d’insérer.
+   */
+  const typedCode = useRef<{ start: number; query: string; erased: boolean } | null>(null);
+  /** Changement en cours par `retype` : onChange ne le retransforme pas. */
+  const retyping = useRef(false);
 
   // Mentions (#22) : liste des membres quand un « @ » en début de mot précède le curseur.
   const [cursor, setCursor] = useState(0);
@@ -219,38 +227,88 @@ export function Composer({
    * la frappe continue (un curseur remis à l’image suivante renverrait les lettres en arrière).
    * Par l’édition du navigateur, comme une frappe : le clavier d’iOS voit le changement et
    * oublie le mot remplacé dans sa barre de suggestions (#298). Son événement « input »
-   * passe par onChange, sans rien retransformer : son texte n’est ni un blanc seul ni « : ».
+   * passe par onChange, qui ne le retransforme pas (`retyping`).
    * React ne touche plus au champ, qui a déjà la bonne valeur.
    */
   const retype = (el: HTMLTextAreaElement, from: number, to: number, text: string, caret = from + text.length) => {
     el.setSelectionRange(from, to);
-    // Refusée hors du champ qui a le focus : la valeur s’écrit alors directement.
-    if (document.activeElement !== el || !document.execCommand("insertText", false, text)) {
-      el.setRangeText(text, from, to, "end");
+    retyping.current = true;
+    try {
+      // Refusée hors du champ qui a le focus : la valeur s’écrit alors directement.
+      if (document.activeElement !== el || !document.execCommand("insertText", false, text)) {
+        el.setRangeText(text, from, to, "end");
+      }
+    } finally {
+      retyping.current = false;
     }
     el.setSelectionRange(caret, caret);
     setValue(el.value);
     setCursor(caret);
+    typedCode.current = null;
   };
 
   /** Le blanc qui vient d’être tapé suit-il un raccourci ? Celui-ci devient son emoji. */
   const autoEmoji = (el: HTMLTextAreaElement) => {
     const caret = el.selectionStart;
-    if (caret !== el.selectionEnd || caret < 1) return;
+    if (caret !== el.selectionEnd || caret < 1) return false;
     const found = emoticonBefore(el.value, caret - 1);
-    if (!found) return;
+    if (!found) return false;
     retype(el, found.start, found.end, found.emoji, caret - found.text.length + found.emoji.length);
     converted.current = { at: found.start, emoji: found.emoji, text: found.text };
+    return true;
   };
 
-  /** Le deux-points qui vient d’être tapé ferme-t-il un code connu (« :thumbsup: ») ? Il devient son emoji. */
+  /**
+   * Le deux-points qui vient d’être tapé ferme-t-il un code connu (« :thumbsup: ») ? Il devient
+   * son emoji, même quand le clavier du téléphone a corrigé le code juste avant (« :thumbs up: »,
+   * #227) : Gboard envoie alors la correction et le deux-points ensemble.
+   */
   const autoCode = (el: HTMLTextAreaElement, list: readonly Emoji[]) => {
     const caret = el.selectionStart;
-    if (caret !== el.selectionEnd) return;
-    const found = emojiCodeBefore(el.value, caret, list);
-    if (!found) return;
+    if (caret !== el.selectionEnd) return false;
+    const typed = typedCode.current;
+    const found = emojiCodeBefore(el.value, caret, list) ?? (typed && correctedCodeBefore(el.value, caret, typed, list));
+    if (!found) return false;
     rememberEmoji(found.emoji.unicode);
     retype(el, found.start, caret, found.emoji.unicode);
+    return true;
+  };
+
+  /**
+   * L’emoji de la barre de suggestions du clavier remplace le code en cours de frappe (#227) :
+   * le deux-points d’ouverture, qui resterait seul devant lui, s’en va. Sur l’iPhone, le
+   * clavier remplace le mot ; sous Android, Gboard l’efface d’un coup puis insère l’emoji,
+   * ou, quand il compose le mot (souligné), l’emoji finit la composition (`compositionend`).
+   */
+  const keyboardEmoji = (el: HTMLTextAreaElement, inputType: string, data: string) => {
+    const code = typedCode.current;
+    const caret = el.selectionStart;
+    if (!code || caret !== el.selectionEnd) return false;
+    const replaced =
+      inputType === "insertReplacementText" || inputType === "compositionend" || (inputType === "insertText" && code.erased);
+    if (!replaced) return false;
+    const found = keyboardEmojiForCode(el.value, caret, code, data);
+    if (!found) return false;
+    retype(el, found.start, caret, found.text);
+    return true;
+  };
+
+  /**
+   * Suit le code « :nom » en cours de frappe, après un changement qui ne l’a pas transformé.
+   * Une correction du clavier l’efface (Gboard), le remplace (iPhone) ou le recompose (Gboard
+   * qui compose le mot) : ces changements-là le gardent en mémoire, tel qu’il a été tapé.
+   */
+  const followCode = (el: HTMLTextAreaElement, inputType: string, before: string) => {
+    const caret = el.selectionStart;
+    const now = caret === el.selectionEnd ? emojiQuery(el.value, caret) : null;
+    const code = typedCode.current;
+    if (now) typedCode.current = { ...now, erased: false };
+    else if (code && inputType.startsWith("delete")) {
+      const erased = caret === code.start + 1 && before.length - el.value.length === code.query.length;
+      typedCode.current = { ...code, erased };
+    } else if (code && (inputType === "insertReplacementText" || inputType === "insertCompositionText")) {
+      typedCode.current = { ...code, erased: false };
+    } else typedCode.current = null;
   };
 
   // Retour arrière juste après une transformation : le raccourci revient, suivi de son blanc.
@@ -383,6 +441,7 @@ export function Composer({
     const keep = kept.current;
     converted.current = null;
     kept.current = null;
+    typedCode.current = null;
     const found = emoticons ? emoticonBefore(value, value.length) : null;
     const text =
       found && !(keep && keep.at === found.start && keep.text === found.text)
@@ -526,13 +585,16 @@ export function Composer({
             setValue(e.target.value);
             track(e.target);
             converted.current = null;
+            if (retyping.current) return;
+            const el = e.target;
             const typed = e.nativeEvent as InputEvent;
-            const blank =
-              typed.inputType === "insertLineBreak" ||
-              typed.inputType === "insertParagraph" ||
-              (typed.inputType === "insertText" && /^\s$/u.test(typed.data ?? ""));
-            if (emoticons && blank) autoEmoji(e.target);
-            if (emojiList && typed.inputType === "insertText" && typed.data === ":") autoCode(e.target, emojiList);
+            const text = typed.inputType === "insertText" ? (typed.data ?? "") : "";
+            const blank = typed.inputType === "insertLineBreak" || typed.inputType === "insertParagraph" || /^\s$/u.test(text);
+            const done =
+              (emoticons && blank && autoEmoji(el)) ||
+              (!!emojiList && text.endsWith(":") && autoCode(el, emojiList)) ||
+              keyboardEmoji(el, typed.inputType ?? "", typed.data ?? "");
+            if (!done) followCode(el, typed.inputType ?? "", value);
           }}
           onSelect={(e) => track(e.currentTarget)}
           onFocus={(e) => {
@@ -542,6 +604,10 @@ export function Composer({
           onBlur={() => {
             setFocused(false);
             converted.current = null;
+            typedCode.current = null;
+          }}
+          onCompositionEnd={(e) => {
+            keyboardEmoji(e.currentTarget, "compositionend", e.data);
           }}
           onKeyDown={onKeyDown}
         />

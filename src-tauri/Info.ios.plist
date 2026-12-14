@@ -3,6 +3,15 @@
 <!-- iOS : fusionné par Tauri dans l'Info.plist du projet Xcode généré. -->
 <plist version="1.0">
 <dict>
+	<!-- L'app est en français : ce que le système dessine dans Alpaga l'est aussi, sur un
+	     iPhone réglé en français (sélecteur de photos et de fichiers, appareil photo,
+	     Copier-Coller, feuille de partage). Sans ces clés, iOS les montrait en anglais (#382). -->
+	<key>CFBundleDevelopmentRegion</key>
+	<string>fr</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>fr</string>
+	</array>
 	<!-- Les en-têtes suivent le thème (blanc et gris en clair, sombres en sombre) : heure et
 	     batterie en foncé ou en clair selon l'apparence du téléphone. -->
 	<key>UIStatusBarStyle</key>
