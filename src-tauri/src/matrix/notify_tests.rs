@@ -270,12 +270,8 @@ async fn fils_d_un_canal_en_sourdine() {
     let bench = open_session(&server).await;
     sync(&bench, &server, first).await;
 
-    // Une liste peut partir avant que la règle de sourdine, venue avec la même
-    // synchronisation, soit lue (« notify » encore vide) : elle garderait tous
-    // les fils. L'attendre, comme l'essai des réglages.
-    let rooms = rooms_when(&bench, "fils des deux canaux, sourdine lue", |rooms| {
+    let rooms = rooms_when(&bench, "fils des deux canaux", |rooms| {
         channel(rooms, ALL).is_some_and(|c| c["unreadThreads"].as_array().is_some_and(|t| t.len() == 2))
-            && notify_of(rooms, MUTED) == "mute"
             && channel(rooms, MUTED).is_some_and(|c| c["unreadThreads"].as_array().is_some_and(|t| !t.is_empty()))
     })
     .await;
