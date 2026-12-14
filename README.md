@@ -98,6 +98,13 @@ Les lancements suivants se font normalement. Une nouvelle version demande les m�
 
 Une nouvelle version demande les mêmes étapes.
 
+**Linux** (x86-64, Ubuntu 22.04 ou une distribution aussi récente) :
+
+- Debian, Ubuntu et leurs dérivées : télécharger `Alpaga-Linux-x64.deb`, puis l’installer depuis le dossier du téléchargement avec `sudo apt install ./Alpaga-Linux-x64.deb`. Alpaga rejoint la liste des applications. Une nouvelle version s’installe de la même façon, par-dessus la précédente.
+- Autres distributions : télécharger `Alpaga-Linux-x64.AppImage`, la rendre exécutable avec `chmod +x Alpaga-Linux-x64.AppImage`, puis la lancer. Si elle refuse de démarrer en parlant de FUSE, installer `libfuse2` (`libfuse2t64` depuis Ubuntu 24.04), ou prendre le `.deb`.
+
+La session Tchap est gardée dans le trousseau du bureau, par Secret Service (GNOME Keyring, par exemple).
+
 **Android** (8.0 ou plus, téléphones 64 bits) : depuis le téléphone, télécharger `Alpaga-Android.apk`, puis l’ouvrir.
 
 1. Android demande d’autoriser le navigateur à installer des applications : ouvrir les paramètres proposés, activer l’autorisation, puis revenir.
@@ -262,7 +269,7 @@ APPLE_SIGNING_IDENTITY="Apple Development: Prénom Nom (ÉQUIPE)" npm run tauri 
 
 Un certificat « Apple Development » s’obtient avec un identifiant Apple, depuis Xcode (Réglages, Comptes, Gérer les certificats). Il ne sert qu’au développement : pour distribuer l’app, il faut un Developer ID et la notarisation.
 
-Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows, et le `.dmg` universel pour Mac (Apple Silicon et Intel), ainsi que l’APK Android et l’app iPhone (voir « Version mobile »). Pour une version (tag `v*`), il construit tout. Sur demande, depuis l’onglet Actions (« Run workflow »), il construit `windows`, `macos`, `android`, `ios` ou `toutes` ; Android et iPhone s’y construisent alors sans signature. Ni les PR ni les push sur `main` ne le lancent. Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Les installateurs sont joints à l’exécution, onglet « Artifacts ». Le job `macos` vérifie le `.dmg` (`outils/verifier-dmg.sh`) : signature, deux architectures, version, macOS 11 au minimum. Pour une version, le job `publication` dépose aussi les installateurs dans une version en brouillon de ce dépôt.
+Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows, le `.dmg` universel pour Mac (Apple Silicon et Intel), le `.deb` et l’AppImage pour Linux (x86-64), ainsi que l’APK Android et l’app iPhone (voir « Version mobile »). Pour une version (tag `v*`), il construit tout. Sur demande, depuis l’onglet Actions (« Run workflow »), il construit `windows`, `macos`, `linux`, `android`, `ios` ou `toutes` ; Android et iPhone s’y construisent alors sans signature. Ni les PR ni les push sur `main` ne le lancent. Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Les installateurs sont joints à l’exécution, onglet « Artifacts ». Le job `macos` vérifie le `.dmg` (`outils/verifier-dmg.sh`) : signature, deux architectures, version, macOS 11 au minimum. Le job `linux` construit sous Ubuntu 22.04, dont la glibc laisse l’AppImage tourner sur les distributions plus récentes, puis vérifie les paquets (`outils/verifier-linux.sh`) : version, architecture, lien de retour de la connexion déclaré dans le `.desktop`. Pour une version, le job `publication` dépose aussi les installateurs dans une version en brouillon de ce dépôt.
 
 Sur un tag, le job `macos` signe l’app Mac avec le certificat « Developer ID Application » de l’équipe 76GBKHVK25, puis Apple notarise l’app et le `.dmg`. macOS les ouvre alors sans avertissement, et le trousseau reconnaît chaque nouvelle version : il ne redemande plus l’accès à la session. Il faut pour cela les secrets `APPLE_CERTIFICATE` et `APPLE_CERTIFICATE_PASSWORD`, et la clé d’API App Store Connect de l’iPhone pour la notarisation (voir « Une fois pour toutes : les secrets de signature »). Le nom de l’identité de signature contient celui du titulaire du compte Apple : il est lu dans le certificat pendant le build, et masqué dans les journaux, qui sont publics.
 
@@ -270,7 +277,7 @@ Sur demande, ou sans ce certificat, l’app Mac est signée « ad hoc » (`APPLE
 
 ## Publier une version
 
-Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour toutes les plateformes. Si celles de Windows et de Mac réussissent, le job `publication` crée une version en brouillon, invisible du public, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Rien ne se construit sur un Mac.
+Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour toutes les plateformes. Si celles de Windows, de Mac et de Linux réussissent, le job `publication` crée une version en brouillon, invisible du public, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Rien ne se construit sur un Mac.
 
 ### Le droit de publier
 
@@ -346,11 +353,11 @@ Par exemple, pour la version 0.2.0 :
 
    Le workflow vérifie d’abord que le tag correspond à la version de `src-tauri/tauri.conf.json` ; sinon, il s’arrête avant de construire.
 
-3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows` et `macos` construisent les installateurs, `macos` vérifie le `.dmg`, puis `publication` les dépose dans le brouillon. Le job `ios` envoie l’app sur TestFlight, où elle apparaît après quelques minutes de traitement. Le job `android` construit l’APK signé, que `publication` dépose aussi dans le brouillon. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent : un APK manquant, par exemple faute de secrets, s’ajoute ainsi au brouillon une fois les secrets créés.
+3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows`, `macos` et `linux` construisent les installateurs, `macos` et `linux` les vérifient, puis `publication` les dépose dans le brouillon. Le job `ios` envoie l’app sur TestFlight, où elle apparaît après quelques minutes de traitement. Le job `android` construit l’APK signé, que `publication` dépose aussi dans le brouillon. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent : un APK manquant, par exemple faute de secrets, s’ajoute ainsi au brouillon une fois les secrets créés.
 
 4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs et l’APK du brouillon, et le build de TestFlight : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
 
-5. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions](https://github.com/SocialGouv-OpenSource/alpaga/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi` et `Alpaga-Android.apk`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ».
+5. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions](https://github.com/SocialGouv-OpenSource/alpaga/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb`, `Alpaga-Linux-x64.AppImage` et `Alpaga-Android.apk`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ».
 
 Les liens du site (`releases/latest/download/…`) mènent à la dernière version **publiée** : jamais à un brouillon ni à une préversion (« Set as a pre-release »). Tant que le brouillon n’est pas publié, ils restent sur la version précédente, ou ne mènent à rien avant la première.
 
