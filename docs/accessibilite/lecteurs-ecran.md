@@ -72,11 +72,12 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
    - Bureau : « Répondre dans le fil » ouvre le panneau « Fil de discussion », et le focus va dans sa zone de saisie. Une réponse du second compte est annoncée « … dans le fil ». Échap ferme le panneau et rend le focus au bouton.
    - Téléphone : « N réponses » ouvre le fil, et le titre « Fil de discussion » est seul lisible (#170). « Retour » le ferme, et le focus revient au bouton qui l’avait ouvert (#170).
 8. **Chercher.**
-   - Bureau : « Rechercher dans les messages » ouvre le panneau « Recherche », et le champ prend le focus. Sur le téléphone, c’est l’onglet « Rechercher ».
-   - Chaque résultat est un bouton, lu avec son canal (« dans un fil » s’il y a lieu), son auteur, sa date et son texte. L’activer ouvre le message.
-   - Le nombre de résultats, sous le titre, est annoncé quand la frappe se pose, une seconde après la dernière lettre : « 12 résultats », « Aucun résultat ». Il l’est de nouveau après une autre recherche, même s’il n’a pas changé. À l’ouverture, « Tapez au moins deux caractères » suit le nom du champ (#174).
+   - Bureau : dans « Aller à ou rechercher » (⌘ K), les messages trouvés suivent les canaux et les personnes, chacun une option lue avec son auteur, son canal et un extrait. ⌘ Entrée (Ctrl Entrée) ouvre le panneau « Recherche », et le champ prend le focus. ⌘ F (Ctrl F) ouvre la même fenêtre, nommée « Rechercher dans #canal » ; le retour arrière, champ vide, la remet sur tous les canaux. Sur le téléphone, c’est l’onglet « Rechercher », qui liste aussi les canaux et les personnes trouvés.
+   - Les filtres suivent le champ : « Mentions de moi » est un bouton à bascule (enfoncé ou non) ; « Dans quel canal », « Messages de » et « Date des messages » sont des menus déroulants natifs, lus avec l’option choisie. « Mentions » ouvre le même panneau, nommé « Mentions », le premier filtre enfoncé (#178).
+   - Chaque résultat est un bouton, lu avec son canal (« dans un fil » s’il y a lieu), son auteur, sa date et son texte. L’activer ouvre le message, surligné un instant.
+   - Le nombre de messages trouvés, sous le titre, est annoncé quand la frappe se pose, une seconde après la dernière lettre : « 12 messages », « Aucun message ». Il l’est de nouveau après une autre recherche, même s’il n’a pas changé. Sans texte, « Tapez au moins deux caractères » (#174).
 9. **Fenêtres et menus.**
-   - Bureau : « Aller à… » (⌘ K, Ctrl K sous Windows) s’annonce comme une fenêtre nommée, et le focus est dans son champ. Échap la ferme et rend le focus.
+   - Bureau : « Aller à ou rechercher » (⌘ K, Ctrl K sous Windows) s’annonce comme une fenêtre nommée, et le focus est dans son champ. Échap la ferme et rend le focus.
    - Bureau : « Plus d’actions » sur un message ouvre un menu nommé. Les flèches passent d’un choix à l’autre, et Échap rend le focus au bouton.
    - Téléphone : après le texte de chaque message vient « Plus d’actions » (#197). L’activer, comme l’appui long, ouvre la feuille « Actions du message », annoncée comme une fenêtre. Le curseur entre dans la feuille, et « Annuler » la ferme. Au clavier, Tab atteint le bouton, qui se montre alors.
 

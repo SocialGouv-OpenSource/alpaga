@@ -14,7 +14,7 @@ Les ministères sociaux passent de Mattermost à Tchap. Les clients officiels (T
 - les **canaux** sont les salons de l’espace (barre latérale) ;
 - les **fils de discussion** s’ouvrent dans un panneau à droite. La zone de saisie du fil est la même que celle du canal ;
 - les **messages directs** sont visibles depuis toutes les équipes ;
-- **Aller à… (Ctrl K / ⌘ K)** permet d’ouvrir un canal ou une personne au clavier.
+- **Aller à ou rechercher (Ctrl K / ⌘ K)** ouvre un canal, une équipe ou une personne au clavier, puis montre les trois messages les plus récents qui contiennent le texte tapé. Ctrl Entrée / ⌘ Entrée les ouvre tous dans le panneau de recherche, avec ses filtres Mentions de moi, Dans, De et Date. Ctrl F / ⌘ F cherche dans le canal ouvert. « Mentions » ouvre ce même panneau, filtré sur les messages qui vous citent ;
 
 Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), le même que celui de l’application mobile Tchap. Il assure la synchronisation (sliding sync), le chiffrement de bout en bout et le stockage local chiffré.
 
@@ -33,7 +33,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Vue « Fils de discussion » : « Mes fils », ceux où l’on a participé dans tous les salons, nouvelles réponses en tête ; ou « Tous les fils » | ✅ |
 | Parcourir les canaux d’une équipe et les rejoindre | ✅ |
 | Repère « externes autorisés » (règle d’accès Tchap) | ✅ |
-| Recherche, mentions récentes, « Tous les fils » | ⚠️ limitées aux messages déjà chargés sur l’appareil |
+| Recherche et mentions (un seul panneau, avec ses filtres), « Tous les fils » | ⚠️ limitées aux messages déjà chargés sur l’appareil |
 | Messages enregistrés | ⚠️ gardés sur l’appareil, pas encore synchronisés |
 | Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
