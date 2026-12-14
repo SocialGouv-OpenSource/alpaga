@@ -332,10 +332,12 @@ button:disabled {
   color: var(--text);
   font-weight: 600;
   text-decoration: none;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
 }
+/* L'ombre seulement à l'écran : cachés au-dessus de la fenêtre, elle débordait
+   dessous, sur l'en-tête du canal (#208). */
 .skip-links a:focus {
   transform: translate(-50%, 0);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
 }
 /* Zones qui défilent (comme la colonne) : le focus y arrive avec un peu de marge, l'anneau n'est pas rogné. */
 .scroller,
