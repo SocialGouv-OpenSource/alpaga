@@ -638,10 +638,12 @@ async fn piece_jointe_enregistree_dans_telechargements() {
     assert!(service.media_reveal("$rapport:example.org".to_owned()).is_err(), "chemin oublié");
 }
 
-/// Un fichier joint part en événement à part, avec son nom, son type et sa
-/// taille, et une image avec ses dimensions ; l'avancée arrive à la page. Un
+/// Un fichier joint part en événement à part, avec son nom (sans caractère de
+/// contrôle du sens d'écriture, #371), son type et sa taille, et une image
+/// avec ses dimensions ; l'avancée arrive à la page. Un
 /// fichier plus gros que la limite du serveur n'est même pas téléversé. Un
-/// SVG part en fichier quelconque, et une photo sans ses métadonnées (#365).
+/// SVG part en fichier quelconque, et une photo sans ses métadonnées (#365),
+/// même HEIC, envoyée en fichier (#370).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fichier_joint_envoye_dans_le_salon() {
     let server = MatrixMockServer::new().await;
@@ -670,7 +672,7 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .mock_room_send()
         .body_matches_partial_json(json!({
             "msgtype": "m.file",
-            "body": "rapport.pdf",
+            "body": "rapport_fdp.exe",
             "url": "mxc://example.org/rapport",
             "info": { "mimetype": "application/pdf", "size": 16 },
         }))
@@ -750,6 +752,34 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .named("événement de la photo")
         .mount()
         .await;
+    // Une photo HEIC, sans type annoncé (Windows) : reconnue à ses premiers
+    // octets, elle part en fichier, mais sans sa position (#370).
+    let heic = super::photos::tests::phone_heic(false);
+    let heic_sent = super::photos::without_metadata("image/heic", heic.clone());
+    assert!(!heic_sent.windows(6).any(|w| w == b"GPS48N") && heic_sent.len() == heic.len());
+    Mock::given(method("POST"))
+        .and(path("/_matrix/media/v3/upload"))
+        .and(header("content-type", "application/octet-stream"))
+        .and(body_bytes(heic_sent.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "content_uri": "mxc://example.org/heic" })))
+        .with_priority(1)
+        .expect(1)
+        .named("HEIC téléversé sans sa position")
+        .mount(server.server())
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.file",
+            "body": "IMG_0001.HEIC",
+            "url": "mxc://example.org/heic",
+            "info": { "mimetype": "application/octet-stream", "size": heic_sent.len() },
+        }))
+        .ok(event_id!("$heic"))
+        .mock_once()
+        .named("événement du HEIC, en fichier")
+        .mount()
+        .await;
     Mock::given(method("POST"))
         .and(path("/_matrix/media/v3/upload"))
         .respond_with(ResponseTemplate::new(500))
@@ -775,9 +805,10 @@ async fn fichier_joint_envoye_dans_le_salon() {
     };
     let service = &bench.service;
 
+    // Nom piégé : U+202E le ferait lire « rapportexe.pdf » aux destinataires.
     service
         .clone()
-        .send_file(upload("u1", "rapport.pdf", "application/pdf", None), b"%PDF-1.7 rapport".to_vec())
+        .send_file(upload("u1", "rapport\u{202E}fdp.exe", "application/pdf", None), b"%PDF-1.7 rapport".to_vec())
         .await
         .unwrap();
     service
@@ -791,6 +822,7 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .await
         .unwrap();
     service.clone().send_file(upload("u5", "photo.jpg", "image/jpeg", Some((4, 3))), photo).await.unwrap();
+    service.clone().send_file(upload("u6", "IMG_0001.HEIC", "", None), heic).await.unwrap();
     let error =
         service.clone().send_file(upload("u3", "video.mp4", "video/mp4", None), vec![0; 1001]).await.unwrap_err();
     assert!(error.to_string().contains("trop volumineux"), "{error:#}");

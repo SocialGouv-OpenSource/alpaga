@@ -2,7 +2,7 @@
 // on les dépose, sur la conversation.
 
 import { useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
-import { fileMeta, fileType } from "../lib/attachments";
+import { attachmentName, fileMeta, fileType } from "../lib/attachments";
 import { attachFiles, removeComposerFile, useStore, type ComposerFile } from "../lib/store";
 import { fileName, formatMib } from "../lib/uploads";
 import { IconAlert, IconClose, IconFile, IconUpload } from "./icons";
@@ -28,7 +28,8 @@ export function ComposerFiles({ draftKey, onRemoved }: { draftKey: string; onRem
 }
 
 function FileChip({ f, onRemove }: { f: ComposerFile; onRemove: () => void }) {
-  const name = fileName(f.file);
+  // Le nom tel qu’il partira : sans caractère de contrôle ni invisible (#371).
+  const name = attachmentName(fileName(f.file));
   const error = f.state === "error";
   const attachment = { name, size: f.file.size, mimetype: f.file.type || null, width: f.width, height: f.height };
   return (

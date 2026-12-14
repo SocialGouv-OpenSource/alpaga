@@ -130,6 +130,7 @@ mod threads_tests;
 #[cfg(test)]
 mod unread_tests;
 pub(crate) mod uploads;
+mod videos;
 
 use host::Host;
 
