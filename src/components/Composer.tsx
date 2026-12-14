@@ -65,6 +65,9 @@ const backToComposer = (key: string) =>
     document.querySelector<HTMLTextAreaElement>(`.composer[data-draft="${CSS.escape(key)}"] textarea`)?.focus(),
   );
 
+/** Téléphone (#369) : la mise en forme reste ouverte d'un message à l'autre, jusqu'à ce qu'on la ferme. */
+let formatOpen = false;
+
 export function Composer({
   draftKey,
   label,
@@ -127,6 +130,9 @@ export function Composer({
   const mentioning = !!token;
   /** Sélecteur d’emoji ouvert. */
   const [picking, setPicking] = useState(false);
+  /** Téléphone (#369) : la rangée de mise en forme, sous la barre, qu'ouvre « Aa ». */
+  const [formatting, setFormatting] = useState(formatOpen);
+  const formatId = `${id}-format`;
 
   useEffect(() => setSelected(0), [typing?.start, typing?.query]);
   useEffect(() => {
@@ -515,6 +521,71 @@ export function Composer({
     }
   };
 
+  // Boutons de mise en forme : dans la barre au bureau ; au téléphone, dans une rangée à
+  // part, que « Aa » ouvre (#369), pour que la barre tienne dans un écran de 320 px.
+  const formatButtons = (
+    <>
+      <button
+        type="button"
+        className="icon-btn fmt bold"
+        aria-label="Gras"
+        title={`Gras (${keys("⌘B", "Ctrl+B")})`}
+        onClick={() => wrap("**")}
+      >
+        B
+      </button>
+      <button
+        type="button"
+        className="icon-btn fmt italic"
+        aria-label="Italique"
+        title={`Italique (${keys("⌘I", "Ctrl+I")})`}
+        onClick={() => wrap("*")}
+      >
+        I
+      </button>
+      <button
+        type="button"
+        className="icon-btn fmt strike"
+        aria-label="Barré"
+        title={`Barré (${keys("⇧⌘X", "Ctrl+Maj+X")})`}
+        onClick={() => wrap("~~")}
+      >
+        S
+      </button>
+      {!inPlace && (
+        <button type="button" className="icon-btn fmt wide-only" aria-label="Titre" title="Titre" onClick={heading}>
+          H
+        </button>
+      )}
+      <span className="bar-sep" aria-hidden="true" />
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label="Lien"
+        title={`Lien (${keys("⌥⌘K", "Ctrl+Alt+K")})`}
+        onClick={link}
+      >
+        <IconLink />
+      </button>
+      <button type="button" className="icon-btn" aria-label="Code" title="Code" onClick={code}>
+        <IconCode />
+      </button>
+      {!inPlace && (
+        <button type="button" className="icon-btn wide-only" aria-label="Citation" title="Citation" onClick={quote}>
+          <IconQuote />
+        </button>
+      )}
+      <button type="button" className="icon-btn" aria-label="Liste à puces" title="Liste à puces" onClick={bullets}>
+        <IconList />
+      </button>
+      {!inPlace && (
+        <button type="button" className="icon-btn" aria-label="Liste numérotée" title="Liste numérotée" onClick={numbers}>
+          <IconListOrdered />
+        </button>
+      )}
+    </>
+  );
+
   return (
     <div className="composer-wrap">
       <div className="composer" data-draft={inPlace ? undefined : draftKey}>
@@ -616,73 +687,29 @@ export function Composer({
         <div
           className="composer-bar"
           role="toolbar"
-          aria-label="Mise en forme"
+          aria-label={IS_MOBILE ? "Outils de saisie" : "Mise en forme"}
           onMouseDown={(e) => e.preventDefault()}
         >
-          <button
-            type="button"
-            className="icon-btn fmt bold"
-            aria-label="Gras"
-            title={`Gras (${keys("⌘B", "Ctrl+B")})`}
-            onClick={() => wrap("**")}
-          >
-            B
-          </button>
-          <button
-            type="button"
-            className="icon-btn fmt italic"
-            aria-label="Italique"
-            title={`Italique (${keys("⌘I", "Ctrl+I")})`}
-            onClick={() => wrap("*")}
-          >
-            I
-          </button>
-          <button
-            type="button"
-            className="icon-btn fmt strike"
-            aria-label="Barré"
-            title={`Barré (${keys("⇧⌘X", "Ctrl+Maj+X")})`}
-            onClick={() => wrap("~~")}
-          >
-            S
-          </button>
-          {!inPlace && (
-            <button type="button" className="icon-btn fmt wide-only" aria-label="Titre" title="Titre" onClick={heading}>
-              H
+          {IS_MOBILE ? (
+            <button
+              type="button"
+              className={`icon-btn fmt-toggle${formatting ? " on" : ""}`}
+              aria-label="Mise en forme"
+              title="Mise en forme"
+              aria-expanded={formatting}
+              aria-controls={formatId}
+              onClick={() => {
+                formatOpen = !formatting;
+                setFormatting(formatOpen);
+              }}
+            >
+              <span aria-hidden="true">Aa</span>
             </button>
+          ) : (
+            formatButtons
           )}
-          <span className="bar-sep" aria-hidden="true" />
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Lien"
-            title={`Lien (${keys("⌥⌘K", "Ctrl+Alt+K")})`}
-            onClick={link}
-          >
-            <IconLink />
-          </button>
-          <button type="button" className="icon-btn" aria-label="Code" title="Code" onClick={code}>
-            <IconCode />
-          </button>
-          {!inPlace && (
-            <button type="button" className="icon-btn wide-only" aria-label="Citation" title="Citation" onClick={quote}>
-              <IconQuote />
-            </button>
-          )}
-          <button type="button" className="icon-btn" aria-label="Liste à puces" title="Liste à puces" onClick={bullets}>
-            <IconList />
-          </button>
           {!inPlace && (
             <>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Liste numérotée"
-                title="Liste numérotée"
-                onClick={numbers}
-              >
-                <IconListOrdered />
-              </button>
               <span className="bar-sep" aria-hidden="true" />
               <button
                 type="button"
@@ -735,7 +762,7 @@ export function Composer({
             </>
           ) : (
             <>
-              <span style={{ flex: 1 }} />
+              <span className="bar-grow" />
               <span className="hint">Maj + Entrée : nouvelle ligne</span>
               <button
                 type="button"
@@ -750,6 +777,20 @@ export function Composer({
             </>
           )}
         </div>
+        {/* Téléphone (#369) : la mise en forme, sous la barre, juste au-dessus du clavier. Elle
+            suit « Aa » dans l'ordre de lecture, et ne prend pas le focus non plus. */}
+        {IS_MOBILE && (
+          <div
+            id={formatId}
+            className="composer-bar composer-format"
+            role="toolbar"
+            aria-label="Mise en forme"
+            hidden={!formatting}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            {formatButtons}
+          </div>
+        )}
       </div>
     </div>
   );

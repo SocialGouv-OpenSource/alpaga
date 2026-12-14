@@ -31,6 +31,7 @@ use matrix_sdk::{
         },
     },
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
+    notification_settings::{NotificationSettings, RoomNotificationMode},
     room::ListThreadsOptions,
     ruma::{
         EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedServerName, OwnedUserId, RoomId,
@@ -85,7 +86,7 @@ use matrix_sdk_ui::{
 };
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
-use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot, watch};
 use url::Url;
 
 use crate::{
@@ -99,10 +100,18 @@ use crate::{
 mod alerts_tests;
 pub(crate) mod antivirus;
 pub(crate) mod compose;
+pub(crate) mod drafts;
+#[cfg(test)]
+mod drafts_tests;
 pub(crate) mod edits;
 mod host;
+mod http;
+#[cfg(test)]
+mod key_recovery_tests;
 #[cfg(test)]
 mod messages_tests;
+#[cfg(test)]
+mod notify_tests;
 #[cfg(test)]
 mod reactions_tests;
 #[cfg(test)]
@@ -112,9 +121,13 @@ mod sending;
 #[cfg(test)]
 mod session_tests;
 mod sso;
+#[cfg(test)]
+mod state_messages_tests;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+#[cfg(test)]
+mod unread_tests;
 
 use host::Host;
 
@@ -174,6 +187,9 @@ struct Active {
     client: Client,
     sync: Arc<SyncService>,
     spaces: Arc<SpaceService>,
+    /// Règles de notification du compte, partagées avec la liste des salons :
+    /// un réglage changé ici s'y voit sans attendre la synchronisation.
+    notification_settings: NotificationSettings,
     tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
     timelines: HashMap<String, TimelineHandle>,
     store_dir: PathBuf,
@@ -216,6 +232,9 @@ pub struct MatrixService {
     login_cancel: StdMutex<Option<Arc<Notify>>>,
     sso_wait: StdMutex<Option<SsoWait>>,
     rooms: StdMutex<RoomsUpdate>,
+    /// Compte de la pastille, déposé par la liste des salons sans attendre :
+    /// `badge_task` l'applique (#253).
+    badge: watch::Sender<u32>,
     /// Demande de recalcul de la liste des salons sans changement de la liste
     /// elle-même (sections modifiées dans les réglages du compte).
     rooms_refresh: Arc<Notify>,
@@ -283,6 +302,7 @@ impl MatrixService {
             login_cancel: StdMutex::new(None),
             sso_wait: StdMutex::new(None),
             rooms: StdMutex::new(RoomsUpdate::default()),
+            badge: watch::Sender::new(0),
             rooms_refresh: Arc::new(Notify::new()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
@@ -374,6 +394,8 @@ impl MatrixService {
         // (valeur par défaut du SDK) ; l'extension de notification prend le sien.
         Client::builder()
             .homeserver_url(homeserver)
+            // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
+            .http_client(http::client()?)
             .sqlite_store(dir, Some(passphrase))
             .with_encryption_settings(EncryptionSettings {
                 auto_enable_cross_signing: false,
@@ -588,8 +610,26 @@ impl MatrixService {
             client.account().get_display_name().await.ok().flatten().unwrap_or_else(|| localpart(&user_id));
         let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
         *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
+        // Réglages des notifications par canal : Tchap web et Element les
+        // changent aussi, dans les règles de notification du compte.
+        let notification_settings = client.notification_settings().await;
+        let mut rules_changes = notification_settings.subscribe_to_changes();
+        let refresh = self.rooms_refresh.clone();
+        // Abonnée avant la liste des salons : aucun compte de la pastille ne se perd.
+        let badge_counts = self.badge.subscribe();
         let tasks = vec![
-            tauri::async_runtime::spawn(self.clone().rooms_task(client.clone(), sync.clone(), spaces.clone())),
+            tauri::async_runtime::spawn(self.clone().badge_task(badge_counts)),
+            tauri::async_runtime::spawn(self.clone().rooms_task(
+                client.clone(),
+                sync.clone(),
+                spaces.clone(),
+                notification_settings.clone(),
+            )),
+            tauri::async_runtime::spawn(async move {
+                while let Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) = rules_changes.recv().await {
+                    refresh.notify_one();
+                }
+            }),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
@@ -598,8 +638,16 @@ impl MatrixService {
         // un refus déjà reçu lance aussitôt `teardown`, qui doit trouver la
         // session à fermer. Sinon elle continuerait en arrière-plan.
         let mut active = self.active.lock().await;
-        let active =
-            active.insert(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir, passphrase });
+        let active = active.insert(Active {
+            client,
+            sync,
+            spaces,
+            notification_settings,
+            tasks,
+            timelines: HashMap::new(),
+            store_dir,
+            passphrase,
+        });
         active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
         Ok(())
     }
@@ -713,18 +761,24 @@ impl MatrixService {
 
     pub async fn recover(&self, key: String) -> Result<()> {
         let client = self.client().await?;
-        let me = self.me.lock().unwrap().clone().context("non connecté")?;
-        match client.encryption().recovery().recover(key.trim()).await {
+        let result = client.encryption().recovery().recover(key.trim()).await;
+        // Vérifiée seulement si le coffre avait la clé de signature des
+        // appareils : le SDK s'en sert alors pour signer celui-ci. Sans elle
+        // (coffre incomplet, ou secrets chiffrés avec une autre clé), la clé
+        // ouvre le coffre sans rien signer (#325).
+        let signed = result.is_ok()
+            && client.encryption().cross_signing_status().await.is_some_and(|status| status.has_self_signing);
+        // La session a pu prendre fin pendant l'appel au serveur (jeton
+        // refusé) : la réponse ne la rouvre pas, et rien n'en passe à la
+        // suivante. Verrou tenu jusqu'au bout : `teardown` retire la session
+        // avant de remettre les drapeaux à zéro.
+        let session = self.me.lock().unwrap();
+        let me = session.clone().context("session fermée pendant la vérification")?;
+        match result {
             Ok(()) => {
                 // Clé acceptée : on ne la redemande plus pendant cette session,
                 // même si l'état de vérification met un instant à se mettre à jour.
                 self.stop_asking_recovery.store(true, Ordering::Relaxed);
-                // Vérifiée seulement si le coffre avait la clé de signature des
-                // appareils : le SDK s'en sert alors pour signer celui-ci. Sans
-                // elle (coffre incomplet, ou secrets chiffrés avec une autre
-                // clé), la clé ouvre le coffre sans rien signer (#325).
-                let signed =
-                    client.encryption().cross_signing_status().await.is_some_and(|status| status.has_self_signing);
                 self.verified_here.store(signed, Ordering::Relaxed);
                 self.set_state(SessionState::Ready {
                     user_id: me.user_id,
@@ -746,15 +800,17 @@ impl MatrixService {
     }
 
     pub fn skip_recovery(&self) {
+        // Arrivé après la fin de la session : rien, le choix ne passe pas à la
+        // suivante. Verrou tenu, comme dans `recover`.
+        let session = self.me.lock().unwrap();
+        let Some(me) = session.clone() else { return };
         self.stop_asking_recovery.store(true, Ordering::Relaxed);
-        if let Some(me) = self.me.lock().unwrap().clone() {
-            self.set_state(SessionState::Ready {
-                user_id: me.user_id,
-                display_name: me.display_name,
-                avatar: me.avatar,
-                verified: false,
-            });
-        }
+        self.set_state(SessionState::Ready {
+            user_id: me.user_id,
+            display_name: me.display_name,
+            avatar: me.avatar,
+            verified: false,
+        });
     }
 
     // ----------------------------------------------------------- vérification
@@ -1063,6 +1119,14 @@ impl MatrixService {
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
+        // Le journal du bureau part avec la session (#345) : il note des
+        // identifiants de salons, parfois de personnes.
+        #[cfg(desktop)]
+        {
+            crate::logs::clear();
+            let cause = if server_logout { "déconnexion" } else { "session fermée par le serveur" };
+            tracing::info!("fin de session ({cause}) : journal effacé");
+        }
         self.logged_out(error);
     }
 
@@ -1190,7 +1254,13 @@ impl MatrixService {
 
     // ----------------------------------------------------------------- salons
 
-    async fn rooms_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>, spaces: Arc<SpaceService>) {
+    async fn rooms_task(
+        self: Arc<Self>,
+        client: Client,
+        sync: Arc<SyncService>,
+        spaces: Arc<SpaceService>,
+        notification_settings: NotificationSettings,
+    ) {
         let service = sync.room_list_service();
         let all = match service.all_rooms().await {
             Ok(list) => list,
@@ -1232,14 +1302,27 @@ impl MatrixService {
                     _ = refresh.notified() => {}
                 }
             }
-            let update = self.build_rooms_update(&client, &spaces, &rooms).await;
-            if let Some(alerts) = &self.alerts {
-                alerts.set_badge(notifications::badge_count(&update));
-            }
+            let update = self.build_rooms_update(&client, &spaces, &notification_settings, &rooms).await;
+            // La pastille peut attendre le fil principal : la liste ne l'attend pas (#253).
+            self.badge.send_replace(notifications::badge_count(&update));
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
         }
         drop(controller);
+    }
+
+    /// Pastille de l'app, hors de la liste des salons (#253). Sur le bureau,
+    /// elle passe par le fil principal, qui peut tarder : la liste dépose son
+    /// compte sans attendre, et cette tâche applique le dernier, hors des fils
+    /// du moteur. Si elle reste bloquée, seule la pastille prend du retard.
+    async fn badge_task(self: Arc<Self>, mut counts: watch::Receiver<u32>) {
+        while counts.changed().await.is_ok() {
+            let count = *counts.borrow_and_update();
+            let this = self.clone();
+            if tauri::async_runtime::spawn_blocking(move || this.app.set_badge(count)).await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Fils de discussion : le SDK compte les non-lus de chacun (accusés de
@@ -1341,6 +1424,7 @@ impl MatrixService {
         &self,
         client: &Client,
         spaces: &SpaceService,
+        notification_settings: &NotificationSettings,
         rooms: &Vector<RoomListItem>,
     ) -> RoomsUpdate {
         let filters = spaces.space_filters().await;
@@ -1425,6 +1509,12 @@ impl MatrixService {
             };
             // Réponses dans les fils : comptées à part, comme dans Element.
             let (unread_threads, thread_mentions) = self.thread_unreads(client, room.room_id()).await;
+            let notify =
+                notification_settings.get_user_defined_room_notification_mode(room.room_id()).await.map(notify_mode);
+            // Canal coupé : ni gras ni pastille, comme dans Element, sauf s'il
+            // a été marqué non lu à la main. Les compteurs du serveur peuvent
+            // dater d'avant le réglage.
+            let muted = notify == Some(NotifyMode::Mute);
             channels.push(Channel {
                 section,
                 avatar,
@@ -1436,14 +1526,24 @@ impl MatrixService {
                 encrypted: room.encryption_state().is_encrypted(),
                 topic: room.topic().unwrap_or_default(),
                 member_count: room.joined_members_count(),
-                unread: room.num_unread_messages() > 0
-                    || counts.notification_count > 0
-                    || room.is_marked_unread()
-                    || !unread_threads.is_empty(),
-                mentions: (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count),
+                unread: room.is_marked_unread()
+                    || !muted
+                        && (room.num_unread_messages() > 0
+                            || counts.notification_count > 0
+                            || !unread_threads.is_empty()),
+                // Le compteur du SDK seul : celui du serveur compte aussi les
+                // réponses des fils, qui ont leur propre vue (#366). Rien pour
+                // un canal en sourdine (#24).
+                unread_count: if muted { 0 } else { room.num_unread_messages() },
+                mentions: if muted {
+                    0
+                } else {
+                    (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count)
+                },
                 unread_threads,
                 favourite: room.is_favourite(),
                 low_priority: room.is_low_priority(),
+                notify,
                 invited: room.state() == RoomState::Invited,
                 order: order as u32,
                 aliases: room
@@ -1550,6 +1650,24 @@ impl MatrixService {
         let client = self.client().await?;
         let room = RoomId::parse(&room_id).ok().and_then(|id| client.get_room(&id)).context("canal inconnu")?;
         self.place_room(&room, &target).await
+    }
+
+    /// Notifications d'un canal : tous les messages, mentions et mots-clés, ou
+    /// aucune (`None` : le réglage par défaut du compte). Le choix va dans les
+    /// règles de notification du compte, comme avec Tchap web et Element : il
+    /// vaut aussi sur le téléphone.
+    pub async fn set_notify_mode(&self, room_id: String, mode: Option<NotifyMode>) -> Result<()> {
+        let settings = self.active.lock().await.as_ref().context("non connecté")?.notification_settings.clone();
+        let room_id = RoomId::parse(&room_id).context("canal inconnu")?;
+        match mode {
+            Some(mode) => settings.set_room_notification_mode(&room_id, room_notification_mode(mode)).await,
+            None => settings.delete_user_defined_room_rules(&room_id).await,
+        }
+        .context("Tchap a refusé le réglage")?;
+        // Les règles gardées ici sont déjà à jour : la liste suit sans attendre
+        // que la synchronisation les rapporte.
+        self.rooms_refresh.notify_one();
+        Ok(())
     }
 
     /// Comme avec Element, un salon n'est qu'à une place : Favoris, Basse
@@ -2129,7 +2247,22 @@ impl MatrixService {
         let key = Self::key(&room_id, thread_root.as_deref());
         if let Some(active) = self.active.lock().await.as_mut() {
             let pins = thread_root.is_none().then(|| active.timelines.remove(&Self::pins_key(&room_id))).flatten();
-            for handle in [active.timelines.remove(&key), pins].into_iter().flatten() {
+            let main = active.timelines.remove(&key);
+            // En quittant le canal, la dernière position lue (m.fully_read,
+            // partagée avec Tchap web) avance jusqu'au dernier message, comme
+            // dans Element X (#366) : le repère « Nouveaux messages » reste en
+            // place pendant la visite, et la suivante repart d'ici.
+            if thread_root.is_none()
+                && let Some(handle) = &main
+            {
+                let timeline = handle.timeline.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
+                        tracing::warn!("dernière position lue non enregistrée : {e:#}");
+                    }
+                });
+            }
+            for handle in [main, pins].into_iter().flatten() {
                 handle.task.abort();
             }
             if thread_root.is_none()
@@ -2314,6 +2447,10 @@ impl MatrixService {
         }
         let mut messages = Vec::with_capacity(items.len());
         let mut at_start = false;
+        // Repère de lecture du compte (m.fully_read), placé par le SDK : le
+        // message qui le suit est le premier à lire (#366).
+        let mut after_read_marker = false;
+        let mut read_marker = None;
         let mut unknown = HashSet::new();
         let mut empty_roots = Vec::new();
         let mut mark = DefaultHasher::new();
@@ -2323,14 +2460,20 @@ impl MatrixService {
             let counts = self.thread_counts.lock().unwrap();
             for item in items.iter() {
                 if let Some(virtual_item) = item.as_virtual() {
-                    if matches!(virtual_item, VirtualTimelineItem::TimelineStart) {
-                        at_start = true;
+                    match virtual_item {
+                        VirtualTimelineItem::TimelineStart => at_start = true,
+                        VirtualTimelineItem::ReadMarker => after_read_marker = thread.is_none(),
+                        _ => {}
                     }
                     continue;
                 }
                 let Some(event) = item.as_event() else { continue };
                 let known = Known { names: &names, avatars: &avatars };
                 let Some(message) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
+                if after_read_marker {
+                    after_read_marker = false;
+                    read_marker = Some(message.id.clone());
+                }
                 self.antivirus.remember(event);
                 if big && !names.contains_key(event.sender().as_str()) {
                     unknown.insert(event.sender().to_owned());
@@ -2355,6 +2498,7 @@ impl MatrixService {
                 thread_root: thread.map(str::to_owned),
                 items: messages,
                 at_start,
+                read_marker,
             },
         );
 
@@ -2732,6 +2876,22 @@ async fn room_levels(room: &Room) -> Option<RoomPowerLevels> {
     }
 }
 
+fn notify_mode(mode: RoomNotificationMode) -> NotifyMode {
+    match mode {
+        RoomNotificationMode::AllMessages => NotifyMode::All,
+        RoomNotificationMode::MentionsAndKeywordsOnly => NotifyMode::Mentions,
+        RoomNotificationMode::Mute => NotifyMode::Mute,
+    }
+}
+
+fn room_notification_mode(mode: NotifyMode) -> RoomNotificationMode {
+    match mode {
+        NotifyMode::All => RoomNotificationMode::AllMessages,
+        NotifyMode::Mentions => RoomNotificationMode::MentionsAndKeywordsOnly,
+        NotifyMode::Mute => RoomNotificationMode::Mute,
+    }
+}
+
 /// L'utilisateur peut-il ranger un canal dans cet espace (droit d'y envoyer
 /// `m.space.child`) ? Sur Tchap, seuls les administrateurs le peuvent par défaut.
 /// Droits pas encore connus : on laisse essayer, le serveur tranchera.
@@ -2814,6 +2974,16 @@ fn hides_profile(json: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Un nom venu d'un autre compte, isolé du texte d'Alpaga qui l'entoure (#359) :
+/// écrit de droite à gauche, ou chargé de caractères de contrôle du sens
+/// d'écriture, il ne déplace pas « a rejoint le canal » ni les messages d'état
+/// voisins. Ses propres contrôles sont retirés d'abord, comme dans les
+/// notifications (#334) : un U+2069 caché dans le nom fermerait l'isolat trop
+/// tôt. L'isolat (U+2068 à U+2069) prend le sens de sa première lettre.
+fn isolated(name: &str) -> String {
+    format!("\u{2068}{}\u{2069}", notifications::without_direction_controls(name))
+}
+
 /// Nom lisible tiré d'un identifiant Tchap, en attendant le vrai nom :
 /// `@prenom.nom-domaine.gouv.fr:serveur` donne « Prenom Nom ». L'identifiant
 /// Tchap reprend l'adresse e-mail, `@` remplacé par `-`.
@@ -2845,6 +3015,18 @@ fn profile_name(profile: &TimelineDetails<Profile>, user: &UserId, names: &HashM
     .filter(|name| !name.is_empty())
     .or_else(|| names.get(user.as_str()).cloned())
     .unwrap_or_else(|| fallback_name(user.as_str()))
+}
+
+/// Nom d'une personne qu'on peut lire : le sien, s'il a un caractère visible
+/// ([`notifications::readable`]) ; sinon celui tiré de son identifiant ;
+/// sinon l'identifiant entier. Un nom fait seulement de caractères de
+/// contrôle du sens d'écriture ne cache pas ainsi qui écrit (#334).
+pub(crate) fn person_name(name: Option<&str>, user_id: &str) -> String {
+    [name.map(str::to_owned), Some(fallback_name(user_id))]
+        .into_iter()
+        .flatten()
+        .find(|name| notifications::readable(name))
+        .unwrap_or_else(|| user_id.to_owned())
 }
 
 /// Nombre de réponses que le serveur joint à la racine d'un fil.
@@ -2993,10 +3175,13 @@ fn map_event(
             }
         }
         TimelineItemContent::MembershipChange(change) => {
+            // Un nom vide, ou fait seulement de contrôles du sens d'écriture, ne dit
+            // pas qui : celui des membres, ou celui tiré de l'identifiant, le remplace.
+            let readable = |name: &String| notifications::readable(name);
             let who = change
                 .display_name()
-                .filter(|name| !name.is_empty())
-                .or_else(|| names.get(change.user_id().as_str()).cloned())
+                .filter(readable)
+                .or_else(|| names.get(change.user_id().as_str()).cloned().filter(readable))
                 .unwrap_or_else(|| fallback_name(change.user_id().as_str()));
             let what = match change.change()? {
                 MembershipChange::Joined | MembershipChange::InvitationAccepted => "a rejoint le canal",
@@ -3006,7 +3191,7 @@ fn map_event(
                 MembershipChange::Banned | MembershipChange::KickedAndBanned => "a été banni",
                 _ => return None,
             };
-            ("membership", format!("{who} {what}"))
+            ("membership", format!("{} {what}", isolated(&who)))
         }
         _ => return None,
     };
@@ -3076,6 +3261,21 @@ fn map_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Messages d'état (#359) : le nom est isolé, sans ses propres contrôles
+    /// du sens d'écriture ; les lettres arabes et hébraïques restent.
+    #[test]
+    fn names_isolated_in_state_messages() {
+        assert_eq!(isolated("Julie Moreau"), "\u{2068}Julie Moreau\u{2069}");
+        assert_eq!(isolated("سلمى"), "\u{2068}سلمى\u{2069}");
+        assert_eq!(isolated("דנה כהן"), "\u{2068}דנה כהן\u{2069}");
+        // Un isolat fermé dans le nom, puis un forçage de droite à gauche : sans
+        // le retrait, le U+202E retournerait « a rejoint le canal ».
+        assert_eq!(isolated("Julie\u{2069}\u{202E}eilA"), "\u{2068}JulieeilA\u{2069}");
+        assert_eq!(isolated("\u{2067}\u{200F}Karim\u{202A}"), "\u{2068}Karim\u{2069}");
+        // Un nom fait seulement de contrôles : un isolat vide, le texte reste lisible.
+        assert_eq!(isolated("\u{202E}\u{2066}"), "\u{2068}\u{2069}");
+    }
 
     #[test]
     fn personnes_d_une_reaction_dans_l_ordre_et_plafonnees() {

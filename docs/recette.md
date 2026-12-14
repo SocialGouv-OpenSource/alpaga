@@ -57,11 +57,13 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.
 - [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
 - [ ] Réseau coupé, un message envoyé reste « en cours d’envoi » ; le réseau rétabli, il part sans relancer l’app, et les messages suivants aussi.
 - [ ] Une réaction et une réponse dans un fil apparaissent des deux côtés.
+- [ ] Un message commencé dans un canal, et un autre dans un fil, sans les envoyer : après avoir quitté l’app (retirée des apps récentes sur le téléphone) puis l’avoir rouverte, chacun est toujours dans sa zone de saisie. Envoyé, il n’y revient plus.
 - [ ] Une image et un PDF envoyés depuis Tchap web, dans un canal chiffré puis dans un canal en clair : « Analyse antivirus… », puis l'image (avec sa légende) et la carte « PDF · taille ».
 - [ ] Le fichier de test EICAR envoyé depuis Tchap web arrive en carte rouge « Bloqué par l'antivirus de Tchap », sans aperçu.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
 - [ ] « Nouveau message » trouve le second compte dans l’annuaire et ouvre la conversation.
+- [ ] Qui a réagi : au survol d’une réaction (bureau) ou à l’appui long (téléphone), le second compte est nommé, et « vous » quand on a réagi aussi.
 
 ### Fils
 
@@ -91,6 +93,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.
 - [ ] La déconnexion ramène à l’écran de connexion ; après une relance, aucune session n’est reprise.
 - [ ] Dans Tchap web, l’appareil d’Alpaga a disparu de la liste des appareils connectés.
 - [ ] Session d’Alpaga fermée depuis Tchap web (liste des appareils connectés) : Alpaga revient à l’écran de connexion, avec « Votre session a été fermée ». Après une relance, aucune session n’est reprise.
+- [ ] Bureau : le journal (Mac : `~/Library/Logs/fr.gouv.social.alpaga/alpaga.log`) note « synchronisation : en marche » après la connexion. Après la déconnexion, il ne contient plus que la ligne de fin de session, et `alpaga.1.log` n’existe plus.
 
 ## Sans compte : le mode démo
 

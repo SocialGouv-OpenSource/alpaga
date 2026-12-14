@@ -16,6 +16,10 @@
 //! - après un délai qui double à chaque nouvel échec (5 s, puis jusqu'à 1 min),
 //!   pour une coupure trop courte pour arrêter la synchronisation ;
 //! - à chaque envoi de l'utilisateur dans le salon.
+//!
+//! Chaque changement d'état de la synchronisation laisse une ligne
+//! d'information dans le journal (#345) : un incident comme #253 s'y lit sans
+//! relancer l'app avec plus de détails.
 
 use std::time::Duration;
 
@@ -60,6 +64,9 @@ impl MatrixService {
         let mut queue_delay = FIRST_RETRY;
         let mut queue_retry: Option<Instant> = None;
         loop {
+            if let Some(current) = &state {
+                tracing::info!("synchronisation : {}", describe(current));
+            }
             match state.take() {
                 Some(State::Running) => {
                     if running_since.is_none() {
@@ -125,6 +132,17 @@ impl MatrixService {
     }
 }
 
+/// État de la synchronisation, pour le journal.
+fn describe(state: &State) -> String {
+    match state {
+        State::Idle => "à l'arrêt".to_owned(),
+        State::Running => "en marche".to_owned(),
+        State::Offline => "hors ligne, en attente du serveur".to_owned(),
+        State::Terminated => "terminée".to_owned(),
+        State::Error(error) => format!("en erreur\u{a0}: {error}"),
+    }
+}
+
 /// Attend l'instant donné ; sans instant, jamais.
 async fn wait_until(at: Option<Instant>) {
     match at {
@@ -161,5 +179,12 @@ mod tests {
             retry = None;
         }
         assert_eq!(delays, [5, 10, 20, 40, 60, 60]);
+    }
+
+    #[test]
+    fn each_state_has_a_journal_line() {
+        let lines: Vec<String> =
+            [State::Idle, State::Running, State::Offline, State::Terminated].iter().map(describe).collect();
+        assert_eq!(lines, ["à l'arrêt", "en marche", "hors ligne, en attente du serveur", "terminée"]);
     }
 }
