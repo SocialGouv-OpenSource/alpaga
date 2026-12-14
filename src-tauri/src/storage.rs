@@ -449,7 +449,9 @@ pub use android::set_dir;
 
 #[cfg(test)]
 mod tests {
-    use super::random_hex;
+    use serde_json::json;
+
+    use super::{StoredSession, random_hex};
 
     /// Le code de la connexion (16 octets) et la phrase de passe de la base
     /// (32 octets) : deux chiffres hexadécimaux minuscules par octet (#56).
@@ -465,5 +467,38 @@ mod tests {
     #[test]
     fn random_hex_change_a_chaque_appel() {
         assert_ne!(random_hex(16).unwrap(), random_hex(16).unwrap());
+    }
+
+    /// Ce que le trousseau garde se relit après une mise à jour, et s'écrit
+    /// toujours de la même façon : un changement de format, chez nous ou dans
+    /// matrix-sdk, déconnecterait tout le monde à la mise à jour suivante
+    /// (#316). Avec et sans jeton de renouvellement ; valeurs fictives.
+    #[test]
+    fn format_de_la_session_rangee() {
+        let with_refresh = json!({
+            "homeserver": "https://matrix.exemple.test",
+            "session": {
+                "user_id": "@agent:exemple.test",
+                "device_id": "APPAREILFICTIF",
+                "access_token": "jeton-fictif",
+                "refresh_token": "renouvellement-fictif"
+            },
+            "passphrase": "phrase-fictive",
+            "store_id": "base-fictive"
+        });
+        let mut without_refresh = with_refresh.clone();
+        without_refresh["session"].as_object_mut().unwrap().remove("refresh_token");
+
+        for (json, refresh_token) in [(with_refresh, Some("renouvellement-fictif")), (without_refresh, None)] {
+            let stored: StoredSession = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(stored.homeserver, "https://matrix.exemple.test");
+            assert_eq!(stored.session.meta.user_id.as_str(), "@agent:exemple.test");
+            assert_eq!(stored.session.meta.device_id.as_str(), "APPAREILFICTIF");
+            assert_eq!(stored.session.tokens.access_token, "jeton-fictif");
+            assert_eq!(stored.session.tokens.refresh_token.as_deref(), refresh_token);
+            assert_eq!(stored.passphrase, "phrase-fictive");
+            assert_eq!(stored.store_id, "base-fictive");
+            assert_eq!(serde_json::to_value(&stored).unwrap(), json, "écrite autrement");
+        }
     }
 }
