@@ -1,7 +1,8 @@
 //! Protocole `alpaga-media://` : la page demande les avatars à cette adresse,
 //! le moteur les sert depuis le cache du SDK ou le serveur Tchap. La page n'a
-//! ainsi jamais le jeton d'accès, et les images restent en cache d'une session
-//! à l'autre.
+//! ainsi jamais le jeton d'accès. Le cache est celui de la base chiffrée du
+//! compte, effacée à la déconnexion : la WebView ne garde aucune image sur le
+//! disque (`no-store`).
 //!
 //! Adresse : `alpaga-media://localhost/<serveur>%2F<identifiant>` (sous
 //! Windows : `http://alpaga-media.localhost/…`), construite par
@@ -29,11 +30,7 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
         let response = match target {
             None => empty(StatusCode::BAD_REQUEST),
             Some((server, media_id)) => match service.avatar(&server, &media_id).await {
-                Ok(bytes) => Response::builder()
-                    .header(header::CONTENT_TYPE, image_type(&bytes))
-                    .header(header::CACHE_CONTROL, "max-age=86400")
-                    .body(bytes)
-                    .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR)),
+                Ok(bytes) => image_response(bytes),
                 Err(error) => {
                     tracing::debug!("avatar indisponible : {error:#}");
                     empty(StatusCode::NOT_FOUND)
@@ -42,6 +39,16 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
         };
         responder.respond(response);
     });
+}
+
+/// Image pour la page : la WebView ne la garde pas sur le disque, le cache est
+/// celui du SDK, dans la base chiffrée du compte.
+fn image_response(bytes: Vec<u8>) -> Response<Vec<u8>> {
+    Response::builder()
+        .header(header::CONTENT_TYPE, image_type(&bytes))
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(bytes)
+        .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR))
 }
 
 fn empty(status: StatusCode) -> Response<Vec<u8>> {
@@ -101,6 +108,13 @@ mod tests {
         assert_eq!(media_path("/serveur%2F..%2Fetc"), None);
         assert_eq!(media_path("/sans-identifiant"), None);
         assert_eq!(media_path("/%ZZ"), None);
+    }
+
+    #[test]
+    fn images_stay_out_of_the_webview_cache() {
+        let response = image_response(b"\x89PNG\r\n\x1a\n".to_vec());
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
     }
 
     #[test]
