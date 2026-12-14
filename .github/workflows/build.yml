@@ -3,11 +3,11 @@
 # 64 bits) et iPhone (.ipa).
 # Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Le workflow tourne :
 # - pour une version (tag v*) : toutes les plateformes. Le job « publication » dépose ensuite les
-#   installateurs Windows et Mac, sous des noms stables, dans une version en brouillon du dépôt
-#   public alpaga-website, à relire puis publier (secret ALPAGA_WEBSITE_TOKEN). Le job « ios »
-#   envoie l'app sur TestFlight. L'APK signé rejoint les installateurs de la version ;
+#   installateurs Windows et Mac, et l'APK signé, sous des noms stables, dans une version en
+#   brouillon de ce dépôt, à relire puis publier. Le job « ios » envoie l'app sur TestFlight ;
 # - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie. Android et iPhone
-#   s'y construisent sans signature : de quoi vérifier que tout se construit.
+#   s'y construisent sans signature : de quoi vérifier que tout se construit. Avec
+#   « essai-publication », un essai de publication, sans rien construire ni publier.
 # Ni les PR ni les envois sur main ne lancent ce workflow.
 # Les secrets de signature d'Android et de l'iPhone ne servent qu'aux tags v* (environnement
 # « versions » ; README, « Publier une version »).
@@ -21,7 +21,7 @@ on:
       plateforme:
         description: Plateforme à construire
         type: choice
-        options: [windows, macos, android, ios, toutes]
+        options: [windows, macos, android, ios, toutes, essai-publication]
         default: windows
 
 # Aucun droit par défaut : chaque job demande les siens.
@@ -334,30 +334,24 @@ jobs:
           (umask 077 && printf '%s\n' "$APPLE_API_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_"$APPLE_API_KEY".p8)
           xcrun altool --upload-app --type ios --file "${ipas[0]}" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
 
-  # Sur un tag v*, une fois les builds Windows et Mac réussis : version en brouillon dans le dépôt
-  # public alpaga-website, invisible du public tant qu'elle n'est pas publiée. Un seul job la
-  # crée ; si ce job échoue, « Re-run failed jobs » ne relance que lui.
+  # Sur un tag v*, une fois les builds Windows et Mac réussis : version en brouillon de ce dépôt,
+  # invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job échoue,
+  # « Re-run failed jobs » ne relance que lui.
   # Windows et Mac sont indispensables. L'APK n'est joint que si le job « android » a réussi :
   # signé, puis vérifié. Sinon, la version part sans lui, avec un avertissement.
   publication:
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' }}
     needs: [windows, macos, android]
     runs-on: ubuntu-latest
-    # Aucun droit : les artefacts de cette exécution se téléchargent sans le jeton du
-    # workflow, et la version en brouillon passe par ALPAGA_WEBSITE_TOKEN.
-    permissions: {}
+    # Écrire dans les versions du dépôt : créer le brouillon et y déposer les installateurs. Les
+    # artefacts de cette exécution se téléchargent sans ce droit.
+    permissions:
+      contents: write
     timeout-minutes: 15
     env:
-      DEPOT: SocialGouv-OpenSource/alpaga-website
+      DEPOT: ${{ github.repository }}
     steps:
-      - name: Vérifier le secret ALPAGA_WEBSITE_TOKEN
-        env:
-          GH_TOKEN: ${{ secrets.ALPAGA_WEBSITE_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::Secret ALPAGA_WEBSITE_TOKEN absent : jeton fine-grained limité à $DEPOT, Contents en lecture et écriture (README, « Publier une version »). Le créer, puis « Re-run failed jobs »."
-            exit 1
-          fi
+      # Les installateurs que les jobs précédents de cette exécution ont joints.
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -389,8 +383,7 @@ jobs:
 
       - name: Créer ou compléter la version en brouillon
         env:
-          # GITHUB_TOKEN ne peut pas écrire dans un autre dépôt.
-          GH_TOKEN: ${{ secrets.ALPAGA_WEBSITE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           NOTES: |
             Version de test d’Alpaga, client pour Tchap. Application non officielle : Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap.
 
@@ -410,9 +403,36 @@ jobs:
             fi
             gh release upload "$GITHUB_REF_NAME" publication/* -R "$DEPOT" --clobber
           elif grep -q "release not found" "$erreur"; then
-            gh release create "$GITHUB_REF_NAME" publication/* -R "$DEPOT" --draft \
+            gh release create "$GITHUB_REF_NAME" publication/* -R "$DEPOT" --draft --verify-tag \
               --title "Alpaga $GITHUB_REF_NAME" --notes "$NOTES"
           else
-            echo "::error::$DEPOT injoignable avec ALPAGA_WEBSITE_TOKEN : $(tr '\n' ' ' < "$erreur")"
+            echo "::error::$DEPOT injoignable avec le jeton du workflow : $(tr '\n' ' ' < "$erreur")"
+            exit 1
+          fi
+
+  # Sur demande, plateforme « essai-publication » : vérifie que le jeton du workflow peut créer une
+  # version en brouillon dans ce dépôt, puis la supprime. Rien n'est construit ni publié, et aucun
+  # tag n'est créé : celui d'un brouillon ne l'est qu'à sa publication.
+  essai-publication:
+    if: github.event_name == 'workflow_dispatch' && inputs.plateforme == 'essai-publication'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # comme « publication »
+    timeout-minutes: 5
+    steps:
+      - name: Créer, relire puis supprimer un brouillon
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPOT: ${{ github.repository }}
+        run: |
+          nom="essai-publication-$GITHUB_RUN_ID"
+          echo "Essai de publication, exécution $GITHUB_RUN_ID" > "$RUNNER_TEMP/essai.txt"
+          gh release create "$nom" "$RUNNER_TEMP/essai.txt" -R "$DEPOT" --draft --target "$GITHUB_SHA" \
+            --title "Essai de publication" --notes "Brouillon d'essai, supprimé aussitôt."
+          trap 'gh release delete "$nom" -R "$DEPOT" --yes && echo "Brouillon supprimé."' EXIT
+          gh release view "$nom" -R "$DEPOT" --json isDraft,assets \
+            --jq '"Brouillon créé : brouillon=\(.isDraft), fichiers : \([.assets[].name] | join(", "))"'
+          if gh api "repos/$DEPOT/git/ref/tags/$nom" >/dev/null 2>&1; then
+            echo "::error::Le tag $nom a été créé : le supprimer à la main."
             exit 1
           fi
