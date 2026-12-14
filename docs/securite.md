@@ -39,6 +39,7 @@ Deux permissions ont été retirées :
 - **Ajouts du 2026-12-13** : `object-src 'none'`, `base-uri 'none'` et `form-action 'none'`. Aucun formulaire de l'app n'est réellement envoyé : chacun appelle `preventDefault`.
 - **En développement** (`devCsp: null`) : aucune CSP.
 - `withGlobalTauri` reste désactivé, et les outils de développement du navigateur sont absents des versions publiées.
+- **Navigation de la fenêtre** (#364) : la fenêtre principale ne charge que les pages de l'app (`on_navigation`, dans `navigation.rs`), au lancement comme quand Android la recrée. Un lien web ou une adresse e-mail s'ouvre dans le navigateur ou la messagerie du système, comme un lien d'un message. Toute autre adresse est refusée : fichier local, `data:`, `blob:`, adresse locale, autre schéma. Une page distante ne peut donc pas prendre la place d'Alpaga, par exemple après un lien lâché dans la fenêtre. Essai : `navigation::tests`.
 
 ### Protocole `alpaga-media:`
 
