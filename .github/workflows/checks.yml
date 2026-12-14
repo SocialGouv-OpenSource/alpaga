@@ -2,7 +2,7 @@
 # standard de GitHub Actions sont gratuits.
 # - À chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow ») :
 #   `npm run verifier`, le même script qu'en local (outils/verifier.sh), coupé en parties
-#   parallèles : « Moteur », « Interface » et « Navigateurs », un job par navigateur. Le job
+#   parallèles : « Moteur », puis l'interface et les navigateurs, un job par navigateur. Le job
 #   « npm run verifier » en fait la synthèse. Sur une PR, une partie ne tourne que si la PR
 #   touche ce qu'elle vérifie. Sous Linux, clippy compile aussi le code propre à Linux, qu'il
 #   ne voit ni sur Mac ni sous Windows. Les captures de référence (#119) y sont sautées : le
@@ -255,34 +255,11 @@ jobs:
       - name: Moteur
         run: outils/verifier.sh moteur
 
-  interface:
-    name: Interface (Linux)
-    needs: changements
-    if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
-      needs.changements.outputs.interface != 'false') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read # la copie du dépôt
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci
-
-      - name: Interface
-        run: outils/verifier.sh interface
-
-  # Un job par navigateur, en parallèle : chacun n'installe que le sien.
+  # Un job par navigateur, en parallèle : chacun n'installe que le sien. Celui de Chromium, le
+  # plus court, fait aussi la partie « interface » (types, Vitest) : un job de moins, sans
+  # allonger la vérification, que WebKit borne.
   navigateurs:
-    name: Navigateurs (Linux, ${{ matrix.navigateur }})
+    name: ${{ matrix.nom }}
     needs: changements
     if: >-
       ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
@@ -290,7 +267,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        navigateur: [chromium, webkit]
+        include:
+          - navigateur: chromium
+            parties: interface chromium
+            nom: Interface et Chromium (Linux)
+          - navigateur: webkit
+            parties: webkit
+            nom: WebKit (Linux)
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -312,14 +295,14 @@ jobs:
       - name: Navigateur de Playwright
         run: npx playwright install --with-deps --only-shell ${{ matrix.navigateur }}
 
-      - name: Navigateurs
-        run: outils/verifier.sh navigateurs ${{ matrix.navigateur }}
+      - name: Interface et navigateur
+        run: outils/verifier.sh ${{ matrix.parties }}
 
   # Synthèse, sous le nom du job d'avant (règles de fusion, vérifications obligatoires) :
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
   verifier:
     name: npm run verifier
-    needs: [moteur, interface, navigateurs]
+    needs: [moteur, navigateurs]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -328,11 +311,10 @@ jobs:
       - name: Résultat des parties
         env:
           MOTEUR: ${{ needs.moteur.result }}
-          INTERFACE: ${{ needs.interface.result }}
           NAVIGATEURS: ${{ needs.navigateurs.result }}
         run: |
-          echo "Moteur : $MOTEUR ; interface : $INTERFACE ; navigateurs : $NAVIGATEURS"
-          for resultat in "$MOTEUR" "$INTERFACE" "$NAVIGATEURS"; do
+          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS"
+          for resultat in "$MOTEUR" "$NAVIGATEURS"; do
             case "$resultat" in
               success | skipped) ;;
               *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;
