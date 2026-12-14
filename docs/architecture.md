@@ -49,7 +49,7 @@ flowchart LR
 | `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur ; images des messages (la vignette, ou l’image entière avec `?full`), après le feu vert de l’antivirus. La WebView n’en garde aucune (`no-store`). |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element web. |
 | `appearance.rs` | iPhone : la fenêtre suit le thème choisi dans Alpaga (`overrideUserInterfaceStyle` sur la fenêtre UIKit), barre d’état et clavier compris. Sans effet ailleurs ; Android règle sa barre d’état dans `MainActivity.kt`. |
-| `share.rs` | iPhone : la feuille de partage d’iOS (`UIActivityViewController`) pour la copie d’une pièce jointe, effacée à sa fermeture (#336). Sous Android, `MainActivity.kt` partage cette copie par le FileProvider, limité au dossier `partage` du cache, ou l’enregistre dans Téléchargements par MediaStore. |
+| `share.rs` | iPhone : la feuille de partage d’iOS (`UIActivityViewController`) pour la copie d’une pièce jointe, effacée à sa fermeture (#336). L’interface ne la propose pas encore : elle attend le cycle de vie UIScene (#469). Sous Android, `MainActivity.kt` partage cette copie par le FileProvider, limité au dossier `partage` du cache, ou l’enregistre dans Téléchargements par MediaStore. |
 | `icons.rs` | Petites icônes dessinées à la volée (pastille de la barre des tâches de Windows, icône de la barre des menus du Mac). Bureau seulement. |
 | `logs.rs` | Journal du bureau dans un fichier : dossier des journaux de l’app, deux fichiers de 5 Mo au plus, effacés à la déconnexion (#345). Bureau seulement. |
 

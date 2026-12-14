@@ -228,7 +228,7 @@ Quand le texte d’un lien ne montre pas le site où il mène, par exemple « Pl
 
 Touchez une image pour la voir en grand. Pincez-la, ou touchez-la deux fois, pour zoomer ; zoomée, elle se déplace du doigt. Pour la fermer, faites-la glisser vers le bas, ou touchez « Fermer ».
 
-Pour garder une image ou un fichier reçu, touchez « Partager » : dans l’image en grand, sur la carte du fichier, ou dans les actions du message (appui long). Sur iPhone, la feuille de partage propose aussi « Enregistrer l’image » et « Enregistrer dans Fichiers ». Sur Android, « Enregistrer dans Téléchargements » le range dans le dossier Téléchargements du téléphone. Un fichier bloqué par l’antivirus ne se garde pas.
+Sur Android, pour garder une image ou un fichier reçu, touchez « Partager » : dans l’image en grand, sur la carte du fichier, ou dans les actions du message (appui long). « Enregistrer dans Téléchargements » le range dans le dossier Téléchargements du téléphone. Un fichier bloqué par l’antivirus ne se garde pas. Sur iPhone, le partage viendra plus tard.
 
 ## Vos données
 

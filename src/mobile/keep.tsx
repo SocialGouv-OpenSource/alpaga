@@ -18,8 +18,12 @@ interface Bridge {
 }
 const bridge = () => (window as { AlpagaAndroid?: Bridge }).AlpagaAndroid;
 
-/** Partager : la feuille d’iOS, par le moteur, ou celle d’Android, par le pont. */
-export const canShare = () => IS_MOBILE && (!IS_ANDROID || typeof bridge()?.share === "function");
+/**
+ * Partager : la feuille d’Android, par le pont. Sur iPhone, la feuille d’iOS (par le moteur,
+ * `media_share`) sort de l’écran en portrait tant que l’app n’a pas le cycle de vie UIScene :
+ * le partage y attend #469.
+ */
+export const canShare = () => IS_MOBILE && IS_ANDROID && typeof bridge()?.share === "function";
 
 /** Enregistrer dans Téléchargements : Android 10 et plus, sans autorisation à demander. */
 export const canSaveToDownloads = () => IS_ANDROID && bridge()?.canSaveToDownloads?.() === true;

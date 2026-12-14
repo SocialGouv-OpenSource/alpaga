@@ -2,7 +2,7 @@
 // système, ou, sous Android, l'enregistrer dans Téléchargements. Depuis la visionneuse, la
 // carte d'un fichier sain et la feuille d'actions du message. Sous Android (Chromium), le
 // pont de MainActivity est simulé : il reçoit le chemin de la copie du moteur, et répond à
-// l'enregistrement comme Android. Sur iPhone (WebKit), seule la feuille de partage d'iOS.
+// l'enregistrement comme Android. Sur iPhone (WebKit), pas encore de partage (#469).
 import type { Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
@@ -93,25 +93,23 @@ test("Android : partager et enregistrer depuis la visionneuse, la carte et la fe
   await expect(bloque.getByRole("button", { name: /Partager|Téléchargements/ })).toHaveCount(0);
 });
 
-test("iPhone : la feuille de partage d'iOS, sans « Enregistrer dans Téléchargements »", async ({
+test("iPhone : pas encore de « Partager », en attendant le cycle de vie UIScene (#469)", async ({
   page,
   depart,
   browserName,
 }) => {
   test.skip(browserName !== "webkit", "iPhone");
   const canal = await ouvrirSupport(page, depart);
-  await expect(canal.getByRole("button", { name: "Partager fiche-premiers-pas.pdf" })).toBeVisible();
-  await expect(canal.getByRole("button", { name: /dans Téléchargements/ })).toHaveCount(0);
+  // Le fichier est sain : sans #469, il ne se partage pas pour autant.
+  await expect(canal.getByText("PDF · 1,2 Mo")).toBeVisible();
+  await expect(canal.getByRole("button", { name: /^Partager|Téléchargements/ })).toHaveCount(0);
 
   await canal.getByRole("button", { name: "Ouvrir plan-de-bascule.png" }).tap();
   const visionneuse = page.getByRole("dialog", { name: "plan-de-bascule.png" });
-  await expect(visionneuse.getByRole("button", { name: "Enregistrer dans Téléchargements" })).toHaveCount(0);
-  await visionneuse.getByRole("button", { name: "Partager", exact: true }).tap();
-  // La démo n'a pas de feuille du système : rien n'échoue.
-  await expect(page.getByText(/Le partage a échoué/)).toHaveCount(0);
+  await expect(visionneuse.getByRole("button", { name: "Fermer" })).toBeVisible();
+  await expect(visionneuse.getByRole("button", { name: /^Partager|Téléchargements/ })).toHaveCount(0);
   await visionneuse.getByRole("button", { name: "Fermer" }).tap();
 
   const feuille = await actions(page, canal.locator(".msg[data-id]", { hasText: "plan-de-bascule.png" }));
-  await expect(feuille.getByRole("button", { name: "Partager l’image" })).toBeVisible();
-  await expect(feuille.getByRole("button", { name: /Téléchargements/ })).toHaveCount(0);
+  await expect(feuille.getByRole("button", { name: /Partager|Téléchargements/ })).toHaveCount(0);
 });
