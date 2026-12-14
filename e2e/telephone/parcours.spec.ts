@@ -217,3 +217,25 @@ test("équipes cachées par défaut : glissement vers la droite, Retour, bouton 
   await expect(bouton).toHaveAttribute("aria-expanded", "false");
   await expect(titreCanaux(page)).toContainText("Direction du numérique");
 });
+
+test("équipes : un vrai glissement du doigt ouvre le tiroir, puis un autre le referme (Chromium, comme la WebView d'Android)", async ({ page, depart, browserName }) => {
+  test.skip(browserName !== "chromium", "glissement au doigt par le protocole de Chromium");
+  await ouvrirDemo(page, depart);
+  const cdp = await page.context().newCDPSession(page);
+  /** Un doigt posé, déplacé en 6 pas, puis levé : le navigateur décide seul s'il fait défiler. */
+  const glisser = async (x: number, y: number, dx: number) => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 6; i++)
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (dx * i) / 6, y: y + i }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  const ligne = await ecranCanaux(page).getByRole("button", { name: /^général(,|$)/ }).boundingBox();
+  if (!ligne) throw new Error("liste invisible");
+  // La liste défile verticalement : le glissement horizontal doit rester à la page (#269).
+  await glisser(ligne.x + 60, ligne.y + 10, 150);
+  await expect(tiroirEquipes(page)).toBeVisible();
+  await expect(canal(page, "#général")).toHaveCount(0);
+  // Aussitôt après, pendant que le tiroir glisse encore, un glissement vers la gauche le referme.
+  await glisser(300, 400, -150);
+  await expect(tiroirEquipes(page)).toBeHidden();
+});

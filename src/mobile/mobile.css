@@ -276,11 +276,15 @@ html.keyboard .m-tabbar {
 }
 
 /* Accueil : canaux de l’équipe choisie. Un glissement horizontal reste à la page :
-   vers la droite, il ouvre le tiroir des équipes (#269). */
+   vers la droite, il ouvre le tiroir des équipes (#269). touch-action se pose sur la
+   liste elle-même : il ne compte que jusqu’au conteneur qui défile le plus proche, et la
+   WebView d’Android annulait sinon le geste (pointercancel). */
 .m-home {
   flex: 1;
   min-height: 0;
   display: flex;
+}
+.m-home > .m-scroll {
   touch-action: pan-y;
 }
 /* Bouton des équipes, à gauche de l’en-tête : l’équipe affichée. */
@@ -319,6 +323,7 @@ html.keyboard .m-tabbar {
   display: flex;
   background: var(--overlay);
   animation: m-fade 0.15s;
+  touch-action: pan-y;
 }
 .m-drawer {
   width: min(300px, 84vw);

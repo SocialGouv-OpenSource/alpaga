@@ -118,7 +118,9 @@ function useSwipe(onSwipe: (dx: number) => void) {
       const dx = e.clientX - from.x;
       const dy = e.clientY - from.y;
       if (Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx) / 2) return;
-      swallowClick();
+      // Au doigt, aucun clic ne suit un glissement : rien à avaler, sinon le toucher suivant
+      // serait perdu.
+      if (e.pointerType !== "touch") swallowClick();
       done.current(dx);
     },
     // Le défilement de la liste a pris la main.
@@ -188,21 +190,16 @@ function DrawerFrame() {
     if (dx < 0) closeTeams();
   });
   return (
+    // Le glissement vers la gauche se prend sur tout le voile : il ferme aussi pendant que
+    // le tiroir glisse encore, quand le doigt n'est pas encore dessus.
     <div
       className="m-drawer-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) closeTeams();
       }}
+      {...swipe}
     >
-      <div
-        ref={frame}
-        tabIndex={-1}
-        className="m-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="m-drawer-title"
-        {...swipe}
-      >
+      <div ref={frame} tabIndex={-1} className="m-drawer" role="dialog" aria-modal="true" aria-labelledby="m-drawer-title">
         <h2 id="m-drawer-title" className="m-drawer-title">
           Équipes
         </h2>
