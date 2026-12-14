@@ -230,11 +230,9 @@ impl MatrixService {
 /// Windows ; « fichier » à défaut.
 fn safe_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let cleaned: String = base
+    let cleaned: String = visible_name(base)
         .chars()
-        .map(|c| {
-            if c.is_control() || is_format(c) || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }
-        })
+        .map(|c| if matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
         .collect();
     let trimmed = cleaned.trim().trim_start_matches('.').trim_end_matches(['.', ' ']);
     let mut name: String = trimmed.chars().take(160).collect();
@@ -246,6 +244,16 @@ fn safe_name(name: &str) -> String {
         name.insert(0, '_');
     }
     if name.is_empty() { "fichier".to_owned() } else { name }
+}
+
+/// Nom de fichier tel qu'il s'affiche partout : chaque caractère de contrôle,
+/// de mise en forme invisible (sens d'écriture compris) ou séparateur de ligne
+/// devient « _ », comme dans `attachmentName` de la page. `facture` + U+202E +
+/// `fdp.exe` ne se lit plus « factureexe.pdf » : il devient `facture_fdp.exe`.
+/// Sert au nom enregistré d'un fichier reçu, et au nom d'un fichier envoyé
+/// (#371).
+pub(super) fn visible_name(name: &str) -> String {
+    name.chars().map(|c| if c.is_control() || is_format(c) { '_' } else { c }).collect()
 }
 
 /// Caractère de mise en forme invisible (catégorie Unicode Cf, Unicode 16) :
@@ -648,6 +656,20 @@ mod tests {
         assert_eq!(safe_name("nul.txt"), "_nul.txt");
         assert_eq!(safe_name("COM1"), "_COM1");
         assert_eq!(safe_name("  "), "fichier");
+    }
+
+    /// Le nom d'un fichier envoyé (#371) : les mêmes caractères deviennent
+    /// « _ », mais le reste du nom ne change pas, contrairement au nom
+    /// enregistré sur le disque.
+    #[test]
+    fn visible_file_names() {
+        assert_eq!(visible_name("facture\u{202E}fdp.exe"), "facture_fdp.exe");
+        assert_eq!(visible_name("photo\u{2067}gpj.\u{2069}app"), "photo_gpj._app");
+        assert_eq!(visible_name("note\u{200F}\u{200B}\u{FEFF}.txt"), "note___.txt");
+        assert_eq!(visible_name("ligne\nsuivante\u{2028}.txt"), "ligne_suivante_.txt");
+        // Gardés : un nom de dossier, des deux-points, un point au début.
+        assert_eq!(visible_name(".notes: été/2026.md"), ".notes: été/2026.md");
+        assert_eq!(visible_name("سلمى.pdf"), "سلمى.pdf");
     }
 
     #[test]

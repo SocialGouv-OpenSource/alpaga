@@ -13,6 +13,11 @@
 //! Les autres, un SVG par exemple, partent en fichier quelconque (`m.file`) :
 //! un SVG peut contenir du script, et d'autres clients l'ouvriraient comme
 //! un document.
+//!
+//! Le nom du fichier part sans caractère de contrôle ni de mise en forme
+//! invisible, remplacés par « _ » (`antivirus::visible_name`, #371) : venu du
+//! disque, `facture` + U+202E + `fdp.exe` s'afficherait « factureexe.pdf »
+//! chez les destinataires.
 
 use std::{future::IntoFuture, sync::Arc};
 
@@ -24,7 +29,7 @@ use matrix_sdk::{
 use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource};
 use serde::{Deserialize, Serialize};
 
-use super::{MatrixService, photos, sending};
+use super::{MatrixService, antivirus, photos, sending};
 
 /// Images envoyées comme telles : celles dont la page montre un aperçu
 /// (`PREVIEWABLE`, `src/lib/uploads.ts`).
@@ -84,7 +89,7 @@ impl MatrixService {
         let bytes = photos::without_metadata(mimetype, bytes);
         let config = AttachmentConfig { info: Some(info(mimetype, &upload, bytes.len())), ..Default::default() };
         sending::wake(timeline.room());
-        let source = AttachmentSource::Data { bytes, filename: upload.name.clone() };
+        let source = AttachmentSource::Data { bytes, filename: antivirus::visible_name(&upload.name) };
         // Le type est celui qu'attend le SDK : `mimetype` s'y lit, sinon fichier quelconque.
         let mime = mimetype.parse().or_else(|_| "application/octet-stream".parse()).context("type du fichier")?;
         let send = timeline.send_attachment(source, mime, config);

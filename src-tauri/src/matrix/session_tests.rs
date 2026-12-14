@@ -638,8 +638,9 @@ async fn piece_jointe_enregistree_dans_telechargements() {
     assert!(service.media_reveal("$rapport:example.org".to_owned()).is_err(), "chemin oublié");
 }
 
-/// Un fichier joint part en événement à part, avec son nom, son type et sa
-/// taille, et une image avec ses dimensions ; l'avancée arrive à la page. Un
+/// Un fichier joint part en événement à part, avec son nom (sans caractère de
+/// contrôle du sens d'écriture, #371), son type et sa taille, et une image
+/// avec ses dimensions ; l'avancée arrive à la page. Un
 /// fichier plus gros que la limite du serveur n'est même pas téléversé. Un
 /// SVG part en fichier quelconque, et une photo sans ses métadonnées (#365).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -670,7 +671,7 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .mock_room_send()
         .body_matches_partial_json(json!({
             "msgtype": "m.file",
-            "body": "rapport.pdf",
+            "body": "rapport_fdp.exe",
             "url": "mxc://example.org/rapport",
             "info": { "mimetype": "application/pdf", "size": 16 },
         }))
@@ -775,9 +776,10 @@ async fn fichier_joint_envoye_dans_le_salon() {
     };
     let service = &bench.service;
 
+    // Nom piégé : U+202E le ferait lire « rapportexe.pdf » aux destinataires.
     service
         .clone()
-        .send_file(upload("u1", "rapport.pdf", "application/pdf", None), b"%PDF-1.7 rapport".to_vec())
+        .send_file(upload("u1", "rapport\u{202E}fdp.exe", "application/pdf", None), b"%PDF-1.7 rapport".to_vec())
         .await
         .unwrap();
     service
