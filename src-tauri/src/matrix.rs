@@ -98,9 +98,9 @@ use crate::{
 pub(crate) mod compose;
 pub(crate) mod edits;
 mod host;
-mod sending;
 #[cfg(test)]
 mod messages_tests;
+mod sending;
 #[cfg(test)]
 mod session_tests;
 pub(crate) mod threads;
