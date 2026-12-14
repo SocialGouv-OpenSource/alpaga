@@ -1,0 +1,25 @@
+/* Feuilles des composants, dans l'ordre de la cascade (#412). À spécificité égale,
+   la règle écrite plus loin l'emporte : une feuille vient après celles dont elle
+   remplace des règles. src/styles.css (variables et styles communs) est importée
+   avant, par main.tsx. */
+@import "./TopBar.css";
+@import "./SkipLinks.css";
+@import "./Navigation.css";
+@import "./Main.css";
+@import "./Messages.css";
+@import "./Reactions.css";
+@import "./Composer.css";
+@import "./RightPanel.css";
+@import "./PanelResizer.css";
+@import "./Search.css";
+@import "./Dialogs.css";
+@import "./AvatarCropper.css";
+@import "./Welcome.css";
+@import "./LinkStatus.css";
+@import "../App.css";
+@import "./Suite.css";
+@import "./Mentions.css";
+@import "./EmojiPicker.css";
+@import "./Attachments.css";
+@import "./EmojiSuggestions.css";
+@import "./Uploads.css";

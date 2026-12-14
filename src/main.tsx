@@ -2,6 +2,8 @@ import React, { lazy, Suspense } from "react";
 import ReactDOM from "react-dom/client";
 import "@fontsource-variable/inter";
 import "./styles.css";
+// Les feuilles des composants, après les variables et les styles communs (#412).
+import "./components/index.css";
 import App from "./App";
 import { SkipLinks } from "./components/SkipLinks";
 import { TopBar } from "./components/TopBar";
