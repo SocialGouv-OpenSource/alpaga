@@ -195,7 +195,7 @@ function ThreadsView() {
       <SessionBanner />
       <div className="cards">
         {threads.length === 0 && (
-          <EmptyState pose="casque">
+          <EmptyState pose={loading ? "ordinateur" : "casque"}>
             {loading
               ? "Recherche des fils dans vos canaux…"
               : mine

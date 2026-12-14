@@ -6,11 +6,12 @@ import type { Channel } from "../lib/types";
 import { IconGlobe, IconHash, IconLock, IconUsers } from "./icons";
 import cafe from "../mobile/mascotte/cafe.webp";
 import casque from "../mobile/mascotte/casque.webp";
-import coucou from "../mobile/mascotte/coucou.webp";
+import lunettes from "../mobile/mascotte/lunettes.webp";
+import ordinateur from "../mobile/mascotte/ordinateur.webp";
 import perplexe from "../mobile/mascotte/perplexe.webp";
 
-/** Poses de la mascotte pour les états vides, partagées avec le mobile. */
-const POSES = { cafe, casque, coucou, perplexe };
+/** Poses de la mascotte pour les états vides, partagées avec le mobile (dessins du site, #221). */
+const POSES = { cafe, casque, lunettes, ordinateur, perplexe };
 export type Pose = keyof typeof POSES;
 
 /** État vide : la mascotte au-dessus de la phrase qui dit quoi faire. */

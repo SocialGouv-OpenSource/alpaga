@@ -365,7 +365,7 @@ export function MentionsPanel() {
           </div>
         )}
         {mentioned.length === 0 && unreadRooms.length === 0 && (
-          <EmptyState pose="coucou">Personne ne vous a mentionné récemment.</EmptyState>
+          <EmptyState pose="lunettes">Personne ne vous a mentionné récemment.</EmptyState>
         )}
       </div>
     </Panel>
