@@ -2,7 +2,7 @@
 // Barre de mise en forme à la Mattermost : le texte reste du Markdown, que le
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { quotePreview } from "../lib/format";
 import { mentionLabel, mentionQuery } from "../lib/mentions";
 import {
@@ -28,9 +28,13 @@ import {
   IconPen,
   IconQuote,
   IconSend,
+  IconSmile,
 } from "./icons";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
 import { IS_MAC } from "./Navigation";
+
+/** Le sélecteur d’emoji (#264) et sa liste ne sont chargés qu’à la première ouverture. */
+const EmojiPicker = lazy(() => import("./EmojiPicker"));
 
 interface Props {
   draftKey: string;
@@ -89,6 +93,8 @@ export function Composer({
   const active = Math.min(selected, options.length - 1);
   const listId = `${id}-mentions`;
   const mentioning = !!token;
+  /** Sélecteur d’emoji ouvert. */
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => setSelected(0), [token?.start, token?.query]);
   useEffect(() => {
@@ -348,6 +354,20 @@ export function Composer({
             onChoose={choose}
           />
         )}
+        {picking && (
+          <Suspense fallback={null}>
+            <EmojiPicker
+              onPick={(unicode) => {
+                setPicking(false);
+                insert(unicode);
+              }}
+              onClose={(back) => {
+                setPicking(false);
+                if (back) ref.current?.focus();
+              }}
+            />
+          </Suspense>
+        )}
         {editing && !inPlace && (
           <div className="composer-context">
             <IconPen size={16} />
@@ -474,6 +494,21 @@ export function Composer({
                 disabled
               >
                 <IconClip />
+              </button>
+              <button
+                type="button"
+                className="icon-btn emoji-toggle"
+                aria-label="Insérer un emoji"
+                title="Insérer un emoji"
+                aria-haspopup="dialog"
+                aria-expanded={picking}
+                onClick={() => {
+                  // Refermé par son bouton : au bureau, le focus revient à la saisie.
+                  if (picking && !IS_MOBILE) ref.current?.focus();
+                  setPicking(!picking);
+                }}
+              >
+                <IconSmile />
               </button>
               <button
                 type="button"

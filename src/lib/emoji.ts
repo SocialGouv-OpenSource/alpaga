@@ -1,0 +1,179 @@
+// Emoji du sélecteur (#264) : noms et mots-clés en français d’emojibase-data, codes à la
+// Mattermost (« :+1: ») pour l’aperçu et la recherche. Les données ne sont chargées qu’à la
+// première ouverture du sélecteur. Les emojis trop récents pour le système, qui
+// s’afficheraient en carrés vides (sous Windows 10, par exemple), sont écartés.
+
+import type { CompactEmoji } from "emojibase";
+import { fold } from "./format";
+
+export interface Emoji {
+  unicode: string;
+  /** Nom en français : « pouce vers le haut ». */
+  label: string;
+  /** Codes à la Mattermost, sans les deux-points : « +1 », « thumbsup ». */
+  codes: string[];
+  group: number;
+  /** Mots du nom, pliés pour la recherche. */
+  name: string[];
+  /** Mots-clés et codes, pliés. */
+  tags: string[];
+}
+
+/** Catégories, dans l’ordre d’Unicode. Les « composants » (couleurs de peau seules) n’en sont pas. */
+export const GROUPS: readonly { id: number; name: string; icon: string }[] = [
+  { id: 0, name: "Smileys et émotions", icon: "🙂" },
+  { id: 1, name: "Personnes et corps", icon: "👋" },
+  { id: 3, name: "Animaux et nature", icon: "🐻" },
+  { id: 4, name: "Nourriture et boissons", icon: "🍔" },
+  { id: 5, name: "Voyages et lieux", icon: "✈️" },
+  { id: 6, name: "Activités", icon: "⚽" },
+  { id: 7, name: "Objets", icon: "💡" },
+  { id: 8, name: "Symboles", icon: "🔣" },
+  { id: 9, name: "Drapeaux", icon: "🏁" },
+];
+
+/** Pliage pour la recherche : sans accents ni majuscules ; « œ » s’écrit « oe ». */
+export const searchFold = (text: string) => fold(text).replace(/œ/g, "oe").replace(/æ/g, "ae");
+
+const words = (text: string) => searchFold(text).split(/[^\p{L}\p{N}+]+/u).filter(Boolean);
+
+/** Les emoji à proposer, dans l’ordre d’Unicode, sans ceux d’une version plus récente que `maxVersion`. */
+export function buildEmoji(
+  data: readonly CompactEmoji[],
+  codes: Readonly<Record<string, string | string[]>>,
+  versions: Readonly<Record<string, readonly string[]>>,
+  maxVersion = Infinity,
+): Emoji[] {
+  const versionOf = new Map<string, number>();
+  for (const [version, list] of Object.entries(versions)) for (const hex of list) versionOf.set(hex, Number(version));
+  return data
+    .filter((e) => e.group !== undefined && e.group !== 2 && (versionOf.get(e.hexcode) ?? 0) <= maxVersion)
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .map((e) => {
+      const own = codes[e.hexcode];
+      const list = own === undefined ? [] : Array.isArray(own) ? own : [own];
+      return {
+        unicode: e.unicode,
+        label: e.label,
+        codes: list,
+        group: e.group ?? 0,
+        name: words(e.label),
+        tags: [...(e.tags ?? []).flatMap(words), ...list.map((code) => code.toLowerCase())],
+      };
+    });
+}
+
+/** 3 au début du nom, 2 au début d’un autre mot du nom, 1 au début d’un mot-clé ou d’un code. */
+function score(e: Emoji, term: string): number {
+  if (e.name.join(" ").startsWith(term)) return 3;
+  if (e.name.some((w) => w.startsWith(term))) return 2;
+  return e.tags.some((w) => w.startsWith(term)) ? 1 : 0;
+}
+
+/** Les emoji dont chaque mot cherché commence un mot du nom, un mot-clé ou un code : les meilleurs d’abord. */
+export function searchEmoji(list: readonly Emoji[], query: string, limit = 135): Emoji[] {
+  const terms = searchFold(query.replace(/:/g, " ")).split(/\s+/).filter(Boolean);
+  if (!terms.length) return [];
+  const found: { e: Emoji; points: number; at: number }[] = [];
+  list.forEach((e, at) => {
+    let points = 0;
+    for (const term of terms) {
+      const one = score(e, term);
+      if (!one) return;
+      points += one;
+    }
+    found.push({ e, points, at });
+  });
+  return found
+    .sort((a, b) => b.points - a.points || a.at - b.at)
+    .slice(0, limit)
+    .map((f) => f.e);
+}
+
+const RECENTS_KEY = "alpaga.emojiRecents";
+/** Deux lignes du sélecteur. */
+const RECENTS_MAX = 18;
+
+/** Les derniers emoji choisis, le plus récent d’abord : gardés sur l’appareil. */
+export function recentEmoji(): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(RECENTS_KEY) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((u): u is string => typeof u === "string").slice(0, RECENTS_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberEmoji(unicode: string) {
+  const next = [unicode, ...recentEmoji().filter((u) => u !== unicode)].slice(0, RECENTS_MAX);
+  try {
+    localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
+  } catch {
+    // Stockage local indisponible : pas de récents.
+  }
+}
+
+/**
+ * Version d’emoji la plus récente que le système dessine en couleur et d’un seul tenant
+ * (une séquence inconnue s’affiche en deux emoji côte à côte). L’infini si l’on ne peut pas
+ * le savoir : pas de canevas, ou pas de police d’emoji en couleur.
+ */
+export function maxSupportedVersion(samples: readonly (readonly [number, string])[]): number {
+  const size = 40;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  let found: CanvasRenderingContext2D | null = null;
+  try {
+    found = canvas.getContext("2d", { willReadFrequently: true });
+  } catch {
+    found = null;
+  }
+  if (!found) return Infinity;
+  const ctx = found;
+  ctx.font = `28px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#000";
+  const colored = (text: string) => {
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillText(text, 0, 4);
+    const d = ctx.getImageData(0, 0, size, size).data;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && (d[i] !== d[i + 1] || d[i + 1] !== d[i + 2])) return true;
+    return false;
+  };
+  if (!colored("😀")) return Infinity;
+  const one = ctx.measureText("😀").width;
+  // Emoji 5.0 (2017) et avant : partout.
+  let max = 5;
+  for (const [version, text] of [...samples].sort((a, b) => a[0] - b[0])) {
+    if (version <= max) continue;
+    if (!colored(text) || ctx.measureText(text).width > one * 1.5) break;
+    max = version;
+  }
+  return max;
+}
+
+let loading: Promise<Emoji[]> | null = null;
+
+/** Charge la liste une fois, à la première ouverture du sélecteur. */
+export function loadEmoji(): Promise<Emoji[]> {
+  loading ??= Promise.all([
+    import("emojibase-data/fr/compact.json"),
+    import("emojibase-data/en/shortcodes/iamcal.json"),
+    import("emojibase-data/versions/emoji.json"),
+  ])
+    .then(([data, codes, versions]) => {
+      const byHex = new Map(data.default.map((e) => [e.hexcode, e]));
+      // Un emoji témoin par version, d’un seul caractère si possible.
+      const samples = Object.entries(versions.default).flatMap(([version, list]) => {
+        const known = list.flatMap((hex) => byHex.get(hex) ?? []).filter((e) => e.group !== undefined);
+        const sample = known.find((e) => !e.hexcode.includes("-")) ?? known[0];
+        return sample ? [[Number(version), sample.unicode] as const] : [];
+      });
+      return buildEmoji(data.default, codes.default, versions.default, maxSupportedVersion(samples));
+    })
+    .catch((error: unknown) => {
+      loading = null;
+      throw error;
+    });
+  return loading;
+}
