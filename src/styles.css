@@ -1227,6 +1227,49 @@ button.head-members.on {
 .reaction:hover {
   border-color: var(--accent-line);
 }
+/* Réagir (#299) : « Ajouter une réaction » au bout des réactions, visible au survol et au
+   focus du message, comme la barre d’actions. */
+.reaction-add {
+  color: var(--muted);
+  opacity: 0;
+}
+.msg:hover .reaction-add,
+.msg:focus-within .reaction-add,
+.msg.menu-open .reaction-add {
+  opacity: 1;
+}
+.reaction-add:hover,
+.reaction-add[aria-expanded="true"] {
+  color: var(--text);
+}
+/* Trois réactions rapides, puis « Réagir », séparés des autres actions par un filet. */
+.acts .quick-reaction {
+  font-size: 17px;
+  line-height: 1;
+}
+.acts .quick-reaction[aria-pressed="true"] {
+  background: var(--primary-soft);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.acts-sep {
+  flex: none;
+  width: 1px;
+  margin: 5px 2px;
+  background: var(--line);
+}
+/* Le sélecteur d’emoji de la zone de saisie (#264), en position fixe sous le bouton. */
+.react-picker {
+  position: fixed;
+  z-index: 40;
+  width: 352px;
+  height: min(400px, 60vh);
+}
+.react-picker .emoji-picker {
+  position: static;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+}
 .thread-link {
   margin-top: 6px;
   display: inline-flex;
@@ -3498,4 +3541,257 @@ html.mobile .mention-option {
 }
 html.mobile .mention-hint {
   display: none;
+}
+
+/* Sélecteur d’emoji (#264) : au-dessus de la zone de saisie, à droite, comme dans Mattermost. */
+.emoji-toggle[aria-expanded="true"] {
+  background: var(--selected);
+}
+.emoji-picker {
+  position: absolute;
+  right: 6px;
+  bottom: calc(100% + 6px);
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  width: 352px;
+  max-width: calc(100% - 12px);
+  height: min(400px, 60vh);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(15, 22, 36, 0.18);
+  overflow: hidden;
+}
+.emoji-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 10px 6px;
+  padding: 0 10px;
+  height: 34px;
+  border: 1px solid var(--field-edge);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+}
+/* Le bord prend la couleur du focus, comme celui de la zone de saisie (RGAA 10.7). */
+.emoji-search:focus-within {
+  border-color: var(--focus);
+}
+.emoji-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font: inherit;
+  color: var(--text);
+}
+.emoji-groups {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 8px 6px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.emoji-group {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.emoji-group:hover {
+  background: var(--hover);
+}
+.emoji-grid {
+  position: relative;
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+}
+.emoji-section-name {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 4px 4px;
+  background: var(--raised);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.emoji-cells {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+}
+.emoji-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1;
+  border-radius: 6px;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+.emoji-cell:hover {
+  background: var(--hover);
+}
+/* L’emoji choisi au clavier : un anneau --focus, comme dans la liste des mentions. */
+.emoji-cell[aria-selected="true"] {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.emoji-empty {
+  flex: 1;
+  margin: 0;
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+.emoji-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.emoji-preview-glyph {
+  font-size: 28px;
+  line-height: 1;
+}
+.emoji-preview-name {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.emoji-preview-code {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------- pièces jointes (#143)
+   D'après la maquette de DESIGN (#20). L'image en grand, « Télécharger » et
+   « Copier l'image » viendront avec #144. */
+
+/* Image : la vignette, le nom et la taille dessous. */
+.msg-image {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: min(100%, 360px);
+  margin-top: 4px;
+}
+/* Cadre de la vignette, à la taille de l'image dès l'analyse antivirus. */
+.msg-image-frame {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--chip);
+}
+.msg-image-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.msg-image-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Fichier : une carte avec le type, le nom et la taille. */
+.attachment {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 360px);
+  margin-top: 4px;
+  padding: 8px 6px 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.attachment-type {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+.attachment-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+.attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+.attachment-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.attachment .icon-btn {
+  flex: none;
+}
+/* Analyse antivirus en cours : la roue des attentes, en petit, devant le texte. */
+.spinner.spinner-xs {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-width: 2px;
+  vertical-align: -1px;
+}
+/* Refusé par l'antivirus : rouge, sans aperçu ni téléchargement. */
+.attachment.blocked {
+  border-color: transparent;
+  background: var(--error-bg);
+}
+.attachment.blocked .attachment-type {
+  background: transparent;
+  color: var(--danger-text);
+}
+.attachment.blocked .attachment-meta {
+  color: var(--error-text);
+}
+
+/* Suggestions d’emojis pendant un code « :nom: » (#286) : la liste des mentions, l’emoji à la
+   place de l’image de la personne. */
+.emoji-suggest-char {
+  flex: none;
+  width: 24px;
+  font-size: 20px;
+  line-height: 1;
+  text-align: center;
+}
+.emoji-suggest .mention-name::first-letter {
+  text-transform: uppercase;
 }

@@ -78,7 +78,7 @@ Deux cas sortent de ce modèle :
   - Le lien n’est accepté que pour l’hôte `sso`.
   - Il doit porter le code aléatoire de la connexion en cours. Ce code fait 128 bits et ne sert qu’une fois.
   - Tout autre lien est ignoré.
-- **À relire.** `open_url` dans `src-tauri/src/matrix.rs`. Les essais automatiques sont prévus dans #56.
+- **À relire.** `check` dans `src-tauri/src/matrix/sso.rs`, avec ses essais (#56), puis `open_url` dans `src-tauri/src/matrix.rs`, qui l'applique.
 
 ### D. L’appareil
 
@@ -127,7 +127,7 @@ Deux cas sortent de ce modèle :
 - **Défense.**
   - Les actions sont épinglées par leur empreinte (SHA).
   - Le jeton des workflows ne peut que lire le dépôt.
-  - La revue de la CI est faite (#51). Les mises à jour des actions sont prévues en janvier (#186).
+  - La revue de la CI est faite (#51), et les actions sont à leurs dernières versions (#243). La façon de les tenir à jour reste à décider (#186).
 - **À relire.** `.github/workflows/`.
 
 **E3. Un installateur contrefait.**
@@ -146,7 +146,6 @@ Deux cas sortent de ce modèle :
 
 ## Ce qui n’est pas encore couvert
 
-- **Les essais automatiques du lien de retour** de la connexion : #56.
 - **La passerelle push**, qui n’est pas encore dans main. Sa revue est dans #41, et la limite de débit dans #169.
 - **Les faiblesses pas encore corrigées.** Elles ne sont pas décrites ici. Chacune est suivie en privé, puis ajoutée à cette page une fois corrigée. Pour en signaler une : [SECURITY.md](../SECURITY.md).
 

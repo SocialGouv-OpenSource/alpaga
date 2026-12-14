@@ -2,7 +2,8 @@
 // Barre de mise en forme à la Mattermost : le texte reste du Markdown, que le
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { emojiCodeBefore, emojiQuery, rememberEmoji, type Emoji } from "../lib/emoji";
 import { emoticonBefore } from "../lib/emoticones";
 import { quotePreview } from "../lib/format";
 import { mentionLabel, mentionQuery } from "../lib/mentions";
@@ -29,9 +30,14 @@ import {
   IconPen,
   IconQuote,
   IconSend,
+  IconSmile,
 } from "./icons";
+import { EmojiSuggestions, useEmojiOptions } from "./EmojiSuggestions";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
 import { IS_MAC } from "./Navigation";
+
+/** Le sélecteur d’emoji (#264) et sa liste ne sont chargés qu’à la première ouverture. */
+const EmojiPicker = lazy(() => import("./EmojiPicker"));
 
 interface Props {
   draftKey: string;
@@ -94,15 +100,28 @@ export function Composer({
   const [selected, setSelected] = useState(0);
   const token = roomId && focused && cursor >= 0 ? mentionQuery(value, cursor) : null;
   const { options, direct } = useMentionOptions(roomId, token ? token.query : null);
+  // Codes « :nom: » (#286) : liste d’emojis quand un « : » en début de mot précède deux
+  // lettres au moins, comme dans Mattermost. Une mention passe avant.
+  const emojiToken = !token && focused && cursor >= 0 ? emojiQuery(value, cursor) : null;
+  const { options: emojis, all: emojiList } = useEmojiOptions(emojiToken ? emojiToken.query : null);
+  /** Ce qui se tape depuis « @ » ou « : », avec sa liste. */
+  const typing = token ?? emojiToken;
   const open = !!token && dismissed !== token.start && options.length > 0;
-  const active = Math.min(selected, options.length - 1);
+  const emojiOpen = !!emojiToken && dismissed !== emojiToken.start && emojis.length > 0;
+  const suggesting = open || emojiOpen;
+  const count = open ? options.length : emojis.length;
+  const active = Math.min(selected, count - 1);
   const listId = `${id}-mentions`;
+  const emojiListId = `${id}-emojis`;
+  const shownList = open ? listId : emojiListId;
   const mentioning = !!token;
+  /** Sélecteur d’emoji ouvert. */
+  const [picking, setPicking] = useState(false);
 
-  useEffect(() => setSelected(0), [token?.start, token?.query]);
+  useEffect(() => setSelected(0), [typing?.start, typing?.query]);
   useEffect(() => {
-    if (dismissed !== null && token?.start !== dismissed) setDismissed(null);
-  }, [token?.start, dismissed]);
+    if (dismissed !== null && typing?.start !== dismissed) setDismissed(null);
+  }, [typing?.start, dismissed]);
   useEffect(() => {
     if (roomId && mentioning) void loadMentionable(roomId);
   }, [roomId, mentioning]);
@@ -112,7 +131,7 @@ export function Composer({
   useLayoutEffect(() => {
     const composer = ref.current?.closest<HTMLElement>(".composer");
     const layer = composer?.closest<HTMLElement>(".m-layer");
-    if (!open || !composer || !layer) return;
+    if (!suggesting || !composer || !layer) return;
     const fit = () => {
       const screen = layer.getBoundingClientRect().top;
       const head = layer.querySelector(".m-head, .rhs-head")?.getBoundingClientRect().bottom ?? screen;
@@ -131,10 +150,10 @@ export function Composer({
       resized.disconnect();
       composer.style.removeProperty("--mention-max");
     };
-  }, [open]);
+  }, [suggesting]);
   useEffect(() => {
-    if (open) document.getElementById(mentionOptionId(listId, active))?.scrollIntoView({ block: "nearest" });
-  }, [open, active, listId]);
+    if (suggesting) document.getElementById(mentionOptionId(shownList, active))?.scrollIntoView({ block: "nearest" });
+  }, [suggesting, active, shownList]);
 
   /** Curseur dans le texte ; -1 pendant une sélection, qui n’ouvre pas la liste. */
   const track = (el: HTMLTextAreaElement) => setCursor(el.selectionStart === el.selectionEnd ? el.selectionEnd : -1);
@@ -194,14 +213,21 @@ export function Composer({
   };
 
   /**
-   * Change le texte pendant la frappe : tout de suite, curseur compris, car la frappe
-   * continue (un curseur remis à l’image suivante renverrait les lettres en arrière).
+   * Remplace `from`–`to` par `text` pendant la frappe : tout de suite, curseur compris, car
+   * la frappe continue (un curseur remis à l’image suivante renverrait les lettres en arrière).
+   * Par l’édition du navigateur, comme une frappe : le clavier d’iOS voit le changement et
+   * oublie le mot remplacé dans sa barre de suggestions (#298). Son événement « input »
+   * passe par onChange, sans rien retransformer : son texte n’est ni un blanc seul ni « : ».
    * React ne touche plus au champ, qui a déjà la bonne valeur.
    */
-  const retype = (el: HTMLTextAreaElement, next: string, caret: number) => {
-    el.value = next;
+  const retype = (el: HTMLTextAreaElement, from: number, to: number, text: string, caret = from + text.length) => {
+    el.setSelectionRange(from, to);
+    // Refusée hors du champ qui a le focus : la valeur s’écrit alors directement.
+    if (document.activeElement !== el || !document.execCommand("insertText", false, text)) {
+      el.setRangeText(text, from, to, "end");
+    }
     el.setSelectionRange(caret, caret);
-    setValue(next);
+    setValue(el.value);
     setCursor(caret);
   };
 
@@ -211,9 +237,18 @@ export function Composer({
     if (caret !== el.selectionEnd || caret < 1) return;
     const found = emoticonBefore(el.value, caret - 1);
     if (!found) return;
-    const next = el.value.slice(0, found.start) + found.emoji + el.value.slice(found.end);
-    retype(el, next, caret - found.text.length + found.emoji.length);
+    retype(el, found.start, found.end, found.emoji, caret - found.text.length + found.emoji.length);
     converted.current = { at: found.start, emoji: found.emoji, text: found.text };
+  };
+
+  /** Le deux-points qui vient d’être tapé ferme-t-il un code connu (« :thumbsup: ») ? Il devient son emoji. */
+  const autoCode = (el: HTMLTextAreaElement, list: readonly Emoji[]) => {
+    const caret = el.selectionStart;
+    if (caret !== el.selectionEnd) return;
+    const found = emojiCodeBefore(el.value, caret, list);
+    if (!found) return;
+    rememberEmoji(found.emoji.unicode);
+    retype(el, found.start, caret, found.emoji.unicode);
   };
 
   // Retour arrière juste après une transformation : le raccourci revient, suivi de son blanc.
@@ -230,8 +265,7 @@ export function Composer({
       e.preventDefault();
       converted.current = null;
       kept.current = { at: last.at, text: last.text };
-      const next = el.value.slice(0, last.at) + last.text + el.value.slice(last.at + last.emoji.length);
-      retype(el, next, after - last.emoji.length + last.text.length);
+      retype(el, last.at, last.at + last.emoji.length, last.text, after - last.emoji.length + last.text.length);
     };
     el.addEventListener("beforeinput", undo);
     return () => el.removeEventListener("beforeinput", undo);
@@ -303,15 +337,37 @@ export function Composer({
     insert(a > 0 && !/\s/.test(value[a - 1]) ? " @" : "@");
   };
 
-  /** La mention choisie remplace ce qui est tapé depuis « @ » (le mot entier), suivie d’une espace. */
+  /**
+   * La mention choisie remplace ce qui est tapé depuis « @ » (le mot entier), suivie d’une
+   * espace. Comme un emoji choisi : par l’édition du navigateur, et le clavier reste ouvert.
+   */
   const choose = (option: MentionOption) => {
-    if (!token) return;
+    const el = ref.current;
+    if (!token || !el) return;
     const label = option.kind === "room" ? "@room" : mentionLabel(option.name);
     const rest = value.slice(cursor);
-    const tail = rest.slice(/^[\p{L}\p{N}_.-]*/u.exec(rest)?.[0].length ?? 0);
-    const next = `${value.slice(0, token.start)}${label}${tail.startsWith(" ") ? "" : " "}${tail}`;
+    const word = /^[\p{L}\p{N}_.-]*/u.exec(rest)?.[0].length ?? 0;
+    const space = rest.slice(word).startsWith(" ") ? "" : " ";
     if (option.kind === "person") addMention(draftKey, { label, userId: option.userId }, !!editing);
-    replace(next, token.start + label.length + 1);
+    // Le focus pendant le geste : iOS garde ainsi le clavier ouvert.
+    el.focus({ preventScroll: true });
+    retype(el, token.start, cursor + word, label + space, token.start + label.length + 1);
+  };
+
+  /**
+   * L’emoji choisi remplace le code tapé depuis « : », suivi d’une espace. Texte et curseur
+   * tout de suite, comme pour un raccourci : la frappe continue aussitôt.
+   */
+  const chooseEmoji = (emoji: Emoji) => {
+    const el = ref.current;
+    if (!emojiToken || !el) return;
+    const rest = value.slice(cursor);
+    const code = /^[\p{L}\p{N}_+-]*:?/u.exec(rest)?.[0].length ?? 0;
+    const space = rest.slice(code).startsWith(" ") ? "" : " ";
+    // Le focus pendant le geste : iOS garde ainsi le clavier ouvert.
+    el.focus({ preventScroll: true });
+    rememberEmoji(emoji.unicode);
+    retype(el, emojiToken.start, cursor + code, emoji.unicode + space, emojiToken.start + emoji.unicode.length + 1);
   };
 
   const cancel = () => {
@@ -341,22 +397,23 @@ export function Composer({
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const plain = !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
-    if (open) {
+    if (suggesting) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        setSelected((active + (e.key === "ArrowDown" ? 1 : options.length - 1)) % options.length);
+        setSelected((active + (e.key === "ArrowDown" ? 1 : count - 1)) % count);
         return;
       }
       if ((e.key === "Enter" || e.key === "Tab") && plain && !e.nativeEvent.isComposing) {
         e.preventDefault();
-        choose(options[active]);
+        if (open) choose(options[active]);
+        else chooseEmoji(emojis[active]);
         return;
       }
       if (e.key === "Escape") {
         // Ferme la liste seulement : ni la modification ni le fil.
         e.preventDefault();
         e.stopPropagation();
-        if (token) setDismissed(token.start);
+        if (typing) setDismissed(typing.start);
         return;
       }
     }
@@ -411,6 +468,23 @@ export function Composer({
             onChoose={choose}
           />
         )}
+        {emojiOpen && (
+          <EmojiSuggestions id={emojiListId} options={emojis} selected={active} onHover={setSelected} onChoose={chooseEmoji} />
+        )}
+        {picking && (
+          <Suspense fallback={null}>
+            <EmojiPicker
+              onPick={(unicode) => {
+                setPicking(false);
+                insert(unicode);
+              }}
+              onClose={(back) => {
+                setPicking(false);
+                if (back) ref.current?.focus();
+              }}
+            />
+          </Suspense>
+        )}
         {editing && !inPlace && (
           <div className="composer-context">
             <IconPen size={16} />
@@ -440,10 +514,10 @@ export function Composer({
           value={value}
           title={editing ? "Modifier le message" : label}
           placeholder={editing ? undefined : placeholder}
-          aria-autocomplete={roomId ? "list" : undefined}
-          aria-expanded={roomId ? open : undefined}
-          aria-controls={open ? listId : undefined}
-          aria-activedescendant={open ? mentionOptionId(listId, active) : undefined}
+          aria-autocomplete="list"
+          aria-expanded={suggesting}
+          aria-controls={suggesting ? shownList : undefined}
+          aria-activedescendant={suggesting ? mentionOptionId(shownList, active) : undefined}
           onChange={(e) => {
             setValue(e.target.value);
             track(e.target);
@@ -454,6 +528,7 @@ export function Composer({
               typed.inputType === "insertParagraph" ||
               (typed.inputType === "insertText" && /^\s$/u.test(typed.data ?? ""));
             if (emoticons && blank) autoEmoji(e.target);
+            if (emojiList && typed.inputType === "insertText" && typed.data === ":") autoCode(e.target, emojiList);
           }}
           onSelect={(e) => track(e.currentTarget)}
           onFocus={(e) => {
@@ -543,10 +618,25 @@ export function Composer({
                 type="button"
                 className="icon-btn wide-only"
                 aria-label="Joindre un fichier (bientôt disponible)"
-                title="Pièces jointes : bientôt disponible"
+                title="Pièces jointes : bientôt disponible"
                 disabled
               >
                 <IconClip />
+              </button>
+              <button
+                type="button"
+                className="icon-btn emoji-toggle"
+                aria-label="Insérer un emoji"
+                title="Insérer un emoji"
+                aria-haspopup="dialog"
+                aria-expanded={picking}
+                onClick={() => {
+                  // Refermé par son bouton : au bureau, le focus revient à la saisie.
+                  if (picking && !IS_MOBILE) ref.current?.focus();
+                  setPicking(!picking);
+                }}
+              >
+                <IconSmile />
               </button>
               <button
                 type="button"
@@ -575,7 +665,7 @@ export function Composer({
           ) : (
             <>
               <span style={{ flex: 1 }} />
-              <span className="hint">Maj + Entrée : nouvelle ligne</span>
+              <span className="hint">Maj + Entrée : nouvelle ligne</span>
               <button
                 type="button"
                 className="btn btn-primary btn-sm btn-icon"

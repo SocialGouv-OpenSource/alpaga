@@ -1,0 +1,194 @@
+//! Bannières, non-lus et pastille (#114). La bannière d'un message ne part
+//! que si la règle de notification qui l'a déclenché le prévoit : mention,
+//! son, message direct, ou règle posée par la personne ; un message ordinaire
+//! de canal ne fait que la pastille. Les non-lus et les mentions de chaque
+//! canal viennent des comptes du serveur, et la pastille de l'app les
+//! additionne. Sur le banc d'essai de `session_tests` : faux serveur Matrix,
+//! faux hôte, sans réseau.
+
+use std::time::{Duration, Instant};
+
+use matrix_sdk::{
+    config::SyncSettings,
+    ruma::{RoomId, UserId, events::AnySyncTimelineEvent, push::Ruleset, serde::Raw},
+    test_utils::{
+        mocks::MatrixMockServer,
+        wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path},
+        },
+    },
+};
+use serde_json::{Value, json};
+
+use super::session_tests::{Bench, open_for, user_id};
+use crate::notifications::{badge_count, wants_banner};
+
+/// Un canal de trois membres, où l'utilisateur n'a réglé aucune notification.
+const CHANNEL: &str = "!canal:localhost";
+/// Un message direct avec l'autre membre.
+const DIRECT: &str = "!direct:localhost";
+/// Un canal que l'utilisateur a marqué comme non lu.
+const MARKED: &str = "!marque:localhost";
+/// Un canal entièrement lu.
+const READ: &str = "!lu:localhost";
+const OTHER: &str = "@autre:localhost";
+const THIRD: &str = "@troisieme:localhost";
+/// Le mot-clé que l'utilisateur a demandé à suivre.
+const KEYWORD: &str = "alpaga";
+
+/// Règles de notification du compte : celles du serveur, plus le mot-clé
+/// suivi par l'utilisateur, sans son ni mise en avant.
+fn push_rules() -> Value {
+    let me = UserId::parse(user_id()).unwrap();
+    let mut rules = serde_json::to_value(Ruleset::server_default(&me)).unwrap();
+    let mut content = rules["content"].as_array().cloned().unwrap_or_default();
+    content.insert(
+        0,
+        json!({ "rule_id": KEYWORD, "pattern": KEYWORD, "enabled": true, "default": false, "actions": ["notify"] }),
+    );
+    rules["content"] = Value::Array(content);
+    json!({ "type": "m.push_rules", "content": { "global": rules } })
+}
+
+/// Un salon rejoint : sa création, ses membres, ses comptes de non-lus d'après
+/// le serveur et ses données propres, sans message.
+fn joined(name: &str, members: &[&str], counts: Value, account_data: Value) -> Value {
+    let mut state = vec![json!({
+        "type": "m.room.create", "state_key": "", "sender": OTHER, "event_id": format!("${name}-creation"),
+        "origin_server_ts": 1, "content": { "creator": OTHER, "room_version": "10" },
+    })];
+    for (i, member) in members.iter().enumerate() {
+        state.push(json!({
+            "type": "m.room.member", "state_key": member, "sender": member, "event_id": format!("${name}-membre-{i}"),
+            "origin_server_ts": 2, "content": { "membership": "join" },
+        }));
+    }
+    json!({
+        "summary": { "m.joined_member_count": members.len() },
+        "state": { "events": state },
+        "timeline": { "events": [], "limited": false, "prev_batch": "p0" },
+        "unread_notifications": counts,
+        "account_data": { "events": account_data },
+    })
+}
+
+/// Les quatre salons, les règles de notification du compte et le message direct.
+fn sync_response() -> Value {
+    let me = user_id();
+    let me = me.as_str();
+    json!({
+        "next_batch": "s1",
+        "account_data": { "events": [push_rules(), { "type": "m.direct", "content": { OTHER: [DIRECT] } }] },
+        "rooms": { "join": {
+            CHANNEL: joined("canal", &[OTHER, THIRD, me], json!({ "notification_count": 3, "highlight_count": 1 }), json!([])),
+            DIRECT: joined("direct", &[OTHER, me], json!({ "notification_count": 1, "highlight_count": 0 }), json!([])),
+            MARKED: joined("marque", &[OTHER, THIRD, me], json!({}), json!([{ "type": "m.marked_unread", "content": { "unread": true } }])),
+            READ: joined("lu", &[OTHER, THIRD, me], json!({}), json!([])),
+        } },
+    })
+}
+
+/// Une session ouverte sur le faux serveur, avec les salons synchronisés.
+async fn session_with_rooms(server: &MatrixMockServer) -> Bench {
+    server.mock_versions().ok().mount().await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base");
+    bench.add_store("base");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+
+    // Synchronisation classique, plus simple à simuler que la synchronisation
+    // glissante de l'app : même base locale à l'arrivée.
+    let client = bench.service.client().await.unwrap();
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sync_response()))
+        .mount_as_scoped(server.server())
+        .await;
+    client.sync_once(SyncSettings::default()).await.unwrap();
+    bench
+}
+
+/// Ce que l'app décide pour un nouveau message de l'autre membre : les actions
+/// viennent des règles du compte, évaluées par le SDK comme à la réception.
+async fn banner(bench: &Bench, room_id: &str, content: Value) -> bool {
+    let client = bench.service.client().await.unwrap();
+    let room = client.get_room(&RoomId::parse(room_id).unwrap()).unwrap();
+    let event: Raw<AnySyncTimelineEvent> = serde_json::from_value(json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$nouveau", "origin_server_ts": 100, "content": content,
+    }))
+    .unwrap();
+    let rules = client.account().push_rules().await.unwrap();
+    let context = room.push_condition_room_ctx().await.unwrap().unwrap();
+    let actions = rules.get_actions(&event, &context).await.to_vec();
+    // Le SDK n'appelle l'app que pour un message qui notifie.
+    assert!(actions.iter().any(|action| action.should_notify()), "{room_id} : {actions:?}");
+    wants_banner(&actions, &room, &event).await
+}
+
+/// La liste des salons telle que l'interface la reçoit, dès que `ready` la
+/// juge à jour : le moteur la recalcule un quart de seconde après les
+/// changements.
+async fn rooms_when(bench: &Bench, ready: impl Fn(&Value) -> bool) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let rooms = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
+        if ready(&rooms) {
+            return rooms;
+        }
+        assert!(Instant::now() < deadline, "salons attendus : {rooms:#}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Un canal de la liste, par son identifiant.
+fn channel<'a>(rooms: &'a Value, id: &str) -> Option<&'a Value> {
+    rooms["channels"].as_array()?.iter().find(|room| room["id"] == id)
+}
+
+/// Non-lus et mentions d'un canal de la liste.
+fn unread_counts(rooms: &Value, id: &str) -> Option<(Value, Value)> {
+    channel(rooms, id).map(|room| (room["unread"].clone(), room["mentions"].clone()))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn banniere_seulement_si_la_regle_le_prevoit() {
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_rooms(&server).await;
+    let text = |body: &str| json!({ "msgtype": "m.text", "body": body });
+
+    // Un message ordinaire de canal : la pastille seulement.
+    assert!(!banner(&bench, CHANNEL, text("Bonjour à tous")).await);
+    // Une mention de l'utilisateur.
+    let mention =
+        json!({ "msgtype": "m.text", "body": "Une question pour toi", "m.mentions": { "user_ids": [user_id()] } });
+    assert!(banner(&bench, CHANNEL, mention).await);
+    // Un message direct, même ordinaire.
+    assert!(banner(&bench, DIRECT, text("Bonjour")).await);
+    // Le mot-clé suivi par l'utilisateur : sa règle ne met rien en avant, mais
+    // c'est lui qui l'a posée.
+    assert!(banner(&bench, CHANNEL, text(&format!("Le projet {KEYWORD} avance"))).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_lus_mentions_et_pastille() {
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_rooms(&server).await;
+    let expected = [
+        // Messages à lire dont une mention, d'après les comptes du serveur.
+        (CHANNEL, (json!(true), json!(1))),
+        (DIRECT, (json!(true), json!(0))),
+        // Marqué comme non lu par l'utilisateur, sans message à lire.
+        (MARKED, (json!(true), json!(0))),
+        (READ, (json!(false), json!(0))),
+    ];
+    // Une liste calculée avant la fin du traitement de la synchronisation peut
+    // avoir les salons sans leurs compteurs : le recalcul suivant les apporte.
+    // On attend donc les compteurs eux-mêmes, pas seulement les salons (#329).
+    rooms_when(&bench, |rooms| expected.iter().all(|(id, counts)| unread_counts(rooms, id).as_ref() == Some(counts)))
+        .await;
+
+    // La pastille : les mentions, plus un par message direct en attente.
+    assert_eq!(badge_count(&bench.service.rooms_snapshot()), 2);
+}

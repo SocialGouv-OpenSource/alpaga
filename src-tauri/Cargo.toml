@@ -25,6 +25,8 @@ serde_json = "1"
 sha2 = "0.10"
 matrix-sdk = { version = "0.20", features = ["bundled-sqlite", "markdown"] }
 matrix-sdk-ui = "0.20"
+# Chiffrement des messages enregistrés, comme le SDK chiffre sa base (voir matrix/saved.rs).
+matrix-sdk-store-encryption = "0.20"
 tokio = { version = "1.54.2", features = ["sync", "time", "macros", "rt-multi-thread"] }
 futures-util = "0.3.34"
 anyhow = "1.0.105"
@@ -70,6 +72,8 @@ block2 = "0.6"
 # iPhone : appels à UIKit (`appearance.rs`) et à Foundation (`app_group.rs`).
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
+# Réveils en arrière-plan (BackgroundTasks) : déjà utilisé pour le Mac.
+block2 = "0.6"
 
 # Android : les journaux Rust vont dans logcat (`adb logcat -s alpaga`) ;
 # la vérification des certificats de reqwest passe par le système (Java).

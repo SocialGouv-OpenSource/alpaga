@@ -2,12 +2,14 @@
 
 import type {
   Account,
+  Attachment,
   Backend,
   BackendEvents,
   BrowseItem,
   Channel,
   Member,
   MemberRole,
+  MediaVerdict,
   Members,
   Message,
   NewChannel,
@@ -16,6 +18,7 @@ import type {
   Person,
   Placement,
   RoomSettings,
+  SavedMessage,
   Section,
   SessionState,
   Team,
@@ -246,6 +249,7 @@ function message(id: string, who: string, at: string, body: string, reactions: [
     body,
     html: null,
     kind: "text",
+    attachment: null,
     own: who === "me",
     highlighted: body.includes("@vous") || body.includes("@room"),
     edited: false,
@@ -256,6 +260,49 @@ function message(id: string, who: string, at: string, body: string, reactions: [
     readersCount: 0,
   };
 }
+
+/** Message avec une pièce jointe ; `caption` : sa légende, s’il en a une. */
+function attached(
+  id: string,
+  who: string,
+  at: string,
+  kind: "image" | "file",
+  attachment: Partial<Attachment> & { name: string },
+  caption?: string,
+): Message {
+  const full: Attachment = { size: null, mimetype: null, width: null, height: null, ...attachment };
+  return { ...message(id, who, at, caption ?? full.name), kind, attachment: full };
+}
+
+/** Image fictive du « plan de bascule » envoyé dans #support-utilisateurs. */
+function demoPlan(): string {
+  const steps = [
+    [200, "#7044c8", "Lundi", "Gel des créations"],
+    [600, "#2b5cd6", "Mercredi", "Recréation dans Tchap"],
+    [1000, "#1f7a5c", "Jeudi", "Fermeture de Mattermost"],
+  ] as const;
+  const font = 'font-family="system-ui,sans-serif"';
+  const marks = steps
+    .map(
+      ([x, color, day, what]) =>
+        `<circle cx="${x}" cy="290" r="34" fill="${color}"/><text x="${x}" y="380" ${font} font-size="34" font-weight="700" fill="#2b2541" text-anchor="middle">${day}</text><text x="${x}" y="428" ${font} font-size="26" fill="#5b5670" text-anchor="middle">${what}</text>`,
+    )
+    .join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540"><rect width="1200" height="540" fill="#f5f3fb"/><text x="60" y="100" ${font} font-size="48" font-weight="800" fill="#2b2541">Plan de bascule</text><line x1="200" y1="290" x2="1000" y2="290" stroke="#c9bfe6" stroke-width="10" stroke-linecap="round"/>${marks}</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/**
+ * Antivirus fictif : verdict et durée de l’analyse de chaque pièce jointe de
+ * la démo. L’export CSV reste quelques secondes en analyse ; le classeur à
+ * macros est refusé.
+ */
+const DEMO_SCANS: Record<string, [MediaVerdict, number]> = {
+  $s1: ["clean", 400],
+  $s2: ["clean", 700],
+  $s3: ["clean", 6000],
+  $s4: ["blocked", 1200],
+};
 
 /**
  * Accusés de lecture fictifs : la plupart des membres ont lu jusqu’au dernier
@@ -322,6 +369,24 @@ function seedMessages(): Record<string, Message[]> {
         "Le plan détaillé est dans Docs, vos commentaires sont bienvenus : [Plan de migration](https://docs.numerique.gouv.fr/docs/4f1c2a9e-7b3d-4e8a-9c21-5d6e7f8a9b0c/)",
         [["👍", 3]],
       ),
+    ],
+    support: [
+      attached(
+        "s1",
+        "jm",
+        "09:40",
+        "image",
+        { name: "plan-de-bascule.png", size: 88_064, mimetype: "image/png", width: 1200, height: 540 },
+        "Le plan de bascule validé ce matin, à afficher dans les services.",
+      ),
+      attached("s2", "kb", "09:52", "file", { name: "fiche-premiers-pas.pdf", size: 1_258_291, mimetype: "application/pdf" }),
+      attached("s3", "sm", "10:03", "file", { name: "export-canaux.csv", size: 18_432, mimetype: "text/csv" }),
+      attached("s4", "tg", "10:15", "file", {
+        name: "suivi-canaux.xlsm",
+        size: 250_880,
+        mimetype: "application/vnd.ms-excel.sheet.macroEnabled.12",
+      }),
+      message("s5", "nh", "10:18", "Merci ! Je transmets la fiche aux agents de mon service."),
     ],
     produit: [
       message(
@@ -392,6 +457,8 @@ export function createDemoBackend(): Backend {
   const messages = withDemoReaders(seedMessages());
   const replies = seedReplies();
   let counter = 0;
+  /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
+  let saved: SavedMessage[] = [];
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true };
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
@@ -506,6 +573,13 @@ export function createDemoBackend(): Backend {
     mode: "demo",
     avatarSrc: (mxc) =>
       photos.get(mxc) ?? (mxc.startsWith("mxc://demo/") ? demoAvatar(mxc.slice("mxc://demo/".length)) : null),
+    mediaSrc: (eventId) => (eventId === "$s1" ? demoPlan() : null),
+    mediaScan: (eventId) =>
+      new Promise((resolve, reject) => {
+        const scan = DEMO_SCANS[eventId];
+        if (!scan) reject(new Error("pièce jointe inconnue"));
+        else setTimeout(() => resolve(scan[0]), scan[1]);
+      }),
     sessionState: async () => session,
     roomsSnapshot: async () => snapshot(),
     login: async () => {},
@@ -532,7 +606,7 @@ export function createDemoBackend(): Backend {
       stopVerify();
       handlers?.verification({
         stage: "cancelled",
-        reason: "Les emojis ne correspondaient pas : par sécurité, la vérification est annulée.",
+        reason: "Les emojis ne correspondaient pas : par sécurité, la vérification est annulée.",
       });
     },
     verificationCancel: async () => stopVerify(),
@@ -613,6 +687,17 @@ export function createDemoBackend(): Backend {
       }
       return { canRedactOwn: true, canRedactOthers: admin };
     },
+    savedList: async () => saved,
+    savedAdd: async (entry) => {
+      saved = [entry, ...saved.filter((x) => x.key !== entry.key)];
+      return saved;
+    },
+    savedRemove: async (key) => {
+      saved = saved.filter((x) => x.key !== key);
+      return saved;
+    },
+    // Rien à reprendre : l’ancienne liste était celle d’un compte, pas de la démo.
+    savedImport: async () => saved,
     pinLink: async (roomId, url, title, replace) => {
       const sent: Message = {
         ...message(`me${++counter}`, "me", "00:00", title ? `${title} : ${url}` : url),
@@ -718,7 +803,7 @@ export function createDemoBackend(): Backend {
     invite: async (roomId, person) => {
       const { channel, seats } = place(roomId);
       await pause(400);
-      if (person.external && !channel?.external) throw new Error("Tchap a refusé l’invitation : fermé aux externes.");
+      if (person.external && !channel?.external) throw new Error("Tchap a refusé l’invitation : fermé aux externes.");
       if (person.userId && !seats.some((m) => m.userId === person.userId))
         seats.push({
           userId: person.userId,

@@ -8,7 +8,12 @@ export type SearchIndex = { kind: "none" } | { kind: "building"; progress: numbe
 
 export type SessionState =
   | { kind: "loading" }
-  | { kind: "loggedOut"; error?: string | null }
+  /**
+   * `kept` : une session reste rangée dans le trousseau, illisible pour l’instant
+   * (accès refusé) ; elle reprendra au lancement suivant. Rien de ce que
+   * l’interface garde pour elle n’est effacé.
+   */
+  | { kind: "loggedOut"; error?: string | null; kept?: boolean }
   | { kind: "loggingIn"; homeserver: string }
   | { kind: "syncing"; userId: string }
   | { kind: "needsRecovery"; userId: string; error?: string | null }
@@ -100,6 +105,24 @@ export type MessageKind =
   | "membership"
   | "other";
 
+/**
+ * Pièce jointe d’une image, d’un fichier, d’une vidéo ou d’un son : ce que
+ * l’envoyeur en dit. Le fichier reste dans le moteur, qui le fait analyser
+ * par l’antivirus de Tchap avant de le télécharger (`mediaScan`, `mediaSrc`).
+ */
+export interface Attachment {
+  name: string;
+  /** Taille en octets. */
+  size: number | null;
+  mimetype: string | null;
+  /** Dimensions d’une image ou d’une vidéo, en pixels. */
+  width: number | null;
+  height: number | null;
+}
+
+/** Verdict de l’antivirus de Tchap sur une pièce jointe. */
+export type MediaVerdict = "clean" | "blocked";
+
 /** Personne dont le dernier accusé de lecture porte sur un message. */
 export interface Reader {
   userId: string;
@@ -118,6 +141,8 @@ export interface Message {
   /** Mise en forme HTML (titres, listes, tableaux, mentions…), nettoyée par le moteur. */
   html: string | null;
   kind: MessageKind;
+  /** Pièce jointe ; le corps est alors sa légende, s’il diffère du nom du fichier. */
+  attachment: Attachment | null;
   own: boolean;
   highlighted: boolean;
   edited: boolean;
@@ -169,6 +194,19 @@ export interface RoomRights {
   canRedactOwn: boolean;
   /** Les messages des autres : les modérateurs et les administrateurs. */
   canRedactOthers: boolean;
+}
+
+/** Message enregistré : de quoi l’afficher dans « Messages enregistrés » et y revenir. */
+export interface SavedMessage {
+  key: string;
+  roomId: string;
+  threadRoot: string | null;
+  sender: string;
+  senderName: string;
+  /** Absent des enregistrements faits avant l’arrivée des avatars. */
+  senderAvatar?: string | null;
+  body: string;
+  ts: number;
 }
 
 export interface BrowseItem {
@@ -303,6 +341,8 @@ export interface BackendEvents {
   openRoom(roomId: string): void;
   /** Fils où l’utilisateur a participé (« Mes fils »), au fil de la recherche. */
   participatedThreads(update: ParticipatedUpdate): void;
+  /** Messages enregistrés : la liste a changé sur un autre appareil du compte. */
+  savedMessages(list: SavedMessage[]): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
 }
@@ -312,6 +352,10 @@ export interface Backend {
   readonly mode: "tauri" | "demo";
   /** Adresse d’image d’un avatar `mxc://` (vignette servie par le moteur). */
   avatarSrc(mxc: string): string | null;
+  /** Adresse de l’image d’un message, à demander après le feu vert de l’antivirus. */
+  mediaSrc(eventId: string): string | null;
+  /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message affiché. */
+  mediaScan(eventId: string): Promise<MediaVerdict>;
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;
@@ -341,6 +385,21 @@ export interface Backend {
   /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
   roomRights(roomId: string): Promise<RoomRights>;
+  /**
+   * Messages enregistrés du compte, des plus récents aux plus anciens : la liste
+   * suit le compte sur tous ses appareils, le texte reste chiffré sur chacun (la
+   * démo : en mémoire).
+   */
+  savedList(): Promise<SavedMessage[]>;
+  /** Enregistre un message envoyé, en tête de liste ; rend la liste. */
+  savedAdd(message: SavedMessage): Promise<SavedMessage[]>;
+  /** Retire un message de la liste, sur tous les appareils ; rend la liste. */
+  savedRemove(key: string): Promise<SavedMessage[]>;
+  /**
+   * Reprend la liste que l’interface gardait en clair avant #101, pour les seuls
+   * salons du compte, et rend la liste complète.
+   */
+  savedImport(legacy: unknown[]): Promise<SavedMessage[]>;
   /**
    * Envoie un lien dans le canal et l’épingle (visio du canal, signet) ; rend
    * l’identifiant du message. `replace` : message épinglé qui laisse sa place.

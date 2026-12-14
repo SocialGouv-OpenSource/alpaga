@@ -2,8 +2,13 @@ package fr.gouv.social.alpaga
 
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -11,6 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.File
 
 class MainActivity : TauriActivity() {
   private val bridge = PageBridge()
@@ -26,6 +32,17 @@ class MainActivity : TauriActivity() {
     // (`PageBridge.systemBars`).
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
+  }
+
+  /**
+   * En quittant l'écran, tant qu'une session est ouverte, Alpaga reste actif
+   * en arrière-plan pour signaler les nouveaux messages (`SyncService`).
+   * Android n'accepte ce démarrage que tant que l'app est encore visible.
+   */
+  override fun onPause() {
+    super.onPause()
+    val signedIn = File(dataDir, "session.enc").exists() || File(dataDir, "session.json").exists()
+    SyncService.update(this, signedIn)
   }
 
   /**
@@ -59,6 +76,41 @@ class MainActivity : TauriActivity() {
       }
       webView.evaluateJavascript("dispatchEvent(new Event('alpaga-insets'))", null)
       windowInsets
+    }
+  }
+
+  companion object {
+    /** Dernière reprise après la mort du processus de rendu (`SystemClock.elapsedRealtime`). */
+    private var lastRendererRestart = 0L
+
+    /**
+     * Le processus de rendu de la WebView est mort : plantage de Chromium, ou
+     * arrêt par le système quand la mémoire manque. Sans réponse, Android
+     * arrête toute l'app, moteur compris. Appelé par le client de la WebView
+     * que génère wry (`.cargo/config.toml`, #297).
+     *
+     * L'activité est recréée comme après une rotation : wry y crée une nouvelle
+     * WebView, à la même adresse et avec les mêmes gestionnaires, IPC compris.
+     * Le moteur Rust n'a pas bougé : la page retrouve la session ouverte.
+     */
+    fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+      val activity = view.context as? MainActivity ?: return false
+      Log.w("alpaga", "processus de rendu de la WebView perdu (plantage : ${detail.didCrash()})")
+      // Sans son processus de rendu, la WebView ne sert plus : Android demande
+      // de la retirer de l'écran et de la détruire.
+      (view.parent as? ViewGroup)?.removeView(view)
+      view.destroy()
+      // Une page qui replante aussitôt ne doit pas tourner en boucle : la
+      // seconde fois, l'activité se ferme, comme après un retrait des apps
+      // récentes.
+      val now = SystemClock.elapsedRealtime()
+      val again = lastRendererRestart != 0L && now - lastRendererRestart < 30_000
+      lastRendererRestart = now
+      Handler(Looper.getMainLooper()).post {
+        if (activity.isFinishing || activity.isDestroyed) return@post
+        if (again) activity.finish() else activity.recreate()
+      }
+      return true
     }
   }
 

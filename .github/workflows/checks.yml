@@ -1,9 +1,10 @@
-# Vérifications du dépôt, sous Linux. Le dépôt est public : les runners standard de GitHub
-# Actions sont gratuits.
+# Vérifications du dépôt, sous Linux et sous macOS. Le dépôt est public : les runners
+# standard de GitHub Actions sont gratuits.
 # - À chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow ») :
 #   `npm run verifier`, le même script qu'en local (outils/verifier.sh). Sous Linux, clippy
 #   compile aussi le code propre à Linux, qu'il ne voit ni sur Mac ni sous Windows. Les
-#   captures de référence (#119) ne se comparent que sur Mac : elles sont sautées ici.
+#   captures de référence (#119) y sont sautées : le job « Navigateurs sur macOS » les
+#   compare, avec tous les essais des navigateurs (#260).
 # - Chaque lundi, et à la demande : les dépendances connues comme vulnérables (npm audit,
 #   cargo audit). Pas sur les PR : une alerte publiée le jour même ferait échouer une PR qui
 #   n'y est pour rien.
@@ -41,7 +42,7 @@ jobs:
       contents: read # la copie du dépôt
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -57,6 +58,45 @@ jobs:
       - name: cargo audit
         run: cargo audit --file src-tauri/Cargo.lock
 
+  # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
+  # Mac : clippy le vérifie ici pour la cible de l'iPhone, sur un runner macOS, dont Xcode
+  # compile aussi le code Swift des greffons de Tauri. Rien n'est signé ni construit.
+  iphone:
+    name: Code de l'iPhone (clippy)
+    if: github.event_name != 'schedule'
+    runs-on: macos-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    env:
+      # Sans informations de débogage : compilation plus rapide, cache plus petit.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+        with:
+          targets: aarch64-apple-ios
+          components: clippy
+
+      # Seul un lancement sur main enregistre le cache ; les autres le relisent.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # La version minimale d'iOS de l'app, que la CLI de Tauri donne aussi au code C et
+      # Swift des dépendances.
+      - name: Version minimale d'iOS
+        run: echo "IPHONEOS_DEPLOYMENT_TARGET=$(jq -er .bundle.iOS.minimumSystemVersion src-tauri/tauri.ios.conf.json)" >> "$GITHUB_ENV"
+
+      # Sans la CLI de Tauri, l'app se compile en mode développement : l'interface n'est pas
+      # embarquée, ni npm ni le build de Vite ne sont nécessaires.
+      - name: clippy pour l'iPhone, avertissements refusés
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --all-targets --locked -- -D warnings
+
   verifier:
     name: npm run verifier
     if: github.event_name != 'schedule'
@@ -68,11 +108,11 @@ jobs:
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -102,3 +142,49 @@ jobs:
 
       - name: npm run verifier
         run: npm run verifier
+
+  # Tous les essais des navigateurs, sous macOS (#260) : les captures de référence (#119) et
+  # les essais du réglage clavier du Mac, que Linux saute, y tournent aussi. L'image est
+  # épinglée : les captures sont faites sur elle, et une autre version de macOS rendrait les
+  # polices autrement. En changer, c'est refaire toutes les captures.
+  navigateurs-mac:
+    name: Navigateurs sur macOS
+    if: github.event_name != 'schedule'
+    runs-on: macos-26
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Sous macOS, les navigateurs n'ont besoin d'aucune bibliothèque système en plus.
+      - name: Navigateurs de Playwright
+        run: npx playwright install --only-shell chromium webkit
+
+      - name: npm run test:navigateurs
+        run: npm run test:navigateurs
+
+      # Une capture diffère, par exemple après un changement voulu de l'aspect : les captures
+      # changées sont refaites sur cette image et jointes au lancement (artefact
+      # « captures-macos »). Elles n'entrent dans le dépôt que si quelqu'un les regarde, puis
+      # les committe (e2e/captures.ts). Rien n'écrit dans le dépôt depuis ce job.
+      - name: Captures refaites sur cette image
+        if: failure()
+        run: npx playwright test captures --update-snapshots=changed
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: captures-macos
+          path: e2e/captures/
+          if-no-files-found: ignore
+          retention-days: 7

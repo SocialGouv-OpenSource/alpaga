@@ -6,7 +6,10 @@
 use std::{
     collections::{HashSet, VecDeque},
     path::PathBuf,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -46,6 +49,8 @@ const TRAY: &str = "main";
 const BEFORE_START_MS: u64 = 60_000;
 /// Au-delà (sortie de veille, reconnexion), la pastille suffit.
 const MAX_AGE_MS: u64 = 10 * 60_000;
+/// iPhone, réveil en arrière-plan : les messages du dernier jour sont signalés.
+const CATCH_UP_MAX_MS: u64 = 24 * 60 * 60_000;
 /// Les invitations reçues pendant la première synchronisation sont anciennes.
 const INVITE_GRACE: Duration = Duration::from_secs(15);
 
@@ -81,6 +86,9 @@ struct Saved {
     notifications: NotificationPrefs,
     /// Windows : explication donnée la première fois que la fenêtre est fermée.
     close_hint_shown: bool,
+    /// iPhone : heure (ms) jusqu'à laquelle les messages ont été vus ou signalés,
+    /// pour ne rien signaler deux fois d'un réveil en arrière-plan à l'autre.
+    seen_until: u64,
 }
 
 struct Session {
@@ -109,6 +117,8 @@ pub struct Alerts {
     /// Derniers événements signalés : le SDK peut revoir un même événement.
     seen: Mutex<VecDeque<String>>,
     badge: Mutex<Option<u32>>,
+    /// iPhone : réveil en arrière-plan en cours (`refresh.rs`).
+    catching_up: AtomicBool,
 }
 
 impl Alerts {
@@ -127,6 +137,7 @@ impl Alerts {
             active_room: Mutex::new(None),
             seen: Mutex::new(VecDeque::new()),
             badge: Mutex::new(None),
+            catching_up: AtomicBool::new(false),
         }
     }
 
@@ -178,6 +189,27 @@ impl Alerts {
         mac::request_permission();
     }
 
+    /// iPhone, réveil en arrière-plan : les messages arrivés depuis le passage
+    /// en arrière-plan sont signalés, même vieux de quelques heures.
+    #[cfg(target_os = "ios")]
+    pub fn set_catching_up(&self, on: bool) {
+        self.catching_up.store(on, Ordering::Relaxed);
+    }
+
+    /// Passage en arrière-plan, ou fin d'un réveil : ce qui précède est vu ou
+    /// signalé.
+    #[cfg(target_os = "ios")]
+    pub fn mark_seen(&self) {
+        self.saved.lock().unwrap().seen_until = now_ms();
+        self.save();
+    }
+
+    #[cfg(target_os = "ios")]
+    pub fn caught_up(&self) {
+        self.set_catching_up(false);
+        self.mark_seen();
+    }
+
     pub fn session_ended(&self) {
         *self.session.lock().unwrap() = None;
         *self.active_room.lock().unwrap() = None;
@@ -210,7 +242,6 @@ impl Alerts {
         }
         let room_id = room.room_id().to_string();
         let highlight = notification.actions.iter().any(Action::is_highlight);
-        let loud = notification.actions.iter().any(|action| action.sound().is_some());
         let targets = room.direct_targets().len();
         let (title, body) = match &notification.event {
             RawAnySyncOrStrippedTimelineEvent::Sync(raw) => {
@@ -219,12 +250,15 @@ impl Alerts {
                     return;
                 }
                 let Some(what) = describe(&event) else { return };
-                // Un message ordinaire de canal ne fait que la pastille, sauf
-                // règle posée par la personne (mot-clé, « tous les messages »).
-                if !(highlight || loud || targets > 0 || chosen_by_user(&room, raw).await) {
+                if !wants_banner(&notification.actions, &room, raw).await {
                     return;
                 }
                 if self.on_screen(&room_id) || !self.first_time(event.event_id().as_str()) {
+                    return;
+                }
+                // Réveil en arrière-plan : rien pour un canal déjà lu ailleurs.
+                let read = room.unread_notification_counts().notification_count == 0;
+                if self.catching_up.load(Ordering::Relaxed) && read {
                     return;
                 }
                 let sender = member_name(&room, event.sender()).await;
@@ -253,10 +287,9 @@ impl Alerts {
     }
 
     fn fresh(&self, ts: u64) -> bool {
-        let Some(started) = self.session.lock().unwrap().as_ref().map(|s| s.started_ms) else {
-            return false;
-        };
-        ts + BEFORE_START_MS >= started && ts + MAX_AGE_MS >= now_ms()
+        let started = self.session.lock().unwrap().as_ref().map(|s| s.started_ms);
+        let seen_until = self.saved.lock().unwrap().seen_until;
+        is_fresh(ts, now_ms(), started, seen_until, self.catching_up.load(Ordering::Relaxed))
     }
 
     fn new_invite(&self, room_id: &str) -> bool {
@@ -305,6 +338,12 @@ impl Alerts {
             builder = builder.sound(SOUND);
         }
         if let Err(e) = builder.show() {
+            // Android : sans activité, après un retrait des apps récentes
+            // (#205), le module ne peut rien afficher ; Kotlin prend le relais.
+            #[cfg(target_os = "android")]
+            if android::show(title, body).is_ok() {
+                return;
+            }
             tracing::warn!("notification impossible : {e}");
         }
         // Windows : le bouton de la barre des tâches clignote jusqu'au retour.
@@ -330,7 +369,7 @@ impl Alerts {
                 self.save();
                 self.show(
                     "Alpaga reste ouvert",
-                    "Il continue de vous prévenir des nouveaux messages. Pour le quitter : clic droit sur son \
+                    "Il continue de vous prévenir des nouveaux messages. Pour le quitter\u{a0}: clic droit sur son \
                      icône près de l'horloge, puis «\u{a0}Quitter Alpaga\u{a0}».",
                     None,
                     false,
@@ -364,8 +403,8 @@ impl Alerts {
             if let Some(tray) = self.app.tray_by_id(TRAY) {
                 let tooltip = match count {
                     0 => "Alpaga".to_owned(),
-                    1 => "Alpaga : 1 message pour vous".to_owned(),
-                    n => format!("Alpaga : {n} messages pour vous"),
+                    1 => "Alpaga\u{a0}: 1 message pour vous".to_owned(),
+                    n => format!("Alpaga\u{a0}: {n} messages pour vous"),
                 };
                 let _ = tray.set_tooltip(Some(tooltip));
                 if (previous.unwrap_or(0) > 0) != (count > 0) {
@@ -448,6 +487,17 @@ pub fn badge_count(update: &RoomsUpdate) -> u32 {
     u32::try_from(total).unwrap_or(u32::MAX)
 }
 
+/// Bannière pour ce message ? Seulement si la règle de notification qui l'a
+/// déclenché le prévoit : mention, son, message direct, ou règle posée par la
+/// personne (mot-clé, canal réglé sur « tous les messages »). Un message
+/// ordinaire de canal ne fait que la pastille. Ses essais sont dans
+/// `matrix/alerts_tests.rs` (#114).
+pub(crate) async fn wants_banner(actions: &[Action], room: &Room, event: &Raw<AnySyncTimelineEvent>) -> bool {
+    actions.iter().any(|action| action.is_highlight() || action.sound().is_some())
+        || !room.direct_targets().is_empty()
+        || chosen_by_user(room, event).await
+}
+
 /// La règle qui a déclenché la notification a-t-elle été posée par la
 /// personne (mot-clé, canal réglé sur « tous les messages ») plutôt que par
 /// les réglages par défaut de Tchap ?
@@ -524,9 +574,38 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
+/// Message à signaler : postérieur à ce qui a été vu, et récent.
+fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_up: bool) -> bool {
+    if ts <= seen_until {
+        return false;
+    }
+    if catching_up {
+        return ts + CATCH_UP_MAX_MS >= now;
+    }
+    started.is_some_and(|started| ts + BEFORE_START_MS >= started && ts + MAX_AGE_MS >= now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_messages() {
+        let now = 100 * 60 * 60_000;
+        let started = now - 60_000;
+        // Au premier plan : juste avant le lancement, ou des dix dernières minutes.
+        assert!(is_fresh(now - 5_000, now, Some(started), 0, false));
+        assert!(!is_fresh(started - BEFORE_START_MS - 1, now, Some(started), 0, false));
+        assert!(!is_fresh(now - 5_000, now, None, 0, false));
+        // Réveil en arrière-plan : tout ce qui suit le passage en arrière-plan,
+        // jusqu'à un jour.
+        let seen = now - 3 * 60 * 60_000;
+        assert!(is_fresh(seen + 1, now, Some(now), seen, true));
+        assert!(!is_fresh(seen, now, Some(now), seen, true));
+        assert!(!is_fresh(now - CATCH_UP_MAX_MS - 1, now, Some(now), 0, true));
+        // Déjà signalé par un réveil : pas de seconde bannière au premier plan.
+        assert!(!is_fresh(now - 5_000, now, Some(started), now - 1_000, false));
+    }
 
     #[test]
     fn reply_quote_is_dropped() {
@@ -560,6 +639,42 @@ mod tests {
 /// Mac : bannières par UNUserNotificationCenter. Le greffon de Tauri passe par
 /// NSUserNotificationCenter, abandonné par Apple : macOS n'affiche plus ses
 /// bannières. Hors du paquet `.app` (`tauri dev`), le greffon reste utilisé.
+/// Android : notification postée par `SyncService.showMessage`, en Kotlin.
+#[cfg(target_os = "android")]
+mod android {
+    use jni::{
+        JavaVM, jni_sig, jni_str,
+        objects::{JClassLoader, JObject, JValue},
+    };
+
+    pub fn show(title: &str, body: &str) -> jni::errors::Result<()> {
+        let ctx = ndk_context::android_context();
+        // SAFETY : tao remplit ndk-context une fois pour toutes avec le
+        // contexte de l'application, qui vit autant que le processus, même
+        // sans activité (voir aussi `storage.rs`).
+        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
+        vm.attach_current_thread(|env| {
+            let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
+            // Classe de l'app : depuis un fil lancé par Rust, seul le chargeur
+            // de classes de l'app la trouve.
+            let loader =
+                env.call_method(&context, jni_str!("getClassLoader"), jni_sig!(() -> JClassLoader), &[])?.l()?;
+            let loader = env.cast_local::<JClassLoader>(loader)?;
+            let name = env.new_string("fr.gouv.social.alpaga.SyncService")?;
+            let class = loader.load_class(env, name)?;
+            let title = env.new_string(title)?;
+            let body = env.new_string(body)?;
+            env.call_static_method(
+                &class,
+                jni_str!("showMessage"),
+                jni_sig!((android.content.Context, java.lang.String, java.lang.String) -> void),
+                &[JValue::from(&context), JValue::from(&title), JValue::from(&body)],
+            )?;
+            Ok(())
+        })
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::sync::{

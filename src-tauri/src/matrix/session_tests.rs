@@ -22,14 +22,17 @@ use matrix_sdk::{
     test_utils::{
         client::{mock_session_meta, mock_session_tokens},
         mocks::MatrixMockServer,
-        wiremock::{Mock, ResponseTemplate, matchers::any},
+        wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{any, method, path, path_regex},
+        },
     },
 };
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use url::Url;
 
-use super::{Host, MatrixService, URL_SCHEME};
+use super::{Host, MatrixService, URL_SCHEME, antivirus::Verdict};
 use crate::{
     model::SessionState,
     storage::{StoredSession, random_hex},
@@ -164,6 +167,12 @@ impl Bench {
         }
     }
 
+    /// Ce que le moteur a envoyé à l'interface sous ce nom, dans l'ordre.
+    pub(super) fn emitted(&self, event: &str) -> Vec<Value> {
+        let events = self.seen.events.lock().unwrap();
+        events.iter().filter(|(name, _)| name == event).map(|(_, payload)| payload.clone()).collect()
+    }
+
     /// États de session envoyés à l'interface, dans l'ordre.
     fn session_kinds(&self) -> Vec<String> {
         let events = self.seen.events.lock().unwrap();
@@ -266,7 +275,7 @@ async fn connexion_par_le_lien_de_retour_puis_deconnexion() {
 
     // Déconnexion : le serveur en est prévenu, la base et la session sont effacées.
     bench.service.clone().logout().await.unwrap();
-    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None }));
+    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None, kept: false }));
     assert!(bench.stored().is_none());
     assert!(bench.stores().is_empty());
     let kinds = bench.session_kinds();
@@ -291,7 +300,7 @@ async fn annulation_de_la_connexion() {
     assert!(bench.stores().is_empty(), "la base neuve reste");
     assert!(bench.stored().is_none());
     assert!(
-        matches!(bench.service.session_state(), SessionState::LoggedOut { error: Some(ref e) } if e == "Connexion annulée."),
+        matches!(bench.service.session_state(), SessionState::LoggedOut { error: Some(ref e), kept: false } if e == "Connexion annulée."),
         "{:?}",
         bench.service.session_state()
     );
@@ -317,7 +326,7 @@ async fn reprise_de_la_session_puis_deconnexion() {
     assert!(bench.stored().is_some());
 
     bench.service.clone().logout().await.unwrap();
-    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None }));
+    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None, kept: false }));
     assert!(bench.stored().is_none());
     assert!(bench.stores().is_empty());
 }
@@ -329,7 +338,7 @@ async fn sans_session_enregistree() {
     bench.add_store("autre-base");
 
     bench.service.clone().restore().await;
-    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None }));
+    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None, kept: false }));
     assert!(bench.stores().is_empty(), "bases orphelines gardées");
 }
 
@@ -342,7 +351,7 @@ async fn trousseau_illisible() {
 
     bench.service.clone().restore().await;
     match bench.service.session_state() {
-        SessionState::LoggedOut { error: Some(error) } => {
+        SessionState::LoggedOut { error: Some(error), kept: true } => {
             assert!(error.starts_with("Impossible de lire le trousseau"), "{error}")
         }
         state => panic!("{state:?}"),
@@ -363,7 +372,7 @@ async fn reprise_impossible_base_illisible() {
 
     bench.service.clone().restore().await;
     match bench.service.session_state() {
-        SessionState::LoggedOut { error: Some(error) } => {
+        SessionState::LoggedOut { error: Some(error), kept: false } => {
             assert_eq!(error, "Votre session a expiré. Reconnectez-vous.")
         }
         state => panic!("{state:?}"),
@@ -372,7 +381,6 @@ async fn reprise_impossible_base_illisible() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "défaut #149 : la session reste ouverte après un jeton refusé"]
 async fn jeton_refuse_par_le_serveur() {
     let server = MatrixMockServer::new().await;
     server.mock_versions().ok().mount().await;
@@ -393,11 +401,69 @@ async fn jeton_refuse_par_le_serveur() {
     bench.service.clone().restore().await;
     let state = bench.wait_state("fin de session", |state| matches!(state, SessionState::LoggedOut { .. })).await;
     match state {
-        SessionState::LoggedOut { error: Some(error) } => {
+        SessionState::LoggedOut { error: Some(error), kept: false } => {
             assert!(error.starts_with("Votre session a été fermée"), "{error}")
         }
         state => panic!("{state:?}"),
     }
     assert!(bench.stored().is_none(), "session gardée");
     assert!(bench.stores().is_empty(), "base gardée");
+}
+
+/// Une pièce jointe passe par l'antivirus avant tout téléchargement : saine,
+/// elle est téléchargée une fois puis servie depuis le cache du SDK ;
+/// infectée, elle n'est jamais téléchargée. La déconnexion oublie tout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn piece_jointe_analysee_avant_tout_telechargement() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    server.mock_logout().ok().mount().await;
+    let scan = |media_id: &str| {
+        Mock::given(method("GET")).and(path(format!("/_matrix/media_proxy/unstable/scan/example.org/{media_id}")))
+    };
+    scan("sain")
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "clean": true, "info": "File is clean" })))
+        .mount(server.server())
+        .await;
+    scan("virus")
+        .respond_with(
+            ResponseTemplate::new(403).set_body_json(json!({ "reason": "MCS_MEDIA_NOT_CLEAN", "info": "***VIRUS***" })),
+        )
+        .mount(server.server())
+        .await;
+    let image = b"\x89PNG\r\n\x1a\nimage".to_vec();
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v1/media/thumbnail/example\.org/sain$"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(image.clone()))
+        .expect(1)
+        .named("vignette téléchargée une fois")
+        .mount(server.server())
+        .await;
+    Mock::given(path_regex(r"/media/.*/example\.org/virus"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"EICAR".to_vec()))
+        .expect(0)
+        .named("fichier infecté téléchargé")
+        .mount(server.server())
+        .await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    let antivirus = &bench.service.antivirus;
+    antivirus.remember_file("$sain:example.org", "mxc://example.org/sain");
+    antivirus.remember_file("$virus:example.org", "mxc://example.org/virus");
+    let service = &bench.service;
+
+    assert_eq!(service.media_scan("$sain:example.org".to_owned()).await.unwrap(), Verdict::Clean);
+    assert_eq!(service.message_image("$sain:example.org").await.unwrap(), image);
+    assert_eq!(service.message_image("$sain:example.org").await.unwrap(), image, "depuis le cache");
+    assert_eq!(service.media_scan("$virus:example.org".to_owned()).await.unwrap(), Verdict::Blocked);
+    assert!(service.message_image("$virus:example.org").await.is_err());
+    // Un message jamais affiché, ou un identifiant invalide : rien.
+    assert!(service.media_scan("$autre:example.org".to_owned()).await.is_err());
+    assert!(service.media_scan("pas-un-identifiant".to_owned()).await.is_err());
+
+    service.clone().logout().await.unwrap();
+    assert!(service.media_scan("$sain:example.org".to_owned()).await.is_err(), "pièce jointe oubliée");
 }

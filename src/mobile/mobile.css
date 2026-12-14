@@ -107,7 +107,9 @@ html.mobile :focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .m-layer,
   .m-sheet,
-  .m-sheet-backdrop {
+  .m-sheet-backdrop,
+  .m-drawer,
+  .m-drawer-backdrop {
     animation: none;
   }
 }
@@ -273,33 +275,129 @@ html.keyboard .m-tabbar {
   white-space: nowrap;
 }
 
-/* Accueil : équipes et canaux */
+/* Accueil : canaux de l’équipe choisie. Un glissement horizontal reste à la page :
+   vers la droite, il ouvre le tiroir des équipes (#269). touch-action se pose sur la
+   liste elle-même : il ne compte que jusqu’au conteneur qui défile le plus proche, et la
+   WebView d’Android annulait sinon le geste (pointercancel). */
 .m-home {
   flex: 1;
   min-height: 0;
   display: flex;
 }
-.m-rail {
-  flex: none;
-  width: calc(64px + var(--sal));
-  padding: 12px 0 12px var(--sal);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  overflow-y: auto;
-  background: var(--rail);
-  border-right: 1px solid var(--line);
+.m-home > .m-scroll {
+  touch-action: pan-y;
 }
-.m-rail-team {
+/* Bouton des équipes, à gauche de l’en-tête : l’équipe affichée. */
+.m-head-teams {
   position: relative;
-  padding: 3px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border: none;
-  border-radius: 14px;
   background: none;
 }
-.m-rail-team[aria-pressed="true"] {
+.m-head-teams .m-team-avatar {
+  border-radius: 9px;
+}
+.m-head-teams .m-rail-badge,
+.m-head-teams .m-rail-dot {
+  box-shadow: 0 0 0 2px var(--side);
+}
+.m-head-teams .m-rail-badge {
+  top: 0;
+  right: -4px;
+}
+.m-head-teams .m-rail-dot {
+  top: 3px;
+  right: 1px;
+}
+/* Tiroir des équipes : glisse depuis la gauche, par-dessus la liste voilée. */
+.m-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  background: var(--overlay);
+  animation: m-fade 0.15s;
+  touch-action: pan-y;
+}
+/* Seule la liste défile, entre le titre et le bas de l’écran : sinon, sous Android, elle
+   passait sous la barre d’état et l’heure se superposait aux équipes (#277). */
+.m-drawer {
+  width: min(300px, 84vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: calc(10px + var(--sat)) 12px calc(12px + var(--sab)) max(12px, var(--sal));
+  background: var(--side);
+  color: var(--side-strong);
+  box-shadow: 8px 0 28px rgba(15, 22, 36, 0.22);
+  animation: m-drawer 0.2s ease-out;
+  touch-action: pan-y;
+  outline: none;
+}
+.m-drawer-title {
+  flex: none;
+  margin: 6px 6px 16px;
+  font-size: 17px;
+  font-weight: 700;
+}
+.m-drawer .flex-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  /* La place du contour du focus, que le bord de la liste couperait. */
+  margin: -4px;
+  padding: 4px;
+}
+.m-drawer-team {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px;
+  border: none;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.m-drawer-team[aria-pressed="true"] {
+  background: var(--side-active);
+}
+.m-drawer-team[aria-pressed="true"] .m-team-avatar {
   box-shadow: 0 0 0 2px var(--rail-ring);
+}
+.m-drawer-name {
+  flex: 1;
+  font-weight: 600;
+}
+.m-drawer-team .m-rail-badge,
+.m-drawer-team .m-rail-dot {
+  position: static;
+  flex: none;
+  box-shadow: none;
+}
+.m-drawer-team .m-rail-dot {
+  margin-right: 4px;
+}
+@keyframes m-drawer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
 }
 .m-rail-badge,
 .m-rail-dot {
@@ -896,9 +994,15 @@ html.mobile .toast {
 }
 
 /* Feuilles d’actions */
+/* Le fond suit la hauteur de l’app (--app-h), comme .m-app : sur l’iPhone, seule la zone
+   visible rétrécit quand le clavier s’ouvre, et la feuille, posée en bas, passait dessous
+   (recherche du sélecteur d’emoji, #299). */
 .m-sheet-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-h, 100%);
   z-index: 50;
   display: flex;
   align-items: flex-end;
@@ -963,6 +1067,50 @@ html.mobile .toast {
   background: var(--primary-soft);
   box-shadow: inset 0 0 0 2px var(--primary);
 }
+/* Réagir avec n’importe quel emoji (#299) : « Plus de réactions » après les six récentes,
+   puis le sélecteur à la place des actions. Sur un petit écran, les boutons se serrent. */
+.m-sheet-reactions {
+  gap: 4px;
+}
+.m-sheet-emoji {
+  flex: 0 1 46px;
+  min-width: 0;
+}
+.m-sheet-more-emoji {
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+}
+.m-sheet-picker:focus {
+  outline: none;
+}
+html.mobile .m-sheet-picker .emoji-picker {
+  position: static;
+  flex: 0 1 auto;
+  min-height: 0;
+  height: min(420px, 55vh);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+}
+/* Clavier ouvert, la feuille est plus courte : le sélecteur rétrécit et sa grille défile.
+   La recherche et ses premiers résultats restent visibles au-dessus du clavier. */
+.m-sheet:has(> .m-sheet-picker) {
+  display: flex;
+  flex-direction: column;
+}
+.m-sheet-picker {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* La feuille empêche la sélection (appui long) : la recherche doit rester modifiable. */
+.m-sheet-picker input {
+  -webkit-user-select: text;
+  user-select: text;
+}
 .m-sheet-item {
   display: flex;
   align-items: center;
@@ -1024,4 +1172,64 @@ html.mobile .member-more {
 }
 html.mobile .member-row {
   min-height: 48px;
+}
+
+/* Sélecteur d’emoji (#264) : toute la largeur, emoji plus grands pour le doigt, sans aperçu
+   ni emoji « choisi », qui suivent la souris et le clavier. */
+html.mobile .emoji-picker {
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+  height: min(420px, 55vh);
+}
+html.mobile .emoji-cell {
+  font-size: 26px;
+}
+html.mobile .emoji-cell[aria-selected="true"] {
+  background: none;
+  box-shadow: none;
+}
+html.mobile .emoji-preview {
+  display: none;
+}
+
+/* Moins de barres (#270) : les pages des onglets n’ont plus de bandeau en haut. Leur
+   titre, plus grand, est posé sur le fond de la page, et seule reste la barre des
+   onglets, en bas. Les pages ouvertes par-dessus (canal, fil, fenêtres) gardent la leur,
+   avec son bouton Retour. */
+.m-page .m-head,
+html.mobile .m-page .m-panel-tab .rhs-head {
+  border-bottom-color: transparent;
+  background: var(--bg);
+  color: var(--text);
+  transition: border-bottom-color 0.15s;
+}
+/* Dès que la liste défile (data-scrolled, posé par MobileApp), un filet sépare le titre
+   de ce qui passe dessous, comme sur iOS et Android. */
+.m-page:has([data-scrolled]) .m-head,
+html.mobile .m-page:has([data-scrolled]) .m-panel-tab .rhs-head {
+  border-bottom-color: var(--line);
+}
+.m-page .m-head-title,
+html.mobile .m-page .m-panel-tab .rhs-title {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+/* Un titre sans sous-titre (Compte) reste à la hauteur des autres : la ligne du
+   sous-titre (12,5 px, interligne 1,45) reste vide. */
+.m-page .m-head-text > .m-head-title:only-child {
+  margin-bottom: calc(12.5px * 1.45);
+}
+/* Le nom de l’équipe garde sa place à côté de son bouton et de « Nouveau canal ». */
+.m-page .m-head-h .m-head-text {
+  padding: 0 4px;
+}
+.m-page .m-head-sub,
+html.mobile .m-page .m-panel-tab .rhs-sub {
+  color: var(--muted);
+}
+.m-page .m-head-teams .m-rail-badge,
+.m-page .m-head-teams .m-rail-dot {
+  box-shadow: 0 0 0 2px var(--bg);
 }

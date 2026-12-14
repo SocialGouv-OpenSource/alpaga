@@ -87,14 +87,17 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 - **Envoyer.** Entrée envoie le message. Maj + Entrée passe à la ligne.
 - **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code.
 - **Mentionner quelqu’un.** Tapez « @ » et choisissez une personne du canal dans la liste : elle est prévenue. Les modérateurs peuvent prévenir tout le canal avec « @room ». Quand un message vous cite, il est mis en avant.
-- **Réagir.** Passez sur un message : le bouton « J’approuve » ajoute 👍. Cliquez sur une réaction déjà présente pour vous y joindre, ou pour retirer la vôtre.
+- **Réagir.**
+  - Passez sur un message : sa barre d’actions propose vos trois derniers emojis (au début, 👍, ❤️ et 😂). Le bouton « Réagir » ouvre la liste de tous les emojis, comme « Ajouter une réaction », au bout des réactions du message.
+  - Cliquez sur une réaction déjà présente pour vous y joindre, ou pour retirer la vôtre.
+  - Sur le téléphone, faites un appui long sur le message : six réactions sont proposées, et « Plus de réactions » ouvre la liste de tous les emojis.
 - **Modifier ou supprimer un de vos messages.**
   - Passez sur le message, ouvrez « Plus d’actions » (⋯), puis choisissez « Modifier » ou « Supprimer ».
   - Pour modifier votre dernier message, appuyez sur la flèche du haut dans la zone de saisie.
   - Si le serveur refuse la modification ou la suppression, Alpaga vous le dit, et le message reste tel qu’il était.
 - **Partager un message.** Le menu « Plus d’actions » propose aussi « Copier le texte » et « Copier le lien ». Le lien se colle dans un document.
 - **Savoir qui a lu.** Les avatars des personnes qui ont lu un message s’affichent à droite de sa dernière ligne.
-- **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Ces messages restent sur cet appareil : ils ne passent pas sur vos autres appareils.
+- **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Vous les retrouvez sur tous vos appareils connectés à votre compte, le bureau comme le téléphone, et vous seul les voyez. Un message en cours d’envoi s’enregistre une fois parti.
 
 Un canal qui a des messages non lus s’affiche en gras. Une pastille signale les messages qui vous mentionnent.
 
@@ -168,7 +171,7 @@ Le menu de votre compte, en bas de la barre des équipes, ouvre :
   - copier une signature mail « Me contacter sur Tchap » ;
 - **Notifications** et **Apparence**, décrits plus haut ;
 - **À propos d’Alpaga**, qui donne la version installée et l’adresse du site ;
-- **Se déconnecter.** Alpaga efface alors de cet appareil votre session et la copie de vos conversations. Pour l’instant, vos messages enregistrés y restent.
+- **Se déconnecter.** Alpaga efface alors de cet appareil votre session et la copie de vos conversations. Vos messages enregistrés restent dans votre compte : vous les retrouvez à la connexion suivante.
 
 ## La Suite numérique
 
@@ -183,6 +186,8 @@ Dans un canal :
 ![La liste des canaux sur iPhone, en mode démo](../e2e/captures/iphone-webkit/canaux-clair.png)
 
 L’app pour iPhone reprend les mêmes canaux, fils et messages directs, dans une interface faite pour le téléphone. Elle est en test, et ne vous prévient pas encore quand elle est fermée.
+
+Pour changer d’équipe, touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Une pastille sur cette image signale des messages non lus dans une autre équipe.
 
 ## Vos données
 

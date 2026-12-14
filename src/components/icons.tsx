@@ -110,12 +110,6 @@ export const IconReply = ({ size }: P) => (
     <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
   </Icon>
 );
-export const IconThumb = ({ size }: P) => (
-  <Icon size={size}>
-    <path d="M7 10v12" />
-    <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88z" />
-  </Icon>
-);
 export const IconCode = ({ size }: P) => (
   <Icon size={size}>
     <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />
@@ -332,6 +326,14 @@ export const IconSend = ({ size }: P) => (
   <Icon size={size}>
     <path d="m22 2-11 11" />
     <path d="m22 2-7 20-4-9-9-4z" />
+  </Icon>
+);
+export const IconSmile = ({ size }: P) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+    <path d="M9 9h.01" />
+    <path d="M15 9h.01" />
   </Icon>
 );
 /** Épingle : tête et pointe. */
