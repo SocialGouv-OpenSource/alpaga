@@ -1140,6 +1140,12 @@ html.mobile .m-sheet-picker .emoji-picker {
   font-weight: 600;
 }
 
+/* Canal coupé : cloche barrée, discrète. */
+.m-row-mute {
+  flex: none;
+  display: flex;
+  color: var(--muted);
+}
 /* Étiquette « externes » : lisible sur fond clair comme sombre. */
 .m-row .ext-tag {
   border-color: var(--warn-line);

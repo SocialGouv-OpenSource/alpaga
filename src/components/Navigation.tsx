@@ -38,6 +38,7 @@ import {
   IconArrowUp,
   IconAt,
   IconBell,
+  IconBellOff,
   IconContrast,
   IconBookmark,
   IconCheck,
@@ -368,6 +369,11 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
         <span className="ellipsis" style={{ flex: 1 }}>
           {c.name}
         </span>
+        {c.notify === "mute" && (
+          <span className="srow-mute" title="Notifications coupées">
+            <IconBellOff size={14} />
+          </span>
+        )}
         {external && (
           <span className="ext-tag" title="Externes autorisés">
             EXT

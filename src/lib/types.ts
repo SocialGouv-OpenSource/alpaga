@@ -32,6 +32,9 @@ export interface Team {
 /** `team` : ouvert aux membres de l'espace ; `invite` : sur invitation ; `forum` : public. */
 export type ChannelKind = "team" | "invite" | "forum" | "dm" | "group";
 
+/** Notifications d’un canal : tous les messages, mentions et mots-clés, ou aucune. */
+export type NotifyMode = "all" | "mentions" | "mute";
+
 export interface Channel {
   id: string;
   teamIds: string[];
@@ -51,6 +54,12 @@ export interface Channel {
   unreadThreads: string[];
   favourite: boolean;
   lowPriority: boolean;
+  /**
+   * Réglage des notifications propre au canal, rangé dans les règles de
+   * notification du compte (Tchap web et Element le montrent aussi). `null` :
+   * le réglage par défaut du compte. Coupé, le canal n’a ni non-lu ni mention.
+   */
+  notify: NotifyMode | null;
   invited: boolean;
   order: number;
   /** Section personnelle où le canal est rangé. */
@@ -450,6 +459,8 @@ export interface Backend {
   setSectionOrder(order: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
+  /** Règle les notifications d’un canal (`null` : réglage par défaut du compte). */
+  setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<void>;
   /**
    * Fils où l’utilisateur a participé, dans tous les salons rejoints : ce qui
    * est déjà connu, puis la suite par l’événement `participatedThreads`.

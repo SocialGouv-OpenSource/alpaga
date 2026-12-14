@@ -23,7 +23,7 @@ mod typographie_tests;
 use std::sync::Arc;
 
 use matrix::{MatrixService, compose::OutgoingMentions};
-use model::{Account, BrowseItem, Members, NewChannel, Person, RoomSettings, RoomsUpdate, SessionState};
+use model::{Account, BrowseItem, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate, SessionState};
 use notifications::{Alerts, NotificationPrefs};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -209,6 +209,11 @@ async fn set_section_order(service: Service<'_>, order: Vec<String>) -> Result<(
 #[tauri::command]
 async fn set_channel_section(service: Service<'_>, room_id: String, target: String) -> Result<(), String> {
     service.set_channel_section(room_id, target).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<NotifyMode>) -> Result<(), String> {
+    service.set_notify_mode(room_id, mode).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -491,6 +496,7 @@ pub fn run() {
             delete_section,
             set_section_order,
             set_channel_section,
+            set_notify_mode,
             members,
             search_people,
             invite,

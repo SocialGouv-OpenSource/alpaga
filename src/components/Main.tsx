@@ -16,12 +16,14 @@ import {
   knownThreads,
   loadOlder,
   mainLabel,
+  NOTIFY_CHOICES,
   openMembers,
   openModal,
   openThread,
   railTeams,
   send,
   sendFirstMessage,
+  setNotifyMode,
   setState,
   setThreadsFilter,
   teamLabel,
@@ -32,6 +34,7 @@ import type { Channel, Person } from "../lib/types";
 import { Composer } from "./Composer";
 import {
   IconAlert,
+  IconCheck,
   IconChevron,
   IconLink,
   IconLock,
@@ -280,6 +283,27 @@ function ChannelMenu({ c }: { c: Channel }) {
             <IconSettings />
             Paramètres du canal
           </button>
+          <div className="menu-sep" />
+          <div role="group" aria-labelledby="channel-notify-label">
+            <div className="menu-label" id="channel-notify-label">
+              Notifications
+            </div>
+            {NOTIFY_CHOICES.map((choice) => (
+              <button
+                key={choice.label}
+                type="button"
+                role="menuitemradio"
+                aria-checked={choice.mode === c.notify}
+                className="menu-item"
+                onClick={pick(() => {
+                  if (choice.mode !== c.notify) void setNotifyMode(c.id, choice.mode);
+                })}
+              >
+                <span className="menu-check">{choice.mode === c.notify && <IconCheck />}</span>
+                {choice.label}
+              </button>
+            ))}
+          </div>
           <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("visio", c.id))}>
             <IconVideo />

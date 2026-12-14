@@ -76,7 +76,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Rangement | `create_section`, `rename_section`, `delete_section`, `set_section_order`, `set_channel_section` |
 | Membres et annuaire | `members`, `search_people`, `invite`, `open_to_externals`, `set_role`, `remove_member` |
 | Compte | `account`, `set_avatar`, `remove_avatar`, `set_red_list` |
-| Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification` |
+| Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification`, `set_notify_mode` (réglage d’un canal) |
 | Apparence | `set_window_theme` (iPhone seulement) |
 
 Le moteur prévient l’interface par 10 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils »), `saved-messages` (messages enregistrés changés sur un autre appareil) et `notice` (bandeau, pour un refus du serveur arrivé tard).

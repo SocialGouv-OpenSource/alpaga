@@ -150,6 +150,7 @@ function channel(seed: Seed): Channel {
     unreadThreads: [],
     favourite: false,
     lowPriority: false,
+    notify: null,
     invited: false,
     order: 0,
     section: null,
@@ -475,7 +476,12 @@ export function createDemoBackend(): Backend {
   // Comme le moteur : une étiquette de section supprimée ne range plus rien.
   const snapshot = () => ({
     teams: TEAMS.map((t) => ({ ...t })),
-    channels: channels.map((c) => ({ ...c, section: sections.some((x) => x.id === c.section) ? c.section : null })),
+    channels: channels.map((c) => ({
+      ...c,
+      section: sections.some((x) => x.id === c.section) ? c.section : null,
+      // Comme le moteur : un canal coupé n’a ni non-lu ni mention.
+      ...(c.notify === "mute" && { unread: false, mentions: 0 }),
+    })),
     sections: sections.map((x) => ({ ...x })),
     sectionOrder: [...sectionOrder],
   });
@@ -938,6 +944,13 @@ export function createDemoBackend(): Backend {
     setChannelSection: async (roomId, target) => {
       await pause(300);
       placeIn(roomId, target);
+      later(emitRooms);
+    },
+    setNotifyMode: async (roomId, mode) => {
+      await pause(300);
+      const c = channels.find((x) => x.id === roomId);
+      if (!c) throw new Error("canal introuvable");
+      c.notify = mode;
       later(emitRooms);
     },
     notificationPrefs: async () => ({ ...notificationPrefs }),

@@ -2,6 +2,8 @@
 
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  IconBell,
+  IconBellOff,
   IconBookmark,
   IconCheck,
   IconCopy,
@@ -28,6 +30,7 @@ import {
   getState,
   isDirect,
   notify,
+  NOTIFY_CHOICES,
   openMembers,
   openModal,
   openChannel,
@@ -35,6 +38,7 @@ import {
   placeChannel,
   savedKey,
   sectionOrderOf,
+  setNotifyMode,
   startEdit,
   toggleSaved,
   tlKey,
@@ -214,9 +218,32 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const [placing, setPlacing] = useState(false);
+  const [notifying, setNotifying] = useState(false);
   if (!c) return null;
   const { current, choices } = placeChoices(c, sections, order);
   const label = choices.find((x) => x.id === current)?.label ?? "";
+  if (notifying)
+    return (
+      <>
+        <div className="m-sheet-title">Notifications de {channelTitle(c)}</div>
+        {NOTIFY_CHOICES.map((choice) => (
+          <button
+            key={choice.label}
+            type="button"
+            className="m-sheet-item"
+            role="menuitemradio"
+            aria-checked={choice.mode === c.notify}
+            onClick={() => {
+              closeSheet();
+              if (choice.mode !== c.notify) void setNotifyMode(c.id, choice.mode);
+            }}
+          >
+            <span className="m-sheet-check">{choice.mode === c.notify && <IconCheck size={18} />}</span>
+            {choice.label}
+          </button>
+        ))}
+      </>
+    );
   if (placing)
     return (
       <>
@@ -251,6 +278,13 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
           <IconFolder size={20} />
           <span className="m-sheet-grow">Ranger dans…</span>
           <span className="m-sheet-value">{label}</span>
+        </button>
+      )}
+      {!c.invited && (
+        <button type="button" className="m-sheet-item" onClick={() => setNotifying(true)}>
+          {c.notify === "mute" ? <IconBellOff size={20} /> : <IconBell size={20} />}
+          <span className="m-sheet-grow">Notifications</span>
+          <span className="m-sheet-value">{NOTIFY_CHOICES.find((x) => x.mode === c.notify)?.label}</span>
         </button>
       )}
       {!c.invited && (

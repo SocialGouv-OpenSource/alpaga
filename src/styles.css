@@ -804,6 +804,12 @@ button:disabled {
 .srow.muted {
   opacity: 0.7;
 }
+/* Canal coupé : cloche barrée, discrète. */
+.srow-mute {
+  flex: none;
+  display: flex;
+  color: var(--muted);
+}
 .section {
   margin-top: 16px;
 }
