@@ -19,6 +19,11 @@ function useShortcuts() {
         e.preventDefault();
         if (s.modal === "switcher") closeModal();
         else openModal("switcher");
+      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "f") {
+        // Le même champ, la recherche portant sur le canal ouvert (#178).
+        e.preventDefault();
+        if (s.modal === "switcher") closeModal();
+        else openModal("switcher", s.view === "channel" ? s.channelId : null);
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         if (s.modal) closeModal();
         else if (drawerOpen()) closeDrawer();

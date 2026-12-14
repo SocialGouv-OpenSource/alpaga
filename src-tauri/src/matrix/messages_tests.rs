@@ -1,0 +1,303 @@
+//! Ce que l'app envoie au serveur quand on modifie ou supprime un message
+//! (#81), ou qu'on en envoie un avec des mentions (#139), et ce qu'elle montre
+//! quand le serveur refuse ou ne répond plus (#158, #159). Sur le banc d'essai
+//! de `session_tests` : faux serveur Matrix, faux hôte, sans réseau.
+
+use std::time::{Duration, Instant};
+
+use matrix_sdk::{
+    config::SyncSettings,
+    ruma::{event_id, events::room::message::RoomMessageEventContent},
+    test_utils::{
+        mocks::MatrixMockServer,
+        wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path},
+        },
+    },
+};
+use matrix_sdk_ui::timeline::EventSendState;
+use serde_json::{Value, json};
+
+use super::{
+    compose::OutgoingMentions,
+    session_tests::{Bench, open_for, user_id},
+};
+
+/// Le salon du faux serveur, déjà rejoint par l'utilisateur.
+const ROOM: &str = "!salon-essai:localhost";
+/// L'autre membre du salon.
+const OTHER: &str = "@autre:localhost";
+/// Un message de l'utilisateur, puis un de l'autre membre.
+const MINE: &str = "$message-a-moi";
+const THEIRS: &str = "$message-d-un-autre";
+
+/// Le salon tel que le serveur l'envoie à la synchronisation : création, les
+/// deux membres, puis les deux messages.
+fn sync_response() -> Value {
+    let me = user_id();
+    let state = |kind: &str, key: &str, sender: &str, id: &str, ts: u64, content: Value| json!({ "type": kind, "state_key": key, "sender": sender, "event_id": id, "origin_server_ts": ts, "content": content });
+    let message = |sender: &str, id: &str, ts: u64, body: &str| {
+        json!({
+            "type": "m.room.message", "sender": sender, "event_id": id, "origin_server_ts": ts,
+            "content": { "msgtype": "m.text", "body": body },
+        })
+    };
+    json!({
+        "next_batch": "s1",
+        "rooms": { "join": { ROOM: {
+            "state": { "events": [
+                state("m.room.create", "", OTHER, "$creation", 1, json!({ "creator": OTHER, "room_version": "10" })),
+                state("m.room.member", OTHER, OTHER, "$arrivee-autre", 2, json!({ "membership": "join", "displayname": "Autre Membre" })),
+                state("m.room.member", &me, &me, "$arrivee-moi", 3, json!({ "membership": "join" })),
+            ] },
+            "timeline": {
+                "events": [message(&me, MINE, 4, "Bonjour"), message(OTHER, THEIRS, 5, "Salut")],
+                "limited": false,
+                "prev_batch": "p0",
+            },
+        } } },
+    })
+}
+
+/// Une session ouverte sur le faux serveur, avec le salon synchronisé et
+/// affiché comme à l'écran : ses deux messages sont dans la timeline.
+async fn session_with_room(server: &MatrixMockServer) -> Bench {
+    server.mock_versions().ok().mount().await;
+    // Salon non chiffré : la file d'envoi le vérifie auprès du serveur.
+    server.mock_room_state_encryption().plain().mount().await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base");
+    bench.add_store("base");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+
+    // Le salon arrive par une synchronisation classique, plus simple à simuler
+    // que la synchronisation glissante de l'app : même base locale à l'arrivée.
+    let client = bench.service.client().await.unwrap();
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sync_response()))
+        .mount_as_scoped(server.server())
+        .await;
+    client.sync_once(SyncSettings::default()).await.unwrap();
+
+    let timeline = bench.service.timeline(ROOM, None).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let shown: Vec<String> =
+            timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
+        if shown == [MINE, THEIRS] {
+            return bench;
+        }
+        assert!(Instant::now() < deadline, "messages affichés : {shown:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Requêtes `PUT` reçues par le faux serveur dont le chemin contient `part` :
+/// chemin et corps. Les envois passent par la file d'envoi du salon, après la
+/// réponse de la commande : on attend qu'il y en ait `count`.
+async fn received(server: &MatrixMockServer, part: &str, count: usize) -> Vec<(String, Value)> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let found: Vec<(String, Value)> = server
+            .server()
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|request| request.method.as_str() == "PUT" && request.url.path().contains(part))
+            .map(|request| {
+                (request.url.path().to_owned(), serde_json::from_slice(&request.body).unwrap_or(Value::Null))
+            })
+            .collect();
+        if found.len() >= count {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "{} requête(s) « {part} » reçue(s), {count} attendue(s)", found.len());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Segment du chemin qui suit `name` : `/rooms/{salon}/…`, `/redact/{message}/…`.
+fn segment_after(path: &str, name: &str) -> String {
+    let mut segments = path.split('/');
+    segments.find(|segment| *segment == name);
+    segments.next().unwrap_or_default().to_owned()
+}
+
+/// Texte affiché d'un message dans le canal ; `None` s'il est supprimé.
+async fn shown(bench: &Bench, event_id: &str) -> Option<String> {
+    let timeline = bench.service.timeline(ROOM, None).await.unwrap();
+    let items = timeline.items().await;
+    let item = items
+        .iter()
+        .filter_map(|item| item.as_event())
+        .find(|item| item.event_id().is_some_and(|id| id.as_str() == event_id))?;
+    Some(item.content().as_message()?.body().to_owned())
+}
+
+/// Refus du serveur : droits insuffisants.
+fn forbidden() -> Value {
+    json!({ "errcode": "M_FORBIDDEN", "error": "refusé" })
+}
+
+/// Mention de l'autre membre, comme la zone de saisie la prépare.
+fn mention(plain: &str) -> OutgoingMentions {
+    OutgoingMentions { plain: plain.to_owned(), user_ids: vec![OTHER.to_owned()], room: false }
+}
+
+/// Lien matrix.to de l'autre membre, en Markdown.
+fn mention_link() -> String {
+    format!("[Autre Membre](<https://matrix.to/#/{OTHER}>)")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn modification_d_un_message() {
+    let server = MatrixMockServer::new().await;
+    server.mock_room_send().ok(event_id!("$modification")).mount().await;
+    let bench = session_with_room(&server).await;
+
+    // Le message d'un autre : refusé avant tout envoi.
+    let refused = bench.service.clone().edit_message(ROOM.into(), None, THEIRS.into(), "Pas à moi".into(), None).await;
+    assert!(refused.is_err(), "modification du message d'un autre acceptée");
+
+    bench
+        .service
+        .clone()
+        .edit_message(ROOM.into(), None, MINE.into(), "Bonjour à **tous**".into(), None)
+        .await
+        .unwrap();
+    let sent = received(&server, "/send/m.room.message/", 1).await;
+    assert_eq!(sent.len(), 1, "une seule modification envoyée : {sent:?}");
+    let (path, edit) = &sent[0];
+    assert_eq!(segment_after(path, "rooms"), ROOM);
+    assert_eq!(edit["m.relates_to"], json!({ "rel_type": "m.replace", "event_id": MINE }), "{edit}");
+    // Le nouveau texte, en Markdown comme à l'envoi.
+    let new_content = serde_json::to_value(RoomMessageEventContent::text_markdown("Bonjour à **tous**")).unwrap();
+    assert_eq!(edit["m.new_content"], new_content, "{edit}");
+    // Texte de repli pour les clients qui ne gèrent pas les modifications.
+    assert_eq!(edit["body"], "* Bonjour à **tous**", "{edit}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn modification_qui_ajoute_une_mention() {
+    let server = MatrixMockServer::new().await;
+    server.mock_room_send().ok(event_id!("$modification")).mount().await;
+    let bench = session_with_room(&server).await;
+
+    let markdown = format!("Bonjour {}", mention_link());
+    let mentions = Some(mention("Bonjour @Autre Membre"));
+    bench.service.clone().edit_message(ROOM.into(), None, MINE.into(), markdown, mentions).await.unwrap();
+    let sent = received(&server, "/send/m.room.message/", 1).await;
+    let edit = &sent[0].1;
+    assert_eq!(edit["m.relates_to"]["event_id"], MINE, "{edit}");
+    assert_eq!(edit["m.new_content"]["body"], "Bonjour @Autre Membre", "{edit}");
+    assert_eq!(edit["m.new_content"]["m.mentions"], json!({ "user_ids": [OTHER] }), "{edit}");
+    // La personne ajoutée par la modification est notifiée.
+    assert_eq!(edit["m.mentions"], json!({ "user_ids": [OTHER] }), "{edit}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suppression_d_un_message() {
+    let server = MatrixMockServer::new().await;
+    server.mock_room_redact().ok(event_id!("$suppression")).mount().await;
+    let bench = session_with_room(&server).await;
+
+    bench.service.clone().redact_message(ROOM.into(), None, MINE.into()).await.unwrap();
+    let redactions = received(&server, "/redact/", 1).await;
+    let targets: Vec<(String, String)> =
+        redactions.iter().map(|(path, _)| (segment_after(path, "rooms"), segment_after(path, "redact"))).collect();
+    assert_eq!(targets, [(ROOM.to_owned(), MINE.to_owned())], "rédaction du message choisi, et de lui seul");
+    assert_eq!(redactions[0].1, json!({}), "suppression sans motif");
+    assert!(received(&server, "/send/", 0).await.is_empty(), "aucun message envoyé");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn envoi_avec_et_sans_mention() {
+    let server = MatrixMockServer::new().await;
+    server.mock_room_send().ok(event_id!("$envoi")).mount().await;
+    let bench = session_with_room(&server).await;
+
+    bench.service.clone().send_message(ROOM.into(), None, "**Réunion** à 10 h".into(), None).await.unwrap();
+    let markdown = format!("{} tu peux relire ?", mention_link());
+    let mentions = Some(mention("@Autre Membre tu peux relire ?"));
+    bench.service.clone().send_message(ROOM.into(), None, markdown, mentions).await.unwrap();
+    let sent = received(&server, "/send/m.room.message/", 2).await;
+    assert_eq!(sent.len(), 2, "{sent:?}");
+
+    // Sans mention : le contenu d'avant #139, Markdown tapé en texte brut.
+    let before = serde_json::to_value(RoomMessageEventContent::text_markdown("**Réunion** à 10 h")).unwrap();
+    assert_eq!(sent[0].1, before);
+    assert!(sent[0].1.get("m.mentions").is_none(), "{}", sent[0].1);
+
+    // Avec une mention : « @Nom » en texte brut, le lien dans le HTML, et la
+    // personne dans `m.mentions`, qui déclenche sa notification.
+    let with = &sent[1].1;
+    assert_eq!(with["body"], "@Autre Membre tu peux relire ?", "{with}");
+    assert_eq!(with["format"], "org.matrix.custom.html", "{with}");
+    let link = format!(r#"<a href="https://matrix.to/#/{OTHER}">Autre Membre</a> tu peux relire ?"#);
+    assert_eq!(with["formatted_body"], link, "{with}");
+    assert_eq!(with["m.mentions"], json!({ "user_ids": [OTHER] }), "{with}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suppression_refusee_par_le_serveur() {
+    let server = MatrixMockServer::new().await;
+    server.mock_room_redact().respond_with_code_and_json(403, forbidden()).mount().await;
+    let bench = session_with_room(&server).await;
+
+    let answer = bench.service.clone().redact_message(ROOM.into(), None, MINE.into()).await;
+    assert!(answer.is_err(), "suppression refusée annoncée comme faite");
+    assert_eq!(shown(&bench, MINE).await.as_deref(), Some("Bonjour"), "le message reste affiché");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn modification_refusee_par_le_serveur() {
+    let server = MatrixMockServer::new().await;
+    server.mock_room_send().respond_with_code_and_json(403, forbidden()).mount().await;
+    let bench = session_with_room(&server).await;
+
+    let answer = bench.service.clone().edit_message(ROOM.into(), None, MINE.into(), "Corrigé".into(), None).await;
+    assert!(answer.is_err(), "modification refusée annoncée comme faite");
+    assert_eq!(shown(&bench, MINE).await.as_deref(), Some("Bonjour"), "le texte d'origine reste affiché");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn envoi_apres_une_coupure() {
+    let server = MatrixMockServer::new().await;
+    // Coupure : le serveur répond 503 aux trois essais du premier message.
+    let unavailable = json!({ "errcode": "M_UNKNOWN", "error": "indisponible" });
+    server.mock_room_send().respond_with_code_and_json(503, unavailable).up_to_n_times(3).mount().await;
+    server.mock_room_send().ok(event_id!("$envoi")).mount().await;
+    let bench = session_with_room(&server).await;
+
+    bench.service.clone().send_message(ROOM.into(), None, "Pendant la coupure".into(), None).await.unwrap();
+    let timeline = bench.service.timeline(ROOM, None).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let items = timeline.items().await;
+        let failed = items
+            .iter()
+            .filter_map(|item| item.as_event())
+            .any(|item| matches!(item.send_state(), Some(EventSendState::SendingFailed { .. })));
+        if failed {
+            break;
+        }
+        assert!(Instant::now() < deadline, "premier message jamais en échec");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Le serveur répond de nouveau : le message suivant doit partir.
+    bench.service.clone().send_message(ROOM.into(), None, "Après la coupure".into(), None).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let sent = received(&server, "/send/m.room.message/", 0).await;
+        if sent.iter().any(|(_, body)| body["body"] == "Après la coupure") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "message jamais parti après la coupure ({} envois reçus)", sent.len());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
