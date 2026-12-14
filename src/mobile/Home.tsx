@@ -1,10 +1,12 @@
-// Accueil : équipes (espaces Tchap) à gauche s’il y en a plusieurs, canaux et
-// conversations de l’équipe choisie, rangés comme sur le bureau.
+// Accueil : canaux et conversations de l’équipe choisie, rangés comme sur le bureau.
+// Les équipes (espaces Tchap), s’il y en a plusieurs, attendent dans un tiroir caché
+// par défaut (#269) : le bouton de l’en-tête ou un glissement vers la droite l’ouvre.
 
-import { useMemo } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, type PointerEvent } from "react";
 import { IconAlert, IconChevron, IconGlobe, IconGrid, IconHash, IconHome, IconLock, IconSearch, IconUsers } from "../components/icons";
 import { Avatar, AvatarImage, RoomImage } from "../components/ui";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
+import { useDialogFocus } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
 import { buildSections } from "../components/Navigation";
 import {
@@ -25,7 +27,7 @@ import {
 } from "../lib/store";
 import type { Channel } from "../lib/types";
 import { IconCompose, IconDown } from "./icons";
-import { openSheet } from "./nav";
+import { closeTeams, getNav, openSheet, openTeams, useNav } from "./nav";
 
 export function TeamAvatar({ team, size = 40 }: { team: RailTeam; size?: number }) {
   // Salons hors espace : une maison, comme sur le bureau.
@@ -80,37 +82,195 @@ function Row({ c }: { c: Channel }) {
   );
 }
 
-function TeamRail({ teams, current }: { teams: RailTeam[]; current: string }) {
+/** Mentions et non-lus d’une équipe, hors messages directs. */
+function teamState(channels: Channel[], teamId: string) {
+  const own = channels.filter((c) => !isDirect(c) && inTeam(c, teamId));
+  return { mentions: own.reduce((n, c) => n + c.mentions, 0), unread: own.some((c) => c.unread) };
+}
+
+/** Le clic qui suit un glissement (souris) n’ouvre pas, en plus, la rangée sous le pointeur. */
+function swallowClick() {
+  const stop = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  window.addEventListener("click", stop, { capture: true, once: true });
+  window.setTimeout(() => window.removeEventListener("click", stop, { capture: true }), 300);
+}
+
+/**
+ * Glissement franc du doigt vers la gauche ou la droite (60 px au moins, plus en largeur
+ * qu’en hauteur). Il peut partir de n’importe où, pas seulement du bord : sur Android, le
+ * bord gauche appartient au geste Retour du système.
+ *
+ * Au doigt, dès que le geste part à l’horizontale, la page ne défile plus du tout. Sinon,
+ * sous Android, Chromium lançait un élan et prenait le toucher suivant pour l’arrêt de cet
+ * élan, sans clic : l’équipe touchée aussitôt après n’était pas choisie (#277).
+ */
+function useSwipe(onSwipe: (dx: number) => void) {
+  const start = useRef<{ x: number; y: number; id: number } | null>(null);
+  const done = useRef(onSwipe);
+  done.current = onSwipe;
+  // Écouteurs natifs : ceux de React sont passifs, preventDefault n’y ferait rien.
+  const ref = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    let origin: { x: number; y: number } | null = null;
+    let across = false;
+    const down = (e: TouchEvent) => {
+      const t = e.touches[0];
+      origin = e.touches.length === 1 && t ? { x: t.clientX, y: t.clientY } : null;
+      across = false;
+    };
+    const move = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!origin || !t) return;
+      if (!across) {
+        const dx = Math.abs(t.clientX - origin.x);
+        const dy = Math.abs(t.clientY - origin.y);
+        if (Math.max(dx, dy) < 10) return;
+        // Le premier mouvement net décide : en hauteur, la liste défile comme d’habitude.
+        if (dx <= dy) {
+          origin = null;
+          return;
+        }
+        across = true;
+      }
+      if (e.cancelable) e.preventDefault();
+    };
+    el.addEventListener("touchstart", down, { passive: true });
+    el.addEventListener("touchmove", move, { passive: false });
+    return () => {
+      el.removeEventListener("touchstart", down);
+      el.removeEventListener("touchmove", move);
+    };
+  }, []);
+  return {
+    ref,
+    onPointerDown: (e: PointerEvent<HTMLElement>) => {
+      start.current = e.isPrimary ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null;
+    },
+    onPointerUp: (e: PointerEvent<HTMLElement>) => {
+      const from = start.current;
+      start.current = null;
+      if (!from || from.id !== e.pointerId) return;
+      const dx = e.clientX - from.x;
+      const dy = e.clientY - from.y;
+      if (Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx) / 2) return;
+      // Au doigt, aucun clic ne suit un glissement : rien à avaler, sinon le toucher suivant
+      // serait perdu.
+      if (e.pointerType !== "touch") swallowClick();
+      done.current(dx);
+    },
+    // Le défilement de la liste a pris la main.
+    onPointerCancel: () => {
+      start.current = null;
+    },
+  };
+}
+
+/** Bouton de l’en-tête : l’équipe affichée, et ce qui attend dans les autres. */
+function TeamsButton({ rail, current }: { rail: RailTeam[]; current: RailTeam }) {
   const channels = useStore((s) => s.channels);
+  const open = useNav((n) => n.teams);
+  let mentions = 0;
+  let unread = false;
+  for (const t of rail) {
+    if (t.id === current.id) continue;
+    const other = teamState(channels, t.id);
+    mentions += other.mentions;
+    unread ||= other.unread;
+  }
+  const label =
+    mentions > 0
+      ? `Équipes, ${plural(mentions, "mention", "mentions")} dans les autres équipes`
+      : unread
+        ? "Équipes, non lu dans les autres équipes"
+        : "Équipes";
   return (
-    <nav className="m-rail" aria-label="Équipes">
-      {/* Une liste (RGAA 9.3) : un lecteur d'écran annonce le nombre d'équipes. */}
-      <div className="flex-list" role="list">
-        {teams.map((t) => {
-          const own = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
-          const mentions = own.reduce((n, c) => n + c.mentions, 0);
-          const unread = own.some((c) => c.unread);
-          return (
-            <div key={t.id} role="listitem">
-              <button
-                type="button"
-                className="m-rail-team"
-                aria-pressed={t.id === current}
-                aria-label={teamRowLabel(t.name, mentions, unread)}
-                onClick={() => selectTeam(t.id)}
-              >
-                <TeamAvatar team={t} />
-                {mentions > 0 ? (
-                  <span className="m-rail-badge">{mentions}</span>
-                ) : unread ? (
-                  <span className="m-rail-dot" />
-                ) : null}
-              </button>
-            </div>
-          );
-        })}
+    <button
+      type="button"
+      className="m-head-teams"
+      aria-label={label}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      onClick={openTeams}
+    >
+      <TeamAvatar team={current} size={32} />
+      {mentions > 0 ? <span className="m-rail-badge">{mentions}</span> : unread ? <span className="m-rail-dot" /> : null}
+    </button>
+  );
+}
+
+/**
+ * Tiroir des équipes (#269) : la barre des équipes, cachée par défaut, glisse depuis la
+ * gauche. Le bouton de l’en-tête ou un glissement vers la droite l’ouvre ; choisir une
+ * équipe, toucher à côté, glisser vers la gauche, Échap ou Retour le referment.
+ */
+export function TeamDrawer() {
+  const open = useNav((n) => n.teams);
+  return open ? <DrawerFrame /> : null;
+}
+
+function DrawerFrame() {
+  const teams = useStore((s) => s.teams);
+  const channels = useStore((s) => s.channels);
+  const teamId = useStore((s) => s.teamId);
+  const rail = useMemo(() => railTeams(teams, channels), [teams, channels]);
+  const current = (rail.find((t) => t.id === teamId) ?? rail[0])?.id ?? "";
+  const frame = useRef<HTMLDivElement>(null);
+  // Le focus va sur l’équipe affichée, puis revient au bouton de l’en-tête.
+  useLayoutEffect(() => {
+    frame.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    return () => document.querySelector<HTMLElement>(".m-head-teams")?.focus();
+  }, []);
+  useDialogFocus(frame, closeTeams);
+  const swipe = useSwipe((dx) => {
+    if (dx < 0) closeTeams();
+  });
+  return (
+    // Le glissement vers la gauche se prend sur tout le voile : il ferme aussi pendant que
+    // le tiroir glisse encore, quand le doigt n'est pas encore dessus.
+    <div
+      className="m-drawer-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) closeTeams();
+      }}
+      {...swipe}
+    >
+      <div ref={frame} tabIndex={-1} className="m-drawer" role="dialog" aria-modal="true" aria-labelledby="m-drawer-title">
+        <h2 id="m-drawer-title" className="m-drawer-title">
+          Équipes
+        </h2>
+        {/* Une liste (RGAA 9.3) : un lecteur d'écran annonce le nombre d'équipes. */}
+        <div className="flex-list" role="list">
+          {rail.map((t) => {
+            const { mentions, unread } = teamState(channels, t.id);
+            return (
+              <div key={t.id} role="listitem">
+                <button
+                  type="button"
+                  className="m-drawer-team"
+                  aria-pressed={t.id === current}
+                  aria-label={teamRowLabel(t.name, mentions, unread)}
+                  onClick={() => {
+                    selectTeam(t.id);
+                    closeTeams();
+                  }}
+                >
+                  <TeamAvatar team={t} />
+                  <span className="m-drawer-name ellipsis">{t.name}</span>
+                  {mentions > 0 ? (
+                    <span className="m-rail-badge">{mentions}</span>
+                  ) : unread ? (
+                    <span className="m-rail-dot" />
+                  ) : null}
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </div>
-    </nav>
+    </div>
   );
 }
 
@@ -140,10 +300,16 @@ export function Home() {
     [channels, team?.id, custom, order, teams],
   );
   const realTeam = team && team.memberCount !== null;
+  const several = rail.length > 1;
+  // Un glissement vers la droite sur la liste ouvre le tiroir des équipes.
+  const swipe = useSwipe((dx) => {
+    if (dx > 0 && several && !getNav().sheet) openTeams();
+  });
 
   return (
     <section className="m-screen" aria-label="Canaux">
       <header className="m-head">
+        {several && team && <TeamsButton rail={rail} current={team} />}
         {realTeam ? (
           // Le titre de l’écran entoure le bouton du menu de l’équipe, comme
           // le nom du canal sur le bureau.
@@ -175,8 +341,7 @@ export function Home() {
           </button>
         )}
       </header>
-      <div className="m-home">
-        {rail.length > 1 && <TeamRail teams={rail} current={team?.id ?? ""} />}
+      <div className="m-home" {...swipe}>
         <div className="m-scroll m-list">
           <button type="button" className="m-jump" onClick={() => openModal("switcher")}>
             <IconSearch size={18} />
