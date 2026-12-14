@@ -8,6 +8,7 @@ import {
   IconBookmark,
   IconCheck,
   IconCopy,
+  IconDownload,
   IconFolder,
   IconGrid,
   IconPen,
@@ -20,6 +21,7 @@ import {
   IconUsers,
 } from "../components/icons";
 import { Avatar, channelName } from "../components/ui";
+import { knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, plural, quotePreview } from "../lib/format";
@@ -58,6 +60,7 @@ import {
 } from "../lib/reactions";
 import type { Channel, Message, Section } from "../lib/types";
 import { closeSheet, useNav, type Sheet } from "./nav";
+import { canSaveToDownloads, canShare, IconShare, saveToDownloads, shareAttachment } from "./keep";
 import { LinkSheet } from "./LinkSheet";
 import { SYSTEM_COPY_FEEDBACK } from "./platform";
 
@@ -105,6 +108,8 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   if (!found) return null;
   const { m, threadRoot } = found;
   const canAct = !!m.eventId && m.kind !== "redacted";
+  // Pièce jointe saine : la garder, par le système (#336).
+  const keep = canAct && !!m.attachment && knownVerdict(m.eventId as string) === "clean" && canShare();
   const preview = (
     <div className="m-sheet-preview">
       <strong>{m.senderName}</strong>
@@ -169,6 +174,20 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
       )}
       {canAct && !sheet.threadRoot && m.eventId && (
         <Action icon={<IconReply size={20} />} label="Répondre dans le fil" onClick={() => void openThread(sheet.roomId, m.eventId as string)} />
+      )}
+      {keep && canSaveToDownloads() && (
+        <Action
+          icon={<IconDownload size={20} />}
+          label="Enregistrer dans Téléchargements"
+          onClick={() => void saveToDownloads(m.eventId as string)}
+        />
+      )}
+      {keep && (
+        <Action
+          icon={<IconShare size={20} />}
+          label={m.kind === "image" ? "Partager l’image" : "Partager le fichier"}
+          onClick={() => void shareAttachment(m.eventId as string)}
+        />
       )}
       {m.body && (
         <Action

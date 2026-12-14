@@ -1094,6 +1094,7 @@ mod tests {
             ("largeur nulle et joints", "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}"),
             ("autres Default_Ignorable", "\u{00AD}\u{034F}\u{180E}\u{FE0F}\u{E0041}\u{1D173}"),
             ("blancs dessinés", "\u{3164}\u{115F}\u{1160}\u{FFA0}\u{2800}"),
+            ("contrôles C0 et C1 (#468)", "\u{1}\u{1B}\u{7F}\u{90}\u{9F}"),
         ];
         for (famille, nom) in familles {
             assert!(!readable(nom), "{famille} : {nom:?} tenu pour lisible");

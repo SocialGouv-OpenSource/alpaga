@@ -45,6 +45,8 @@ export function createTauriBackend(): Backend {
     uploadLimit: () => invoke<number>("media_upload_limit"),
     // Les octets tels quels dans le corps de la requête ; la description dans un en-tête.
     sendFile: (file, bytes) => invoke<SendOutcome>("media_send", bytes, { headers: { "alpaga-upload": asciiJson(file) } }),
+    mediaExport: (eventId) => invoke<string>("media_export", { eventId }),
+    mediaShare: (eventId) => invoke<void>("media_share", { eventId }),
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),
     login: (homeserver) => invoke("login", { homeserver }),

@@ -3,5 +3,6 @@
   <!-- Photos de l'appareil photo (#383) : le dossier où wry les fait écrire
        (getExternalFilesDir(Pictures)), et lui seul, plus toute la mémoire externe. -->
   <external-files-path name="my_images" path="Pictures/" />
-  <cache-path name="my_cache_images" path="." />
+  <!-- Copies des pièces jointes à partager (#336) : ce dossier du cache, et lui seul. -->
+  <cache-path name="partage" path="partage/" />
 </paths>

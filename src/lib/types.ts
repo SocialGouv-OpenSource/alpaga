@@ -428,6 +428,13 @@ export interface Backend {
   uploadLimit(): Promise<number>;
   /** Envoie un fichier joint dans le canal ou le fil ; l’avancée arrive par `uploadProgress`. */
   sendFile(file: OutgoingFile, bytes: ArrayBuffer): Promise<SendOutcome>;
+  /**
+   * Téléphone : copie déchiffrée de la pièce jointe d’un message, que le système partage
+   * ou enregistre (#336) ; rend son chemin. Elle remplace la précédente.
+   */
+  mediaExport(eventId: string): Promise<string>;
+  /** iPhone : la feuille de partage d’iOS pour la pièce jointe d’un message (#336). */
+  mediaShare(eventId: string): Promise<void>;
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;

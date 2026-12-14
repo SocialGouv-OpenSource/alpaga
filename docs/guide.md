@@ -228,6 +228,8 @@ Quand le texte d’un lien ne montre pas le site où il mène, par exemple « Pl
 
 Touchez une image pour la voir en grand. Pincez-la, ou touchez-la deux fois, pour zoomer ; zoomée, elle se déplace du doigt. Pour la fermer, faites-la glisser vers le bas, ou touchez « Fermer ».
 
+Sur Android, pour garder une image ou un fichier reçu, touchez « Partager » : dans l’image en grand, sur la carte du fichier, ou dans les actions du message (appui long). « Enregistrer dans Téléchargements » le range dans le dossier Téléchargements du téléphone. Un fichier bloqué par l’antivirus ne se garde pas. Sur iPhone, le partage viendra plus tard.
+
 ## Vos données
 
 Ce qu’Alpaga garde sur votre appareil, et ce qu’il envoie aux serveurs de Tchap, est décrit dans [Données personnelles](donnees-personnelles.md).

@@ -48,6 +48,8 @@
 	<string>Alpaga utilise l&apos;appareil photo pour prendre votre photo de profil.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Alpaga accède à vos photos pour choisir votre photo de profil.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Alpaga enregistre dans vos photos les images reçues que vous choisissez de garder.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

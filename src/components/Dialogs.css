@@ -1,0 +1,556 @@
+/* Fenêtres : À propos, Aller à…, salons, Apparence, Mon compte, confirmations
+   (Dialogs.tsx). Ordre dans la cascade : src/components/index.css. */
+/* À propos d’Alpaga */
+.dialog.about {
+  position: relative;
+  width: 400px;
+  padding: 32px 32px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.about-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+.about-mark {
+  width: 88px;
+  height: 88px;
+  margin-bottom: 12px;
+  user-select: none;
+}
+.about h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.about-version {
+  margin: 2px 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.about-text {
+  margin: 0 0 10px;
+  color: var(--text-2);
+}
+.about-note {
+  margin: 0 0 20px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* Fenêtres modales */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: var(--overlay);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: var(--overlay-top, 80px) 16px 16px;
+  overflow-y: auto;
+}
+/* Fenêtre basse ou interface zoomée : la fenêtre monte en haut, pour que le
+   plus possible de son contenu se voie sans défiler. */
+@media (max-height: 520px) {
+  .overlay {
+    padding-top: 16px;
+  }
+}
+.dialog {
+  width: 560px;
+  max-width: 100%;
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: 0 20px 50px rgba(15, 22, 36, 0.3);
+  overflow: hidden;
+}
+.dialog-wide {
+  width: 640px;
+}
+.dialog-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 12px 12px 20px;
+}
+.dialog-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+.dialog-head p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.dialog-body {
+  padding: 4px 20px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 20px 20px;
+}
+.dialog-foot .grow {
+  flex: 1;
+  font-size: 13px;
+  color: var(--muted);
+}
+.switch-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.switch-input input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  border: none;
+  font-size: 16px;
+  background: transparent;
+  color: var(--text);
+}
+.switch-input input:focus {
+  outline: none;
+}
+.switch-input:focus-within {
+  border-bottom-color: var(--focus);
+  box-shadow: inset 0 -1px 0 var(--focus);
+}
+.switch-list {
+  /* Fenêtre basse ou zoomée : la liste rétrécit, le champ reste visible. */
+  max-height: min(360px, calc(100vh - 150px));
+  overflow-y: auto;
+  padding: 6px;
+}
+.switch-item {
+  width: 100%;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-weight: 500;
+}
+.switch-item.unread {
+  font-weight: 700;
+}
+/* L’option active se voit au clavier : le fond seul ne suffit pas, surtout en sombre. */
+.switch-item[aria-selected="true"] {
+  background: var(--primary-soft);
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.switch-item .icon {
+  color: var(--muted);
+}
+.switch-team {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.switch-foot {
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.browse-list {
+  max-height: 400px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line-soft);
+}
+.browse-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.browse-icon {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--chip);
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.browse-info {
+  font-size: 13px;
+  color: var(--muted);
+}
+.choice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.choice.on {
+  border-color: var(--primary);
+  background: var(--selected);
+}
+.choice input {
+  margin: 3px 0 0;
+}
+/* Option secondaire, sous un choix principal. */
+.choice.plain {
+  border: none;
+  padding: 2px 12px;
+}
+.choice.off {
+  opacity: 0.55;
+  cursor: default;
+}
+.choice-title {
+  display: block;
+  font-weight: 600;
+}
+.choice-desc {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Apparence : une vignette par thème, aperçu de la fenêtre dans ses couleurs. */
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.theme-option {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.theme-option.on {
+  border-color: var(--primary);
+  background: var(--selected);
+}
+.theme-option-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.theme-option-name input {
+  margin: 0;
+}
+.theme-preview {
+  display: flex;
+  height: 68px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+/* Couleurs fixes : chaque vignette montre son thème, quel que soit le thème en cours. */
+.tp-rail {
+  width: 10px;
+  background: #e6e8eb;
+}
+.tp-side {
+  width: 28px;
+  background: #f3f4f6;
+  border-right: 1px solid #e1e3e7;
+}
+.theme-preview.dark .tp-rail {
+  background: #141d2e;
+}
+.theme-preview.dark .tp-side {
+  background: #1e2a3f;
+  border-right: none;
+}
+.tp-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 8px;
+  background: #fff;
+}
+.tp-main span {
+  height: 5px;
+  border-radius: 3px;
+  background: #e3e5e8;
+}
+.tp-main span:first-child {
+  width: 55%;
+  background: #5f6672;
+}
+.tp-main span:last-child {
+  width: 75%;
+}
+.theme-preview.dark .tp-main {
+  background: #161b24;
+}
+.theme-preview.dark .tp-main span {
+  background: #2a3242;
+}
+.theme-preview.dark .tp-main span:first-child {
+  background: #939cac;
+}
+/* Système : moitié claire, moitié sombre. */
+.theme-preview.system .tp-main {
+  background: linear-gradient(135deg, #fff 50%, #161b24 50%);
+}
+.theme-preview.system .tp-main span {
+  background: rgba(140, 150, 168, 0.55);
+}
+
+/* Mon compte */
+.account-profile {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 4px 0;
+}
+.account-who {
+  min-width: 0;
+  flex: 1;
+}
+.account-name {
+  font-size: 16px;
+  font-weight: 700;
+}
+.account-hint {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.account-id {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--text-2);
+  min-width: 0;
+}
+.account-photo {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.account-section h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.account-section .field-hint {
+  margin: 8px 0 0;
+}
+.account-section .account-lead {
+  margin: 0 0 10px;
+}
+.account-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.account-link + .account-link {
+  margin-top: 8px;
+}
+.account-link:hover {
+  background: var(--code);
+}
+.account-link .icon {
+  flex: none;
+  color: var(--muted);
+}
+.signature-preview {
+  margin-bottom: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color-scheme: light;
+  overflow-x: auto;
+}
+.signature-preview a {
+  cursor: default;
+}
+.dialog-shell {
+  max-width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+/* Personnes de l’annuaire : « Aller à… » et « Nouveau message » */
+.switch-note {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.browse-label {
+  padding: 4px 20px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.switch-group {
+  padding: 10px 10px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+/* « Dans #canal » : la portée de ⌘ F, avant le champ ; la croix ou le retour arrière la retire. */
+.switch-scope {
+  flex: none;
+  max-width: 45%;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 10px;
+  border-radius: 13px;
+  background: var(--primary-soft);
+  color: var(--link);
+  font-size: 13px;
+  font-weight: 600;
+}
+.switch-scope button {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 11px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.switch-scope button:hover {
+  background: var(--primary-ring);
+}
+.switch-msg {
+  height: auto;
+  min-height: 48px;
+  padding: 6px 10px;
+}
+.switch-msg-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.switch-msg-text strong {
+  color: var(--text);
+}
+.switch-msg-body {
+  color: var(--text);
+}
+.switch-msg mark {
+  background: var(--mark);
+  color: inherit;
+  border-radius: 2px;
+}
+.switch-search kbd {
+  flex: none;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--field);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+
+/* Confirmation de la suppression : fenêtre étroite (role="alertdialog"), rappel du
+   message, bouton rouge ; le focus part sur « Annuler ». */
+.dialog.dialog-confirm {
+  width: 440px;
+}
+.dialog-confirm .dialog-body > p {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.confirm-quote {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--msg-hover);
+}
+.confirm-quote-body {
+  flex: 1;
+  min-width: 0;
+}
+.confirm-quote-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+.confirm-quote-meta strong {
+  font-weight: 700;
+}
+.confirm-quote-meta time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.confirm-quote-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+}
