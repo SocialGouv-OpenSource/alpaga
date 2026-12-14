@@ -1,0 +1,125 @@
+# Données personnelles
+
+Ce qu’Alpaga traite, où, et qui peut le voir. Page interne, pour l’équipe et pour un avis éventuel du délégué à la protection des données.
+
+Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications push sur iPhone de #54, pas encore fusionnées. Elle est à revoir à chaque changement de ce qui sort de l’appareil. Le détail de la connexion, de la session et de la base locale est dans [`connexion-et-donnees.md`](connexion-et-donnees.md).
+
+## En bref
+
+- Alpaga est un client de Tchap. Les comptes, les salons et les messages sont sur les serveurs de Tchap, comme avec les applis officielles. Alpaga n’a aucun serveur qui les reçoive.
+- Sur l’appareil, la session est confiée au système et la base locale est chiffrée. Restent lisibles : les messages enregistrés (#101), les avatars en cache, quelques réglages et les notifications affichées.
+- Pour le push sur iPhone, une passerelle d’Alpaga hébergée chez Cloudflare, puis Apple, voient des identifiants techniques et l’heure de chaque notification. Ils ne voient jamais le texte, l’auteur ni le nom du salon.
+- Il n’y a aucune statistique d’usage, aucun rapport d’erreur, aucun service tiers.
+
+## Qui voit quoi
+
+| Où | Quoi | Durée |
+| --- | --- | --- |
+| Appareil de l’agent | Session ; base locale chiffrée (salons, messages reçus, clés) ; réglages et messages enregistrés de l’interface ; notifications ; journaux | Jusqu’à la déconnexion. Les messages enregistrés, les avatars en cache, les réglages et les notifications restent après |
+| Serveurs de Tchap | Ce que traite tout client Tchap : compte, salons, messages (chiffrés de bout en bout dans les salons chiffrés), accusés de lecture, appareils. Sur iPhone, l’abonnement push | Selon Tchap |
+| Passerelle push, chez Cloudflare (iPhone) | Jeton de l’iPhone, identifiants du salon et du message, nombre de non-lus | La passerelle ne garde rien. Les journaux de Cloudflare, sans le contenu des requêtes, sont gardés 7 jours au plus |
+| Apple (APNs, iPhone) | Jeton de l’iPhone, identifiants du salon et du message, nombre de non-lus, texte fixe « Nouveau message » | Selon Apple |
+| Google (FCM) | Rien : Alpaga n’a pas de push sur Android | — |
+
+## Sur l’appareil
+
+| Donnée | Où | Protection | Effacée |
+| --- | --- | --- | --- |
+| Session : adresse du serveur, identifiants du compte et de l’appareil, jetons d’accès, phrase de passe de la base locale | Trousseau (Mac, iPhone), gestionnaire d’identification (Windows), fichier du dossier privé de l’app (Android) | Celle du système. Sur Android, le fichier est chiffré par une clé du Keystore | À la déconnexion |
+| Base locale du SDK : salons, membres, messages reçus, clés de chiffrement, avatars | Dossier de données de l’app | Contenus chiffrés, mais pas la structure des fichiers | À la déconnexion |
+| Messages enregistrés : texte, auteur, salon | Stockage local de la WebView | Aucune | Restent après la déconnexion (#101) |
+| Avatars affichés | Cache disque de la WebView | Aucune | Restent après la déconnexion (#148) |
+| Réglages : thème, dernier serveur choisi, sections repliées, filtre des fils | Stockage local de la WebView | Aucune | Restent après la déconnexion (#148) |
+| Notifications : nom du salon ou de l’auteur et, par défaut, le début du message (200 caractères au plus) | Centre de notifications du système | Celle du système | Par l’agent ou par le système |
+| Journaux du moteur : erreurs et étapes, parfois l’identifiant d’un salon. Ni jeton, ni clé, ni texte de message | Sortie standard (Mac, Windows), journal du système (iPhone), logcat (Android) | Celle du système | Selon le système |
+
+« Mes fils » contient le début de messages déchiffrés. Cette liste n’est jamais écrite sur le disque.
+
+### Sauvegardes
+
+- **Android** : rien de l’app n’entre dans les sauvegardes, ni dans les transferts vers un autre téléphone.
+- **iPhone** : la base locale (dossier `stores`) est exclue des sauvegardes, iCloud ou sur ordinateur (#198). La session reste dans le trousseau, réservée à cet iPhone (#124) : elle ne passe sur aucun autre appareil, même par une sauvegarde restaurée. Sur un nouvel iPhone, il faut se reconnecter. Le stockage de la WebView, messages enregistrés compris, entre encore dans les sauvegardes.
+- **Mac** : si Time Machine est actif, il sauvegarde le dossier de données (contenus chiffrés) et celui de la WebView, messages enregistrés compris.
+- **Windows** : Alpaga ne prévoit rien. Tout dépend des sauvegardes du poste.
+
+## Vers les serveurs de Tchap
+
+Alpaga parle au serveur Tchap du compte, choisi à la connexion. Pour retrouver une personne par son adresse e-mail, il parle aussi au serveur d’identité de Tchap. Il y envoie ce qu’envoie un client Tchap :
+
+- **Connexion** : elle se fait dans le navigateur, sur la page du serveur. Alpaga ne voit pas le mot de passe. Dans la liste des appareils du compte, l’appareil créé s’appelle « Alpaga (Mac) », « Alpaga (Windows) », « Alpaga (iOS) » ou « Alpaga (Android) ».
+- **Messages** : ce que l’agent écrit ou fait dans un salon. Dans un salon chiffré, le serveur ne lit pas le contenu. Il voit qui écrit, où, quand, la taille, et à quel message se rattache une réaction, une modification ou une réponse dans un fil. Alpaga n’envoie pas encore de pièce jointe, et il ne télécharge que les avatars.
+- **Lecture** : les accusés de lecture sont publics. Les membres d’un salon voient jusqu’où l’agent a lu, comme dans Tchap. Alpaga n’envoie pas l’indication « en train d’écrire ».
+- **Profil** :
+  - la photo choisie, recadrée et réduite sur l’appareil ;
+  - la « liste rouge » de Tchap (`im.vector.hide_profile`), qui retire le compte de l’annuaire.
+- **Sections de la barre latérale** : leurs noms et les salons rangés, dans les données du compte, au format de Tchap web (`im.vector.web.settings` et étiquettes des salons).
+- **Recherche d’une personne** : le texte tapé part vers l’annuaire du serveur. Une adresse e-mail part :
+  - hachée (SHA-256, avec le sel donné par le serveur) vers le serveur d’identité, pour trouver le compte ;
+  - si ce serveur ne répond pas, vers l’annuaire, sous la forme d’un identifiant Tchap (« @ » devenu « - ») ;
+  - en clair vers le serveur du compte (service `info` de Tchap) quand aucun compte n’est trouvé, pour savoir quel serveur Tchap dessert cette adresse.
+- **Invitation par e-mail** : l’adresse part vers le serveur, qui la transmet au serveur d’identité. Celui-ci envoie le message.
+- **Push (iPhone)** : l’abonnement de l’iPhone, c’est-à-dire le jeton donné par Apple, l’adresse de la passerelle, le nom de l’app et de l’appareil, et la langue. Le serveur l’oublie à la déconnexion.
+
+## Notifications push sur iPhone (#54)
+
+Quand Alpaga est en pause sur l’iPhone, c’est le serveur Tchap qui prévient, par une passerelle d’Alpaga et par Apple :
+
+```
+Serveur Tchap ──▶ passerelle d’Alpaga (Cloudflare) ──▶ Apple (APNs) ──▶ iPhone
+```
+
+L’abonnement demande au serveur le format `event_id_only`. Le serveur n’envoie donc que des identifiants :
+
+| | Passerelle (Cloudflare) | Apple |
+| --- | --- | --- |
+| Jeton de l’iPhone, donné par Apple | Reçu | Reçu : il désigne l’iPhone |
+| Identifiant du salon (`!…:serveur`, avec le nom du serveur Tchap qui l’a créé) | Reçu | Reçu |
+| Identifiant du message (`$…`) | Reçu | Reçu |
+| Nombre de non-lus | Reçu | Reçu (pastille de l’icône) |
+| Identifiant de l’app, priorité, date de l’abonnement | Reçus | L’app et la priorité |
+| Texte affiché | — | « Nouveau message », toujours le même |
+| Texte, auteur, nom du salon | Jamais | Jamais |
+
+- **La passerelle** est un Worker Cloudflare (dossier `push-gateway`). Elle transmet à Apple et ne garde rien : elle n’a ni base ni stockage. Elle refuse une requête qui contiendrait le texte ou l’auteur.
+- **Cloudflare** héberge la passerelle et voit donc passer ces requêtes. Ses journaux (observabilité activée dans `wrangler.toml`) notent pour chaque appel :
+  - l’adresse appelée, la méthode et le statut ;
+  - les en-têtes, dont l’adresse IP de l’appelant, c’est-à-dire le serveur Tchap et pas l’iPhone ;
+  - les lignes de la passerelle : refus, erreurs d’Apple avec l’identifiant de l’app.
+
+  Le corps de la requête, qui contient le jeton et les identifiants, n’y est pas. Cloudflare garde ces journaux 7 jours au plus ([documentation](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)).
+- **Apple** voit, pour chaque notification, l’iPhone visé, l’heure et ce que montre le tableau.
+- **Google (FCM)** ne voit rien. Alpaga n’a pas de push sur Android : il prévient seulement quand il tourne. Si un push Android arrive, cette page sera à revoir.
+
+## Ce qu’Alpaga ne fait pas
+
+- **Pas de statistiques d’usage ni de rapports d’erreur.** Les dépendances (`package.json`, `Cargo.lock`) ne contiennent aucune bibliothèque de mesure, de suivi ou de rapport d’erreur.
+  - L’interface ne peut joindre aucun serveur, sauf pour le logo de Tchap (voir plus bas) : sa CSP ne lui permet de parler qu’au moteur.
+  - Le moteur ne joint que le serveur Tchap du compte et le serveur d’identité de Tchap.
+  - Selon ses réglages, le système (macOS, Windows, iOS, Android) peut envoyer ses propres rapports de plantage. Alpaga n’en envoie aucun.
+- **Pas d’aperçu des liens.** Alpaga ne demande rien aux sites cités dans les messages. Un lien ne s’ouvre dans le navigateur que si l’agent clique. Les liens de La Suite numérique sont reconnus à leur adresse, sans appel au service.
+- **Pas de recherche de mise à jour.** Alpaga ne cherche pas lui-même de nouvelle version.
+- **Une exception** : le logo de Tchap est chargé depuis `www.tchap.gouv.fr` quand l’agent ouvre l’aperçu de sa signature mail. Ce site voit alors l’adresse IP du poste et l’heure.
+
+## Limites connues
+
+- Les messages enregistrés sont gardés en clair, même après la déconnexion (#101).
+- Après la déconnexion, la WebView garde aussi les avatars en cache et les réglages (#148).
+- Sur iPhone, le stockage de la WebView, messages enregistrés compris, entre dans les sauvegardes.
+- La base locale chiffre les contenus, pas le fichier entier.
+- Par défaut, les notifications montrent le début du message, qui reste dans le centre de notifications du système. Le réglage « Montrer le texte des messages », dans la fenêtre Notifications, l’enlève.
+
+## Vérifications
+
+Relevé dans le code le 2026-12-13 :
+
+- dépendances : `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` ;
+- CSP : `src-tauri/tauri.conf.json` ;
+- appels réseau du moteur : `src-tauri/src/matrix.rs` (SDK, serveur d’identité, service `info`) ;
+- stockage de l’interface : clés `alpaga.*` de `src/lib/store.ts`, `src/lib/theme.ts` et `src/components/Welcome.tsx` ;
+- notifications : `src-tauri/src/notifications.rs` ;
+- sauvegardes :
+  - Android : `res/xml` du projet Android ;
+  - iOS : classe d’accès de l’élément du trousseau, réservé à l’appareil (`src-tauri/src/storage.rs`), et exclusion du dossier `stores` (`src-tauri/src/backup.rs`) ;
+- passerelle : `push-gateway/` et `src-tauri/src/push.rs` de #54. Pour les journaux de Cloudflare, sa documentation.
+
+Aucun essai automatique ne vérifie ces points. Il faut relire cette page à chaque changement de dépendance, de CSP ou d’appel réseau.

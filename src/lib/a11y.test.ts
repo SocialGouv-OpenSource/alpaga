@@ -1,0 +1,179 @@
+// Textes lus par les lecteurs d’écran (#134) : quels messages sont annoncés,
+// et comment.
+
+import { describe, expect, it } from "vitest";
+import { arrivalPlace, arrivals, arrivalsText, channelRowLabel, firstLook, pageTitle, sessionScreen, teamRowLabel } from "./a11y";
+import type { Channel, Message } from "./types";
+
+const NOW = Date.UTC(2026, 11, 13, 9, 0);
+
+function msg(id: string, extra: Partial<Message> = {}): Message {
+  return {
+    id,
+    eventId: `$${id}`,
+    sender: "@karim:exemple.fr",
+    senderName: "Karim Benali",
+    senderAvatar: null,
+    ts: NOW,
+    body: `Texte ${id}`,
+    html: null,
+    kind: "text",
+    own: false,
+    highlighted: false,
+    edited: false,
+    reactions: [],
+    thread: null,
+    sendState: null,
+    readers: [],
+    readersCount: 0,
+    ...extra,
+  };
+}
+
+function channel(extra: Partial<Channel> = {}): Channel {
+  return {
+    id: "!canal:exemple.fr",
+    teamIds: [],
+    name: "migration-tchap",
+    avatar: null,
+    kind: "team",
+    peer: null,
+    external: false,
+    encrypted: true,
+    topic: "",
+    memberCount: 12,
+    unread: false,
+    mentions: 0,
+    unreadThreads: [],
+    ...extra,
+  } as Channel;
+}
+
+const ids = (list: Message[]) => list.map((m) => m.id);
+
+describe("messages qui arrivent", () => {
+  it("ce qui est là à l’ouverture n’est pas annoncé", () => {
+    const items = [msg("a"), msg("b")];
+    const seen = firstLook("k", items, NOW);
+    expect(arrivals(seen, items)).toEqual([]);
+  });
+
+  it("un message ajouté à la fin est annoncé une seule fois", () => {
+    const items = [msg("a"), msg("b")];
+    const seen = firstLook("k", items, NOW);
+    const next = [...items, msg("c")];
+    expect(ids(arrivals(seen, next))).toEqual(["c"]);
+    // Même liste (réaction, modification) : rien de nouveau.
+    expect(arrivals(seen, next.map((m) => ({ ...m, edited: true })))).toEqual([]);
+  });
+
+  it("l’historique chargé plus haut n’est pas annoncé", () => {
+    const items = [msg("c"), msg("d")];
+    const seen = firstLook("k", items, NOW);
+    const older = [msg("a", { ts: NOW - 86_400_000 }), msg("b", { ts: NOW - 86_000_000 })];
+    expect(arrivals(seen, [...older, ...items])).toEqual([]);
+    // Et le message suivant l’est toujours.
+    expect(ids(arrivals(seen, [...older, ...items, msg("e")]))).toEqual(["e"]);
+  });
+
+  it("vos messages, les arrivées et les messages supprimés ne sont pas annoncés", () => {
+    const items = [msg("a")];
+    const seen = firstLook("k", items, NOW);
+    const next = [
+      ...items,
+      msg("moi", { own: true }),
+      msg("entree", { kind: "membership" }),
+      msg("efface", { kind: "redacted" }),
+    ];
+    expect(arrivals(seen, next)).toEqual([]);
+    expect(ids(arrivals(seen, [...next, msg("b")]))).toEqual(["b"]);
+  });
+
+  it("le rattrapage d’une conversation ancienne n’est pas annoncé", () => {
+    const items = [msg("a", { ts: NOW - 7_200_000 })];
+    const seen = firstLook("k", items, NOW);
+    const next = [...items, msg("vieux", { ts: NOW - 3_600_000 }), msg("juste-avant", { ts: NOW - 5_000 })];
+    expect(ids(arrivals(seen, next))).toEqual(["juste-avant"]);
+  });
+
+  it("un fil rechargé (dernier message disparu) n’annonce rien", () => {
+    const seen = firstLook("k", [msg("a"), msg("b")], NOW);
+    expect(arrivals(seen, [msg("x"), msg("y"), msg("z")])).toEqual([]);
+    // La suite repart du nouveau dernier message.
+    expect(ids(arrivals(seen, [msg("x"), msg("y"), msg("z"), msg("w")]))).toEqual(["w"]);
+  });
+
+  it("un fil vide à l’ouverture annonce le premier message", () => {
+    const seen = firstLook("k", [], NOW);
+    expect(ids(arrivals(seen, [msg("a")]))).toEqual(["a"]);
+  });
+});
+
+describe("phrases lues", () => {
+  it("auteur, lieu, début du texte", () => {
+    const place = arrivalPlace(channel(), false);
+    expect(arrivalsText([msg("a", { body: "Le plan est **validé**." })], place)).toEqual([
+      "Karim Benali dans #migration-tchap : Le plan est validé.",
+    ]);
+  });
+
+  it("mention, fil, message direct", () => {
+    expect(arrivalsText([msg("a", { highlighted: true, body: "relis ça" })], "dans #migration-tchap")).toEqual([
+      "Karim Benali vous mentionne dans #migration-tchap : relis ça",
+    ]);
+    expect(arrivalPlace(channel(), true)).toBe("dans le fil");
+    const direct = arrivalPlace(channel({ kind: "dm", name: "Karim Benali" }), false);
+    expect(arrivalsText([msg("a", { body: "Tu as deux minutes ?" })], direct)).toEqual([
+      "Karim Benali : Tu as deux minutes ?",
+    ]);
+  });
+
+  it("fichier, image et texte long coupé à un mot", () => {
+    expect(arrivalsText([msg("a", { kind: "file", body: "planning.pdf" })], "")).toEqual([
+      "Karim Benali : fichier planning.pdf",
+    ]);
+    expect(arrivalsText([msg("a", { kind: "image", body: "photo.jpg" })], "")).toEqual(["Karim Benali : une image"]);
+    const [long] = arrivalsText([msg("a", { body: "mot ".repeat(100) })], "");
+    expect(long.endsWith("mot…")).toBe(true);
+    expect(long.length).toBeLessThan(170);
+  });
+
+  it("plus de trois messages d’un coup : une seule phrase", () => {
+    const burst = ["a", "b", "c", "d", "e"].map((id) => msg(id));
+    expect(arrivalsText(burst, "dans #migration-tchap")).toEqual(["5 nouveaux messages dans #migration-tchap"]);
+    expect(arrivalsText(burst, "")).toEqual(["5 nouveaux messages de Karim Benali"]);
+    expect(arrivalsText(burst.slice(0, 3), "dans le fil")).toHaveLength(3);
+  });
+});
+
+describe("noms des rangées", () => {
+  it("le nom dit la pastille, le point, l’icône et EXT", () => {
+    expect(channelRowLabel(channel(), false)).toBe("migration-tchap");
+    expect(channelRowLabel(channel({ unread: true }), false)).toBe("migration-tchap, non lu");
+    expect(channelRowLabel(channel({ kind: "invite", mentions: 2, unread: true }), false)).toBe(
+      "migration-tchap, sur invitation, 2 mentions",
+    );
+    expect(channelRowLabel(channel({ kind: "forum", invited: true }), true)).toBe(
+      "migration-tchap, forum public, externes autorisés, invitation à rejoindre",
+    );
+  });
+
+  it("équipes du rail", () => {
+    expect(teamRowLabel("Projet Atlas", 0, false)).toBe("Projet Atlas");
+    expect(teamRowLabel("Projet Atlas", 0, true)).toBe("Projet Atlas, non lu");
+    expect(teamRowLabel("Projet Atlas", 1, true)).toBe("Projet Atlas, 1 mention");
+  });
+});
+
+describe("titre de la page (RGAA 8.6)", () => {
+  it("l’écran, puis l’app ; l’app seule sans écran", () => {
+    expect(pageTitle("#général")).toBe("#général – Alpaga");
+    expect(pageTitle(undefined)).toBe("Alpaga");
+  });
+  it("les écrans sans session ont le titre de leur h1", () => {
+    expect(sessionScreen("loggedOut")).toBe("Connexion");
+    expect(sessionScreen("loggingIn")).toBe("Connexion en cours");
+    expect(sessionScreen("needsRecovery")).toBe("Vérifiez cette session");
+    expect(sessionScreen("loading")).toBeUndefined();
+  });
+});
