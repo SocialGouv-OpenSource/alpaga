@@ -2883,9 +2883,6 @@ fn hides_profile(json: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Nom lisible tiré d'un identifiant Tchap, en attendant le vrai nom :
-/// `@prenom.nom-domaine.gouv.fr:serveur` donne « Prenom Nom ». L'identifiant
-/// Tchap reprend l'adresse e-mail, `@` remplacé par `-`.
 /// Un nom venu d'un autre compte, isolé du texte d'Alpaga qui l'entoure (#359) :
 /// écrit de droite à gauche, ou chargé de caractères de contrôle du sens
 /// d'écriture, il ne déplace pas « a rejoint le canal » ni les messages d'état
@@ -2896,6 +2893,9 @@ fn isolated(name: &str) -> String {
     format!("\u{2068}{}\u{2069}", notifications::without_direction_controls(name))
 }
 
+/// Nom lisible tiré d'un identifiant Tchap, en attendant le vrai nom :
+/// `@prenom.nom-domaine.gouv.fr:serveur` donne « Prenom Nom ». L'identifiant
+/// Tchap reprend l'adresse e-mail, `@` remplacé par `-`.
 fn fallback_name(user_id: &str) -> String {
     let local = localpart(user_id);
     let person = match local.rsplit_once('-') {
@@ -3086,7 +3086,7 @@ fn map_event(
         TimelineItemContent::MembershipChange(change) => {
             // Un nom vide, ou fait seulement de contrôles du sens d'écriture, ne dit
             // pas qui : celui des membres, ou celui tiré de l'identifiant, le remplace.
-            let readable = |name: &String| !notifications::without_direction_controls(name).trim().is_empty();
+            let readable = |name: &String| notifications::readable(name);
             let who = change
                 .display_name()
                 .filter(readable)
