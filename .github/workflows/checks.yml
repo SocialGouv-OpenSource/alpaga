@@ -17,6 +17,8 @@
 # d'un fork n'a aucun secret. Seul main enregistre le cache de Rust, qu'une PR ne peut donc
 # pas altérer.
 # Actions épinglées par SHA, version en commentaire : une étiquette peut être déplacée.
+# dtolnay/rust-toolchain n'a pas d'étiquette de version : il est épinglé sur un commit de sa
+# branche master, que GitHub garde, et `toolchain: stable` choisit Rust (#362).
 name: Vérifications
 
 on:
@@ -126,8 +128,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
+          toolchain: stable
           targets: aarch64-apple-ios
           components: clippy
 
@@ -167,8 +170,9 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
+          toolchain: stable
           components: clippy, rustfmt
 
       - name: Bibliothèques système de Tauri
