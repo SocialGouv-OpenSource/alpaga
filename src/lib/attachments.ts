@@ -19,12 +19,12 @@ export function formatSize(bytes: number): string {
 }
 
 /**
- * Nom d’une pièce jointe tel que la page l’affiche : chaque caractère de contrôle
- * ou de mise en forme invisible (sens d’écriture compris) devient « _ », comme dans
- * le nom du fichier enregistré par le moteur.
+ * Nom d’une pièce jointe tel que la page l’affiche : chaque caractère de contrôle,
+ * de mise en forme invisible (sens d’écriture compris) ou séparateur de ligne
+ * devient « _ », comme dans le nom du fichier enregistré par le moteur.
  */
 export function attachmentName(name: string): string {
-  return name.replace(/[\p{Cc}\p{Cf}]/gu, "_");
+  return name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "_");
 }
 
 /** Type affiché sur la carte d’un fichier : son extension, en capitales (PDF, CSV…). */

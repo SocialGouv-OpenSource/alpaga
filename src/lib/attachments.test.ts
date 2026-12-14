@@ -50,6 +50,7 @@ describe("pièces jointes", () => {
     expect(attachmentName("photo\u2067gpj.\u2069app")).toBe("photo_gpj._app");
     expect(attachmentName("note\u200F\u200B\uFEFF.txt")).toBe("note___.txt");
     expect(attachmentName("ligne\nsuivante.txt")).toBe("ligne_suivante.txt");
+    expect(attachmentName("rapport\u2028final\u2029.pdf")).toBe("rapport_final_.pdf");
     // Le reste ne bouge pas : accents, autres écritures, emojis, espaces.
     const plain = "Compte rendu – équipe 😀 \u05E9\u0628.pdf";
     expect(attachmentName(plain)).toBe(plain);

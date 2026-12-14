@@ -26,12 +26,14 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 | Donnée | Où | Protection | Effacée |
 | --- | --- | --- | --- |
 | Session : adresse du serveur, identifiants du compte et de l’appareil, jetons d’accès, phrase de passe de la base locale | Trousseau (Mac, iPhone), gestionnaire d’identification (Windows), fichier du dossier privé de l’app (Android) | Celle du système. Sur Android, le fichier est chiffré par une clé du Keystore | À la déconnexion |
-| Base locale du SDK : salons, membres, messages reçus, clés de chiffrement, avatars | Dossier de données de l’app. Sur iPhone, dossier du groupe d’apps, que l’extension de notification lit aussi pour déchiffrer les messages (#124) | Contenus chiffrés, mais pas la structure des fichiers | À la déconnexion |
+| Base locale du SDK : salons, membres, messages reçus, clés de chiffrement, avatars, pièces jointes reçues (cache des médias du SDK) | Dossier de données de l’app. Sur iPhone, dossier du groupe d’apps, que l’extension de notification lit aussi pour déchiffrer les messages (#124) | Contenus chiffrés, mais pas la structure des fichiers | À la déconnexion |
 | Messages enregistrés : texte, auteur, salon | Stockage local de la WebView | Aucune | Restent après la déconnexion (#101) |
 | Avatars affichés | Cache disque de la WebView | Aucune | Restent après la déconnexion (#148) |
 | Réglages : thème, dernier serveur choisi, sections repliées, filtre des fils | Stockage local de la WebView | Aucune | Restent après la déconnexion (#148) |
 | Notifications : nom du salon ou de l’auteur et, par défaut, le début du message (200 caractères au plus) | Centre de notifications du système | Celle du système | Par l’agent ou par le système |
 | Journaux du moteur : erreurs et étapes, parfois l’identifiant d’un salon. Ni jeton, ni clé, ni texte de message | Sortie standard (Mac, Windows), journal du système (iPhone), logcat (Android) | Celle du système | Selon le système |
+| Pièces jointes enregistrées (#144) | Dossier Téléchargements, marquées comme venues d’Internet | Aucune | Restent après la déconnexion : c’est à l’agent de les supprimer |
+| Mac : historique des quarantaines de macOS, avec la date, l’application et le type de chaque pièce jointe enregistrée, sans nom de fichier ni adresse | Base `QuarantineEventsV2` du système | Celle du système | Par le système |
 
 « Mes fils » contient le début de messages déchiffrés. Cette liste n’est jamais écrite sur le disque.
 

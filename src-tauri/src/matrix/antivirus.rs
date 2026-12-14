@@ -251,7 +251,8 @@ fn safe_name(name: &str) -> String {
 /// Caractère de mise en forme invisible (catégorie Unicode Cf, Unicode 16) :
 /// sens d'écriture (U+200E, U+202A à U+202E, U+2066 à U+2069…), espaces sans
 /// chasse, marques. Les navigateurs les retirent aussi des noms de fichiers
-/// téléchargés.
+/// téléchargés. S'y ajoutent les séparateurs de ligne et de paragraphe (U+2028,
+/// U+2029), qui couperaient un nom en deux lignes.
 fn is_format(c: char) -> bool {
     matches!(
         c as u32,
@@ -264,6 +265,7 @@ fn is_format(c: char) -> bool {
             | 0x08E2
             | 0x180E
             | 0x200B..=0x200F
+            | 0x2028..=0x2029
             | 0x202A..=0x202E
             | 0x2060..=0x2064
             | 0x2066..=0x206F
@@ -642,6 +644,7 @@ mod tests {
         assert_eq!(safe_name("rapport\u{202E}fdp.exe"), "rapport_fdp.exe");
         assert_eq!(safe_name("photo\u{2067}gpj.\u{2069}app"), "photo_gpj._app");
         assert_eq!(safe_name("note\u{200F}\u{200B}\u{FEFF}.txt"), "note___.txt");
+        assert_eq!(safe_name("rapport\u{2028}final\u{2029}.pdf"), "rapport_final_.pdf");
         assert_eq!(safe_name("nul.txt"), "_nul.txt");
         assert_eq!(safe_name("COM1"), "_COM1");
         assert_eq!(safe_name("  "), "fichier");
@@ -649,11 +652,12 @@ mod tests {
 
     #[test]
     fn format_characters() {
-        // Ceux qui changent le sens d'écriture, tous.
+        // Ceux qui changent le sens d'écriture, tous, et les séparateurs de ligne et de paragraphe.
         let bidi = ['\u{061C}', '\u{200E}', '\u{200F}']
             .into_iter()
             .chain('\u{202A}'..='\u{202E}')
-            .chain('\u{2066}'..='\u{2069}');
+            .chain('\u{2066}'..='\u{2069}')
+            .chain(['\u{2028}', '\u{2029}']);
         for c in bidi {
             assert!(is_format(c), "U+{:04X}", c as u32);
         }
