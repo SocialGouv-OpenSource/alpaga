@@ -4,7 +4,7 @@
 
 import { useMemo, useSyncExternalStore } from "react";
 import { recentEmoji, rememberEmoji } from "./emoji";
-import { frenchList } from "./format";
+import { frenchList, needsIsolation, stripBidiControls } from "./format";
 import { react, type State } from "./store";
 import type { Message, Reaction, ReactionSender } from "./types";
 
@@ -42,6 +42,17 @@ export function reactors(r: Reaction, me: string | null): { others: ReactionSend
 const count = (n: number, one: string, many: string) => `${n}\u00a0${n > 1 ? many : one}`;
 
 /**
+ * Un nom dans la phrase (#379). L’infobulle est du texte brut, sans `<bdi>` : le nom perd
+ * ses contrôles du sens d’écriture, puis il est isolé (U+2068 à U+2069) s’il peut encore
+ * déranger l’ordre de la phrase (lettres arabes, hébraïques…). Vide une fois nettoyé, il
+ * laisse la place à l’identifiant.
+ */
+function inSentence(sender: ReactionSender): string {
+  const name = stripBidiControls(sender.name).trim() || sender.userId;
+  return needsIsolation(name) ? `\u2068${name}\u2069` : name;
+}
+
+/**
  * Noms dans la phrase, au plus. Au-delà, l’infobulle serait trop haute, et le lecteur
  * d’écran lirait tous les noms à chaque focus sur la réaction. La feuille du téléphone
  * garde la liste entière.
@@ -54,7 +65,7 @@ const NAMED = 10;
  */
 export function reactorsText(r: Reaction, me: string | null): string {
   const { others, mine, unnamed } = reactors(r, me);
-  const items = others.slice(0, NAMED).map((s) => s.name);
+  const items = others.slice(0, NAMED).map(inSentence);
   if (mine) items.push("vous");
   // « et 12 autres » après des noms ; « 3 personnes » si le moteur n’en nomme aucune.
   const rest = unnamed + Math.max(0, others.length - NAMED);
