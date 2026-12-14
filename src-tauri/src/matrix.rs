@@ -107,6 +107,8 @@ mod sending;
 mod session_tests;
 mod sso;
 pub(crate) mod threads;
+#[cfg(test)]
+mod threads_tests;
 
 use host::Host;
 

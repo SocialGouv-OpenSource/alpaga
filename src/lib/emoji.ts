@@ -4,6 +4,7 @@
 // s’afficheraient en carrés vides (sous Windows 10, par exemple), sont écartés.
 
 import type { CompactEmoji } from "emojibase";
+import { inCode } from "./emoticones";
 import { fold } from "./format";
 
 export interface Emoji {
@@ -73,11 +74,18 @@ function score(e: Emoji, term: string): number {
   return e.tags.some((w) => w.startsWith(term)) ? 1 : 0;
 }
 
+/** Les plus courants dans une messagerie : à égalité, ils passent devant (« coeur » : ❤️ d’abord). */
+export const COMMON_EMOJI: readonly string[] = [
+  "👍", "❤️", "😂", "🙂", "😀", "😊", "😉", "😅", "🎉", "🙏",
+  "👏", "😢", "🔥", "✅", "👀", "💯", "🤔", "😍", "👋", "🚀",
+];
+
 /**
  * Les emoji dont chaque mot cherché commence un mot du nom, un mot-clé ou un code : les meilleurs
- * d’abord, puis, à égalité, les plus anciens, souvent les plus connus (« pouce » : 👍 avant 🤏).
+ * d’abord. À égalité, ceux de `preferred` (les récents, puis les courants), puis les plus anciens,
+ * souvent les plus connus (« pouce » : 👍 avant 🤏).
  */
-export function searchEmoji(list: readonly Emoji[], query: string, limit = 135): Emoji[] {
+export function searchEmoji(list: readonly Emoji[], query: string, limit = 135, preferred: readonly string[] = []): Emoji[] {
   const terms = searchFold(query.replace(/:/g, " ")).split(/\s+/).filter(Boolean);
   if (!terms.length) return [];
   const found: { e: Emoji; points: number; at: number }[] = [];
@@ -90,10 +98,47 @@ export function searchEmoji(list: readonly Emoji[], query: string, limit = 135):
     }
     found.push({ e, points, at });
   });
+  const rank = new Map<string, number>();
+  preferred.forEach((unicode, i) => {
+    if (!rank.has(unicode)) rank.set(unicode, i);
+  });
+  const first = (e: Emoji) => rank.get(e.unicode) ?? preferred.length;
   return found
-    .sort((a, b) => b.points - a.points || a.e.version - b.e.version || a.at - b.at)
+    .sort((a, b) => b.points - a.points || first(a.e) - first(b.e) || a.e.version - b.e.version || a.at - b.at)
     .slice(0, limit)
     .map((f) => f.e);
+}
+
+/** Devant le deux-points d’un code : rien, un blanc ou une ouverture (« (:smile »). */
+const TYPING = /(?:^|[\s([{«"“])(:([\p{L}\p{N}_+-]{2,40}))$/u;
+const COMPLETE = /(?:^|[\s([{«"“]):([\p{L}\p{N}_+-]+):$/u;
+
+/**
+ * Code « :nom: » en cours de frappe, comme dans Mattermost (#286) : un deux-points en début
+ * de mot, puis deux lettres au moins (« :po »). Jamais dans du code, dans une heure
+ * (« 10:30 ») ni dans une adresse (« https:// »).
+ */
+export function emojiQuery(text: string, cursor: number): { start: number; query: string } | null {
+  const found = TYPING.exec(text.slice(0, cursor));
+  if (!found) return null;
+  const start = cursor - found[1].length;
+  return inCode(text, start) ? null : { start, query: found[2] };
+}
+
+const byCode = new WeakMap<readonly Emoji[], Map<string, Emoji>>();
+
+/** Le code complet qui finit juste avant `end` (« :thumbsup: »), s’il est connu, en début de mot et hors du code. */
+export function emojiCodeBefore(text: string, end: number, list: readonly Emoji[]): { start: number; emoji: Emoji } | null {
+  const found = COMPLETE.exec(text.slice(0, end));
+  if (!found) return null;
+  let index = byCode.get(list);
+  if (!index) {
+    index = new Map(list.flatMap((e) => e.codes.map((code) => [code.toLowerCase(), e] as const)));
+    byCode.set(list, index);
+  }
+  const emoji = index.get(found[1].toLowerCase());
+  const start = end - found[1].length - 2;
+  return emoji && !inCode(text, start) ? { start, emoji } : null;
 }
 
 const RECENTS_KEY = "alpaga.emojiRecents";

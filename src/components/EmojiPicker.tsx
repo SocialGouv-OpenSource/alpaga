@@ -4,7 +4,7 @@
 // Chargé à la première ouverture seulement, comme sa liste d’emoji.
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { GROUPS, loadEmoji, recentEmoji, rememberEmoji, searchEmoji, type Emoji } from "../lib/emoji";
+import { COMMON_EMOJI, GROUPS, loadEmoji, recentEmoji, rememberEmoji, searchEmoji, type Emoji } from "../lib/emoji";
 import { plural } from "../lib/format";
 import { IS_MOBILE } from "../mobile/platform";
 import { IconSearch } from "./icons";
@@ -73,7 +73,7 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji" }: Props) {
 
   const sections = useMemo<Section[]>(() => {
     if (!all) return [];
-    if (query.trim()) return [{ key: "found", name: "Résultats", items: searchEmoji(all, query) }];
+    if (query.trim()) return [{ key: "found", name: "Résultats", items: searchEmoji(all, query, undefined, [...recents, ...COMMON_EMOJI]) }];
     const byUnicode = new Map(all.map((e) => [e.unicode, e]));
     const recent = recents.flatMap((u) => byUnicode.get(u) ?? []);
     return [

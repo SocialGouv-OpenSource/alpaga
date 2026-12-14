@@ -3679,3 +3679,16 @@ html.mobile .mention-hint {
   font-size: 12px;
   color: var(--muted);
 }
+
+/* Suggestions d’emojis pendant un code « :nom: » (#286) : la liste des mentions, l’emoji à la
+   place de l’image de la personne. */
+.emoji-suggest-char {
+  flex: none;
+  width: 24px;
+  font-size: 20px;
+  line-height: 1;
+  text-align: center;
+}
+.emoji-suggest .mention-name::first-letter {
+  text-transform: uppercase;
+}
