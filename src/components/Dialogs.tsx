@@ -36,6 +36,7 @@ import {
   searchPeople,
   selectTeam,
   sendTestNotification,
+  setEmoticons,
   setPinned,
   shareLink,
   teamLabel,
@@ -977,6 +978,7 @@ const THEMES: { id: ThemeChoice; name: string }[] = [
 /** Apparence : thème clair, sombre ou celui du système, propre à cet appareil. */
 export function AppearanceDialog() {
   const [choice, setChoice] = useState(themeChoice);
+  const emoticons = useStore((s) => s.emoticons);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1009,6 +1011,17 @@ export function AppearanceDialog() {
             « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
             y compris quand il change au fil de la journée.
           </p>
+          <label className={`choice${emoticons ? " on" : ""}`}>
+            <input type="checkbox" checked={emoticons} onChange={(e) => setEmoticons(e.target.checked)} />
+            <span>
+              <span className="choice-title">Transformer les émoticônes en emoji</span>
+              <span className="choice-desc">
+                <kbd>:)</kbd> devient 🙂 dès l’espace qui suit. De même <kbd>:(</kbd> <kbd>;)</kbd> <kbd>:D</kbd>{" "}
+                <kbd>:P</kbd> <kbd>8)</kbd> <kbd>{"<3"}</kbd> et <kbd>:'(</kbd>. Pour garder le texte tapé, effacez juste
+                après.
+              </span>
+            </span>
+          </label>
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-primary" onClick={closeModal}>
               Terminé

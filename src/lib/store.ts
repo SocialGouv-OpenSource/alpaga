@@ -187,6 +187,8 @@ export interface State {
   participatedLoading: boolean;
   /** Fils affichés : ceux où l’on a participé (par défaut) ou tous ceux connus. */
   threadsFilter: ThreadsFilter;
+  /** Raccourcis comme « :) » transformés en emoji pendant la saisie (#258). */
+  emoticons: boolean;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
 }
@@ -197,6 +199,7 @@ export type ThreadsFilter = "mine" | "all";
 const SAVED_KEY = "alpaga.saved";
 const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
+const EMOTICONS_KEY = "alpaga.emoticons";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -261,6 +264,7 @@ let state: State = {
   participated: [],
   participatedLoading: false,
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
+  emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   threadsRead: {},
 };
 
@@ -432,6 +436,11 @@ function newerThread(a: ThreadInfo | null, b: ThreadInfo | null): ThreadInfo | n
 export function setThreadsFilter(threadsFilter: ThreadsFilter) {
   setState({ threadsFilter });
   persist(THREADS_FILTER_KEY, threadsFilter);
+}
+
+export function setEmoticons(emoticons: boolean) {
+  setState({ emoticons });
+  persist(EMOTICONS_KEY, emoticons);
 }
 
 /**
