@@ -86,6 +86,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Nouveaux messages
 
 - [ ] Bureau : un canal lu sur Tchap web jusqu’à un message, puis trois messages du second compte. En ouvrant le canal, une ligne « Nouveaux messages » précède le premier des trois ; elle reste jusqu’à ce qu’on quitte le canal, et n’est plus là à la visite suivante (#358).
+- [ ] Un canal ouvert, puis Alpaga mis en arrière-plan (téléphone), sa fenêtre fermée ou Alpaga quitté (bureau) : sur Tchap web, la position lue du compte est au dernier message, et à la réouverture, la ligne « Nouveaux messages » ne revient pas au-dessus de messages déjà vus (#390).
 - [ ] Bureau : en lisant plus haut dans un canal, un message du second compte fait apparaître « ↓ 1 nouveau message » au-dessus de la zone de saisie ; le bouton ramène en bas (#358).
 - [ ] Liste des salons : un canal non lu montre son nombre de messages non lus dans une pastille grise, et une mention garde la pastille rouge. Une réponse de fil seule ne compte pas dans ce nombre (#358).
 - [ ] Mac et Windows, avec les installateurs de la version : la pastille de l’icône (Dock, barre des menus, barre des tâches) suit les non-lus sans se figer. Elle monte à l’arrivée d’un message du second compte, et baisse quand on le lit, aussi dans Tchap web. Après une déconnexion, elle revient à zéro et ne réapparaît pas (#372).

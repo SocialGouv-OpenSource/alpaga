@@ -338,3 +338,53 @@ async fn un_fil_n_a_pas_de_repere_et_le_fermer_n_avance_rien() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(fully_read_sent(&server).await, Vec::<String>::new(), "fermer un fil a avancé la position lue");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn en_arriere_plan_la_position_lue_du_canal_ouvert_avance_pas_celle_de_ses_fils() {
+    const ROOM: &str = "!ouvert:localhost";
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s1",
+            "rooms": { "join": {
+                ROOM: room(
+                    vec![
+                        message(OTHER, "$racine", 2, "Racine"),
+                        message(OTHER, "$deuxieme", 3, "Nouveau"),
+                        reply("$reponse", 4, "$racine"),
+                    ],
+                    2,
+                    vec![],
+                    vec![fully_read("$racine")],
+                ),
+            } },
+        }),
+    )
+    .await;
+    accept_fully_read(&server).await;
+    server.mock_room_relations().ok(RoomRelationsResponseTemplate::default()).mount().await;
+
+    // Le canal et un de ses fils sont ouverts ; l'app passe en arrière-plan (#390).
+    bench.service.clone().timeline_open(ROOM.to_owned(), None).await.unwrap();
+    timeline_with(&bench, ROOM, None, 2).await;
+    bench.service.clone().timeline_open(ROOM.to_owned(), Some("$racine".to_owned())).await.unwrap();
+    bench.service.advance_read_markers().await;
+
+    // Une seule position lue envoyée : celle du canal, jusqu'à son dernier message.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let sent = fully_read_sent(&server).await;
+        if !sent.is_empty() {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let sent = fully_read_sent(&server).await;
+            assert_eq!(sent.len(), 1, "positions envoyées : {sent:?}");
+            assert!(sent[0].ends_with("deuxieme"), "position envoyée : {}", sent[0]);
+            return;
+        }
+        assert!(Instant::now() < deadline, "la dernière position lue n'a pas avancé");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

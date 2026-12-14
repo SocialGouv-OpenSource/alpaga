@@ -23,7 +23,7 @@ mod storage;
 #[cfg(test)]
 mod typographie_tests;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use matrix::{MatrixService, compose::OutgoingMentions};
 use model::{Account, BrowseItem, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate, SessionState};
@@ -487,6 +487,13 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
                 window.state::<Arc<Alerts>>().closed_to_background();
+                advance_read_markers(window.app_handle());
+            }
+            // Téléphone : en arrière-plan (Android onPause, iOS), le canal
+            // ouvert est lu jusqu'ici (#390).
+            #[cfg(mobile)]
+            if let tauri::WindowEvent::Suspended = event {
+                advance_read_markers(window.app_handle());
             }
             // iPhone : en arrière-plan, ce qui précède est vu ; les messages
             // suivants attendent un réveil (`refresh.rs`).
@@ -561,6 +568,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")
         .run(|_app, _event| {
+            // En quittant Alpaga, le canal ouvert est lu jusqu'ici (#390) : deux
+            // secondes au plus, pour ne pas retenir la sortie sans réseau.
+            if let tauri::RunEvent::Exit = _event {
+                let service = _app.state::<Arc<MatrixService>>().inner().clone();
+                tauri::async_runtime::block_on(async move {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
+                });
+            }
             // Mac : un clic sur l'icône du Dock rouvre la fenêtre fermée.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
@@ -583,6 +598,12 @@ pub fn run() {
                 _ => {}
             }
         });
+}
+
+/// Les canaux ouverts : leur dernière position lue avance (#390), sans attendre.
+fn advance_read_markers(app: &AppHandle) {
+    let service = app.state::<Arc<MatrixService>>().inner().clone();
+    tauri::async_runtime::spawn(async move { service.advance_read_markers().await });
 }
 
 /// Android : fenêtre principale recréée pour une activité ouverte alors que le
