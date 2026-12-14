@@ -42,6 +42,8 @@ use tauri_plugin_notification::NotificationExt;
 #[cfg(desktop)]
 use crate::icons;
 use crate::model::{NotifyMode, RoomsUpdate};
+// Caractères invisibles et contrôles du sens d'écriture : une seule liste (#448).
+use crate::texte::{invisible, is_direction_control};
 
 #[cfg(desktop)]
 const TRAY: &str = "main";
@@ -730,12 +732,6 @@ fn clean(body: &str) -> String {
     if text.chars().count() > 200 { format!("{}…", text.chars().take(199).collect::<String>()) } else { text }
 }
 
-/// Caractère qui marque, force ou isole le sens d'écriture : U+061C, U+200E,
-/// U+200F, U+202A à U+202E et U+2066 à U+2069 (#334).
-fn is_direction_control(c: char) -> bool {
-    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-}
-
 /// Le texte sans ses caractères de contrôle du sens d'écriture. Une
 /// notification du système ne sait pas isoler un morceau de son texte : venus
 /// d'un nom, d'un salon ou d'un message, ces caractères y mettraient le reste
@@ -776,38 +772,6 @@ fn compose_invite(inviter: &str, room: &str, direct: bool, space: bool) -> (Stri
 /// pourrait s'en servir pour se cacher.
 pub(crate) fn readable(name: &str) -> bool {
     name.chars().any(|c| !invisible(c))
-}
-
-/// Caractère qui ne s'affiche pas, ou seulement comme un blanc : espaces,
-/// contrôles du sens d'écriture, caractères « Default_Ignorable_Code_Point »
-/// d'Unicode (U+200B, U+2060, U+FEFF…), et ceux qui se dessinent comme un
-/// blanc (U+3164, U+115F, U+1160, U+FFA0, U+2800).
-fn invisible(c: char) -> bool {
-    c.is_whitespace()
-        || is_direction_control(c)
-        || matches!(
-            c,
-            // Default_Ignorable_Code_Point (Unicode 16, DerivedCoreProperties.txt).
-            '\u{00AD}'
-                | '\u{034F}'
-                | '\u{061C}'
-                | '\u{115F}'..='\u{1160}'
-                | '\u{17B4}'..='\u{17B5}'
-                | '\u{180B}'..='\u{180F}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'..='\u{206F}'
-                | '\u{3164}'
-                | '\u{FE00}'..='\u{FE0F}'
-                | '\u{FEFF}'
-                | '\u{FFA0}'
-                | '\u{FFF0}'..='\u{FFF8}'
-                | '\u{1BCA0}'..='\u{1BCA3}'
-                | '\u{1D173}'..='\u{1D17A}'
-                | '\u{E0000}'..='\u{E0FFF}'
-                // Blancs dessinés : remplissage de hangeul, braille vide.
-                | '\u{2800}'
-        )
 }
 
 /// Libellés neutres d'un lieu sans nom lisible (#381).
