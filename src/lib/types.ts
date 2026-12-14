@@ -80,10 +80,18 @@ export interface RoomsUpdate {
   sectionOrder: string[];
 }
 
+/** Une personne qui a réagi à un message. */
+export interface ReactionSender {
+  userId: string;
+  name: string;
+}
+
 export interface Reaction {
   key: string;
   count: number;
   mine: boolean;
+  /** Qui a réagi, de la première à la dernière réaction, vous compris. Au-delà des 50 premières, `count` dit combien d’autres. */
+  senders: ReactionSender[];
 }
 
 export interface ThreadInfo {

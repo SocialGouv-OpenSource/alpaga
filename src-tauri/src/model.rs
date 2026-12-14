@@ -139,12 +139,24 @@ pub struct RoomsUpdate {
     pub section_order: Vec<String>,
 }
 
+/// Réaction sous un message : un emoji, combien de personnes l'ont mis, si
+/// l'utilisateur en fait partie, et qui.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Reaction {
     pub key: String,
     pub count: usize,
     pub mine: bool,
+    /// Qui a réagi, de la première à la dernière réaction, utilisateur compris.
+    /// Au-delà des premières, `count` dit combien d'autres.
+    pub senders: Vec<ReactionSender>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionSender {
+    pub user_id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Serialize)]

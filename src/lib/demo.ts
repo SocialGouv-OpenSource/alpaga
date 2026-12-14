@@ -17,6 +17,7 @@ import type {
   ParticipatedThread,
   Person,
   Placement,
+  ReactionSender,
   RoomSettings,
   SavedMessage,
   Section,
@@ -238,6 +239,14 @@ function todayAt(hhmm: string): number {
   return d.getTime();
 }
 
+/** Personnes de la démo qui ont réagi à un message : les premières de la liste, sauf l’auteur et vous. */
+function demoSenders(author: string, count: number): ReactionSender[] {
+  return Object.keys(PEOPLE)
+    .filter((who) => who !== "me" && who !== author)
+    .slice(0, count)
+    .map((who) => ({ userId: `@${who}:demo`, name: PEOPLE[who] }));
+}
+
 function message(id: string, who: string, at: string, body: string, reactions: [string, number][] = []): Message {
   return {
     id,
@@ -253,7 +262,7 @@ function message(id: string, who: string, at: string, body: string, reactions: [
     own: who === "me",
     highlighted: body.includes("@vous") || body.includes("@room"),
     edited: false,
-    reactions: reactions.map(([key, count]) => ({ key, count, mine: false })),
+    reactions: reactions.map(([key, count]) => ({ key, count, mine: false, senders: demoSenders(who, count) })),
     thread: null,
     sendState: null,
     readers: [],
@@ -644,12 +653,20 @@ export function createDemoBackend(): Backend {
       const target = findMessage(roomId, eventId);
       if (!target) return;
       const existing = target.reactions.find((r) => r.key === key);
-      if (!existing) target.reactions = [...target.reactions, { key, count: 1, mine: true }];
+      const me = { userId: ME, name: PEOPLE.me };
+      if (!existing) target.reactions = [...target.reactions, { key, count: 1, mine: true, senders: [me] }];
       else if (existing.mine)
         target.reactions = target.reactions
-          .map((r) => (r.key === key ? { ...r, count: r.count - 1, mine: false } : r))
+          .map((r) =>
+            r.key === key
+              ? { ...r, count: r.count - 1, mine: false, senders: r.senders.filter((s) => s.userId !== ME) }
+              : r,
+          )
           .filter((r) => r.count > 0);
-      else target.reactions = target.reactions.map((r) => (r.key === key ? { ...r, count: r.count + 1, mine: true } : r));
+      else
+        target.reactions = target.reactions.map((r) =>
+          r.key === key ? { ...r, count: r.count + 1, mine: true, senders: [...r.senders, me] } : r,
+        );
       later(() => {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
