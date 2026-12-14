@@ -1,0 +1,272 @@
+//! Journal du bureau dans un fichier (#345). Une version installée écrit sa
+//! sortie standard dans le vide (sur Mac, `/dev/null`) : sans ce fichier, un
+//! incident comme #253 ne laisse aucune trace.
+//!
+//! - **Où** : le dossier des journaux de l'app selon Tauri. Mac :
+//!   `~/Library/Logs/fr.gouv.social.alpaga/`, lisible dans l'app Console ;
+//!   Windows et Linux : `<données locales>/fr.gouv.social.alpaga/logs/`.
+//! - **Combien** : deux fichiers au plus, `alpaga.log` et le précédent,
+//!   `alpaga.1.log`. Au-delà de 5 Mo, le fichier courant devient le précédent,
+//!   au lancement comme en cours de route. Restent donc toujours les 5 à 10
+//!   derniers Mo, même pour une app ouverte des semaines.
+//! - **Quoi** : les mêmes lignes que la sortie standard, sans couleurs. Ni
+//!   jeton, ni clé, ni texte de message, mais des identifiants de salons, et
+//!   parfois de personnes (`docs/donnees-personnelles.md`).
+//! - **Jusqu'à quand** : effacé à la déconnexion, avec la base locale.
+//!
+//! Le téléphone garde ses journaux du système (journal d'iOS, logcat) : ce
+//! module n'est compilé que pour le bureau.
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
+};
+
+/// Fichier courant, et le précédent.
+pub const FILE: &str = "alpaga.log";
+pub const PREVIOUS: &str = "alpaga.1.log";
+
+/// Taille au-delà de laquelle le fichier courant devient le précédent.
+pub const MAX_SIZE: u64 = 5 * 1024 * 1024;
+
+/// Le journal de l'app, pour l'effacer à la déconnexion.
+static JOURNAL: OnceLock<Arc<LogFile>> = OnceLock::new();
+
+/// Le fichier du journal : l'écriture (par `tracing`) et l'effacement passent
+/// par le même verrou.
+pub struct LogFile {
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    dir: PathBuf,
+    max_size: u64,
+    /// Fermé le temps d'un renommage : sous Windows, un fichier ouvert ne se
+    /// renomme pas. Sans fichier, les lignes sont perdues, sans erreur.
+    file: Option<File>,
+    size: u64,
+}
+
+impl LogFile {
+    /// Ouvre le journal du dossier, après avoir passé en précédent un fichier
+    /// courant déjà trop gros.
+    pub fn open(dir: &Path, max_size: u64) -> io::Result<Self> {
+        fs::create_dir_all(dir)?;
+        let mut inner = Inner { dir: dir.to_owned(), max_size, file: None, size: 0 };
+        if fs::metadata(dir.join(FILE)).is_ok_and(|meta| meta.len() >= max_size) {
+            inner.rotate();
+        } else {
+            inner.open_current()?;
+        }
+        if inner.file.is_none() {
+            inner.open_current()?;
+        }
+        Ok(Self { inner: Mutex::new(inner) })
+    }
+
+    /// Efface le journal : le précédent disparaît, et le courant repart vide.
+    pub fn clear(&self) -> io::Result<()> {
+        let mut inner = self.lock();
+        inner.file = None;
+        let mut result = Ok(());
+        for name in [PREVIOUS, FILE] {
+            match fs::remove_file(inner.dir.join(name)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => result = Err(e),
+                _ => {}
+            }
+        }
+        // Rouvert dans tous les cas : la suite de la session s'écrit.
+        inner.open_current().and(result)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        // Une écriture interrompue ne doit pas couper le journal pour de bon.
+        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Inner {
+    /// Ouvre le fichier courant, en ajout.
+    fn open_current(&mut self) -> io::Result<()> {
+        let file = OpenOptions::new().create(true).append(true).open(self.dir.join(FILE))?;
+        self.size = file.metadata()?.len();
+        self.file = Some(file);
+        Ok(())
+    }
+
+    /// Le fichier courant devient le précédent, et un nouveau commence. En cas
+    /// d'échec, on continue dans le même plutôt que de perdre les lignes : la
+    /// prochaine ligne réessaiera.
+    fn rotate(&mut self) {
+        self.file = None;
+        let _ = fs::rename(self.dir.join(FILE), self.dir.join(PREVIOUS));
+        let _ = self.open_current();
+    }
+
+    fn write(&mut self, line: &[u8]) -> io::Result<()> {
+        if self.file.is_none() {
+            // Fermé par un échec : on réessaie d'ouvrir.
+            let _ = self.open_current();
+        } else if self.size > 0 && self.size + line.len() as u64 > self.max_size {
+            self.rotate();
+        }
+        let Some(file) = self.file.as_mut() else { return Ok(()) };
+        file.write_all(line)?;
+        self.size += line.len() as u64;
+        Ok(())
+    }
+}
+
+/// Une ligne de `tracing`, écrite d'un seul tenant sous le verrou.
+impl Write for &LogFile {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.lock().write(buf)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self.lock().file.as_mut() {
+            Some(file) => file.flush(),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Journaux du bureau : la sortie standard, et le fichier du dossier `dir`
+/// s'il s'ouvre.
+pub fn init(filter: tracing_subscriber::EnvFilter, dir: Option<PathBuf>) {
+    use tracing_subscriber::{fmt, prelude::*};
+
+    let opened = dir.map(|dir| LogFile::open(&dir, MAX_SIZE).map(Arc::new).map_err(|e| (dir, e)));
+    let file = match &opened {
+        Some(Ok(journal)) => {
+            let _ = JOURNAL.set(journal.clone());
+            Some(fmt::layer().with_ansi(false).with_writer(journal.clone()))
+        }
+        _ => None,
+    };
+    tracing_subscriber::registry().with(filter).with(fmt::layer()).with(file).init();
+    match opened {
+        Some(Err((dir, e))) => tracing::warn!("journal impossible à ouvrir dans {} : {e}", dir.display()),
+        None => tracing::warn!("dossier des journaux introuvable : journal sur la sortie standard seulement"),
+        Some(Ok(_)) => {}
+    }
+}
+
+/// Efface le journal à la fin d'une session (déconnexion, ou session fermée
+/// par le serveur). Sans journal en fichier (essais), rien.
+pub fn clear() {
+    if let Some(journal) = JOURNAL.get()
+        && let Err(e) = journal.clear()
+    {
+        tracing::warn!("journal impossible à effacer : {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::random_hex;
+
+    /// Un dossier neuf, supprimé à la fin de l'essai.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new() -> Self {
+            Self(std::env::temp_dir().join(format!("alpaga-journal-{}", random_hex(8).unwrap())))
+        }
+
+        fn read(&self, name: &str) -> Option<String> {
+            fs::read_to_string(self.0.join(name)).ok()
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn line(journal: &LogFile, text: &str) {
+        (&*journal).write_all(format!("{text}\n").as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn rotation_au_lancement() {
+        let dir = Dir::new();
+        fs::create_dir_all(&dir.0).unwrap();
+        fs::write(dir.0.join(PREVIOUS), "très ancien\n").unwrap();
+        fs::write(dir.0.join(FILE), "x".repeat(120)).unwrap();
+
+        let journal = LogFile::open(&dir.0, 100).unwrap();
+        line(&journal, "nouveau lancement");
+        assert_eq!(dir.read(PREVIOUS).unwrap(), "x".repeat(120), "le trop gros devient le précédent");
+        assert_eq!(dir.read(FILE).unwrap(), "nouveau lancement\n");
+
+        // Sous la limite, le fichier courant continue.
+        drop(journal);
+        let journal = LogFile::open(&dir.0, 100).unwrap();
+        line(&journal, "relance");
+        assert_eq!(dir.read(FILE).unwrap(), "nouveau lancement\nrelance\n");
+        assert_eq!(dir.read(PREVIOUS).unwrap(), "x".repeat(120));
+    }
+
+    #[test]
+    fn rotation_en_cours_de_route() {
+        let dir = Dir::new();
+        let journal = LogFile::open(&dir.0, 100).unwrap();
+        for i in 0..30 {
+            line(&journal, &format!("ligne {i:02} du journal"));
+        }
+        let current = dir.read(FILE).unwrap();
+        let previous = dir.read(PREVIOUS).unwrap();
+        // 30 lignes de 20 octets : jamais plus de 100 octets par fichier, et
+        // les dernières lignes toujours là, dans l'ordre.
+        assert!(current.len() <= 100 && previous.len() <= 100, "{current:?} {previous:?}");
+        assert!(current.ends_with("ligne 29 du journal\n"), "{current:?}");
+        let kept: Vec<&str> = previous.lines().chain(current.lines()).collect();
+        let expected: Vec<String> = (30 - kept.len()..30).map(|i| format!("ligne {i:02} du journal")).collect();
+        assert_eq!(kept, expected);
+        assert!(kept.len() >= 10, "{kept:?}");
+    }
+
+    #[test]
+    fn effacement() {
+        let dir = Dir::new();
+        let journal = LogFile::open(&dir.0, 100).unwrap();
+        for i in 0..10 {
+            line(&journal, &format!("ligne {i:02} du journal"));
+        }
+        assert!(dir.read(PREVIOUS).is_some());
+
+        journal.clear().unwrap();
+        assert_eq!(dir.read(PREVIOUS), None);
+        assert_eq!(dir.read(FILE).unwrap(), "");
+        line(&journal, "après la déconnexion");
+        assert_eq!(dir.read(FILE).unwrap(), "après la déconnexion\n");
+        // Deux fois de suite : rien à effacer, pas d'erreur.
+        journal.clear().unwrap();
+        journal.clear().unwrap();
+    }
+
+    /// Les lignes de `tracing` arrivent dans le fichier, sans les codes de couleur.
+    #[test]
+    fn lignes_de_tracing() {
+        use tracing_subscriber::fmt;
+
+        let dir = Dir::new();
+        let journal = Arc::new(LogFile::open(&dir.0, MAX_SIZE).unwrap());
+        let subscriber = fmt().with_ansi(false).with_writer(journal.clone()).finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!("synchronisation : en marche");
+            tracing::warn!(salon = "!canal:exemple.test", "réglage illisible");
+        });
+        let written = dir.read(FILE).unwrap();
+        assert_eq!(written.lines().count(), 2, "{written}");
+        assert!(written.lines().next().unwrap().ends_with("synchronisation : en marche"), "{written}");
+        assert!(written.contains("WARN") && written.contains("réglage illisible"), "{written}");
+        assert!(!written.contains('\u{1b}'), "codes de couleur : {written:?}");
+    }
+}

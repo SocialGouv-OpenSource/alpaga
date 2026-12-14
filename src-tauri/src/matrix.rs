@@ -1056,6 +1056,14 @@ impl MatrixService {
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
+        // Le journal du bureau part avec la session (#345) : il note des
+        // identifiants de salons, parfois de personnes.
+        #[cfg(desktop)]
+        {
+            crate::logs::clear();
+            let cause = if server_logout { "déconnexion" } else { "session fermée par le serveur" };
+            tracing::info!("fin de session ({cause}) : journal effacé");
+        }
         self.logged_out(error);
     }
 

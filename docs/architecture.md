@@ -47,6 +47,7 @@ flowchart LR
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element web. |
 | `appearance.rs` | iPhone : la fenêtre suit le thème choisi dans Alpaga (`overrideUserInterfaceStyle` sur la fenêtre UIKit), barre d’état et clavier compris. Sans effet ailleurs ; Android règle sa barre d’état dans `MainActivity.kt`. |
 | `icons.rs` | Petites icônes dessinées à la volée (pastille de la barre des tâches de Windows, icône de la barre des menus du Mac). Bureau seulement. |
+| `logs.rs` | Journal du bureau dans un fichier : dossier des journaux de l’app, deux fichiers de 5 Mo au plus, effacés à la déconnexion (#345). Bureau seulement. |
 
 ### Synchronisation
 
@@ -111,7 +112,15 @@ Ce que l’interface garde sur l’appareil, dans le stockage local de la WebVie
 
 ## Journaux
 
-Le moteur écrit ses journaux avec `tracing`, au niveau `alpaga_lib=info,matrix_sdk=warn` (variable `RUST_LOG` pour changer). Ils ne contiennent ni jeton, ni clé, ni texte de message. Sur Mac et Windows, ils vont sur la sortie standard, visible en développement ; sur iOS, dans le journal du système ; sur Android, dans logcat (`adb logcat -s alpaga`).
+Le moteur écrit ses journaux avec `tracing`, au niveau `alpaga_lib=info,matrix_sdk=warn` (variable `RUST_LOG` pour changer). Ils ne contiennent ni jeton, ni clé, ni texte de message. Sur iOS, ils vont dans le journal du système ; sur Android, dans logcat (`adb logcat -s alpaga`).
+
+Sur le bureau, ils vont sur la sortie standard, visible en développement, et dans un fichier (#345, `logs.rs`) : une version installée écrit sa sortie standard dans le vide.
+- **Où** : `alpaga.log`, dans le dossier des journaux de l’app. Sur Mac, `~/Library/Logs/fr.gouv.social.alpaga/`, lisible dans l’app Console ; sous Windows et Linux, `fr.gouv.social.alpaga/logs/` dans le dossier des données locales.
+- **Taille** : au-delà de 5 Mo, au lancement comme en cours de route, le fichier devient `alpaga.1.log` et un nouveau commence. Il reste donc au plus deux fichiers, avec les 5 à 10 derniers Mo.
+- **Effacement** : à la déconnexion, et quand le serveur ferme la session. Une seule ligne reste alors, qui note la fin de session.
+- **Synchronisation** : chaque changement d’état y laisse une ligne d’information (« synchronisation : en marche », « hors ligne, en attente du serveur », « à l’arrêt »…). Un incident comme #253 s’y lit sans relancer l’app.
+
+Pour plus de détails sur une version installée, il faut la quitter, puis la relancer depuis un terminal avec `RUST_LOG` : par exemple, sur Mac, `RUST_LOG="alpaga_lib=debug,matrix_sdk_ui::sync_service=debug,matrix_sdk::sliding_sync=debug,matrix_sdk=warn" /Applications/Alpaga.app/Contents/MacOS/alpaga`. Le fichier reçoit alors les mêmes lignes.
 
 ## Pour aller plus loin
 

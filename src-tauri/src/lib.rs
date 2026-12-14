@@ -9,6 +9,8 @@ mod appearance;
 mod backup;
 #[cfg(desktop)]
 mod icons;
+#[cfg(desktop)]
+mod logs;
 mod matrix;
 mod media;
 mod model;
@@ -379,9 +381,11 @@ fn init_android_tls() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Niveau par défaut des journaux, que la variable RUST_LOG remplace.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("alpaga_lib=info,matrix_sdk=warn"));
-    #[cfg(not(target_os = "android"))]
+    // iPhone : la sortie standard va dans le journal du système.
+    #[cfg(target_os = "ios")]
     tracing_subscriber::fmt().with_env_filter(filter).init();
     // Android : la sortie standard n'est lue par personne ; les journaux vont dans logcat.
     #[cfg(target_os = "android")]
@@ -404,7 +408,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
-        .setup(|app| {
+        .setup(move |app| {
+            // Bureau : la sortie standard, et un fichier dans le dossier des
+            // journaux de l'app, connu seulement ici (#345, `logs.rs`).
+            #[cfg(desktop)]
+            logs::init(filter, app.path().app_log_dir().ok());
             main_window(app.handle())?;
             let alerts = Arc::new(Alerts::new(app.handle().clone()));
             app.manage(alerts.clone());
