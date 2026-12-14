@@ -14,6 +14,9 @@ use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send};
 use tauri::{AppHandle, Manager};
 
+/// `UIUserInterfaceIdiomPad` : un iPad, où la feuille s'ouvre dans une bulle.
+const PAD: isize = 1;
+
 /// Point, taille et rectangle de CoreGraphics, pour placer la bulle de l'iPad.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -85,9 +88,13 @@ unsafe fn show(controller: *mut AnyObject, text: &CString, path: PathBuf) {
             let _ = fs::remove_file(&path);
             return;
         };
-        // iPad : la feuille s'ouvre dans une bulle, au milieu de la page, sans flèche.
+        // iPad : la feuille s'ouvre dans une bulle, au milieu de la page, sans
+        // flèche. Sur iPhone, rien à placer : sans source, iOS la présente d'en
+        // bas. Une bulle placée au milieu y sortait de l'écran (iOS 26 et plus).
+        let device: *mut AnyObject = msg_send![class!(UIDevice), currentDevice];
+        let idiom: isize = msg_send![device, userInterfaceIdiom];
         let popover: *mut AnyObject = msg_send![&*sheet, popoverPresentationController];
-        if !popover.is_null() {
+        if idiom == PAD && !popover.is_null() {
             let view: *mut AnyObject = msg_send![controller, view];
             let bounds: CGRect = msg_send![view, bounds];
             let middle = CGRect {
