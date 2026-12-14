@@ -132,6 +132,8 @@ export interface TimelineState {
   atStart: boolean;
   loading: boolean;
   error?: string;
+  /** Canal : premier message après la dernière position lue, s'il est chargé (#358, #366). */
+  readMarker?: string | null;
 }
 
 /** Messages épinglés d’un canal et droit d’en épingler. */
@@ -687,7 +689,10 @@ export function markCurrentRead() {
 function onTimeline(update: TimelineUpdate) {
   const key = tlKey(update.roomId, update.threadRoot);
   setState((s) => ({
-    timelines: { ...s.timelines, [key]: { items: update.items, atStart: update.atStart, loading: false } },
+    timelines: {
+      ...s.timelines,
+      [key]: { items: update.items, atStart: update.atStart, loading: false, readMarker: update.readMarker ?? null },
+    },
   }));
   if (!update.threadRoot && update.roomId === state.channelId && state.view === "channel" && document.hasFocus()) {
     markReadSoon(update.roomId);
@@ -1134,19 +1139,23 @@ export async function confirmDelete(): Promise<string | null> {
   return null;
 }
 
-const paginating = new Set<string>();
-export async function loadOlder(roomId: string, threadRoot: string | null) {
+/** Chargements d'historique en cours : un second appel attend la fin du premier. */
+const paginating = new Map<string, Promise<void>>();
+export function loadOlder(roomId: string, threadRoot: string | null): Promise<void> {
   const key = tlKey(roomId, threadRoot);
+  const running = paginating.get(key);
+  if (running) return running;
   const timeline = state.timelines[key];
-  if (!timeline || timeline.atStart || timeline.loading || paginating.has(key)) return;
-  paginating.add(key);
-  try {
-    if (await backend.timelinePaginate(roomId, threadRoot)) setTimeline(key, { atStart: true });
-  } catch (e) {
-    notify(errorText(e));
-  } finally {
-    paginating.delete(key);
-  }
+  if (!timeline || timeline.atStart || timeline.loading) return Promise.resolve();
+  const run = Promise.resolve()
+    .then(() => backend.timelinePaginate(roomId, threadRoot))
+    .then((atStart) => {
+      if (atStart) setTimeline(key, { atStart: true });
+    })
+    .catch((e) => notify(errorText(e)))
+    .finally(() => paginating.delete(key));
+  paginating.set(key, run);
+  return run;
 }
 
 const strip = (key: string) => key.replace(/️/g, "");
