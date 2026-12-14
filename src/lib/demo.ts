@@ -617,8 +617,13 @@ export function createDemoBackend(): Backend {
       return { canRedactOwn: true, canRedactOthers: admin };
     },
     savedList: async () => saved,
-    savedSet: async (list) => {
-      saved = list;
+    savedAdd: async (entry) => {
+      saved = [entry, ...saved.filter((x) => x.key !== entry.key)];
+      return saved;
+    },
+    savedRemove: async (key) => {
+      saved = saved.filter((x) => x.key !== key);
+      return saved;
     },
     // Rien à reprendre : l’ancienne liste était celle d’un compte, pas de la démo.
     savedImport: async () => saved,

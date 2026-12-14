@@ -543,13 +543,23 @@ impl MatrixService {
                 .await;
         }
         // Sections de la barre latérale : Tchap web les change dans les réglages
-        // du compte et dans les étiquettes des salons.
+        // du compte et dans les étiquettes des salons. Messages enregistrés : un
+        // autre appareil en ajoute ou en retire dans les données du compte (#26).
         let refresh = self.rooms_refresh.clone();
+        let service = Arc::downgrade(&self);
         client.add_event_handler(move |event: Raw<AnyGlobalAccountDataEvent>| {
             let refresh = refresh.clone();
+            let service = service.clone();
             async move {
-                if event.get_field::<String>("type").ok().flatten().as_deref() == Some(sections::SETTINGS_EVENT) {
-                    refresh.notify_one();
+                match event.get_field::<String>("type").ok().flatten().as_deref() {
+                    Some(sections::SETTINGS_EVENT) => refresh.notify_one(),
+                    Some(saved::SAVED_EVENT) => {
+                        // Hors du traitement de la synchronisation, qui attend les gestionnaires.
+                        if let Some(service) = service.upgrade() {
+                            tauri::async_runtime::spawn(service.saved_changed());
+                        }
+                    }
+                    _ => {}
                 }
             }
         });
