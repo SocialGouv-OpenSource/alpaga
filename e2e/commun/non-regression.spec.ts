@@ -150,8 +150,8 @@ test("#94 lien d'un fil, étroit : une seule ligne, pastille « Nouvelles répon
   const zone = await ouvrirCanal(page, isMobile, "équipe-produit");
   if (!isMobile) {
     // Le panneau de droite réduit la colonne des messages, comme un fil ouvert.
-    await page.getByRole("button", { name: "Rechercher dans les messages", exact: true }).click();
-    await expect(page.getByRole("complementary", { name: "Recherche" })).toBeVisible();
+    await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Mentions/ }).click();
+    await expect(page.getByRole("complementary", { name: "Mentions" })).toBeVisible();
   }
   const lien = zone.getByRole("button", { name: /^\d+ réponses?\s*Nouvelles réponses/ });
   await expect(lien).toBeVisible();
