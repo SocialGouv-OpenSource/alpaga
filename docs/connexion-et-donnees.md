@@ -12,7 +12,8 @@ Alpaga utilise la connexion SSO de Matrix (`m.login.sso`) : le mot de passe ne s
 4. Le navigateur du système ouvre cette page. L’agent s’y connecte comme le serveur le propose ; Alpaga ne voit rien de cette étape.
 5. À la fin, le serveur renvoie le navigateur vers `fr.gouv.social.alpaga://sso?state=…&loginToken=…`. Le système rouvre Alpaga par ce lien :
    - sur Mac, iOS et Android, grâce au schéma déclaré dans l’app (greffon `deep-link`) ;
-   - sous Windows, grâce à la base de registre (déclaration faite par l’installateur, et refaite à chaque lancement) ; l’instance déjà ouverte reçoit le lien par le greffon d’instance unique.
+   - sous Windows, grâce à la base de registre (déclaration faite par l’installateur, et refaite à chaque lancement) ; l’instance déjà ouverte reçoit le lien par le greffon d’instance unique ;
+   - sous Linux, grâce au fichier `.desktop` qui déclare le schéma (`x-scheme-handler`) : celui du paquet `.deb`, et une déclaration refaite à chaque lancement, qui sert aussi à l’AppImage. L’instance déjà ouverte reçoit le lien par le greffon d’instance unique, par D-Bus.
 6. Le moteur n’accepte que ce schéma, l’hôte `sso` et le code de la connexion en cours. Le code ne sert qu’une fois ; tout autre lien est ignoré. Le `loginToken` est alors échangé contre une session (`m.login.token`), sous le nom d’appareil « Alpaga (Mac) », « Alpaga (Windows) », etc., visible dans la liste des appareils de Tchap.
 7. La session est rangée (voir plus bas), puis la synchronisation démarre.
 
@@ -35,6 +36,7 @@ La session est un petit document JSON :
 | --- | --- |
 | Mac | Trousseau de session, élément `fr.gouv.social.alpaga` / `session`. Le moteur le lit d’abord sans fenêtre, ce qui suffit quand l’élément appartient à l’app. Sinon (élément créé par une autre version), macOS demande l’accès ; le moteur recrée alors l’élément au nom de l’app, reconnue à sa signature. La déconnexion le supprime sans le lire, donc sans fenêtre. |
 | Windows | Gestionnaire d’identification de Windows. |
+| Linux | Trousseau du bureau par Secret Service (GNOME Keyring, KWallet), élément `fr.gouv.social.alpaga` / `session`. L’échange avec le service est chiffré. Sans service Secret Service, la connexion échoue : la session n’est jamais écrite en clair. |
 | iOS | Trousseau d’iOS. |
 | Android | Fichier `session.enc` du dossier privé de l’app, chiffré (AES-256-GCM) par une clé du Keystore Android, qui ne sort pas du téléphone. Il est lisible par l’app seule (droits `0600`), et exclu des sauvegardes et des transferts entre téléphones. Une session enregistrée en clair (`session.json`) par une version précédente est chiffrée à la première ouverture. |
 
@@ -69,7 +71,7 @@ Quatre fichiers SQLite, dans `<données de l’app>/stores/<identifiant>/` :
 | `matrix-sdk-event-cache.sqlite3` | Messages déjà reçus |
 | `matrix-sdk-media.sqlite3` | Médias en cache, dont les vignettes d’avatars |
 
-Le dossier de données de l’app est `~/Library/Application Support/fr.gouv.social.alpaga/` sur Mac et `%APPDATA%\fr.gouv.social.alpaga\` sous Windows ; sur téléphone, le dossier privé de l’app.
+Le dossier de données de l’app est `~/Library/Application Support/fr.gouv.social.alpaga/` sur Mac, `%APPDATA%\fr.gouv.social.alpaga\` sous Windows et `~/.local/share/fr.gouv.social.alpaga/` sous Linux ; sur téléphone, le dossier privé de l’app.
 
 **Chiffrement.** matrix-sdk chiffre ces bases avec la phrase de passe de la session (`StoreCipher`, de `matrix-sdk-store-encryption`) :
 

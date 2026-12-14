@@ -23,7 +23,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Fonction | État |
 | --- | --- |
 | Connexion Tchap : page du serveur ouverte dans le navigateur, jamais de mot de passe dans l’app | ✅ |
-| Session gardée dans le trousseau (macOS) ou le gestionnaire d’identifiants (Windows) | ✅ |
+| Session gardée dans le trousseau (macOS), le gestionnaire d’identifiants (Windows) ou le trousseau du bureau par Secret Service (Linux) | ✅ |
 | Vérification de la session depuis un autre appareil (comparaison d’emojis) ou avec la clé de récupération | ✅ |
 | Équipes (espaces), canaux, messages directs, invitations, favoris, basse priorité | ✅ |
 | Sections personnelles de la barre latérale (créer, renommer, monter ou descendre, supprimer ; ranger un canal par son bouton « … » ou un clic droit), au format d’Element : les mêmes que dans Tchap web | ✅ |
@@ -38,8 +38,8 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
 | Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
-| Notifications système (Mac et Windows) : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal | ✅ |
-| Fenêtre fermée, Alpaga reste ouvert : pastille sur l’icône (Dock, barre des tâches) et icône dans la barre des menus (Mac) ou près de l’horloge (Windows) | ✅ |
+| Notifications système (Mac, Windows et Linux) : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal | ✅ |
+| Fenêtre fermée, Alpaga reste ouvert : pastille sur l’icône (Dock, barre des tâches, lanceur Linux selon le bureau) et icône dans la barre des menus (Mac), près de l’horloge (Windows) ou dans la zone de notification (Linux, avec un point quand un message attend) | ✅ |
 | Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
 | Thème clair, sombre ou celui du système (menu du compte, Apparence) ; sur Mac, barre de titre aux couleurs de l’application | ✅ |
 | Raccourcis d’emoji transformés pendant la saisie : `:)` devient 🙂, de même `:(` `;)` `:D` `:P` `8)` `<3` et `:'(` ; jamais dans du code ni au milieu d’un mot ; Retour arrière juste après garde le texte tapé ; réglage dans Apparence | ✅ |

@@ -5,7 +5,7 @@ Cette page dit ce qu’Alpaga protège, contre qui, et ce qui l’assure. Chaque
 - Les constats détaillés des revues de sécurité sont dans [securite.md](securite.md).
 - Les données traitées, et leurs limites, sont dans [donnees-personnelles.md](donnees-personnelles.md).
 
-**Périmètre.** La page couvre l’app de bureau (Mac, Windows) et l’app mobile (iPhone, Android). La passerelle des notifications push (#54) n’est pas encore dans main. Sa revue de sécurité est dans #41.
+**Périmètre.** La page couvre l’app de bureau (Mac, Windows, Linux) et l’app mobile (iPhone, Android). La passerelle des notifications push (#54) n’est pas encore dans main. Sa revue de sécurité est dans #41.
 
 ## Ce qu’Alpaga protège
 
@@ -88,6 +88,7 @@ Deux cas sortent de ce modèle :
     - dans le trousseau, sur Mac ;
     - dans le trousseau, sur iPhone. L’élément est partagé avec l’extension de notification de l’app. Il n’est lisible qu’après le premier déverrouillage du téléphone, et sur ce téléphone seulement (`AfterFirstUnlockThisDeviceOnly`) ;
     - dans le gestionnaire d’identification, sur Windows ;
+    - dans le trousseau du bureau, par Secret Service, sous Linux ;
     - dans un fichier chiffré par une clé du Keystore, sur Android.
   - La base locale du SDK est chiffrée avec une phrase de passe aléatoire de 256 bits, qui n’est gardée nulle part ailleurs.
 - **À relire.** `src-tauri/src/storage.rs`, et `build_client` dans `src-tauri/src/matrix.rs`.

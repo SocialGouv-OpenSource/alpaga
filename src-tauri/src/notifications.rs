@@ -51,7 +51,11 @@ const INVITE_GRACE: Duration = Duration::from_secs(15);
 
 #[cfg(target_os = "macos")]
 const SOUND: &str = "NSUserNotificationDefaultSoundName";
-#[cfg(not(target_os = "macos"))]
+/// Linux : nom de la spécification freedesktop des sons, joué par le service
+/// de notifications du bureau.
+#[cfg(target_os = "linux")]
+const SOUND: &str = "message-new-instant";
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const SOUND: &str = "Default";
 
 /// Réglages des notifications, propres à cet ordinateur.
@@ -336,8 +340,8 @@ impl Alerts {
     }
 
     /// Pastille : mentions et messages privés en attente.
-    // Linux, seulement pour les vérifications de la CI : aucune pastille après le `return`.
-    #[cfg_attr(not(any(target_os = "macos", windows)), allow(clippy::needless_return))]
+    // Téléphone : aucune pastille après le `return`.
+    #[cfg_attr(mobile, allow(clippy::needless_return))]
     pub fn set_badge(&self, count: u32) {
         let previous = self.badge.lock().unwrap().replace(count);
         if previous == Some(count) {
@@ -371,10 +375,27 @@ impl Alerts {
                 }
             }
         }
+        // Linux : le nombre sur l'icône du lanceur, là où le bureau le permet
+        // (API Unity : Ubuntu, KDE), et un point sur l'icône de la barre, dont
+        // l'info-bulle ne s'affiche pas.
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(window) = self.app.get_webview_window("main") {
+                let _ = window.set_badge_count((count > 0).then_some(i64::from(count)));
+            }
+            if let Some(tray) = self.app.tray_by_id(TRAY)
+                && (previous.unwrap_or(0) > 0) != (count > 0)
+            {
+                let base = tray_icon(&self.app);
+                let icon = if count > 0 { icons::with_dot(&base) } else { base };
+                let _ = tray.set_icon(Some(icon));
+            }
+        }
     }
 }
 
-/// Icône près de l'horloge (Windows) ou dans la barre des menus (Mac).
+/// Icône près de l'horloge (Windows), dans la barre des menus (Mac) ou dans
+/// la zone de notification du bureau (Linux).
 #[cfg(desktop)]
 pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Ouvrir Alpaga", true, None::<&str>)?;
