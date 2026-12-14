@@ -2270,6 +2270,28 @@ impl MatrixService {
         Ok(())
     }
 
+    /// La dernière position lue des canaux ouverts (pas de leurs fils) avance
+    /// jusqu'à leur dernier message (#390) : quand l'app passe en arrière-plan,
+    /// que sa fenêtre se ferme ou qu'elle quitte, comme en quittant le canal.
+    /// Sinon, au retour, le repère « Nouveaux messages » s'afficherait
+    /// au-dessus de messages déjà vus.
+    pub async fn advance_read_markers(&self) {
+        let timelines: Vec<Arc<Timeline>> = match self.active.lock().await.as_ref() {
+            // Clés des canaux : l'identifiant seul. Celles des fils portent « | »,
+            // celles des messages épinglés finissent par « #pins ».
+            Some(active) => active
+                .timelines
+                .iter()
+                .filter(|(key, _)| !key.contains('|') && !key.ends_with("#pins"))
+                .map(|(_, handle)| handle.timeline.clone())
+                .collect(),
+            None => return,
+        };
+        for timeline in timelines {
+            advance_read_marker(&timeline).await;
+        }
+    }
+
     pub async fn timeline_close(&self, room_id: String, thread_root: Option<String>) {
         let key = Self::key(&room_id, thread_root.as_deref());
         if let Some(active) = self.active.lock().await.as_mut() {
@@ -2283,11 +2305,7 @@ impl MatrixService {
                 && let Some(handle) = &main
             {
                 let timeline = handle.timeline.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
-                        tracing::warn!("dernière position lue non enregistrée : {e:#}");
-                    }
-                });
+                tauri::async_runtime::spawn(async move { advance_read_marker(&timeline).await });
             }
             for handle in [main, pins].into_iter().flatten() {
                 handle.task.abort();
@@ -2734,6 +2752,13 @@ impl MatrixService {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         timeline.mark_as_read(ReceiptType::Read).await.context("accusé de lecture")?;
         Ok(())
+    }
+}
+
+/// La dernière position lue (m.fully_read) avance jusqu'au dernier message.
+async fn advance_read_marker(timeline: &Timeline) {
+    if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
+        tracing::warn!("dernière position lue non enregistrée : {e:#}");
     }
 }
 
