@@ -579,7 +579,9 @@ impl MatrixService {
     #[cfg(target_os = "ios")]
     pub async fn catch_up(&self) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-        self.alerts.set_catching_up(true);
+        if let Some(alerts) = &self.alerts {
+            alerts.set_catching_up(true);
+        }
         // App lancée par le réveil : la session se restaure d'abord.
         let sync = loop {
             if let Some(active) = self.active.lock().await.as_ref() {
@@ -594,7 +596,9 @@ impl MatrixService {
             sync.start().await;
             tokio::time::sleep_until(deadline).await;
         }
-        self.alerts.caught_up();
+        if let Some(alerts) = &self.alerts {
+            alerts.caught_up();
+        }
     }
 
     /// Suit l'état de vérification de la session : sans vérification, les
