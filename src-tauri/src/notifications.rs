@@ -6,7 +6,10 @@
 use std::{
     collections::{HashSet, VecDeque},
     path::PathBuf,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -46,6 +49,8 @@ const TRAY: &str = "main";
 const BEFORE_START_MS: u64 = 60_000;
 /// Au-delà (sortie de veille, reconnexion), la pastille suffit.
 const MAX_AGE_MS: u64 = 10 * 60_000;
+/// iPhone, réveil en arrière-plan : les messages du dernier jour sont signalés.
+const CATCH_UP_MAX_MS: u64 = 24 * 60 * 60_000;
 /// Les invitations reçues pendant la première synchronisation sont anciennes.
 const INVITE_GRACE: Duration = Duration::from_secs(15);
 
@@ -77,6 +82,9 @@ struct Saved {
     notifications: NotificationPrefs,
     /// Windows : explication donnée la première fois que la fenêtre est fermée.
     close_hint_shown: bool,
+    /// iPhone : heure (ms) jusqu'à laquelle les messages ont été vus ou signalés,
+    /// pour ne rien signaler deux fois d'un réveil en arrière-plan à l'autre.
+    seen_until: u64,
 }
 
 struct Session {
@@ -105,6 +113,8 @@ pub struct Alerts {
     /// Derniers événements signalés : le SDK peut revoir un même événement.
     seen: Mutex<VecDeque<String>>,
     badge: Mutex<Option<u32>>,
+    /// iPhone : réveil en arrière-plan en cours (`refresh.rs`).
+    catching_up: AtomicBool,
 }
 
 impl Alerts {
@@ -123,6 +133,7 @@ impl Alerts {
             active_room: Mutex::new(None),
             seen: Mutex::new(VecDeque::new()),
             badge: Mutex::new(None),
+            catching_up: AtomicBool::new(false),
         }
     }
 
@@ -174,6 +185,27 @@ impl Alerts {
         mac::request_permission();
     }
 
+    /// iPhone, réveil en arrière-plan : les messages arrivés depuis le passage
+    /// en arrière-plan sont signalés, même vieux de quelques heures.
+    #[cfg(target_os = "ios")]
+    pub fn set_catching_up(&self, on: bool) {
+        self.catching_up.store(on, Ordering::Relaxed);
+    }
+
+    /// Passage en arrière-plan, ou fin d'un réveil : ce qui précède est vu ou
+    /// signalé.
+    #[cfg(target_os = "ios")]
+    pub fn mark_seen(&self) {
+        self.saved.lock().unwrap().seen_until = now_ms();
+        self.save();
+    }
+
+    #[cfg(target_os = "ios")]
+    pub fn caught_up(&self) {
+        self.set_catching_up(false);
+        self.mark_seen();
+    }
+
     pub fn session_ended(&self) {
         *self.session.lock().unwrap() = None;
         *self.active_room.lock().unwrap() = None;
@@ -220,6 +252,11 @@ impl Alerts {
                 if self.on_screen(&room_id) || !self.first_time(event.event_id().as_str()) {
                     return;
                 }
+                // Réveil en arrière-plan : rien pour un canal déjà lu ailleurs.
+                let read = room.unread_notification_counts().notification_count == 0;
+                if self.catching_up.load(Ordering::Relaxed) && read {
+                    return;
+                }
                 let sender = member_name(&room, event.sender()).await;
                 compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
             }
@@ -246,10 +283,9 @@ impl Alerts {
     }
 
     fn fresh(&self, ts: u64) -> bool {
-        let Some(started) = self.session.lock().unwrap().as_ref().map(|s| s.started_ms) else {
-            return false;
-        };
-        ts + BEFORE_START_MS >= started && ts + MAX_AGE_MS >= now_ms()
+        let started = self.session.lock().unwrap().as_ref().map(|s| s.started_ms);
+        let seen_until = self.saved.lock().unwrap().seen_until;
+        is_fresh(ts, now_ms(), started, seen_until, self.catching_up.load(Ordering::Relaxed))
     }
 
     fn new_invite(&self, room_id: &str) -> bool {
@@ -517,9 +553,38 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
+/// Message à signaler : postérieur à ce qui a été vu, et récent.
+fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_up: bool) -> bool {
+    if ts <= seen_until {
+        return false;
+    }
+    if catching_up {
+        return ts + CATCH_UP_MAX_MS >= now;
+    }
+    started.is_some_and(|started| ts + BEFORE_START_MS >= started && ts + MAX_AGE_MS >= now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_messages() {
+        let now = 100 * 60 * 60_000;
+        let started = now - 60_000;
+        // Au premier plan : juste avant le lancement, ou des dix dernières minutes.
+        assert!(is_fresh(now - 5_000, now, Some(started), 0, false));
+        assert!(!is_fresh(started - BEFORE_START_MS - 1, now, Some(started), 0, false));
+        assert!(!is_fresh(now - 5_000, now, None, 0, false));
+        // Réveil en arrière-plan : tout ce qui suit le passage en arrière-plan,
+        // jusqu'à un jour.
+        let seen = now - 3 * 60 * 60_000;
+        assert!(is_fresh(seen + 1, now, Some(now), seen, true));
+        assert!(!is_fresh(seen, now, Some(now), seen, true));
+        assert!(!is_fresh(now - CATCH_UP_MAX_MS - 1, now, Some(now), 0, true));
+        // Déjà signalé par un réveil : pas de seconde bannière au premier plan.
+        assert!(!is_fresh(now - 5_000, now, Some(started), now - 1_000, false));
+    }
 
     #[test]
     fn reply_quote_is_dropped() {

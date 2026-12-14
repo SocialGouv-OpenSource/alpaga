@@ -104,7 +104,7 @@ Ce que l’interface garde sur l’appareil, dans le stockage local de la WebVie
 
 - **Partagé** : tout le moteur et `lib/store.ts`. Les écrans sont dans `src/mobile/` : onglets, liste des canaux, conversation en pleine page, feuilles, retour en arrière (`nav.ts`).
 - **Moteur** : la session est dans le trousseau d’iOS ; sur Android, dans un fichier du dossier privé de l’app, chiffré par une clé du Keystore et exclu des sauvegardes. Sur Android, les journaux vont dans logcat et les certificats des serveurs sont vérifiés par le système (`rustls-platform-verifier`). Pas d’instance unique, d’icône de barre des menus ni de pastille dessinée.
-- **Notifications** : seulement quand l’app tourne. Les notifications « push » demandent une passerelle propre à Alpaga.
+- **Notifications** : locales, calculées par le moteur pendant la synchronisation. En arrière-plan, iOS réveille l’app de temps en temps (`refresh.rs`), et sur Android un service de premier plan la garde connectée (`SyncService.kt`). Pas de push : il demanderait une passerelle propre à Alpaga. Détail : [push.md](push.md).
 - **Projets natifs** : générés par Tauri dans `src-tauri/gen/apple` et `src-tauri/gen/android`, puis retouchés à la main. Le README liste ces retouches.
 
 ## Journaux
