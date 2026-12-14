@@ -129,7 +129,7 @@ async fn reactions_shown(bench: &Bench, thread: Option<&str>, event_id: &str, ex
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let shown = bench
-            .sent("timeline")
+            .emitted("timeline")
             .into_iter()
             .rev()
             .find(|update| update["roomId"] == ROOM && update["threadRoot"] == json!(thread))
