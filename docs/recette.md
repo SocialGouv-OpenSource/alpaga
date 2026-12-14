@@ -63,6 +63,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
 - [ ] « Nouveau message » trouve le second compte dans l’annuaire et ouvre la conversation.
+- [ ] Qui a réagi : au survol d’une réaction (bureau) ou à l’appui long (téléphone), le second compte est nommé, et « vous » quand on a réagi aussi.
 
 ### Fils
 

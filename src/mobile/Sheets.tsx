@@ -1,4 +1,5 @@
-// Feuilles d’actions (bas de l’écran) : message (appui long), canal, équipe, lien.
+// Feuilles d’actions (bas de l’écran) : message (appui long), qui a réagi (appui long sur
+// une réaction), canal, équipe, lien.
 
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -18,10 +19,10 @@ import {
   IconUserPlus,
   IconUsers,
 } from "../components/icons";
-import { channelName } from "../components/ui";
+import { Avatar, channelName } from "../components/ui";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
-import { errorText, quotePreview } from "../lib/format";
+import { errorText, plural, quotePreview } from "../lib/format";
 import {
   askDelete,
   canCreateChannels,
@@ -45,7 +46,16 @@ import {
   tlKey,
   useStore,
 } from "../lib/store";
-import { addReaction, reactedWith, toggleReaction, useQuickReactions } from "../lib/reactions";
+import {
+  addReaction,
+  myUserId,
+  reactedWith,
+  reactors,
+  reactorsText,
+  sameReaction,
+  toggleReaction,
+  useQuickReactions,
+} from "../lib/reactions";
 import type { Channel, Message, Section } from "../lib/types";
 import { closeSheet, useNav, type Sheet } from "./nav";
 import { LinkSheet } from "./LinkSheet";
@@ -194,6 +204,52 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   );
 }
 
+/**
+ * Qui a réagi avec un emoji (#300), à l’appui long sur la réaction : les autres dans
+ * l’ordre de leurs réactions, puis vous, puis ceux que le moteur ne nomme pas.
+ */
+function ReactionsSheet({ sheet }: { sheet: Extract<Sheet, { kind: "reactions" }> }) {
+  // Suit les mises à jour tant que la feuille est ouverte.
+  useStore((s) => s.timelines);
+  const me = useStore(myUserId);
+  const myAvatar = useStore((s) => (s.session.kind === "ready" ? s.session.avatar : null));
+  // Les initiales de votre avatar : votre nom, pas « Vous ».
+  const myName = useStore((s) => (s.session.kind === "ready" ? s.session.displayName : "Vous"));
+  const found = findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId);
+  const r = found?.m.reactions.find((x) => sameReaction(x.key, sheet.key));
+  if (!found || !r) return <p className="m-sheet-preview">Plus personne n’a réagi avec {sheet.key}.</p>;
+  const { others, mine, unnamed } = reactors(r, me);
+  return (
+    <>
+      <div className="m-sheet-preview">
+        <strong>
+          {r.key} {plural(r.count, "personne", "personnes")}
+        </strong>
+        <span className="ellipsis">{quotePreview(found.m.body)}</span>
+      </div>
+      <ul className="m-sheet-people" aria-label={reactorsText(r, me)}>
+        {others.map((p) => (
+          <li key={p.userId} className="m-sheet-person">
+            <Avatar id={p.userId} name={p.name} size={32} />
+            <span className="ellipsis">{p.name}</span>
+          </li>
+        ))}
+        {mine && me && (
+          <li className="m-sheet-person">
+            <Avatar id={me} name={myName} size={32} avatar={myAvatar} />
+            <span>Vous</span>
+          </li>
+        )}
+        {unnamed > 0 && (
+          <li className="m-sheet-person m-sheet-person-more">
+            {others.length || mine ? `et ${plural(unnamed, "autre", "autres")}` : plural(unnamed, "personne", "personnes")}
+          </li>
+        )}
+      </ul>
+    </>
+  );
+}
+
 /** Où ranger un canal, dans l’ordre de la liste : Favoris, sections et Canaux, Basse priorité. */
 function placeChoices(c: Channel, sections: Section[], order: string[]) {
   const current = c.favourite
@@ -327,6 +383,7 @@ export function ActionSheet() {
 
 const SHEET_LABEL: Record<Sheet["kind"], string> = {
   message: "Actions du message",
+  reactions: "Qui a réagi",
   channel: "Options du canal",
   team: "Options de l’équipe",
   link: "Adresse du lien",
@@ -353,11 +410,12 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
       >
         <div className="m-sheet-grip" aria-hidden="true" />
         {sheet.kind === "message" && <MessageSheet sheet={sheet} />}
+        {sheet.kind === "reactions" && <ReactionsSheet sheet={sheet} />}
         {sheet.kind === "channel" && <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} />}
         {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
         {sheet.kind === "link" && <LinkSheet href={sheet.href} text={sheet.text} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
-          Annuler
+          {sheet.kind === "reactions" ? "Fermer" : "Annuler"}
         </button>
       </div>
     </div>
