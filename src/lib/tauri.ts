@@ -6,6 +6,7 @@ import type {
   Account,
   Backend,
   BrowseItem,
+  MediaVerdict,
   Members,
   NotificationPrefs,
   ParticipatedUpdate,
@@ -29,6 +30,10 @@ export function createTauriBackend(): Backend {
       const match = /^mxc:\/\/([^/]+)\/([^/?#]+)$/.exec(mxc);
       return match ? convertFileSrc(`${match[1]}/${match[2]}`, "alpaga-media") : null;
     },
+    // Même protocole : l’identifiant de l’événement commence par « $ », ce
+    // qu’un nom de serveur ne fait jamais.
+    mediaSrc: (eventId) => (eventId.startsWith("$") ? convertFileSrc(eventId, "alpaga-media") : null),
+    mediaScan: (eventId) => invoke<MediaVerdict>("media_scan", { eventId }),
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),
     login: (homeserver) => invoke("login", { homeserver }),
@@ -52,7 +57,8 @@ export function createTauriBackend(): Backend {
     redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
     roomRights: (roomId) => invoke<RoomRights>("room_rights", { roomId }),
     savedList: () => invoke<SavedMessage[]>("saved_list"),
-    savedSet: (list) => invoke("saved_set", { list }),
+    savedAdd: (message) => invoke<SavedMessage[]>("saved_add", { message }),
+    savedRemove: (key) => invoke<SavedMessage[]>("saved_remove", { key }),
     savedImport: (legacy) => invoke<SavedMessage[]>("saved_import", { legacy }),
     pinLink: (roomId, url, title, replace) => invoke<string>("pin_link", { roomId, url, title, replace }),
     setPinned: (roomId, eventId, pinned) => invoke("set_pinned", { roomId, eventId, pinned }),
@@ -98,6 +104,7 @@ export function createTauriBackend(): Backend {
         listen<VerificationUpdate>("verification", (e) => handlers.verification(e.payload)),
         listen<string>("open-room", (e) => handlers.openRoom(e.payload)),
         listen<ParticipatedUpdate>("participated-threads", (e) => handlers.participatedThreads(e.payload)),
+        listen<SavedMessage[]>("saved-messages", (e) => handlers.savedMessages(e.payload)),
         listen<string>("notice", (e) => handlers.notice(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());

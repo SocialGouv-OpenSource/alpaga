@@ -18,6 +18,7 @@ function msg(id: string, ts: number): Message {
     body: `Texte ${id}`,
     html: null,
     kind: "text",
+    attachment: null,
     own: false,
     highlighted: false,
     edited: false,

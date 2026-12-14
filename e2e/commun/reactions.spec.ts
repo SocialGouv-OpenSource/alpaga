@@ -3,7 +3,7 @@
 // réactions. Au téléphone : « Plus de réactions » dans la feuille d'actions. Les réactions
 // rapides sont les emojis récents d'abord.
 import type { Locator, Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { contrastesFaibles, expect, ouvrirDemo, test } from "../outils";
 
 /** Le dernier message de #général. */
 async function dernierMessage(page: Page, mobile: boolean) {
@@ -199,3 +199,29 @@ test("téléphone, WebView sans focusVisible : pas d'anneau avant une touche du 
   await page.keyboard.press("Shift");
   expect(await focus()).toEqual({ anneau: true, trait: "solid" });
 });
+
+// Pastilles sous les messages (#315) : leur nom dit l'emoji, le nombre et « vous », et
+// leur texte reste lisible, en clair comme en sombre.
+for (const theme of ["light", "dark"] as const) {
+  test.describe(theme === "light" ? "thème clair" : "thème sombre", () => {
+    test.use({ colorScheme: theme });
+
+    test("pastilles : nommées avec l'emoji, le nombre et « vous », bien contrastées (#315)", async ({ page, depart, isMobile }) => {
+      await ouvrirDemo(page, depart);
+      const ligne = page
+        .getByRole("button", { name: /^migration-tchap/ })
+        .or(page.getByRole("link", { name: /^migration-tchap/ }))
+        .first();
+      if (isMobile) await ligne.tap();
+      else await ligne.click();
+      const pastille = page.getByRole("button", { name: "👍 : 12 personnes", exact: true });
+      await expect(pastille).toHaveAttribute("aria-pressed", "false");
+      expect(await contrastesFaibles(page, ".reactions"), "pastilles des autres").toEqual([]);
+      if (isMobile) await pastille.tap();
+      else await pastille.click();
+      const mienne = page.getByRole("button", { name: "👍 : vous et 12 autres personnes", exact: true });
+      await expect(mienne).toHaveAttribute("aria-pressed", "true");
+      expect(await contrastesFaibles(page, ".reactions"), "pastille à vous").toEqual([]);
+    });
+  });
+}

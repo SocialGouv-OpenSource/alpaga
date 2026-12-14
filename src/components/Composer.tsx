@@ -213,14 +213,21 @@ export function Composer({
   };
 
   /**
-   * Change le texte pendant la frappe : tout de suite, curseur compris, car la frappe
-   * continue (un curseur remis à l’image suivante renverrait les lettres en arrière).
+   * Remplace `from`–`to` par `text` pendant la frappe : tout de suite, curseur compris, car
+   * la frappe continue (un curseur remis à l’image suivante renverrait les lettres en arrière).
+   * Par l’édition du navigateur, comme une frappe : le clavier d’iOS voit le changement et
+   * oublie le mot remplacé dans sa barre de suggestions (#298). Son événement « input »
+   * passe par onChange, sans rien retransformer : son texte n’est ni un blanc seul ni « : ».
    * React ne touche plus au champ, qui a déjà la bonne valeur.
    */
-  const retype = (el: HTMLTextAreaElement, next: string, caret: number) => {
-    el.value = next;
+  const retype = (el: HTMLTextAreaElement, from: number, to: number, text: string, caret = from + text.length) => {
+    el.setSelectionRange(from, to);
+    // Refusée hors du champ qui a le focus : la valeur s’écrit alors directement.
+    if (document.activeElement !== el || !document.execCommand("insertText", false, text)) {
+      el.setRangeText(text, from, to, "end");
+    }
     el.setSelectionRange(caret, caret);
-    setValue(next);
+    setValue(el.value);
     setCursor(caret);
   };
 
@@ -230,8 +237,7 @@ export function Composer({
     if (caret !== el.selectionEnd || caret < 1) return;
     const found = emoticonBefore(el.value, caret - 1);
     if (!found) return;
-    const next = el.value.slice(0, found.start) + found.emoji + el.value.slice(found.end);
-    retype(el, next, caret - found.text.length + found.emoji.length);
+    retype(el, found.start, found.end, found.emoji, caret - found.text.length + found.emoji.length);
     converted.current = { at: found.start, emoji: found.emoji, text: found.text };
   };
 
@@ -242,7 +248,7 @@ export function Composer({
     const found = emojiCodeBefore(el.value, caret, list);
     if (!found) return;
     rememberEmoji(found.emoji.unicode);
-    retype(el, el.value.slice(0, found.start) + found.emoji.unicode + el.value.slice(caret), found.start + found.emoji.unicode.length);
+    retype(el, found.start, caret, found.emoji.unicode);
   };
 
   // Retour arrière juste après une transformation : le raccourci revient, suivi de son blanc.
@@ -259,8 +265,7 @@ export function Composer({
       e.preventDefault();
       converted.current = null;
       kept.current = { at: last.at, text: last.text };
-      const next = el.value.slice(0, last.at) + last.text + el.value.slice(last.at + last.emoji.length);
-      retype(el, next, after - last.emoji.length + last.text.length);
+      retype(el, last.at, last.at + last.emoji.length, last.text, after - last.emoji.length + last.text.length);
     };
     el.addEventListener("beforeinput", undo);
     return () => el.removeEventListener("beforeinput", undo);
@@ -332,15 +337,21 @@ export function Composer({
     insert(a > 0 && !/\s/.test(value[a - 1]) ? " @" : "@");
   };
 
-  /** La mention choisie remplace ce qui est tapé depuis « @ » (le mot entier), suivie d’une espace. */
+  /**
+   * La mention choisie remplace ce qui est tapé depuis « @ » (le mot entier), suivie d’une
+   * espace. Comme un emoji choisi : par l’édition du navigateur, et le clavier reste ouvert.
+   */
   const choose = (option: MentionOption) => {
-    if (!token) return;
+    const el = ref.current;
+    if (!token || !el) return;
     const label = option.kind === "room" ? "@room" : mentionLabel(option.name);
     const rest = value.slice(cursor);
-    const tail = rest.slice(/^[\p{L}\p{N}_.-]*/u.exec(rest)?.[0].length ?? 0);
-    const next = `${value.slice(0, token.start)}${label}${tail.startsWith(" ") ? "" : " "}${tail}`;
+    const word = /^[\p{L}\p{N}_.-]*/u.exec(rest)?.[0].length ?? 0;
+    const space = rest.slice(word).startsWith(" ") ? "" : " ";
     if (option.kind === "person") addMention(draftKey, { label, userId: option.userId }, !!editing);
-    replace(next, token.start + label.length + 1);
+    // Le focus pendant le geste : iOS garde ainsi le clavier ouvert.
+    el.focus({ preventScroll: true });
+    retype(el, token.start, cursor + word, label + space, token.start + label.length + 1);
   };
 
   /**
@@ -351,12 +362,12 @@ export function Composer({
     const el = ref.current;
     if (!emojiToken || !el) return;
     const rest = value.slice(cursor);
-    const tail = rest.slice(/^[\p{L}\p{N}_+-]*:?/u.exec(rest)?.[0].length ?? 0);
-    const next = `${value.slice(0, emojiToken.start)}${emoji.unicode}${tail.startsWith(" ") ? "" : " "}${tail}`;
+    const code = /^[\p{L}\p{N}_+-]*:?/u.exec(rest)?.[0].length ?? 0;
+    const space = rest.slice(code).startsWith(" ") ? "" : " ";
     // Le focus pendant le geste : iOS garde ainsi le clavier ouvert.
     el.focus({ preventScroll: true });
     rememberEmoji(emoji.unicode);
-    retype(el, next, emojiToken.start + emoji.unicode.length + 1);
+    retype(el, emojiToken.start, cursor + code, emoji.unicode + space, emojiToken.start + emoji.unicode.length + 1);
   };
 
   const cancel = () => {

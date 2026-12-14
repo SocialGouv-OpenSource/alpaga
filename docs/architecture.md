@@ -24,7 +24,7 @@ flowchart LR
 
 ## Principes
 
-- **La page ne parle jamais à Tchap.** Tout appel réseau passe par le moteur : la page n’a ni le jeton d’accès ni les clés de chiffrement. Sa politique de sécurité (CSP, dans `tauri.conf.json`) ne lui permet d’appeler que le moteur (`connect-src ipc:`). Les images des avatars passent aussi par le moteur (protocole `alpaga-media`).
+- **La page ne parle jamais à Tchap.** Tout appel réseau passe par le moteur : la page n’a ni le jeton d’accès ni les clés de chiffrement. Sa politique de sécurité (CSP, dans `tauri.conf.json`) ne lui permet d’appeler que le moteur (`connect-src ipc:`). Les images des avatars et des messages passent aussi par le moteur (protocole `alpaga-media`).
 - **Le moteur est la source de vérité.** Il pousse l’état vers l’interface par des événements ; l’interface en garde une copie et la met en forme.
 - **Un seul contrat entre les deux.** L’interface appelle un objet `Backend` (`src/lib/types.ts`), servi soit par le vrai moteur (`src/lib/tauri.ts`), soit par le moteur de démonstration (`src/lib/demo.ts`), qui a les mêmes écrans et des données fictives, sans réseau.
 - **Comme Element.** Quand Tchap a déjà une convention (règles de notification, sections de la barre latérale, accusés de lecture des fils, liens épinglés), Alpaga reprend celle d’Element web ou d’Element X, pour que Tchap web montre la même chose.
@@ -37,12 +37,13 @@ flowchart LR
 | `matrix.rs` | `MatrixService`, le cœur : connexion, session, synchronisation, liste des salons groupés par espace, timelines, envoi, réactions, épinglés, membres, invitations, annuaire, compte, vérification de la session. |
 | `matrix/sending.rs` | Après une coupure : la synchronisation repart, sans boucler si le serveur la refuse, et les files d’envoi en pause sont relancées. |
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
+| `matrix/antivirus.rs` | Pièces jointes reçues : l’antivirus de Tchap (proxy `/_matrix/media_proxy/unstable/`) rend son verdict avant tout téléchargement. Les clés d’un fichier chiffré lui parviennent chiffrées pour lui seul. Seul un fichier déclaré sain est téléchargé et déchiffré par le SDK, qui le garde dans son cache chiffré. Les clés et les verdicts restent en mémoire, oubliés à la déconnexion. |
 | `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Le changement s’affiche aussitôt, puis part par la file d’envoi du salon ; le moteur attend la réponse du serveur. S’il refuse, la requête est annulée : le message redevient tel qu’il était, et l’interface affiche l’erreur. |
-| `matrix/saved.rs` | Messages enregistrés : la liste du compte, chiffrée dans sa base locale (`StoreCipher`, clé protégée par la phrase de passe de la session). |
+| `matrix/saved.rs` | Messages enregistrés : la liste dans les données du compte (`fr.gouv.social.alpaga.saved_messages`, seulement les références), retrouvée sur tous les appareils ; le texte, l’auteur et la date chiffrés dans la base locale (`StoreCipher`, clé protégée par la phrase de passe de la session). |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
 | `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
 | `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). |
-| `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur. |
+| `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur ; images des messages, après le feu vert de l’antivirus. La WebView n’en garde aucune (`no-store`). |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element web. |
 | `appearance.rs` | iPhone : la fenêtre suit le thème choisi dans Alpaga (`overrideUserInterfaceStyle` sur la fenêtre UIKit), barre d’état et clavier compris. Sans effet ailleurs ; Android règle sa barre d’état dans `MainActivity.kt`. |
 | `icons.rs` | Petites icônes dessinées à la volée (pastille de la barre des tâches de Windows, icône de la barre des menus du Mac). Bureau seulement. |
@@ -59,15 +60,16 @@ flowchart LR
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications et les messages enregistrés, dans `matrix/threads.rs`, `matrix/edits.rs` et `matrix/saved.rs`. Il y en a 55 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications et les messages enregistrés, dans `matrix/threads.rs`, `matrix/edits.rs` et `matrix/saved.rs`. Il y en a 57 :
 
 | Domaine | Commandes |
 | --- | --- |
 | Session | `session_state`, `rooms_snapshot`, `login`, `cancel_login`, `logout` |
 | Vérification et récupération | `recover`, `skip_recovery`, `verification_start`, `verification_confirm`, `verification_mismatch`, `verification_cancel` |
 | Conversation | `timeline_open`, `timeline_close`, `timeline_paginate`, `send_message`, `toggle_reaction`, `mark_read`, `set_active_room` |
+| Pièces jointes | `media_scan` |
 | Modifier et supprimer | `message_edit`, `message_redact`, `room_rights` |
-| Messages enregistrés | `saved_list`, `saved_set`, `saved_import` |
+| Messages enregistrés | `saved_list`, `saved_add`, `saved_remove`, `saved_import` |
 | Épinglés (visio, signets) | `pin_link`, `set_pinned` |
 | Fils | `threads_participated`, `threads_refresh` |
 | Salons | `browse`, `join`, `leave`, `create_channel`, `direct_room`, `start_direct`, `room_settings`, `update_room_settings` |
@@ -77,7 +79,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification` |
 | Apparence | `set_window_theme` (iPhone seulement) |
 
-Le moteur prévient l’interface par 9 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils ») et `notice` (bandeau, pour un refus du serveur arrivé tard).
+Le moteur prévient l’interface par 10 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils »), `saved-messages` (messages enregistrés changés sur un autre appareil) et `notice` (bandeau, pour un refus du serveur arrivé tard).
 
 Les identifiants reçus de la page (salons, personnes, événements) sont relus par les types de `ruma` avant usage ; ce que la page envoie est traité comme non sûr (voir [`securite.md`](securite.md)).
 
@@ -104,7 +106,7 @@ Ce que l’interface garde sur l’appareil, dans le stockage local de la WebVie
 
 - **Partagé** : tout le moteur et `lib/store.ts`. Les écrans sont dans `src/mobile/` : onglets, liste des canaux, conversation en pleine page, feuilles, retour en arrière (`nav.ts`).
 - **Moteur** : la session est dans le trousseau d’iOS ; sur Android, dans un fichier du dossier privé de l’app, chiffré par une clé du Keystore et exclu des sauvegardes. Sur Android, les journaux vont dans logcat et les certificats des serveurs sont vérifiés par le système (`rustls-platform-verifier`). Pas d’instance unique, d’icône de barre des menus ni de pastille dessinée.
-- **Notifications** : seulement quand l’app tourne. Les notifications « push » demandent une passerelle propre à Alpaga.
+- **Notifications** : locales, calculées par le moteur pendant la synchronisation. En arrière-plan, iOS réveille l’app de temps en temps (`refresh.rs`), et sur Android un service de premier plan la garde connectée (`SyncService.kt`). Pas de push : il demanderait une passerelle propre à Alpaga. Détail : [push.md](push.md).
 - **Projets natifs** : générés par Tauri dans `src-tauri/gen/apple` et `src-tauri/gen/android`, puis retouchés à la main. Le README liste ces retouches.
 
 ## Journaux
