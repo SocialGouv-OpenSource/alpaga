@@ -3,7 +3,7 @@
 > **Brouillon, non publié.**
 > - Il suit le modèle officiel de la déclaration et reprend l’[auto-évaluation RGAA](audit-rgaa.md) de la 0.3.0, du 14 décembre 2026 (#138).
 > - Les passages entre crochets sont à compléter par la DNUM : contact, schéma pluriannuel, plan d’actions.
-> - Avant de publier, mettre à jour le taux après les corrections en cours et le passage du [protocole des lecteurs d’écran](lecteurs-ecran.md).
+> - Avant de publier, vérifier le critère 10.4 sur un téléphone et passer le [protocole des lecteurs d’écran](lecteurs-ecran.md), puis mettre le taux et l’état de conformité à jour.
 > - La déclaration sera publiée sur le site d’Alpaga. L’état de conformité doit aussi figurer dans l’app, par exemple dans « À propos d’Alpaga ».
 
 ---
@@ -22,15 +22,15 @@ Cette déclaration d’accessibilité s’applique à **Alpaga**, l’applicatio
 
 ## État de conformité
 
-Alpaga est **partiellement conforme** avec le référentiel général d’amélioration de l’accessibilité (RGAA), version 4.1.2, en raison des non-conformités énumérées ci-dessous.
+Alpaga est **partiellement conforme** avec le référentiel général d’amélioration de l’accessibilité (RGAA), version 4.1.2 : l’auto-évaluation ne relève aucune non-conformité, mais un critère reste à vérifier sur téléphone.
 
 ## Résultats des tests
 
-L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **98 % des critères du RGAA version 4.1.2 sont respectés** :
-- 63 critères conformes ;
-- 1 non conforme ;
+L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **100 % des critères évalués du RGAA version 4.1.2 sont respectés** :
+- 64 critères conformes ;
+- aucun non conforme ;
 - 41 non applicables ;
-- 1 critère encore à vérifier sur téléphone.
+- 1 critère encore à vérifier sur téléphone (10.4). S’il ne l’était pas, le taux serait de 98 %.
 
 Le détail est dans la grille d’évaluation : [lien vers la grille].
 
@@ -38,7 +38,7 @@ Le détail est dans la grille d’évaluation : [lien vers la grille].
 
 ### Non-conformités
 
-- Quand un fichier joint est refusé, trop volumineux ou à l’envoi, l’erreur s’écrit dans sa ligne, sous la zone de saisie, sans être annoncée aux lecteurs d’écran (critère 7.5).
+Aucune. Reste à vérifier sur téléphone qu’un texte agrandi par le réglage du système reste lisible, sans perte de contenu ni de fonction (critère 10.4).
 
 ### Dérogations pour charge disproportionnée
 
