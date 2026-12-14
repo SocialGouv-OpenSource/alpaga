@@ -39,6 +39,7 @@ import {
 import type { Channel } from "../lib/types";
 import { IconCompose, IconDown } from "./icons";
 import { closeTeams, getNav, openSheet, openTeams, useNav } from "./nav";
+import { rowState } from "./rows";
 
 export function TeamAvatar({ team, size = 40 }: { team: RailTeam; size?: number }) {
   // Salons hors espace : une maison, comme sur le bureau.
@@ -69,7 +70,8 @@ export function RoomIcon({ c, size = 34 }: { c: Channel; size?: number }) {
 
 function Row({ c }: { c: Channel }) {
   const external = useStore((s) => isExternal(s, c));
-  const classes = ["m-row", (c.unread || c.invited) && "unread", c.lowPriority && "muted"].filter(Boolean).join(" ");
+  const { unread, count, mentions, dot } = rowState(c);
+  const classes = ["m-row", unread ? "unread" : "read", c.lowPriority && "muted"].filter(Boolean).join(" ");
   return (
     <button
       type="button"
@@ -93,7 +95,15 @@ function Row({ c }: { c: Channel }) {
           EXT
         </span>
       )}
-      {c.mentions > 0 ? <span className="badge">{c.mentions}</span> : c.unread ? <span className="m-unread-dot" /> : null}
+      {mentions > 0 ? (
+        <span className="badge">{mentions}</span>
+      ) : count > 0 ? (
+        // Non-lus sans mention : leur nombre, dans la pastille neutre du bureau.
+        <span className="badge neutral">{count > 99 ? "99+" : count}</span>
+      ) : dot ? (
+        // Le nom de la rangée dit déjà « non lu ».
+        <span className="m-unread-dot" aria-hidden="true" />
+      ) : null}
     </button>
   );
 }

@@ -270,14 +270,17 @@ async fn fils_d_un_canal_en_sourdine() {
     let bench = open_session(&server).await;
     sync(&bench, &server, first).await;
 
-    let rooms = rooms_when(&bench, "fils des deux canaux", |rooms| {
-        channel(rooms, ALL).is_some_and(|c| c["unreadThreads"].as_array().is_some_and(|t| t.len() == 2))
-            && channel(rooms, MUTED).is_some_and(|c| c["unreadThreads"].as_array().is_some_and(|t| !t.is_empty()))
+    // L'état final, attendu tel quel : une liste calculée avant que la règle
+    // de sourdine soit connue, ou avant que les fils soient tous relevés,
+    // peut passer avant lui (#413).
+    rooms_when(&bench, "fils des deux canaux, sourdine appliquée", |rooms| {
+        notify_of(rooms, MUTED) == "mute"
+            && channel(rooms, ALL).is_some_and(|c| c["unreadThreads"].as_array().is_some_and(|t| t.len() == 2))
+            && channel(rooms, MUTED).is_some_and(|c| {
+                // Ses mentions, lues dans les messages : celle de la conversation
+                // principale et celle du fil gardé, pour la pastille rouge (#391).
+                c["unreadThreads"] == json!(["$racine-mention-coupe"]) && c["mentions"] == json!(2)
+            })
     })
     .await;
-    let muted = channel(&rooms, MUTED).unwrap();
-    assert_eq!(muted["unreadThreads"], json!(["$racine-mention-coupe"]), "{rooms:#}");
-    // Ses mentions, lues dans les messages : celle de la conversation
-    // principale et celle du fil gardé, pour la pastille rouge (#391).
-    assert_eq!(muted["mentions"], json!(2), "{muted:#}");
 }

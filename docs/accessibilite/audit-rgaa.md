@@ -6,7 +6,7 @@ Grille d’Alpaga au 13 décembre 2026, sur `main` (5418969). Cette version comp
 - les contrastes (#171) ;
 - les essais d’accessibilité (#175).
 
-Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nombre de résultats d’une recherche annoncé (#174), titre de la fenêtre, zone principale et listes (#194), barre d’actions au survol, étiquette de la saisie et champs obligatoires (#196), liens des messages, déjà soulignés : constat corrigé (#195), actions d’un message au clavier sur le téléphone (#197), colonne en tiroir dans une fenêtre très étroite (#173), puis la revue de #315 : tiroir des équipes (#277), barre du bas (#278), sélecteur d’emoji (#275) et réactions (#301).
+Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nombre de résultats d’une recherche annoncé (#174), titre de la fenêtre, zone principale et listes (#194), barre d’actions au survol, étiquette de la saisie et champs obligatoires (#196), liens des messages, déjà soulignés : constat corrigé (#195), actions d’un message au clavier sur le téléphone (#197), colonne en tiroir dans une fenêtre très étroite (#173), puis la revue de #315 : tiroir des équipes (#277), barre du bas (#278), sélecteur d’emoji (#275) et réactions (#301) ; image en grand au doigt (#336).
 
 C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle sert à suivre les corrections et à préparer la [déclaration d’accessibilité](declaration.md). Les passages avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)) la confirmeront ou la corrigeront.
 
@@ -209,6 +209,6 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 13.7 Flashs | NA | Aucun flash. |
 | 13.8 Contenus en mouvement | C | Seul l’indicateur de chargement tourne. Les animations sont réduites quand le système le demande (#161). |
 | 13.9 Orientation | C | Portrait et paysage, sur l’iPhone comme sur Android. |
-| 13.10 Gestes complexes | C | Depuis #277, un glissement vers la droite ouvre le tiroir des équipes, et un glissement vers la gauche le ferme. Les deux ont leur équivalent d’un seul toucher : le bouton « Équipes » de l’en-tête l’ouvre ; un toucher à côté, le choix d’une équipe ou « Retour » le ferment. Aucun geste à plusieurs doigts. Le retour par glissement est un geste du système, doublé par « Retour ». |
-| 13.11 Actions au pointeur annulables | C | Les boutons agissent au relâchement. L’appui long ouvre une feuille, que « Annuler » ferme. |
+| 13.10 Gestes complexes | C | Depuis #277, un glissement vers la droite ouvre le tiroir des équipes, et un glissement vers la gauche le ferme. Les deux ont leur équivalent d’un seul toucher : le bouton « Équipes » de l’en-tête l’ouvre ; un toucher à côté, le choix d’une équipe ou « Retour » le ferment. Dans l’image en grand (#336), pincer zoome ; toucher deux fois fait de même, d’un seul doigt. Zoomée, l’image se déplace du doigt ; toucher deux fois pour revenir à l’image entière, puis deux fois sur un autre point, y mène aussi. La glisser vers le bas la ferme, comme « Fermer » et « Retour ». Le retour par glissement est un geste du système, doublé par « Retour ». |
+| 13.11 Actions au pointeur annulables | C | Les boutons agissent au relâchement. L’appui long ouvre une feuille, que « Annuler » ferme. L’image en grand glissée vers le bas ne se ferme qu’au relâchement : ramenée avant, elle reste ouverte. |
 | 13.12 Mouvement de l’appareil | NA | Aucune fonction par mouvement. |
