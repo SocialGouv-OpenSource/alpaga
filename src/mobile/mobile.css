@@ -1143,3 +1143,43 @@ html.mobile .emoji-cell[aria-selected="true"] {
 html.mobile .emoji-preview {
   display: none;
 }
+
+/* Moins de barres (#270) : les pages des onglets n’ont plus de bandeau en haut. Leur
+   titre, plus grand, est posé sur le fond de la page, et seule reste la barre des
+   onglets, en bas. Les pages ouvertes par-dessus (canal, fil, fenêtres) gardent la leur,
+   avec son bouton Retour. */
+.m-page .m-head,
+html.mobile .m-page .m-panel-tab .rhs-head {
+  border-bottom-color: transparent;
+  background: var(--bg);
+  color: var(--text);
+  transition: border-bottom-color 0.15s;
+}
+/* Dès que la liste défile (data-scrolled, posé par MobileApp), un filet sépare le titre
+   de ce qui passe dessous, comme sur iOS et Android. */
+.m-page:has([data-scrolled]) .m-head,
+html.mobile .m-page:has([data-scrolled]) .m-panel-tab .rhs-head {
+  border-bottom-color: var(--line);
+}
+.m-page .m-head-title,
+html.mobile .m-page .m-panel-tab .rhs-title {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+/* Un titre sans sous-titre (Compte) reste à la hauteur des autres : la ligne du
+   sous-titre (12,5 px, interligne 1,45) reste vide. */
+.m-page .m-head-text > .m-head-title:only-child {
+  margin-bottom: calc(12.5px * 1.45);
+}
+/* Le nom de l’équipe garde sa place à côté de son bouton et de « Nouveau canal ». */
+.m-page .m-head-h .m-head-text {
+  padding: 0 4px;
+}
+.m-page .m-head-sub,
+html.mobile .m-page .m-panel-tab .rhs-sub {
+  color: var(--muted);
+}
+.m-page .m-head-teams .m-rail-badge,
+.m-page .m-head-teams .m-rail-dot {
+  box-shadow: 0 0 0 2px var(--bg);
+}
