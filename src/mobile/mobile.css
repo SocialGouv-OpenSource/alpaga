@@ -1124,6 +1124,26 @@ html.mobile .member-row {
   min-height: 48px;
 }
 
+/* Sélecteur d’emoji (#264) : toute la largeur, emoji plus grands pour le doigt, sans aperçu
+   ni emoji « choisi », qui suivent la souris et le clavier. */
+html.mobile .emoji-picker {
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+  height: min(420px, 55vh);
+}
+html.mobile .emoji-cell {
+  font-size: 26px;
+}
+html.mobile .emoji-cell[aria-selected="true"] {
+  background: none;
+  box-shadow: none;
+}
+html.mobile .emoji-preview {
+  display: none;
+}
+
 /* Moins de barres (#270) : les pages des onglets n’ont plus de bandeau en haut. Leur
    titre, plus grand, est posé sur le fond de la page, et seule reste la barre des
    onglets, en bas. Les pages ouvertes par-dessus (canal, fil, fenêtres) gardent la leur,

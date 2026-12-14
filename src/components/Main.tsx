@@ -53,7 +53,7 @@ function SessionBanner() {
     <div className="banner" role="status">
       <IconAlert />
       <span style={{ flex: 1 }}>
-        Session non vérifiée : l’historique chiffré peut rester illisible sur cet appareil.
+        Session non vérifiée : l’historique chiffré peut rester illisible sur cet appareil.
       </span>
       <button type="button" className="btn-link" onClick={() => setState({ showRecovery: true })}>
         Saisir la clé de récupération
@@ -129,7 +129,7 @@ function ChannelView({ c }: { c: Channel }) {
               </div>
             ) : (
               <div className="history-status">
-                {timeline?.error ? `Impossible de charger ce canal : ${timeline.error}` : "Chargement de l’historique…"}
+                {timeline?.error ? `Impossible de charger ce canal : ${timeline.error}` : "Chargement de l’historique…"}
               </div>
             )}
             <MessageRows
@@ -196,8 +196,8 @@ function ThreadsView() {
             {loading
               ? "Recherche des fils dans vos canaux…"
               : mine
-                ? "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici."
-                : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
+                ? "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici."
+                : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
           </EmptyState>
         )}
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
@@ -306,8 +306,8 @@ function MembersButton({ count }: { count: number }) {
       type="button"
       className={`head-members${open ? " on" : ""}`}
       aria-pressed={open}
-      aria-label={`Membres du canal : ${plural(count, "membre", "membres")}`}
-      title={`${plural(count, "membre", "membres")} : membres du canal et invitations`}
+      aria-label={`Membres du canal : ${plural(count, "membre", "membres")}`}
+      title={`${plural(count, "membre", "membres")} : membres du canal et invitations`}
       onClick={() => openMembers("channel")}
     >
       <IconUsers />
@@ -348,7 +348,7 @@ function DirectDraftView({ person }: { person: Person }) {
           <p>
             {sending
               ? "Création de la conversation…"
-              : `Votre premier message crée la conversation : elle sera chiffrée, et ${person.name} recevra une invitation.`}
+              : `Votre premier message crée la conversation : elle sera chiffrée, et ${person.name} recevra une invitation.`}
           </p>
         </div>
       </BottomScroller>
