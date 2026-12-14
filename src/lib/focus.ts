@@ -81,13 +81,28 @@ export function focusChannelList() {
 }
 
 /** Le focus s'est perdu (l'élément qui l'avait a disparu) : il revient au premier élément encore là. */
+/** Le prochain retour du focus se fera sans l’anneau du clavier : voir `returnFocusQuietly`. */
+let quietReturn = false;
+
+/**
+ * Après une frappe, le navigateur montre l’anneau du clavier (:focus-visible) sur le focus
+ * suivant, même posé par script. Un choix au doigt qui ferme une fenêtre après une recherche
+ * (sélecteur d’emoji d’une feuille, #299) rend donc le focus sans cet anneau.
+ */
+export function returnFocusQuietly() {
+  quietReturn = true;
+}
+
 function giveBack(...candidates: (HTMLElement | null)[]) {
+  const quiet = quietReturn;
+  quietReturn = false;
   const active = document.activeElement;
   if (active && active !== document.body) return;
   const target = candidates.find((el) => el?.isConnected && el.getClientRects().length > 0);
   // Au doigt, rendre le focus à un champ de texte ouvrirait le clavier sans qu'on l'ait demandé.
   if (IS_MOBILE && target?.matches("textarea, input, [contenteditable]")) return;
-  if (target) target.focus();
+  // focusVisible : Chromium et WebKit le suivent ; ailleurs, l’anneau reste, sans autre gêne.
+  if (target) target.focus(quiet ? ({ focusVisible: false } as FocusOptions) : undefined);
   else focusComposer();
 }
 

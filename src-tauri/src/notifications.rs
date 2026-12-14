@@ -238,7 +238,6 @@ impl Alerts {
         }
         let room_id = room.room_id().to_string();
         let highlight = notification.actions.iter().any(Action::is_highlight);
-        let loud = notification.actions.iter().any(|action| action.sound().is_some());
         let targets = room.direct_targets().len();
         let (title, body) = match &notification.event {
             RawAnySyncOrStrippedTimelineEvent::Sync(raw) => {
@@ -247,9 +246,7 @@ impl Alerts {
                     return;
                 }
                 let Some(what) = describe(&event) else { return };
-                // Un message ordinaire de canal ne fait que la pastille, sauf
-                // règle posée par la personne (mot-clé, « tous les messages »).
-                if !(highlight || loud || targets > 0 || chosen_by_user(&room, raw).await) {
+                if !wants_banner(&notification.actions, &room, raw).await {
                     return;
                 }
                 if self.on_screen(&room_id) || !self.first_time(event.event_id().as_str()) {
@@ -337,6 +334,12 @@ impl Alerts {
             builder = builder.sound(SOUND);
         }
         if let Err(e) = builder.show() {
+            // Android : sans activité, après un retrait des apps récentes
+            // (#205), le module ne peut rien afficher ; Kotlin prend le relais.
+            #[cfg(target_os = "android")]
+            if android::show(title, body).is_ok() {
+                return;
+            }
             tracing::warn!("notification impossible : {e}");
         }
         // Windows : le bouton de la barre des tâches clignote jusqu'au retour.
@@ -461,6 +464,17 @@ pub fn badge_count(update: &RoomsUpdate) -> u32 {
         })
         .sum();
     u32::try_from(total).unwrap_or(u32::MAX)
+}
+
+/// Bannière pour ce message ? Seulement si la règle de notification qui l'a
+/// déclenché le prévoit : mention, son, message direct, ou règle posée par la
+/// personne (mot-clé, canal réglé sur « tous les messages »). Un message
+/// ordinaire de canal ne fait que la pastille. Ses essais sont dans
+/// `matrix/alerts_tests.rs` (#114).
+pub(crate) async fn wants_banner(actions: &[Action], room: &Room, event: &Raw<AnySyncTimelineEvent>) -> bool {
+    actions.iter().any(|action| action.is_highlight() || action.sound().is_some())
+        || !room.direct_targets().is_empty()
+        || chosen_by_user(room, event).await
 }
 
 /// La règle qui a déclenché la notification a-t-elle été posée par la
@@ -604,6 +618,42 @@ mod tests {
 /// Mac : bannières par UNUserNotificationCenter. Le greffon de Tauri passe par
 /// NSUserNotificationCenter, abandonné par Apple : macOS n'affiche plus ses
 /// bannières. Hors du paquet `.app` (`tauri dev`), le greffon reste utilisé.
+/// Android : notification postée par `SyncService.showMessage`, en Kotlin.
+#[cfg(target_os = "android")]
+mod android {
+    use jni::{
+        JavaVM, jni_sig, jni_str,
+        objects::{JClassLoader, JObject, JValue},
+    };
+
+    pub fn show(title: &str, body: &str) -> jni::errors::Result<()> {
+        let ctx = ndk_context::android_context();
+        // SAFETY : tao remplit ndk-context une fois pour toutes avec le
+        // contexte de l'application, qui vit autant que le processus, même
+        // sans activité (voir aussi `storage.rs`).
+        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
+        vm.attach_current_thread(|env| {
+            let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
+            // Classe de l'app : depuis un fil lancé par Rust, seul le chargeur
+            // de classes de l'app la trouve.
+            let loader =
+                env.call_method(&context, jni_str!("getClassLoader"), jni_sig!(() -> JClassLoader), &[])?.l()?;
+            let loader = env.cast_local::<JClassLoader>(loader)?;
+            let name = env.new_string("fr.gouv.social.alpaga.SyncService")?;
+            let class = loader.load_class(env, name)?;
+            let title = env.new_string(title)?;
+            let body = env.new_string(body)?;
+            env.call_static_method(
+                &class,
+                jni_str!("showMessage"),
+                jni_sig!((android.content.Context, java.lang.String, java.lang.String) -> void),
+                &[JValue::from(&context), JValue::from(&title), JValue::from(&body)],
+            )?;
+            Ok(())
+        })
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::sync::{

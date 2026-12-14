@@ -134,7 +134,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 8.2 Code valide | C | Sur chaque écran : aucun identifiant en double, aucune référence ARIA cassée, aucun élément interactif dans un autre. Le validateur du W3C n’a pas été passé. |
 | 8.3, 8.4 Langue par défaut | C | `lang="fr"`. |
 | 8.5 Titre de page | C | « Alpaga ». |
-| 8.6 Titre pertinent | C | Depuis #194, le titre dit l’écran affiché, puis « Alpaga » :<br>- sur le bureau, ce que montre la zone principale : « #général – Alpaga », « Fils de discussion – Alpaga » ;<br>- sur le téléphone, l’écran du dessus : « Canaux – Alpaga », « Fil de discussion – Alpaga » ;<br>- sans session : « Connexion – Alpaga », « Vérifiez cette session – Alpaga ».<br>Réserve : dans l’app de bureau, la fenêtre native garde le titre « Alpaga », que lisent la barre des tâches, Alt+Tab et les lecteurs d’écran. → #206 |
+| 8.6 Titre pertinent | C | Depuis #194, le titre dit l’écran affiché, puis « Alpaga » :<br>- sur le bureau, ce que montre la zone principale : « #général – Alpaga », « Fils de discussion – Alpaga » ;<br>- sur le téléphone, l’écran du dessus : « Canaux – Alpaga », « Fil de discussion – Alpaga » ;<br>- sans session : « Connexion – Alpaga », « Vérifiez cette session – Alpaga ».<br>Dans l’app de bureau, la fenêtre native reprend ce titre, que lisent la barre des tâches, Alt+Tab, le menu Fenêtre et les lecteurs d’écran (#206). |
 | 8.7, 8.8 Changements de langue | NA | Interface en français seulement. Les messages en d’autres langues sont des contenus de tiers. |
 | 8.9 Balises pas seulement pour la présentation | C | Titres, listes et citations des messages sont sémantiques. |
 | 8.10 Sens de lecture | NA | Aucun texte de droite à gauche dans l’interface. |
