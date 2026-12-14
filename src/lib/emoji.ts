@@ -13,6 +13,8 @@ export interface Emoji {
   /** Codes à la Mattermost, sans les deux-points : « +1 », « thumbsup ». */
   codes: string[];
   group: number;
+  /** Version d’Emoji où il est apparu : 0.6 pour 👍, 12 pour 🤏. */
+  version: number;
   /** Mots du nom, pliés pour la recherche. */
   name: string[];
   /** Mots-clés et codes, pliés. */
@@ -57,6 +59,7 @@ export function buildEmoji(
         label: e.label,
         codes: list,
         group: e.group ?? 0,
+        version: versionOf.get(e.hexcode) ?? 0,
         name: words(e.label),
         tags: [...(e.tags ?? []).flatMap(words), ...list.map((code) => code.toLowerCase())],
       };
@@ -70,7 +73,10 @@ function score(e: Emoji, term: string): number {
   return e.tags.some((w) => w.startsWith(term)) ? 1 : 0;
 }
 
-/** Les emoji dont chaque mot cherché commence un mot du nom, un mot-clé ou un code : les meilleurs d’abord. */
+/**
+ * Les emoji dont chaque mot cherché commence un mot du nom, un mot-clé ou un code : les meilleurs
+ * d’abord, puis, à égalité, les plus anciens, souvent les plus connus (« pouce » : 👍 avant 🤏).
+ */
 export function searchEmoji(list: readonly Emoji[], query: string, limit = 135): Emoji[] {
   const terms = searchFold(query.replace(/:/g, " ")).split(/\s+/).filter(Boolean);
   if (!terms.length) return [];
@@ -85,7 +91,7 @@ export function searchEmoji(list: readonly Emoji[], query: string, limit = 135):
     found.push({ e, points, at });
   });
   return found
-    .sort((a, b) => b.points - a.points || a.at - b.at)
+    .sort((a, b) => b.points - a.points || a.e.version - b.e.version || a.at - b.at)
     .slice(0, limit)
     .map((f) => f.e);
 }
@@ -113,12 +119,34 @@ export function rememberEmoji(unicode: string) {
   }
 }
 
+/** Où chercher les témoins : les visages d’abord, puis animaux, nourriture, personnes… Jamais un symbole. */
+const SAMPLE_GROUPS = [0, 3, 4, 1, 5, 6, 7];
+
+/**
+ * Trois emoji témoins par version, en couleur partout, d’un seul caractère si possible. Un témoin
+ * gris passerait pour absent : ♟️ cachait sur Mac tous les emojis d’Emoji 11 et après.
+ */
+export function versionSamples(
+  data: readonly CompactEmoji[],
+  versions: Readonly<Record<string, readonly string[]>>,
+): [number, string[]][] {
+  const byHex = new Map(data.map((e) => [e.hexcode, e]));
+  const rank = (e: CompactEmoji) => SAMPLE_GROUPS.indexOf(e.group ?? -1);
+  const joined = (e: CompactEmoji) => Number(e.hexcode.includes("-"));
+  return Object.entries(versions).flatMap(([version, list]): [number, string[]][] => {
+    const pool = list.flatMap((hex) => byHex.get(hex) ?? []).filter((e) => rank(e) >= 0);
+    pool.sort((a, b) => rank(a) - rank(b) || joined(a) - joined(b) || (a.order ?? 0) - (b.order ?? 0));
+    return pool.length ? [[Number(version), pool.slice(0, 3).map((e) => e.unicode)]] : [];
+  });
+}
+
 /**
  * Version d’emoji la plus récente que le système dessine en couleur et d’un seul tenant
- * (une séquence inconnue s’affiche en deux emoji côte à côte). L’infini si l’on ne peut pas
- * le savoir : pas de canevas, ou pas de police d’emoji en couleur.
+ * (une séquence inconnue s’affiche en deux emoji côte à côte) : une version compte dès qu’un de
+ * ses témoins passe. L’infini si l’on ne peut pas le savoir : pas de canevas, ou pas de police
+ * d’emoji en couleur.
  */
-export function maxSupportedVersion(samples: readonly (readonly [number, string])[]): number {
+export function maxSupportedVersion(samples: readonly (readonly [number, readonly string[]])[]): number {
   const size = 40;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
@@ -144,9 +172,9 @@ export function maxSupportedVersion(samples: readonly (readonly [number, string]
   const one = ctx.measureText("😀").width;
   // Emoji 5.0 (2017) et avant : partout.
   let max = 5;
-  for (const [version, text] of [...samples].sort((a, b) => a[0] - b[0])) {
+  for (const [version, texts] of [...samples].sort((a, b) => a[0] - b[0])) {
     if (version <= max) continue;
-    if (!colored(text) || ctx.measureText(text).width > one * 1.5) break;
+    if (!texts.some((text) => colored(text) && ctx.measureText(text).width <= one * 1.5)) break;
     max = version;
   }
   return max;
@@ -162,14 +190,8 @@ export function loadEmoji(): Promise<Emoji[]> {
     import("emojibase-data/versions/emoji.json"),
   ])
     .then(([data, codes, versions]) => {
-      const byHex = new Map(data.default.map((e) => [e.hexcode, e]));
-      // Un emoji témoin par version, d’un seul caractère si possible.
-      const samples = Object.entries(versions.default).flatMap(([version, list]) => {
-        const known = list.flatMap((hex) => byHex.get(hex) ?? []).filter((e) => e.group !== undefined);
-        const sample = known.find((e) => !e.hexcode.includes("-")) ?? known[0];
-        return sample ? [[Number(version), sample.unicode] as const] : [];
-      });
-      return buildEmoji(data.default, codes.default, versions.default, maxSupportedVersion(samples));
+      const max = maxSupportedVersion(versionSamples(data.default, versions.default));
+      return buildEmoji(data.default, codes.default, versions.default, max);
     })
     .catch((error: unknown) => {
       loading = null;

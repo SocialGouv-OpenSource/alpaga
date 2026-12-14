@@ -29,6 +29,8 @@ test("sélecteur d'emoji : chercher « pouce », l'insérer, puis le retrouver d
   await page.keyboard.type("pouce");
   const premier = selecteur.getByRole("option").first();
   await expect(premier).toHaveAccessibleName("pouce vers le haut");
+  // 🤏 (Emoji 12) aussi, après : un témoin gris (♟️) cachait sur Mac les emojis d’Emoji 11 et après.
+  await expect(selecteur.getByRole("option", { name: "pouce et index rapprochés" })).toBeVisible();
   await expect(selecteur.getByRole("status")).toHaveText(/^\d+ emojis? trouvés?$/);
   await page.keyboard.press("Enter");
   await expect(selecteur).toBeHidden();
