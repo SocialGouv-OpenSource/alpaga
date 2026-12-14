@@ -207,7 +207,8 @@ Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.j
 
 - `MainActivity.kt` : barre d’état qui suit l’apparence du téléphone ; marges des barres du système et hauteur du clavier transmises à la page (`window.AlpagaAndroid`), car la WebView ne les donne pas en affichage bord à bord ; bouton Retour qui ferme la page du dessus puis met Alpaga en arrière-plan sans le quitter ;
 - `app/build.gradle.kts` : composant Java de `rustls-platform-verifier` (vérification des certificats des serveurs par Android), à la version de Cargo.lock ; signature de l’APK de version par une clé gardée hors du dépôt (voir « Android : version de test signée ») ;
-- `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ;
+- `SyncService.kt` : service de premier plan, démarré quand l’app quitte l’écran avec une session ouverte (#205) : la synchronisation continue en arrière-plan, même après un retrait des apps récentes, et signale les nouveaux messages, sans Firebase ; il affiche la notification permanente « Alpaga reste connecté » et poste les notifications de messages quand l’app n’a plus d’activité ;
+- `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ; déclaration de `SyncService` (type `specialUse`) ;
 - `res/mipmap-*` et `res/drawable/` : icône adaptative (l’alpaga sur dégradé violet) ;
 - `res/values*/colors.xml` et `themes.xml` : fond de lancement blanc, ou `#161b24` en sombre, comme l’écran d’attente de la page.
 

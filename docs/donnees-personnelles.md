@@ -88,7 +88,7 @@ L’abonnement demande au serveur le format `event_id_only`. Le serveur n’envo
 
   Le corps de la requête, qui contient le jeton et les identifiants, n’y est pas. Cloudflare garde ces journaux 7 jours au plus ([documentation](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)).
 - **Apple** voit, pour chaque notification, l’iPhone visé, l’heure et ce que montre le tableau.
-- **Google (FCM)** ne voit rien. Alpaga n’a pas de push sur Android : il prévient seulement quand il tourne. Si un push Android arrive, cette page sera à revoir.
+- **Google (FCM)** ne voit rien. Alpaga n’a pas de push sur Android : il prévient seulement quand il tourne, au premier plan ou en arrière-plan, où un service le garde connecté tant qu’une session est ouverte (#205). Si un push Android arrive, cette page sera à revoir.
 
 ## Ce qu’Alpaga ne fait pas
 
