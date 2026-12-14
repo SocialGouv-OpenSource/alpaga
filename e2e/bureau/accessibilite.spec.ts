@@ -452,12 +452,12 @@ test.describe("survol, étiquettes et champs obligatoires (#196)", () => {
     await expect(barre).toHaveCSS("opacity", "0");
     await expect(reaction).toBeFocused();
     // Le focus entre dans la barre : elle revient, et Échap ne cache pas ce qui a le focus.
-    const approuve = barre.getByRole("button", { name: "J’approuve" });
-    await approuve.focus();
+    const reagir = barre.getByRole("button", { name: "Réagir", exact: true });
+    await reagir.focus();
     await expect(barre).toHaveCSS("opacity", "1");
     await page.keyboard.press("Escape");
     await expect(barre).toHaveCSS("opacity", "1");
-    await expect(approuve).toBeFocused();
+    await expect(reagir).toBeFocused();
   });
 
   test("fil ouvert : Échap masque la barre d'une réponse sans fermer le fil, puis le ferme", async ({ page, depart }) => {
