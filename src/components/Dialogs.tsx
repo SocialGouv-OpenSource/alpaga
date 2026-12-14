@@ -1977,7 +1977,7 @@ export function UncleanedFilesDialog() {
     <Overlay label="Fichiers non nettoyés" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
       <div className="dialog dialog-confirm">
         <div className="dialog-head">
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="dialog-head-text">
             <h2 id={`${id}-title`}>
               {one ? "Envoyer ce fichier quand même ?" : `Envoyer ces ${names.length} fichiers quand même ?`}
             </h2>
@@ -1989,7 +1989,7 @@ export function UncleanedFilesDialog() {
               ? "Ce fichier n’a pas pu être nettoyé : il contient peut-être l’endroit où il a été pris."
               : "Ces fichiers n’ont pas pu être nettoyés : ils contiennent peut-être l’endroit où ils ont été pris."}
           </p>
-          <ul style={{ margin: "8px 0 0", paddingLeft: 20, overflowWrap: "anywhere" }}>
+          <ul className="uncleaned-files">
             {names.map((name, i) => (
               <li key={i}>{isolated(name)}</li>
             ))}

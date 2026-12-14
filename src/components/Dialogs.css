@@ -95,6 +95,11 @@
   font-size: 13px;
   color: var(--muted);
 }
+/* Le titre et sa ligne d'explication : le reste de la largeur, coupés au besoin. */
+.dialog-head-text {
+  flex: 1;
+  min-width: 0;
+}
 .dialog-body {
   padding: 4px 20px 4px;
   display: flex;
@@ -517,6 +522,12 @@
   margin: 0;
   color: var(--text-2);
   line-height: 1.5;
+}
+/* Fichiers non nettoyés (#450) : leurs noms en liste, coupés n'importe où s'ils sont longs. */
+.uncleaned-files {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
 }
 .confirm-quote {
   display: flex;
