@@ -5,6 +5,10 @@
 #   compile aussi le code propre à Linux, qu'il ne voit ni sur Mac ni sous Windows. Les
 #   captures de référence (#119) y sont sautées : le job « Navigateurs sur macOS » les
 #   compare, avec tous les essais des navigateurs (#260).
+# - Les jobs macOS attendent longtemps un runner (#357). Sur une PR, ils ne tournent donc que
+#   hors brouillon, et seulement si elle touche ce qu'ils vérifient : le moteur pour
+#   « Code de l'iPhone », l'interface et ses essais pour « Navigateurs sur macOS ». Une PR qui
+#   sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours.
 # - Chaque lundi, et à la demande : les dépendances connues comme vulnérables (npm audit,
 #   cargo audit). Pas sur les PR : une alerte publiée le jour même ferait échouer une PR qui
 #   n'y est pour rien.
@@ -17,6 +21,8 @@ name: Vérifications
 
 on:
   pull_request:
+    # Les types par défaut, plus la sortie du brouillon, qui lance les jobs macOS (#357).
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch:
@@ -58,12 +64,56 @@ jobs:
       - name: cargo audit
         run: cargo audit --file src-tauri/Cargo.lock
 
+  # Ce que touche la PR, pour les jobs macOS (#357). La copie d'une PR est le commit de fusion
+  # que prépare GitHub : son premier parent est main, et leur différence est ce que la PR
+  # apporterait. Ce workflow compte pour les deux jobs : une PR qui le change s'essaie
+  # entière. Si la différence ne se lit pas, tout est lancé.
+  changements:
+    name: Fichiers changés
+    # Sur un brouillon, les jobs macOS ne tournent pas : rien à lire.
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 5
+    outputs:
+      moteur: ${{ steps.liste.outputs.moteur }}
+      interface: ${{ steps.liste.outputs.interface }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Le commit de fusion et ses parents.
+          fetch-depth: 2
+
+      - name: Fichiers changés par la PR
+        id: liste
+        run: |
+          if ! fichiers=$(git diff --name-only HEAD^1 HEAD); then
+            echo "::warning::Fichiers changés illisibles : les jobs macOS sont tous lancés."
+            printf 'moteur=true\ninterface=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s\n' "$fichiers"
+          lui='^\.github/workflows/checks\.yml$'
+          touche() { if grep -Eq "$1|$lui" <<< "$fichiers"; then echo true; else echo false; fi; }
+          {
+            echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$')"
+            echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$')"
+          } | tee -a "$GITHUB_OUTPUT"
+
   # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
   # Mac : clippy le vérifie ici pour la cible de l'iPhone, sur un runner macOS, dont Xcode
   # compile aussi le code Swift des greffons de Tauri. Rien n'est signé ni construit.
+  # Sur une PR, seulement hors brouillon, et si elle touche le moteur (#357). `!cancelled()` :
+  # le job part aussi quand « Fichiers changés », réservé aux PR, est sauté ; et si ce dernier
+  # échoue, sa sortie vide ne vaut pas « false » : le job tourne.
   iphone:
     name: Code de l'iPhone (clippy)
-    if: github.event_name != 'schedule'
+    needs: changements
+    if: >-
+      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
+      (!github.event.pull_request.draft && needs.changements.outputs.moteur != 'false')) }}
     runs-on: macos-latest
     permissions:
       contents: read # la copie du dépôt
@@ -147,9 +197,13 @@ jobs:
   # les essais du réglage clavier du Mac, que Linux saute, y tournent aussi. L'image est
   # épinglée : les captures sont faites sur elle, et une autre version de macOS rendrait les
   # polices autrement. En changer, c'est refaire toutes les captures.
+  # Sur une PR, seulement hors brouillon, et si elle touche l'interface ou ses essais (#357).
   navigateurs-mac:
     name: Navigateurs sur macOS
-    if: github.event_name != 'schedule'
+    needs: changements
+    if: >-
+      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
+      (!github.event.pull_request.draft && needs.changements.outputs.interface != 'false')) }}
     runs-on: macos-26
     permissions:
       contents: read # la copie du dépôt

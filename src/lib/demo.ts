@@ -7,6 +7,7 @@ import type {
   BackendEvents,
   BrowseItem,
   Channel,
+  Draft,
   Member,
   MemberRole,
   MediaVerdict,
@@ -17,6 +18,7 @@ import type {
   ParticipatedThread,
   Person,
   Placement,
+  ReactionSender,
   RoomSettings,
   SavedMessage,
   Section,
@@ -25,6 +27,7 @@ import type {
   ThreadInfo,
 } from "./types";
 import { fold } from "./format";
+import { isTauri } from "./links";
 import { SAS_EMOJIS } from "./sas";
 
 const ME = "@vous:demo";
@@ -128,6 +131,13 @@ const teamTopics: Record<string, string> = {
 };
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * `?arrivees` dans l'adresse (essais, maquettes) : un collègue écrit dans la conversation
+ * ouverte toutes les 4 secondes, comme une discussion qui avance pendant qu'on lit (#358).
+ */
+const ARRIVALS = typeof location !== "undefined" && new URLSearchParams(location.search).has("arrivees");
+const ARRIVAL_EVERY = 4000;
 
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
@@ -238,6 +248,14 @@ function todayAt(hhmm: string): number {
   return d.getTime();
 }
 
+/** Personnes de la démo qui ont réagi à un message : les premières de la liste, sauf l’auteur et vous. */
+function demoSenders(author: string, count: number): ReactionSender[] {
+  return Object.keys(PEOPLE)
+    .filter((who) => who !== "me" && who !== author)
+    .slice(0, count)
+    .map((who) => ({ userId: `@${who}:demo`, name: PEOPLE[who] }));
+}
+
 function message(id: string, who: string, at: string, body: string, reactions: [string, number][] = []): Message {
   return {
     id,
@@ -253,7 +271,7 @@ function message(id: string, who: string, at: string, body: string, reactions: [
     own: who === "me",
     highlighted: body.includes("@vous") || body.includes("@room"),
     edited: false,
-    reactions: reactions.map(([key, count]) => ({ key, count, mine: false })),
+    reactions: reactions.map(([key, count]) => ({ key, count, mine: false, senders: demoSenders(who, count) })),
     thread: null,
     sendState: null,
     readers: [],
@@ -353,6 +371,21 @@ function withDemoReaders(rooms: Record<string, Message[]>): Record<string, Messa
     ]),
   );
 }
+
+/**
+ * Non-lus de la démo (#358), à la manière du moteur (#366) : le premier message nouveau de
+ * chaque salon non lu. Le nombre de non-lus (`unreadCount`) et le repère « Nouveaux
+ * messages » (`readMarker`) en découlent. #atlas-dev et #front-end sont non lus sans nouveau
+ * message dans la conversation : le premier n'a qu'une réponse de fil, le second est comme
+ * un salon marqué non lu.
+ */
+const DEMO_FIRST_NEW: Record<string, string> = {
+  produit: "$p2",
+  support: "$s4",
+  annonces: "$a1",
+  incidents: "$i2",
+  "dm-ml": "$d1",
+};
 
 function seedMessages(): Record<string, Message[]> {
   return {
@@ -473,6 +506,37 @@ function seedReplies(): Record<string, Message[]> {
   };
 }
 
+/** Brouillons de la démo, dans l’onglet du navigateur. */
+const DEMO_DRAFTS_KEY = "alpaga.demo.drafts";
+
+/**
+ * Brouillons de la démo (#317). Dans un navigateur, ils durent le temps de l’onglet
+ * (sessionStorage) : un rechargement de la page les retrouve, comme l’app après la
+ * mort du processus de rendu. Dans l’app, la démo les garde en mémoire seulement.
+ */
+function demoDrafts() {
+  const tab = !isTauri() && typeof sessionStorage !== "undefined" ? sessionStorage : null;
+  let kept: Record<string, Draft> = {};
+  try {
+    kept = JSON.parse(tab?.getItem(DEMO_DRAFTS_KEY) ?? "{}") as Record<string, Draft>;
+  } catch {
+    // Illisibles : la démo repart sans brouillon.
+  }
+  const key = (roomId: string, threadRoot: string | null) => (threadRoot ? `${roomId}|${threadRoot}` : roomId);
+  return {
+    load: (roomId: string, threadRoot: string | null) => kept[key(roomId, threadRoot)] ?? null,
+    save: (roomId: string, threadRoot: string | null, draft: Draft | null) => {
+      const { [key(roomId, threadRoot)]: _, ...others } = kept;
+      kept = draft?.text.trim() ? { ...others, [key(roomId, threadRoot)]: draft } : others;
+      try {
+        tab?.setItem(DEMO_DRAFTS_KEY, JSON.stringify(kept));
+      } catch {
+        // Stockage de l’onglet indisponible : ils restent en mémoire.
+      }
+    },
+  };
+}
+
 export function createDemoBackend(): Backend {
   let handlers: BackendEvents | null = null;
   let session: SessionState = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
@@ -480,9 +544,22 @@ export function createDemoBackend(): Backend {
   const browseOnly = browseOnlyChannels();
   const messages = withDemoReaders(seedMessages());
   const replies = seedReplies();
+  // Dernière position lue de chaque canal, comme le moteur (#366) : ici, le premier message
+  // qui la suit. Elle ne bouge pas pendant la visite, et passe après le dernier message
+  // quand on quitte le canal.
+  const firstNew: Record<string, string> = { ...DEMO_FIRST_NEW };
+  // Messages des autres à partir du premier nouveau, comme le compteur du moteur.
+  for (const c of channels) {
+    const list = messages[c.id] ?? [];
+    const at = list.findIndex((m) => m.eventId === firstNew[c.id]);
+    c.unreadCount = at < 0 ? 0 : list.slice(at).filter((m) => !m.own).length;
+  }
   let counter = 0;
+  /** Minuterie de `?arrivees`. */
+  let arrivals = 0;
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
+  const drafts = demoDrafts();
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true };
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
@@ -574,7 +651,10 @@ export function createDemoBackend(): Backend {
     const items = threadRoot
       ? [findRoot(roomId, threadRoot), ...(replies[threadRoot] ?? [])].filter((m): m is Message => !!m)
       : (messages[roomId] ?? []).map((m) => ({ ...m, thread: threadInfo(m.eventId) }));
-    handlers?.timeline({ roomId, threadRoot, items: items.map((m) => ({ ...m })), atStart: true });
+    // Canal seulement : le premier message après la dernière position lue (#366).
+    const from = threadRoot ? undefined : firstNew[roomId];
+    const readMarker = from ? (items.find((m) => m.eventId === from)?.id ?? null) : null;
+    handlers?.timeline({ roomId, threadRoot, items: items.map((m) => ({ ...m })), atStart: true, readMarker });
   }
 
   function findMessage(roomId: string, eventId: string): Message | undefined {
@@ -652,6 +732,19 @@ export function createDemoBackend(): Backend {
       later(() => handlers?.session(session));
     },
     timelineOpen: async (roomId, threadRoot) => {
+      if (ARRIVALS) {
+        // La dernière conversation ouverte (canal ou fil) reçoit les messages.
+        window.clearInterval(arrivals);
+        arrivals = window.setInterval(() => {
+          const sent: Message = {
+            ...message(`arrivee${++counter}`, "kb", "00:00", `Message arrivé pendant la lecture, n° ${counter}.`),
+            ts: Date.now(),
+          };
+          if (threadRoot) (replies[threadRoot] ??= []).push(sent);
+          else (messages[roomId] ??= []).push(sent);
+          emitTimeline(roomId, threadRoot);
+        }, ARRIVAL_EVERY);
+      }
       later(() => {
         emitTimeline(roomId, threadRoot);
         if (!threadRoot) emitPins(roomId);
@@ -660,7 +753,10 @@ export function createDemoBackend(): Backend {
           (messages[roomId] ?? []).forEach((m) => m.eventId && replies[m.eventId] && emitTimeline(roomId, m.eventId));
       });
     },
-    timelineClose: async () => {},
+    // Quitter un canal : tout y est lu (#366).
+    timelineClose: async (roomId, threadRoot) => {
+      if (!threadRoot) delete firstNew[roomId];
+    },
     timelinePaginate: async () => true,
     sendMessage: async (roomId, threadRoot, body, mentions) => {
       const sent: Message = {
@@ -681,12 +777,20 @@ export function createDemoBackend(): Backend {
       const target = findMessage(roomId, eventId);
       if (!target) return;
       const existing = target.reactions.find((r) => r.key === key);
-      if (!existing) target.reactions = [...target.reactions, { key, count: 1, mine: true }];
+      const me = { userId: ME, name: PEOPLE.me };
+      if (!existing) target.reactions = [...target.reactions, { key, count: 1, mine: true, senders: [me] }];
       else if (existing.mine)
         target.reactions = target.reactions
-          .map((r) => (r.key === key ? { ...r, count: r.count - 1, mine: false } : r))
+          .map((r) =>
+            r.key === key
+              ? { ...r, count: r.count - 1, mine: false, senders: r.senders.filter((s) => s.userId !== ME) }
+              : r,
+          )
           .filter((r) => r.count > 0);
-      else target.reactions = target.reactions.map((r) => (r.key === key ? { ...r, count: r.count + 1, mine: true } : r));
+      else
+        target.reactions = target.reactions.map((r) =>
+          r.key === key ? { ...r, count: r.count + 1, mine: true, senders: [...r.senders, me] } : r,
+        );
       later(() => {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
@@ -766,12 +870,15 @@ export function createDemoBackend(): Backend {
         return;
       }
       const target = channels.find((c) => c.id === roomId);
-      if (target && (target.unread || target.mentions)) {
+      if (target && (target.unread || target.mentions || target.unreadCount)) {
         target.unread = false;
         target.mentions = 0;
+        target.unreadCount = 0;
         later(emitRooms);
       }
     },
+    draftLoad: async (roomId, threadRoot) => drafts.load(roomId, threadRoot),
+    draftSave: async (roomId, threadRoot, draft) => drafts.save(roomId, threadRoot, draft),
     browse: async (spaceId): Promise<BrowseItem[]> =>
       [...channels, ...browseOnly]
         .filter((c) => c.teamIds.includes(spaceId) && c.kind === "team")

@@ -8,7 +8,7 @@ import type { Channel, Message } from "./types";
 /**
  * Nom d’une rangée de canal : son nom, puis ce que montrent l’icône (sur
  * invitation, forum public), l’étiquette EXT et la pastille. Même ordre que
- * pour les équipes du rail : « équipe-produit, 2 mentions ».
+ * pour les équipes du rail : « équipe-produit, 2 mentions », « annonces, 3 non lus ».
  */
 export function channelRowLabel(c: Channel, external: boolean | null): string {
   const parts = [c.name];
@@ -17,6 +17,7 @@ export function channelRowLabel(c: Channel, external: boolean | null): string {
   if (external) parts.push("externes autorisés");
   if (c.invited) parts.push("invitation à rejoindre");
   else if (c.mentions > 0) parts.push(plural(c.mentions, "mention", "mentions"));
+  else if (c.unreadCount) parts.push(plural(c.unreadCount, "non lu", "non lus"));
   else if (c.unread) parts.push("non lu");
   return parts.join(", ");
 }

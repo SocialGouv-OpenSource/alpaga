@@ -12,6 +12,7 @@ mod icons;
 mod matrix;
 mod media;
 mod model;
+mod navigation;
 mod notifications;
 #[cfg(target_os = "ios")]
 mod refresh;
@@ -357,7 +358,8 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .find(|w| w.label == "main")
         .ok_or("fenêtre «\u{a0}main\u{a0}» absente de tauri.conf.json")?;
-    let builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
+    // Jamais hors de l'app (#364).
+    let builder = navigation::guard(tauri::WebviewWindowBuilder::from_config(app, config)?, app);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
         if let Err(e) = window.set_title(&title) {
@@ -540,6 +542,8 @@ pub fn run() {
             set_window_theme,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
+            matrix::drafts::draft_load,
+            matrix::drafts::draft_save,
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
@@ -583,7 +587,7 @@ fn reopen_main(app: &AppHandle, activity_id: i32) {
         return;
     };
     let window = tauri::WebviewWindowBuilder::from_config(app, &config)
-        .and_then(|builder| builder.activity_id(activity_id).build());
+        .and_then(|builder| navigation::guard(builder, app).activity_id(activity_id).build());
     if let Err(e) = window {
         tracing::warn!("fenêtre non recréée : {e}");
     }

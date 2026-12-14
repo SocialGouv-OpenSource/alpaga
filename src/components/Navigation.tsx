@@ -339,7 +339,16 @@ interface RowProps {
 
 function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   const external = useStore((s) => isExternal(s, c));
-  const classes = ["srow", active && "active", (c.unread || c.invited) && "unread", c.lowPriority && "muted"]
+  const unread = c.unread || c.invited;
+  const count = c.invited ? 0 : (c.unreadCount ?? 0);
+  // Salon lu : en retrait, pour que les non-lus ressortent d'un coup d'œil (#358).
+  const classes = [
+    "srow",
+    active && "active",
+    unread && "unread",
+    !unread && !active && "read",
+    c.lowPriority && "muted",
+  ]
     .filter(Boolean)
     .join(" ");
   const menuAt = (x: number, y: number, toggle = false) => onMenu({ channelId: c.id, x, y, toggle });
@@ -373,7 +382,16 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
             EXT
           </span>
         )}
-        {c.mentions > 0 && <span className="badge">{c.mentions}</span>}
+        {c.mentions > 0 ? (
+          <span className="badge">{c.mentions}</span>
+        ) : count > 0 ? (
+          // Non-lus sans mention : leur nombre, dans une pastille neutre (#358).
+          <span className="badge neutral">{count > 99 ? "99+" : count}</span>
+        ) : (
+          // Non lu sans nombre (réponses de fil seules, salon marqué non lu) : un point.
+          // Le nom de la rangée dit déjà « non lu ».
+          unread && <span className="srow-dot" aria-hidden="true" />
+        )}
       </button>
       {!c.invited && (
         <button
