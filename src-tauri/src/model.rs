@@ -182,6 +182,9 @@ pub struct Message {
     /// `text`, `notice`, `emote`, `image`, `file`, `video`, `audio`, `utd`,
     /// `redacted`, `membership` ou `other`.
     pub kind: &'static str,
+    /// Pièce jointe d'une image, d'un fichier, d'une vidéo ou d'un son. Le
+    /// corps du message est alors sa légende s'il diffère du nom du fichier.
+    pub attachment: Option<Attachment>,
     pub own: bool,
     pub highlighted: bool,
     pub edited: bool,
@@ -194,6 +197,22 @@ pub struct Message {
     pub readers: Vec<Reader>,
     /// Nombre total de ces lecteurs.
     pub readers_count: usize,
+}
+
+/// Ce que l'envoyeur dit d'une pièce jointe. Le fichier lui-même reste dans
+/// le moteur (`media_scan`, protocole `alpaga-media`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    /// Nom du fichier.
+    pub name: String,
+    /// Taille en octets.
+    pub size: Option<u64>,
+    pub mimetype: Option<String>,
+    /// Dimensions d'une image ou d'une vidéo, en pixels : la page réserve sa
+    /// place avant de l'avoir.
+    pub width: Option<u64>,
+    pub height: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -1,6 +1,7 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { captionOf } from "../lib/attachments";
 import { formatDay, formatRelative, formatTime, frenchList, plural, stripReplyFallback } from "../lib/format";
 import { RichBody, type MessageLink } from "../lib/markdown";
 import {
@@ -22,6 +23,7 @@ import type { Message } from "../lib/types";
 import { buildRows, byDay } from "../lib/rows";
 import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
+import { MessageAttachment } from "./Attachments";
 import { Composer } from "./Composer";
 import {
   IconBookmark,
@@ -84,7 +86,16 @@ function MessageContent({ m }: { m: Message }) {
     case "image":
     case "file":
     case "video":
-    case "audio":
+    case "audio": {
+      if (m.attachment) {
+        const caption = captionOf(m);
+        return (
+          <>
+            <MessageAttachment m={m} attachment={m.attachment} />
+            {caption && <RichBody body={caption} html={m.html} after={cards} />}
+          </>
+        );
+      }
       return (
         <div className="msg-file" title="Aperçu et téléchargement : bientôt disponibles">
           <IconFile />
@@ -92,6 +103,7 @@ function MessageContent({ m }: { m: Message }) {
           <small>{FILE_LABEL[m.kind]}</small>
         </div>
       );
+    }
     case "emote":
       return (
         <RichBody
