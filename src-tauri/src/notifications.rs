@@ -326,7 +326,7 @@ impl Alerts {
                 self.save();
                 self.show(
                     "Alpaga reste ouvert",
-                    "Il continue de vous prévenir des nouveaux messages. Pour le quitter : clic droit sur son \
+                    "Il continue de vous prévenir des nouveaux messages. Pour le quitter\u{a0}: clic droit sur son \
                      icône près de l'horloge, puis «\u{a0}Quitter Alpaga\u{a0}».",
                     None,
                     false,
@@ -360,8 +360,8 @@ impl Alerts {
             if let Some(tray) = self.app.tray_by_id(TRAY) {
                 let tooltip = match count {
                     0 => "Alpaga".to_owned(),
-                    1 => "Alpaga : 1 message pour vous".to_owned(),
-                    n => format!("Alpaga : {n} messages pour vous"),
+                    1 => "Alpaga\u{a0}: 1 message pour vous".to_owned(),
+                    n => format!("Alpaga\u{a0}: {n} messages pour vous"),
                 };
                 let _ = tray.set_tooltip(Some(tooltip));
                 if (previous.unwrap_or(0) > 0) != (count > 0) {

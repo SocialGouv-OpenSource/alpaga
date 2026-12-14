@@ -316,7 +316,7 @@ mod ios {
 /// Chaîne aléatoire en hexadécimal (`bytes` octets d'entropie).
 pub fn random_hex(bytes: usize) -> Result<String> {
     let mut buf = vec![0u8; bytes];
-    getrandom::fill(&mut buf).map_err(|e| anyhow::anyhow!("aléa indisponible : {e}"))?;
+    getrandom::fill(&mut buf).map_err(|e| anyhow::anyhow!("aléa indisponible\u{a0}: {e}"))?;
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 

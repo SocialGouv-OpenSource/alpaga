@@ -15,6 +15,8 @@ mod model;
 mod notifications;
 mod sections;
 mod storage;
+#[cfg(test)]
+mod typographie_tests;
 
 use std::sync::Arc;
 

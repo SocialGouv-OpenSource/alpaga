@@ -189,7 +189,7 @@ pub fn reorder(settings: &Settings, wanted: &[String]) -> Settings {
 /// (version 4), comme `crypto.randomUUID()` chez Element.
 pub fn new_tag() -> Result<String> {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|e| anyhow!("aléa indisponible : {e}"))?;
+    getrandom::fill(&mut bytes).map_err(|e| anyhow!("aléa indisponible\u{a0}: {e}"))?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();

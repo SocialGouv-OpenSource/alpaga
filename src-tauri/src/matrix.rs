@@ -389,7 +389,7 @@ impl MatrixService {
                 tracing::warn!("trousseau illisible : {e:#}");
                 // La session et sa base restent : elles reprendront quand l'accès sera accordé.
                 self.session_kept.store(true, Ordering::Relaxed);
-                self.logged_out(Some(format!("Impossible de lire le trousseau : {e}")));
+                self.logged_out(Some(format!("Impossible de lire le trousseau\u{a0}: {e}")));
                 return;
             }
         };
@@ -733,7 +733,7 @@ impl MatrixService {
             Some(identity) => Some(identity),
             None => encryption.request_user_identity(&user_id).await?,
         }
-        .context("Votre compte n'a pas encore de clés de chiffrement : utilisez la clé de récupération.")?;
+        .context("Votre compte n'a pas encore de clés de chiffrement\u{a0}: utilisez la clé de récupération.")?;
         if tracing::enabled!(tracing::Level::DEBUG)
             && let Ok(devices) = encryption.get_user_devices(&user_id).await
         {
@@ -808,7 +808,8 @@ impl MatrixService {
                     _ => {
                         let _ = request.cancel().await;
                         return self.verification_failed(
-                            "L'autre appareil propose un QR code : choisissez plutôt la comparaison d'emojis.".into(),
+                            "L'autre appareil propose un QR code\u{a0}: choisissez plutôt la comparaison d'emojis."
+                                .into(),
                         );
                     }
                 },
@@ -1070,7 +1071,7 @@ impl MatrixService {
         if let Ok(max) = client.load_or_fetch_max_upload_size().await
             && data.len() as u64 > u64::from(max)
         {
-            return Err(anyhow!("Image trop lourde : {} Mo au plus.", u64::from(max) / 1_048_576));
+            return Err(anyhow!("Image trop lourde\u{a0}: {} Mo au plus.", u64::from(max) / 1_048_576));
         }
         let mut request = create_content::v3::Request::new(data);
         request.content_type = Some(mime);
@@ -1501,7 +1502,7 @@ impl MatrixService {
             "low" => Some(TagName::LowPriority),
             "none" => None,
             tag if sections::is_section_tag(tag) => Some(TagName::from(tag)),
-            _ => return Err(anyhow!("place inconnue : {target}")),
+            _ => return Err(anyhow!("place inconnue\u{a0}: {target}")),
         };
         let is_place = |name: &TagName| {
             matches!(name, TagName::Favorite | TagName::LowPriority) || sections::is_section_tag(name.as_ref())
@@ -1653,10 +1654,9 @@ impl MatrixService {
         let room_id = room.room_id().to_owned();
 
         if let Some(space) = space {
-            space
-                .send_state_event_for_key(&room_id, SpaceChildEventContent::new(vec![server]))
-                .await
-                .with_context(|| format!("le canal « {name} » a été créé, mais n'a pas pu être rangé dans l'équipe"))?;
+            space.send_state_event_for_key(&room_id, SpaceChildEventContent::new(vec![server])).await.with_context(
+                || format!("le canal «\u{a0}{name}\u{a0}» a été créé, mais n'a pas pu être rangé dans l'équipe"),
+            )?;
         }
         Ok(room_id.to_string())
     }
@@ -1774,7 +1774,7 @@ impl MatrixService {
             "admin" => Int::from(100),
             "moderator" => Int::from(50),
             "member" => room.power_levels().await.context("lecture des droits")?.users_default,
-            _ => return Err(anyhow!("rôle inconnu : {role}")),
+            _ => return Err(anyhow!("rôle inconnu\u{a0}: {role}")),
         };
         room.update_power_levels(vec![(&user_id, level)]).await.context("Tchap a refusé le changement de rôle")?;
         Ok(())
@@ -2639,7 +2639,7 @@ async fn identity_call(
             .ok()
             .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_owned));
         return Err(match reason {
-            Some(reason) => anyhow!("le serveur d'identité de Tchap a refusé la demande ({status}) : {reason}"),
+            Some(reason) => anyhow!("le serveur d'identité de Tchap a refusé la demande ({status})\u{a0}: {reason}"),
             None => anyhow!("le serveur d'identité de Tchap a refusé la demande ({status})"),
         });
     }
@@ -2708,9 +2708,9 @@ fn cancel_reason(info: &CancelInfo) -> String {
     match info.cancel_code() {
         CancelCode::User if info.cancelled_by_us() => "Vérification annulée.".into(),
         CancelCode::User => "Vérification refusée sur l'autre appareil.".into(),
-        CancelCode::Timeout => "Délai dépassé : l'autre appareil n'a pas répondu à temps.".into(),
+        CancelCode::Timeout => "Délai dépassé\u{a0}: l'autre appareil n'a pas répondu à temps.".into(),
         CancelCode::MismatchedSas => {
-            "Les emojis ne correspondaient pas : par sécurité, la vérification est annulée.".into()
+            "Les emojis ne correspondaient pas\u{a0}: par sécurité, la vérification est annulée.".into()
         }
         CancelCode::Accepted => "La demande a été prise en charge par un autre de vos appareils.".into(),
         _ => format!("La vérification a échoué ({}).", info.reason()),
@@ -2857,7 +2857,7 @@ fn map_event(
                 }
                 MsgLikeKind::Redacted => ("redacted", "Message supprimé".to_owned()),
                 MsgLikeKind::UnableToDecrypt(_) => {
-                    ("utd", "Message chiffré : la clé n’est pas encore disponible sur cet appareil.".to_owned())
+                    ("utd", "Message chiffré\u{a0}: la clé n’est pas encore disponible sur cet appareil.".to_owned())
                 }
                 MsgLikeKind::Sticker(_) => ("other", "Autocollant".to_owned()),
                 MsgLikeKind::Poll(_) => ("other", "Sondage (bientôt pris en charge)".to_owned()),
