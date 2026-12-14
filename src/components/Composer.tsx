@@ -368,11 +368,14 @@ export function Composer({
         <label htmlFor={id} className="sr-only">
           {editing ? "Modifier le message" : label}
         </label>
+        {/* L'étiquette est masquée et le texte indicatif s'efface à la saisie : le title
+            reprend l'étiquette, au survol (RGAA 11.1.3). */}
         <textarea
           id={id}
           ref={ref}
           rows={2}
           value={value}
+          title={editing ? "Modifier le message" : label}
           placeholder={editing ? undefined : placeholder}
           aria-autocomplete={roomId ? "list" : undefined}
           aria-expanded={roomId ? open : undefined}

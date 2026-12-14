@@ -1194,6 +1194,12 @@ button.head-members.on {
   opacity: 1;
   pointer-events: auto;
 }
+/* Échap masque la barre sans bouger le pointeur ni le focus (RGAA 10.13). Elle revient
+   quand le pointeur quitte le message ou que le focus bouge (lib/hoverbar.ts). */
+.msg[data-acts-off] .acts {
+  opacity: 0;
+  pointer-events: none;
+}
 .acts .icon-btn {
   width: 30px;
   height: 30px;
