@@ -1,0 +1,261 @@
+// Sélecteur d’emoji de la zone de saisie (#264), comme dans Mattermost : recherche par nom en
+// français, catégories, emojis récents, aperçu du nom et du code. Au clavier, le focus reste
+// dans la recherche : les flèches parcourent la grille, Entrée insère, Échap ferme.
+// Chargé à la première ouverture seulement, comme sa liste d’emoji.
+
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { GROUPS, loadEmoji, recentEmoji, rememberEmoji, searchEmoji, type Emoji } from "../lib/emoji";
+import { plural } from "../lib/format";
+import { IS_MOBILE } from "../mobile/platform";
+import { IconSearch } from "./icons";
+
+/** Emoji par ligne : les flèches haut et bas passent d’une ligne à l’autre. */
+const COLUMNS = 9;
+
+interface Section {
+  key: string;
+  name: string;
+  items: Emoji[];
+}
+
+interface Props {
+  /** L’emoji choisi, à insérer. */
+  onPick: (unicode: string) => void;
+  /** Fermeture sans choix ; `back` : rendre le focus à la zone de saisie. */
+  onClose: (back: boolean) => void;
+}
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export function EmojiPicker({ onPick, onClose }: Props) {
+  const id = useId();
+  const [all, setAll] = useState<Emoji[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const [recents] = useState(recentEmoji);
+  const root = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  /** L’emoji actif a changé au clavier : il vient à l’écran (pas au survol). */
+  const byKeys = useRef(false);
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useEffect(() => {
+    let live = true;
+    loadEmoji().then(
+      (list) => live && setAll(list),
+      () => live && setFailed(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // Au bureau, la recherche prend le focus ; au téléphone, le clavier cacherait la grille.
+  useEffect(() => {
+    if (!IS_MOBILE) search.current?.focus();
+  }, []);
+
+  // Un appui ailleurs ferme le sélecteur ; son bouton, dans la zone de saisie, le referme lui-même.
+  useEffect(() => {
+    const outside = (e: PointerEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target && (root.current?.contains(target) || target.closest(".emoji-toggle"))) return;
+      close.current(false);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, []);
+
+  const sections = useMemo<Section[]>(() => {
+    if (!all) return [];
+    if (query.trim()) return [{ key: "found", name: "Résultats", items: searchEmoji(all, query) }];
+    const byUnicode = new Map(all.map((e) => [e.unicode, e]));
+    const recent = recents.flatMap((u) => byUnicode.get(u) ?? []);
+    return [
+      ...(recent.length ? [{ key: "recents", name: "Récents", items: recent }] : []),
+      ...GROUPS.map((g) => ({ key: `g${g.id}`, name: g.name, items: all.filter((e) => e.group === g.id) })),
+    ];
+  }, [all, query, recents]);
+
+  // Lignes de la grille : chaque catégorie en commence une.
+  const { flat, rows, rowOf } = useMemo(() => {
+    const flat: Emoji[] = [];
+    const rows: number[][] = [];
+    const rowOf: number[] = [];
+    for (const s of sections)
+      s.items.forEach((e, i) => {
+        if (i % COLUMNS === 0) rows.push([]);
+        rowOf.push(rows.length - 1);
+        rows[rows.length - 1].push(flat.length);
+        flat.push(e);
+      });
+    return { flat, rows, rowOf };
+  }, [sections]);
+
+  useEffect(() => setActive(0), [query]);
+  const index = Math.min(active, flat.length - 1);
+  const current = index >= 0 ? flat[index] : undefined;
+  const optionId = (i: number) => `${id}-e${i}`;
+
+  useEffect(() => {
+    if (!byKeys.current) return;
+    document.getElementById(optionId(index))?.scrollIntoView({ block: "nearest" });
+  }, [index]);
+
+  const pick = (e: Emoji) => {
+    rememberEmoji(e.unicode);
+    onPick(e.unicode);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      // Ferme le sélecteur seulement : ni la modification en cours, ni le fil.
+      e.preventDefault();
+      e.stopPropagation();
+      onClose(true);
+      return;
+    }
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      if (current) pick(current);
+      return;
+    }
+    if (!current) return;
+    const row = rowOf[index];
+    const col = rows[row].indexOf(index);
+    const near = (r: number) => rows[r][Math.min(col, rows[r].length - 1)];
+    let next: number;
+    if (e.key === "ArrowRight") next = Math.min(index + 1, flat.length - 1);
+    else if (e.key === "ArrowLeft") next = Math.max(index - 1, 0);
+    else if (e.key === "ArrowDown") next = row + 1 < rows.length ? near(row + 1) : index;
+    else if (e.key === "ArrowUp") next = row > 0 ? near(row - 1) : index;
+    else return;
+    e.preventDefault();
+    byKeys.current = true;
+    setActive(next);
+  };
+
+  /** Catégorie choisie : la recherche s’efface, la grille va à son début. */
+  const jump = (key: string) => {
+    setQuery("");
+    byKeys.current = false;
+    requestAnimationFrame(() => {
+      const section = grid.current?.querySelector<HTMLElement>(`[data-section="${key}"]`);
+      if (!section || !grid.current) return;
+      grid.current.scrollTop = section.offsetTop;
+      const first = Number(section.querySelector("[role=option]")?.getAttribute("data-index"));
+      if (!Number.isNaN(first)) setActive(first);
+      if (!IS_MOBILE) search.current?.focus();
+    });
+  };
+
+  // Les catégories restent en place pendant la recherche : en choisir une l’efface.
+  const nav = [
+    ...(recents.length ? [{ key: "recents", name: "Récents", icon: "🕘" }] : []),
+    ...GROUPS.map((g) => ({ key: `g${g.id}`, name: g.name, icon: g.icon })),
+  ];
+  let at = 0;
+  return (
+    <div ref={root} className="emoji-picker" role="dialog" aria-label="Emoji">
+      <div className="emoji-search">
+        <IconSearch size={16} />
+        <input
+          ref={search}
+          type="text"
+          role="combobox"
+          aria-label="Rechercher un emoji"
+          placeholder="Rechercher un emoji"
+          aria-autocomplete="list"
+          aria-expanded="true"
+          aria-controls={`${id}-grid`}
+          aria-activedescendant={current ? optionId(index) : undefined}
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onKeyDown}
+        />
+      </div>
+      <div className="emoji-groups">
+        {nav.map((g) => (
+          <button
+            key={g.key}
+            type="button"
+            className="emoji-group"
+            aria-label={g.name}
+            title={g.name}
+            onClick={() => jump(g.key)}
+          >
+            <span aria-hidden="true">{g.icon}</span>
+          </button>
+        ))}
+      </div>
+      {!all || !flat.length ? (
+        <p className="emoji-empty">
+          {failed
+            ? "Liste des emojis indisponible pour le moment."
+            : !all
+              ? "Chargement…"
+              : `Aucun emoji pour « ${query.trim()} ».`}
+        </p>
+      ) : (
+        <div ref={grid} id={`${id}-grid`} className="emoji-grid" role="listbox" aria-label="Emoji">
+          {sections.map((s) => {
+            const start = at;
+            at += s.items.length;
+            return (
+              <div key={s.key} className="emoji-section" role="group" aria-labelledby={`${id}-${s.key}`} data-section={s.key}>
+                <div id={`${id}-${s.key}`} className="emoji-section-name">
+                  {s.name}
+                </div>
+                <div className="emoji-cells">
+                  {s.items.map((e, j) => {
+                    const i = start + j;
+                    return (
+                      <div
+                        key={e.unicode}
+                        id={optionId(i)}
+                        role="option"
+                        aria-selected={i === index}
+                        aria-label={e.label}
+                        data-index={i}
+                        className="emoji-cell"
+                        onMouseEnter={() => {
+                          byKeys.current = false;
+                          setActive(i);
+                        }}
+                        onMouseDown={(ev) => ev.preventDefault()}
+                        onClick={() => pick(e)}
+                      >
+                        {e.unicode}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div className="emoji-preview" aria-hidden="true">
+        {current && (
+          <>
+            <span className="emoji-preview-glyph">{current.unicode}</span>
+            <span className="emoji-preview-text">
+              <span className="emoji-preview-name">{capitalize(current.label)}</span>
+              {current.codes[0] && <span className="emoji-preview-code">:{current.codes[0]}:</span>}
+            </span>
+          </>
+        )}
+      </div>
+      <div className="sr-only" role="status">
+        {all && query.trim() ? plural(flat.length, "emoji trouvé", "emojis trouvés") : ""}
+      </div>
+    </div>
+  );
+}
+
+export default EmojiPicker;

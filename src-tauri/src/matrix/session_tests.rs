@@ -372,7 +372,6 @@ async fn reprise_impossible_base_illisible() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "défaut #149 : la session reste ouverte après un jeton refusé"]
 async fn jeton_refuse_par_le_serveur() {
     let server = MatrixMockServer::new().await;
     server.mock_versions().ok().mount().await;
