@@ -98,6 +98,7 @@ use crate::{
 pub(crate) mod compose;
 pub(crate) mod edits;
 mod host;
+mod sending;
 #[cfg(test)]
 mod messages_tests;
 #[cfg(test)]
@@ -292,11 +293,56 @@ impl MatrixService {
     }
 
     fn stores_root(&self) -> Result<PathBuf> {
-        Ok(self.app.data_dir()?.join("stores"))
+        let local = self.app.data_dir()?.join("stores");
+        // iPhone : dans le groupe d'apps, que l'extension de notification lit
+        // aussi. Une base que `share_stores` n'a pas pu déplacer sert d'où elle est.
+        #[cfg(target_os = "ios")]
+        if !local.exists()
+            && let Some(group) = crate::app_group::container()
+        {
+            return Ok(group.join("stores"));
+        }
+        Ok(local)
+    }
+
+    /// iPhone : la base d'une version précédente passe dans le groupe d'apps.
+    /// Un seul renommage, sur le même disque : elle ne peut pas arriver à
+    /// moitié. S'il échoue, elle reste où elle était et sert de là.
+    #[cfg(target_os = "ios")]
+    fn share_stores(&self) {
+        let Some(shared) = crate::app_group::container().map(|group| group.join("stores")) else {
+            tracing::warn!("groupe d'apps inaccessible : la base locale reste dans le dossier de l'app");
+            return;
+        };
+        let Ok(local) = self.app.data_dir().map(|dir| dir.join("stores")) else { return };
+        // `remove_dir` n'efface qu'un dossier vide : rien ne se perd.
+        let _ = std::fs::remove_dir(&local);
+        if !local.exists() {
+            return;
+        }
+        let _ = std::fs::remove_dir(&shared);
+        if shared.exists() {
+            tracing::warn!("base locale aux deux places : celle du dossier de l'app reste utilisée");
+            return;
+        }
+        match std::fs::rename(&local, &shared) {
+            Ok(()) => tracing::info!("base locale déplacée dans le groupe d'apps"),
+            Err(e) => tracing::warn!("base locale restée dans le dossier de l'app : {e}"),
+        }
     }
 
     async fn build_client(homeserver: &str, dir: &Path, passphrase: &str) -> Result<Client> {
         std::fs::create_dir_all(dir).context("création de la base locale")?;
+        // iPhone : le dossier de toutes les bases reste hors des sauvegardes. Une
+        // base d'avant cette version l'est à la reprise suivante de la session.
+        #[cfg(target_os = "ios")]
+        if let Some(stores) = dir.parent()
+            && let Err(e) = crate::backup::exclude(stores)
+        {
+            tracing::warn!("base locale incluse dans les sauvegardes : {e:#}");
+        }
+        // Verrou entre processus : ce client tient la base sous le nom « main »
+        // (valeur par défaut du SDK) ; l'extension de notification prend le sien.
         Client::builder()
             .homeserver_url(homeserver)
             .sqlite_store(dir, Some(passphrase))
@@ -314,6 +360,8 @@ impl MatrixService {
     /// Au démarrage : reprend la session enregistrée, s'il y en a une.
     pub async fn restore(self: Arc<Self>) {
         self.set_state(SessionState::Loading);
+        #[cfg(target_os = "ios")]
+        self.share_stores();
         let stored = match self.app.load_session() {
             Ok(Some(stored)) => stored,
             Ok(None) => {
@@ -447,8 +495,16 @@ impl MatrixService {
     async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf) -> Result<()> {
         let user_id = client.user_id().context("identifiant utilisateur inconnu")?.to_string();
         self.set_state(SessionState::Syncing { user_id: user_id.clone() });
-        let sync =
-            Arc::new(SyncService::builder(client.clone()).build().await.context("démarrage de la synchronisation")?);
+        // Mode hors ligne : après une coupure, la synchronisation attend le retour
+        // du serveur puis repart d'elle-même. Sans lui, elle s'arrêtait jusqu'au
+        // redémarrage de l'app (#159).
+        let sync = Arc::new(
+            SyncService::builder(client.clone())
+                .with_offline_mode()
+                .build()
+                .await
+                .context("démarrage de la synchronisation")?,
+        );
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
         // Bannières : le SDK évalue chaque événement reçu avec les règles de
         // notification du compte (mentions, mots-clés, salons en sourdine).
@@ -494,6 +550,7 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().session_watch_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
+            tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
         ];
         *self.active.lock().await = Some(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
         Ok(())
@@ -617,6 +674,11 @@ impl MatrixService {
 
     fn emit_verification(&self, update: VerificationUpdate) {
         let _ = self.app.emit("verification", update);
+    }
+
+    /// Bandeau dans l'interface : un refus du serveur arrivé tard, par exemple.
+    fn notice(&self, message: &str) {
+        let _ = self.app.emit("notice", message);
     }
 
     /// Demande à un autre appareil déjà connecté (Tchap sur le téléphone, par
@@ -2370,6 +2432,7 @@ impl MatrixService {
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         let content = compose::message_content(body, mentions)?.with_relation(None);
+        sending::wake(timeline.room());
         timeline.send(content.into()).await.context("envoi du message")?;
         Ok(())
     }
@@ -2382,6 +2445,7 @@ impl MatrixService {
         key: String,
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
+        sending::wake(timeline.room());
         timeline
             .toggle_reaction(&TimelineEventItemId::EventId(EventId::parse(&event_id)?), &key)
             .await

@@ -34,7 +34,7 @@ export function ThreadsTab() {
     <section className="m-screen" aria-label="Fils de discussion">
       <header className="m-head">
         <div className="m-head-text">
-          <span className="m-head-title">Fils de discussion</span>
+          <h1 className="m-head-title">Fils de discussion</h1>
           <span className="m-head-sub ellipsis">
             Les fils où vous avez participé, dans tous vos canaux
           </span>
@@ -44,32 +44,37 @@ export function ThreadsTab() {
         {threads.length === 0 && (
           <EmptyState pose="casque">Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.</EmptyState>
         )}
-        {threads.map(({ roomId, root, fresh }) => {
-          const c = channels.find((x) => x.id === roomId);
-          if (!c || !root.thread || !root.eventId) return null;
-          const rootId = root.eventId;
-          return (
-            <button key={rootId} type="button" className={`m-card${fresh ? " fresh" : ""}`} onClick={() => void openThread(roomId, rootId)}>
-              <span className="m-card-where ellipsis">
-                {channelTitle(c)} · {teamLabel(getState(), c)}
-              </span>
-              <span className="m-card-row">
-                <Avatar id={root.sender} name={root.senderName} size={32} avatar={root.senderAvatar} />
-                <span className="m-card-text">
-                  <span className="m-card-name">
-                    {root.senderName}
-                    {fresh && <span className="m-card-new">Nouveau</span>}
+        {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
+        <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
+          {threads.map(({ roomId, root, fresh }) => {
+            const c = channels.find((x) => x.id === roomId);
+            if (!c || !root.thread || !root.eventId) return null;
+            const rootId = root.eventId;
+            return (
+              <div key={rootId} role="listitem">
+                <button type="button" className={`m-card${fresh ? " fresh" : ""}`} onClick={() => void openThread(roomId, rootId)}>
+                  <span className="m-card-where ellipsis">
+                    {channelTitle(c)} · {teamLabel(getState(), c)}
                   </span>
-                  <span className="m-card-body">{plainPreview(root.body)}</span>
-                  <span className="m-card-meta">
-                    {plural(root.thread.count, "réponse", "réponses")}
-                    {root.thread.latestTs ? ` · ${formatRelative(root.thread.latestTs)}` : ""}
+                  <span className="m-card-row">
+                    <Avatar id={root.sender} name={root.senderName} size={32} avatar={root.senderAvatar} />
+                    <span className="m-card-text">
+                      <span className="m-card-name">
+                        {root.senderName}
+                        {fresh && <span className="m-card-new">Nouveau</span>}
+                      </span>
+                      <span className="m-card-body">{plainPreview(root.body)}</span>
+                      <span className="m-card-meta">
+                        {plural(root.thread.count, "réponse", "réponses")}
+                        {root.thread.latestTs ? ` · ${formatRelative(root.thread.latestTs)}` : ""}
+                      </span>
+                    </span>
                   </span>
-                </span>
-              </span>
-            </button>
-          );
-        })}
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </section>
   );
@@ -92,13 +97,16 @@ export function SearchTab() {
   );
 }
 
+/** Une rangée d'un groupe du Compte : un élément de sa liste (RGAA 9.3). */
 function Item({ icon, label, onClick, danger }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
   return (
-    <button type="button" className={`m-item${danger ? " danger" : ""}`} onClick={onClick}>
-      {icon}
-      <span className="m-item-label">{label}</span>
-      {!danger && <IconNext />}
-    </button>
+    <div className="m-group-item" role="listitem">
+      <button type="button" className={`m-item${danger ? " danger" : ""}`} onClick={onClick}>
+        {icon}
+        <span className="m-item-label">{label}</span>
+        {!danger && <IconNext />}
+      </button>
+    </div>
   );
 }
 
@@ -111,7 +119,7 @@ export function AccountTab() {
     <section className="m-screen" aria-label="Compte">
       <header className="m-head">
         <div className="m-head-text">
-          <span className="m-head-title">Compte</span>
+          <h1 className="m-head-title">Compte</h1>
         </div>
       </header>
       <div className="m-scroll">
@@ -120,7 +128,7 @@ export function AccountTab() {
           <div className="m-profile-name">{session.displayName}</div>
           <div className="m-profile-id">{mode === "demo" ? "Mode démo : données fictives" : session.userId}</div>
         </div>
-        <div className="m-group">
+        <div className="m-group" role="list">
           <Item icon={<IconUser size={20} />} label="Mon compte" onClick={() => openModal("account")} />
           {!session.verified && mode === "tauri" && (
             <Item icon={<IconKey size={20} />} label="Vérifier cette session" onClick={() => setState({ showRecovery: true })} />
@@ -133,10 +141,10 @@ export function AccountTab() {
             onClick={() => openPanel("saved")}
           />
         </div>
-        <div className="m-group">
+        <div className="m-group" role="list">
           <Item icon={<IconInfo size={20} />} label="À propos d’Alpaga" onClick={() => openModal("about")} />
         </div>
-        <div className="m-group">
+        <div className="m-group" role="list">
           <Item
             icon={<IconLogout size={20} />}
             label={mode === "demo" ? "Quitter la démo" : "Se déconnecter"}

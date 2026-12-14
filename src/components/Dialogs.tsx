@@ -1,6 +1,6 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDialogFocus } from "../lib/focus";
 import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
 import {
@@ -81,7 +81,7 @@ function Overlay({ children, label, top = 80, alert }: OverlayProps) {
   return (
     <div
       className="overlay"
-      style={{ paddingTop: top }}
+      style={{ "--overlay-top": `${top}px` } as CSSProperties}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) closeModal();
       }}
@@ -603,6 +603,7 @@ export function CreateChannelDialog() {
             </label>
             <input
               id="cname"
+              required
               className="field"
               value={name}
               autoFocus
@@ -929,6 +930,7 @@ export function RoomSettingsDialog() {
             </label>
             <input
               id="sname"
+              required
               className="field"
               value={name}
               maxLength={100}
@@ -1459,8 +1461,8 @@ export function Modals() {
 
 // ---------------------------------------------------------------- à propos
 
-const SITE = "https://gary-van-woerkens.github.io/alpaga-website/";
-const VERSIONS = "https://github.com/gary-van-woerkens/alpaga-website/releases";
+const SITE = "https://socialgouv-opensource.github.io/alpaga-website/";
+const VERSIONS = "https://github.com/SocialGouv-OpenSource/alpaga-website/releases";
 
 /** À propos d’Alpaga : la mascotte, la version, le site public. */
 function AboutDialog() {
@@ -1644,6 +1646,7 @@ export function SectionNameDialog() {
             </label>
             <input
               id="section-name"
+              required
               className="field"
               value={name}
               maxLength={60}
@@ -1958,6 +1961,7 @@ export function BookmarkDialog() {
             </label>
             <input
               id="bookmark-link"
+              required
               className="field"
               value={link}
               autoFocus

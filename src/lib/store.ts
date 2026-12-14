@@ -332,6 +332,14 @@ function firstChannel(channels: Channel[], teamId: string): Channel | undefined 
 
 export const channelTitle = (c: Channel) => (isDirect(c) ? c.name : `#${c.name}`);
 
+/** Ce qu’affiche la zone principale du bureau : le nom de son repère et du titre de la page. */
+export function mainLabel(s: State): string | undefined {
+  if (s.view === "threads") return "Fils de discussion";
+  if (s.view === "direct" && s.directDraft) return s.directDraft.name;
+  const c = s.channels.find((x) => x.id === s.channelId);
+  return c ? channelTitle(c) : undefined;
+}
+
 export function teamLabel(s: State, c: Channel): string {
   if (isDirect(c)) return c.kind === "dm" ? "Message direct" : "Groupe";
   const team = s.teams.find((t) => c.teamIds.includes(t.id));
@@ -626,6 +634,7 @@ async function bind() {
     verification: (update) => setState({ verification: update }),
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
+    notice: notify,
   });
 }
 
