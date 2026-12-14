@@ -68,6 +68,36 @@ test("sélecteur d'emoji : un clic sur un emoji l'insère à la place du curseur
   await expect(saisie).toHaveValue("a😀b");
 });
 
+test("téléphone : le focus entre dans le sélecteur sans ouvrir le clavier, Échap le rend au bouton (#320)", async ({
+  page,
+  depart,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "au bureau, la recherche prend le focus : essais précédents");
+  await ouvrirDemo(page, depart);
+  const { zone } = await saisieDeGeneral(page, isMobile);
+  // La saisie a le focus, clavier ouvert : le sélecteur le prend, et le clavier se ferme.
+  const bouton = zone.getByRole("button", { name: "Insérer un emoji" });
+  await bouton.tap();
+  const selecteur = page.getByRole("dialog", { name: "Emoji" });
+  await expect(selecteur).toBeVisible();
+  // Le cadre a le focus : un lecteur d'écran annonce la fenêtre, et aucun champ n'ouvre le clavier.
+  await expect(selecteur).toBeFocused();
+  // Échap, d'un clavier branché, le ferme où que soit le focus dedans.
+  await page.keyboard.press("Tab");
+  await expect(selecteur.getByRole("combobox", { name: "Rechercher un emoji" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(selecteur).toBeHidden();
+  await expect(bouton).toBeFocused();
+  await expect(bouton).toHaveAttribute("aria-expanded", "false");
+  // Rouvert, puis Échap depuis le cadre.
+  await bouton.press("Enter");
+  await expect(selecteur).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(selecteur).toBeHidden();
+  await expect(bouton).toBeFocused();
+});
+
 test("codes :nom: : suggestions pendant la frappe, et un code complet devient son emoji (#286)", async ({ page, depart, isMobile }) => {
   await ouvrirDemo(page, depart);
   const { saisie } = await saisieDeGeneral(page, isMobile);
