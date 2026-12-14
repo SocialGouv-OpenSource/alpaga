@@ -280,6 +280,10 @@ pub struct MatrixService {
     thread_marks: StdMutex<HashMap<String, u64>>,
     /// Canaux dont la mise à jour des fils est déjà programmée.
     threads_due: StdMutex<HashSet<String>>,
+    /// Envois des timelines à la page, un à la fois, du calcul à l'envoi : un
+    /// envoi calculé avant une mise à jour (nombre de réponses d'un fil, noms)
+    /// ne part jamais après celui qui en tient compte.
+    emitting: StdMutex<()>,
     /// Fils relevés dans les événements de chaque salon (racines) : le SDK
     /// compte leurs non-lus à part, sans savoir les lister.
     known_threads: StdMutex<HashMap<String, HashSet<OwnedEventId>>>,
@@ -323,6 +327,7 @@ impl MatrixService {
             thread_roots_asked: StdMutex::new(HashSet::new()),
             thread_marks: StdMutex::new(HashMap::new()),
             threads_due: StdMutex::new(HashSet::new()),
+            emitting: StdMutex::new(()),
             known_threads: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
@@ -2468,6 +2473,10 @@ impl MatrixService {
     }
 
     fn emit_timeline(self: &Arc<Self>, timeline: &Timeline, thread: Option<&str>, items: &Vector<Arc<TimelineItem>>) {
+        // Deux envois calculés en même temps, sur deux fils d'exécution, pouvaient
+        // partir dans le désordre : le dernier reçu par la page restait alors sans
+        // le nombre de réponses que le serveur venait de donner.
+        let _emitting = self.emitting.lock().unwrap();
         let room = timeline.room();
         let room_id = room.room_id().as_str();
         let own = room.own_user_id();
