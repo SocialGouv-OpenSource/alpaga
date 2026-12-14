@@ -100,6 +100,12 @@ pub struct Channel {
     pub topic: String,
     pub member_count: u64,
     pub unread: bool,
+    /// Messages non lus de la conversation principale, hors fils (#366) : le
+    /// compteur du SDK, qui ne compte que les messages qu'il a reçus. Celui du
+    /// serveur n'est pas pris : il compte aussi les réponses des fils. Un salon
+    /// peut donc être `unread` à 0 : réponses de fil seules, salon marqué non
+    /// lu, ou messages que le SDK n'a pas encore reçus.
+    pub unread_count: u64,
     pub mentions: u64,
     /// Fils qui ont des réponses non lues (racines).
     pub unread_threads: Vec<String>,
@@ -234,6 +240,11 @@ pub struct TimelineUpdate {
     pub thread_root: Option<String>,
     pub items: Vec<Message>,
     pub at_start: bool,
+    /// Canal seulement (#366) : le premier message après le repère de lecture
+    /// du compte (`m.fully_read`, partagé avec Tchap web), placé par le SDK
+    /// après ses propres messages. Rien si tout est lu, ou si la dernière
+    /// position lue n'est pas parmi les messages chargés.
+    pub read_marker: Option<String>,
 }
 
 /// Messages épinglés d'un canal (visio du canal, signets).
