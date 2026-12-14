@@ -49,7 +49,7 @@ Votre session est gardée dans le trousseau de votre bureau (« Mots de passe et
 
 ### Sur Android
 
-L’app pour Android est en test. Elle demande Android 8.0 ou plus, sur un téléphone 64 bits.
+L’app pour Android est en test. Depuis la 0.3.0, elle est jointe à chaque version, signée. Elle demande Android 8.0 ou plus, sur un téléphone 64 bits.
 
 1. Depuis le téléphone, téléchargez `Alpaga-Android.apk` sur le site d’Alpaga ou sur la [page des versions](https://github.com/SocialGouv-OpenSource/alpaga/releases), puis ouvrez-le.
 2. Android vous demande d’autoriser votre navigateur à installer des applications : ouvrez les paramètres proposés, activez l’autorisation, puis revenez.
@@ -91,7 +91,7 @@ Sur l’écran de connexion, « Mode démo » ouvre Alpaga avec des données fic
 
   Ces sections sont les mêmes que dans Tchap. Les messages directs restent visibles quelle que soit l’équipe ouverte.
 - **Au centre, la conversation** du canal ouvert.
-- **À droite**, quand vous en ouvrez un, le fil de discussion d’un message.
+- **À droite**, quand vous en ouvrez un, le fil de discussion d’un message. Faites glisser le bord gauche de ce panneau pour l’élargir ou le rétrécir ; un double clic lui rend sa largeur de départ. Sans glisser, les boutons « Élargir le panneau » et « Rétrécir le panneau », en haut du panneau, la changent d’un clic. Au clavier, Tab atteint ce bord, et les flèches ← et → en changent la largeur. Alpaga retient la largeur choisie.
 
 **Aller à ou rechercher.** Appuyez sur Ctrl K (⌘ K sur Mac) et tapez quelques lettres :
 - Alpaga propose les canaux, les équipes et les personnes, puis les trois messages les plus récents qui contiennent ce texte ;
@@ -106,7 +106,8 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 ## Écrire et lire des messages
 
 - **Envoyer.** Entrée envoie le message. Maj + Entrée passe à la ligne.
-- **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code.
+- **Reprendre un message commencé.** Ce que vous tapez reste dans la zone de saisie de son canal ou de son fil, même si vous quittez Alpaga ou si le téléphone l’arrête. Il en part quand vous l’envoyez, et la déconnexion l’efface.
+- **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code. Sur le téléphone, touchez « Aa » : la mise en forme s’ouvre sous la barre, et reste ouverte jusqu’à ce que vous la refermiez.
 - **Mentionner quelqu’un.** Tapez « @ » et choisissez une personne du canal dans la liste : elle est prévenue. Les modérateurs peuvent prévenir tout le canal avec « @room ». Quand un message vous cite, il est mis en avant.
 - **Ajouter un emoji.**
   - Le bouton « Insérer un emoji », dans la zone de saisie, ouvre la liste de tous les emojis. Cherchez en français (« cœur », « pouce »), parcourez les catégories, ou retrouvez vos emojis récents. Au clavier, les flèches parcourent la liste, Entrée insère l’emoji et Échap ferme la liste.
@@ -116,6 +117,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - Passez sur un message : sa barre d’actions propose vos trois derniers emojis (au début, 👍, ❤️ et 😂). Le bouton « Réagir » ouvre la liste de tous les emojis, comme « Ajouter une réaction », au bout des réactions du message.
   - Cliquez sur une réaction déjà présente pour vous y joindre, ou pour retirer la vôtre.
   - Sur le téléphone, faites un appui long sur le message : six réactions sont proposées, et « Plus de réactions » ouvre la liste de tous les emojis.
+  - Pour savoir qui a réagi, passez sur une réaction, ou atteignez-la au clavier : dix noms au plus, puis le nombre des autres. Sur le téléphone, faites un appui long sur la réaction : la liste est complète.
 - **Modifier ou supprimer un de vos messages.**
   - Passez sur le message, ouvrez « Plus d’actions » (⋯), puis choisissez « Modifier » ou « Supprimer ».
   - Pour modifier votre dernier message, appuyez sur la flèche du haut dans la zone de saisie.
@@ -171,12 +173,14 @@ Ouvrez le menu de votre compte, puis « Notifications ». Ces réglages valent p
 
 Les messages qui vous concernent suivent les règles de votre compte Tchap : messages privés, mentions, mots-clés, invitations.
 
+**Canal par canal**, ouvrez le menu du canal (son nom, en haut) et choisissez « Par défaut », « Tous les messages », « Mentions et mots-clés » ou « Aucune ». Sur iPhone, appuyez longuement sur le canal dans la liste, puis touchez « Notifications ». Ce choix vaut aussi dans Tchap web et sur votre téléphone. Un canal sans notification n’a plus de pastille, et une cloche barrée le signale dans la liste.
+
 **Sur Mac et sur le téléphone**, le système vous demande une fois d’autoriser les notifications d’Alpaga. Toucher ou cliquer une notification ouvre Alpaga ; sur ordinateur, directement sur le canal du message.
 
 **Quand vous fermez la fenêtre**, Alpaga reste ouvert pour vous prévenir :
 - une pastille s’affiche sur son icône ;
-- son icône reste dans la barre des menus (Mac) ou près de l’horloge (Windows).
-- s’il n’y a que des messages ordinaires non lus, sans mention, la pastille montre un point (« • » dans le Dock, point sur le bouton de la barre des tâches, alpaga à point dans la barre des menus). Pour ne compter que les mentions et les messages privés, changez ce réglage dans « Notifications ».
+- son icône reste dans la barre des menus (Mac) ou près de l’horloge (Windows) ;
+- s’il n’y a que des messages ordinaires non lus, sans mention, la pastille montre un point (« • » dans le Dock, point sur le bouton de la barre des tâches, alpaga à point dans la barre des menus). Pour ne compter que les mentions et les messages privés, choisissez « Mentions et messages privés seulement » dans « Notifications ».
 
 **Sur Android**, Alpaga reste connecté en arrière-plan tant que votre session est ouverte, même retiré des apps récentes. Il vous prévient des nouveaux messages sans passer par les services de Google. Une notification discrète, « Alpaga reste connecté », le signale : vous pouvez la masquer dans les réglages du téléphone.
 
@@ -187,7 +191,7 @@ Les messages qui vous concernent suivent les règles de votre compte Tchap : mes
 - **Thème.** Dans le menu de votre compte, « Apparence » propose le thème Système (celui de votre ordinateur), Clair ou Sombre.
 - **Taille du texte.** Ctrl + et Ctrl − agrandissent ou réduisent l’interface, et Ctrl 0 la remet à sa taille. Sur Mac, ce sont ⌘ +, ⌘ − et ⌘ 0.
 - **Petite fenêtre.** Dans une fenêtre étroite ou très agrandie, la liste des canaux se range dans un tiroir. Ouvrez-la avec le bouton ☰ en haut à gauche. Refermez-la avec Échap, ou d’un clic à côté.
-- **Clavier et lecteurs d’écran.** À la première pression sur Tab, des liens mènent directement à la zone de saisie ou à la liste des canaux. Les menus se parcourent avec les flèches, et Échap les referme.
+- **Clavier et lecteurs d’écran.** À la première pression sur Tab, des liens mènent directement à la zone de saisie ou à la liste des canaux. Les menus se parcourent avec les flèches, et Échap les referme. Sur ordinateur, depuis la zone de saisie, Maj + Tab va au dernier message. ↑ et ↓ passent d’un message à l’autre, Tab entre dans ses actions, et Échap revient à la zone de saisie.
 
 ## Votre compte
 
@@ -219,6 +223,8 @@ L’app pour iPhone et Android reprend les mêmes canaux, fils et messages direc
 - **Changer d’équipe.** Touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Une pastille sur cette image signale des messages non lus dans une autre équipe.
 - **Agir sur un message.** Faites un appui long sur le message : réagir, répondre dans le fil, copier le texte, enregistrer, et pour vos messages, modifier ou supprimer. Avec un lecteur d’écran ou un clavier, le bouton « Plus d’actions », après le texte du message, ouvre les mêmes choix.
 - **Sur Android,** le bouton Retour ferme la page ouverte, puis met Alpaga en arrière-plan sans le fermer.
+
+Quand le texte d’un lien ne montre pas le site où il mène, par exemple « Plan de migration », Alpaga vous montre ce site et l’adresse complète avant de l’ouvrir. Un appui long sur un lien montre son adresse sans l’ouvrir, et permet de la copier.
 
 ## Vos données
 

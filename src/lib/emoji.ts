@@ -127,18 +127,77 @@ export function emojiQuery(text: string, cursor: number): { start: number; query
 
 const byCode = new WeakMap<readonly Emoji[], Map<string, Emoji>>();
 
-/** Le code complet qui finit juste avant `end` (« :thumbsup: »), s’il est connu, en début de mot et hors du code. */
-export function emojiCodeBefore(text: string, end: number, list: readonly Emoji[]): { start: number; emoji: Emoji } | null {
-  const found = COMPLETE.exec(text.slice(0, end));
-  if (!found) return null;
+/** Les codes de la liste, en minuscules, avec leur emoji : construits une fois par liste. */
+function codeIndex(list: readonly Emoji[]): Map<string, Emoji> {
   let index = byCode.get(list);
   if (!index) {
     index = new Map(list.flatMap((e) => e.codes.map((code) => [code.toLowerCase(), e] as const)));
     byCode.set(list, index);
   }
-  const emoji = index.get(found[1].toLowerCase());
+  return index;
+}
+
+/** Le code complet qui finit juste avant `end` (« :thumbsup: »), s’il est connu, en début de mot et hors du code. */
+export function emojiCodeBefore(text: string, end: number, list: readonly Emoji[]): { start: number; emoji: Emoji } | null {
+  const found = COMPLETE.exec(text.slice(0, end));
+  if (!found) return null;
+  const emoji = codeIndex(list).get(found[1].toLowerCase());
   const start = end - found[1].length - 2;
   return emoji && !inCode(text, start) ? { start, emoji } : null;
+}
+
+/** Devant le deux-points d’un code, comme pendant la frappe : rien, un blanc ou une ouverture. */
+const OPENING = /(?:^|[\s([{«"“])$/u;
+/** Blancs, apostrophes, tirets et soulignés : ce que la correction du clavier ajoute ou retire. */
+const SEPARATORS = /[\s'’_-]/gu;
+const letters = (text: string) => text.replace(SEPARATORS, "").toLowerCase();
+
+/**
+ * Code fermé après une correction du clavier du téléphone (#227). Tapé « :thumbsup », il
+ * devient « :thumbs up: » au deux-points final, sous Android comme sur l’iPhone. Si les
+ * lettres restent les mêmes, c’est le code tel qu’il a été tapé (`typed`, d’`emojiQuery`)
+ * qui compte : son emoji, s’il est connu, prend la place de tout ce qui va du deux-points
+ * d’ouverture à `end`.
+ */
+export function correctedCodeBefore(
+  text: string,
+  end: number,
+  typed: { start: number; query: string },
+  list: readonly Emoji[],
+): { start: number; emoji: Emoji } | null {
+  const { start, query } = typed;
+  if (end - start < 3 || text[start] !== ":" || text[end - 1] !== ":") return null;
+  const between = text.slice(start + 1, end - 1);
+  if (/[:\n]/.test(between) || letters(between) !== letters(query) || !OPENING.test(text.slice(0, start))) return null;
+  const emoji = codeIndex(list).get(query.toLowerCase());
+  return emoji && !inCode(text, start) ? { start, emoji } : null;
+}
+
+const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component})+$/u;
+const PICTURE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
+
+/** Rien que des emojis (teintes, drapeaux et séquences compris) : ni lettres ni blancs. */
+export function onlyEmoji(text: string): boolean {
+  return EMOJI_ONLY.test(text) && PICTURE.test(text);
+}
+
+/**
+ * L’emoji de la barre de suggestions du clavier a pris la place du code en cours de frappe
+ * (#227) : Gboard remplace « thumbsup » par « 👍 » et laisse le deux-points (« : 👍 »).
+ * `inserted` est ce que le clavier vient d’insérer. Rend ce qui doit remplacer le texte du
+ * deux-points d’ouverture à `end` : les emojis, sans le deux-points ni le blanc qui le suit.
+ */
+export function keyboardEmojiForCode(
+  text: string,
+  end: number,
+  typed: { start: number },
+  inserted: string,
+): { start: number; text: string } | null {
+  const { start } = typed;
+  const emoji = inserted.trim();
+  if (!onlyEmoji(emoji) || text[start] !== ":" || !OPENING.test(text.slice(0, start))) return null;
+  const rest = text.slice(start + 1, end);
+  return rest.trim() === emoji && !inCode(text, start) ? { start, text: rest.trimStart() } : null;
 }
 
 const RECENTS_KEY = "alpaga.emojiRecents";

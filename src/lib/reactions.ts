@@ -4,8 +4,9 @@
 
 import { useMemo, useSyncExternalStore } from "react";
 import { recentEmoji, rememberEmoji } from "./emoji";
-import { react } from "./store";
-import type { Message } from "./types";
+import { frenchList } from "./format";
+import { react, type State } from "./store";
+import type { Message, Reaction, ReactionSender } from "./types";
 
 /** Les réactions de tous les jours, après les récents. */
 export const DEFAULT_REACTIONS: readonly string[] = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
@@ -21,6 +22,46 @@ export function reactionLabel(key: string, count: number, mine: boolean): string
   if (!mine) return `${key} : ${count} ${count > 1 ? "personnes" : "personne"}`;
   if (count <= 1) return `${key} : vous`;
   return `${key} : vous et ${count - 1} ${count > 2 ? "autres personnes" : "autre personne"}`;
+}
+
+/** L’identifiant du compte ouvert, pour reconnaître « vous » parmi ceux qui ont réagi. */
+export const myUserId = (s: State): string | null => ("userId" in s.session ? s.session.userId : null);
+
+/**
+ * Qui a réagi (#300) : les autres, dans l’ordre de leurs réactions, puis vous, puis le
+ * nombre de ceux que le moteur ne nomme pas (au-delà des 50 premiers).
+ */
+export function reactors(r: Reaction, me: string | null): { others: ReactionSender[]; mine: boolean; unnamed: number } {
+  const others = r.senders.filter((s) => s.userId !== me);
+  // Votre réaction peut venir après les 50 premières : `mine` la compte quand même.
+  const mine = r.mine || r.senders.some((s) => s.userId === me);
+  return { others, mine, unnamed: Math.max(0, r.count - others.length - (mine ? 1 : 0)) };
+}
+
+/** « 12 autres », sans retour à la ligne entre le nombre et le mot. */
+const count = (n: number, one: string, many: string) => `${n}\u00a0${n > 1 ? many : one}`;
+
+/**
+ * Noms dans la phrase, au plus. Au-delà, l’infobulle serait trop haute, et le lecteur
+ * d’écran lirait tous les noms à chaque focus sur la réaction. La feuille du téléphone
+ * garde la liste entière.
+ */
+const NAMED = 10;
+
+/**
+ * « Marie Lefèvre, Karim Benali et vous avez réagi avec 👍 » : infobulle, lecteur d’écran.
+ * Dix noms au plus, puis « vous », puis « et 38 autres ».
+ */
+export function reactorsText(r: Reaction, me: string | null): string {
+  const { others, mine, unnamed } = reactors(r, me);
+  const items = others.slice(0, NAMED).map((s) => s.name);
+  if (mine) items.push("vous");
+  // « et 12 autres » après des noms ; « 3 personnes » si le moteur n’en nomme aucune.
+  const rest = unnamed + Math.max(0, others.length - NAMED);
+  if (rest > 0) items.push(items.length ? count(rest, "autre", "autres") : count(rest, "personne", "personnes"));
+  const verb = mine ? "avez" : others.length + unnamed > 1 ? "ont" : "a";
+  const who = frenchList(items);
+  return `${who.charAt(0).toUpperCase()}${who.slice(1)} ${verb} réagi avec ${r.key}`;
 }
 
 /** Les `count` réactions rapides : les emojis récents, puis ceux de tous les jours, sans doublon. */

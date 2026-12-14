@@ -27,10 +27,11 @@ import {
 import type { Member, MemberRole, Members } from "../lib/types";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
+import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
 import { IndexNote, Marked, SearchFilterBar, openHit } from "./Search";
 import { IconClose, IconMore, IconUserPlus } from "./icons";
-import { FollowScroller, MessageItem, MessageRows } from "./Messages";
-import { Avatar, EmptyState } from "./ui";
+import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
+import { Avatar, channelName, EmptyState, isolated, sentence } from "./ui";
 
 const TITLES = {
   thread: "Fil de discussion",
@@ -46,7 +47,7 @@ export function panelTitle(rhs: NonNullable<State["rhs"]>): string {
 
 interface PanelProps {
   title: string;
-  sub: string;
+  sub: ReactNode;
   /**
    * Ce que la région d'annonce dit de `sub`. La région existe dès l'ouverture du panneau :
    * un lecteur d'écran ne lit que ce qui y change. Avec elle, `sub` lui est caché, pour
@@ -62,8 +63,20 @@ function Panel({ title, sub, status, children }: PanelProps) {
   const Title = IS_MOBILE ? "h1" : "h2";
   // Fenêtre très étroite : sous le tiroir ouvert, le panneau ne se lit ni ne s'atteint.
   const drawer = useDrawer();
+  // Sur le bureau, sa largeur se règle (#344) ; sur le téléphone, il prend tout l'écran.
+  const ref = useRef<HTMLElement>(null);
+  const size = usePanelWidth(ref);
+  const id = useId();
   return (
-    <aside className="rhs" aria-label={title} inert={drawer}>
+    <aside
+      ref={ref}
+      id={id}
+      className="rhs"
+      aria-label={title}
+      inert={drawer}
+      style={IS_MOBILE ? undefined : { width: size.width }}
+    >
+      {!IS_MOBILE && <PanelResizer panel={ref} controls={id} width={size.width} max={size.max} onChange={size.change} />}
       <div className="rhs-head">
         <div style={{ flex: 1, minWidth: 0 }}>
           <Title className="rhs-title" tabIndex={-1}>
@@ -78,6 +91,7 @@ function Panel({ title, sub, status, children }: PanelProps) {
             </div>
           )}
         </div>
+        {!IS_MOBILE && <PanelWidthButtons controls={id} width={size.width} max={size.max} onChange={size.change} />}
         <button
           type="button"
           className="icon-btn icon-btn-lg"
@@ -91,11 +105,6 @@ function Panel({ title, sub, status, children }: PanelProps) {
       {children}
     </aside>
   );
-}
-
-function where(s: State, roomId: string): string {
-  const c = s.channels.find((x) => x.id === roomId);
-  return c ? `${channelTitle(c)} · ${teamLabel(s, c)}` : "Canal quitté";
 }
 
 interface ResultProps {
@@ -113,21 +122,22 @@ interface ResultProps {
 }
 
 function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, body, query = "", extra, onOpen }: ResultProps) {
-  const label = useStore((s) => where(s, roomId));
+  const channel = useStore((s) => s.channels.find((x) => x.id === roomId));
+  const team = useStore((s) => (channel ? teamLabel(s, channel) : ""));
   const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true)));
   // Toujours dans une liste (RGAA 9.3) : recherche, mentions, enregistrés.
   return (
     <div role="listitem" style={{ position: "relative" }}>
       <button type="button" className="result" onClick={open}>
         <span className="result-where">
-          {label}
+          {channel ? sentence`${channelName(channel)} · ${team}` : "Canal quitté"}
           {threadRoot ? " · dans un fil" : ""}
         </span>
         <span className="result-row">
           <Avatar id={senderId} name={senderName} size={28} avatar={senderAvatar} />
           <span style={{ display: "block", minWidth: 0 }}>
             <span style={{ display: "block" }}>
-              <span style={{ fontWeight: 700 }}>{senderName}</span>{" "}
+              <span style={{ fontWeight: 700 }}>{isolated(senderName)}</span>{" "}
               <span className="msg-time">
                 {new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} {formatTime(ts)}
               </span>
@@ -154,10 +164,19 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const root = rootInThread ?? fallbackRoot;
   const replies = items.filter((m) => m.eventId !== rootId);
   const count = Math.max(replies.length, root?.thread?.count ?? 0);
+  // Des réponses arrivent pendant qu'on lit plus haut : un bouton ramène en bas (#358).
+  const scroller = useRef<HTMLDivElement>(null);
+  const below = useArrivedBelow(replies);
+  const jump = () => {
+    below.reset();
+    const el = scroller.current;
+    el?.scrollTo({ top: el.scrollHeight, behavior: scrollBehavior() });
+    el?.parentElement?.querySelector<HTMLElement>(".composer[data-draft] textarea")?.focus();
+  };
 
   return (
-    <Panel title={TITLES.thread} sub={channel ? `dans ${channelTitle(channel)}` : ""}>
-      <FollowScroller dep={items.length}>
+    <Panel title={TITLES.thread} sub={channel ? sentence`dans ${channelName(channel)}` : ""}>
+      <FollowScroller dep={items.length} onBottom={below.onBottom} scrollerRef={scroller}>
         {root ? (
           <MessageItem
             m={root}
@@ -173,6 +192,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
         {thread?.error && <p className="empty">Impossible de charger le fil : {thread.error}</p>}
         <MessageRows roomId={roomId} threadRoot={rootId} items={replies} avatarSize={32} after={root?.ts} />
       </FollowScroller>
+      <NewBelow count={below.count} onJump={jump} />
       <Composer
         draftKey={tlKey(roomId, rootId)}
         focusKey={rootId}
@@ -423,7 +443,7 @@ function MemberRow({
       <div className="member-row" title={m.userId}>
         <Avatar id={m.userId} name={m.name} size={28} avatar={m.avatar} />
         <span className="member-name ellipsis">
-          {m.name}
+          {isolated(m.name)}
           {me && <span className="msg-time"> (vous)</span>}
         </span>
         {m.external && (

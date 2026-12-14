@@ -8,8 +8,12 @@ export type Tab = "home" | "threads" | "mentions" | "search" | "account";
 /** Feuille d’actions qui monte du bas de l’écran. */
 export type Sheet =
   | { kind: "message"; roomId: string; threadRoot: string | null; messageId: string }
+  /** Qui a réagi avec `key` (#300), à l’appui long sur la réaction. */
+  | { kind: "reactions"; roomId: string; threadRoot: string | null; messageId: string; key: string }
   | { kind: "channel"; roomId: string; fromList?: boolean }
-  | { kind: "team"; teamId: string };
+  | { kind: "team"; teamId: string }
+  /** Lien d’un message : où il mène, avant de l’ouvrir (#245). `text` : son texte affiché. */
+  | { kind: "link"; href: string; text: string };
 
 interface MobileState {
   tab: Tab;
