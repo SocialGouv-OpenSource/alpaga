@@ -97,6 +97,7 @@ use crate::{
 
 #[cfg(test)]
 mod alerts_tests;
+pub(crate) mod antivirus;
 pub(crate) mod compose;
 pub(crate) mod edits;
 mod host;
@@ -255,6 +256,8 @@ pub struct MatrixService {
     known_threads: StdMutex<HashMap<String, HashSet<OwnedEventId>>>,
     /// Fils où l'utilisateur a participé, dans tous les salons (« Mes fils »).
     participated: threads::Participated,
+    /// Pièces jointes des messages affichés et verdicts de l'antivirus.
+    antivirus: antivirus::Antivirus,
 }
 
 impl MatrixService {
@@ -292,6 +295,7 @@ impl MatrixService {
             threads_due: StdMutex::new(HashSet::new()),
             known_threads: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
+            antivirus: antivirus::Antivirus::default(),
         }
     }
 
@@ -391,7 +395,7 @@ impl MatrixService {
                 tracing::warn!("trousseau illisible : {e:#}");
                 // La session et sa base restent : elles reprendront quand l'accès sera accordé.
                 self.session_kept.store(true, Ordering::Relaxed);
-                self.logged_out(Some(format!("Impossible de lire le trousseau : {e}")));
+                self.logged_out(Some(format!("Impossible de lire le trousseau\u{a0}: {e}")));
                 return;
             }
         };
@@ -698,12 +702,18 @@ impl MatrixService {
                 // Clé acceptée : on ne la redemande plus pendant cette session,
                 // même si l'état de vérification met un instant à se mettre à jour.
                 self.stop_asking_recovery.store(true, Ordering::Relaxed);
-                self.verified_here.store(true, Ordering::Relaxed);
+                // Vérifiée seulement si le coffre avait la clé de signature des
+                // appareils : le SDK s'en sert alors pour signer celui-ci. Sans
+                // elle (coffre incomplet, ou secrets chiffrés avec une autre
+                // clé), la clé ouvre le coffre sans rien signer (#325).
+                let signed =
+                    client.encryption().cross_signing_status().await.is_some_and(|status| status.has_self_signing);
+                self.verified_here.store(signed, Ordering::Relaxed);
                 self.set_state(SessionState::Ready {
                     user_id: me.user_id,
                     display_name: me.display_name,
                     avatar: me.avatar,
-                    verified: true,
+                    verified: signed,
                 });
                 Ok(())
             }
@@ -763,7 +773,7 @@ impl MatrixService {
             Some(identity) => Some(identity),
             None => encryption.request_user_identity(&user_id).await?,
         }
-        .context("Votre compte n'a pas encore de clés de chiffrement : utilisez la clé de récupération.")?;
+        .context("Votre compte n'a pas encore de clés de chiffrement\u{a0}: utilisez la clé de récupération.")?;
         if tracing::enabled!(tracing::Level::DEBUG)
             && let Ok(devices) = encryption.get_user_devices(&user_id).await
         {
@@ -838,7 +848,8 @@ impl MatrixService {
                     _ => {
                         let _ = request.cancel().await;
                         return self.verification_failed(
-                            "L'autre appareil propose un QR code : choisissez plutôt la comparaison d'emojis.".into(),
+                            "L'autre appareil propose un QR code\u{a0}: choisissez plutôt la comparaison d'emojis."
+                                .into(),
                         );
                     }
                 },
@@ -1031,6 +1042,7 @@ impl MatrixService {
         self.threads_due.lock().unwrap().clear();
         self.known_threads.lock().unwrap().clear();
         self.participated.clear();
+        self.antivirus.clear();
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
@@ -1100,7 +1112,7 @@ impl MatrixService {
         if let Ok(max) = client.load_or_fetch_max_upload_size().await
             && data.len() as u64 > u64::from(max)
         {
-            return Err(anyhow!("Image trop lourde : {} Mo au plus.", u64::from(max) / 1_048_576));
+            return Err(anyhow!("Image trop lourde\u{a0}: {} Mo au plus.", u64::from(max) / 1_048_576));
         }
         let mut request = create_content::v3::Request::new(data);
         request.content_type = Some(mime);
@@ -1531,7 +1543,7 @@ impl MatrixService {
             "low" => Some(TagName::LowPriority),
             "none" => None,
             tag if sections::is_section_tag(tag) => Some(TagName::from(tag)),
-            _ => return Err(anyhow!("place inconnue : {target}")),
+            _ => return Err(anyhow!("place inconnue\u{a0}: {target}")),
         };
         let is_place = |name: &TagName| {
             matches!(name, TagName::Favorite | TagName::LowPriority) || sections::is_section_tag(name.as_ref())
@@ -1683,10 +1695,9 @@ impl MatrixService {
         let room_id = room.room_id().to_owned();
 
         if let Some(space) = space {
-            space
-                .send_state_event_for_key(&room_id, SpaceChildEventContent::new(vec![server]))
-                .await
-                .with_context(|| format!("le canal « {name} » a été créé, mais n'a pas pu être rangé dans l'équipe"))?;
+            space.send_state_event_for_key(&room_id, SpaceChildEventContent::new(vec![server])).await.with_context(
+                || format!("le canal «\u{a0}{name}\u{a0}» a été créé, mais n'a pas pu être rangé dans l'équipe"),
+            )?;
         }
         Ok(room_id.to_string())
     }
@@ -1804,7 +1815,7 @@ impl MatrixService {
             "admin" => Int::from(100),
             "moderator" => Int::from(50),
             "member" => room.power_levels().await.context("lecture des droits")?.users_default,
-            _ => return Err(anyhow!("rôle inconnu : {role}")),
+            _ => return Err(anyhow!("rôle inconnu\u{a0}: {role}")),
         };
         room.update_power_levels(vec![(&user_id, level)]).await.context("Tchap a refusé le changement de rôle")?;
         Ok(())
@@ -2167,7 +2178,11 @@ impl MatrixService {
             let known = Known { names: &names, avatars: &avatars };
             items
                 .iter()
-                .filter_map(|item| map_event(&item.unique_id().0, item.as_event()?, own, &known, &counts))
+                .filter_map(|item| {
+                    let event = item.as_event()?;
+                    self.antivirus.remember(event);
+                    map_event(&item.unique_id().0, event, own, &known, &counts)
+                })
                 .collect()
         };
         let _ = self.app.emit("pins", PinsUpdate { room_id: room.room_id().to_string(), items: messages, can_pin });
@@ -2299,6 +2314,7 @@ impl MatrixService {
                 let Some(event) = item.as_event() else { continue };
                 let known = Known { names: &names, avatars: &avatars };
                 let Some(message) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
+                self.antivirus.remember(event);
                 if big && !names.contains_key(event.sender().as_str()) {
                     unknown.insert(event.sender().to_owned());
                 }
@@ -2669,7 +2685,7 @@ async fn identity_call(
             .ok()
             .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_owned));
         return Err(match reason {
-            Some(reason) => anyhow!("le serveur d'identité de Tchap a refusé la demande ({status}) : {reason}"),
+            Some(reason) => anyhow!("le serveur d'identité de Tchap a refusé la demande ({status})\u{a0}: {reason}"),
             None => anyhow!("le serveur d'identité de Tchap a refusé la demande ({status})"),
         });
     }
@@ -2738,9 +2754,9 @@ fn cancel_reason(info: &CancelInfo) -> String {
     match info.cancel_code() {
         CancelCode::User if info.cancelled_by_us() => "Vérification annulée.".into(),
         CancelCode::User => "Vérification refusée sur l'autre appareil.".into(),
-        CancelCode::Timeout => "Délai dépassé : l'autre appareil n'a pas répondu à temps.".into(),
+        CancelCode::Timeout => "Délai dépassé\u{a0}: l'autre appareil n'a pas répondu à temps.".into(),
         CancelCode::MismatchedSas => {
-            "Les emojis ne correspondaient pas : par sécurité, la vérification est annulée.".into()
+            "Les emojis ne correspondaient pas\u{a0}: par sécurité, la vérification est annulée.".into()
         }
         CancelCode::Accepted => "La demande a été prise en charge par un autre de vos appareils.".into(),
         _ => format!("La vérification a échoué ({}).", info.reason()),
@@ -2825,6 +2841,53 @@ fn html_body(formatted: &FormattedBody) -> Option<String> {
     (formatted.format == MessageFormat::Html && !formatted.body.trim().is_empty()).then(|| formatted.body.clone())
 }
 
+/// Pièce jointe d'un message : le nom, la taille, le type et les dimensions
+/// que l'envoyeur a donnés.
+fn attachment_of(msgtype: &MessageType) -> Option<Attachment> {
+    let (name, size, mimetype, width, height) = match msgtype {
+        MessageType::Image(content) => {
+            let info = content.info.as_deref();
+            let size = info.and_then(|info| info.size);
+            let mimetype = info.and_then(|info| info.mimetype.clone());
+            (content.filename(), size, mimetype, info.and_then(|info| info.width), info.and_then(|info| info.height))
+        }
+        MessageType::Video(content) => {
+            let info = content.info.as_deref();
+            let size = info.and_then(|info| info.size);
+            let mimetype = info.and_then(|info| info.mimetype.clone());
+            (content.filename(), size, mimetype, info.and_then(|info| info.width), info.and_then(|info| info.height))
+        }
+        MessageType::File(content) => {
+            let info = content.info.as_deref();
+            (
+                content.filename(),
+                info.and_then(|info| info.size),
+                info.and_then(|info| info.mimetype.clone()),
+                None,
+                None,
+            )
+        }
+        MessageType::Audio(content) => {
+            let info = content.info.as_deref();
+            (
+                content.filename(),
+                info.and_then(|info| info.size),
+                info.and_then(|info| info.mimetype.clone()),
+                None,
+                None,
+            )
+        }
+        _ => return None,
+    };
+    Some(Attachment {
+        name: name.to_owned(),
+        size: size.map(u64::from),
+        mimetype,
+        width: width.map(u64::from),
+        height: height.map(u64::from),
+    })
+}
+
 /// Noms et avatars déjà connus, pour les personnes dont le SDK n'a pas la fiche.
 struct Known<'a> {
     names: &'a HashMap<String, String>,
@@ -2844,6 +2907,7 @@ fn map_event(
     let mut thread = None;
     let mut edited = false;
     let mut html = None;
+    let mut attachment = None;
     let (kind, body): (&'static str, String) = match event.content() {
         TimelineItemContent::MsgLike(msg) => {
             // Le plus grand des trois comptes : celui du SDK (réponses vues
@@ -2871,9 +2935,15 @@ fn map_event(
                         MessageType::Text(content) => content.formatted.as_ref(),
                         MessageType::Notice(content) => content.formatted.as_ref(),
                         MessageType::Emote(content) => content.formatted.as_ref(),
+                        // Légende d'une pièce jointe, mise en forme.
+                        MessageType::Image(content) => content.caption().and(content.formatted.as_ref()),
+                        MessageType::File(content) => content.caption().and(content.formatted.as_ref()),
+                        MessageType::Video(content) => content.caption().and(content.formatted.as_ref()),
+                        MessageType::Audio(content) => content.caption().and(content.formatted.as_ref()),
                         _ => None,
                     };
                     html = formatted.and_then(html_body);
+                    attachment = attachment_of(message.msgtype());
                     let kind = match message.msgtype() {
                         MessageType::Notice(_) => "notice",
                         MessageType::Emote(_) => "emote",
@@ -2887,7 +2957,7 @@ fn map_event(
                 }
                 MsgLikeKind::Redacted => ("redacted", "Message supprimé".to_owned()),
                 MsgLikeKind::UnableToDecrypt(_) => {
-                    ("utd", "Message chiffré : la clé n’est pas encore disponible sur cet appareil.".to_owned())
+                    ("utd", "Message chiffré\u{a0}: la clé n’est pas encore disponible sur cet appareil.".to_owned())
                 }
                 MsgLikeKind::Sticker(_) => ("other", "Autocollant".to_owned()),
                 MsgLikeKind::Poll(_) => ("other", "Sondage (bientôt pris en charge)".to_owned()),
@@ -2949,6 +3019,7 @@ fn map_event(
         body,
         html,
         kind,
+        attachment,
         own: event.is_own(),
         highlighted: event.is_highlighted(),
         edited,

@@ -3684,6 +3684,109 @@ html.mobile .mention-hint {
   color: var(--muted);
 }
 
+/* ---------------------------------------------------------- pièces jointes (#143)
+   D'après la maquette de DESIGN (#20). L'image en grand, « Télécharger » et
+   « Copier l'image » viendront avec #144. */
+
+/* Image : la vignette, le nom et la taille dessous. */
+.msg-image {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: min(100%, 360px);
+  margin-top: 4px;
+}
+/* Cadre de la vignette, à la taille de l'image dès l'analyse antivirus. */
+.msg-image-frame {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--chip);
+}
+.msg-image-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.msg-image-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Fichier : une carte avec le type, le nom et la taille. */
+.attachment {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 360px);
+  margin-top: 4px;
+  padding: 8px 6px 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.attachment-type {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+.attachment-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+.attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+.attachment-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.attachment .icon-btn {
+  flex: none;
+}
+/* Analyse antivirus en cours : la roue des attentes, en petit, devant le texte. */
+.spinner.spinner-xs {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-width: 2px;
+  vertical-align: -1px;
+}
+/* Refusé par l'antivirus : rouge, sans aperçu ni téléchargement. */
+.attachment.blocked {
+  border-color: transparent;
+  background: var(--error-bg);
+}
+.attachment.blocked .attachment-type {
+  background: transparent;
+  color: var(--danger-text);
+}
+.attachment.blocked .attachment-meta {
+  color: var(--error-text);
+}
+
 /* Suggestions d’emojis pendant un code « :nom: » (#286) : la liste des mentions, l’emoji à la
    place de l’image de la personne. */
 .emoji-suggest-char {

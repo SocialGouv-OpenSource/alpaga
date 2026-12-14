@@ -1,0 +1,8 @@
+[env]
+# Android : wry génère à chaque build le client de la WebView
+# (gen/android/…/generated/RustWebViewClient.kt, hors de git) et y recopie ce
+# code Kotlin. La mort du processus de rendu y est confiée à MainActivity, au
+# lieu d'arrêter toute l'app (#297). Les autres plateformes ne s'en servent pas.
+# À la racine du dépôt : le CLI de Tauri lance cargo depuis src-tauri, puis,
+# par le script npm qu'appelle Gradle, depuis la racine.
+WRY_RUSTWEBVIEWCLIENT_CLASS_EXTENSION = "override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = MainActivity.onRenderProcessGone(view, detail)"

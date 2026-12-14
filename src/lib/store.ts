@@ -1,6 +1,7 @@
 // État de l'application et actions. Un seul magasin, lu avec useStore().
 
 import { useSyncExternalStore } from "react";
+import { forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
 import { errorText, fold, stripReplyFallback } from "./format";
@@ -259,6 +260,12 @@ let backend: Backend = isTauri() ? createTauriBackend() : createDemoBackend();
 export function avatarSrc(mxc: string | null | undefined): string | undefined {
   return (mxc && backend.avatarSrc(mxc)) || undefined;
 }
+/** Adresse de l’image d’un message, après le feu vert de l’antivirus. */
+export function mediaSrc(eventId: string): string | undefined {
+  return backend.mediaSrc(eventId) ?? undefined;
+}
+/** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message. */
+export const mediaScan = (eventId: string) => backend.mediaScan(eventId);
 let unbind: (() => void) | null = null;
 let pendingOpen: string | null = null;
 /** Bureau : un canal est toujours ouvert. Mobile : l’accueil est la liste des canaux. */
@@ -611,6 +618,7 @@ function emptyAccount(): Partial<State> {
 
 /** Ce que le module tient de la session : listes à relire, demandes et minuteries en attente. */
 function forgetAccount() {
+  forgetVerdicts();
   resetSaved();
   resetThreads();
   pendingOpen = null;
