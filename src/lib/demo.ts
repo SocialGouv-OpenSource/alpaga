@@ -606,7 +606,7 @@ export function createDemoBackend(): Backend {
       stopVerify();
       handlers?.verification({
         stage: "cancelled",
-        reason: "Les emojis ne correspondaient pas : par sécurité, la vérification est annulée.",
+        reason: "Les emojis ne correspondaient pas : par sécurité, la vérification est annulée.",
       });
     },
     verificationCancel: async () => stopVerify(),
@@ -798,7 +798,7 @@ export function createDemoBackend(): Backend {
     invite: async (roomId, person) => {
       const { channel, seats } = place(roomId);
       await pause(400);
-      if (person.external && !channel?.external) throw new Error("Tchap a refusé l’invitation : fermé aux externes.");
+      if (person.external && !channel?.external) throw new Error("Tchap a refusé l’invitation : fermé aux externes.");
       if (person.userId && !seats.some((m) => m.userId === person.userId))
         seats.push({
           userId: person.userId,

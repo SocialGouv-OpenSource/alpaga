@@ -53,8 +53,8 @@ impl Change {
     /// Bandeau quand le refus arrive plus tard.
     fn refused_later(self) -> &'static str {
         match self {
-            Change::Edit => "Le serveur a refusé la modification : le message est rétabli.",
-            Change::Redaction => "Le serveur a refusé la suppression : le message est rétabli.",
+            Change::Edit => "Le serveur a refusé la modification\u{a0}: le message est rétabli.",
+            Change::Redaction => "Le serveur a refusé la suppression\u{a0}: le message est rétabli.",
         }
     }
 }
