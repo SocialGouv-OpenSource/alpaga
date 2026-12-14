@@ -39,7 +39,7 @@ flowchart LR
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
 | `matrix/antivirus.rs` | Pièces jointes reçues : l’antivirus de Tchap (proxy `/_matrix/media_proxy/unstable/`) rend son verdict avant tout téléchargement. Les clés d’un fichier chiffré lui parviennent chiffrées pour lui seul. Seul un fichier déclaré sain est téléchargé et déchiffré par le SDK, qui le garde dans son cache chiffré. Les clés et les verdicts restent en mémoire, oubliés à la déconnexion. |
 | `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Le changement s’affiche aussitôt, puis part par la file d’envoi du salon ; le moteur attend la réponse du serveur. S’il refuse, la requête est annulée : le message redevient tel qu’il était, et l’interface affiche l’erreur. |
-| `matrix/saved.rs` | Messages enregistrés : la liste du compte, chiffrée dans sa base locale (`StoreCipher`, clé protégée par la phrase de passe de la session). |
+| `matrix/saved.rs` | Messages enregistrés : la liste dans les données du compte (`fr.gouv.social.alpaga.saved_messages`, seulement les références), retrouvée sur tous les appareils ; le texte, l’auteur et la date chiffrés dans la base locale (`StoreCipher`, clé protégée par la phrase de passe de la session). |
 | `matrix/drafts.rs` | Brouillons des zones de saisie, un par canal et par fil : rangés par le SDK dans la base chiffrée du compte (`Room::save_composer_draft`), pour survivre à un redémarrage de la page ou de l’app. |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
 | `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
@@ -61,7 +61,7 @@ flowchart LR
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 58 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 59 :
 
 | Domaine | Commandes |
 | --- | --- |
@@ -70,7 +70,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Conversation | `timeline_open`, `timeline_close`, `timeline_paginate`, `send_message`, `toggle_reaction`, `mark_read`, `set_active_room` |
 | Pièces jointes | `media_scan` |
 | Modifier et supprimer | `message_edit`, `message_redact`, `room_rights` |
-| Messages enregistrés | `saved_list`, `saved_set`, `saved_import` |
+| Messages enregistrés | `saved_list`, `saved_add`, `saved_remove`, `saved_import` |
 | Brouillons | `draft_load`, `draft_save` |
 | Épinglés (visio, signets) | `pin_link`, `set_pinned` |
 | Fils | `threads_participated`, `threads_refresh` |
@@ -81,7 +81,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification` |
 | Apparence | `set_window_theme` (iPhone seulement) |
 
-Le moteur prévient l’interface par 9 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils ») et `notice` (bandeau, pour un refus du serveur arrivé tard).
+Le moteur prévient l’interface par 10 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils »), `saved-messages` (messages enregistrés changés sur un autre appareil) et `notice` (bandeau, pour un refus du serveur arrivé tard).
 
 Les identifiants reçus de la page (salons, personnes, événements) sont relus par les types de `ruma` avant usage ; ce que la page envoie est traité comme non sûr (voir [`securite.md`](securite.md)).
 

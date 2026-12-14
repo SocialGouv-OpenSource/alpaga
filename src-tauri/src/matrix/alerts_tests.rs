@@ -147,6 +147,11 @@ fn channel<'a>(rooms: &'a Value, id: &str) -> Option<&'a Value> {
     rooms["channels"].as_array()?.iter().find(|room| room["id"] == id)
 }
 
+/// Non-lus et mentions d'un canal de la liste.
+fn unread_counts(rooms: &Value, id: &str) -> Option<(Value, Value)> {
+    channel(rooms, id).map(|room| (room["unread"].clone(), room["mentions"].clone()))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn banniere_seulement_si_la_regle_le_prevoit() {
     let server = MatrixMockServer::new().await;
@@ -170,19 +175,19 @@ async fn banniere_seulement_si_la_regle_le_prevoit() {
 async fn non_lus_mentions_et_pastille() {
     let server = MatrixMockServer::new().await;
     let bench = session_with_rooms(&server).await;
-    let rooms =
-        rooms_when(&bench, |rooms| [CHANNEL, DIRECT, MARKED, READ].iter().all(|id| channel(rooms, id).is_some())).await;
-    let counts = |id: &str| {
-        let room = channel(&rooms, id).unwrap();
-        (room["unread"].clone(), room["mentions"].clone())
-    };
-
-    // Messages à lire dont une mention, d'après les comptes du serveur.
-    assert_eq!(counts(CHANNEL), (json!(true), json!(1)), "{rooms:#}");
-    assert_eq!(counts(DIRECT), (json!(true), json!(0)), "{rooms:#}");
-    // Marqué comme non lu par l'utilisateur, sans message à lire.
-    assert_eq!(counts(MARKED), (json!(true), json!(0)), "{rooms:#}");
-    assert_eq!(counts(READ), (json!(false), json!(0)), "{rooms:#}");
+    let expected = [
+        // Messages à lire dont une mention, d'après les comptes du serveur.
+        (CHANNEL, (json!(true), json!(1))),
+        (DIRECT, (json!(true), json!(0))),
+        // Marqué comme non lu par l'utilisateur, sans message à lire.
+        (MARKED, (json!(true), json!(0))),
+        (READ, (json!(false), json!(0))),
+    ];
+    // Une liste calculée avant la fin du traitement de la synchronisation peut
+    // avoir les salons sans leurs compteurs : le recalcul suivant les apporte.
+    // On attend donc les compteurs eux-mêmes, pas seulement les salons (#329).
+    rooms_when(&bench, |rooms| expected.iter().all(|(id, counts)| unread_counts(rooms, id).as_ref() == Some(counts)))
+        .await;
 
     // La pastille : les mentions, plus un par message direct en attente.
     assert_eq!(badge_count(&bench.service.rooms_snapshot()), 2);

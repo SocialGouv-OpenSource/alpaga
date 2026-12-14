@@ -640,7 +640,7 @@ export function createDemoBackend(): Backend {
       stopVerify();
       handlers?.verification({
         stage: "cancelled",
-        reason: "Les emojis ne correspondaient pas : par sécurité, la vérification est annulée.",
+        reason: "Les emojis ne correspondaient pas : par sécurité, la vérification est annulée.",
       });
     },
     verificationCancel: async () => stopVerify(),
@@ -722,8 +722,13 @@ export function createDemoBackend(): Backend {
       return { canRedactOwn: true, canRedactOthers: admin };
     },
     savedList: async () => saved,
-    savedSet: async (list) => {
-      saved = list;
+    savedAdd: async (entry) => {
+      saved = [entry, ...saved.filter((x) => x.key !== entry.key)];
+      return saved;
+    },
+    savedRemove: async (key) => {
+      saved = saved.filter((x) => x.key !== key);
+      return saved;
     },
     // Rien à reprendre : l’ancienne liste était celle d’un compte, pas de la démo.
     savedImport: async () => saved,
@@ -834,7 +839,7 @@ export function createDemoBackend(): Backend {
     invite: async (roomId, person) => {
       const { channel, seats } = place(roomId);
       await pause(400);
-      if (person.external && !channel?.external) throw new Error("Tchap a refusé l’invitation : fermé aux externes.");
+      if (person.external && !channel?.external) throw new Error("Tchap a refusé l’invitation : fermé aux externes.");
       if (person.userId && !seats.some((m) => m.userId === person.userId))
         seats.push({
           userId: person.userId,
