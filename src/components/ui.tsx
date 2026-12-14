@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { focusAfter } from "../lib/focus";
 import { colorFor, initials } from "../lib/format";
 import { avatarSrc } from "../lib/store";
 import type { Channel } from "../lib/types";
 import { IconGlobe, IconHash, IconLock, IconUsers } from "./icons";
 import cafe from "../mobile/mascotte/cafe.webp";
 import casque from "../mobile/mascotte/casque.webp";
-import coucou from "../mobile/mascotte/coucou.webp";
+import lunettes from "../mobile/mascotte/lunettes.webp";
+import ordinateur from "../mobile/mascotte/ordinateur.webp";
 import perplexe from "../mobile/mascotte/perplexe.webp";
 
-/** Poses de la mascotte pour les états vides, partagées avec le mobile. */
-const POSES = { cafe, casque, coucou, perplexe };
+/** Poses de la mascotte pour les états vides, partagées avec le mobile (dessins du site, #221). */
+const POSES = { cafe, casque, lunettes, ordinateur, perplexe };
 export type Pose = keyof typeof POSES;
 
 /** État vide : la mascotte au-dessus de la phrase qui dit quoi faire. */
@@ -22,22 +24,71 @@ export function EmptyState({ pose, children }: { pose: Pose; children: ReactNode
   );
 }
 
-/** Menu déroulant : se ferme au clic à côté ou sur Échap. */
+const MENU_ITEMS = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]';
+
+/**
+ * Menu déroulant : se ferme au clic à côté ou sur Échap. Ouvert au clavier, il
+ * donne le focus à son premier choix ; ↑ ↓ Début Fin passent d’un choix à
+ * l’autre ; Échap le ferme et rend le focus au bouton ; Tab le ferme et continue
+ * après le bouton.
+ */
 export function useMenu() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    const root = ref.current;
+    // Un choix `disabled` ne prend pas le focus : les flèches le sautent, sinon elles s'y
+    // bloqueraient. Pour qu'un lecteur d'écran le trouve quand même, mieux vaut
+    // `aria-disabled` (WAI-ARIA), comme « Monter » et « Descendre » d'une section (#172).
+    const items = () => [...(root?.querySelectorAll<HTMLElement>(MENU_ITEMS) ?? [])].filter((el) => !el.matches(":disabled"));
+    const button = () => root?.querySelector<HTMLElement>("[aria-expanded]") ?? null;
+    const active = document.activeElement;
+    if (active && active === button() && active.matches(":focus-visible")) items()[0]?.focus();
     const close = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+      if (!root?.contains(e.target as Node)) setOpen(false);
     };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const keys = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const inside = !!root?.contains(document.activeElement);
+      if (e.key === "Escape") {
+        // Échap ferme le menu, et seulement lui : pas la fenêtre ni le panneau (raccourci de App).
+        e.preventDefault();
+        setOpen(false);
+        if (inside) button()?.focus();
+        return;
+      }
+      const list = items();
+      if (!inside || list.length === 0) return;
+      if (e.key === "Tab") {
+        e.preventDefault();
+        setOpen(false);
+        const b = button();
+        if (!b || e.shiftKey) return b?.focus();
+        focusAfter(b, root?.querySelector('[role="menu"]'));
+        return;
+      }
+      const at = list.indexOf(document.activeElement as HTMLElement);
+      const next =
+        e.key === "ArrowDown"
+          ? (at + 1) % list.length
+          : e.key === "ArrowUp"
+            ? (at <= 0 ? list.length : at) - 1
+            : e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? list.length - 1
+                : -1;
+      if (next < 0) return;
+      e.preventDefault();
+      list[next].focus();
+    };
     window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", esc);
+    window.addEventListener("keydown", keys, true);
     return () => {
       window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", esc);
+      window.removeEventListener("keydown", keys, true);
     };
   }, [open]);
   return { open, setOpen, ref };

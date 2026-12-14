@@ -96,6 +96,9 @@ use crate::{
     storage::{self, StoredSession},
 };
 
+pub(crate) mod compose;
+pub(crate) mod edits;
+mod sending;
 pub(crate) mod threads;
 
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
@@ -479,8 +482,16 @@ impl MatrixService {
     async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf) -> Result<()> {
         let user_id = client.user_id().context("identifiant utilisateur inconnu")?.to_string();
         self.set_state(SessionState::Syncing { user_id: user_id.clone() });
-        let sync =
-            Arc::new(SyncService::builder(client.clone()).build().await.context("démarrage de la synchronisation")?);
+        // Mode hors ligne : après une coupure, la synchronisation attend le retour
+        // du serveur puis repart d'elle-même. Sans lui, elle s'arrêtait jusqu'au
+        // redémarrage de l'app (#159).
+        let sync = Arc::new(
+            SyncService::builder(client.clone())
+                .with_offline_mode()
+                .build()
+                .await
+                .context("démarrage de la synchronisation")?,
+        );
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
         // Bannières : le SDK évalue chaque événement reçu avec les règles de
         // notification du compte (mentions, mots-clés, salons en sourdine).
@@ -525,6 +536,7 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().session_watch_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
+            tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
         ];
         *self.active.lock().await = Some(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
         Ok(())
@@ -648,6 +660,11 @@ impl MatrixService {
 
     fn emit_verification(&self, update: VerificationUpdate) {
         let _ = self.app.emit("verification", update);
+    }
+
+    /// Bandeau dans l'interface : un refus du serveur arrivé tard, par exemple.
+    fn notice(&self, message: &str) {
+        let _ = self.app.emit("notice", message);
     }
 
     /// Demande à un autre appareil déjà connecté (Tchap sur le téléphone, par
@@ -1631,7 +1648,7 @@ impl MatrixService {
             }
         };
         let room_id = room.room_id().to_string();
-        self.send_message(room_id.clone(), None, body).await?;
+        self.send_message(room_id.clone(), None, body, None).await?;
         Ok(room_id)
     }
 
@@ -1686,6 +1703,7 @@ impl MatrixService {
             direct,
             can_open_to_externals: !external_allowed && !direct && !forum && may_change_rule,
             my_role: levels.as_ref().map_or("member", |l| role_of(l.for_user(&me))),
+            can_mention_room: levels.as_ref().is_some_and(|l| l.user_can_trigger_room_notification(&me)),
         })
     }
 
@@ -2386,14 +2404,18 @@ impl MatrixService {
         timeline.paginate_backwards(40).await.context("chargement de l'historique")
     }
 
+    /// Envoie un message tapé en Markdown, avec ses mentions (voir `compose`).
     pub async fn send_message(
         self: Arc<Self>,
         room_id: String,
         thread_root: Option<String>,
         body: String,
+        mentions: Option<compose::OutgoingMentions>,
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        timeline.send(RoomMessageEventContent::text_markdown(body).into()).await.context("envoi du message")?;
+        let content = compose::message_content(body, mentions)?.with_relation(None);
+        sending::wake(timeline.room());
+        timeline.send(content.into()).await.context("envoi du message")?;
         Ok(())
     }
 
@@ -2405,6 +2427,7 @@ impl MatrixService {
         key: String,
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
+        sending::wake(timeline.room());
         timeline
             .toggle_reaction(&TimelineEventItemId::EventId(EventId::parse(&event_id)?), &key)
             .await

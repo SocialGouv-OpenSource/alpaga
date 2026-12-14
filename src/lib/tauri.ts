@@ -10,6 +10,7 @@ import type {
   NotificationPrefs,
   ParticipatedUpdate,
   Person,
+  RoomRights,
   PinsUpdate,
   RoomMeta,
   RoomSettings,
@@ -41,9 +42,14 @@ export function createTauriBackend(): Backend {
     timelineOpen: (roomId, threadRoot) => invoke("timeline_open", { roomId, threadRoot }),
     timelineClose: (roomId, threadRoot) => invoke("timeline_close", { roomId, threadRoot }),
     timelinePaginate: (roomId, threadRoot) => invoke<boolean>("timeline_paginate", { roomId, threadRoot }),
-    sendMessage: (roomId, threadRoot, body) => invoke("send_message", { roomId, threadRoot, body }),
+    sendMessage: (roomId, threadRoot, body, mentions) =>
+      invoke("send_message", { roomId, threadRoot, body, mentions: mentions ?? null }),
     toggleReaction: (roomId, threadRoot, eventId, key) =>
       invoke("toggle_reaction", { roomId, threadRoot, eventId, key }),
+    editMessage: (roomId, threadRoot, eventId, body, mentions) =>
+      invoke("message_edit", { roomId, threadRoot, eventId, body, mentions: mentions ?? null }),
+    redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
+    roomRights: (roomId) => invoke<RoomRights>("room_rights", { roomId }),
     pinLink: (roomId, url, title, replace) => invoke<string>("pin_link", { roomId, url, title, replace }),
     setPinned: (roomId, eventId, pinned) => invoke("set_pinned", { roomId, eventId, pinned }),
     markRead: (roomId, threadRoot) => invoke("mark_read", { roomId, threadRoot: threadRoot ?? null }),
@@ -88,6 +94,7 @@ export function createTauriBackend(): Backend {
         listen<VerificationUpdate>("verification", (e) => handlers.verification(e.payload)),
         listen<string>("open-room", (e) => handlers.openRoom(e.payload)),
         listen<ParticipatedUpdate>("participated-threads", (e) => handlers.participatedThreads(e.payload)),
+        listen<string>("notice", (e) => handlers.notice(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());
     },

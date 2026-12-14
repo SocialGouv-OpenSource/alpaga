@@ -1,6 +1,9 @@
 // Barre des équipes (espaces Tchap) et barre latérale des canaux.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { channelRowLabel, teamRowLabel } from "../lib/a11y";
+import { closeOnRowChoice } from "../lib/drawer";
+import { focusAfter } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
 import {
   byName,
@@ -72,31 +75,35 @@ export function TeamRail() {
 
   return (
     <nav className="rail" aria-label="Équipes">
-      {rail.map((t) => {
-        const inside = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
-        const mentions = inside.reduce((n, c) => n + c.mentions, 0);
-        const unread = inside.some((c) => c.unread || c.invited);
-        return (
-          <button
-            key={t.id}
-            type="button"
-            className={t.id === OTHER_TEAM ? "rail-team home" : "rail-team"}
-            style={t.id === OTHER_TEAM ? undefined : { background: colorFor(t.id) }}
-            aria-pressed={t.id === teamId}
-            aria-label={`${t.name}${mentions ? `, ${plural(mentions, "mention", "mentions")}` : unread ? ", non lu" : ""}`}
-            title={t.name}
-            onClick={() => selectTeam(t.id)}
-          >
-            {t.id === OTHER_TEAM ? <IconHome size={26} /> : initials(t.name)}
-            <AvatarImage avatar={t.avatar} />
-            {mentions > 0 ? (
-              <span className="badge rail-badge">{mentions}</span>
-            ) : (
-              unread && <span className="rail-dot" aria-hidden="true" />
-            )}
-          </button>
-        );
-      })}
+      {/* Une liste (RGAA 9.3) : un lecteur d'écran annonce le nombre d'équipes. */}
+      <div className="flex-list" role="list">
+        {rail.map((t) => {
+          const inside = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
+          const mentions = inside.reduce((n, c) => n + c.mentions, 0);
+          const unread = inside.some((c) => c.unread || c.invited);
+          return (
+            <div key={t.id} role="listitem">
+              <button
+                type="button"
+                className={t.id === OTHER_TEAM ? "rail-team home" : "rail-team"}
+                style={t.id === OTHER_TEAM ? undefined : { background: colorFor(t.id) }}
+                aria-pressed={t.id === teamId}
+                aria-label={teamRowLabel(t.name, mentions, unread)}
+                title={t.name}
+                onClick={() => selectTeam(t.id)}
+              >
+                {t.id === OTHER_TEAM ? <IconHome size={26} /> : initials(t.name)}
+                <AvatarImage avatar={t.avatar} />
+                {mentions > 0 ? (
+                  <span className="badge rail-badge">{mentions}</span>
+                ) : (
+                  unread && <span className="rail-dot" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          );
+        })}
+      </div>
       <span className="rail-spacer" />
       <SuiteMenu />
       <UserMenu />
@@ -116,7 +123,8 @@ function UserMenu() {
       <button
         type="button"
         className="rail-me"
-        aria-label="Mon compte"
+        aria-label={!session.verified && mode === "tauri" ? "Mon compte, session non vérifiée" : "Mon compte"}
+        aria-haspopup="menu"
         aria-expanded={open}
         title={session.displayName}
         onClick={() => setOpen(!open)}
@@ -124,7 +132,7 @@ function UserMenu() {
         <Avatar id={session.userId} name={session.displayName} size={36} avatar={session.avatar} />
       </button>
       {open && (
-        <div className="menu" role="menu">
+        <div className="menu" role="menu" aria-label="Mon compte">
           <div className="menu-head">
             <div style={{ fontWeight: 700 }}>{session.displayName}</div>
             <div className="ellipsis" style={{ fontSize: 12, color: "var(--muted)" }}>
@@ -220,20 +228,23 @@ function TeamMenu({ teamId, name, sub }: { teamId: string; name: string; sub: st
   };
   return (
     <div ref={ref} className="team-menu">
-      <button
-        type="button"
-        className="side-team"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title="Gérer l’équipe"
-        onClick={() => setOpen(!open)}
-      >
-        <span className="side-title team-name">
-          <span className="ellipsis">{name}</span>
-          <IconChevron />
-        </span>
-        <span className="side-sub ellipsis">{sub}</span>
-      </button>
+      {/* Titre de la colonne : il entoure le bouton du menu, comme le nom du canal (h1). */}
+      <h2 className="side-h">
+        <button
+          type="button"
+          className="side-team"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          title="Gérer l’équipe"
+          onClick={() => setOpen(!open)}
+        >
+          <span className="side-title team-name">
+            <span className="ellipsis">{name}</span>
+            <IconChevron />
+          </span>
+          <span className="side-sub ellipsis">{sub}</span>
+        </button>
+      </h2>
       {open && (
         <div className="menu menu-team" role="menu" aria-label={`Équipe ${name}`}>
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("invite", teamId))}>
@@ -334,6 +345,7 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   return (
     <div
       className={`srow-wrap${menuOpen ? " menu-open" : ""}`}
+      role="listitem"
       onContextMenu={(e) => {
         if (c.invited) return;
         e.preventDefault();
@@ -347,6 +359,7 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
         type="button"
         className={classes}
         aria-current={active ? "page" : undefined}
+        aria-label={channelRowLabel(c, external)}
         onClick={() => openChannel(c.id, true)}
         title={c.topic || c.name}
       >
@@ -412,21 +425,46 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
     };
     const keys = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // Échap ferme le menu, et seulement lui : pas le tiroir ni le panneau (raccourci de App).
+        e.preventDefault();
         onClose();
         if (opener?.isConnected) opener.focus();
+        return;
       }
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-      e.preventDefault();
-      const items = [...(ref.current?.querySelectorAll<HTMLElement>(".menu-item") ?? [])];
+      if (e.key === "Tab") {
+        // Comme les autres menus (useMenu) : Tab le ferme et passe à ce qui suit le
+        // bouton « … », Maj+Tab revient au bouton (#172).
+        const inside = ref.current?.contains(document.activeElement);
+        onClose();
+        if (!inside || !opener?.isConnected) return;
+        e.preventDefault();
+        if (e.shiftKey) opener.focus();
+        else focusAfter(opener, ref.current);
+        return;
+      }
+      if (!ref.current?.contains(document.activeElement)) return;
+      const items = [...ref.current.querySelectorAll<HTMLElement>(".menu-item")];
       const at = items.indexOf(document.activeElement as HTMLElement);
-      items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+      const next =
+        e.key === "ArrowDown"
+          ? (at + 1) % items.length
+          : e.key === "ArrowUp"
+            ? (at <= 0 ? items.length : at) - 1
+            : e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? items.length - 1
+                : -1;
+      if (next < 0 || items.length === 0) return;
+      e.preventDefault();
+      items[next].focus();
     };
     window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", keys);
+    document.addEventListener("keydown", keys);
     window.addEventListener("resize", onClose);
     return () => {
       window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", keys);
+      document.removeEventListener("keydown", keys);
       window.removeEventListener("resize", onClose);
     };
   }, [onClose, opener, menu.channelId]);
@@ -538,25 +576,27 @@ function SectionMenu({ id, name, shown }: { id: string; name: string; shown: str
             <IconPen />
             Renommer…
           </button>
+          {/* Indisponibles, Monter et Descendre restent atteignables aux flèches, comme le
+              recommande WAI-ARIA : un lecteur d'écran les annonce estompés (#172). */}
           <button
             type="button"
             role="menuitem"
             className="menu-item"
-            disabled={at <= 0}
-            onClick={pick(() => void moveSection(id, shown, -1))}
+            aria-disabled={at <= 0 || undefined}
+            onClick={at <= 0 ? undefined : pick(() => void moveSection(id, shown, -1))}
           >
             <IconArrowUp />
-            Monter
+            <span>Monter</span>
           </button>
           <button
             type="button"
             role="menuitem"
             className="menu-item"
-            disabled={at < 0 || at >= shown.length - 1}
-            onClick={pick(() => void moveSection(id, shown, 1))}
+            aria-disabled={at < 0 || at >= shown.length - 1 || undefined}
+            onClick={at < 0 || at >= shown.length - 1 ? undefined : pick(() => void moveSection(id, shown, 1))}
           >
             <IconArrowDown />
-            Descendre
+            <span>Descendre</span>
           </button>
           <div className="menu-sep" />
           <button
@@ -661,6 +701,7 @@ export function Sidebar() {
       label: "Fils de discussion",
       icon: <IconThreads />,
       count: freshThreads,
+      unread: plural(freshThreads, "fil non lu", "fils non lus"),
       active: s.view === "threads",
       onClick: showThreads,
     },
@@ -669,6 +710,7 @@ export function Sidebar() {
       label: "Mentions",
       icon: <IconAt />,
       count: mentionCount,
+      unread: plural(mentionCount, "non lue", "non lues"),
       active: s.rhs?.kind === "mentions",
       onClick: () => openPanel("mentions"),
     },
@@ -677,13 +719,14 @@ export function Sidebar() {
       label: "Enregistrés",
       icon: <IconBookmark />,
       count: 0,
+      unread: "",
       active: s.rhs?.kind === "saved",
       onClick: () => openPanel("saved"),
     },
   ];
 
   return (
-    <aside className="side" aria-label="Navigation">
+    <nav className="side" id="canaux" aria-label="Canaux" onClick={closeOnRowChoice}>
       <div className="side-head">
         {team && team.memberCount !== null ? (
           <TeamMenu
@@ -694,7 +737,7 @@ export function Sidebar() {
           />
         ) : (
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div className="side-title ellipsis">{team?.name ?? "Alpaga"}</div>
+            <h2 className="side-title ellipsis">{team?.name ?? "Alpaga"}</h2>
             <div className="side-sub">Salons rangés dans aucun espace</div>
           </div>
         )}
@@ -708,18 +751,23 @@ export function Sidebar() {
         </button>
       </div>
       <div className="side-scroll">
-        {quick.map((q) => (
-          <button
-            key={q.key}
-            type="button"
-            className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
-            onClick={q.onClick}
-          >
-            {q.icon}
-            <span style={{ flex: 1 }}>{q.label}</span>
-            {q.count > 0 && <span className="badge">{q.count}</span>}
-          </button>
-        ))}
+        <div role="list">
+          {quick.map((q) => (
+            <div key={q.key} role="listitem">
+              <button
+                type="button"
+                className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
+                aria-label={q.count > 0 ? `${q.label}, ${q.unread}` : undefined}
+                aria-current={q.key === "threads" && q.active ? "page" : undefined}
+                onClick={q.onClick}
+              >
+                {q.icon}
+                <span style={{ flex: 1 }}>{q.label}</span>
+                {q.count > 0 && <span className="badge">{q.count}</span>}
+              </button>
+            </div>
+          ))}
+        </div>
         {sections.map((section) => {
           const open = !s.collapsed[section.id];
           const items = open
@@ -728,15 +776,17 @@ export function Sidebar() {
           return (
             <div className="section" key={section.id}>
               <div className="section-head">
-                <button
-                  type="button"
-                  className="section-toggle"
-                  aria-expanded={open}
-                  onClick={() => toggleSection(section.id)}
-                >
-                  <IconChevron />
-                  <span className="ellipsis">{section.label}</span>
-                </button>
+                <h3 className="section-h">
+                  <button
+                    type="button"
+                    className="section-toggle"
+                    aria-expanded={open}
+                    onClick={() => toggleSection(section.id)}
+                  >
+                    <IconChevron />
+                    <span className="ellipsis">{section.label}</span>
+                  </button>
+                </h3>
                 {section.add && (
                   <button
                     type="button"
@@ -750,15 +800,19 @@ export function Sidebar() {
                 )}
                 {section.custom && <SectionMenu id={section.id} name={section.label} shown={shown} />}
               </div>
-              {items.map((c) => (
-                <ChannelRow
-                  key={c.id}
-                  c={c}
-                  active={s.view === "channel" && c.id === s.channelId}
-                  menuOpen={rowMenu?.channelId === c.id}
-                  onMenu={openRowMenu}
-                />
-              ))}
+              {items.length > 0 && (
+                <div role="list">
+                  {items.map((c) => (
+                    <ChannelRow
+                      key={c.id}
+                      c={c}
+                      active={s.view === "channel" && c.id === s.channelId}
+                      menuOpen={rowMenu?.channelId === c.id}
+                      onMenu={openRowMenu}
+                    />
+                  ))}
+                </div>
+              )}
               {open && section.items.length === 0 && (
                 <div className="side-empty">
                   {section.custom
@@ -781,6 +835,6 @@ export function Sidebar() {
           Parcourir les canaux
         </button>
       </div>
-    </aside>
+    </nav>
   );
 }
