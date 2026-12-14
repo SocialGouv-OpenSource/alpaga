@@ -60,7 +60,7 @@ flowchart LR
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications et les messages enregistrés, dans `matrix/threads.rs`, `matrix/edits.rs` et `matrix/saved.rs`. Il y en a 57 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications et les messages enregistrés, dans `matrix/threads.rs`, `matrix/edits.rs` et `matrix/saved.rs`. Il y en a 58 :
 
 | Domaine | Commandes |
 | --- | --- |
