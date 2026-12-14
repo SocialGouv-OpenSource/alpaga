@@ -44,7 +44,7 @@ test("liste des canaux : rangées et équipes nommées avec leur état", async (
   await ouvrirDemo(page, depart);
   await expect(page.getByRole("button", { name: /^équipe-produit, sur invitation, \d+ mentions?$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^prestataires, sur invitation, externes autorisés$/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: "annonces, non lu", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "annonces, 1 non lu", exact: true })).toBeVisible();
   // Les équipes, cachées par défaut (#269) : le tiroir s'ouvre par le bouton de l'en-tête.
   await page.getByRole("button", { name: /^Équipes/ }).tap();
   await expect(

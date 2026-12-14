@@ -25,7 +25,7 @@ use super::{
 };
 
 /// Le salon du faux serveur, déjà rejoint par l'utilisateur.
-const ROOM: &str = "!salon-essai:localhost";
+pub(super) const ROOM: &str = "!salon-essai:localhost";
 /// L'autre membre du salon.
 const OTHER: &str = "@autre:localhost";
 /// Un message de l'utilisateur, puis un de l'autre membre.
@@ -62,7 +62,7 @@ fn sync_response() -> Value {
 
 /// Une session ouverte sur le faux serveur, avec le salon synchronisé et
 /// affiché comme à l'écran : ses deux messages sont dans la timeline.
-async fn session_with_room(server: &MatrixMockServer) -> Bench {
+pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
     server.mock_versions().ok().mount().await;
     // Salon non chiffré : la file d'envoi le vérifie auprès du serveur.
     server.mock_room_state_encryption().plain().mount().await;

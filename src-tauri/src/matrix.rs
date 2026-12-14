@@ -99,9 +99,14 @@ use crate::{
 mod alerts_tests;
 pub(crate) mod antivirus;
 pub(crate) mod compose;
+pub(crate) mod drafts;
+#[cfg(test)]
+mod drafts_tests;
 pub(crate) mod edits;
 mod host;
 mod http;
+#[cfg(test)]
+mod key_recovery_tests;
 #[cfg(test)]
 mod messages_tests;
 #[cfg(test)]
@@ -725,18 +730,24 @@ impl MatrixService {
 
     pub async fn recover(&self, key: String) -> Result<()> {
         let client = self.client().await?;
-        let me = self.me.lock().unwrap().clone().context("non connecté")?;
-        match client.encryption().recovery().recover(key.trim()).await {
+        let result = client.encryption().recovery().recover(key.trim()).await;
+        // Vérifiée seulement si le coffre avait la clé de signature des
+        // appareils : le SDK s'en sert alors pour signer celui-ci. Sans elle
+        // (coffre incomplet, ou secrets chiffrés avec une autre clé), la clé
+        // ouvre le coffre sans rien signer (#325).
+        let signed = result.is_ok()
+            && client.encryption().cross_signing_status().await.is_some_and(|status| status.has_self_signing);
+        // La session a pu prendre fin pendant l'appel au serveur (jeton
+        // refusé) : la réponse ne la rouvre pas, et rien n'en passe à la
+        // suivante. Verrou tenu jusqu'au bout : `teardown` retire la session
+        // avant de remettre les drapeaux à zéro.
+        let session = self.me.lock().unwrap();
+        let me = session.clone().context("session fermée pendant la vérification")?;
+        match result {
             Ok(()) => {
                 // Clé acceptée : on ne la redemande plus pendant cette session,
                 // même si l'état de vérification met un instant à se mettre à jour.
                 self.stop_asking_recovery.store(true, Ordering::Relaxed);
-                // Vérifiée seulement si le coffre avait la clé de signature des
-                // appareils : le SDK s'en sert alors pour signer celui-ci. Sans
-                // elle (coffre incomplet, ou secrets chiffrés avec une autre
-                // clé), la clé ouvre le coffre sans rien signer (#325).
-                let signed =
-                    client.encryption().cross_signing_status().await.is_some_and(|status| status.has_self_signing);
                 self.verified_here.store(signed, Ordering::Relaxed);
                 self.set_state(SessionState::Ready {
                     user_id: me.user_id,
@@ -758,15 +769,17 @@ impl MatrixService {
     }
 
     pub fn skip_recovery(&self) {
+        // Arrivé après la fin de la session : rien, le choix ne passe pas à la
+        // suivante. Verrou tenu, comme dans `recover`.
+        let session = self.me.lock().unwrap();
+        let Some(me) = session.clone() else { return };
         self.stop_asking_recovery.store(true, Ordering::Relaxed);
-        if let Some(me) = self.me.lock().unwrap().clone() {
-            self.set_state(SessionState::Ready {
-                user_id: me.user_id,
-                display_name: me.display_name,
-                avatar: me.avatar,
-                verified: false,
-            });
-        }
+        self.set_state(SessionState::Ready {
+            user_id: me.user_id,
+            display_name: me.display_name,
+            avatar: me.avatar,
+            verified: false,
+        });
     }
 
     // ----------------------------------------------------------- vérification
@@ -2899,6 +2912,18 @@ fn profile_name(profile: &TimelineDetails<Profile>, user: &UserId, names: &HashM
     .filter(|name| !name.is_empty())
     .or_else(|| names.get(user.as_str()).cloned())
     .unwrap_or_else(|| fallback_name(user.as_str()))
+}
+
+/// Nom d'une personne qu'on peut lire : le sien, s'il a un caractère visible
+/// ([`notifications::readable`]) ; sinon celui tiré de son identifiant ;
+/// sinon l'identifiant entier. Un nom fait seulement de caractères de
+/// contrôle du sens d'écriture ne cache pas ainsi qui écrit (#334).
+pub(crate) fn person_name(name: Option<&str>, user_id: &str) -> String {
+    [name.map(str::to_owned), Some(fallback_name(user_id))]
+        .into_iter()
+        .flatten()
+        .find(|name| notifications::readable(name))
+        .unwrap_or_else(|| user_id.to_owned())
 }
 
 /// Nombre de réponses que le serveur joint à la racine d'un fil.
