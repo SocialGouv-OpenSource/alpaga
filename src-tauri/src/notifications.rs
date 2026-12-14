@@ -820,6 +820,23 @@ pub(crate) fn named(name: String, unnamed: &str) -> String {
     if readable(&name) { name } else { unnamed.to_owned() }
 }
 
+/// Le nom d'un salon, s'il a un caractère visible. Sinon : pour un message
+/// direct à deux (`direct`, les personnes visées), le nom de l'autre personne,
+/// tiré de son identifiant (#436) ; pour une conversation de groupe, une équipe
+/// ou un canal, un libellé neutre (#381). La liste des salons, l'en-tête et les
+/// bannières disent ainsi la même chose.
+pub(crate) fn room_label(name: String, space: bool, direct: &[String]) -> String {
+    if readable(&name) {
+        return name;
+    }
+    match direct {
+        [peer] => crate::matrix::person_name(None, peer),
+        [] if space => UNNAMED_TEAM.to_owned(),
+        [] => UNNAMED_CHANNEL.to_owned(),
+        _ => UNNAMED_DIRECT.to_owned(),
+    }
+}
+
 /// Nom de l'auteur dans la bannière : son nom dans le salon, sinon celui tiré
 /// de son identifiant ([`crate::matrix::person_name`]).
 async fn member_name(room: &Room, user_id: &UserId) -> String {
@@ -827,15 +844,16 @@ async fn member_name(room: &Room, user_id: &UserId) -> String {
     crate::matrix::person_name(member.as_ref().and_then(|member| member.display_name()), user_id.as_str())
 }
 
-/// Nom du salon dans la bannière.
+/// Nom du salon dans la bannière, comme dans la liste des salons.
 async fn room_name(room: &Room) -> String {
     let name = room.display_name().await.map(|name| name.to_string()).unwrap_or_else(|_| "Alpaga".to_owned());
-    place_name(name, room.is_space())
+    let direct: Vec<String> = room.direct_targets().iter().map(|target| target.as_str().to_owned()).collect();
+    room_label(name, room.is_space(), &direct)
 }
 
 /// Le nom d'un canal ou d'une équipe ; sans rien de lisible, un libellé neutre.
 fn place_name(name: String, space: bool) -> String {
-    named(name, if space { UNNAMED_TEAM } else { UNNAMED_CHANNEL })
+    room_label(name, space, &[])
 }
 
 fn now_ms() -> u64 {
@@ -1132,6 +1150,20 @@ mod tests {
             crate::matrix::person_name(Some("\u{2800}\u{200B}"), "@julie.martin-dnu.fr:serveur"),
             "Julie Martin"
         );
+    }
+
+    /// Un salon sans nom lisible (#436) : pour un message direct à deux, le nom
+    /// de l'autre personne ; pour un groupe, un canal ou une équipe, un libellé
+    /// neutre. Un nom lisible reste tel quel.
+    #[test]
+    fn salon_sans_nom_selon_les_personnes_visees() {
+        let julie = "@julie.martin-dnu.fr:serveur".to_owned();
+        let karim = "@karim.benali-dnu.fr:serveur".to_owned();
+        assert_eq!(room_label("\u{202E}\u{200B}".into(), false, &[julie.clone()]), "Julie Martin");
+        assert_eq!(room_label("\u{200B}".into(), false, &[julie.clone(), karim]), "Conversation sans nom");
+        assert_eq!(room_label("\u{2800}".into(), false, &[]), "Canal sans nom");
+        assert_eq!(room_label("\u{3164}".into(), true, &[]), "Équipe sans nom");
+        assert_eq!(room_label("Julie M.".into(), false, &[julie]), "Julie M.");
     }
 }
 
