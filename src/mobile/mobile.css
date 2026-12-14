@@ -994,9 +994,15 @@ html.mobile .toast {
 }
 
 /* Feuilles d’actions */
+/* Le fond suit la hauteur de l’app (--app-h), comme .m-app : sur l’iPhone, seule la zone
+   visible rétrécit quand le clavier s’ouvre, et la feuille, posée en bas, passait dessous
+   (recherche du sélecteur d’emoji, #299). */
 .m-sheet-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-h, 100%);
   z-index: 50;
   display: flex;
   align-items: flex-end;
@@ -1060,6 +1066,50 @@ html.mobile .toast {
 .m-sheet-emoji.mine {
   background: var(--primary-soft);
   box-shadow: inset 0 0 0 2px var(--primary);
+}
+/* Réagir avec n’importe quel emoji (#299) : « Plus de réactions » après les six récentes,
+   puis le sélecteur à la place des actions. Sur un petit écran, les boutons se serrent. */
+.m-sheet-reactions {
+  gap: 4px;
+}
+.m-sheet-emoji {
+  flex: 0 1 46px;
+  min-width: 0;
+}
+.m-sheet-more-emoji {
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+}
+.m-sheet-picker:focus {
+  outline: none;
+}
+html.mobile .m-sheet-picker .emoji-picker {
+  position: static;
+  flex: 0 1 auto;
+  min-height: 0;
+  height: min(420px, 55vh);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+}
+/* Clavier ouvert, la feuille est plus courte : le sélecteur rétrécit et sa grille défile.
+   La recherche et ses premiers résultats restent visibles au-dessus du clavier. */
+.m-sheet:has(> .m-sheet-picker) {
+  display: flex;
+  flex-direction: column;
+}
+.m-sheet-picker {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* La feuille empêche la sélection (appui long) : la recherche doit rester modifiable. */
+.m-sheet-picker input {
+  -webkit-user-select: text;
+  user-select: text;
 }
 .m-sheet-item {
   display: flex;
