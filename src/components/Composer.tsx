@@ -82,6 +82,8 @@ export function Composer({
   const value = editing ? editing.text : draft;
   const setValue = (next: string) => (editing ? setEditText(draftKey, next) : setDraft(draftKey, next));
   const ref = useRef<HTMLTextAreaElement>(null);
+  /** Bouton « Insérer un emoji » : le focus y revient quand Échap ferme le sélecteur, au téléphone. */
+  const emojiButton = useRef<HTMLButtonElement>(null);
   const id = useId();
 
   // Raccourcis d’emoji (#258) : « :) » devient 🙂 dès le blanc tapé après lui, ou à l’envoi
@@ -480,7 +482,9 @@ export function Composer({
               }}
               onClose={(back) => {
                 setPicking(false);
-                if (back) ref.current?.focus();
+                // Au téléphone, le focus revient au bouton, comme après une fenêtre : la saisie
+                // ouvrirait le clavier (#320).
+                if (back) (IS_MOBILE ? emojiButton.current : ref.current)?.focus();
               }}
             />
           </Suspense>
@@ -625,6 +629,7 @@ export function Composer({
               </button>
               <button
                 type="button"
+                ref={emojiButton}
                 className="icon-btn emoji-toggle"
                 aria-label="Insérer un emoji"
                 title="Insérer un emoji"
