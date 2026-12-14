@@ -271,13 +271,13 @@ APPLE_SIGNING_IDENTITY="Apple Development: Prénom Nom (ÉQUIPE)" npm run tauri 
 
 Un certificat « Apple Development » s’obtient avec un identifiant Apple, depuis Xcode (Réglages, Comptes, Gérer les certificats). Il ne sert qu’au développement : pour distribuer l’app, il faut un Developer ID et la notarisation.
 
-Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows, et le `.dmg` universel pour Mac (Apple Silicon et Intel). Pour une version (tag `v*`), il ne construit que Windows : l’app Mac de la version se construit sur un Mac, avec `outils/version-mac.sh` (voir « Publier une version »). Sur demande, depuis l’onglet Actions (« Run workflow »), il construit `windows`, `macos` ou `toutes`. Ni les PR ni les push sur `main` ne le lancent. Sur un dépôt privé d’un compte gratuit, GitHub offre en effet 2 000 minutes par mois, et une minute Windows en compte deux, une minute Mac dix. Un build Windows coûte ainsi de 45 à 90 minutes, un build Mac environ 250. Les installateurs sont joints à l’exécution, onglet « Artifacts ». Pour une version, le job `publication` dépose aussi ceux de Windows dans une version en brouillon de ce dépôt.
+Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows, et le `.dmg` universel pour Mac (Apple Silicon et Intel). Pour une version (tag `v*`), il construit les deux. Sur demande, depuis l’onglet Actions (« Run workflow »), il construit `windows`, `macos` ou `toutes`. Ni les PR ni les push sur `main` ne le lancent. Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Les installateurs sont joints à l’exécution, onglet « Artifacts ». Le job `macos` vérifie le `.dmg` (`outils/verifier-dmg.sh`) : signature ad hoc, deux architectures, version, macOS 11 au minimum. Pour une version, le job `publication` dépose aussi les installateurs dans une version en brouillon de ce dépôt.
 
-Les installateurs ne sont **pas signés** par un certificat. L’app Mac est signée « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`), par le workflow comme par `outils/version-mac.sh` : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper et Windows SmartScreen affichent donc un avertissement (voir « Installer une version de test »). La signature Developer ID et la notarisation viendront plus tard, avec le compte Apple Developer de la DNUM ; pour Windows, il faudra un certificat de signature de code.
+Les installateurs ne sont **pas signés** par un certificat. L’app Mac est signée « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`), par le workflow : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper et Windows SmartScreen affichent donc un avertissement (voir « Installer une version de test »). La signature Developer ID et la notarisation viendront plus tard, avec le compte Apple Developer de la DNUM ; pour Windows, il faudra un certificat de signature de code.
 
 ## Publier une version
 
-Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour Windows. Si elle réussit, le job `publication` crée une version en brouillon, invisible du public, avec `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. L’app Mac se construit sur un Mac : `outils/version-mac.sh` ajoute `Alpaga-macOS.dmg` au brouillon.
+Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour Windows et pour Mac. Si les deux réussissent, le job `publication` crée une version en brouillon, invisible du public, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe` et `Alpaga-Windows-x64.msi`. Rien ne se construit sur un Mac.
 
 ### Le droit de publier
 
@@ -312,7 +312,7 @@ Par exemple, pour la version 0.2.0 :
    cargo audit --file src-tauri/Cargo.lock
    ```
 
-   Tout doit passer avant le tag, qui lance un build Windows de 45 à 60 minutes du quota de CI. `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag et le pousser :
+   Tout doit passer avant le tag, qui lance les builds Windows et Mac (de 45 à 60 minutes). `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag et le pousser :
 
    ```bash
    git tag v0.2.0
@@ -321,14 +321,7 @@ Par exemple, pour la version 0.2.0 :
 
    Le workflow vérifie d’abord que le tag correspond à la version de `src-tauri/tauri.conf.json` ; sinon, il s’arrête avant de construire.
 
-3. Construire l’app Mac sur un Mac, depuis une copie sans changements au commit du tag. La cible Intel de Rust s’installe une fois pour toutes (`rustup target add x86_64-apple-darwin`) :
-
-   ```bash
-   git checkout v0.2.0
-   outils/version-mac.sh v0.2.0
-   ```
-
-   Le script construit le `.dmg` universel, signé « ad hoc » comme en CI. Il le vérifie : signature, deux architectures, version du tag, macOS 11 au minimum. Puis il le dépose dans le brouillon, sous le nom `Alpaga-macOS.dmg`. Si le job `publication` n’a pas encore créé le brouillon, le script s’arrête après les vérifications : le relancer avec `--deposer` une fois le job fini (`outils/version-mac.sh v0.2.0 --deposer`).
+3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows` et `macos` construisent les installateurs, `macos` vérifie le `.dmg`, puis `publication` les dépose dans le brouillon. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent.
 
 4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs du brouillon et les builds de test du téléphone : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
 
