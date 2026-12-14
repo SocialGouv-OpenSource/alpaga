@@ -1,21 +1,28 @@
 // Onglets du bas autres que l’accueil : fils, mentions, recherche, compte.
 
-import { useMemo, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import { usePeopleSearch } from "../components/Dialogs";
 import { IconBell, IconBookmark, IconContrast, IconInfo, IconKey, IconLogout, IconUser } from "../components/icons";
-import { MentionsPanel, SearchPanel } from "../components/RightPanel";
-import { Avatar, EmptyState } from "../components/ui";
-import { formatRelative, plainPreview, plural } from "../lib/format";
+import { SearchPanel } from "../components/RightPanel";
+import { Avatar, ChannelIcon, EmptyState } from "../components/ui";
+import { fold, formatRelative, plainPreview, plural } from "../lib/format";
+import { nameScore } from "../lib/search";
 import {
   channelTitle,
   getState,
   knownThreads,
   logout,
+  messagePerson,
+  NO_FILTERS,
+  openChannel,
   openModal,
   openPanel,
   openThread,
+  setSearch,
   setState,
   teamLabel,
   useStore,
+  type SearchFilters,
 } from "../lib/store";
 import { IconNext } from "./icons";
 
@@ -80,20 +87,95 @@ export function ThreadsTab() {
   );
 }
 
-/** Panneaux du bureau, en page : leur en-tête sert de titre. */
+/**
+ * Le panneau de recherche du bureau, en page : son en-tête sert de titre. L’onglet
+ * Mentions a ses filtres à lui, « Mentions de moi » allumé ; l’onglet Rechercher a ceux
+ * du store, avec les canaux et les personnes trouvés avant les messages (#178).
+ */
 export function MentionsTab() {
+  const [filters, setFilters] = useState<SearchFilters>({ ...NO_FILTERS, mentions: true });
   return (
     <section className="m-screen m-panel-tab">
-      <MentionsPanel />
+      <SearchPanel filters={filters} onChange={(patch) => setFilters((f) => ({ ...f, ...patch }))} />
     </section>
   );
 }
 
 export function SearchTab() {
+  const filters = useStore((s) => s.search);
   return (
     <section className="m-screen m-panel-tab">
-      <SearchPanel />
+      <SearchPanel filters={filters} onChange={setSearch} before={<FoundPlaces text={filters.text} />} />
     </section>
+  );
+}
+
+/** Avant les messages : les canaux dont le nom correspond, et les personnes de l’annuaire. */
+function FoundPlaces({ text }: { text: string }) {
+  const channels = useStore((s) => s.channels);
+  const q = fold(text.trim());
+  const rooms = useMemo(
+    () =>
+      q.length < 2
+        ? []
+        : channels
+            .filter((c) => !c.invited)
+            .map((c) => ({ c, score: nameScore(c.name, q) }))
+            .filter((x) => x.score > 0)
+            .sort((a, b) => b.score - a.score || a.c.order - b.c.order)
+            .slice(0, 5)
+            .map((x) => x.c),
+    [channels, q],
+  );
+  const people = usePeopleSearch(text);
+  const listed = new Set(rooms.filter((c) => c.kind === "dm").map((c) => c.peer));
+  const persons = (people.results ?? []).filter((p) => p.userId && !listed.has(p.userId)).slice(0, 5);
+  const roomsId = useId();
+  const peopleId = useId();
+  if (!rooms.length && !persons.length) return null;
+  return (
+    <>
+      {rooms.length > 0 && (
+        <div className="rhs-group">
+          <div className="result-where" id={roomsId}>
+            Canaux
+          </div>
+          <div role="list" aria-labelledby={roomsId}>
+            {rooms.map((c) => (
+              <div key={c.id} role="listitem">
+                <button type="button" className="switch-item" onClick={() => void openChannel(c.id, true)}>
+                  <ChannelIcon channel={c} />
+                  <span className="ellipsis" style={{ flex: 1 }}>
+                    {channelTitle(c)}
+                  </span>
+                  <span className="switch-team">{teamLabel(getState(), c)}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {persons.length > 0 && (
+        <div className="rhs-group">
+          <div className="result-where" id={peopleId}>
+            Personnes de l’annuaire Tchap
+          </div>
+          <div role="list" aria-labelledby={peopleId}>
+            {persons.map((p) => (
+              <div key={p.userId} role="listitem">
+                <button type="button" className="switch-item" onClick={() => void messagePerson(p)}>
+                  <Avatar id={p.userId ?? p.name} name={p.name} size={20} avatar={p.avatar} />
+                  <span className="ellipsis" style={{ flex: 1 }}>
+                    {p.name}
+                  </span>
+                  <span className="switch-team">Écrire</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 

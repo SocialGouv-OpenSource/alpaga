@@ -256,7 +256,7 @@ function useLongPress() {
 
 /** Fil, membres, enregistrés : pleine page par-dessus le reste. Recherche et mentions sont des onglets. */
 function isLayer(rhs: ReturnType<typeof getState>["rhs"]) {
-  return rhs !== null && rhs.kind !== "search" && rhs.kind !== "mentions";
+  return rhs !== null && rhs.kind !== "search";
 }
 
 function Toast() {
@@ -369,7 +369,7 @@ function RhsLayer() {
 const TAB_TITLES: Record<Tab, string> = {
   home: "Canaux",
   threads: "Fils de discussion",
-  mentions: "Mentions récentes",
+  mentions: "Mentions",
   search: "Recherche",
   account: "Compte",
 };
