@@ -29,29 +29,30 @@
 //!
 //! Sans dépendance : ces formats se découpent en blocs, que l'on garde, que
 //! l'on retire ou que l'on efface, sans décoder l'image. Un fichier qui ne se
-//! découpe pas comme prévu part tel quel. Les autres formats aussi, avec leurs
-//! métadonnées : le TIFF et le DNG (photos brutes) gardent leur position.
+//! découpe pas comme prévu n'est pas nettoyé : l'envoi demande d'abord à
+//! l'agent (`uploads.rs`, #450), comme pour les formats que le moteur ne sait
+//! pas nettoyer, dont le TIFF, le DNG et le CR3 (photos brutes).
 
 use std::collections::{HashMap, HashSet};
 
-/// Le fichier sans ses métadonnées, selon son format (`image_type`) ; tel
-/// quel sinon.
-pub(super) fn without_metadata(mimetype: &str, bytes: Vec<u8>) -> Vec<u8> {
-    let cleaned = match mimetype {
-        "image/jpeg" => jpeg(&bytes),
-        "image/png" => png(&bytes),
-        "image/webp" => webp(&bytes),
-        "image/gif" => gif(&bytes),
-        "image/heic" | "image/heif" | "image/avif" => heif(&bytes),
-        _ => return bytes,
-    };
-    match cleaned {
-        Some(cleaned) => cleaned,
-        None => {
-            tracing::warn!("{mimetype} illisible : envoyée telle quelle, avec ses métadonnées");
-            bytes
-        }
+/// La photo sans ses métadonnées, selon son format (`image_type`). `None` si
+/// elle ne se découpe pas comme prévu : elle garde peut-être sa position, et
+/// l'envoi demande d'abord à l'agent (#450).
+pub(super) fn cleaned(mimetype: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+    match mimetype {
+        "image/jpeg" => jpeg(bytes),
+        "image/png" => png(bytes),
+        "image/webp" => webp(bytes),
+        "image/gif" => gif(bytes),
+        "image/heic" | "image/heif" | "image/avif" => heif(bytes),
+        _ => None,
     }
+}
+
+/// Pour les essais : le fichier sans ses métadonnées, ou tel quel.
+#[cfg(test)]
+pub(super) fn without_metadata(mimetype: &str, bytes: Vec<u8>) -> Vec<u8> {
+    cleaned(mimetype, &bytes).unwrap_or(bytes)
 }
 
 /// Valeur de l'orientation (1 à 8) dans un EXIF (en-tête TIFF), s'il y en a une.

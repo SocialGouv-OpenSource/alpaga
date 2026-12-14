@@ -22,6 +22,7 @@ import type {
   RoomSettings,
   SavedMessage,
   Section,
+  SendOutcome,
   SessionState,
   Team,
   ThreadInfo,
@@ -29,6 +30,7 @@ import type {
 import { fold } from "./format";
 import { isTauri } from "./links";
 import { SAS_EMOJIS } from "./sas";
+import { PREVIEWABLE } from "./uploads";
 
 const ME = "@vous:demo";
 
@@ -790,7 +792,10 @@ export function createDemoBackend(): Backend {
     timelinePaginate: async () => true,
     uploadLimit: async () => 20 * 1024 * 1024,
     sendFile: (file, bytes) =>
-      new Promise<void>((resolve, reject) => {
+      new Promise<SendOutcome>((resolve, reject) => {
+        // Photo brute (DNG, TIFF, CR3) : comme le moteur, qui ne sait pas la nettoyer
+        // de sa position, la démo la retient jusqu’à l’accord de l’agent (#450).
+        if (!file.sendUncleaned && /\.(dng|tiff?|cr3)$/i.test(file.name)) return resolve("uncleaned");
         let percent = 0;
         const step = () => {
           percent = Math.min(100, percent + 20);
@@ -798,7 +803,8 @@ export function createDemoBackend(): Backend {
           if (percent < 100) return void window.setTimeout(step, 120);
           // Comme un serveur qui refuse le fichier : pour voir la carte rouge.
           if (/^eicar/i.test(file.name)) return reject(new Error("fichier refusé par le serveur"));
-          const image = file.mimetype.startsWith("image/");
+          // Comme le moteur (`sent_type`) : seules les images que la page sait montrer partent en image.
+          const image = PREVIEWABLE.has(file.mimetype);
           const sent: Message = {
             ...attached(`me${++counter}`, "me", "00:00", image ? "image" : "file", {
               name: file.name,
@@ -820,7 +826,7 @@ export function createDemoBackend(): Backend {
             emitTimeline(file.roomId, null);
             if (file.threadRoot) emitTimeline(file.roomId, file.threadRoot);
           });
-          resolve();
+          resolve("sent");
         };
         window.setTimeout(step, 120);
       }),

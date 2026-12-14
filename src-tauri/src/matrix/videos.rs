@@ -17,9 +17,11 @@
 //!
 //! La taille du fichier ne change pas : les positions des images et du son
 //! (`stco`, `co64`) restent justes. Un fichier qui ne se découpe pas comme
-//! prévu part tel quel, et le journal le note, comme une photo (`photos.rs`).
-//! Reste une position enregistrée dans une piste de métadonnées minutée
-//! (GoPro, certaines caméras) : elle fait partie des données de la vidéo.
+//! prévu n'est pas nettoyé, comme une photo (`photos.rs`) : l'envoi demande
+//! d'abord à l'agent (#450). De même pour une piste de télémétrie
+//! (`has_telemetry` : GoPro, DJI, caméras à 360°) : sa position, minutée avec
+//! les images, ne s'efface pas sans réécrire la vidéo. Un son M4A passe par le
+//! même nettoyage : ses étiquettes `©…` (titre, artiste…) sont vidées.
 
 use std::collections::HashSet;
 
@@ -51,6 +53,12 @@ pub(super) fn video_type(bytes: &[u8]) -> Option<&'static str> {
     let size = usize::try_from(u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?)).ok()?;
     // Marque principale, version, puis les marques compatibles.
     let ftyp = bytes.get(8..size)?;
+    // Le CR3 de Canon est une photo brute, même s'il annonce isom parmi ses
+    // marques : ses boîtes `uuid` gardent la position, et le moteur ne sait
+    // pas le nettoyer (relecture de #400, #450).
+    if ftyp.get(..4) == Some(b"crx ".as_slice()) {
+        return None;
+    }
     let (compatible, _) = ftyp.get(8..).unwrap_or_default().as_chunks::<4>();
     ftyp.get(..4).into_iter().chain(compatible.iter().map(|brand| brand.as_slice())).find_map(|brand| match brand {
         b"qt  " => Some("video/quicktime"),
@@ -60,19 +68,16 @@ pub(super) fn video_type(bytes: &[u8]) -> Option<&'static str> {
     })
 }
 
-/// La vidéo sans sa position ni ses autres métadonnées d'identification ;
-/// telle quelle si elle ne se découpe pas comme prévu.
+/// Pour les essais : la vidéo sans ses métadonnées, ou telle quelle.
+#[cfg(test)]
 pub(super) fn without_metadata(bytes: Vec<u8>) -> Vec<u8> {
-    match cleaned(&bytes) {
-        Some(cleaned) => cleaned,
-        None => {
-            tracing::warn!("vidéo illisible : envoyée telle quelle, avec ses métadonnées");
-            bytes
-        }
-    }
+    cleaned(&bytes).unwrap_or(bytes)
 }
 
-fn cleaned(bytes: &[u8]) -> Option<Vec<u8>> {
+/// La vidéo sans sa position ni ses autres métadonnées d'identification.
+/// `None` si elle ne se découpe pas comme prévu : l'envoi demande d'abord à
+/// l'agent (#450).
+pub(super) fn cleaned(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut out = bytes.to_vec();
     for top in iso_boxes(bytes, 0, bytes.len())? {
         match &top.kind {
@@ -84,6 +89,38 @@ fn cleaned(bytes: &[u8]) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// Une piste de télémétrie : la position, minutée avec les images, de GoPro
+/// (`gpmd`), de DJI (`djmd`) ou d'une caméra à 360° (`camm`). Elle ne s'efface
+/// pas sans réécrire la vidéo : l'envoi demande d'abord à l'agent (#450). Une
+/// structure illisible compte comme une piste : rien ne dit qu'il n'y en a pas.
+pub(super) fn has_telemetry(bytes: &[u8]) -> bool {
+    telemetry_track(bytes).unwrap_or(true)
+}
+
+fn telemetry_track(bytes: &[u8]) -> Option<bool> {
+    // L'enfant `kind` de `parent` : `Some(None)` s'il n'y en a pas, `None` si
+    // `parent` ne se découpe pas.
+    let child = |parent: &IsoBox, kind: &[u8; 4]| -> Option<Option<IsoBox>> {
+        Some(iso_boxes(bytes, parent.body, parent.end)?.into_iter().find(|child| &child.kind == kind))
+    };
+    let Some(moov) = iso_boxes(bytes, 0, bytes.len())?.into_iter().find(|top| &top.kind == b"moov") else {
+        return Some(false);
+    };
+    for trak in iso_boxes(bytes, moov.body, moov.end)?.iter().filter(|child| &child.kind == b"trak") {
+        let Some(mdia) = child(trak, b"mdia")? else { continue };
+        let Some(minf) = child(&mdia, b"minf")? else { continue };
+        let Some(stbl) = child(&minf, b"stbl")? else { continue };
+        let Some(stsd) = child(&stbl, b"stsd")? else { continue };
+        // Version, drapeaux et nombre d'entrées, puis les entrées : leur type dit
+        // la nature des données de la piste.
+        let entries = iso_boxes(bytes, stsd.body.checked_add(8)?, stsd.end)?;
+        if entries.iter().any(|entry| matches!(&entry.kind, b"gpmd" | b"djmd" | b"camm")) {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// `moov` ou une de ses pistes (`trak`) : leurs `udta` et `meta`. Seul `moov`
@@ -232,6 +269,8 @@ mod tests {
         // Une caméra annonce sa marque, et MP4 parmi les compatibles.
         assert_eq!(video_type(&iso_box(b"ftyp", b"XAVC\0\0\0\0XAVCmp42iso2")), Some("video/mp4"));
         assert_eq!(video_type(&iso_box(b"ftyp", b"XAVC\0\0\0\0XAVC")), None);
+        // Le CR3 de Canon : une photo brute, malgré isom (#450).
+        assert_eq!(video_type(&iso_box(b"ftyp", b"crx \0\0\0\x01crx isom")), None);
         assert_eq!(video_type(&iso_box(b"ftyp", b"heic\0\0\0\0mif1heic")), None);
         assert_eq!(video_type(b"%PDF-1.7"), None);
         assert_eq!(video_type(b""), None);
@@ -283,6 +322,27 @@ mod tests {
             assert!(!contains(&sent, gone), "{}", String::from_utf8_lossy(gone));
         }
         assert!(contains(&sent, b"images-et-son"));
+    }
+
+    /// Une piste de télémétrie (GoPro, DJI, caméra à 360°) : sa position,
+    /// minutée avec les images, reste. L'envoi demandera d'abord (#450).
+    #[test]
+    fn piste_de_telemetrie_reconnue() {
+        let track = |format: &[u8]| {
+            let entry = iso_box(format, &[0; 8]);
+            let stsd = iso_box(b"stsd", &[[0u8; 4].as_slice(), &1u32.to_be_bytes(), &entry].concat());
+            iso_box(b"trak", &iso_box(b"mdia", &iso_box(b"minf", &iso_box(b"stbl", &stsd))))
+        };
+        let video = |format: &[u8]| {
+            let moov = iso_box(b"moov", &[iso_box(b"mvhd", &[0; 20]), track(b"avc1"), track(format)].concat());
+            [iso_box(b"ftyp", b"mp41\0\0\0\0mp41"), iso_box(b"mdat", b"images-et-son"), moov].concat()
+        };
+        for format in [b"gpmd", b"djmd", b"camm"] {
+            assert!(has_telemetry(&video(format)), "{}", String::from_utf8_lossy(format));
+        }
+        assert!(!has_telemetry(&video(b"mp4a")));
+        assert!(!has_telemetry(&phone_video()));
+        assert!(!has_telemetry(&iso_box(b"ftyp", b"qt  \0\0\0\0qt  ")));
     }
 
     /// Relecture de #400 : 100 000 pistes, chacune dans la précédente. Une

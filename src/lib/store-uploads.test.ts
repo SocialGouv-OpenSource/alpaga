@@ -4,7 +4,7 @@
 // jamais lu en mémoire (`arrayBuffer`), même de plusieurs Go.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { attachFiles, boot, getState, onSession, send } from "./store";
+import { answerUncleaned, attachFiles, boot, closeModal, getState, notify, onSession, send } from "./store";
 import type { Backend, OutgoingFile } from "./types";
 
 const engine = vi.hoisted(() => {
@@ -31,9 +31,12 @@ const engine = vi.hoisted(() => {
       return fake.limit;
     },
     sendFile: async (file: OutgoingFile) => {
-      // Comme un serveur qui refuse le fichier (#452).
+      // Une photo brute (DNG) : le moteur ne sait pas la nettoyer de sa position (#450).
+      if (/\.dng$/.test(file.name) && !file.sendUncleaned) return "uncleaned";
+      // Comme un serveur qui refuse le fichier (#452) ; « eicar.dng », une fois l'accord donné.
       if (/^eicar/.test(file.name)) throw new Error("fichier refusé par le serveur");
-      fake.sent.push(file.name);
+      fake.sent.push(file.sendUncleaned ? `${file.name} (quand même)` : file.name);
+      return "sent";
     },
   };
   // Le reste du moteur ne sert pas ici : des promesses vides.
@@ -130,5 +133,88 @@ describe("fichiers refusés, annoncés aux lecteurs d'écran (RGAA 7.5, #452)", 
     expect(composer()[0]).toMatchObject({ state: "error", error: "Refusé à l’envoi" });
     expect(getState().toast).toBe("eicar.com n’a pas pu être envoyé");
     expect(fake.sent).toEqual([]);
+  });
+});
+
+describe("photos et vidéos impossibles à nettoyer de leur position (#450)", () => {
+  beforeEach(async () => {
+    Object.assign(fake, { limit: 100 * MIB, sent: [] });
+    onSession({ kind: "loggedOut", error: null, kept: false });
+    await boot();
+  });
+
+  /**
+   * Envoie la zone de saisie, et attend la question. L’envoi, qui ne s’achève qu’avec la
+   * réponse, revient dans un objet : rendue seule, la promesse serait attendue ici.
+   */
+  async function sendAndWaitForQuestion() {
+    const sending = send(ROOM, null, "");
+    await vi.waitFor(() => expect(getState().modal).toBe("uncleaned-files"));
+    return { sending };
+  }
+
+  it("une seule question pour toutes, après les autres fichiers ; sans accord, rien ne part", async () => {
+    const files = ["releve.pdf", "photo-1.dng", "photo-2.dng"].map((name) => attachment(name, 10).file);
+    await attachFiles(ROOM, files);
+    const { sending } = await sendAndWaitForQuestion();
+    expect(getState().uncleaned).toEqual({ names: ["photo-1.dng", "photo-2.dng"] });
+    expect(fake.sent).toEqual(["releve.pdf"]);
+    answerUncleaned(false);
+    await sending;
+    expect(fake.sent).toEqual(["releve.pdf"]);
+    expect(getState().modal).toBeNull();
+    expect(getState().uncleaned).toBeNull();
+    expect(composer().map((f) => [f.file.name, f.state])).toEqual([
+      ["photo-1.dng", "ready"],
+      ["photo-2.dng", "ready"],
+    ]);
+  });
+
+  it("« Envoyer quand même » les envoie, avec l’accord de l’agent", async () => {
+    await attachFiles(ROOM, [attachment("photo.dng", 10).file]);
+    const { sending } = await sendAndWaitForQuestion();
+    answerUncleaned(true);
+    await sending;
+    expect(fake.sent).toEqual(["photo.dng (quand même)"]);
+    expect(composer()).toEqual([]);
+  });
+
+  it("« Envoyer quand même », puis refusé par le serveur : annoncé aussi (#452)", async () => {
+    await attachFiles(ROOM, [attachment("eicar.dng", 10).file]);
+    const { sending } = await sendAndWaitForQuestion();
+    answerUncleaned(true);
+    await sending;
+    expect(composer()[0]).toMatchObject({ state: "error", error: "Refusé à l’envoi" });
+    expect(getState().toast).toBe("eicar.dng n’a pas pu être envoyé");
+  });
+
+  it("fermer la question (Échap, clic à côté), c’est ne pas envoyer", async () => {
+    await attachFiles(ROOM, [attachment("photo.dng", 10).file]);
+    const { sending } = await sendAndWaitForQuestion();
+    closeModal();
+    await sending;
+    expect(fake.sent).toEqual([]);
+    expect(getState().uncleaned).toBeNull();
+    expect(composer().map((f) => f.state)).toEqual(["ready"]);
+  });
+});
+
+describe("annonces de la région status", () => {
+  it("le même texte deux fois de suite : la région est vidée, puis relue (remarque de QUALITE sur #452)", async () => {
+    const text = "photo.dng n’a pas pu être envoyé";
+    notify(text);
+    expect(getState().toast).toBe(text);
+    notify(text);
+    expect(getState().toast).toBeNull();
+    await vi.waitFor(() => expect(getState().toast).toBe(text));
+  });
+
+  it("« A », « A », puis « B » dans les 100 ms : la réécriture de « A » n’écrase pas « B »", async () => {
+    notify("A");
+    notify("A");
+    notify("B");
+    expect(getState().toast).toBe("B");
+    await new Promise((done) => setTimeout(done, 200));
+    expect(getState().toast).toBe("B");
   });
 });

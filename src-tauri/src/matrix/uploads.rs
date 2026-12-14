@@ -17,6 +17,12 @@
 //! HEIC part ainsi en fichier, mais sans ses métadonnées elle aussi, et une
 //! vidéo MOV ou MP4 sans sa position (`videos.rs`, #400).
 //!
+//! Une photo ou une vidéo que le moteur n'a pas pu nettoyer de sa position ne
+//! part pas d'elle-même (#450) : fichier abîmé, format qu'il ne sait pas lire
+//! (TIFF, DNG, CR3, AVI, WebM…) ou piste de télémétrie (GoPro, DJI). Sans rien
+//! téléverser, `send_file` rend `Uncleaned`, et la page demande à l'agent : le
+//! fichier ne part qu'avec son accord (`send_uncleaned`).
+//!
 //! Le nom du fichier part sans caractère de contrôle ni de mise en forme
 //! invisible, remplacés par « _ » (`antivirus::visible_name`, #371) : venu du
 //! disque, `facture` + U+202E + `fdp.exe` s'afficherait « factureexe.pdf »
@@ -66,6 +72,88 @@ pub struct Upload {
     /// Dimensions d'une image, lues par la page.
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// L'agent a choisi d'envoyer quand même une photo ou une vidéo que le
+    /// moteur n'a pas pu nettoyer de sa position (#450).
+    #[serde(default)]
+    pub send_uncleaned: bool,
+}
+
+/// Issue d'un envoi, pour la page.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SendOutcome {
+    /// Le fichier est parti.
+    Sent,
+    /// Photo ou vidéo que le moteur n'a pas pu nettoyer de sa position : rien
+    /// n'est parti, et la page demande à l'agent s'il l'envoie quand même.
+    Uncleaned,
+}
+
+/// Le fichier, prêt à partir ou non.
+#[derive(Debug, PartialEq, Eq)]
+enum Cleaning {
+    /// Nettoyé de ses métadonnées, ou sans position à craindre : il part.
+    Ready(Vec<u8>),
+    /// Photo ou vidéo qui garde peut-être sa position. Ses octets, nettoyés
+    /// autant que possible, ne partent qu'avec l'accord de l'agent (#450).
+    Uncleaned(Vec<u8>),
+}
+
+/// Le fichier nettoyé de sa position : une photo sans ses métadonnées (#365,
+/// #370), une vidéo sans sa position ni son appareil (#400).
+fn cleaning(declared: &str, format: Option<&'static str>, bytes: Vec<u8>) -> Cleaning {
+    match format {
+        Some(format) => match photos::cleaned(format, &bytes) {
+            Some(cleaned) => Cleaning::Ready(cleaned),
+            None => Cleaning::Uncleaned(bytes),
+        },
+        None if videos::video_type(&bytes).is_some() => match videos::cleaned(&bytes) {
+            // Une piste de télémétrie garde sa position, minutée avec les images.
+            Some(cleaned) if videos::has_telemetry(&bytes) => Cleaning::Uncleaned(cleaned),
+            Some(cleaned) => Cleaning::Ready(cleaned),
+            None => Cleaning::Uncleaned(bytes),
+        },
+        None if may_hold_position(declared, &bytes) => Cleaning::Uncleaned(bytes),
+        None => Cleaning::Ready(bytes),
+    }
+}
+
+/// Photo ou vidéo que le moteur ne sait pas nettoyer, et qui peut porter une
+/// position : TIFF et photos brutes qui en dérivent (DNG, CR2, NEF, ARW, ORF,
+/// RW2…) ou non (RAF de Fujifilm, X3F de Sigma, CRW de Canon, MRW de
+/// Minolta), conteneur ISOBMFF d'une autre marque (CR3 de Canon…), AVI,
+/// Matroska et WebM ; ou fichier que le navigateur annonce comme photo ou
+/// vidéo. Une photo brute arrive souvent sans type : sa signature suffit
+/// (#459). Le SVG, le BMP et les icônes ne portent pas de position.
+fn may_hold_position(declared: &str, bytes: &[u8]) -> bool {
+    const MAGIC: &[&[u8]] = &[
+        // TIFF, BigTIFF, et les photos brutes qui en dérivent (ORF, RW2…).
+        b"II*\0",
+        b"MM\0*",
+        b"II+\0",
+        b"MM\0+",
+        b"IIRO",
+        b"IIRS",
+        b"MMOR",
+        b"IIU\0",
+        // Photos brutes sans en-tête TIFF : RAF, X3F, MRW (#459).
+        b"FUJIFILMCCD-RAW",
+        b"FOVb",
+        b"\0MRM",
+        // Matroska et WebM.
+        b"\x1A\x45\xDF\xA3",
+    ];
+    // CRW de Canon : sa signature suit l'ordre des octets et la taille de l'en-tête.
+    let crw = bytes.get(6..14) == Some(b"HEAPCCDR".as_slice());
+    let isobmff = bytes.get(4..8) == Some(b"ftyp".as_slice());
+    let avi = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"AVI ".as_slice());
+    let drawing = matches!(declared, "image/svg+xml" | "image/bmp" | "image/x-icon" | "image/vnd.microsoft.icon");
+    MAGIC.iter().any(|magic| bytes.starts_with(magic))
+        || crw
+        || isobmff
+        || avi
+        || declared.starts_with("video/")
+        || (declared.starts_with("image/") && !drawing)
 }
 
 /// Avancée d'un envoi, pour la page.
@@ -83,29 +171,28 @@ impl MatrixService {
         Ok(limit.into())
     }
 
-    /// Envoie un fichier joint dans le canal ou le fil.
-    pub async fn send_file(self: Arc<Self>, upload: Upload, bytes: Vec<u8>) -> Result<()> {
+    /// Envoie un fichier joint dans le canal ou le fil. Une photo ou une vidéo
+    /// qui garde peut-être sa position ne part qu'avec l'accord de l'agent
+    /// (#450) : sans lui, rien n'est téléversé.
+    pub async fn send_file(self: Arc<Self>, upload: Upload, bytes: Vec<u8>) -> Result<SendOutcome> {
         let limit = self.upload_limit().await?;
         if bytes.len() as u64 > limit {
             return Err(anyhow!("fichier trop volumineux\u{a0}: {} octets, pour {limit} au plus", bytes.len()));
         }
-        let timeline = self.timeline(&upload.room_id, upload.thread_root.as_deref()).await?;
         let format = photos::image_type(&bytes);
         let mimetype = sent_type(format, &upload.mimetype);
-        // Une photo part sans sa position ni ses autres métadonnées (#365, #370).
-        let bytes = match format {
-            Some(format) => photos::without_metadata(format, bytes),
-            // Une vidéo part sans sa position ni son appareil (#400).
-            None if videos::video_type(&bytes).is_some() => videos::without_metadata(bytes),
-            None => {
-                // Une vidéo d'un autre format part telle quelle : le journal le
-                // note, comme une vidéo illisible (relecture de #400).
-                if upload.mimetype.starts_with("video/") {
-                    tracing::warn!("vidéo d'un format inconnu : envoyée telle quelle, avec ses métadonnées");
-                }
+        let bytes = match cleaning(&upload.mimetype, format, bytes) {
+            Cleaning::Ready(bytes) => bytes,
+            Cleaning::Uncleaned(bytes) if upload.send_uncleaned => {
+                tracing::warn!("photo ou vidéo pas nettoyée de sa position : envoyée à la demande de l'agent");
                 bytes
             }
+            Cleaning::Uncleaned(_) => {
+                tracing::warn!("photo ou vidéo pas nettoyée de sa position : la page demande avant de l'envoyer");
+                return Ok(SendOutcome::Uncleaned);
+            }
         };
+        let timeline = self.timeline(&upload.room_id, upload.thread_root.as_deref()).await?;
         let config = AttachmentConfig { info: Some(info(mimetype, &upload, bytes.len())), ..Default::default() };
         sending::wake(timeline.room());
         let source = AttachmentSource::Data { bytes, filename: antivirus::visible_name(&upload.name) };
@@ -134,7 +221,7 @@ impl MatrixService {
         if last != Some(100) {
             let _ = self.app.emit("upload-progress", Progress { id: &upload.id, percent: 100 });
         }
-        Ok(())
+        Ok(SendOutcome::Sent)
     }
 }
 
@@ -197,6 +284,42 @@ mod tests {
         assert_eq!(sent_type(None, "video/mp4"), "video/mp4");
     }
 
+    /// Ce qui part sans question, et ce qui garde peut-être sa position (#450).
+    #[test]
+    fn photos_et_videos_impossibles_a_nettoyer() {
+        let ready = |declared: &str, bytes: &[u8]| {
+            matches!(cleaning(declared, photos::image_type(bytes), bytes.to_vec()), Cleaning::Ready(_))
+        };
+        // Sans position à craindre : un document, un dessin, un son, un texte.
+        assert!(ready("application/pdf", b"%PDF-1.7 GPS48N"));
+        assert!(ready("image/svg+xml", b"<svg/>"));
+        assert!(ready("audio/mpeg", b"ID3\x04\0\0\0\0\0\0"));
+        assert!(ready("", b"texte"));
+        // Une photo et une vidéo que le moteur sait nettoyer.
+        assert!(ready("image/png", b"\x89PNG\r\n\x1a\n\0\0\0\0IEND\xae\x42\x60\x82"));
+        assert!(ready("video/quicktime", b"\0\0\0\x14ftypqt  \0\0\0\0qt  "));
+        // Photos brutes, vidéos d'autres formats, photo abîmée, fichier annoncé
+        // comme photo ou vidéo sans en être une connue : la page demandera.
+        for (declared, bytes) in [
+            ("image/x-adobe-dng", b"II*\0\x08\0\0\0".as_slice()),
+            ("", b"MM\0*\0\0\0\x08".as_slice()),
+            ("image/x-canon-cr3", b"\0\0\0\x18ftypcrx \0\0\0\x01crx isom".as_slice()),
+            // Photos brutes sans en-tête TIFF, souvent sans type (#459).
+            ("", b"FUJIFILMCCD-RAW 0201FF383501".as_slice()),
+            ("", b"FOVb\0\0\x02\0".as_slice()),
+            ("", b"II\x1a\0\0\0HEAPCCDR".as_slice()),
+            ("", b"\0MRM\0\0\0\x08".as_slice()),
+            ("", b"MMOR\0\0\0\x08".as_slice()),
+            ("video/x-msvideo", b"RIFF\x10\0\0\0AVI LIST".as_slice()),
+            ("", b"\x1A\x45\xDF\xA3\x9f".as_slice()),
+            ("image/png", b"\x89PNG\r\n\x1a\n".as_slice()),
+            ("image/png", b"pas une image".as_slice()),
+            ("video/mp4", b"pas une video".as_slice()),
+        ] {
+            assert!(!ready(declared, bytes), "{declared} : {}", String::from_utf8_lossy(bytes));
+        }
+    }
+
     #[test]
     fn images_keep_their_dimensions() {
         let upload = Upload {
@@ -207,6 +330,7 @@ mod tests {
             mimetype: "image/png".into(),
             width: Some(1200),
             height: Some(540),
+            send_uncleaned: false,
         };
         let AttachmentInfo::Image(image) = info("image/png", &upload, 86_000) else { panic!("image attendue") };
         assert_eq!(
