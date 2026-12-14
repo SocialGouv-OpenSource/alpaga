@@ -44,7 +44,7 @@ import {
   IconUsers,
   IconVideo,
 } from "./icons";
-import { BottomScroller, MessageRows } from "./Messages";
+import { BottomScroller, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Bookmarks, VisioButton } from "./Suite";
 import { accessLabel, Avatar, channelIntro, EmptyState, useMenu } from "./ui";
 
@@ -112,6 +112,14 @@ function ChannelView({ c }: { c: Channel }) {
   const newFrom = useNewMessagesLine(c, timeline);
   const items = timeline?.items ?? [];
   const atStart = timeline?.atStart ?? false;
+  // Des messages arrivent pendant qu'on lit plus haut : un bouton ramène en bas (#358).
+  const scroller = useRef<HTMLDivElement>(null);
+  const below = useArrivedBelow(items);
+  const jump = () => {
+    below.reset();
+    scroller.current?.scrollTo({ top: 0, behavior: scrollBehavior() });
+    focusComposer();
+  };
 
   return (
     <>
@@ -122,7 +130,12 @@ function ChannelView({ c }: { c: Channel }) {
         <InviteView c={c} />
       ) : (
         <>
-          <BottomScroller resetKey={c.id} onNearTop={() => void loadOlder(c.id, null)}>
+          <BottomScroller
+            resetKey={c.id}
+            onNearTop={() => void loadOlder(c.id, null)}
+            onBottom={below.onBottom}
+            scrollerRef={scroller}
+          >
             {atStart ? (
               <div className="intro">
                 <div className="intro-title">
@@ -143,6 +156,7 @@ function ChannelView({ c }: { c: Channel }) {
               newFrom={newFrom}
             />
           </BottomScroller>
+          <NewBelow count={below.count} onJump={jump} />
           <Composer
             draftKey={tlKey(c.id, null)}
             focusKey={c.id}
