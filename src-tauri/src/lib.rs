@@ -13,6 +13,8 @@ mod matrix;
 mod media;
 mod model;
 mod notifications;
+#[cfg(target_os = "ios")]
+mod refresh;
 mod sections;
 mod storage;
 
@@ -123,6 +125,12 @@ async fn toggle_reaction(
     key: String,
 ) -> Result<(), String> {
     service.inner().clone().toggle_reaction(room_id, thread_root, event_id, key).await.map_err(fail)
+}
+
+/// Verdict de l'antivirus de Tchap sur la pièce jointe d'un message.
+#[tauri::command]
+async fn media_scan(service: Service<'_>, event_id: String) -> Result<matrix::antivirus::Verdict, String> {
+    service.inner().clone().media_scan(event_id).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -412,6 +420,9 @@ pub fn run() {
             }
             let service = Arc::new(MatrixService::new(app.handle().clone(), alerts));
             app.manage(service.clone());
+            // iPhone : iOS réveillera l'app de temps en temps pour les nouveaux messages.
+            #[cfg(target_os = "ios")]
+            refresh::register(app.handle());
             // Les installateurs déclarent le lien ; on le redéclare au lancement
             // pour une app copiée à la main ou lancée en développement.
             #[cfg(any(windows, target_os = "linux"))]
@@ -439,6 +450,13 @@ pub fn run() {
                 let _ = window.hide();
                 window.state::<Arc<Alerts>>().closed_to_background();
             }
+            // iPhone : en arrière-plan, ce qui précède est vu ; les messages
+            // suivants attendent un réveil (`refresh.rs`).
+            #[cfg(target_os = "ios")]
+            if let tauri::WindowEvent::Suspended = event {
+                window.state::<Arc<Alerts>>().mark_seen();
+                refresh::schedule();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             session_state,
@@ -457,6 +475,7 @@ pub fn run() {
             timeline_paginate,
             send_message,
             toggle_reaction,
+            media_scan,
             mark_read,
             pin_link,
             set_pinned,
