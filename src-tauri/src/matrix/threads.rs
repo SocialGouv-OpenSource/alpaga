@@ -369,12 +369,32 @@ async fn mentions_me(room: &Room, root: &EventId, latest: Option<&TimelineEvent>
 /// l'écrivent Element et Tchap). Dans un canal en sourdine, la règle de
 /// sourdine passe avant celles des mentions : le SDK n'y compte aucune
 /// mention. D'où cette lecture directe (#378).
-fn mentions_user(raw: &Raw<AnySyncTimelineEvent>, own: &UserId) -> bool {
+pub(super) fn mentions_user(raw: &Raw<AnySyncTimelineEvent>, own: &UserId) -> bool {
     raw.get_field::<serde_json::Value>("content")
         .ok()
         .flatten()
         .and_then(|content| content.get("m.mentions")?.get("user_ids")?.as_array().cloned())
         .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(own.as_str())))
+}
+
+/// Messages non lus de la conversation principale, d'autres que
+/// l'utilisateur, qui le mentionnent de façon explicite : parmi ceux que le
+/// SDK a gardés, après le dernier accusé de lecture du salon (#378).
+pub(super) async fn unread_main_mentions(client: &Client, room: &Room) -> u64 {
+    let Some(event_cache) = client.event_cache() else { return 0 };
+    let Ok((cache, _drop_handles)) = event_cache.room(room.room_id()).await else { return 0 };
+    let Ok(events) = cache.events().await else { return 0 };
+    let own = room.own_user_id();
+    let read = room.read_receipts().latest_active.map(|receipt| receipt.event_id);
+    let start =
+        read.and_then(|read| events.iter().position(|event| event.event_id() == Some(&*read))).map_or(0, |at| at + 1);
+    let mentions = events[start..]
+        .iter()
+        .filter(|event| event.sender().as_deref() != Some(own))
+        .filter(|event| matrix_sdk::serde_helpers::extract_thread_root(event.raw()).is_none())
+        .filter(|event| mentions_user(event.raw(), own))
+        .count();
+    u64::try_from(mentions).unwrap_or(u64::MAX)
 }
 
 /// Une réponse d'un autre, après le dernier accusé de lecture du fil, parmi

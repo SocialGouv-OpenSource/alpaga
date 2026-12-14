@@ -1528,6 +1528,10 @@ impl MatrixService {
                     unread_threads.push(root.to_string());
                 }
             }
+            // Ses mentions : celles que l'on lit dans les messages non lus de la
+            // conversation principale, plus une par fil gardé (#378).
+            let muted_mentions =
+                if muted { threads::unread_main_mentions(client, room).await + unread_threads.len() as u64 } else { 0 };
             channels.push(Channel {
                 section,
                 avatar,
@@ -1549,7 +1553,7 @@ impl MatrixService {
                 // un canal en sourdine (#24).
                 unread_count: if muted { 0 } else { room.num_unread_messages() },
                 mentions: if muted {
-                    0
+                    muted_mentions
                 } else {
                     (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count)
                 },
