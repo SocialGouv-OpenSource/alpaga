@@ -2,7 +2,7 @@
 // qu'on retire d'une infobulle, qui ne sait pas isoler.
 
 import { describe, expect, it } from "vitest";
-import { needsIsolation, stripBidiControls } from "./format";
+import { hasVisibleText, needsIsolation, stripBidiControls } from "./format";
 
 describe("needsIsolation", () => {
   it("laisse tel quel le texte en lettres latines, chiffres et ponctuation compris", () => {
@@ -27,5 +27,28 @@ describe("stripBidiControls", () => {
     expect(stripBidiControls("‮Karim‬ Benali")).toBe("Karim Benali");
     expect(stripBidiControls("⁧سلمى⁩ ‏بن علي")).toBe("سلمى بن علي");
     expect(stripBidiControls("Julie Moreau")).toBe("Julie Moreau");
+  });
+});
+
+describe("hasVisibleText (#437, règle readable du moteur, #381)", () => {
+  it("sans caractère visible, une famille par cas : refusé", () => {
+    for (const [famille, nom] of [
+      ["espaces", " \u00a0\u2003\u3000\t"],
+      ["contrôles du sens d’écriture", "\u202E\u2066\u200F\u061C"],
+      ["largeur nulle et joints", "\u200B\u200C\u200D\u2060\uFEFF"],
+      ["autres Default_Ignorable", "\u00AD\u034F\u180E\uFE0F"],
+      ["blancs dessinés", "\u3164\u115F\u1160\uFFA0\u2800"],
+    ]) {
+      expect(hasVisibleText(nom), famille).toBe(false);
+      expect(hasVisibleText(`${nom}a${nom}`), famille).toBe(true);
+    }
+  });
+
+  it("une lettre, un chiffre, un emoji ou une écriture de droite à gauche : accepté", () => {
+    expect(hasVisibleText("Projets")).toBe(true);
+    expect(hasVisibleText("42")).toBe(true);
+    expect(hasVisibleText("❤\uFE0F")).toBe(true);
+    expect(hasVisibleText("سلمى")).toBe(true);
+    expect(hasVisibleText("")).toBe(false);
   });
 });
