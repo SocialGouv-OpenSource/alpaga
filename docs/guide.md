@@ -218,3 +218,5 @@ Ce qu’Alpaga garde sur votre appareil, et ce qu’il envoie aux serveurs de Tc
 ## Signaler un problème
 
 Décrivez le problème dans un ticket, sur le [dépôt d’Alpaga](https://github.com/SocialGouv-OpenSource/alpaga/issues). Ce dépôt est public : n’y mettez ni nom de collègue, ni nom de salon, ni capture de vrais messages.
+
+Sur ordinateur, Alpaga garde un journal technique, le fichier `alpaga.log`, effacé à la déconnexion. Il contient les identifiants de vos canaux et de vos correspondants : ne le joignez jamais à un ticket du dépôt. Si l’équipe d’Alpaga vous le demande, envoyez-le-lui par un canal privé.
