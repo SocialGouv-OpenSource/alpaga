@@ -78,7 +78,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 9. **Fenêtres et menus.**
    - Bureau : « Aller à… » (⌘ K, Ctrl K sous Windows) s’annonce comme une fenêtre nommée, et le focus est dans son champ. Échap la ferme et rend le focus.
    - Bureau : « Plus d’actions » sur un message ouvre un menu nommé. Les flèches passent d’un choix à l’autre, et Échap rend le focus au bouton.
-   - Téléphone : un appui long sur un message ouvre la feuille « Actions du message », annoncée comme une fenêtre. Le curseur entre dans la feuille, et « Annuler » la ferme.
+   - Téléphone : après le texte de chaque message vient « Plus d’actions » (#197). L’activer, comme l’appui long, ouvre la feuille « Actions du message », annoncée comme une fenêtre. Le curseur entre dans la feuille, et « Annuler » la ferme. Au clavier, Tab atteint le bouton, qui se montre alors.
 
 ## VoiceOver sur Mac (app Mac)
 
