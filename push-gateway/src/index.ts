@@ -18,6 +18,13 @@ interface Env {
   APNS_TEAM_ID: string;
   /** Identifiant de l'app iOS (bundle id). */
   APNS_TOPIC: string;
+  /** Limite de débit par appareil (`[[ratelimits]]` de wrangler.toml). */
+  PAR_APPAREIL?: RateLimit;
+}
+
+/** Liaison de limitation de débit des Workers. */
+interface RateLimit {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
 /** Applications servies, par identifiant de pusher : serveur d'Apple à joindre. */
@@ -64,8 +71,8 @@ interface Message {
   low: boolean;
 }
 
-/** Résultat d'un envoi : remis, jeton à oublier, ou échec passager. */
-type Outcome = "sent" | "rejected" | "retry";
+/** Résultat d'un envoi : remis, abandonné (limite de débit), jeton à oublier, ou échec passager. */
+type Outcome = "sent" | "dropped" | "rejected" | "retry";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -79,6 +86,10 @@ export default {
     if (request.method !== "POST") {
       return error(405, "M_UNRECOGNIZED", "Méthode non prise en charge.");
     }
+    // Un serveur Matrix envoie du JSON : le reste est refusé sans lire le corps.
+    if (!/^application\/json\s*(;|$)/i.test(request.headers.get("content-type") ?? "")) {
+      return error(415, "M_NOT_JSON", "Notification attendue en JSON.");
+    }
     const body = await readBody(request, MAX_BODY);
     if (body === null) {
       return error(413, "M_TOO_LARGE", "Notification trop grande.");
@@ -90,8 +101,8 @@ export default {
     } catch {
       return error(400, "M_BAD_JSON", "Notification illisible.");
     }
-    if (notification.devices.length > MAX_DEVICES) {
-      return error(400, "M_BAD_JSON", "Trop d'appareils dans la notification.");
+    if (notification.devices.length === 0 || notification.devices.length > MAX_DEVICES) {
+      return error(400, "M_BAD_JSON", "Nombre d'appareils invalide.");
     }
     // Abonnement au format complet : le texte et l'auteur sortiraient de Tchap.
     // Le serveur supprime les abonnements refusés. Les mises à jour de la
@@ -185,6 +196,13 @@ async function deliver(env: Env, message: Message, device: unknown): Promise<Out
   const host = typeof app_id === "string" ? APPS.get(app_id) : undefined;
   if (!host || typeof pushkey !== "string" || !/^[0-9a-f]{16,200}$/i.test(pushkey)) {
     return "rejected";
+  }
+  // Débit par appareil : au-delà de la limite, la notification est abandonnée
+  // sans appel à Apple. Le serveur ne la renvoie pas : elle ne dit que
+  // « Nouveau message », et la suivante passera.
+  if (env.PAR_APPAREIL && !(await env.PAR_APPAREIL.limit({ key: pushkey })).success) {
+    console.log(`Limite de débit atteinte (${app_id})`);
+    return "dropped";
   }
   // Sans message, le serveur signale seulement un changement du nombre de non-lus.
   const payload = message.event_id

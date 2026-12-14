@@ -57,6 +57,31 @@ Suivre les envois en direct : `npx wrangler tail`.
 - Abonnement au format complet, qui enverrait le texte ou l'auteur : tous ses
   appareils sont renvoyés dans `rejected`, sans rien envoyer à Apple, et le
   serveur supprime l'abonnement.
-- Notification mal formée (identifiants, nombre de non-lus) ou de plus de
-  5 appareils : réponse 400. Corps de plus de 8 Kio : réponse 413.
+- Notification mal formée (identifiants, nombre de non-lus), sans appareil ou
+  de plus de 5 appareils : réponse 400. Corps de plus de 8 Kio : réponse 413.
+  Corps annoncé autrement qu'en JSON (`content-type`) : réponse 415, sans le
+  lire.
+- Plus de 30 notifications en une minute pour un même appareil : les
+  suivantes sont abandonnées sans appel à Apple, et le serveur reçoit une
+  réponse normale. Elles ne disent que « Nouveau message », et la suivante
+  passera.
 - Apple injoignable ou saturé : réponse 502, le serveur réessaie plus tard.
+
+## Appels abusifs
+
+L'adresse de la passerelle figure dans le code de l'app, qui est public :
+n'importe qui peut l'appeler. Les refus ci-dessus se font tous sans appel à
+Apple. Le journal ne garde ni le contenu d'un appel refusé ni le jeton d'un
+appareil.
+
+La limite par appareil (`[[ratelimits]]` de `wrangler.toml`) est
+approximative, et comptée à part dans chaque centre de Cloudflare. Il n'y a
+pas de limite par adresse IP : les appels légitimes viennent tous des
+quelques serveurs Tchap.
+
+Limite : un appel refusé par le Worker compte quand même dans le quota gratuit
+de Cloudflare (100 000 requêtes par jour). Ces refus protègent Apple et les
+téléphones, pas le quota. Seule une règle placée avant le Worker, dans le
+compte Cloudflare, protège le quota (#169).
+
+Tests des refus : `npm test`, avec Node 22.18 ou plus récent, sans dépendance.

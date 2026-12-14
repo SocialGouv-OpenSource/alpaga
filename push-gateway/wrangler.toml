@@ -25,3 +25,12 @@ enabled = true
 # `/3/device/<jeton>`, donc le jeton de l'appareil.
 [observability.traces]
 enabled = false
+
+# Limite de débit par appareil (#229) : au-delà de 30 notifications par minute
+# pour un même jeton, les suivantes sont abandonnées sans appel à Apple.
+# Approximative, et comptée à part dans chaque centre de Cloudflare. Elle ne
+# protège pas le quota gratuit : un appel refusé compte quand même (#169).
+[[ratelimits]]
+name = "PAR_APPAREIL"
+namespace_id = "2290"
+simple = { limit = 30, period = 60 }
