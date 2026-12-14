@@ -50,6 +50,7 @@ use super::{
     MediaSource, MediaThumbnailSettings, MessageType, Method, MsgLikeKind, OwnedServerName, Result, StdMutex,
     TimelineItemContent, anyhow,
 };
+use crate::texte;
 
 /// Taille demandée au serveur pour la vignette d'une image en clair : le
 /// double de la place qu'elle prend au plus dans un message (360 × 240), pour
@@ -256,37 +257,11 @@ pub(super) fn visible_name(name: &str) -> String {
     name.chars().map(|c| if c.is_control() || is_format(c) { '_' } else { c }).collect()
 }
 
-/// Caractère de mise en forme invisible (catégorie Unicode Cf, Unicode 16) :
-/// sens d'écriture (U+200E, U+202A à U+202E, U+2066 à U+2069…), espaces sans
-/// chasse, marques. Les navigateurs les retirent aussi des noms de fichiers
-/// téléchargés. S'y ajoutent les séparateurs de ligne et de paragraphe (U+2028,
-/// U+2029), qui couperaient un nom en deux lignes.
+/// Caractère de mise en forme invisible (catégorie Unicode Cf, `texte::is_format`),
+/// ou séparateur de ligne ou de paragraphe (U+2028, U+2029), qui couperait un
+/// nom en deux lignes : une seule liste pour le moteur et la page (#448).
 fn is_format(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x00AD
-            | 0x0600..=0x0605
-            | 0x061C
-            | 0x06DD
-            | 0x070F
-            | 0x0890..=0x0891
-            | 0x08E2
-            | 0x180E
-            | 0x200B..=0x200F
-            | 0x2028..=0x2029
-            | 0x202A..=0x202E
-            | 0x2060..=0x2064
-            | 0x2066..=0x206F
-            | 0xFEFF
-            | 0xFFF9..=0xFFFB
-            | 0x110BD
-            | 0x110CD
-            | 0x13430..=0x1343F
-            | 0x1BCA0..=0x1BCA3
-            | 0x1D173..=0x1D17A
-            | 0xE0001
-            | 0xE0020..=0xE007F
-    )
+    texte::is_format(c) || texte::is_line_separator(c)
 }
 
 /// Écrit `bytes` dans `dir` sous ce nom, ou « nom (1).ext », « nom (2).ext »…
@@ -670,6 +645,21 @@ mod tests {
         // Gardés : un nom de dossier, des deux-points, un point au début.
         assert_eq!(visible_name(".notes: été/2026.md"), ".notes: été/2026.md");
         assert_eq!(visible_name("سلمى.pdf"), "سلمى.pdf");
+    }
+
+    /// La règle des noms de fichiers, comparée sur tous les caractères à la
+    /// liste commune au moteur et à la page (#448).
+    #[test]
+    fn liste_commune_des_noms_de_fichiers() {
+        let fichier = crate::texte::tests::listed("fichier");
+        let differ: Vec<String> = crate::texte::tests::all_chars()
+            .filter(|&c| {
+                let name = c.to_string();
+                (visible_name(&name) != name) != fichier(c)
+            })
+            .map(|c| format!("U+{:04X}", c as u32))
+            .collect();
+        assert!(differ.is_empty(), "hors de la liste commune : {differ:?}");
     }
 
     #[test]
