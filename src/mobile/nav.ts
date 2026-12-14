@@ -14,9 +14,11 @@ export type Sheet =
 interface MobileState {
   tab: Tab;
   sheet: Sheet | null;
+  /** Tiroir des équipes ouvert (#269) : la barre des équipes est cachée par défaut. */
+  teams: boolean;
 }
 
-let state: MobileState = { tab: "home", sheet: null };
+let state: MobileState = { tab: "home", sheet: null, teams: false };
 const listeners = new Set<() => void>();
 
 function set(patch: Partial<MobileState>) {
@@ -38,6 +40,8 @@ export function useNav<T>(selector: (s: MobileState) => T): T {
 
 export const setTab = (tab: Tab) => set({ tab });
 export const openSheet = (sheet: Sheet) => set({ sheet });
+export const openTeams = () => set({ teams: true });
+export const closeTeams = () => set({ teams: false });
 export function closeSheet() {
   set({ sheet: null });
   // Le message ou le canal surligné pendant l’appui long redevient normal.
