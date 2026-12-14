@@ -38,6 +38,7 @@ describe("hasVisibleText (#437, règle readable du moteur, #381)", () => {
       ["largeur nulle et joints", "\u200B\u200C\u200D\u2060\uFEFF"],
       ["autres Default_Ignorable", "\u00AD\u034F\u180E\uFE0F"],
       ["blancs dessinés", "\u3164\u115F\u1160\uFFA0\u2800"],
+      ["contrôles C0 et C1 (#468)", "\u0001\u001B\u007F\u0090\u009F"],
     ]) {
       expect(hasVisibleText(nom), famille).toBe(false);
       expect(hasVisibleText(`${nom}a${nom}`), famille).toBe(true);
