@@ -149,28 +149,20 @@ cargo clean -p alpaga --manifest-path src-tauri/Cargo.toml
 
 Le travail se suit dans les tickets du dépôt et sur le board du projet. Chaque tâche a son ticket, découpé en sous-tickets quand elle est grosse. Une branche courte part de `main` pour un seul ticket, et sa PR le ferme (« Closes #N »). L’auteur de la PR la fusionne lui-même, dès qu’elle est verte (voir « Fusionner une PR », plus bas).
 
-Avant de pousser, vérifier en local ce qu’on a touché :
-
-- le moteur : `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, puis `cargo test --lib <module>` ;
-- l’interface : `npx tsc --noEmit`, `npm test`, puis les seuls essais Playwright de sa zone (`npx playwright test <fichiers>`).
-
-La vérification complète est celle de la CI, qui lance sous Linux le script des vérifications. Le même script tourne aussi en local, par exemple pour reproduire un échec de la CI :
+Les essais et les builds tournent sur GitHub, pas en local : le dépôt est public, et ses runners sont gratuits. En local, seulement les contrôles instantanés, avant de pousser :
 
 ```bash
-npm run verifier
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+npx tsc --noEmit
 ```
 
-Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie :
+Pour itérer, pousser sa branche dans une PR en brouillon : la vérification sous Linux y tourne à chaque poussée, mais pas les jobs macOS, dont les runners sont rares. Quand la PR est prête, la sortir du brouillon (`gh pr ready <N>`) : les jobs macOS tournent alors, s’ils sont utiles. Pour essayer l’app sur un appareil, la construire sur GitHub depuis sa branche (`gh workflow run build.yml`, voir « Construire les installateurs »).
+
+La CI lance sous Linux le script des vérifications, `npm run verifier` (`outils/verifier.sh`). Il s’arrête à la première erreur. Il vérifie :
 
 - le formatage du moteur (`cargo fmt --check`, selon `src-tauri/rustfmt.toml` : lignes de 120 caractères au plus ; `cargo fmt --manifest-path src-tauri/Cargo.toml` le corrige) ;
 - l’interface : types (`tsc`) et build (Vite), puis ses tests (`npm test`) ;
-- les essais dans Chromium et WebKit, sur ce build en mode démo (`npx playwright test`, essais dans `e2e/`) : l’accessibilité (rôles et noms accessibles, ordre et visibilité du focus, fenêtres et menus au clavier), le parcours du bureau (canal, message, fil, « Mes fils », recherche, « Aller à… », thèmes), celui du téléphone (équipe, canal, message, fil, onglets Fils, Mentions et Rechercher, thèmes, bouton Retour et retour du système) et la non-régression des bugs corrigés, sur le bureau et le téléphone (un essai par bug visible dans la démo, liste en tête de `e2e/commun/non-regression.spec.ts`). Ils demandent une fois par machine les navigateurs de Playwright :
-
-  ```bash
-  npx playwright install --only-shell chromium webkit
-  ```
-
-  `npm run test:navigateurs` les lance seuls, build compris. Dans la CI, sous macOS, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) faites sur la même image. Après un changement voulu de l’aspect, la CI joint au lancement les captures refaites : on committe celles qui sont voulues, avec DESIGN (voir `e2e/captures.ts`). Une seule PR à la fois modifie ces captures : ce sont des PNG, et un conflit sur ces fichiers ne se fusionne pas. Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
+- les essais dans Chromium et WebKit, sur ce build en mode démo (`npx playwright test`, essais dans `e2e/`) : l’accessibilité (rôles et noms accessibles, ordre et visibilité du focus, fenêtres et menus au clavier), le parcours du bureau (canal, message, fil, « Mes fils », recherche, « Aller à… », thèmes), celui du téléphone (équipe, canal, message, fil, onglets Fils, Mentions et Rechercher, thèmes, bouton Retour et retour du système) et la non-régression des bugs corrigés, sur le bureau et le téléphone (un essai par bug visible dans la démo, liste en tête de `e2e/commun/non-regression.spec.ts`). Dans la CI, sous macOS, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) faites sur la même image. Après un changement voulu de l’aspect, la CI joint au lancement les captures refaites : on committe celles qui sont voulues, avec DESIGN (voir `e2e/captures.ts`). Une seule PR à la fois modifie ces captures : ce sont des PNG, et un conflit sur ces fichiers ne se fusionne pas. Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
 - le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test --lib` (tous les essais du moteur sont dans la bibliothèque).
 
 Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run verifier` sous Linux. Il tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, que `npm run verifier` ne compile sur aucun ordinateur : clippy pour la cible de l’iPhone, sans signature ni build de l’app, sur un runner macOS Intel (`macos-26-intel`). L’après-midi, GitHub manque de Mac arm64, et les Mac Intel sont un autre réservoir. « Code de Windows (clippy) » fait de même, sur un runner Windows, pour le code propre à Windows : notifications, et dépendances du bureau comme le gestionnaire d’identifiants. Un dernier job, « Navigateurs sur macOS », lance sous macOS tous les essais des navigateurs, captures de référence et essais propres au Mac compris. Sur une PR, ces trois jobs ne tournent que hors brouillon, et seulement si elle touche ce qu’ils vérifient : le moteur pour ceux de l’iPhone et de Windows, l’interface et ses essais pour celui des navigateurs. Une PR qui sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours. Sur main, un commit plus récent annule les jobs macOS du précédent, en file ou en cours : seul le dernier commit de main passe sur macOS. Les vérifications sous Linux et sous Windows, elles, tournent pour chaque commit. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
@@ -185,6 +177,7 @@ Ni nom de collègue, ni identifiant Matrix, ni nom de salon, ni secret dans le d
 
 L’auteur fusionne sa PR quand :
 
+- `cargo fmt` et `tsc` sont propres en local ;
 - ses vérifications sont vertes sur la PR : « npm run verifier » (Linux) toujours, et « Navigateurs sur macOS », « Code de l’iPhone (clippy) » et « Code de Windows (clippy) » quand ils tournent ;
 - elle n’est plus en conflit avec `main` ;
 - la relecture est faite, quand elle est requise : une dépendance nouvelle, du code qui traite des entrées venues d’ailleurs (liens, fichiers, HTML ou Markdown, contenu des notifications), les secrets, la signature ou les droits de la CI.
@@ -295,7 +288,14 @@ security add-generic-password -s "Alpaga Android" -a signature -w
 
 ## Construire les installateurs
 
-Sur Mac :
+Les installateurs se construisent sur GitHub, par le workflow `build.yml` décrit plus bas. Pour essayer l’app depuis une branche, lancer sa construction, puis télécharger l’artefact du lancement (`alpaga-windows`, `alpaga-macos`, `alpaga-linux`, `alpaga-android` ou `alpaga-ios`) :
+
+```bash
+gh workflow run build.yml --ref <branche> -f plateforme=<windows|macos|linux|android|ios|toutes>
+gh run download <id du lancement>
+```
+
+Une construction sur un Mac ne sert qu’à ce que GitHub ne fait pas, comme une app signée par son propre certificat Apple Development :
 
 ```bash
 npm run tauri build -- --bundles app,dmg
@@ -378,10 +378,9 @@ Par exemple, pour la version 0.2.0 :
    git log v0.1.1..HEAD --format=%b | grep '^Pour les agents'
    ```
 
-2. Committer et pousser sur `main`. Sur ce commit, passer la partie automatique de la [recette](docs/recette.md) :
+2. Committer et pousser sur `main`, par une PR. Sur ce commit, la partie automatique de la [recette](docs/recette.md) : le workflow « Vérifications » de `main` doit être vert, jobs macOS compris, ainsi que les audits des dépendances, qui ne compilent rien :
 
    ```bash
-   npm run verifier
    npm audit
    cargo audit --file src-tauri/Cargo.lock
    ```
