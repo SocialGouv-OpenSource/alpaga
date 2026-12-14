@@ -1,39 +1,40 @@
-// Panneau de droite : fil de discussion, recherche, mentions, messages enregistrés, membres.
+// Panneau de droite : fil de discussion, recherche et mentions, messages enregistrés, membres.
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDrawer } from "../lib/drawer";
 import { usePanelFocus } from "../lib/focus";
-import { errorText, fold, formatTime, plainPreview, plural } from "../lib/format";
+import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
+import { countLabel, hasQuery, mentionsOnly, searchHits } from "../lib/search";
 import {
   channelTitle,
   closeRhs,
   getState,
-  loadedMessages,
   loadMembers,
   openChannel,
   openModal,
-  openPanel,
   removeMember,
   setMemberRole,
   openThread,
   removeSaved,
   send,
+  setSearch,
   teamLabel,
   tlKey,
   useStore,
+  type SearchFilters,
   type State,
 } from "../lib/store";
-import type { Member, MemberRole, Members, Message } from "../lib/types";
+import type { Member, MemberRole, Members } from "../lib/types";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
-import { IconClose, IconLock, IconMore, IconUserPlus } from "./icons";
+import { IndexNote, Marked, SearchFilterBar, openHit } from "./Search";
+import { IconClose, IconMore, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows } from "./Messages";
 import { Avatar, EmptyState } from "./ui";
 
 const TITLES = {
   thread: "Fil de discussion",
   search: "Recherche",
-  mentions: "Mentions récentes",
   saved: "Messages enregistrés",
 } as const;
 
@@ -97,22 +98,6 @@ function where(s: State, roomId: string): string {
   return c ? `${channelTitle(c)} · ${teamLabel(s, c)}` : "Canal quitté";
 }
 
-function highlight(text: string, query: string): ReactNode {
-  if (!query) return text;
-  const folded = fold(text);
-  const q = fold(query);
-  const parts: ReactNode[] = [];
-  let from = 0;
-  let index = folded.indexOf(q);
-  while (index >= 0 && parts.length < 40) {
-    parts.push(text.slice(from, index), <mark key={index}>{text.slice(index, index + q.length)}</mark>);
-    from = index + q.length;
-    index = folded.indexOf(q, from);
-  }
-  parts.push(text.slice(from));
-  return parts;
-}
-
 interface ResultProps {
   roomId: string;
   threadRoot: string | null;
@@ -123,11 +108,13 @@ interface ResultProps {
   body: string;
   query?: string;
   extra?: ReactNode;
+  /** Autre ouverture que le canal ou le fil (un résultat de recherche : jusqu’au message). */
+  onOpen?: () => void;
 }
 
-function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, body, query = "", extra }: ResultProps) {
+function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, body, query = "", extra, onOpen }: ResultProps) {
   const label = useStore((s) => where(s, roomId));
-  const open = () => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true));
+  const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true)));
   // Toujours dans une liste (RGAA 9.3) : recherche, mentions, enregistrés.
   return (
     <div role="listitem" style={{ position: "relative" }}>
@@ -145,7 +132,9 @@ function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, bo
                 {new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} {formatTime(ts)}
               </span>
             </span>
-            <span className="result-text">{highlight(plainPreview(body), query)}</span>
+            <span className="result-text">
+              <Marked text={quotePreview(body)} query={query} />
+            </span>
           </span>
         </span>
       </button>
@@ -181,7 +170,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
           <div className="history-status">Chargement du fil…</div>
         )}
         <div className="thread-divider">{plural(count, "réponse", "réponses")}</div>
-        {thread?.error && <p className="empty">Impossible de charger le fil : {thread.error}</p>}
+        {thread?.error && <p className="empty">Impossible de charger le fil : {thread.error}</p>}
         <MessageRows roomId={roomId} threadRoot={rootId} items={replies} avatarSize={32} after={root?.ts} />
       </FollowScroller>
       <Composer
@@ -202,7 +191,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
 /**
  * Ce que dit une région d'annonce : `text`, une fois que `query` et `text` n'ont plus
  * changé depuis `delay` ms. La région se vide dès que `query` change : le même texte
- * est donc dit de nouveau après une autre recherche (« Aucun résultat », deux fois).
+ * est donc dit de nouveau après une autre recherche (« Aucun message », deux fois).
  */
 function useSettled(text: string, query: string, delay: number) {
   const [said, setSaid] = useState<{ query: string; text: string }>();
@@ -213,119 +202,66 @@ function useSettled(text: string, query: string, delay: number) {
   return said?.query === query ? said.text : "";
 }
 
-/** Texte à chercher demandé ailleurs (« Aller à… »), repris par le panneau qui s'ouvre. */
-let asked = "";
-const ASK = "alpaga-search";
-
-/** Ouvre la recherche dans les messages sur `text` (ou la met à jour si elle est ouverte). */
-export function searchMessages(text: string) {
-  asked = text;
-  if (getState().rhs?.kind !== "search") openPanel("search");
-  window.dispatchEvent(new CustomEvent<string>(ASK, { detail: text }));
+interface SearchPanelProps {
+  filters: SearchFilters;
+  onChange: (patch: Partial<SearchFilters>) => void;
+  /** Avant les messages : sur le téléphone, les canaux et les personnes trouvés. */
+  before?: ReactNode;
 }
 
-export function SearchPanel() {
-  const [query, setQuery] = useState(() => {
-    const text = asked;
-    asked = "";
-    return text;
-  });
-  useEffect(() => {
-    const onAsk = (e: Event) => {
-      asked = "";
-      setQuery((e as CustomEvent<string>).detail);
-    };
-    window.addEventListener(ASK, onAsk);
-    return () => window.removeEventListener(ASK, onAsk);
-  }, []);
+/**
+ * Recherche dans les messages (#178), et Mentions : le même panneau, « Mentions de moi »
+ * allumé. Sur le bureau, il suit la recherche du store ; l’onglet Mentions du téléphone
+ * a la sienne.
+ */
+export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
   const timelines = useStore((s) => s.timelines);
-  const mode = useStore((s) => s.mode);
-  const results = useMemo(() => {
-    const q = fold(query.trim());
-    if (q.length < 2) return [];
-    return loadedMessages(getState())
-      .filter(({ m }) => m.kind !== "membership" && m.kind !== "utd" && fold(m.body).includes(q))
-      .sort((a, b) => b.m.ts - a.m.ts)
-      .slice(0, 100);
+  const channels = useStore((s) => s.channels);
+  const asked = useStore((s) => s.searchAsked);
+  const input = useRef<HTMLInputElement>(null);
+  const hits = useMemo(
+    () => searchHits(getState(), filters),
     // timelines : relance la recherche quand de nouveaux messages arrivent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, timelines]);
-  const short = query.trim().length < 2;
-  const count = short
-    ? "Tapez au moins deux caractères"
-    : results.length
-      ? plural(results.length, "résultat", "résultats")
-      : "Aucun résultat";
+    [filters, timelines],
+  );
+  // Demandée d’ailleurs (« Aller à… », ⌘ Entrée) : le champ reprend le focus.
+  useEffect(() => {
+    if (asked) input.current?.focus();
+  }, [asked]);
+  const pure = mentionsOnly(filters);
+  const unreadRooms = pure ? channels.filter((c) => c.mentions > 0) : [];
+  const unreadId = useId();
+  const count = countLabel(filters, hits.length);
   // Annoncé quand la frappe se pose, pas à chaque lettre : le lecteur d'écran ne
   // coupe pas la saisie, et ne dit que le dernier nombre (#174).
-  const spoken = useSettled(count, query, 1000);
+  const spoken = useSettled(count, JSON.stringify(filters), 1000);
 
   return (
-    <Panel title={TITLES.search} sub={count} status={spoken}>
+    <Panel
+      title={filters.mentions ? "Mentions" : TITLES.search}
+      sub={pure ? "Messages qui vous citent, toutes équipes" : count}
+      status={spoken}
+    >
       <div className="rhs-search">
         <label htmlFor="search">Rechercher dans les messages</label>
         <input
+          ref={input}
           id="search"
           className="field"
           type="search"
-          value={query}
-          autoFocus
-          placeholder="Mot, personne…"
-          onChange={(e) => setQuery(e.target.value)}
+          value={filters.text}
+          autoFocus={!filters.mentions}
+          placeholder="Mot, expression…"
+          onChange={(e) => onChange({ text: e.target.value })}
         />
-        <div className="rhs-note">
-          <IconLock size={12} />
-          <span>
-            {mode === "demo"
-              ? "Recherche locale sur cet appareil, salons chiffrés compris."
-              : "Recherche locale dans les messages déjà chargés sur cet appareil, salons chiffrés compris. L’index complet de l’historique arrive bientôt."}
-          </span>
-        </div>
+        <SearchFilterBar filters={filters} onChange={onChange} />
+        <IndexNote />
       </div>
       <div className="rhs-list">
-        {results.length > 0 && (
-          <div role="list">
-            {results.map(({ roomId, threadRoot, m }) => (
-              <Result
-                key={m.eventId ?? m.id}
-                roomId={roomId}
-                threadRoot={threadRoot}
-                senderId={m.sender}
-                senderName={m.senderName}
-                senderAvatar={m.senderAvatar}
-                ts={m.ts}
-                body={m.body}
-                query={query.trim()}
-              />
-            ))}
-          </div>
-        )}
-        {!short && results.length === 0 && <EmptyState pose="perplexe">Aucun message ne correspond.</EmptyState>}
-      </div>
-    </Panel>
-  );
-}
-
-// ---------------------------------------------------------------- mentions
-
-export function MentionsPanel() {
-  const timelines = useStore((s) => s.timelines);
-  const channels = useStore((s) => s.channels);
-  const mentioned = useMemo(
-    () =>
-      loadedMessages(getState())
-        .filter(({ m }) => m.highlighted && !m.own)
-        .sort((a, b) => b.m.ts - a.m.ts),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines],
-  );
-  const unreadRooms = channels.filter((c) => c.mentions > 0);
-  const unreadId = useId();
-  return (
-    <Panel title={TITLES.mentions} sub="Messages qui vous citent, toutes équipes">
-      <div className="rhs-list">
+        {before}
         {unreadRooms.length > 0 && (
-          <div style={{ padding: "10px 16px", borderBottom: "1px solid var(--line-soft)" }}>
+          <div className="rhs-group">
             <div className="result-where" id={unreadId}>
               Non lues
             </div>
@@ -348,28 +284,41 @@ export function MentionsPanel() {
             </div>
           </div>
         )}
-        {mentioned.length > 0 && (
-          <div role="list">
-            {mentioned.map(({ roomId, threadRoot, m }: { roomId: string; threadRoot: string | null; m: Message }) => (
+        {hits.length > 0 && (
+          <div role="list" aria-label="Messages trouvés">
+            {hits.map((h) => (
               <Result
-                key={m.eventId ?? m.id}
-                roomId={roomId}
-                threadRoot={threadRoot}
-                senderId={m.sender}
-                senderName={m.senderName}
-                senderAvatar={m.senderAvatar}
-                ts={m.ts}
-                body={m.body}
+                key={h.m.eventId ?? h.m.id}
+                roomId={h.roomId}
+                threadRoot={h.threadRoot}
+                senderId={h.m.sender}
+                senderName={h.m.senderName}
+                senderAvatar={h.m.senderAvatar}
+                ts={h.m.ts}
+                body={h.m.body}
+                query={filters.text}
+                onOpen={() => openHit(h)}
               />
             ))}
           </div>
         )}
-        {mentioned.length === 0 && unreadRooms.length === 0 && (
-          <EmptyState pose="lunettes">Personne ne vous a mentionné récemment.</EmptyState>
-        )}
+        {hasQuery(filters) &&
+          hits.length === 0 &&
+          unreadRooms.length === 0 &&
+          (pure ? (
+            <EmptyState pose="lunettes">Personne ne vous a mentionné récemment.</EmptyState>
+          ) : (
+            <EmptyState pose="perplexe">Aucun message ne correspond.</EmptyState>
+          ))}
       </div>
     </Panel>
   );
+}
+
+/** Le panneau du bureau : la recherche du store. */
+function DesktopSearch() {
+  const filters = useStore((s) => s.search);
+  return <SearchPanel filters={filters} onChange={setSearch} />;
 }
 
 // ---------------------------------------------------------------- enregistrés
@@ -410,7 +359,7 @@ function SavedPanel() {
         {saved.length === 0 && (
           <EmptyState pose="cafe">
             {IS_MOBILE
-              ? "Appuyez longuement sur un message, puis « Enregistrer », pour le retrouver ici."
+              ? "Appuyez longuement sur un message, puis « Enregistrer », pour le retrouver ici."
               : "Survolez un message et cliquez sur le signet pour le retrouver ici."}
           </EmptyState>
         )}
@@ -512,7 +461,7 @@ function MemberRow({
                 disabled={busy}
                 onClick={() => changeRole(role)}
               >
-                {role === "admin" && confirm === "admin" ? "Confirmer : nommer administrateur" : ROLE_ACTION[role]}
+                {role === "admin" && confirm === "admin" ? "Confirmer : nommer administrateur" : ROLE_ACTION[role]}
               </button>
             ))}
           {m.canRemove && (
@@ -522,11 +471,11 @@ function MemberRow({
               disabled={busy}
               onClick={remove}
             >
-              {confirm === "remove" ? `Confirmer : ${removeLabel.toLowerCase()}` : removeLabel}
+              {confirm === "remove" ? `Confirmer : ${removeLabel.toLowerCase()}` : removeLabel}
             </button>
           )}
           {confirm === "admin" && (
-            <p className="member-note">Sans retour pour vous : un administrateur ne peut pas en rétrograder un autre.</p>
+            <p className="member-note">Sans retour pour vous : un administrateur ne peut pas en rétrograder un autre.</p>
           )}
           {confirm === "remove" && team && !m.invited && (
             <p className="member-note">La personne reste dans les canaux de l’équipe qu’elle a déjà rejoints.</p>
@@ -620,7 +569,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
                 <div className="spinner" style={{ margin: "8px auto" }} />
               </div>
             )}
-            {error && <p className="empty">Impossible de lire les membres : {error}</p>}
+            {error && <p className="empty">Impossible de lire les membres : {error}</p>}
             {info && (
               <>
                 <div className="members-group" id={presentId}>
@@ -667,9 +616,7 @@ export function RightPanel() {
     case "thread":
       return <ThreadPanel key={rhs.rootId} roomId={rhs.roomId} rootId={rhs.rootId} />;
     case "search":
-      return <SearchPanel />;
-    case "mentions":
-      return <MentionsPanel />;
+      return <DesktopSearch />;
     case "saved":
       return <SavedPanel />;
     case "members":

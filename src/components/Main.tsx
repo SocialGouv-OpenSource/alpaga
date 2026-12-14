@@ -18,7 +18,6 @@ import {
   mainLabel,
   openMembers,
   openModal,
-  openPanel,
   openThread,
   railTeams,
   send,
@@ -38,7 +37,6 @@ import {
   IconLock,
   IconMenu,
   IconPin,
-  IconSearch,
   IconSettings,
   IconUserPlus,
   IconUsers,
@@ -55,7 +53,7 @@ function SessionBanner() {
     <div className="banner" role="status">
       <IconAlert />
       <span style={{ flex: 1 }}>
-        Session non vérifiée : l’historique chiffré peut rester illisible sur cet appareil.
+        Session non vérifiée : l’historique chiffré peut rester illisible sur cet appareil.
       </span>
       <button type="button" className="btn-link" onClick={() => setState({ showRecovery: true })}>
         Saisir la clé de récupération
@@ -81,7 +79,6 @@ function ChannelHeader({ c }: { c: Channel }) {
       </div>
       {!c.invited && <VisioButton c={c} />}
       {!direct && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
-      <SearchButton />
     </header>
   );
 }
@@ -132,7 +129,7 @@ function ChannelView({ c }: { c: Channel }) {
               </div>
             ) : (
               <div className="history-status">
-                {timeline?.error ? `Impossible de charger ce canal : ${timeline.error}` : "Chargement de l’historique…"}
+                {timeline?.error ? `Impossible de charger ce canal : ${timeline.error}` : "Chargement de l’historique…"}
               </div>
             )}
             <MessageRows
@@ -199,8 +196,8 @@ function ThreadsView() {
             {loading
               ? "Recherche des fils dans vos canaux…"
               : mine
-                ? "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici."
-                : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
+                ? "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici."
+                : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
           </EmptyState>
         )}
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
@@ -302,23 +299,6 @@ function ChannelMenu({ c }: { c: Channel }) {
   );
 }
 
-/** Recherche dans les messages : une loupe, pour laisser la place au titre. */
-function SearchButton() {
-  const open = useStore((s) => s.rhs?.kind === "search");
-  return (
-    <button
-      type="button"
-      className={`head-search${open ? " on" : ""}`}
-      aria-label="Rechercher dans les messages"
-      aria-pressed={open}
-      title="Rechercher dans les messages"
-      onClick={() => openPanel("search")}
-    >
-      <IconSearch size={18} />
-    </button>
-  );
-}
-
 function MembersButton({ count }: { count: number }) {
   const open = useStore((s) => s.rhs?.kind === "members" && s.rhs.scope === "channel");
   return (
@@ -326,8 +306,8 @@ function MembersButton({ count }: { count: number }) {
       type="button"
       className={`head-members${open ? " on" : ""}`}
       aria-pressed={open}
-      aria-label={`Membres du canal : ${plural(count, "membre", "membres")}`}
-      title={`${plural(count, "membre", "membres")} : membres du canal et invitations`}
+      aria-label={`Membres du canal : ${plural(count, "membre", "membres")}`}
+      title={`${plural(count, "membre", "membres")} : membres du canal et invitations`}
       onClick={() => openMembers("channel")}
     >
       <IconUsers />
@@ -368,7 +348,7 @@ function DirectDraftView({ person }: { person: Person }) {
           <p>
             {sending
               ? "Création de la conversation…"
-              : `Votre premier message crée la conversation : elle sera chiffrée, et ${person.name} recevra une invitation.`}
+              : `Votre premier message crée la conversation : elle sera chiffrée, et ${person.name} recevra une invitation.`}
           </p>
         </div>
       </BottomScroller>

@@ -4,6 +4,9 @@
 mod app_group;
 #[cfg(target_os = "ios")]
 mod appearance;
+// Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+mod backup;
 #[cfg(desktop)]
 mod icons;
 mod matrix;
@@ -465,6 +468,9 @@ pub fn run() {
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
+            matrix::saved::saved_list,
+            matrix::saved::saved_set,
+            matrix::saved::saved_import,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")

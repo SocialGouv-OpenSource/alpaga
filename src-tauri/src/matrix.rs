@@ -84,9 +84,8 @@ use matrix_sdk_ui::{
     },
 };
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_opener::OpenerExt;
-use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
+use tauri::AppHandle;
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
 use url::Url;
 
 use crate::{
@@ -98,8 +97,21 @@ use crate::{
 
 pub(crate) mod compose;
 pub(crate) mod edits;
+mod host;
+#[cfg(test)]
+mod messages_tests;
+#[cfg(test)]
+mod rooms_tests;
+pub(crate) mod saved;
 mod sending;
+#[cfg(test)]
+mod session_tests;
+mod sso;
 pub(crate) mod threads;
+#[cfg(test)]
+mod threads_tests;
+
+use host::Host;
 
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
 /// renvoie vers `fr.gouv.social.alpaga://sso?…`, comme l'appli Tchap de
@@ -155,6 +167,8 @@ struct Active {
     tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
     timelines: HashMap<String, TimelineHandle>,
     store_dir: PathBuf,
+    /// Phrase de passe de la base, pour la clé des messages enregistrés (voir `saved`).
+    passphrase: String,
 }
 
 /// Connexion qui attend le retour du navigateur.
@@ -184,7 +198,8 @@ struct Me {
 }
 
 pub struct MatrixService {
-    app: AppHandle,
+    /// L'app autour du service : Tauri, ou un faux dans les tests (voir [`Host`]).
+    app: Box<dyn Host>,
     state: StdMutex<SessionState>,
     active: AsyncMutex<Option<Active>>,
     me: StdMutex<Option<Me>>,
@@ -197,8 +212,14 @@ pub struct MatrixService {
     /// Une modification des sections à la fois : chacune relit les réglages
     /// que la précédente a écrits.
     section_writes: AsyncMutex<()>,
+    /// Clé des messages enregistrés de la session, ouverte au premier usage ;
+    /// son verrou fait passer les opérations sur la liste une à une.
+    saved_cipher: AsyncMutex<Option<saved::Cipher>>,
     access_rules: StdMutex<HashMap<String, Option<bool>>>,
     stop_asking_recovery: AtomicBool,
+    /// Une session est rangée dans le trousseau, qui n'a pas pu être lu au
+    /// lancement : elle n'est ni ouverte ni effacée (voir `logged_out`).
+    session_kept: AtomicBool,
     /// Session vérifiée ici (clé ou emojis) : elle reste affichée comme
     /// vérifiée le temps que le serveur diffuse les signatures.
     verified_here: AtomicBool,
@@ -207,8 +228,8 @@ pub struct MatrixService {
     verification_busy: AtomicBool,
     /// Jeton du serveur d'identité de Tchap (recherche et invitation par e-mail).
     identity: AsyncMutex<Option<String>>,
-    /// Bannières, pastille et icône de la barre des menus.
-    alerts: Arc<Alerts>,
+    /// Bannières, pastille et icône de la barre des menus (aucune dans les tests).
+    alerts: Option<Arc<Alerts>>,
     /// Noms connus (identifiant → nom) : le SDK ne garde pas les fiches de
     /// membres jointes à l'historique, il ne connaît donc pas tous les auteurs
     /// ni tous les lecteurs.
@@ -236,6 +257,11 @@ pub struct MatrixService {
 
 impl MatrixService {
     pub fn new(app: AppHandle, alerts: Arc<Alerts>) -> Self {
+        Self::with_host(Box::new(app), Some(alerts))
+    }
+
+    /// Le service avec un autre hôte que Tauri : un faux, dans les tests.
+    fn with_host(app: Box<dyn Host>, alerts: Option<Arc<Alerts>>) -> Self {
         Self {
             app,
             alerts,
@@ -247,8 +273,10 @@ impl MatrixService {
             rooms: StdMutex::new(RoomsUpdate::default()),
             rooms_refresh: Arc::new(Notify::new()),
             section_writes: AsyncMutex::new(()),
+            saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
             stop_asking_recovery: AtomicBool::new(false),
+            session_kept: AtomicBool::new(false),
             verified_here: AtomicBool::new(false),
             verifying: StdMutex::new(Verifying::default()),
             verification_busy: AtomicBool::new(false),
@@ -281,7 +309,7 @@ impl MatrixService {
     }
 
     fn stores_root(&self) -> Result<PathBuf> {
-        let local = self.app.path().app_data_dir().context("dossier de données introuvable")?.join("stores");
+        let local = self.app.data_dir()?.join("stores");
         // iPhone : dans le groupe d'apps, que l'extension de notification lit
         // aussi. Une base que `share_stores` n'a pas pu déplacer sert d'où elle est.
         #[cfg(target_os = "ios")]
@@ -302,7 +330,7 @@ impl MatrixService {
             tracing::warn!("groupe d'apps inaccessible : la base locale reste dans le dossier de l'app");
             return;
         };
-        let Ok(local) = self.app.path().app_data_dir().map(|dir| dir.join("stores")) else { return };
+        let Ok(local) = self.app.data_dir().map(|dir| dir.join("stores")) else { return };
         // `remove_dir` n'efface qu'un dossier vide : rien ne se perd.
         let _ = std::fs::remove_dir(&local);
         if !local.exists() {
@@ -321,6 +349,14 @@ impl MatrixService {
 
     async fn build_client(homeserver: &str, dir: &Path, passphrase: &str) -> Result<Client> {
         std::fs::create_dir_all(dir).context("création de la base locale")?;
+        // iPhone : le dossier de toutes les bases reste hors des sauvegardes. Une
+        // base d'avant cette version l'est à la reprise suivante de la session.
+        #[cfg(target_os = "ios")]
+        if let Some(stores) = dir.parent()
+            && let Err(e) = crate::backup::exclude(stores)
+        {
+            tracing::warn!("base locale incluse dans les sauvegardes : {e:#}");
+        }
         // Verrou entre processus : ce client tient la base sous le nom « main »
         // (valeur par défaut du SDK) ; l'extension de notification prend le sien.
         Client::builder()
@@ -342,28 +378,27 @@ impl MatrixService {
         self.set_state(SessionState::Loading);
         #[cfg(target_os = "ios")]
         self.share_stores();
-        let stored = match storage::load() {
+        let stored = match self.app.load_session() {
             Ok(Some(stored)) => stored,
             Ok(None) => {
                 self.cleanup_stores(None);
-                self.set_state(SessionState::LoggedOut { error: None });
+                self.logged_out(None);
                 return;
             }
             Err(e) => {
                 tracing::warn!("trousseau illisible : {e:#}");
-                self.set_state(SessionState::LoggedOut {
-                    error: Some(format!("Impossible de lire le trousseau : {e}")),
-                });
+                // La session et sa base restent : elles reprendront quand l'accès sera accordé.
+                self.session_kept.store(true, Ordering::Relaxed);
+                self.logged_out(Some(format!("Impossible de lire le trousseau : {e}")));
                 return;
             }
         };
         self.cleanup_stores(Some(&stored.store_id));
         if let Err(e) = self.clone().resume(stored).await {
             tracing::warn!("reprise de session impossible : {e:#}");
-            storage::clear();
-            self.set_state(SessionState::LoggedOut {
-                error: Some("Votre session a expiré. Reconnectez-vous.".into())
-            });
+            self.app.clear_session();
+            self.session_kept.store(false, Ordering::Relaxed);
+            self.logged_out(Some("Votre session a expiré. Reconnectez-vous.".into()));
         }
     }
 
@@ -382,7 +417,7 @@ impl MatrixService {
         let dir = self.stores_root()?.join(&stored.store_id);
         let client = Self::build_client(&stored.homeserver, &dir, &stored.passphrase).await?;
         client.restore_session(stored.session.clone()).await.context("restauration de la session")?;
-        self.start(client, dir).await
+        self.start(client, dir, stored.passphrase).await
     }
 
     /// Connexion : ouvre la page de connexion du serveur dans le navigateur,
@@ -399,7 +434,7 @@ impl MatrixService {
         *self.login_cancel.lock().unwrap() = None;
         if let Err(e) = &result {
             tracing::warn!("connexion échouée : {e:#}");
-            self.set_state(SessionState::LoggedOut { error: Some(format!("{e:#}")) });
+            self.logged_out(Some(format!("{e:#}")));
         }
         result
     }
@@ -417,9 +452,11 @@ impl MatrixService {
             return Err(e);
         }
         let session = client.matrix_auth().session().context("session absente après la connexion")?;
-        storage::save(&StoredSession { homeserver, session, passphrase, store_id })
+        self.app
+            .save_session(&StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id })
             .context("enregistrement de la session dans le trousseau")?;
-        self.start(client, dir).await
+        self.session_kept.store(false, Ordering::Relaxed);
+        self.start(client, dir, passphrase).await
     }
 
     async fn sso_login(&self, client: &Client, cancel: &Notify) -> Result<()> {
@@ -429,7 +466,7 @@ impl MatrixService {
             client.matrix_auth().get_sso_login_url(&redirect, None).await.context("adresse de la page de connexion")?;
         let (callback, received) = oneshot::channel();
         *self.sso_wait.lock().unwrap() = Some(SsoWait { state, callback });
-        self.app.opener().open_url(url, None::<&str>).context("ouverture du navigateur")?;
+        self.app.open_browser(&url)?;
         let callback = tokio::select! {
             res = received => res.map_err(|_| anyhow!("Connexion interrompue."))?,
             _ = cancel.notified() => return Err(anyhow!("Connexion annulée.")),
@@ -445,23 +482,24 @@ impl MatrixService {
     }
 
     /// Lien `fr.gouv.social.alpaga://…` ouvert par le système : c'est le
-    /// retour du navigateur à la fin de la connexion.
+    /// retour du navigateur à la fin de la connexion. Le contrôle, et ses
+    /// essais, sont dans `sso.rs` (#56).
     pub fn open_url(&self, url: Url) {
-        if url.scheme() != URL_SCHEME {
-            return;
-        }
-        if url.host_str() != Some("sso") {
-            tracing::warn!("lien ignoré : {}://{}", URL_SCHEME, url.host_str().unwrap_or_default());
-            return;
-        }
-        let state = url.query_pairs().find(|(k, _)| k == "state").map(|(_, v)| v.into_owned());
         let mut wait = self.sso_wait.lock().unwrap();
-        if wait.as_ref().is_none_or(|w| state.as_deref() != Some(w.state.as_str())) {
-            tracing::warn!("lien de connexion ignoré : aucune connexion en attente ne lui correspond");
-            return;
-        }
-        if let Some(w) = wait.take() {
-            let _ = w.callback.send(url);
+        let link = sso::check(&url, wait.as_ref().map(|w| w.state.as_str()));
+        match link {
+            sso::Link::OtherScheme => {}
+            sso::Link::OtherHost => {
+                tracing::warn!("lien ignoré : {}://{}", URL_SCHEME, url.host_str().unwrap_or_default());
+            }
+            sso::Link::NoMatch => {
+                tracing::warn!("lien de connexion ignoré : aucune connexion en attente ne lui correspond");
+            }
+            sso::Link::Callback => {
+                if let Some(w) = wait.take() {
+                    let _ = w.callback.send(url);
+                }
+            }
         }
     }
 
@@ -471,7 +509,10 @@ impl MatrixService {
         }
     }
 
-    async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf) -> Result<()> {
+    async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf, passphrase: String) -> Result<()> {
+        // Jeton refusé : abonnement avant la première requête de la session. Le
+        // SDK ne garde pas les refus d'avant l'abonnement (#149).
+        let session_changes = client.subscribe_to_session_changes();
         let user_id = client.user_id().context("identifiant utilisateur inconnu")?.to_string();
         self.set_state(SessionState::Syncing { user_id: user_id.clone() });
         // Mode hors ligne : après une coupure, la synchronisation attend le retour
@@ -487,17 +528,18 @@ impl MatrixService {
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
         // Bannières : le SDK évalue chaque événement reçu avec les règles de
         // notification du compte (mentions, mots-clés, salons en sourdine).
-        self.alerts.session_started(client.rooms().iter().map(|room| room.room_id().to_string()).collect());
-        let alerts = self.alerts.clone();
-        client
-            .register_notification_handler(move |notification, room, _| {
-                let alerts = alerts.clone();
-                async move {
-                    // Hors du traitement de la synchronisation, qui attend les gestionnaires.
-                    tauri::async_runtime::spawn(async move { alerts.on_notification(notification, room).await });
-                }
-            })
-            .await;
+        if let Some(alerts) = self.alerts.clone() {
+            alerts.session_started(client.rooms().iter().map(|room| room.room_id().to_string()).collect());
+            client
+                .register_notification_handler(move |notification, room, _| {
+                    let alerts = alerts.clone();
+                    async move {
+                        // Hors du traitement de la synchronisation, qui attend les gestionnaires.
+                        tauri::async_runtime::spawn(async move { alerts.on_notification(notification, room).await });
+                    }
+                })
+                .await;
+        }
         // Sections de la barre latérale : Tchap web les change dans les réglages
         // du compte et dans les étiquettes des salons.
         let refresh = self.rooms_refresh.clone();
@@ -526,11 +568,16 @@ impl MatrixService {
         let tasks = vec![
             tauri::async_runtime::spawn(self.clone().rooms_task(client.clone(), sync.clone(), spaces.clone())),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
-            tauri::async_runtime::spawn(self.clone().session_watch_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
         ];
-        *self.active.lock().await = Some(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir });
+        // La surveillance du jeton part une fois la session rangée, verrou tenu :
+        // un refus déjà reçu lance aussitôt `teardown`, qui doit trouver la
+        // session à fermer. Sinon elle continuerait en arrière-plan.
+        let mut active = self.active.lock().await;
+        let active =
+            active.insert(Active { client, sync, spaces, tasks, timelines: HashMap::new(), store_dir, passphrase });
+        active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
         Ok(())
     }
 
@@ -593,19 +640,24 @@ impl MatrixService {
         }
     }
 
-    /// Déconnecte proprement si le serveur refuse le jeton.
-    async fn session_watch_task(self: Arc<Self>, client: Client) {
-        let mut changes = client.subscribe_to_session_changes();
-        while let Ok(change) = changes.recv().await {
-            if let SessionChange::UnknownToken { .. } = change {
-                tracing::warn!("jeton refusé par le serveur : fin de session");
-                tauri::async_runtime::spawn(self.clone().teardown(
-                    Some("Votre session a été fermée (expirée ou déconnectée depuis un autre appareil). Reconnectez-vous.".into()),
-                    false,
-                ));
-                break;
+    /// Jeton refusé par le serveur (session fermée depuis un autre appareil,
+    /// appareil perdu par exemple, ou expirée) : fin de session comme une
+    /// déconnexion, sans appeler le serveur. La base et la session sont effacées.
+    async fn session_watch_task(self: Arc<Self>, mut changes: broadcast::Receiver<SessionChange>) {
+        loop {
+            match changes.recv().await {
+                Ok(SessionChange::UnknownToken { .. }) => break,
+                Ok(_) => {}
+                // Le canal du SDK ne garde qu'un message : plusieurs requêtes
+                // refusées d'un coup en font perdre. Le suivant est le dernier reçu.
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return,
             }
         }
+        tracing::warn!("jeton refusé par le serveur : fin de session");
+        let error = "Votre session a été fermée (expirée ou déconnectée depuis un autre appareil). Reconnectez-vous.";
+        // À part : `teardown` arrête les tâches de la session, celle-ci comprise.
+        tauri::async_runtime::spawn(self.teardown(Some(error.into()), false));
     }
 
     pub async fn recover(&self, key: String) -> Result<()> {
@@ -931,8 +983,12 @@ impl MatrixService {
             drop(active);
             let _ = std::fs::remove_dir_all(&dir);
         }
-        storage::clear();
-        self.alerts.session_ended();
+        self.app.clear_session();
+        self.session_kept.store(false, Ordering::Relaxed);
+        *self.saved_cipher.lock().await = None;
+        if let Some(alerts) = &self.alerts {
+            alerts.session_ended();
+        }
         *self.me.lock().unwrap() = None;
         *self.rooms.lock().unwrap() = RoomsUpdate::default();
         self.access_rules.lock().unwrap().clear();
@@ -948,7 +1004,15 @@ impl MatrixService {
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
-        self.set_state(SessionState::LoggedOut { error });
+        self.logged_out(error);
+    }
+
+    /// Écran de connexion. Le trousseau est vide ou vient d'être effacé, sauf
+    /// s'il n'a pas pu être lu au lancement : la session rangée l'est toujours
+    /// (`kept`), et l'interface garde ce qu'elle a pour elle.
+    fn logged_out(&self, error: Option<String>) {
+        let kept = self.session_kept.load(Ordering::Relaxed);
+        self.set_state(SessionState::LoggedOut { error, kept });
     }
 
     async fn client(&self) -> Result<Client> {
@@ -1110,7 +1174,9 @@ impl MatrixService {
                 }
             }
             let update = self.build_rooms_update(&client, &spaces, &rooms).await;
-            self.alerts.set_badge(notifications::badge_count(&update));
+            if let Some(alerts) = &self.alerts {
+                alerts.set_badge(notifications::badge_count(&update));
+            }
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
         }

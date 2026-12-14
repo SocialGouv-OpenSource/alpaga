@@ -78,7 +78,7 @@ Deux cas sortent de ce modèle :
   - Le lien n’est accepté que pour l’hôte `sso`.
   - Il doit porter le code aléatoire de la connexion en cours. Ce code fait 128 bits et ne sert qu’une fois.
   - Tout autre lien est ignoré.
-- **À relire.** `open_url` dans `src-tauri/src/matrix.rs`. Les essais automatiques sont prévus dans #56.
+- **À relire.** `check` dans `src-tauri/src/matrix/sso.rs`, avec ses essais (#56), puis `open_url` dans `src-tauri/src/matrix.rs`, qui l'applique.
 
 ### D. L’appareil
 
@@ -97,8 +97,14 @@ Deux cas sortent de ce modèle :
 - **À relire.** `session_watch_task` et `teardown` dans `src-tauri/src/matrix.rs`.
 
 **D3. Ce qui reste après la déconnexion, et les sauvegardes.**
-- **Défense.** À la déconnexion, la base locale et la session gardée par le système sont effacées.
-- **Ce qui reste.** La section « Limites connues » de [donnees-personnelles.md](donnees-personnelles.md) le décrit (#101, #148, #198).
+- **Défense.**
+  - À la déconnexion, la base locale et la session gardée par le système sont effacées.
+  - Sur iPhone, la base locale est exclue des sauvegardes, iCloud comme sur ordinateur (#217). La session reste réservée à cet iPhone (D1).
+  - Sur Android, rien de l’app n’entre dans les sauvegardes, ni dans les transferts vers un autre téléphone.
+- **Ce qui reste.** La section « Limites connues » de [donnees-personnelles.md](donnees-personnelles.md) le décrit (#101, #148).
+- **À relire.**
+  - iPhone : `src-tauri/src/backup.rs`.
+  - Android : `allowBackup` dans `AndroidManifest.xml`, puis `res/xml/data_extraction_rules.xml` et `res/xml/backup_rules.xml`, sous `src-tauri/gen/android/app/src/main/`.
 
 **D4. Des secrets dans les journaux.**
 - **Défense.** Les journaux ne contiennent ni jeton, ni clé, ni texte de message (#40).
@@ -139,9 +145,8 @@ Deux cas sortent de ce modèle :
 
 ## Ce qui n’est pas encore couvert
 
-- **Les essais automatiques du lien de retour** de la connexion : #56.
 - **La passerelle push**, qui n’est pas encore dans main. Sa revue est dans #41, et la limite de débit dans #169.
-- **Les faiblesses pas encore corrigées.** Elles ne sont pas décrites ici. Chacune est suivie en privé, puis ajoutée à cette page une fois corrigée.
+- **Les faiblesses pas encore corrigées.** Elles ne sont pas décrites ici. Chacune est suivie en privé, puis ajoutée à cette page une fois corrigée. Pour en signaler une : [SECURITY.md](../SECURITY.md).
 
 ## Tenir cette page à jour
 

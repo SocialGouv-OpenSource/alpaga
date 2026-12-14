@@ -17,6 +17,7 @@ import {
   openChannel,
   openMembers,
   openModal,
+  openMentions,
   openPanel,
   firstTeam,
   OTHER_TEAM,
@@ -136,7 +137,7 @@ function UserMenu() {
           <div className="menu-head">
             <div style={{ fontWeight: 700 }}>{session.displayName}</div>
             <div className="ellipsis" style={{ fontSize: 12, color: "var(--muted)" }}>
-              {mode === "demo" ? "Mode démo : données fictives" : session.userId}
+              {mode === "demo" ? "Mode démo : données fictives" : session.userId}
             </div>
           </div>
           <button
@@ -668,6 +669,7 @@ export function Sidebar() {
   const view = useStore((st) => st.view);
   const rhs = useStore((st) => st.rhs);
   const collapsed = useStore((st) => st.collapsed);
+  const mentionsOpen = useStore((st) => st.rhs?.kind === "search" && st.search.mentions);
   const timelines = useStore((st) => st.timelines);
   const participated = useStore((st) => st.participated);
   const threadsRead = useStore((st) => st.threadsRead);
@@ -711,8 +713,8 @@ export function Sidebar() {
       icon: <IconAt />,
       count: mentionCount,
       unread: plural(mentionCount, "non lue", "non lues"),
-      active: s.rhs?.kind === "mentions",
-      onClick: () => openPanel("mentions"),
+      active: mentionsOpen,
+      onClick: openMentions,
     },
     {
       key: "saved",
@@ -746,7 +748,7 @@ export function Sidebar() {
       <div style={{ padding: "0 12px 6px" }}>
         <button type="button" className="side-jump" onClick={() => openModal("switcher")}>
           <IconSearch />
-          <span style={{ flex: 1 }}>Aller à…</span>
+          <span style={{ flex: 1 }}>Aller à ou rechercher…</span>
           <kbd>{IS_MAC ? "⌘ K" : "Ctrl K"}</kbd>
         </button>
       </div>
@@ -816,11 +818,11 @@ export function Sidebar() {
               {open && section.items.length === 0 && (
                 <div className="side-empty">
                   {section.custom
-                    ? "Section vide : rangez-y un canal avec son bouton « … »."
+                    ? "Section vide : rangez-y un canal avec son bouton « … »."
                     : !s.channels.length
                       ? "Chargement des salons…"
                       : section.add === "message"
-                        ? "Aucune conversation : « + » pour écrire à quelqu’un."
+                        ? "Aucune conversation : « + » pour écrire à quelqu’un."
                         : "Aucun canal rejoint ici."}
                 </div>
               )}

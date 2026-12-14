@@ -15,6 +15,10 @@
 //   hors de la démo
 //     #106  première synchronisation du téléphone, qui attendait la réponse sur
 //           les notifications : moteur et système
+//
+// Corrigés depuis, vérifiés ici :
+//     #195  liens des messages : le soulignement écrit dans le style d'Alpaga
+//     #208  ombre des liens d'évitement, qui débordait en haut de la fenêtre du bureau
 
 import type { Locator, Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
@@ -137,10 +141,10 @@ test("#91 aide d'Apparence : le réglage de l'appareil où l'on est", async ({ p
   const fenetre = page.getByRole("dialog", { name: "Apparence" });
   await expect(fenetre).toBeVisible();
   if (isMobile) {
-    await expect(fenetre).toContainText(/Système » suit le réglage clair ou sombre du téléphone/);
+    await expect(fenetre).toContainText(/Système\s» suit le réglage clair ou sombre du téléphone/);
     await expect(fenetre).not.toContainText(/macOS|Windows/);
   } else {
-    await expect(fenetre).toContainText(/Système » suit le réglage clair ou sombre de (macOS|Windows)/);
+    await expect(fenetre).toContainText(/Système\s» suit le réglage clair ou sombre de (macOS|Windows)/);
   }
 });
 
@@ -150,8 +154,8 @@ test("#94 lien d'un fil, étroit : une seule ligne, pastille « Nouvelles répon
   const zone = await ouvrirCanal(page, isMobile, "équipe-produit");
   if (!isMobile) {
     // Le panneau de droite réduit la colonne des messages, comme un fil ouvert.
-    await page.getByRole("button", { name: "Rechercher dans les messages", exact: true }).click();
-    await expect(page.getByRole("complementary", { name: "Recherche" })).toBeVisible();
+    await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Mentions/ }).click();
+    await expect(page.getByRole("complementary", { name: "Mentions" })).toBeVisible();
   }
   const lien = zone.getByRole("button", { name: /^\d+ réponses?\s*Nouvelles réponses/ });
   await expect(lien).toBeVisible();
@@ -234,3 +238,13 @@ for (const theme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("#208 liens d'évitement : pas d'ombre tant qu'ils sont cachés au-dessus de la fenêtre", async ({ page, depart, isMobile }) => {
+  test.skip(isMobile, "les liens d'évitement sont ceux du bureau");
+  await ouvrirDemo(page, depart);
+  const lien = page.locator(".skip-links a").first();
+  await expect(lien).toHaveCSS("box-shadow", "none");
+  // À l'écran, avec le focus, ils gardent leur ombre.
+  await lien.focus();
+  await expect(lien).not.toHaveCSS("box-shadow", "none");
+});

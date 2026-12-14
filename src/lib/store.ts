@@ -27,6 +27,8 @@ import type {
   RoomRights,
   RoomSettings,
   RoomsUpdate,
+  SavedMessage,
+  SearchIndex,
   Section,
   SessionState,
   Team,
@@ -42,9 +44,28 @@ export type Rhs =
   | null
   | { kind: "thread"; roomId: string; rootId: string }
   | { kind: "search" }
-  | { kind: "mentions" }
   | { kind: "saved" }
   | { kind: "members"; scope: "channel" | "team" };
+/** Période d’une recherche, comptée depuis maintenant. */
+export type SearchDate = "all" | "today" | "week" | "month" | "year";
+
+/**
+ * Recherche dans les messages (#178) : le texte et les filtres du panneau. « Mentions »
+ * ouvre ce même panneau, `mentions` allumé.
+ */
+export interface SearchFilters {
+  text: string;
+  /** Seulement les messages qui vous citent. */
+  mentions: boolean;
+  /** Canal où chercher ; null : partout. */
+  room: string | null;
+  /** Auteur ; null : tout le monde. */
+  sender: string | null;
+  date: SearchDate;
+}
+
+export const NO_FILTERS: SearchFilters = { text: "", mentions: false, room: null, sender: null, date: "all" };
+
 export type Modal =
   | null
   | "switcher"
@@ -118,18 +139,6 @@ export interface PinsState {
   canPin: boolean;
 }
 
-export interface SavedMessage {
-  key: string;
-  roomId: string;
-  threadRoot: string | null;
-  sender: string;
-  senderName: string;
-  /** Absent des enregistrements faits avant l’arrivée des avatars. */
-  senderAvatar?: string | null;
-  body: string;
-  ts: number;
-}
-
 export interface RailTeam {
   id: string;
   name: string;
@@ -181,12 +190,20 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** Panneau de recherche du bureau, et onglet Rechercher du téléphone. */
+  search: SearchFilters;
+  /** Change à chaque recherche demandée d’ailleurs (« Aller à… ») : le champ reprend le focus. */
+  searchAsked: number;
+  /** Index local de l’historique : rien ne le remplit encore (#25). */
+  searchIndex: SearchIndex;
   /** Fils où l’utilisateur a participé, dans tous les salons rejoints (liste du serveur). */
   participated: ParticipatedThread[];
   /** Recherche de ces fils en cours, salon par salon. */
   participatedLoading: boolean;
   /** Fils affichés : ceux où l’on a participé (par défaut) ou tous ceux connus. */
   threadsFilter: ThreadsFilter;
+  /** Raccourcis comme « :) » transformés en emoji pendant la saisie (#258). */
+  emoticons: boolean;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
 }
@@ -194,9 +211,11 @@ export interface State {
 /** « Mes fils » (fils où l’on a participé, dans tous les salons) ou « Tous les fils ». */
 export type ThreadsFilter = "mine" | "all";
 
-const SAVED_KEY = "alpaga.saved";
+/** Ancienne place des messages enregistrés : en clair dans la WebView, jusqu’à #101. */
+const LEGACY_SAVED_KEY = "alpaga.saved";
 const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
+const EMOTICONS_KEY = "alpaga.emoticons";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -207,11 +226,30 @@ function load<T>(key: string, fallback: T): T {
   }
 }
 
+/**
+ * Messages enregistrés : la liste vit dans le moteur (base chiffrée du compte, ou
+ * mémoire de la démo) ; `state.saved` en est la copie affichée. Elle est lue une
+ * fois par session, et rien n’est écrit avant, pour ne pas écraser la liste
+ * rangée. `savedTurn` change à chaque fin de session : une réponse qui arrive
+ * après est ignorée.
+ */
+let savedTurn = 0;
+let savedLoad: "idle" | "loading" | "ready" = "idle";
+let savedWrites: Promise<void> = Promise.resolve();
+
 function persist(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // Stockage local indisponible : l'état reste en mémoire.
+  }
+}
+
+function forget(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Stockage local indisponible : rien n'y est gardé.
   }
 }
 
@@ -246,21 +284,25 @@ let state: State = {
   rhs: null,
   modal: null,
   modalRoom: null,
-  collapsed: load(COLLAPSED_KEY, {}),
+  collapsed: backend.mode === "tauri" ? load(COLLAPSED_KEY, {}) : {},
   drafts: {},
   editing: {},
   deleting: null,
   rights: {},
   mentionRefs: {},
   mentionable: {},
-  saved: load(SAVED_KEY, []),
+  saved: [],
   showRecovery: false,
   verification: null,
   membersVersion: 0,
   toast: null,
+  search: NO_FILTERS,
+  searchAsked: 0,
+  searchIndex: { kind: "none" },
   participated: [],
   participatedLoading: false,
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
+  emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   threadsRead: {},
 };
 
@@ -434,6 +476,11 @@ export function setThreadsFilter(threadsFilter: ThreadsFilter) {
   persist(THREADS_FILTER_KEY, threadsFilter);
 }
 
+export function setEmoticons(emoticons: boolean) {
+  setState({ emoticons });
+  persist(EMOTICONS_KEY, emoticons);
+}
+
 /**
  * Fils où l’utilisateur a participé, dans tous les salons : ce que le moteur
  * sait déjà, puis la suite par l’événement `participatedThreads`. Le moteur ne
@@ -499,39 +546,78 @@ function resetThreads() {
 
 // ---------------------------------------------------------------- événements
 
-function onSession(session: SessionState) {
+/** Changement d’état de la session, annoncé par le moteur (exportée pour les tests). */
+export function onSession(session: SessionState) {
   setState((s) => ({
     session,
     showRecovery: session.kind === "ready" && !session.verified ? s.showRecovery : false,
     verification:
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
+  if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "loggedOut") {
-    setState({
-      teams: [],
-      channels: [],
-      sections: [],
-      sectionOrder: [],
-      timelines: {},
-      external: {},
-      channelId: null,
-      teamId: "",
-      teamChosen: false,
-      view: "channel",
-      directDraft: null,
-      rhs: null,
-      modal: null,
-      editing: {},
-      deleting: null,
-      rights: {},
-      mentionRefs: {},
-      mentionable: {},
-      participated: [],
-      participatedLoading: false,
-      threadsRead: {},
-    });
-    resetThreads();
+    forgetAccount();
+    // Ce que l'interface garde sur le disque pour le compte : sections repliées,
+    // ancienne liste en clair d'une session qui n'a pas pu la reprendre. Une
+    // session encore rangée (trousseau refusé) les retrouve au lancement suivant.
+    if (!session.kept) {
+      forget(COLLAPSED_KEY);
+      forget(LEGACY_SAVED_KEY);
+    }
+    setState(emptyAccount());
   }
+}
+
+/**
+ * Ce que l'état tient du compte, ou de la démo : vidé à la déconnexion et au
+ * changement de moteur. Restent les réglages du poste (thème, filtre des fils).
+ */
+function emptyAccount(): Partial<State> {
+  return {
+    teams: [],
+    channels: [],
+    sections: [],
+    sectionOrder: [],
+    timelines: {},
+    pins: {},
+    external: {},
+    teamId: "",
+    teamChosen: false,
+    channelId: null,
+    lastChannel: {},
+    view: "channel",
+    directDraft: null,
+    directSending: false,
+    rhs: null,
+    modal: null,
+    modalRoom: null,
+    collapsed: {},
+    drafts: {},
+    editing: {},
+    deleting: null,
+    rights: {},
+    mentionRefs: {},
+    mentionable: {},
+    saved: [],
+    showRecovery: false,
+    verification: null,
+    participated: [],
+    participatedLoading: false,
+    threadsRead: {},
+    search: NO_FILTERS,
+    searchIndex: { kind: "none" },
+  };
+}
+
+/** Ce que le module tient de la session : listes à relire, demandes et minuteries en attente. */
+function forgetAccount() {
+  resetSaved();
+  resetThreads();
+  pendingOpen = null;
+  pendingPlaces.clear();
+  pendingLayout = null;
+  markTimers.forEach((timer) => window.clearTimeout(timer));
+  markTimers.clear();
 }
 
 function onRooms(update: RoomsUpdate) {
@@ -671,36 +757,8 @@ function switchBackend(next: Backend) {
   unbind = null;
   backend = next;
   sentActiveRoom = undefined;
-  setState({
-    mode: next.mode,
-    session: { kind: "loading" },
-    teams: [],
-    channels: [],
-    sections: [],
-    sectionOrder: [],
-    timelines: {},
-    pins: {},
-    external: {},
-    teamId: "",
-    teamChosen: false,
-    channelId: null,
-    lastChannel: {},
-    view: "channel",
-    directDraft: null,
-    directSending: false,
-    rhs: null,
-    modal: null,
-    drafts: {},
-    editing: {},
-    deleting: null,
-    rights: {},
-    mentionRefs: {},
-    mentionable: {},
-    participated: [],
-    participatedLoading: false,
-    threadsRead: {},
-  });
-  resetThreads();
+  forgetAccount();
+  setState({ mode: next.mode, session: { kind: "loading" }, ...emptyAccount() });
 }
 
 export async function enterDemo() {
@@ -850,10 +908,26 @@ export function closeRhs() {
   setState({ rhs: null });
 }
 
-export function openPanel(kind: "search" | "mentions" | "saved") {
+export function openPanel(kind: "saved") {
   if (state.rhs?.kind === kind) return closeRhs();
   closeRhs();
   setState({ rhs: { kind } });
+}
+
+/** Ouvre le panneau de recherche sur ces filtres ; les autres repartent de zéro. */
+export function openSearch(filters: Partial<SearchFilters> = {}) {
+  if (state.rhs?.kind !== "search") closeRhs();
+  setState((st) => ({ search: { ...NO_FILTERS, ...filters }, searchAsked: st.searchAsked + 1, rhs: { kind: "search" } }));
+}
+
+/** Change le texte ou un filtre de la recherche. */
+export const setSearch = (patch: Partial<SearchFilters>) => setState((st) => ({ search: { ...st.search, ...patch } }));
+
+/** « Mentions » : le panneau de recherche, « Mentions de moi » allumé ; un second clic le ferme. */
+export function openMentions() {
+  if (state.rhs?.kind === "search" && state.search.mentions) return closeRhs();
+  closeRhs();
+  setState({ search: { ...NO_FILTERS, mentions: true }, rhs: { kind: "search" } });
 }
 
 /** Ouvre la liste des membres du canal ouvert ou de l’équipe ; un second clic la ferme. */
@@ -875,11 +949,10 @@ export const openModal = (modal: Modal, room: string | null = null) => setState(
 export const closeModal = () => setState({ modal: null, modalRoom: null });
 
 export function toggleSection(id: string) {
-  setState((s) => {
-    const collapsed = { ...s.collapsed, [id]: !s.collapsed[id] };
-    persist(COLLAPSED_KEY, collapsed);
-    return { collapsed };
-  });
+  const collapsed = { ...state.collapsed, [id]: !state.collapsed[id] };
+  setState({ collapsed });
+  // La démo garde les siennes en mémoire, à part de celles du compte.
+  if (backend.mode === "tauri") persist(COLLAPSED_KEY, collapsed);
 }
 
 export function setDraft(key: string, value: string) {
@@ -904,7 +977,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   } catch (e) {
     setDraft(key, text);
     setMentionRefs(key, refs);
-    notify(`Message non envoyé : ${errorText(e)}`);
+    notify(`Message non envoyé : ${errorText(e)}`);
   }
 }
 
@@ -1011,7 +1084,7 @@ export async function saveEdit(key: string) {
   } catch (e) {
     // Le texte revient dans la zone de saisie, pour réessayer.
     setState((s) => ({ editing: { ...s.editing, [key]: { ...edit, text } } }));
-    notify(`Modification non enregistrée : ${errorText(e)}`);
+    notify(`Modification non enregistrée : ${errorText(e)}`);
   }
 }
 
@@ -1074,34 +1147,98 @@ export function react(roomId: string, threadRoot: string | null, message: Messag
 export const savedKey = (m: Message) => m.eventId ?? m.id;
 
 export function toggleSaved(roomId: string, threadRoot: string | null, m: Message) {
-  setState((s) => {
-    const key = savedKey(m);
-    const saved = s.saved.some((x) => x.key === key)
-      ? s.saved.filter((x) => x.key !== key)
-      : [
-          {
-            key,
-            roomId,
-            threadRoot,
-            sender: m.sender,
-            senderName: m.senderName,
-            senderAvatar: m.senderAvatar,
-            body: m.body,
-            ts: m.ts,
-          },
-          ...s.saved,
-        ];
-    persist(SAVED_KEY, saved);
-    return { saved };
-  });
+  if (!savedReady()) return;
+  const key = savedKey(m);
+  const saved = state.saved.some((x) => x.key === key)
+    ? state.saved.filter((x) => x.key !== key)
+    : [
+        {
+          key,
+          roomId,
+          threadRoot,
+          sender: m.sender,
+          senderName: m.senderName,
+          senderAvatar: m.senderAvatar,
+          body: m.body,
+          ts: m.ts,
+        },
+        ...state.saved,
+      ];
+  setState({ saved });
+  writeSaved(saved);
 }
 
 export function removeSaved(key: string) {
-  setState((s) => {
-    const saved = s.saved.filter((x) => x.key !== key);
-    persist(SAVED_KEY, saved);
-    return { saved };
-  });
+  if (!savedReady()) return;
+  const saved = state.saved.filter((x) => x.key !== key);
+  setState({ saved });
+  writeSaved(saved);
+}
+
+/** Lit la liste de la session ouverte, une fois ; après un échec, nouvel essai au prochain changement d’état. */
+function loadSaved() {
+  if (savedLoad !== "idle") return;
+  savedLoad = "loading";
+  const turn = savedTurn;
+  readSaved(backend).then(
+    (saved) => {
+      if (turn !== savedTurn) return;
+      savedLoad = "ready";
+      setState({ saved });
+    },
+    (e) => {
+      if (turn !== savedTurn) return;
+      savedLoad = "idle";
+      console.warn("messages enregistrés indisponibles :", errorText(e));
+    },
+  );
+}
+
+/**
+ * Liste de la session. Au premier lancement après #101, l’ancienne liste de la
+ * WebView passe d’abord dans la base du compte, puis quitte le disque. Si la
+ * reprise échoue, elle est retentée au lancement suivant ; une fin de session
+ * l’efface de toute façon, sauf si la session reste rangée (`kept`).
+ */
+async function readSaved(target: Backend): Promise<SavedMessage[]> {
+  // La démo ne touche pas à l’ancienne liste : elle appartient au compte.
+  if (target.mode !== "tauri") return target.savedList();
+  const legacy = load<unknown>(LEGACY_SAVED_KEY, null);
+  if (Array.isArray(legacy) && legacy.length > 0) {
+    try {
+      const saved = await target.savedImport(legacy);
+      forget(LEGACY_SAVED_KEY);
+      return saved;
+    } catch (e) {
+      console.warn("reprise des messages enregistrés impossible :", errorText(e));
+      return target.savedList();
+    }
+  }
+  forget(LEGACY_SAVED_KEY);
+  return target.savedList();
+}
+
+/** Fin de session ou changement de moteur : la liste lue n'est plus la bonne. */
+function resetSaved() {
+  savedTurn += 1;
+  savedLoad = "idle";
+}
+
+/** Confie la liste au moteur, une écriture après l'autre. */
+function writeSaved(saved: SavedMessage[]) {
+  const target = backend;
+  const turn = savedTurn;
+  savedWrites = savedWrites
+    .then(() => (turn === savedTurn ? target.savedSet(saved) : undefined))
+    .catch((e) => notify(errorText(e)));
+}
+
+/** Tant que la liste de la session n'est pas lue, rien ne change : l'écriture effacerait la liste rangée. */
+function savedReady(): boolean {
+  if (savedLoad === "ready") return true;
+  loadSaved();
+  notify("Messages enregistrés en cours de chargement : réessayez dans un instant.");
+  return false;
 }
 
 export const browseTeam = (teamId: string): Promise<BrowseItem[]> => backend.browse(teamId);
@@ -1299,7 +1436,7 @@ export async function placeChannel(roomId: string, target: Placement) {
     window.setTimeout(release, SETTLE_MS);
   } catch (e) {
     release();
-    notify(`Rangement impossible : ${errorText(e)}`);
+    notify(`Rangement impossible : ${errorText(e)}`);
     await resyncRooms();
   }
 }
@@ -1356,7 +1493,7 @@ export async function moveSection(id: string, shown: string[], step: -1 | 1) {
   const at = order.indexOf(neighbour);
   order.splice(step < 0 ? at : at + 1, 0, id);
   const failure = await changeLayout(state.sections, order, () => backend.setSectionOrder(order));
-  if (failure) notify(`Déplacement impossible : ${failure}`);
+  if (failure) notify(`Déplacement impossible : ${failure}`);
 }
 
 // ------------------------------------------------- conversations directes
@@ -1409,7 +1546,7 @@ export async function sendFirstMessage(body: string) {
   } catch (e) {
     setDraft(key, text);
     setState({ directSending: false });
-    notify(`Message non envoyé : ${errorText(e)}`);
+    notify(`Message non envoyé : ${errorText(e)}`);
     return;
   }
   if (state.channels.some((c) => c.id === roomId && !c.invited)) {
@@ -1420,7 +1557,7 @@ export async function sendFirstMessage(body: string) {
   window.setTimeout(() => {
     if (state.view !== "direct" || state.directDraft !== person || !state.directSending) return;
     setState({ directSending: false });
-    notify("Message envoyé : la conversation apparaîtra dans Messages directs.");
+    notify("Message envoyé : la conversation apparaîtra dans Messages directs.");
   }, 20000);
 }
 
@@ -1485,7 +1622,7 @@ export async function shareLink(roomId: string, url: string, title: string | nul
 export async function copyChannelLink(roomId: string) {
   try {
     await copyText(roomPermalink(roomId));
-    notify("Lien du canal copié : collé dans un document, il ouvre le canal dans Tchap.");
+    notify("Lien du canal copié : collé dans un document, il ouvre le canal dans Tchap.");
   } catch (e) {
     notify(errorText(e));
   }
@@ -1503,7 +1640,7 @@ export async function copyMessageText(m: Message) {
 export async function copyMessageLink(roomId: string, eventId: string) {
   try {
     await copyText(messagePermalink(roomId, eventId));
-    notify("Lien du message copié : collé dans un document, il ouvre le message dans Tchap.");
+    notify("Lien du message copié : collé dans un document, il ouvre le message dans Tchap.");
   } catch (e) {
     notify(errorText(e));
   }
@@ -1554,6 +1691,6 @@ export function openPermalink(target: Permalink, href: string) {
     return;
   }
   // Un lien matrix.to vers un salon Tchap s’ouvre dans Tchap web, pas sur matrix.to.
-  notify("Vous n’êtes pas membre de ce canal : il s’ouvre dans Tchap, dans votre navigateur.");
+  notify("Vous n’êtes pas membre de ce canal : il s’ouvre dans Tchap, dans votre navigateur.");
   openExternal(/^https:\/\/matrix\.to\//i.test(href) ? roomPermalink(target.id) : href);
 }

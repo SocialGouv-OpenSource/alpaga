@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDialogFocus } from "../lib/focus";
 import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
+import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   browseTeam,
   byRecency,
@@ -21,9 +22,12 @@ import {
   loadMembers,
   loadNotificationPrefs,
   loadRoomSettings,
+  isDirect,
   messagePerson,
+  NO_FILTERS,
   openChannel,
   openPermalink,
+  openSearch,
   openToExternals,
   OTHER_TEAM,
   pinLink,
@@ -36,6 +40,7 @@ import {
   searchPeople,
   selectTeam,
   sendTestNotification,
+  setEmoticons,
   setPinned,
   shareLink,
   teamLabel,
@@ -61,7 +66,7 @@ import {
 } from "./icons";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
-import { searchMessages } from "./RightPanel";
+import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
@@ -119,7 +124,7 @@ function DialogHead({ title, sub }: { title: string; sub: string }) {
 // ---------------------------------------------------------------- annuaire
 
 /** Recherche dans l’annuaire Tchap, 350 ms après la dernière frappe, dès 2 caractères. */
-function usePeopleSearch(query: string) {
+export function usePeopleSearch(query: string) {
   const [results, setResults] = useState<Person[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -167,13 +172,7 @@ function personInfo(p: Person, noAccount: string) {
 
 // ---------------------------------------------------------------- Aller à…
 
-function score(c: Channel | Team, q: string): number {
-  if (!q) return 1;
-  const name = fold(c.name);
-  if (name.startsWith(q)) return 3;
-  if (name.split(/[\s\-_.,]+/).some((w) => w.startsWith(q))) return 2;
-  return name.includes(q) ? 1 : 0;
-}
+const score = (c: Channel | Team, q: string) => nameScore(c.name, q);
 
 /** `link` : lien vers un canal dont on n’est pas membre (il s’ouvre dans Tchap). */
 type SwitchItem =
@@ -181,19 +180,43 @@ type SwitchItem =
   | { kind: "team"; t: Team }
   | { kind: "person"; p: Person }
   | { kind: "link"; href: string }
-  | { kind: "search"; text: string };
+  | { kind: "message"; h: Hit }
+  | { kind: "search"; text: string; count: number };
 
+/** Raccourci qui ouvre tous les messages trouvés dans le panneau de recherche. */
+const ALL_KEYS = IS_MAC ? "⌘ ↵" : "Ctrl ↵";
+
+function allLabel(text: string, n: number): string {
+  if (n === 0) return `Rechercher « ${text} » dans les messages`;
+  if (n === 1) return `Voir le message qui contient « ${text} »`;
+  if (n >= HIT_LIMIT) return `Voir les messages qui contiennent « ${text} »`;
+  return `Voir les ${n} messages qui contiennent « ${text} »`;
+}
+
+/**
+ * « Aller à ou rechercher » (⌘ K, #178) : les canaux, les équipes et les personnes, puis
+ * les messages les plus récents qui contiennent le texte. Avec ⌘ F, la recherche porte sur
+ * le canal ouvert : la puce « Dans #canal » le rappelle, le retour arrière la retire.
+ */
 export function QuickSwitcher() {
   const channels = useStore((s) => s.channels);
   const allTeams = useStore((s) => s.teams);
+  const timelines = useStore((s) => s.timelines);
+  const [scope, setScope] = useState(() => getState().modalRoom);
+  const scoped = useMemo(() => channels.find((c) => c.id === scope) ?? null, [channels, scope]);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const text = query.trim();
   // Lien Tchap collé (vu dans un document, un courriel…) : il mène au canal ou à la personne.
-  const permalink = useMemo(() => parsePermalink(query), [query]);
-  const people = usePeopleSearch(permalink ? "" : query);
+  const permalink = useMemo(() => (scoped ? null : parsePermalink(query)), [query, scoped]);
+  const people = usePeopleSearch(permalink || scoped ? "" : query);
+  // Les messages : sur le bureau ; le téléphone a son onglet Rechercher.
+  const findMessages = !permalink && !IS_MOBILE && longEnough(text);
 
   const rooms = useMemo(() => {
+    if (scoped) return [];
     if (permalink) return channels.filter((c) => isPermalinkTo(c, permalink));
     const q = fold(query.trim());
     return channels
@@ -208,19 +231,19 @@ export function QuickSwitcher() {
       )
       .slice(0, 50)
       .map((x) => x.c);
-  }, [channels, query, permalink]);
+  }, [channels, query, permalink, scoped]);
 
   // Puis les équipes (espaces Tchap), quand on tape leur nom.
   const teams = useMemo(() => {
     const q = fold(query.trim());
-    if (!q || permalink) return [];
+    if (!q || permalink || scoped) return [];
     return allTeams
       .map((t) => ({ t, score: score(t, q) }))
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 5)
       .map((x) => x.t);
-  }, [allTeams, query, permalink]);
+  }, [allTeams, query, permalink, scoped]);
 
   // Puis les personnes de l’annuaire, comme dans Element ; une conversation
   // déjà listée ne revient pas en double.
@@ -233,33 +256,59 @@ export function QuickSwitcher() {
     return (people.results ?? []).filter((p) => p.userId && !listed.has(p.userId)).slice(0, 8);
   }, [people.results, rooms, permalink]);
 
+  const hits = useMemo(
+    () => (findMessages ? searchHits(getState(), { ...NO_FILTERS, text, room: scope }) : []),
+    // timelines : de nouveaux messages arrivent pendant la saisie.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [findMessages, text, scope, timelines],
+  );
+
   const items: SwitchItem[] = useMemo(
     () => [
       ...rooms.map((c) => ({ kind: "channel" as const, c })),
       ...teams.map((t) => ({ kind: "team" as const, t })),
       ...persons.map((p) => ({ kind: "person" as const, p })),
-      ...(permalink?.kind === "room" && !rooms.length ? [{ kind: "link" as const, href: query.trim() }] : []),
-      // En dernier, comme dans Slack : chercher ce texte dans les messages (bureau).
-      ...(!permalink && !IS_MOBILE && query.trim().length >= 2 ? [{ kind: "search" as const, text: query.trim() }] : []),
+      ...(permalink?.kind === "room" && !rooms.length ? [{ kind: "link" as const, href: text }] : []),
+      // Puis les messages les plus récents, et de quoi les voir tous dans le panneau.
+      ...hits.slice(0, scoped ? 8 : 3).map((h) => ({ kind: "message" as const, h })),
+      ...(findMessages ? [{ kind: "search" as const, text, count: hits.length }] : []),
     ],
-    [rooms, teams, persons, permalink, query],
+    [rooms, teams, persons, permalink, text, hits, findMessages, scoped],
   );
-  const lookingUp = !permalink && query.trim().length >= 2;
+  const lookingUp = !permalink && !scoped && text.length >= 2;
+  const firstMessage = items.findIndex((x) => x.kind === "message");
+  const where = scoped ? channelTitle(scoped) : "";
+  const title = scoped
+    ? `Rechercher dans ${where}`
+    : IS_MOBILE
+      ? "Aller à un canal, une personne ou une équipe"
+      : "Aller à ou rechercher";
+  const roomName = (id: string) => {
+    const c = channels.find((x) => x.id === id);
+    return !c ? "Canal quitté" : isDirect(c) ? "Message privé" : channelTitle(c);
+  };
 
   useEffect(() => setIndex(0), [query]);
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
   }, [index]);
 
+  /** Tous les messages trouvés, dans le panneau de recherche. */
+  const all = () => {
+    closeModal();
+    openSearch({ text, room: scope });
+  };
+
   const pick = (item: SwitchItem | undefined) => {
     if (item?.kind === "channel") void openChannel(item.c.id, true);
     else if (item?.kind === "team") {
       closeModal();
       selectTeam(item.t.id);
-    } else if (item?.kind === "search") {
+    } else if (item?.kind === "message") {
       closeModal();
-      searchMessages(item.text);
-    } else if (item?.kind === "person") void messagePerson(item.p);
+      openHit(item.h);
+    } else if (item?.kind === "search") all();
+    else if (item?.kind === "person") void messagePerson(item.p);
     else if (item?.kind === "link" && permalink) {
       closeModal();
       openPermalink(permalink, item.href);
@@ -267,20 +316,43 @@ export function QuickSwitcher() {
   };
 
   return (
-    <Overlay label="Aller à un canal, une personne ou une équipe" top={96}>
+    <Overlay label={title} top={96}>
       <div className="dialog">
         <div className="switch-input">
           <IconSearch size={18} />
+          {scoped && (
+            <span className="switch-scope">
+              <span className="ellipsis">Dans {where}</span>
+              <button
+                type="button"
+                aria-label={`Chercher dans tous les canaux, pas seulement ${where}`}
+                title="Chercher partout (retour arrière)"
+                onClick={() => {
+                  setScope(null);
+                  input.current?.focus();
+                }}
+              >
+                <IconClose size={12} />
+              </button>
+            </span>
+          )}
           <label htmlFor="switch" className="sr-only">
-            Aller à
+            {title}
           </label>
           <input
+            ref={input}
             id="switch"
             value={query}
             autoFocus
             autoComplete="off"
             spellCheck={false}
-            placeholder="Canal, personne, équipe ou lien Tchap…"
+            placeholder={
+              scoped
+                ? "Mot ou expression…"
+                : IS_MOBILE
+                  ? "Canal, personne, équipe ou lien Tchap…"
+                  : "Canal, personne, équipe ou mot à chercher…"
+            }
             role="combobox"
             aria-expanded="true"
             aria-controls="switch-list"
@@ -293,9 +365,15 @@ export function QuickSwitcher() {
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setIndex((i) => Math.max(i - 1, 0));
+              } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                if (findMessages) all();
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 pick(items[index]);
+              } else if (e.key === "Backspace" && scoped && !query) {
+                e.preventDefault();
+                setScope(null);
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 closeModal();
@@ -319,6 +397,11 @@ export function QuickSwitcher() {
                 Personnes de l’annuaire Tchap
               </div>
             ),
+            i === firstMessage && (
+              <div key="messages" className="switch-group" role="presentation">
+                {scoped ? `Messages de ${where}` : "Messages"}
+              </div>
+            ),
             item.kind === "search" ? (
               <button
                 key="search"
@@ -329,12 +412,41 @@ export function QuickSwitcher() {
                 tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item switch-search"
+                aria-keyshortcuts={IS_MAC ? "Meta+Enter" : "Control+Enter"}
                 onMouseMove={() => setIndex(i)}
                 onClick={() => pick(item)}
               >
                 <IconSearch />
                 <span className="ellipsis" style={{ flex: 1 }}>
-                  Rechercher « {item.text} » dans les messages
+                  {allLabel(item.text, item.count)}
+                </span>
+                <kbd aria-hidden="true">{ALL_KEYS}</kbd>
+              </button>
+            ) : item.kind === "message" ? (
+              <button
+                key={`msg:${item.h.m.id}`}
+                id={`switch-${i}`}
+                data-index={i}
+                type="button"
+                role="option"
+                tabIndex={-1}
+                aria-selected={i === index}
+                className="switch-item switch-msg"
+                onMouseMove={() => setIndex(i)}
+                onClick={() => pick(item)}
+              >
+                <Avatar id={item.h.m.sender} name={item.h.m.senderName} size={20} avatar={item.h.m.senderAvatar} />
+                <span className="switch-msg-text">
+                  <span className="ellipsis">
+                    <strong>{item.h.m.senderName}</strong> · {roomName(item.h.roomId)}
+                    {item.h.threadRoot ? " · dans un fil" : ""}
+                  </span>
+                  <span className="switch-msg-body ellipsis">
+                    <Marked text={snippet(quotePreview(item.h.m.body), text)} query={text} />
+                  </span>
+                </span>
+                <span className="switch-team">
+                  {new Date(item.h.m.ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}
                 </span>
               </button>
             ) : item.kind === "team" ? (
@@ -495,7 +607,7 @@ export function BrowseDialog() {
                   <div className="spinner" style={{ margin: "8px auto" }} />
                 </div>
               )}
-              {error && <p className="empty">Impossible de lire l’espace : {error}</p>}
+              {error && <p className="empty">Impossible de lire l’espace : {error}</p>}
               {shown.map((b) => (
                 <div className="browse-row" key={b.id}>
                   <span className="browse-icon" aria-hidden="true">
@@ -535,7 +647,7 @@ export function BrowseDialog() {
           </>
         ) : (
           <p className="empty" style={{ padding: "0 20px 12px" }}>
-            Ces salons ne sont rangés dans aucun espace Tchap : il n’y a rien à parcourir ici. Utilisez « Aller à… » ou
+            Ces salons ne sont rangés dans aucun espace Tchap : il n’y a rien à parcourir ici. Utilisez « Aller à… » ou
             demandez une invitation.
           </p>
         )}
@@ -585,7 +697,7 @@ export function CreateChannelDialog() {
           {!available && (
             <div className="note warn">
               <IconAlert />
-              <span>La création de canaux n’est pas disponible ici. Créez le canal depuis Tchap : il apparaîtra ici.</span>
+              <span>La création de canaux n’est pas disponible ici. Créez le canal depuis Tchap : il apparaîtra ici.</span>
             </div>
           )}
           {available && !allowed && (
@@ -609,7 +721,7 @@ export function CreateChannelDialog() {
               autoFocus
               autoComplete="off"
               maxLength={100}
-              placeholder="ex. : Projet Atlas"
+              placeholder="ex. : Projet Atlas"
               onChange={(e) => setName(e.target.value)}
             />
           </div>
@@ -622,21 +734,21 @@ export function CreateChannelDialog() {
               className="field"
               value={topic}
               autoComplete="off"
-              placeholder="À quoi sert ce canal ?"
+              placeholder="À quoi sert ce canal ?"
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
           {inTeam ? (
             <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
               <legend className="label" style={{ padding: 0 }}>
-                Qui peut le rejoindre ?
+                Qui peut le rejoindre ?
               </legend>
               <label className={`choice${access === "team" ? " on" : ""}`}>
                 <input type="radio" name="access" checked={access === "team"} onChange={() => setChoice("team")} />
                 <span>
                   <span className="choice-title">Toute l’équipe</span>
                   <span className="choice-desc">
-                    Visible dans « Parcourir les canaux ». Les membres de {team || "l’équipe"} le rejoignent en un clic,
+                    Visible dans « Parcourir les canaux ». Les membres de {team || "l’équipe"} le rejoignent en un clic,
                     sans invitation.
                   </span>
                 </span>
@@ -646,7 +758,7 @@ export function CreateChannelDialog() {
                 <span>
                   <span className="choice-title">Sur invitation</span>
                   <span className="choice-desc">
-                    Invisible pour les autres membres : vous y invitez ensuite qui vous voulez.
+                    Invisible pour les autres membres : vous y invitez ensuite qui vous voulez.
                   </span>
                 </span>
               </label>
@@ -661,7 +773,7 @@ export function CreateChannelDialog() {
             <span>
               <span className="choice-title">Autoriser les invités externes</span>
               <span className="choice-desc">
-                Prestataires et partenaires, invités nommément. Les messages restent chiffrés. Ce choix est définitif :
+                Prestataires et partenaires, invités nommément. Les messages restent chiffrés. Ce choix est définitif :
                 Tchap ne permet pas de refermer ensuite le canal aux externes.
               </span>
             </span>
@@ -776,7 +888,7 @@ export function InviteDialog() {
             <span>
               {isTeam ? "Cette équipe est fermée" : "Ce canal est fermé"} aux externes.{" "}
               {info?.canOpenToExternals
-                ? "Vous pouvez l’ouvrir, mais c’est définitif : Tchap ne permet pas de la refermer ensuite."
+                ? "Vous pouvez l’ouvrir, mais c’est définitif : Tchap ne permet pas de la refermer ensuite."
                 : `Seul un administrateur de ${place} peut l’ouvrir aux externes.`}
               {info?.canOpenToExternals && (
                 <button
@@ -789,7 +901,7 @@ export function InviteDialog() {
                   {opening === "busy"
                     ? "…"
                     : opening === "confirm"
-                      ? "Confirmer : ouvrir définitivement"
+                      ? "Confirmer : ouvrir définitivement"
                       : `Ouvrir ${isTeam ? "l’équipe" : "le canal"} aux externes`}
                 </button>
               )}
@@ -824,7 +936,7 @@ export function InviteDialog() {
                       )}
                     </div>
                     <div className="browse-info ellipsis">
-                      {personInfo(p, "Pas encore de compte Tchap : l’invitation partira par e-mail")}
+                      {personInfo(p, "Pas encore de compte Tchap : l’invitation partira par e-mail")}
                     </div>
                     {state && state !== "busy" && state !== "done" && <div className="row-error">{state}</div>}
                   </div>
@@ -949,7 +1061,7 @@ export function RoomSettingsDialog() {
               rows={3}
               value={topic}
               disabled={!settings?.canEditTopic}
-              placeholder={isTeam ? "À quoi sert cette équipe ?" : "À quoi sert ce canal ?"}
+              placeholder={isTeam ? "À quoi sert cette équipe ?" : "À quoi sert ce canal ?"}
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
@@ -977,6 +1089,7 @@ const THEMES: { id: ThemeChoice; name: string }[] = [
 /** Apparence : thème clair, sombre ou celui du système, propre à cet appareil. */
 export function AppearanceDialog() {
   const [choice, setChoice] = useState(themeChoice);
+  const emoticons = useStore((s) => s.emoticons);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1006,9 +1119,20 @@ export function AppearanceDialog() {
             ))}
           </div>
           <p className="field-hint" style={{ margin: 0 }}>
-            « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
+            « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
             y compris quand il change au fil de la journée.
           </p>
+          <label className={`choice${emoticons ? " on" : ""}`}>
+            <input type="checkbox" checked={emoticons} onChange={(e) => setEmoticons(e.target.checked)} />
+            <span>
+              <span className="choice-title">Transformer les émoticônes en emojis</span>
+              <span className="choice-desc">
+                <kbd>:)</kbd> devient 🙂 dès l’espace qui suit. De même <kbd>:(</kbd> <kbd>;)</kbd> <kbd>:D</kbd>{" "}
+                <kbd>:P</kbd> <kbd>8)</kbd> <kbd>{"<3"}</kbd> et <kbd>:'(</kbd>. Pour garder le texte tapé, effacez juste
+                après.
+              </span>
+            </span>
+          </label>
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-primary" onClick={closeModal}>
               Terminé
@@ -1100,26 +1224,26 @@ export function NotificationsDialog() {
             />
             <span>
               <span className="choice-title">Montrer le texte des messages</span>
-              <span className="choice-desc">Sinon, seulement leur auteur : utile en réunion ou en partage d’écran.</span>
+              <span className="choice-desc">Sinon, seulement leur auteur : utile en réunion ou en partage d’écran.</span>
             </span>
           </label>
           <div className="note">
             <span>
-              Vos réglages Tchap s’appliquent aussi : un canal en sourdine reste silencieux, un canal réglé sur « Tous
+              Vos réglages Tchap s’appliquent aussi : un canal en sourdine reste silencieux, un canal réglé sur « Tous
               les messages » prévient à chaque message.
             </span>
           </div>
           {IS_MOBILE ? (
             <div className="note">
               <span>
-                Sur téléphone, Alpaga prévient tant qu’il est ouvert ou vient de passer en arrière-plan : les
+                Sur téléphone, Alpaga prévient tant qu’il est ouvert ou vient de passer en arrière-plan : les
                 notifications app fermée ne sont pas encore disponibles.
               </span>
             </div>
           ) : (
             <div className="note">
               <span>
-                Fermer la fenêtre ne quitte pas Alpaga. Pour le quitter :{" "}
+                Fermer la fenêtre ne quitte pas Alpaga. Pour le quitter :{" "}
                 {IS_MAC
                   ? "menu Alpaga, puis « Quitter Alpaga » (⌘Q)."
                   : "clic droit sur son icône près de l’horloge, puis « Quitter Alpaga »."}
@@ -1131,7 +1255,7 @@ export function NotificationsDialog() {
             <p className="field-hint" style={{ margin: 0 }}>
               {mode === "demo"
                 ? "En démo, aucune notification n’est envoyée."
-                : `Rien ne s’affiche ? Autorisez Alpaga dans ${settingsPath}.`}
+                : `Rien ne s’affiche ? Autorisez Alpaga dans ${settingsPath}.`}
             </p>
           )}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
@@ -1283,7 +1407,7 @@ export function AccountDialog() {
   return (
     <Overlay label="Mon compte" top={56}>
       <div className="dialog">
-        <DialogHead title="Mon compte" sub={mode === "demo" ? "Mode démo : données fictives" : "Votre profil Tchap"} />
+        <DialogHead title="Mon compte" sub={mode === "demo" ? "Mode démo : données fictives" : "Votre profil Tchap"} />
         <div className="dialog-body">
           {photo ? (
             <AvatarCropper
@@ -1367,10 +1491,10 @@ export function AccountDialog() {
                   onChange={(e) => toggleRedList(e.target.checked)}
                 />
                 <span>
-                  <span className="choice-title">Liste rouge : ne pas apparaître dans l’annuaire</span>
+                  <span className="choice-title">Liste rouge : ne pas apparaître dans l’annuaire</span>
                   <span className="choice-desc">
                     {account.redList === null
-                      ? "Réglage illisible pour le moment : réessayez plus tard."
+                      ? "Réglage illisible pour le moment : réessayez plus tard."
                       : "Les autres utilisateurs de Tchap ne vous trouveront plus en cherchant votre nom."}
                   </span>
                 </span>
@@ -1412,7 +1536,7 @@ export function AccountDialog() {
             <section className="account-section">
               <h3>Signature mail</h3>
               <p className="field-hint account-lead">
-                À coller dans la signature de votre messagerie : vos correspondants vous écrivent sur Tchap d’un clic.
+                À coller dans la signature de votre messagerie : vos correspondants vous écrivent sur Tchap d’un clic.
               </p>
               <div
                 ref={preview}
@@ -1462,7 +1586,7 @@ export function Modals() {
 // ---------------------------------------------------------------- à propos
 
 const SITE = "https://socialgouv-opensource.github.io/alpaga-website/";
-const VERSIONS = "https://github.com/SocialGouv-OpenSource/alpaga-website/releases";
+const VERSIONS = "https://github.com/SocialGouv-OpenSource/alpaga/releases";
 
 /** À propos d’Alpaga : la mascotte, la version, le site public. */
 function AboutDialog() {
@@ -1482,10 +1606,10 @@ function AboutDialog() {
         <h2>Alpaga</h2>
         <p className="about-version">Version {version}</p>
         <p className="about-text">
-          Client {IS_MOBILE ? "mobile" : "de bureau"} pour Tchap, organisé comme Mattermost : des équipes, des canaux et
+          Client {IS_MOBILE ? "mobile" : "de bureau"} pour Tchap, organisé comme Mattermost : des équipes, des canaux et
           des fils de discussion.
         </p>
-        <p className="about-note">Application non officielle : Alpaga n’est édité ni par la DINUM ni par l’équipe Tchap.</p>
+        <p className="about-note">Application non officielle : Alpaga n’est édité ni par la DINUM ni par l’équipe Tchap.</p>
         <div className="about-links">
           <button type="button" className="btn btn-secondary" onClick={() => openExternal(SITE)}>
             Site d’Alpaga
@@ -1580,7 +1704,7 @@ export function NewMessageDialog() {
                       )}
                     </div>
                     <div className="browse-info ellipsis">
-                      {personInfo(p, "Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail")}
+                      {personInfo(p, "Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail")}
                     </div>
                   </div>
                   {p.userId && (
@@ -1695,7 +1819,7 @@ export function DeleteSectionDialog() {
   return (
     <Overlay label="Supprimer la section" top={56}>
       <div className="dialog">
-        <DialogHead title="Supprimer la section ?" sub={section?.name ?? ""} />
+        <DialogHead title="Supprimer la section ?" sub={section?.name ?? ""} />
         <div className="dialog-body">
           <p style={{ margin: 0 }}>
             Ses canaux retournent dans Canaux, et ses messages directs dans Messages directs. La section disparaît
@@ -1739,13 +1863,13 @@ export function DeleteMessageDialog() {
         <div className="dialog-head">
           <div style={{ flex: 1, minWidth: 0 }}>
             <h2 id={`${id}-title`}>
-              {target.own ? "Supprimer le message ?" : `Supprimer le message de ${target.senderName} ?`}
+              {target.own ? "Supprimer le message ?" : `Supprimer le message de ${target.senderName} ?`}
             </h2>
           </div>
         </div>
         <div className="dialog-body">
           <p id={`${id}-text`}>
-            Il sera remplacé par « Message supprimé » pour tous les membres du canal, sur Tchap aussi. Vous ne pourrez
+            Il sera remplacé par « Message supprimé » pour tous les membres du canal, sur Tchap aussi. Vous ne pourrez
             pas le récupérer.
           </p>
           <blockquote className="confirm-quote">
@@ -1850,7 +1974,7 @@ export function VisioDialog() {
               <ServiceMark service={visio.suite?.service ?? null} size={36} />
               <div className="link-card-text">
                 <div className="link-card-title ellipsis">Salle {room}</div>
-                <div className="link-card-sub">Épinglée : chacun la rejoint depuis l’en-tête.</div>
+                <div className="link-card-sub">Épinglée : chacun la rejoint depuis l’en-tête.</div>
               </div>
               <button type="button" className="btn btn-sm btn-primary" onClick={() => openExternal(visio.href)}>
                 Rejoindre
@@ -1868,8 +1992,8 @@ export function VisioDialog() {
             <p style={{ margin: 0 }}>Pour changer de salle, collez le lien d’une autre.</p>
           ) : (
             <p style={{ margin: 0 }}>
-              Un bouton « Rejoindre la visio » apparaîtra en haut de {where}, pour tous ses membres. Le lien est aussi
-              envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
+              Un bouton « Rejoindre la visio » apparaîtra en haut de {where}, pour tous ses membres. Le lien est aussi
+              envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
             </p>
           )}
           <div>
@@ -1890,7 +2014,7 @@ export function VisioDialog() {
               <p className="row-error">Ce n’est pas un lien de salle Visio (visio.numerique.gouv.fr/abc-defg-hij).</p>
             ) : (
               <p className="field-hint">
-                Pas encore de salle ?{" "}
+                Pas encore de salle ?{" "}
                 <button type="button" className="btn-link" onClick={() => openExternal(VISIO_HOME)}>
                   Créez-la sur Visio
                 </button>{" "}
@@ -1950,7 +2074,7 @@ export function BookmarkDialog() {
           {mayPin ? (
             <p style={{ margin: 0 }}>
               Le lien apparaîtra sous l’en-tête de {where}, pour tous ses membres. Il est aussi envoyé dans la
-              conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
+              conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
             </p>
           ) : (
             <PinRightsNote where={where} what="un signet" />
@@ -1979,7 +2103,7 @@ export function BookmarkDialog() {
               </p>
             ) : (
               <p className="field-hint">
-                Un document à créer ?{" "}
+                Un document à créer ?{" "}
                 {SUITE.filter((s) => s.id === "docs" || s.id === "grist").map((s, i) => (
                   <span key={s.id}>
                     {i > 0 && " ou "}
@@ -1988,7 +2112,7 @@ export function BookmarkDialog() {
                     </button>
                   </span>
                 ))}{" "}
-                s’ouvrent dans votre navigateur : copiez ensuite le lien du document ici.
+                s’ouvrent dans votre navigateur : copiez ensuite le lien du document ici.
               </p>
             )}
           </div>
@@ -2002,7 +2126,7 @@ export function BookmarkDialog() {
               value={title}
               maxLength={80}
               autoComplete="off"
-              placeholder={service ? service.item : "Ex. : Compte rendu des réunions"}
+              placeholder={service ? service.item : "Ex. : Compte rendu des réunions"}
               onChange={(e) => setTitle(e.target.value)}
             />
           </div>

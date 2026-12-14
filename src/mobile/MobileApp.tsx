@@ -2,7 +2,7 @@
 // Même moteur et même magasin que le bureau ; les fenêtres (inviter, paramètres,
 // compte…) sont celles du bureau, affichées en plein écran.
 
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Announcer } from "../components/Announcer";
 import { Modals } from "../components/Dialogs";
 import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
@@ -26,9 +26,9 @@ import {
 } from "../lib/store";
 import { AccountTab, MentionsTab, SearchTab, ThreadsTab } from "./Tabs";
 import { ChannelScreen } from "./ChannelScreen";
-import { Home } from "./Home";
+import { Home, TeamDrawer } from "./Home";
 import { IconChats } from "./icons";
-import { closeSheet, getNav, openSheet, setTab, useNav, type Tab } from "./nav";
+import { closeSheet, closeTeams, getNav, openSheet, setTab, useNav, type Tab } from "./nav";
 import { ActionSheet } from "./Sheets";
 import icone from "./mascotte/icone.webp";
 import "./mobile.css";
@@ -118,16 +118,18 @@ function useResumeRead() {
 function useDepth(): number {
   const tab = useNav((n) => n.tab);
   const sheet = useNav((n) => n.sheet);
+  const teams = useNav((n) => n.teams);
   const channelOpen = useStore((s) => s.channelId !== null);
   const layer = useStore((s) => isLayer(s.rhs));
   const modal = useStore((s) => s.modal !== null || s.showRecovery);
-  return [tab !== "home", channelOpen, layer, modal, sheet !== null].filter(Boolean).length;
+  return [tab !== "home", channelOpen, layer, modal, sheet !== null, teams].filter(Boolean).length;
 }
 
 /** Ferme la couche du dessus (bouton Retour d’Android, geste retour). */
 function closeTop() {
   const s = getState();
   if (getNav().sheet) closeSheet();
+  else if (getNav().teams) closeTeams();
   else if (s.showRecovery) setState({ showRecovery: false });
   else if (s.modal) closeModal();
   else if (isLayer(s.rhs)) closeRhs();
@@ -256,7 +258,7 @@ function useLongPress() {
 
 /** Fil, membres, enregistrés : pleine page par-dessus le reste. Recherche et mentions sont des onglets. */
 function isLayer(rhs: ReturnType<typeof getState>["rhs"]) {
-  return rhs !== null && rhs.kind !== "search" && rhs.kind !== "mentions";
+  return rhs !== null && rhs.kind !== "search";
 }
 
 function Toast() {
@@ -369,7 +371,7 @@ function RhsLayer() {
 const TAB_TITLES: Record<Tab, string> = {
   home: "Canaux",
   threads: "Fils de discussion",
-  mentions: "Mentions récentes",
+  mentions: "Mentions",
   search: "Recherche",
   account: "Compte",
 };
@@ -391,10 +393,30 @@ function usePageTitle() {
   }, [screen]);
 }
 
+/**
+ * Les onglets n’ont plus de bandeau en haut (#270) : un filet sépare leur titre de la
+ * liste dès qu’elle défile, comme sur iOS et Android. Ce qui défile porte `data-scrolled` ;
+ * la liste d’un autre onglet arrive sans.
+ */
+function useScrolledMark() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const page = ref.current;
+    if (!page) return;
+    const onScroll = (e: Event) => {
+      if (e.target instanceof HTMLElement) e.target.toggleAttribute("data-scrolled", e.target.scrollTop > 0);
+    };
+    page.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => page.removeEventListener("scroll", onScroll, { capture: true });
+  }, []);
+  return ref;
+}
+
 function Shell() {
   const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
   const layer = useStore((s) => isLayer(s.rhs));
   const depth = useDepth();
+  const page = useScrolledMark();
   useBackButton(depth);
   useLongPress();
   // Un écran recouvert par un autre devient inerte : le lecteur d’écran ne lit
@@ -405,7 +427,7 @@ function Shell() {
       {/* Un seul main, autour des écrans empilés (RGAA 9.2) : celui du dessus est le seul
           lisible, les autres sont inertes. Les onglets, dessous, restent hors du main. */}
       <main className="m-main">
-        <div className="m-page" inert={covered}>
+        <div className="m-page" ref={page} inert={covered}>
           <TabPage />
         </div>
         {channel && <ChannelScreen key={channel.id} c={channel} covered={layer} />}
@@ -414,6 +436,7 @@ function Shell() {
       <TabBar covered={covered} />
       <Modals />
       <RecoveryDialog />
+      <TeamDrawer />
       <ActionSheet />
       <Toast />
       <Announcer />

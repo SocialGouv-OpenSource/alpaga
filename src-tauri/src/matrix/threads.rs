@@ -22,7 +22,6 @@ use matrix_sdk::{
     },
 };
 use serde::Serialize;
-use tauri::Emitter;
 
 use super::{
     Arc, Client, Context, Duration, EventId, HashMap, HashSet, Instant, ListThreadsOptions, MatrixService, MessageType,
@@ -255,7 +254,7 @@ impl MatrixService {
             Some(user) => Some(self.person(room, &user).await.0),
             None => None,
         };
-        let latest_ts = latest.as_ref().and_then(TimelineEvent::timestamp).map(|ts| u64::from(ts.0));
+        let latest_ts = latest.as_ref().and_then(reply_ts).map(|ts| u64::from(ts.0));
         let unread = unread_by_receipts(room, own, &event_id, latest.as_ref()).await;
         Some(ParticipatedThread {
             room_id: room.room_id().to_string(),
@@ -337,6 +336,16 @@ fn root_content(raw: &Raw<AnySyncTimelineEvent>) -> (&'static str, String) {
     }
 }
 
+/// Heure de la dernière réponse d'un fil, jointe à sa racine par le serveur.
+/// Pas `TimelineEvent::timestamp` : pour une réponse jointe, matrix-sdk 0.20
+/// la plafonne à l'heure de la racine, toujours plus ancienne (#293). On la
+/// relit dans l'événement, plafonnée à l'heure actuelle contre les heures
+/// venues du futur.
+fn reply_ts(latest: &TimelineEvent) -> Option<MilliSecondsSinceUnixEpoch> {
+    let ts: MilliSecondsSinceUnixEpoch = latest.raw().get_field("origin_server_ts").ok().flatten()?;
+    Some(ts.min(MilliSecondsSinceUnixEpoch::now()))
+}
+
 /// Le fil a des réponses plus récentes que le dernier accusé de lecture connu,
 /// propre au fil ou commun au salon. Sans accusé connu, ou si la dernière
 /// réponse est de soi, le fil passe pour lu : mieux vaut une pastille de moins
@@ -346,7 +355,7 @@ async fn unread_by_receipts(room: &Room, own: &UserId, root: &EventId, latest: O
     if latest.sender().is_some_and(|sender| sender.as_str() == own.as_str()) {
         return false;
     }
-    let Some(latest_ts) = latest.timestamp() else { return false };
+    let Some(latest_ts) = reply_ts(latest) else { return false };
     let mut newest: Option<MilliSecondsSinceUnixEpoch> = None;
     for thread in [ReceiptThread::Thread(root.to_owned()), ReceiptThread::Unthreaded] {
         for kind in [ReceiptKind::Read, ReceiptKind::ReadPrivate] {
@@ -425,6 +434,21 @@ mod tests {
         assert_eq!(order, ["$new", "$root", "$old"]);
         cache.clear();
         assert!(cache.items().is_empty());
+    }
+
+    #[test]
+    fn reply_time_from_the_reply_itself() {
+        let root = |at: u64| {
+            TimelineEvent::from_plaintext(raw(&format!(
+                r#"{{"type":"m.room.message","event_id":"$racine","sender":"@autre:example.org","origin_server_ts":10,"content":{{"msgtype":"m.text","body":"Question"}},"unsigned":{{"m.relations":{{"m.thread":{{"count":1,"current_user_participated":true,"latest_event":{{"type":"m.room.message","event_id":"$reponse","sender":"@autre:example.org","origin_server_ts":{at},"content":{{"msgtype":"m.text","body":"Réponse"}}}}}}}}}}}}"#
+            )))
+        };
+        let reply = |at: u64| root(at).bundled_latest_thread_event().unwrap();
+        // La réponse vient après la racine : son heure à elle.
+        assert_eq!(reply_ts(&reply(30)).map(|ts| u64::from(ts.0)), Some(30));
+        // Une heure venue du futur s'arrête à l'heure actuelle.
+        let future = reply_ts(&reply(4_000_000_000_000)).unwrap();
+        assert!(future <= MilliSecondsSinceUnixEpoch::now());
     }
 
     #[test]

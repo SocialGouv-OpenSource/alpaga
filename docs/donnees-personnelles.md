@@ -26,7 +26,7 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 | Donnée | Où | Protection | Effacée |
 | --- | --- | --- | --- |
 | Session : adresse du serveur, identifiants du compte et de l’appareil, jetons d’accès, phrase de passe de la base locale | Trousseau (Mac, iPhone), gestionnaire d’identification (Windows), fichier du dossier privé de l’app (Android) | Celle du système. Sur Android, le fichier est chiffré par une clé du Keystore | À la déconnexion |
-| Base locale du SDK : salons, membres, messages reçus, clés de chiffrement, avatars | Dossier de données de l’app | Contenus chiffrés, mais pas la structure des fichiers | À la déconnexion |
+| Base locale du SDK : salons, membres, messages reçus, clés de chiffrement, avatars | Dossier de données de l’app. Sur iPhone, dossier du groupe d’apps, que l’extension de notification lit aussi pour déchiffrer les messages (#124) | Contenus chiffrés, mais pas la structure des fichiers | À la déconnexion |
 | Messages enregistrés : texte, auteur, salon | Stockage local de la WebView | Aucune | Restent après la déconnexion (#101) |
 | Avatars affichés | Cache disque de la WebView | Aucune | Restent après la déconnexion (#148) |
 | Réglages : thème, dernier serveur choisi, sections repliées, filtre des fils | Stockage local de la WebView | Aucune | Restent après la déconnexion (#148) |
@@ -38,7 +38,7 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 ### Sauvegardes
 
 - **Android** : rien de l’app n’entre dans les sauvegardes, ni dans les transferts vers un autre téléphone.
-- **iPhone** : rien n’est exclu des sauvegardes, iCloud ou sur ordinateur. Elles contiennent la base locale, le stockage de la WebView et la session : l’élément du trousseau n’est pas réservé à l’appareil. Une sauvegarde restaurée sur un autre iPhone peut donc y rouvrir la session (#198).
+- **iPhone** : la base locale (dossier `stores`) est exclue des sauvegardes, iCloud ou sur ordinateur (#198). La session reste dans le trousseau, réservée à cet iPhone (#124) : elle ne passe sur aucun autre appareil, même par une sauvegarde restaurée. Sur un nouvel iPhone, il faut se reconnecter. Le stockage de la WebView, messages enregistrés compris, entre encore dans les sauvegardes.
 - **Mac** : si Time Machine est actif, il sauvegarde le dossier de données (contenus chiffrés) et celui de la WebView, messages enregistrés compris.
 - **Windows** : Alpaga ne prévoit rien. Tout dépend des sauvegardes du poste.
 
@@ -104,7 +104,7 @@ L’abonnement demande au serveur le format `event_id_only`. Le serveur n’envo
 
 - Les messages enregistrés sont gardés en clair, même après la déconnexion (#101).
 - Après la déconnexion, la WebView garde aussi les avatars en cache et les réglages (#148).
-- Sur iPhone, la session et la base locale entrent dans les sauvegardes (#198).
+- Sur iPhone, le stockage de la WebView, messages enregistrés compris, entre dans les sauvegardes.
 - La base locale chiffre les contenus, pas le fichier entier.
 - Par défaut, les notifications montrent le début du message, qui reste dans le centre de notifications du système. Le réglage « Montrer le texte des messages », dans la fenêtre Notifications, l’enlève.
 
@@ -119,7 +119,7 @@ Relevé dans le code le 2026-12-13 :
 - notifications : `src-tauri/src/notifications.rs` ;
 - sauvegardes :
   - Android : `res/xml` du projet Android ;
-  - iOS : l’élément du trousseau est créé sans classe d’accès (`keyring`, puis `security-framework`) ;
+  - iOS : classe d’accès de l’élément du trousseau, réservé à l’appareil (`src-tauri/src/storage.rs`), et exclusion du dossier `stores` (`src-tauri/src/backup.rs`) ;
 - passerelle : `push-gateway/` et `src-tauri/src/push.rs` de #54. Pour les journaux de Cloudflare, sa documentation.
 
 Aucun essai automatique ne vérifie ces points. Il faut relire cette page à chaque changement de dépendance, de CSP ou d’appel réseau.

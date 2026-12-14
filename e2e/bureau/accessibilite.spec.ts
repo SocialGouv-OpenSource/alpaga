@@ -175,7 +175,7 @@ test.describe("fenêtres ouvertes au clavier : focus dedans, gardé, rendu à la
     await ouvrirDemo(page, depart);
     await saisie(page).focus();
     await page.keyboard.press("ControlOrMeta+k");
-    const fenetre = page.getByRole("dialog", { name: "Aller à un canal, une personne ou une équipe" });
+    const fenetre = page.getByRole("dialog", { name: "Aller à ou rechercher" });
     await expect(fenetre).toBeVisible();
     await expect(fenetre.getByRole("combobox")).toBeFocused();
     expect(await sansNom(fenetre)).toEqual([]);
@@ -325,9 +325,8 @@ test.describe("menus ouverts au clavier", () => {
 test.describe("panneau de droite ouvert au clavier : focus dedans, rendu à la fermeture", () => {
   const PANNEAUX: [string, (page: Page) => Locator][] = [
     ["Membres", (page) => page.getByRole("button", { name: /^Membres du canal/ })],
-    ["Recherche", (page) => page.getByRole("button", { name: "Rechercher dans les messages", exact: true })],
     ["Fil de discussion", (page) => page.getByRole("button", { name: "Répondre dans le fil" }).first()],
-    ["Mentions récentes", (page) => canaux(page).getByRole("button", { name: /^Mentions/ })],
+    ["Mentions", (page) => canaux(page).getByRole("button", { name: /^Mentions/ })],
     ["Messages enregistrés", (page) => canaux(page).getByRole("button", { name: "Enregistrés", exact: true })],
   ];
 
@@ -353,23 +352,28 @@ test.describe("recherche", () => {
     depart,
   }) => {
     await ouvrirDemo(page, depart);
-    await page.getByRole("button", { name: "Rechercher dans les messages", exact: true }).click();
+    // « Aller à ou rechercher », puis ⌘ Entrée : le panneau, le champ rempli (#178).
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.keyboard.type("migration");
+    await page.keyboard.press("ControlOrMeta+Enter");
     const panneau = page.getByRole("complementary", { name: "Recherche" });
     const annonce = panneau.getByRole("status");
     await expect(annonce).toBeAttached();
-    await expect(annonce).toHaveText("Tapez au moins deux caractères");
-    await page.keyboard.type("migration");
-    await expect(annonce).toHaveText(/^\d+ résultats?$/);
+    await expect(panneau.getByRole("searchbox")).toBeFocused();
+    expect(await sansNom(panneau)).toEqual([]);
+    await expect(annonce).toHaveText(/^\d+ messages?$/);
     const n = await panneau.locator(".result").count();
     expect(n).toBeGreaterThan(0);
-    await expect(annonce).toHaveText(`${n} ${n > 1 ? "résultats" : "résultat"}`);
+    await expect(annonce).toHaveText(`${n} ${n > 1 ? "messages" : "message"}`);
+    await panneau.getByRole("searchbox").fill("m");
+    await expect(annonce).toHaveText("Tapez au moins deux caractères");
     await page.keyboard.type("zzz");
-    await expect(annonce).toHaveText("Aucun résultat");
+    await expect(annonce).toHaveText("Aucun message");
     // Une autre recherche, le même nombre : la région se vide à la frappe, puis le
     // redit. Sans cela, rien ne changerait, et rien ne serait annoncé.
     await page.keyboard.type("q");
     await expect(annonce).toHaveText("");
-    await expect(annonce).toHaveText("Aucun résultat");
+    await expect(annonce).toHaveText("Aucun message");
   });
 });
 
@@ -398,8 +402,9 @@ test.describe("structure (#194)", () => {
     await expect(messages.first().getByRole("listitem").first()).toBeVisible();
     expect(await listesMalFormees(page), "canal ouvert").toEqual([]);
 
-    await page.getByRole("button", { name: "Rechercher dans les messages", exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+k");
     await page.keyboard.type("migration");
+    await page.keyboard.press("ControlOrMeta+Enter");
     const recherche = page.getByRole("complementary", { name: "Recherche" });
     await expect(recherche.getByRole("list").getByRole("listitem")).toHaveCount(await recherche.locator(".result").count());
     expect(await listesMalFormees(page), "recherche").toEqual([]);
