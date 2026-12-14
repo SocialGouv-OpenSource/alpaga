@@ -1,6 +1,7 @@
 // Textes pour les lecteurs d’écran : ce que les pastilles, les icônes et les
 // messages qui arrivent disent à l’œil (RGAA 1.1, 7.5 et 11).
 
+import { attachmentName } from "./attachments";
 import { plainPreview, plural } from "./format";
 import type { Channel, Message } from "./types";
 
@@ -119,7 +120,7 @@ export function arrivalText(m: Message, place: string): string {
     case "audio":
       return `${intro} : un message audio`;
     case "file":
-      return `${intro} : fichier ${m.attachment?.name ?? m.body}`;
+      return `${intro} : fichier ${attachmentName(m.attachment?.name ?? m.body)}`;
     case "utd":
       return `${intro} : message chiffré, illisible pour l’instant`;
     case "emote":

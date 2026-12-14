@@ -138,6 +138,32 @@ async fn media_scan(service: Service<'_>, event_id: String) -> Result<matrix::an
     service.inner().clone().media_scan(event_id).await.map_err(fail)
 }
 
+/// Image entière d'un message, après le feu vert de l'antivirus, pour la
+/// copier dans le presse-papiers. Octets bruts : la page reçoit un ArrayBuffer.
+#[tauri::command]
+async fn media_image(service: Service<'_>, event_id: String) -> Result<tauri::ipc::Response, String> {
+    service.inner().clone().message_image(&event_id, true).await.map(tauri::ipc::Response::new).map_err(fail)
+}
+
+/// Enregistre la pièce jointe d'un message dans Téléchargements, après le feu
+/// vert de l'antivirus ; rend le nom du fichier écrit.
+#[tauri::command]
+async fn media_save(service: Service<'_>, event_id: String) -> Result<String, String> {
+    service.inner().clone().media_save(event_id).await.map_err(fail)
+}
+
+/// Montre dans son dossier le fichier enregistré pour ce message. L'appel attend
+/// le Finder, l'Explorateur ou D-Bus : il passe hors du fil principal, comme la
+/// commande d'opener.
+#[tauri::command]
+async fn media_reveal(service: Service<'_>, event_id: String) -> Result<(), String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.media_reveal(event_id))
+        .await
+        .map_err(|e| fail(e.into()))?
+        .map_err(fail)
+}
+
 #[tauri::command]
 async fn mark_read(service: Service<'_>, room_id: String, thread_root: Option<String>) -> Result<(), String> {
     service.inner().clone().mark_read(room_id, thread_root).await.map_err(fail)
@@ -514,6 +540,9 @@ pub fn run() {
             send_message,
             toggle_reaction,
             media_scan,
+            media_image,
+            media_save,
+            media_reveal,
             mark_read,
             pin_link,
             set_pinned,

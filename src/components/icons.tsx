@@ -369,6 +369,14 @@ export const IconPin = ({ size }: P) => (
     <path d="M12 13v8" />
   </Icon>
 );
+/** Télécharger : une flèche vers un plateau. */
+export const IconDownload = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M12 4v11" />
+    <path d="m7 10 5 5 5-5" />
+    <path d="M5 20h14" />
+  </Icon>
+);
 /** « Gaufre » : le menu des services de La Suite numérique. */
 export const IconWaffle = ({ size = 20 }: P) => (
   <Icon size={size} width={0}>

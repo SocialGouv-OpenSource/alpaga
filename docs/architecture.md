@@ -38,14 +38,14 @@ flowchart LR
 | `matrix/sending.rs` | Après une coupure : la synchronisation repart, sans boucler si le serveur la refuse, et les files d’envoi en pause sont relancées. |
 | `matrix/http.rs` | Client HTTP du SDK, plus des pings HTTP/2 : une connexion morte après une veille est fermée en moins de 30 s, au lieu de bloquer les requêtes plusieurs minutes (#253). |
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
-| `matrix/antivirus.rs` | Pièces jointes reçues : l’antivirus de Tchap (proxy `/_matrix/media_proxy/unstable/`) rend son verdict avant tout téléchargement. Les clés d’un fichier chiffré lui parviennent chiffrées pour lui seul. Seul un fichier déclaré sain est téléchargé et déchiffré par le SDK, qui le garde dans son cache chiffré. Les clés et les verdicts restent en mémoire, oubliés à la déconnexion. |
+| `matrix/antivirus.rs` | Pièces jointes reçues : l’antivirus de Tchap (proxy `/_matrix/media_proxy/unstable/`) rend son verdict avant tout téléchargement. Les clés d’un fichier chiffré lui parviennent chiffrées pour lui seul. Seul un fichier déclaré sain est téléchargé et déchiffré par le SDK, qui le garde dans son cache chiffré. Les clés et les verdicts restent en mémoire, oubliés à la déconnexion. Un fichier sain s’enregistre dans Téléchargements, sans écraser un fichier existant (#144). |
 | `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Le changement s’affiche aussitôt, puis part par la file d’envoi du salon ; le moteur attend la réponse du serveur. S’il refuse, la requête est annulée : le message redevient tel qu’il était, et l’interface affiche l’erreur. |
 | `matrix/saved.rs` | Messages enregistrés : la liste dans les données du compte (`fr.gouv.social.alpaga.saved_messages`, seulement les références), retrouvée sur tous les appareils ; le texte, l’auteur et la date chiffrés dans la base locale (`StoreCipher`, clé protégée par la phrase de passe de la session). |
 | `matrix/drafts.rs` | Brouillons des zones de saisie, un par canal et par fil : rangés par le SDK dans la base chiffrée du compte (`Room::save_composer_draft`), pour survivre à un redémarrage de la page ou de l’app. |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
 | `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows, Secret Service sous Linux (GNOME Keyring, KWallet) ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
 | `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). La pastille compte les mentions et les messages privés. Quand il ne reste que d’autres messages non lus, un point le dit, si le réglage compte tous les non-lus (par défaut) : « • » dans le Dock, alpaga à point dans la barre des menus, point sur le bouton de la barre des tâches (#358). |
-| `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur ; images des messages, après le feu vert de l’antivirus. La WebView n’en garde aucune (`no-store`). |
+| `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur ; images des messages (la vignette, ou l’image entière avec `?full`), après le feu vert de l’antivirus. La WebView n’en garde aucune (`no-store`). |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element web. |
 | `appearance.rs` | iPhone : la fenêtre suit le thème choisi dans Alpaga (`overrideUserInterfaceStyle` sur la fenêtre UIKit), barre d’état et clavier compris. Sans effet ailleurs ; Android règle sa barre d’état dans `MainActivity.kt`. |
 | `icons.rs` | Petites icônes dessinées à la volée (pastille de la barre des tâches de Windows, icône de la barre des menus du Mac). Bureau seulement. |
@@ -65,14 +65,14 @@ flowchart LR
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 60 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 63 :
 
 | Domaine | Commandes |
 | --- | --- |
 | Session | `session_state`, `rooms_snapshot`, `login`, `cancel_login`, `logout` |
 | Vérification et récupération | `recover`, `skip_recovery`, `verification_start`, `verification_confirm`, `verification_mismatch`, `verification_cancel` |
 | Conversation | `timeline_open`, `timeline_close`, `timeline_paginate`, `send_message`, `toggle_reaction`, `mark_read`, `set_active_room` |
-| Pièces jointes | `media_scan` |
+| Pièces jointes | `media_scan`, `media_image`, `media_save`, `media_reveal` |
 | Modifier et supprimer | `message_edit`, `message_redact`, `room_rights` |
 | Messages enregistrés | `saved_list`, `saved_add`, `saved_remove`, `saved_import` |
 | Brouillons | `draft_load`, `draft_save` |

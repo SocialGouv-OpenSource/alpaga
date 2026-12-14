@@ -33,8 +33,12 @@ export function createTauriBackend(): Backend {
     },
     // Même protocole : l’identifiant de l’événement commence par « $ », ce
     // qu’un nom de serveur ne fait jamais.
-    mediaSrc: (eventId) => (eventId.startsWith("$") ? convertFileSrc(eventId, "alpaga-media") : null),
+    mediaSrc: (eventId, full) =>
+      eventId.startsWith("$") ? convertFileSrc(eventId, "alpaga-media") + (full ? "?full" : "") : null,
     mediaScan: (eventId) => invoke<MediaVerdict>("media_scan", { eventId }),
+    mediaImage: (eventId) => invoke<ArrayBuffer>("media_image", { eventId }),
+    mediaSave: (eventId) => invoke<string>("media_save", { eventId }),
+    mediaReveal: (eventId) => invoke<void>("media_reveal", { eventId }),
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),
     login: (homeserver) => invoke("login", { homeserver }),

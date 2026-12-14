@@ -384,10 +384,19 @@ export interface Backend {
   readonly mode: "tauri" | "demo";
   /** Adresse d’image d’un avatar `mxc://` (vignette servie par le moteur). */
   avatarSrc(mxc: string): string | null;
-  /** Adresse de l’image d’un message, à demander après le feu vert de l’antivirus. */
-  mediaSrc(eventId: string): string | null;
+  /**
+   * Adresse de l’image d’un message, à demander après le feu vert de
+   * l’antivirus : sa vignette, ou l’image entière (`full`, visionneuse).
+   */
+  mediaSrc(eventId: string, full?: boolean): string | null;
   /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message affiché. */
   mediaScan(eventId: string): Promise<MediaVerdict>;
+  /** Image entière d’un message, après le feu vert de l’antivirus (copie). */
+  mediaImage(eventId: string): Promise<ArrayBuffer>;
+  /** Enregistre la pièce jointe d’un message dans Téléchargements ; rend le nom du fichier écrit. */
+  mediaSave(eventId: string): Promise<string>;
+  /** Montre dans son dossier le fichier enregistré pour ce message. */
+  mediaReveal(eventId: string): Promise<void>;
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;

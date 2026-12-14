@@ -8,7 +8,7 @@
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -51,6 +51,8 @@ struct Seen {
     session: Mutex<Option<StoredSession>>,
     /// Trousseau illisible (verrouillé, accès refusé).
     locked: AtomicBool,
+    /// Fichiers montrés dans leur dossier.
+    revealed: Mutex<Vec<PathBuf>>,
     /// Non-lus reçus par la pastille, dans l'ordre.
     badges: Mutex<Vec<Unread>>,
     /// Pastille bloquée, comme un fil principal occupé : elle attend qu'on la libère.
@@ -93,6 +95,15 @@ impl Host for FakeHost {
 
     fn clear_session(&self) {
         *self.seen.session.lock().unwrap() = None;
+    }
+
+    fn download_dir(&self) -> Result<PathBuf> {
+        Ok(self.root.join("Téléchargements"))
+    }
+
+    fn reveal(&self, path: &Path) -> Result<()> {
+        self.seen.revealed.lock().unwrap().push(path.to_owned());
+        Ok(())
     }
 
     fn set_badge(&self, unread: Unread) {
@@ -436,8 +447,9 @@ async fn jeton_refuse_par_le_serveur() {
 }
 
 /// Une pièce jointe passe par l'antivirus avant tout téléchargement : saine,
-/// elle est téléchargée une fois puis servie depuis le cache du SDK ;
-/// infectée, elle n'est jamais téléchargée. La déconnexion oublie tout.
+/// sa vignette et l'image entière sont téléchargées une fois, puis servies
+/// depuis le cache du SDK ; infectée, elle n'est jamais téléchargée. Un
+/// fichier n'est jamais servi comme image. La déconnexion oublie tout.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn piece_jointe_analysee_avant_tout_telechargement() {
     let server = MatrixMockServer::new().await;
@@ -464,6 +476,82 @@ async fn piece_jointe_analysee_avant_tout_telechargement() {
         .named("vignette téléchargée une fois")
         .mount(server.server())
         .await;
+    let full = b"\x89PNG\r\n\x1a\nimage entiere".to_vec();
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v1/media/download/example\.org/sain$"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(full.clone()))
+        .expect(1)
+        .named("image entière téléchargée une fois")
+        .mount(server.server())
+        .await;
+    Mock::given(path_regex(r"/media/.*/example\.org/virus"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"EICAR".to_vec()))
+        .expect(0)
+        .named("fichier infecté téléchargé")
+        .mount(server.server())
+        .await;
+    Mock::given(path_regex(r"example\.org/fichier"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"%PDF".to_vec()))
+        .expect(0)
+        .named("fichier demandé comme image")
+        .mount(server.server())
+        .await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    let antivirus = &bench.service.antivirus;
+    antivirus.remember_file("$sain:example.org", "mxc://example.org/sain", "sain.png", true);
+    antivirus.remember_file("$virus:example.org", "mxc://example.org/virus", "virus.png", true);
+    antivirus.remember_file("$fichier:example.org", "mxc://example.org/fichier", "fichier.pdf", false);
+    let service = &bench.service;
+
+    assert_eq!(service.media_scan("$sain:example.org".to_owned()).await.unwrap(), Verdict::Clean);
+    assert_eq!(service.message_image("$sain:example.org", false).await.unwrap(), image);
+    assert_eq!(service.message_image("$sain:example.org", false).await.unwrap(), image, "depuis le cache");
+    assert_eq!(service.message_image("$sain:example.org", true).await.unwrap(), full);
+    assert_eq!(service.message_image("$sain:example.org", true).await.unwrap(), full, "depuis le cache");
+    assert_eq!(service.media_scan("$virus:example.org".to_owned()).await.unwrap(), Verdict::Blocked);
+    assert!(service.message_image("$virus:example.org", false).await.is_err());
+    assert!(service.message_image("$virus:example.org", true).await.is_err());
+    assert!(service.message_image("$fichier:example.org", true).await.is_err(), "fichier servi comme image");
+    // Un message jamais affiché, ou un identifiant invalide : rien.
+    assert!(service.media_scan("$autre:example.org".to_owned()).await.is_err());
+    assert!(service.media_scan("pas-un-identifiant".to_owned()).await.is_err());
+
+    service.clone().logout().await.unwrap();
+    assert!(service.media_scan("$sain:example.org".to_owned()).await.is_err(), "pièce jointe oubliée");
+}
+
+/// Une pièce jointe saine s'enregistre dans Téléchargements, sans écraser un
+/// fichier existant ; une pièce jointe refusée, jamais. « Afficher dans le
+/// dossier » ne connaît que les fichiers enregistrés pendant la session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn piece_jointe_enregistree_dans_telechargements() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    server.mock_logout().ok().mount().await;
+    let scan = |media_id: &str| {
+        Mock::given(method("GET")).and(path(format!("/_matrix/media_proxy/unstable/scan/example.org/{media_id}")))
+    };
+    scan("rapport")
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "clean": true, "info": "File is clean" })))
+        .mount(server.server())
+        .await;
+    scan("virus")
+        .respond_with(
+            ResponseTemplate::new(403).set_body_json(json!({ "reason": "MCS_MEDIA_NOT_CLEAN", "info": "***VIRUS***" })),
+        )
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v1/media/download/example\.org/rapport$"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"%PDF-1.7 rapport".to_vec()))
+        .expect(1)
+        .named("fichier téléchargé une fois")
+        .mount(server.server())
+        .await;
     Mock::given(path_regex(r"/media/.*/example\.org/virus"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(b"EICAR".to_vec()))
         .expect(0)
@@ -474,21 +562,31 @@ async fn piece_jointe_analysee_avant_tout_telechargement() {
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
     bench.service.clone().restore().await;
-    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
-    let antivirus = &bench.service.antivirus;
-    antivirus.remember_file("$sain:example.org", "mxc://example.org/sain");
-    antivirus.remember_file("$virus:example.org", "mxc://example.org/virus");
     let service = &bench.service;
+    service.antivirus.remember_file(
+        "$rapport:example.org",
+        "mxc://example.org/rapport",
+        "../Rapport annuel.pdf",
+        false,
+    );
+    service.antivirus.remember_file("$virus:example.org", "mxc://example.org/virus", "facture.pdf", false);
+    let downloads = bench.root.join("Téléchargements");
 
-    assert_eq!(service.media_scan("$sain:example.org".to_owned()).await.unwrap(), Verdict::Clean);
-    assert_eq!(service.message_image("$sain:example.org").await.unwrap(), image);
-    assert_eq!(service.message_image("$sain:example.org").await.unwrap(), image, "depuis le cache");
-    assert_eq!(service.media_scan("$virus:example.org".to_owned()).await.unwrap(), Verdict::Blocked);
-    assert!(service.message_image("$virus:example.org").await.is_err());
-    // Un message jamais affiché, ou un identifiant invalide : rien.
-    assert!(service.media_scan("$autre:example.org".to_owned()).await.is_err());
-    assert!(service.media_scan("pas-un-identifiant".to_owned()).await.is_err());
+    // Le nom perd son chemin ; le second enregistrement n'écrase pas le premier
+    // (et le fichier vient alors du cache du SDK).
+    assert_eq!(service.media_save("$rapport:example.org".to_owned()).await.unwrap(), "Rapport annuel.pdf");
+    assert_eq!(service.media_save("$rapport:example.org".to_owned()).await.unwrap(), "Rapport annuel (1).pdf");
+    assert_eq!(fs::read(downloads.join("Rapport annuel.pdf")).unwrap(), b"%PDF-1.7 rapport");
+    assert_eq!(fs::read(downloads.join("Rapport annuel (1).pdf")).unwrap(), b"%PDF-1.7 rapport");
+    assert!(!bench.root.join("Rapport annuel.pdf").exists(), "écrit hors de Téléchargements");
+    // Refusé par l'antivirus : rien de téléchargé, rien d'écrit.
+    assert!(service.media_save("$virus:example.org".to_owned()).await.is_err());
+    assert!(!downloads.join("facture.pdf").exists());
+    // « Afficher dans le dossier » : le dernier fichier enregistré pour ce message.
+    service.media_reveal("$rapport:example.org".to_owned()).unwrap();
+    assert_eq!(*bench.seen.revealed.lock().unwrap(), vec![downloads.join("Rapport annuel (1).pdf")]);
+    assert!(service.media_reveal("$virus:example.org".to_owned()).is_err());
 
     service.clone().logout().await.unwrap();
-    assert!(service.media_scan("$sain:example.org".to_owned()).await.is_err(), "pièce jointe oubliée");
+    assert!(service.media_reveal("$rapport:example.org".to_owned()).is_err(), "chemin oublié");
 }
