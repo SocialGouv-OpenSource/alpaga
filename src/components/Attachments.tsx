@@ -29,6 +29,7 @@ import {
   type Viewing,
 } from "../lib/store";
 import type { Attachment, Message } from "../lib/types";
+import { KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { useViewerGestures } from "../mobile/zoom";
 import { IconAlert, IconClose, IconCopy, IconDownload, IconFile } from "./icons";
@@ -249,8 +250,10 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
           <strong className="ellipsis">{name}</strong>
           <span className="ellipsis">{meta}</span>
         </div>
-        {/* Téléphone : pas encore d’enregistrement ni de partage (#336, point 2). */}
-        {!IS_MOBILE && (
+        {/* Téléphone : enregistrer (Android) et partager, par le système (#336). */}
+        {IS_MOBILE ? (
+          <KeepButtons eventId={eventId} />
+        ) : (
           <button
             type="button"
             className="icon-btn"
@@ -332,6 +335,7 @@ function FileCard({
           )}
         </span>
       </span>
+      {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} />}
       {scan === "clean" && !IS_MOBILE && (
         <button
           type="button"

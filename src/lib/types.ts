@@ -397,6 +397,13 @@ export interface Backend {
   mediaSave(eventId: string): Promise<string>;
   /** Montre dans son dossier le fichier enregistré pour ce message. */
   mediaReveal(eventId: string): Promise<void>;
+  /**
+   * Téléphone : copie déchiffrée de la pièce jointe d’un message, que le système partage
+   * ou enregistre (#336) ; rend son chemin. Elle remplace la précédente.
+   */
+  mediaExport(eventId: string): Promise<string>;
+  /** iPhone : la feuille de partage d’iOS pour la pièce jointe d’un message (#336). */
+  mediaShare(eventId: string): Promise<void>;
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;

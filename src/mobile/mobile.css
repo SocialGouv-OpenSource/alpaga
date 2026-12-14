@@ -1378,3 +1378,16 @@ html.mobile .m-page .m-panel-tab .rhs-sub {
 .m-page .m-head-teams .m-rail-dot {
   box-shadow: 0 0 0 2px var(--bg);
 }
+
+/* Pièces jointes (#336) : « Enregistrer dans Téléchargements » (Android), « Partager » et
+   « Fermer », dans la barre de la visionneuse et sur la carte d’un fichier, en cibles de
+   44 × 44 au doigt. */
+html.mobile .viewer-bar .icon-btn,
+html.mobile .attachment .icon-btn {
+  width: 44px;
+  height: 44px;
+}
+html.mobile .attachment {
+  padding-right: 2px;
+  gap: 8px;
+}

@@ -709,6 +709,16 @@ export function createDemoBackend(): Backend {
         setTimeout(() => resolve(n ? name.replace(/(\.[^.]*)?$/, ` (${n})$1`) : name), 500);
       }),
     mediaReveal: async () => {},
+    // Téléphone : un chemin du cache, comme le moteur ; la feuille du système n’existe pas ici.
+    mediaExport: (eventId) =>
+      new Promise((resolve, reject) => {
+        const name = DEMO_FILES[eventId];
+        if (!name) return reject(new Error("fichier bloqué par l’antivirus de Tchap"));
+        setTimeout(() => resolve(`/demo/cache/partage/${name}`), 300);
+      }),
+    mediaShare: async (eventId) => {
+      if (!DEMO_FILES[eventId]) throw new Error("fichier bloqué par l’antivirus de Tchap");
+    },
     mediaImage: async (eventId) => {
       if (eventId !== "$s1") throw new Error("cette pièce jointe n’est pas une image");
       return demoPlanJpeg();

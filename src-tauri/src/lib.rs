@@ -19,6 +19,8 @@ mod notifications;
 #[cfg(target_os = "ios")]
 mod refresh;
 mod sections;
+#[cfg(target_os = "ios")]
+mod share;
 mod storage;
 #[cfg(test)]
 mod typographie_tests;
@@ -90,7 +92,11 @@ async fn verification_cancel(service: Service<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn logout(service: Service<'_>) -> Result<(), String> {
+async fn logout(app: AppHandle, service: Service<'_>) -> Result<(), String> {
+    // Téléphone : la dernière copie partagée part avec la session (#336).
+    if let Ok(dir) = export_dir(&app) {
+        matrix::antivirus::clear_exports(&dir);
+    }
     service.inner().clone().logout().await.map_err(fail)
 }
 
@@ -162,6 +168,40 @@ async fn media_reveal(service: Service<'_>, event_id: String) -> Result<(), Stri
         .await
         .map_err(|e| fail(e.into()))?
         .map_err(fail)
+}
+
+/// Téléphone : dossier des copies à partager (#336), dans le cache de l'app,
+/// hors des sauvegardes. Vidé au lancement, à la déconnexion et avant chaque
+/// nouvelle copie.
+fn export_dir(app: &AppHandle) -> anyhow::Result<std::path::PathBuf> {
+    Ok(app.path().app_cache_dir()?.join("partage"))
+}
+
+/// Android : copie déchiffrée de la pièce jointe d'un message (#336). La page
+/// passe son chemin au pont de `MainActivity`, qui la partage ou l'enregistre
+/// dans Téléchargements.
+#[tauri::command]
+async fn media_export(app: AppHandle, service: Service<'_>, event_id: String) -> Result<String, String> {
+    let dir = export_dir(&app).map_err(fail)?;
+    let path = service.inner().clone().media_export(event_id, &dir).await.map_err(fail)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// iPhone : la feuille de partage d'iOS pour la pièce jointe d'un message
+/// (#336) : « Enregistrer l'image », « Enregistrer dans Fichiers », Mail…
+#[tauri::command]
+async fn media_share(app: AppHandle, service: Service<'_>, event_id: String) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        let dir = export_dir(&app).map_err(fail)?;
+        let path = service.inner().clone().media_export(event_id, &dir).await.map_err(fail)?;
+        share::present(&app, path).map_err(fail)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (app, service, event_id);
+        Err("feuille de partage réservée à l'iPhone".into())
+    }
 }
 
 #[tauri::command]
@@ -484,6 +524,10 @@ pub fn run() {
             }
             let service = Arc::new(MatrixService::new(app.handle().clone(), alerts));
             app.manage(service.clone());
+            // Téléphone : une copie partagée avant ce lancement ne sert plus (#336).
+            if let Ok(dir) = export_dir(app.handle()) {
+                matrix::antivirus::clear_exports(&dir);
+            }
             // iPhone : iOS réveillera l'app de temps en temps pour les nouveaux messages.
             #[cfg(target_os = "ios")]
             refresh::register(app.handle());
@@ -542,6 +586,8 @@ pub fn run() {
             media_scan,
             media_image,
             media_save,
+            media_export,
+            media_share,
             media_reveal,
             mark_read,
             pin_link,

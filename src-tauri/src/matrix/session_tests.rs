@@ -633,6 +633,22 @@ async fn piece_jointe_enregistree_dans_telechargements() {
     assert_eq!(*bench.seen.revealed.lock().unwrap(), vec![downloads.join("Rapport annuel (1).pdf")]);
     assert!(service.media_reveal("$virus:example.org".to_owned()).is_err());
 
+    // Téléphone (#336) : la copie à partager perd son chemin, elle aussi, et
+    // remplace la précédente : une seule à la fois dans le dossier.
+    let exports = bench.root.join("cache").join("partage");
+    let copy = service.media_export("$rapport:example.org".to_owned(), &exports).await.unwrap();
+    assert_eq!(copy, exports.join("Rapport annuel.pdf"));
+    fs::write(exports.join("ancienne copie.pdf"), b"ancienne").unwrap();
+    let copy = service.media_export("$rapport:example.org".to_owned(), &exports).await.unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), b"%PDF-1.7 rapport");
+    assert_eq!(fs::read_dir(&exports).unwrap().count(), 1, "copie précédente gardée");
+    // Refusé par l'antivirus : aucune copie.
+    assert!(service.media_export("$virus:example.org".to_owned(), &exports).await.is_err());
+    assert!(!exports.join("facture.pdf").exists());
+    // Au lancement et à la déconnexion, le dossier est vidé.
+    super::antivirus::clear_exports(&exports);
+    assert!(!exports.exists());
+
     service.clone().logout().await.unwrap();
     assert!(service.media_reveal("$rapport:example.org".to_owned()).is_err(), "chemin oublié");
 }

@@ -39,6 +39,8 @@ export function createTauriBackend(): Backend {
     mediaImage: (eventId) => invoke<ArrayBuffer>("media_image", { eventId }),
     mediaSave: (eventId) => invoke<string>("media_save", { eventId }),
     mediaReveal: (eventId) => invoke<void>("media_reveal", { eventId }),
+    mediaExport: (eventId) => invoke<string>("media_export", { eventId }),
+    mediaShare: (eventId) => invoke<void>("media_share", { eventId }),
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),
     login: (homeserver) => invoke("login", { homeserver }),
