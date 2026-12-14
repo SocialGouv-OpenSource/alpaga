@@ -55,7 +55,7 @@ impl MatrixService {
     pub async fn send_file(self: Arc<Self>, upload: Upload, bytes: Vec<u8>) -> Result<()> {
         let limit = self.upload_limit().await?;
         if bytes.len() as u64 > limit {
-            return Err(anyhow!("fichier trop volumineux : {} octets, pour {limit} au plus", bytes.len()));
+            return Err(anyhow!("fichier trop volumineux\u{a0}: {} octets, pour {limit} au plus", bytes.len()));
         }
         let timeline = self.timeline(&upload.room_id, upload.thread_root.as_deref()).await?;
         let mimetype = if upload.mimetype.is_empty() { "application/octet-stream" } else { upload.mimetype.as_str() };
