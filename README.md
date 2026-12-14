@@ -78,6 +78,8 @@ Les installateurs se téléchargent sur le [site d’Alpaga](https://socialgouv-
 
 Les nouveautés de chaque version sont décrites dans les [notes de version](CHANGELOG.md).
 
+Pour les agents, le [guide d’Alpaga](docs/guide.md) explique l’installation, la connexion et l’usage au quotidien.
+
 Les installateurs ne portent pas encore de signature reconnue par macOS ou Windows : au premier lancement, le système demande une confirmation.
 
 **Mac** (Apple Silicon ou Intel, macOS 11 ou plus) : télécharger `Alpaga-macOS.dmg`, l’ouvrir et glisser Alpaga dans Applications.
