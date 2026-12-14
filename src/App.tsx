@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Announcer } from "./components/Announcer";
+import { LinkStatus } from "./components/LinkStatus";
 import { Modals } from "./components/Dialogs";
 import { Main } from "./components/Main";
 import { Sidebar, TeamRail } from "./components/Navigation";
@@ -92,6 +93,7 @@ export default function App() {
           <RecoveryDialog />
           <Toast />
           <Announcer />
+          <LinkStatus />
         </div>
       );
   }

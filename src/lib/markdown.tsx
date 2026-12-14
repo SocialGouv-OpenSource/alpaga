@@ -12,7 +12,9 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { openExternal } from "./links";
+import { openSheet } from "../mobile/nav";
+import { IS_MOBILE } from "../mobile/platform";
+import { openExternal, textShowsDestination } from "./links";
 import { isPermalinkTo, parsePermalink } from "./permalinks";
 import { avatarSrc, channelTitle, openPermalink, personName, useStore } from "./store";
 
@@ -691,7 +693,12 @@ const PLAIN = new Set([
 
 function onLinkClick(event: MouseEvent<HTMLAnchorElement>) {
   event.preventDefault();
-  openExternal(event.currentTarget.getAttribute("href") ?? "");
+  const href = event.currentTarget.getAttribute("href") ?? "";
+  const text = event.currentTarget.textContent ?? "";
+  // Au doigt, pas de survol pour lire l'adresse : un lien dont le texte ne montre pas le
+  // site où il mène passe par une feuille qui le montre, avant de s'ouvrir (#245).
+  if (IS_MOBILE && !textShowsDestination(text, href)) openSheet({ kind: "link", href, text });
+  else openExternal(href);
 }
 
 function colors(attrs: Record<string, string>): CSSProperties | undefined {

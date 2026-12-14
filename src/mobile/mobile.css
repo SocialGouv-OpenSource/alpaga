@@ -1199,6 +1199,27 @@ html.mobile .m-sheet-picker .emoji-picker {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Feuille d’un lien (#245) : son texte, le site où il mène, en grand, puis son adresse complète. */
+.m-sheet-link-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.m-sheet-link-site {
+  color: var(--text);
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.m-sheet-link-href {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .m-row.pressed {
   background: var(--hover);
 }
