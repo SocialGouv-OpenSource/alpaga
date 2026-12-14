@@ -1,16 +1,13 @@
 # Construit les installateurs d'Alpaga, joints à chaque exécution (onglet « Artifacts ») :
 # Windows (.msi et .exe) et macOS universel (Apple Silicon et Intel, .dmg).
-# Ces builds coûtent cher : sur un dépôt privé d'un compte gratuit, GitHub offre 2 000 minutes
-# par mois, et une minute Windows en compte deux, une minute Mac dix. Ils ne tournent donc que :
-# - pour une version (tag v*) : Windows seulement, puis le job « publication ». L'app Mac de la
-#   version se construit sur un Mac avec outils/version-mac.sh, qui économise environ
-#   240 minutes par version ;
+# Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Le workflow tourne :
+# - pour une version (tag v*) : Windows et Mac, puis le job « publication » ;
 # - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie ; ou, avec
 #   « essai-publication », un essai de publication, sans rien construire ni publier.
 # Ni les PR ni les envois sur main ne lancent ce workflow.
-# Sur un tag v*, le job « publication » dépose ensuite les installateurs Windows, sous des noms
-# stables, dans une version en brouillon de ce dépôt ; outils/version-mac.sh y ajoute le .dmg.
-# Le brouillon est à relire puis publier (README, « Publier une version »).
+# Sur un tag v*, le job « publication » dépose ensuite les installateurs, sous des noms stables,
+# dans une version en brouillon de ce dépôt. Le brouillon est à relire puis publier (README,
+# « Publier une version »).
 name: Build
 
 on:
@@ -75,9 +72,8 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/*.exe
 
-  # Sur demande seulement : l'app Mac d'une version se construit sur un Mac (outils/version-mac.sh).
   macos:
-    if: github.event_name == 'workflow_dispatch' && (inputs.plateforme == 'macos' || inputs.plateforme == 'toutes')
+    if: github.event_name == 'push' || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes'
     runs-on: macos-latest
     permissions:
       contents: read # la copie du dépôt
@@ -128,13 +124,17 @@ jobs:
           if-no-files-found: error
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
 
-  # Sur un tag v*, une fois le build Windows réussi : version en brouillon de ce dépôt, invisible
-  # du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job échoue, « Re-run
-  # failed jobs » ne relance que lui. outils/version-mac.sh y ajoute ensuite le .dmg construit sur
-  # un Mac.
+      # Après l'envoi de l'artefact, pour pouvoir examiner un .dmg refusé. Un échec ici empêche la
+      # publication.
+      - name: Vérifier le .dmg
+        run: outils/verifier-dmg.sh src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+  # Sur un tag v*, une fois les builds Windows et Mac réussis : version en brouillon de ce dépôt,
+  # invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job échoue,
+  # « Re-run failed jobs » ne relance que lui.
   publication:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows]
+    needs: [windows, macos]
     runs-on: ubuntu-latest
     # Écrire dans les versions du dépôt : créer le brouillon et y déposer les installateurs. Les
     # artefacts de cette exécution se téléchargent sans ce droit.
@@ -161,6 +161,7 @@ jobs:
             fi
             cp "$trouves" "publication/$2"
           }
+          copier '*.dmg' Alpaga-macOS.dmg
           copier '*.msi' Alpaga-Windows-x64.msi
           copier '*-setup.exe' Alpaga-Windows-x64-setup.exe
           ls -l publication
