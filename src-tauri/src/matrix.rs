@@ -112,6 +112,7 @@ mod key_recovery_tests;
 mod messages_tests;
 #[cfg(test)]
 mod notify_tests;
+mod photos;
 #[cfg(test)]
 mod reactions_tests;
 #[cfg(test)]
@@ -128,6 +129,7 @@ pub(crate) mod threads;
 mod threads_tests;
 #[cfg(test)]
 mod unread_tests;
+pub(crate) mod uploads;
 
 use host::Host;
 

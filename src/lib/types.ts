@@ -377,6 +377,28 @@ export interface BackendEvents {
   savedMessages(list: SavedMessage[]): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
+  /** Avancée de l’envoi d’un fichier joint. */
+  uploadProgress(progress: UploadProgress): void;
+}
+
+/** Fichier joint à envoyer, décrit pour le moteur. */
+export interface OutgoingFile {
+  /** Identifiant donné par la page, repris dans l’avancée de l’envoi. */
+  id: string;
+  roomId: string;
+  threadRoot: string | null;
+  name: string;
+  /** Type donné par le navigateur ; vide quand il ne le connaît pas. */
+  mimetype: string;
+  /** Dimensions d’une image. */
+  width: number | null;
+  height: number | null;
+}
+
+/** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
+export interface UploadProgress {
+  id: string;
+  percent: number;
 }
 
 /** Ce que l'interface attend d'un moteur : Tchap réel (Tauri) ou démo. */
@@ -397,6 +419,10 @@ export interface Backend {
   mediaSave(eventId: string): Promise<string>;
   /** Montre dans son dossier le fichier enregistré pour ce message. */
   mediaReveal(eventId: string): Promise<void>;
+  /** Plus grande pièce jointe que le serveur accepte, en octets. */
+  uploadLimit(): Promise<number>;
+  /** Envoie un fichier joint dans le canal ou le fil ; l’avancée arrive par `uploadProgress`. */
+  sendFile(file: OutgoingFile, bytes: ArrayBuffer): Promise<void>;
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;

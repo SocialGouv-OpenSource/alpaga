@@ -377,6 +377,14 @@ export const IconDownload = ({ size }: P) => (
     <path d="M5 20h14" />
   </Icon>
 );
+/** Déposer des fichiers : un nuage et une flèche. */
+export const IconUpload = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M12 20v-9" />
+    <path d="m8 14 4-4 4 4" />
+    <path d="M20 16.6A4.5 4.5 0 0 0 17.5 8h-1.3A7 7 0 1 0 4 14.9" />
+  </Icon>
+);
 /** « Gaufre » : le menu des services de La Suite numérique. */
 export const IconWaffle = ({ size = 20 }: P) => (
   <Icon size={size} width={0}>

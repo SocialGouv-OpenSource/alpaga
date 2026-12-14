@@ -38,6 +38,7 @@ flowchart LR
 | `matrix/sending.rs` | Après une coupure : la synchronisation repart, sans boucler si le serveur la refuse, et les files d’envoi en pause sont relancées. |
 | `matrix/http.rs` | Client HTTP du SDK, plus des pings HTTP/2 : une connexion morte après une veille est fermée en moins de 30 s, au lieu de bloquer les requêtes plusieurs minutes (#253). |
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
+| `matrix/uploads.rs` | Fichiers joints envoyés (#146) : taille comparée à la limite du serveur (`m.upload.size`), envoi par la timeline en événement à part, dans le fil s’il y a lieu, chiffré dans un salon chiffré par le SDK. Envoi direct, hors de la file d’envoi : un fichier refusé ne bloque pas les messages suivants. L’avancée part vers la page (`upload-progress`). |
 | `matrix/antivirus.rs` | Pièces jointes reçues : l’antivirus de Tchap (proxy `/_matrix/media_proxy/unstable/`) rend son verdict avant tout téléchargement. Les clés d’un fichier chiffré lui parviennent chiffrées pour lui seul. Seul un fichier déclaré sain est téléchargé et déchiffré par le SDK, qui le garde dans son cache chiffré. Les clés et les verdicts restent en mémoire, oubliés à la déconnexion. Un fichier sain s’enregistre dans Téléchargements, sans écraser un fichier existant (#144). |
 | `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Le changement s’affiche aussitôt, puis part par la file d’envoi du salon ; le moteur attend la réponse du serveur. S’il refuse, la requête est annulée : le message redevient tel qu’il était, et l’interface affiche l’erreur. |
 | `matrix/saved.rs` | Messages enregistrés : la liste dans les données du compte (`fr.gouv.social.alpaga.saved_messages`, seulement les références), retrouvée sur tous les appareils ; le texte, l’auteur et la date chiffrés dans la base locale (`StoreCipher`, clé protégée par la phrase de passe de la session). |
@@ -65,14 +66,14 @@ flowchart LR
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 63 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 65 :
 
 | Domaine | Commandes |
 | --- | --- |
 | Session | `session_state`, `rooms_snapshot`, `login`, `cancel_login`, `logout` |
 | Vérification et récupération | `recover`, `skip_recovery`, `verification_start`, `verification_confirm`, `verification_mismatch`, `verification_cancel` |
 | Conversation | `timeline_open`, `timeline_close`, `timeline_paginate`, `send_message`, `toggle_reaction`, `mark_read`, `set_active_room` |
-| Pièces jointes | `media_scan`, `media_image`, `media_save`, `media_reveal` |
+| Pièces jointes | `media_scan`, `media_image`, `media_save`, `media_reveal`, `media_upload_limit`, `media_send` |
 | Modifier et supprimer | `message_edit`, `message_redact`, `room_rights` |
 | Messages enregistrés | `saved_list`, `saved_add`, `saved_remove`, `saved_import` |
 | Brouillons | `draft_load`, `draft_save` |

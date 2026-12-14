@@ -74,6 +74,11 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] « Copier l'image » sur une photo de plusieurs Mo, puis la coller dans Aperçu (Fichier > Nouveau depuis le presse-papiers) ou dans un document.
 - [ ] « Télécharger » le même PDF deux fois : « nom.pdf », puis « nom (1).pdf » dans Téléchargements ; « Afficher dans le dossier » montre le second.
 - [ ] Le fichier enregistré est marqué comme venu d’Internet. Sur Mac, `xattr -p com.apple.quarantine` suivi du chemin du fichier donne une valeur, et non « No such xattr ». Sous Windows, ses Propriétés montrent « Ce fichier provient d’un autre ordinateur ». Aucun job de la CI ne le vérifie : elle ne lance les essais du moteur ni sur Mac ni sous Windows.
+- [ ] Le trombone ouvre le choix du Finder ; un PDF et une photo envoyés dans un salon chiffré s'ouvrent dans Tchap web, la photo à la bonne taille.
+- [ ] Un fichier glissé depuis le Finder sur la conversation, puis une capture d'écran collée (⌘V), se joignent au message ; un fichier lâché sur la liste des canaux ne remplace pas l'app.
+- [ ] Une vidéo de plus de 20 Mio reste en rouge, « Trop volumineux », et ne part pas.
+- [ ] Une photo prise au téléphone, avec sa position, envoyée depuis Alpaga : téléchargée depuis Tchap web, elle est à l'endroit, et ses informations (sur Mac, Aperçu > Outils > Afficher l'inspecteur) ne montrent ni position ni appareil (#365).
+- [ ] Un fichier SVG arrive dans Tchap web en fichier à télécharger, pas en image.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Bureau : un lien glissé depuis le navigateur et lâché sur la liste des messages s’ouvre dans le navigateur ; la fenêtre d’Alpaga ne change pas (#364).
 - [ ] Téléphone : un lien dont le texte ne montre pas le site (« cliquez ici ») affiche le site et l’adresse complète avant de s’ouvrir ; un appui long sur un lien montre son adresse sans l’ouvrir (#245).

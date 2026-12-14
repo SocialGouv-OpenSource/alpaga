@@ -2,6 +2,7 @@
 
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { asciiJson } from "./uploads";
 import type {
   Account,
   Backend,
@@ -21,6 +22,7 @@ import type {
   SessionState,
   TimelineUpdate,
   VerificationUpdate,
+  UploadProgress,
 } from "./types";
 
 export function createTauriBackend(): Backend {
@@ -39,6 +41,9 @@ export function createTauriBackend(): Backend {
     mediaImage: (eventId) => invoke<ArrayBuffer>("media_image", { eventId }),
     mediaSave: (eventId) => invoke<string>("media_save", { eventId }),
     mediaReveal: (eventId) => invoke<void>("media_reveal", { eventId }),
+    uploadLimit: () => invoke<number>("media_upload_limit"),
+    // Les octets tels quels dans le corps de la requête ; la description dans un en-tête.
+    sendFile: (file, bytes) => invoke<void>("media_send", bytes, { headers: { "alpaga-upload": asciiJson(file) } }),
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),
     login: (homeserver) => invoke("login", { homeserver }),
@@ -114,6 +119,7 @@ export function createTauriBackend(): Backend {
         listen<ParticipatedUpdate>("participated-threads", (e) => handlers.participatedThreads(e.payload)),
         listen<SavedMessage[]>("saved-messages", (e) => handlers.savedMessages(e.payload)),
         listen<string>("notice", (e) => handlers.notice(e.payload)),
+        listen<UploadProgress>("upload-progress", (e) => handlers.uploadProgress(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());
     },
