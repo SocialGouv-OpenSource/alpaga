@@ -1043,6 +1043,25 @@ button.head-members.on {
   font-size: 12px;
   color: var(--muted);
 }
+/* Repère « Nouveaux messages » (#358) : une ligne rouge, comme les pastilles des mentions,
+   avant le premier message arrivé depuis la dernière lecture. 4,7:1 en clair, 7,6:1 en
+   sombre. Le salon qui s'ouvre dessus la laisse un peu sous le haut de la zone. */
+.new-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 20px 2px;
+  color: var(--danger-text);
+  font-size: 12px;
+  font-weight: 700;
+  scroll-margin-top: 24px;
+}
+.new-line::before {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--danger);
+}
 .intro {
   padding: 40px 20px 8px;
 }

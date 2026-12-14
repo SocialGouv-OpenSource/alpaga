@@ -458,9 +458,20 @@ interface ListProps {
   avatarSize?: number;
   after?: number;
   onOpenThread?: (m: Message) => void;
+  /** Premier message nouveau : le repère « Nouveaux messages » se pose avant lui (#358). */
+  newFrom?: string | null;
 }
 
-export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread }: ListProps) {
+/** Ligne rouge avant le premier message arrivé depuis la dernière lecture (#358). */
+function NewMessagesLine() {
+  return (
+    <div className="new-line" role="separator" aria-label="Nouveaux messages">
+      <span aria-hidden="true">Nouveaux messages</span>
+    </div>
+  );
+}
+
+export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread, newFrom }: ListProps) {
   // Une liste par jour, après son séparateur (RGAA 9.3) : un lecteur d'écran annonce
   // le nombre de messages du jour, et passe de l'un à l'autre.
   return (
@@ -474,22 +485,28 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
           )}
           {rows.length > 0 && (
             <div role="list">
-              {rows.map((row) => (
-                <div key={row.key} role="listitem">
-                  {row.type === "system" ? (
-                    <SystemLine items={row.items} />
-                  ) : (
-                    <MessageItem
-                      m={row.m}
-                      grouped={row.grouped}
-                      roomId={roomId}
-                      threadRoot={threadRoot}
-                      avatarSize={avatarSize}
-                      onOpenThread={onOpenThread}
-                    />
-                  )}
-                </div>
-              ))}
+              {rows.map((row) => {
+                // Dans l'élément de la liste, avant le message : la liste reste une liste.
+                const first =
+                  !!newFrom && (row.type === "system" ? row.items.some((m) => m.id === newFrom) : row.m.id === newFrom);
+                return (
+                  <div key={row.key} role="listitem">
+                    {first && <NewMessagesLine />}
+                    {row.type === "system" ? (
+                      <SystemLine items={row.items} />
+                    ) : (
+                      <MessageItem
+                        m={row.m}
+                        grouped={row.grouped && !first}
+                        roomId={roomId}
+                        threadRoot={threadRoot}
+                        avatarSize={avatarSize}
+                        onOpenThread={onOpenThread}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </Fragment>
