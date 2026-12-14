@@ -34,12 +34,13 @@ Après le tag, avant de publier : avec les installateurs du brouillon (`Alpaga-m
 
 **Préparation.** Un compte Tchap de test, pas un compte personnel. Un second compte, pour les messages directs et les notifications. Tchap web ouvert avec le compte de test, pour voir les deux côtés.
 
-Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (APK de test, voir le README). Une case vaut pour chaque plateforme, sauf mention contraire.
+Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : paquet `.deb` et AppImage), **iPhone** (build TestFlight), **Android** (APK de test, voir le README). Une case vaut pour chaque plateforme, sauf mention contraire.
 
 ### Installation
 
 - [ ] Mac : le `.dmg` s’ouvre ; « Ouvrir quand même » laisse lancer l’app.
 - [ ] Windows : `Alpaga-Windows-x64-setup.exe` s’installe sans droits d’administrateur, après l’avertissement de SmartScreen.
+- [ ] Linux : le paquet `.deb` s’installe avec `sudo apt install ./<fichier>.deb` ; l’AppImage, rendue exécutable (`chmod +x`), se lance.
 - [ ] La version affichée dans « À propos d’Alpaga » (menu du compte) est celle du tag.
 - [ ] Installée par-dessus la version précédente, l’app reprend la session. Sur Mac, une seule demande d’accès au trousseau, puis plus rien au lancement suivant.
 
@@ -49,6 +50,7 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (
 - [ ] Annuler pendant l’attente du navigateur ramène à l’écran de connexion.
 - [ ] Vérification de la session : par comparaison d’emojis avec un autre appareil, ou avec la clé de récupération.
 - [ ] Après une relance, la session reprend sans nouvelle connexion.
+- [ ] Linux : la session est dans le trousseau du bureau (« Mots de passe et clés » sous GNOME) ; le lien de retour rouvre l’app installée par le `.deb` comme l’AppImage déjà lancée une fois.
 
 ### Messages
 
@@ -70,6 +72,7 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (
 ### Notifications
 
 - [ ] Bureau, fenêtre fermée : un message direct du second compte affiche une bannière ; un clic ouvre la conversation ; la pastille de l’icône compte le message.
+- [ ] Linux : la bannière joue le son du bureau ; l’icône de la zone de notification prend un point tant qu’un message attend.
 - [ ] Mac et téléphone : à la première connexion, le système demande une fois l’autorisation d’afficher les notifications.
 - [ ] Une mention dans un canal affiche une bannière ; un message ordinaire n’en affiche pas, sauf dans un canal réglé sur « tous les messages ».
 - [ ] Téléphone, app ouverte : un message direct du second compte affiche une bannière. App fermée, aucune notification tant que le push n’est pas livré (#54).
