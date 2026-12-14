@@ -653,7 +653,7 @@ export function Composer({
             </>
           ) : (
             <>
-              <span style={{ flex: 1 }} />
+              <span className="bar-grow" />
               <span className="hint">Maj + Entrée : nouvelle ligne</span>
               <button
                 type="button"

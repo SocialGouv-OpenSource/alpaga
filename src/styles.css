@@ -1575,6 +1575,10 @@ button.head-members.on {
   margin: 0 4px;
   background: var(--line);
 }
+/* Pousse « Envoyer » au bout de la barre. */
+.composer-bar .bar-grow {
+  flex: 1;
+}
 /* Saisie étroite (panneau du fil) : l'essentiel de la barre seulement. */
 @container (max-width: 480px) {
   .composer-bar .wide-only {

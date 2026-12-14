@@ -695,6 +695,38 @@ html.mobile .composer textarea {
 html.mobile .composer .hint {
   display: none;
 }
+/* Cibles tactiles (#321) : les boutons de la barre font 44 px de haut et se partagent sa
+   largeur, jusqu’à 44 px chacun ; « Envoyer » fait 44 × 44. Le fond du bouton touché
+   garde la taille d’avant : il ne couvre que le contenu (background-clip), avec les
+   mêmes coins. */
+html.mobile .composer-bar {
+  gap: 0;
+  padding: 0 2px;
+}
+html.mobile .composer-bar .icon-btn {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 28px;
+  max-width: 44px;
+  height: 44px;
+  padding: 6px 3px;
+  border-radius: 9px / 12px;
+  background-clip: content-box;
+}
+html.mobile .composer-bar .bar-sep {
+  margin: 0;
+}
+html.mobile .composer-bar .bar-grow {
+  display: none;
+}
+html.mobile .composer-bar .btn-icon {
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  padding: 6px;
+  border-radius: 14px;
+  background-clip: content-box;
+}
 
 /* Panneaux du bureau (fil, membres, recherche…) en pleine page */
 html.mobile .rhs {
@@ -1192,6 +1224,27 @@ html.mobile .emoji-cell[aria-selected="true"] {
 }
 html.mobile .emoji-preview {
   display: none;
+}
+/* Cibles tactiles (#321) : les catégories font 44 px de haut et se partagent la largeur,
+   le fond de celle qu’on touche gardant sa taille ; la recherche se touche sur toute la
+   hauteur du champ. */
+html.mobile .emoji-search {
+  margin-bottom: 0;
+}
+html.mobile .emoji-search input {
+  align-self: stretch;
+}
+html.mobile .emoji-groups {
+  padding: 0 4px;
+}
+html.mobile .emoji-group {
+  flex: 1 1 0;
+  width: auto;
+  max-width: 44px;
+  height: 44px;
+  padding: 7px 4px;
+  border-radius: 10px / 13px;
+  background-clip: content-box;
 }
 
 /* Moins de barres (#270) : les pages des onglets n’ont plus de bandeau en haut. Leur
