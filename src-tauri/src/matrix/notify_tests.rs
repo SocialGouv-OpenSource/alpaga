@@ -229,3 +229,55 @@ async fn reglage_envoye_a_tchap_et_montre_aussitot() {
     );
     rooms_when(&bench, "message direct réglé sur tous les messages", |rooms| notify_of(rooms, DIRECT) == "all").await;
 }
+
+/// Un canal en sourdine : ses fils non lus ne comptent plus dans « Fils de
+/// discussion », sauf celui dont une réponse mentionne l'utilisateur, et ses
+/// mentions se lisent dans les messages non lus. Un canal ordinaire garde ses
+/// fils (#378).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fils_d_un_canal_en_sourdine() {
+    let me = user_id();
+    let message = |id: &str, ts: u64, content: Value| json!({ "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": ts, "content": content });
+    let text = |body: &str| json!({ "msgtype": "m.text", "body": body });
+    let reply = |root: &str, mention: bool| {
+        let mut content = json!({ "msgtype": "m.text", "body": "Réponse", "m.relates_to": { "rel_type": "m.thread", "event_id": root } });
+        if mention {
+            content["m.mentions"] = json!({ "user_ids": [me.as_str()] });
+        }
+        content
+    };
+    let threads = |name: &str| {
+        json!([
+            message(&format!("$racine-{name}"), 10, text("Question")),
+            message(&format!("$reponse-{name}"), 11, reply(&format!("$racine-{name}"), false)),
+            message(&format!("$racine-mention-{name}"), 12, text("Avis demandé")),
+            message(&format!("$reponse-mention-{name}"), 13, reply(&format!("$racine-mention-{name}"), true)),
+        ])
+    };
+    let mut first = first_sync(vec![push_rules(vec![mute_rule(MUTED)], vec![])]);
+    // Dans la conversation principale du canal coupé : un message ordinaire,
+    // et un autre qui mentionne l'utilisateur.
+    let mut muted_events = threads("coupe");
+    let mut mention = text("Une question pour toi");
+    mention["m.mentions"] = json!({ "user_ids": [me.as_str()] });
+    muted_events
+        .as_array_mut()
+        .unwrap()
+        .extend([message("$ordinaire-coupe", 14, text("Bonjour")), message("$mention-coupe", 15, mention)]);
+    first["rooms"]["join"][MUTED]["timeline"]["events"] = muted_events;
+    first["rooms"]["join"][ALL]["timeline"]["events"] = threads("tous");
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    sync(&bench, &server, first).await;
+
+    let rooms = rooms_when(&bench, "fils des deux canaux", |rooms| {
+        channel(rooms, ALL).is_some_and(|c| c["unreadThreads"].as_array().is_some_and(|t| t.len() == 2))
+            && channel(rooms, MUTED).is_some_and(|c| c["unreadThreads"].as_array().is_some_and(|t| !t.is_empty()))
+    })
+    .await;
+    let muted = channel(&rooms, MUTED).unwrap();
+    assert_eq!(muted["unreadThreads"], json!(["$racine-mention-coupe"]), "{rooms:#}");
+    // Ses mentions, lues dans les messages : celle de la conversation
+    // principale et celle du fil gardé, pour la pastille rouge (#391).
+    assert_eq!(muted["mentions"], json!(2), "{muted:#}");
+}

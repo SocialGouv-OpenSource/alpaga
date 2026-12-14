@@ -1397,9 +1397,9 @@ impl MatrixService {
         )
     }
 
-    /// Fils du salon qui ont des réponses non lues, et les mentions qu'elles
-    /// contiennent.
-    async fn thread_unreads(&self, client: &Client, room_id: &RoomId) -> (Vec<String>, u64) {
+    /// Fils du salon qui ont des réponses non lues, chacun avec les mentions
+    /// qu'elles contiennent ; et le total de ces mentions.
+    async fn thread_unreads(&self, client: &Client, room_id: &RoomId) -> (Vec<(OwnedEventId, u64)>, u64) {
         let roots: Vec<OwnedEventId> = self
             .known_threads
             .lock()
@@ -1412,10 +1412,11 @@ impl MatrixService {
         let mut mentions = 0;
         for root in roots {
             let Ok((thread, _drop_handles)) = event_cache.thread(room_id, &root).await else { continue };
+            let thread_mentions = thread.num_unread_mentions().await.unwrap_or(0);
             if thread.num_unread_messages().await.unwrap_or(0) > 0 {
-                unread.push(root.to_string());
+                unread.push((root, thread_mentions));
             }
-            mentions += thread.num_unread_mentions().await.unwrap_or(0);
+            mentions += thread_mentions;
         }
         (unread, mentions)
     }
@@ -1508,13 +1509,29 @@ impl MatrixService {
                 }
             };
             // Réponses dans les fils : comptées à part, comme dans Element.
-            let (unread_threads, thread_mentions) = self.thread_unreads(client, room.room_id()).await;
+            let (threads, thread_mentions) = self.thread_unreads(client, room.room_id()).await;
             let notify =
                 notification_settings.get_user_defined_room_notification_mode(room.room_id()).await.map(notify_mode);
             // Canal coupé : ni gras ni pastille, comme dans Element, sauf s'il
             // a été marqué non lu à la main. Les compteurs du serveur peuvent
             // dater d'avant le réglage.
             let muted = notify == Some(NotifyMode::Mute);
+            // Ses fils non lus ne comptent plus dans « Fils de discussion »,
+            // sauf ceux où l'utilisateur est mentionné (#378). La sourdine
+            // cache ces mentions au SDK : elles se lisent dans les réponses.
+            let mut unread_threads = Vec::new();
+            for (root, mentions) in threads {
+                if !muted
+                    || mentions > 0
+                    || threads::unread_reply_mentions(client, room.room_id(), &root, room.own_user_id()).await
+                {
+                    unread_threads.push(root.to_string());
+                }
+            }
+            // Ses mentions : celles que l'on lit dans les messages non lus de la
+            // conversation principale, plus une par fil gardé (#378).
+            let muted_mentions =
+                if muted { threads::unread_main_mentions(client, room).await + unread_threads.len() as u64 } else { 0 };
             channels.push(Channel {
                 section,
                 avatar,
@@ -1536,7 +1553,7 @@ impl MatrixService {
                 // un canal en sourdine (#24).
                 unread_count: if muted { 0 } else { room.num_unread_messages() },
                 mentions: if muted {
-                    0
+                    muted_mentions
                 } else {
                     (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count)
                 },
