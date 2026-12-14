@@ -95,6 +95,8 @@ use crate::{
     storage::{self, StoredSession},
 };
 
+#[cfg(test)]
+mod alerts_tests;
 pub(crate) mod compose;
 pub(crate) mod edits;
 mod host;

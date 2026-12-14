@@ -57,7 +57,8 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
    - Sur le bureau, le canal s’ouvre et le focus va dans sa zone de saisie (« Message dans #canal »).
    - Sur le téléphone, avec #170 : le curseur se pose sur le titre du canal, et la liste du dessous n’est plus lue.
 4. **Lire les messages.**
-   - Pour chaque message : l’auteur, l’heure, puis le texte. Sur le bureau viennent ensuite ses actions : « J’approuve », « Répondre dans le fil », « Plus d’actions »…
+   - Pour chaque message : l’auteur, l’heure, puis le texte. Sur le bureau viennent ensuite ses actions : trois réactions rapides (« Réagir 👍 »…), « Réagir », « Répondre dans le fil », « Plus d’actions »…
+   - Une réaction est lue avec son nombre et la vôtre : « 👍 : 3 personnes », « 👍 : vous et 2 autres personnes ». « Réagir » ouvre la fenêtre « Réagir avec un emoji » ; Échap la ferme et rend le focus au bouton (#299).
    - Les avatars ne sont pas lus. Les lecteurs se lisent en une phrase, par exemple « Lu par Prénom Nom, Prénom Nom, Prénom Nom et 2 autres personnes ».
 5. **Envoyer un message.** Écrire, puis Entrée (bureau) ou « Envoyer » (téléphone). Le message part et la zone de saisie se vide. Votre propre message n’est pas annoncé.
 6. **Recevoir un message**, introduit par #155. Le second compte écrit dans le canal ouvert. Le lecteur d’écran annonce le message une fois, sans couper ce qu’il lisait :
