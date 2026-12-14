@@ -46,6 +46,8 @@ export interface Channel {
   topic: string;
   memberCount: number;
   unread: boolean;
+  /** Messages non lus, hors fils (#366) : absent de la démo pour l’instant. */
+  unreadCount?: number;
   mentions: number;
   /** Fils qui ont des réponses non lues (identifiants des racines). */
   unreadThreads: string[];
@@ -159,6 +161,12 @@ export interface TimelineUpdate {
   threadRoot: string | null;
   items: Message[];
   atStart: boolean;
+  /**
+   * Canal seulement (#366) : `id` du premier message après la dernière position lue du
+   * compte (`m.fully_read`, partagée avec Tchap web), pour le repère « Nouveaux messages ».
+   * Absent ou null si tout est lu, ou si cette position n’est pas parmi les messages chargés.
+   */
+  readMarker?: string | null;
 }
 
 export interface RoomMeta {

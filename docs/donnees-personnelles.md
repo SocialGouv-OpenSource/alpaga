@@ -49,7 +49,7 @@ Alpaga parle au serveur Tchap du compte, choisi à la connexion. Pour retrouver 
 
 - **Connexion** : elle se fait dans le navigateur, sur la page du serveur. Alpaga ne voit pas le mot de passe. Dans la liste des appareils du compte, l’appareil créé s’appelle « Alpaga (Mac) », « Alpaga (Windows) », « Alpaga (Linux) », « Alpaga (iOS) » ou « Alpaga (Android) ».
 - **Messages** : ce que l’agent écrit ou fait dans un salon. Dans un salon chiffré, le serveur ne lit pas le contenu. Il voit qui écrit, où, quand, la taille, et à quel message se rattache une réaction, une modification ou une réponse dans un fil. Alpaga n’envoie pas encore de pièce jointe, et il ne télécharge que les avatars.
-- **Lecture** : les accusés de lecture sont publics. Les membres d’un salon voient jusqu’où l’agent a lu, comme dans Tchap. Alpaga n’envoie pas l’indication « en train d’écrire ».
+- **Lecture** : les accusés de lecture sont publics. Les membres d’un salon voient jusqu’où l’agent a lu, comme dans Tchap. En quittant un canal, Alpaga avance aussi la dernière position lue (`m.fully_read`), que seul l’agent voit, sur ses autres appareils (#366). Alpaga n’envoie pas l’indication « en train d’écrire ».
 - **Profil** :
   - la photo choisie, recadrée et réduite sur l’appareil ;
   - la « liste rouge » de Tchap (`im.vector.hide_profile`), qui retire le compte de l’annuaire.

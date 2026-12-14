@@ -113,6 +113,8 @@ mod sso;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+#[cfg(test)]
+mod unread_tests;
 
 use host::Host;
 
@@ -1433,6 +1435,7 @@ impl MatrixService {
                     || counts.notification_count > 0
                     || room.is_marked_unread()
                     || !unread_threads.is_empty(),
+                unread_count: room.num_unread_messages().max(counts.notification_count),
                 mentions: (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count),
                 unread_threads,
                 favourite: room.is_favourite(),
@@ -2122,7 +2125,22 @@ impl MatrixService {
         let key = Self::key(&room_id, thread_root.as_deref());
         if let Some(active) = self.active.lock().await.as_mut() {
             let pins = thread_root.is_none().then(|| active.timelines.remove(&Self::pins_key(&room_id))).flatten();
-            for handle in [active.timelines.remove(&key), pins].into_iter().flatten() {
+            let main = active.timelines.remove(&key);
+            // En quittant le canal, la dernière position lue (m.fully_read,
+            // partagée avec Tchap web) avance jusqu'au dernier message, comme
+            // dans Element X (#366) : le repère « Nouveaux messages » reste en
+            // place pendant la visite, et la suivante repart d'ici.
+            if thread_root.is_none()
+                && let Some(handle) = &main
+            {
+                let timeline = handle.timeline.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
+                        tracing::warn!("dernière position lue non enregistrée : {e:#}");
+                    }
+                });
+            }
+            for handle in [main, pins].into_iter().flatten() {
                 handle.task.abort();
             }
             if thread_root.is_none()
@@ -2307,6 +2325,10 @@ impl MatrixService {
         }
         let mut messages = Vec::with_capacity(items.len());
         let mut at_start = false;
+        // Repère de lecture du compte (m.fully_read), placé par le SDK : le
+        // message qui le suit est le premier à lire (#366).
+        let mut after_read_marker = false;
+        let mut read_marker = None;
         let mut unknown = HashSet::new();
         let mut empty_roots = Vec::new();
         let mut mark = DefaultHasher::new();
@@ -2316,14 +2338,20 @@ impl MatrixService {
             let counts = self.thread_counts.lock().unwrap();
             for item in items.iter() {
                 if let Some(virtual_item) = item.as_virtual() {
-                    if matches!(virtual_item, VirtualTimelineItem::TimelineStart) {
-                        at_start = true;
+                    match virtual_item {
+                        VirtualTimelineItem::TimelineStart => at_start = true,
+                        VirtualTimelineItem::ReadMarker => after_read_marker = thread.is_none(),
+                        _ => {}
                     }
                     continue;
                 }
                 let Some(event) = item.as_event() else { continue };
                 let known = Known { names: &names, avatars: &avatars };
                 let Some(message) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
+                if after_read_marker {
+                    after_read_marker = false;
+                    read_marker = Some(message.id.clone());
+                }
                 self.antivirus.remember(event);
                 if big && !names.contains_key(event.sender().as_str()) {
                     unknown.insert(event.sender().to_owned());
@@ -2348,6 +2376,7 @@ impl MatrixService {
                 thread_root: thread.map(str::to_owned),
                 items: messages,
                 at_start,
+                read_marker,
             },
         );
 
