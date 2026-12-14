@@ -5,7 +5,7 @@ Alpaga est une autre façon d’utiliser Tchap. Vous y retrouvez vos salons et v
 - Alpaga n’est pas une application officielle : il n’est édité ni par la DINUM ni par l’équipe Tchap.
 - Vos messages restent sur les serveurs de Tchap. Tchap et Alpaga peuvent servir en même temps, sur le même compte.
 
-Ce guide décrit la version 0.3.0, pour Mac et Windows, et les versions de test pour iPhone et Android. Les images viennent du mode démo : les noms, les canaux et les messages sont fictifs.
+Ce guide décrit la version 0.3.0, pour Mac, Windows et Linux, et les versions de test pour iPhone et Android. Les images viennent du mode démo : les noms, les canaux et les messages sont fictifs.
 
 ## Installer Alpaga
 
@@ -37,6 +37,15 @@ Alpaga demande Windows 10 ou 11, en 64 bits.
 ### Sur iPhone
 
 L’app pour iPhone est en test. Elle s’installe par TestFlight, sur invitation de l’équipe d’Alpaga.
+
+### Sur Linux
+
+Alpaga demande un ordinateur 64 bits (x86-64), avec Ubuntu 22.04 ou une distribution aussi récente.
+
+- Sous Debian, Ubuntu et leurs dérivées : téléchargez `Alpaga-Linux-x64.deb`, puis installez-le depuis le dossier du téléchargement avec `sudo apt install ./Alpaga-Linux-x64.deb`. Alpaga rejoint la liste de vos applications.
+- Sur une autre distribution : téléchargez `Alpaga-Linux-x64.AppImage`, rendez-la exécutable (`chmod +x Alpaga-Linux-x64.AppImage`), puis lancez-la.
+
+Votre session est gardée dans le trousseau de votre bureau (« Mots de passe et clés » sous GNOME).
 
 ### Sur Android
 
@@ -114,11 +123,10 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 - **Partager un message.** Le menu « Plus d’actions » propose aussi « Copier le texte » et « Copier le lien ». Le lien se colle dans un document.
 - **Savoir qui a lu.** Les avatars des personnes qui ont lu un message s’affichent à droite de sa dernière ligne.
 - **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Vous les retrouvez sur tous vos appareils connectés à votre compte, le bureau comme le téléphone, et vous seul les voyez. Un message en cours d’envoi s’enregistre une fois parti.
-- **Recevoir une image ou un fichier.** L’antivirus de Tchap l’analyse d’abord : « Analyse antivirus… » s’affiche en attendant sa réponse. Ensuite, une image s’affiche dans le message, et un fichier apparaît en carte, avec son nom, son type et sa taille. Un fichier refusé par l’antivirus apparaît en rouge, sans aperçu : Alpaga ne le télécharge jamais.
+- **Joindre un fichier.** Touchez ou cliquez le trombone de la zone de saisie, glissez des fichiers sur la conversation, ou collez une image (Ctrl V, ⌘ V sur Mac). Chaque fichier s’affiche au-dessus de la zone de saisie, avec un bouton pour le retirer, et part quand vous envoyez le message. Un fichier peut faire 20 Mio au plus. Une photo part sans sa position ni le nom de l’appareil qui l’a prise.
+- **Recevoir une image ou un fichier.** L’antivirus de Tchap l’analyse d’abord : « Analyse antivirus… » s’affiche en attendant sa réponse. Ensuite, une image s’affiche dans le message, et un fichier apparaît en carte, avec son nom, son type et sa taille. Un fichier refusé par l’antivirus apparaît en rouge, sans aperçu : Alpaga ne le télécharge jamais. Cliquez une image pour l’ouvrir en grand et la copier ; « Télécharger » enregistre une pièce jointe dans votre dossier Téléchargements.
 
-Un canal qui a des messages non lus s’affiche en gras. Une pastille signale les messages qui vous mentionnent.
-
-**Pas encore possible :** envoyer un fichier ou une image, ou ouvrir un fichier reçu.
+**Nouveaux messages.** Un canal qui a des messages non lus s’affiche en gras, avec leur nombre ; une pastille rouge signale les messages qui vous mentionnent. Dans le canal, une ligne « Nouveaux messages » marque l’endroit où reprendre la lecture. Si d’autres messages arrivent pendant que vous lisez plus haut, le bouton « ↓ nouveaux messages » vous ramène en bas.
 
 ## Fils de discussion
 

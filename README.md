@@ -1,6 +1,6 @@
 # Alpaga
 
-Client pour **Tchap**, sur Mac et Windows, avec une version de test pour iPhone et Android. Il reprend l’organisation de Mattermost : des équipes, des canaux et des fils de discussion.
+Client pour **Tchap**, sur Mac, Windows et Linux, avec une version de test pour iPhone et Android. Il reprend l’organisation de Mattermost : des équipes, des canaux et des fils de discussion.
 
 > **Nom.** « Alpaga » (identifiant `fr.gouv.social.alpaga`) remplace « Causerie », le nom de travail. Avant toute diffusion publique, dans les magasins d’applications par exemple, le nom doit être validé par le service juridique.
 >
@@ -50,7 +50,8 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio du canal et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
 | Liens Tchap (`tchap.gouv.fr`, `matrix.to`) vers un canal ou une personne : ouverts dans Alpaga, aussi collés dans « Aller à… » ; « Copier le lien du canal » | ✅ |
 | Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android par l’APK joint aux versions |
-| Envoi d’images et de fichiers ; ouverture d’un fichier reçu | 🔜 |
+| Envoi d’images et de fichiers, jusqu’à 20 Mio : trombone, glisser-déposer ou image collée ; photos envoyées sans leur position ni leurs autres métadonnées | ✅ |
+| Image reçue ouverte en grand et copiée ; pièce jointe enregistrée dans Téléchargements, après le feu vert de l’antivirus | ✅ |
 | Index de recherche complet, salons chiffrés compris | 🔜 |
 
 Un **mode démo** (bouton sur l’écran de connexion) montre l’interface avec des données fictives, sans réseau.
