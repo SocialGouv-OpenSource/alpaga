@@ -1227,6 +1227,31 @@ button.head-members.on {
 .reaction:hover {
   border-color: var(--accent-line);
 }
+/* Qui a réagi (#300) : au survol ou au focus du clavier, une infobulle comme les menus. */
+.reaction-tip {
+  position: fixed;
+  z-index: 45;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: 0 8px 24px rgba(15, 22, 36, 0.18);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.reaction-tip[hidden] {
+  display: none;
+}
+.reaction-tip-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
 /* Réagir (#299) : « Ajouter une réaction » au bout des réactions, visible au survol et au
    focus du message, comme la barre d’actions. */
 .reaction-add {

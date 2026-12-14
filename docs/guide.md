@@ -91,6 +91,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - Passez sur un message : sa barre d’actions propose vos trois derniers emojis (au début, 👍, ❤️ et 😂). Le bouton « Réagir » ouvre la liste de tous les emojis, comme « Ajouter une réaction », au bout des réactions du message.
   - Cliquez sur une réaction déjà présente pour vous y joindre, ou pour retirer la vôtre.
   - Sur le téléphone, faites un appui long sur le message : six réactions sont proposées, et « Plus de réactions » ouvre la liste de tous les emojis.
+  - Pour savoir qui a réagi, passez sur une réaction, ou atteignez-la au clavier. Sur le téléphone, faites un appui long sur la réaction.
 - **Modifier ou supprimer un de vos messages.**
   - Passez sur le message, ouvrez « Plus d’actions » (⋯), puis choisissez « Modifier » ou « Supprimer ».
   - Pour modifier votre dernier message, appuyez sur la flèche du haut dans la zone de saisie.

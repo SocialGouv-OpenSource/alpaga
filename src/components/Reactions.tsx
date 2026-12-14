@@ -1,10 +1,32 @@
 // Réagir à un message sur le bureau (#299), comme dans Mattermost : trois réactions rapides
 // et « Réagir » dans la barre d’actions, « Ajouter une réaction » au bout des réactions du
-// message. « Réagir » ouvre le sélecteur d’emoji de la zone de saisie (#264).
+// message. « Réagir » ouvre le sélecteur d’emoji de la zone de saisie (#264). Au survol ou
+// au focus d’une réaction, une infobulle dit qui a réagi (#300).
 
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
-import { addReaction, reactedWith, toggleReaction, useQuickReactions } from "../lib/reactions";
-import type { Message } from "../lib/types";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import {
+  addReaction,
+  myUserId,
+  reactedWith,
+  reactionLabel,
+  reactorsText,
+  toggleReaction,
+  useQuickReactions,
+} from "../lib/reactions";
+import { useStore } from "../lib/store";
+import type { Message, Reaction } from "../lib/types";
+import { IS_MOBILE } from "../mobile/platform";
 
 const EmojiPicker = lazy(() => import("./EmojiPicker"));
 
@@ -112,5 +134,125 @@ export function ReactButton({
         </div>
       )}
     </>
+  );
+}
+
+/** Délai avant l’infobulle au survol, comme celles du système ; au focus du clavier, elle vient tout de suite. */
+const TIP_DELAY = 400;
+
+/**
+ * Une réaction du message : touchée, elle s’ajoute ou se retire. Qui a réagi (#300) : au
+ * bureau, une infobulle au survol ou au focus du clavier ; au téléphone, l’appui long sur la
+ * réaction ouvre la liste (`data-reaction`, voir `MobileApp.tsx`). Le lecteur d’écran lit la
+ * liste dans la description du bouton.
+ */
+export function ReactionChip({ roomId, threadRoot, m, r }: Target & { r: Reaction }) {
+  const me = useStore(myUserId);
+  const tipId = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const [open, setOpen] = useState(false);
+  const hide = useCallback(() => {
+    window.clearTimeout(timer.current);
+    setOpen(false);
+  }, []);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className={`reaction${r.mine ? " mine" : ""}`}
+        data-reaction={r.key}
+        aria-label={reactionLabel(r.key, r.count, r.mine)}
+        aria-describedby={tipId}
+        aria-pressed={r.mine}
+        onClick={() => {
+          hide();
+          toggleReaction(roomId, threadRoot, m, r.key);
+        }}
+        onMouseEnter={() => {
+          if (IS_MOBILE) return;
+          window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => setOpen(true), TIP_DELAY);
+        }}
+        onMouseLeave={hide}
+        onFocus={(e) => e.currentTarget.matches(":focus-visible") && setOpen(true)}
+        onBlur={hide}
+        onKeyDown={(e) => {
+          // Échap ferme l’infobulle, sans fermer ce qui est autour.
+          if (e.key === "Escape" && open) {
+            e.stopPropagation();
+            hide();
+          }
+        }}
+      >
+        <span aria-hidden="true">{r.key}</span>
+        <span aria-hidden="true">{r.count}</span>
+      </button>
+      <ReactionTip
+        id={tipId}
+        anchor={button}
+        open={open}
+        text={reactorsText(r, me)}
+        hint={r.mine ? "Retirer votre réaction" : "Ajouter cette réaction"}
+        onScroll={hide}
+      />
+    </>
+  );
+}
+
+/**
+ * L’infobulle d’une réaction, au-dessus d’elle, ou dessous sans la place, dans la fenêtre.
+ * Elle reste dans la page, cachée : sa phrase (`id`) est la description du bouton. L’aide
+ * (« Ajouter cette réaction ») n’est que pour les yeux : le lecteur d’écran dit déjà si le
+ * bouton est enfoncé. Elle se ferme quand la liste des messages défile.
+ */
+function ReactionTip({
+  id,
+  anchor,
+  open,
+  text,
+  hint,
+  onScroll,
+}: {
+  id: string;
+  anchor: RefObject<HTMLElement | null>;
+  open: boolean;
+  text: string;
+  hint: string;
+  onScroll: () => void;
+}) {
+  const tip = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!open || !anchor.current || !tip.current) return setPos(null);
+    const a = anchor.current.getBoundingClientRect();
+    const t = tip.current.getBoundingClientRect();
+    const above = a.top - GAP - t.height >= MARGIN;
+    setPos({
+      left: Math.max(MARGIN, Math.min(a.left + a.width / 2 - t.width / 2, window.innerWidth - MARGIN - t.width)),
+      top: above ? a.top - GAP - t.height : a.bottom + GAP,
+    });
+  }, [open, anchor, text, hint]);
+  useEffect(() => {
+    if (!open) return;
+    window.addEventListener("scroll", onScroll, true);
+    return () => window.removeEventListener("scroll", onScroll, true);
+  }, [open, onScroll]);
+  return (
+    <div
+      ref={tip}
+      role="tooltip"
+      className="reaction-tip"
+      hidden={!open}
+      // Mesurée avant d’être placée : invisible le temps d’un rendu.
+      style={pos ?? { visibility: "hidden" }}
+    >
+      <span id={id}>{text}</span>
+      <span className="reaction-tip-hint" aria-hidden="true">
+        {hint}
+      </span>
+    </div>
   );
 }

@@ -18,7 +18,6 @@ import {
   toggleSaved,
   useStore,
 } from "../lib/store";
-import { reactionLabel, toggleReaction } from "../lib/reactions";
 import type { Message } from "../lib/types";
 import { buildRows, byDay } from "../lib/rows";
 import { openSheet } from "../mobile/nav";
@@ -38,7 +37,7 @@ import {
   IconSmile,
   IconTrash,
 } from "./icons";
-import { QuickReactions, ReactButton } from "./Reactions";
+import { QuickReactions, ReactButton, ReactionChip } from "./Reactions";
 import { LinkCards } from "./Suite";
 import { Avatar, useMenu } from "./ui";
 
@@ -293,18 +292,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
     m.reactions.length > 0 ? (
       <div className="reactions">
         {m.reactions.map((r) => (
-          <button
-            key={r.key}
-            type="button"
-            className={`reaction${r.mine ? " mine" : ""}`}
-            aria-label={reactionLabel(r.key, r.count, r.mine)}
-            title={r.mine ? "Retirer votre réaction" : "Ajouter cette réaction"}
-            aria-pressed={r.mine}
-            onClick={() => toggleReaction(roomId, threadRoot, m, r.key)}
-          >
-            <span aria-hidden="true">{r.key}</span>
-            <span aria-hidden="true">{r.count}</span>
-          </button>
+          <ReactionChip key={r.key} roomId={roomId} threadRoot={threadRoot} m={m} r={r} />
         ))}
         {canAct && !IS_MOBILE && (
           <ReactButton
