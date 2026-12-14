@@ -343,12 +343,33 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let builder = navigation::guard(tauri::WebviewWindowBuilder::from_config(app, config)?, app);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
-        if let Err(e) = window.set_title(&title) {
+        if let Err(e) = window.set_title(&window_title(&title)) {
             tracing::debug!("titre de la fenêtre inchangé : {e}");
         }
     });
     builder.build()?;
     Ok(())
+}
+
+/// Titre de la fenêtre native : celui de la page (#231), sans les caractères
+/// de contrôle du sens d'écriture (#360). Il contient le nom du salon ouvert,
+/// choisi par un autre compte, et le système ne sait pas l'isoler du reste.
+#[cfg(desktop)]
+fn window_title(page_title: &str) -> String {
+    notifications::without_direction_controls(page_title)
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    /// Un nom de salon qui contient des caractères de contrôle du sens
+    /// d'écriture n'en garde aucun dans le titre de la fenêtre (#360). Le
+    /// titre de la page est « <écran> – Alpaga » (`pageTitle`, `src/lib/a11y.ts`).
+    #[test]
+    fn titre_de_la_fenetre_sans_controles_du_sens_d_ecriture() {
+        assert_eq!(super::window_title("\u{202E}canal-projet\u{2069} – Alpaga"), "canal-projet – Alpaga");
+        assert_eq!(super::window_title("\u{200F}\u{2067}فريق العمل\u{2069} – Alpaga"), "فريق العمل – Alpaga");
+        assert_eq!(super::window_title("Alpaga"), "Alpaga");
+    }
 }
 
 /// Remet la fenêtre au premier plan (retour du navigateur, second lancement,
