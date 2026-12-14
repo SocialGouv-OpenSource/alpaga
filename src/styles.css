@@ -54,13 +54,12 @@
   --accent-line: #b6a1e6;
   --primary-disabled: #c5b5ea;
   --primary-disabled-text: #fff;
-  /* Boutons d'action : le bleu d'avant, pour le moment (choix de l'utilisateur,
-     2026-12-13). Le violet reste pour ce qui est sélectionné, les liens et le focus.
-     Pour revenir au violet : --btn: var(--primary), etc. */
-  --btn: #2b5cd6;
-  --btn-hover: #1d45a8;
-  --btn-disabled: #9fb4e6;
-  --btn-disabled-text: #fff;
+  /* Boutons d'action : le violet de l'accent, en clair comme en sombre (choix de
+     l'utilisateur, #121). Texte blanc à 6,3:1 en clair, 5,1:1 en sombre. */
+  --btn: var(--primary);
+  --btn-hover: var(--primary-dark);
+  --btn-disabled: var(--primary-disabled);
+  --btn-disabled-text: var(--primary-disabled-text);
   --selected: #f6f3fd;
   --selected-line: #d3c6f2;
   /* Texte d’accent : compteurs, erreurs. */
@@ -141,10 +140,6 @@
   --accent-line: #5f47a8;
   --primary-disabled: #3a3160;
   --primary-disabled-text: #9a90b8;
-  --btn: #3a6be3;
-  --btn-hover: #2b5cd6;
-  --btn-disabled: #2c3c5e;
-  --btn-disabled-text: #8d9ab3;
   --selected: #221e38;
   --selected-line: #4a3c85;
 }
@@ -337,10 +332,12 @@ button:disabled {
   color: var(--text);
   font-weight: 600;
   text-decoration: none;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
 }
+/* L'ombre seulement à l'écran : cachés au-dessus de la fenêtre, elle débordait
+   dessous, sur l'en-tête du canal (#208). */
 .skip-links a:focus {
   transform: translate(-50%, 0);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
 }
 /* Zones qui défilent (comme la colonne) : le focus y arrive avec un peu de marge, l'anneau n'est pas rogné. */
 .scroller,
@@ -589,6 +586,15 @@ button:disabled {
   border: 2px solid var(--rail);
   height: 20px;
   border-radius: 10px;
+}
+/* Liste pour les lecteurs d'écran (RGAA 9.3) dans une colonne flex : elle en reprend
+   la disposition, rien ne change à l'écran. */
+.flex-list {
+  display: flex;
+  flex-direction: inherit;
+  align-items: inherit;
+  gap: inherit;
+  flex: none;
 }
 .rail-spacer {
   flex: 1;
@@ -985,7 +991,6 @@ button.head-members.on {
   background: var(--msg-hover);
   color: var(--text-2);
 }
-.head-search,
 .head-icon {
   flex: none;
   width: 32px;
@@ -1000,8 +1005,6 @@ button.head-members.on {
   color: var(--muted);
   cursor: pointer;
 }
-.head-search:hover,
-.head-search.on,
 .head-icon:hover {
   background: var(--msg-hover);
   color: var(--text-2);
@@ -1184,6 +1187,12 @@ button.head-members.on {
 .msg:focus-within .acts {
   opacity: 1;
   pointer-events: auto;
+}
+/* Échap masque la barre sans bouger le pointeur ni le focus (RGAA 10.13). Elle revient
+   quand le pointeur quitte le message ou que le focus bouge (lib/hoverbar.ts). */
+.msg[data-acts-off] .acts {
+  opacity: 0;
+  pointer-events: none;
 }
 .acts .icon-btn {
   width: 30px;
@@ -1668,6 +1677,78 @@ button.head-members.on {
 .rhs-note .icon {
   margin-top: 2px;
 }
+.index-progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin-top: 6px;
+  accent-color: var(--primary);
+}
+/* Filtres de la recherche (#178) : des puces. Dans, De et Date sont des menus natifs,
+   invisibles, posés sur la puce : clavier, lecteurs d'écran et téléphone les connaissent. */
+.search-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.filter-chip {
+  position: relative;
+  max-width: 100%;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--field);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.filter-chip:hover {
+  border-color: var(--field-edge);
+}
+.filter-chip.on {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--link);
+  font-weight: 600;
+}
+.filter-chip .icon {
+  flex: none;
+}
+.filter-select .icon {
+  transform: rotate(90deg);
+}
+.filter-select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
+}
+.filter-select:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.rhs-group {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+/* Message ouvert depuis la recherche : surligné le temps de le repérer. */
+.msg.found {
+  animation: found 2s ease-out;
+}
+@keyframes found {
+  0%,
+  60% {
+    background: var(--highlight);
+  }
+}
 .rhs-list {
   flex: 1;
   min-height: 0;
@@ -1827,12 +1908,10 @@ button.head-members.on {
   width: auto;
   user-select: none;
 }
-.empty-art.coucou {
-  height: 80px;
-}
 /* En sombre, le trait foncé de la mascotte se perd sur le fond (le « ? », les notes, la
    vapeur du café) : liseré clair tout autour, comme un autocollant. */
-:root[data-theme="dark"] .empty-art {
+:root[data-theme="dark"] .empty-art,
+:root[data-theme="dark"] .welcome-peek {
   filter: drop-shadow(2px 0 0 #f4f1fa) drop-shadow(-2px 0 0 #f4f1fa) drop-shadow(0 2px 0 #f4f1fa)
     drop-shadow(0 -2px 0 #f4f1fa);
 }
@@ -2435,12 +2514,13 @@ button.head-members.on {
   border-color: transparent;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
 }
-/* La mascotte se penche : le rebord dessiné sous ses pattes se pose sur le bord haut de la carte. */
+/* La mascotte se penche : le rebord dessiné sous ses pattes se pose sur le bord haut de la carte.
+   L'image est carrée, avec des marges transparentes : le dessin fait 128 px de large. */
 .welcome-peek {
   position: absolute;
-  top: -83px;
-  right: 40px;
-  width: 132px;
+  top: -109px;
+  right: 30px;
+  width: 152px;
   height: auto;
   pointer-events: none;
   user-select: none;
@@ -2815,6 +2895,17 @@ button.head-members.on {
 .menu-item:disabled:hover {
   background: transparent;
 }
+/* Choix indisponible mais atteignable aux flèches (aria-disabled, #172) : seul son
+   contenu s’estompe, pour que le contour du focus garde tout son contraste. */
+.menu-item[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.menu-item[aria-disabled="true"] > * {
+  opacity: 0.45;
+}
+.menu-item[aria-disabled="true"]:hover {
+  background: transparent;
+}
 .menu-item.menu-danger {
   color: var(--danger-text);
 }
@@ -2837,6 +2928,72 @@ button.head-members.on {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
+}
+/* « Dans #canal » : la portée de ⌘ F, avant le champ ; la croix ou le retour arrière la retire. */
+.switch-scope {
+  flex: none;
+  max-width: 45%;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 10px;
+  border-radius: 13px;
+  background: var(--primary-soft);
+  color: var(--link);
+  font-size: 13px;
+  font-weight: 600;
+}
+.switch-scope button {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 11px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.switch-scope button:hover {
+  background: var(--primary-ring);
+}
+.switch-msg {
+  height: auto;
+  min-height: 48px;
+  padding: 6px 10px;
+}
+.switch-msg-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.switch-msg-text strong {
+  color: var(--text);
+}
+.switch-msg-body {
+  color: var(--text);
+}
+.switch-msg mark {
+  background: var(--mark);
+  color: inherit;
+  border-radius: 2px;
+}
+.switch-search kbd {
+  flex: none;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--field);
+  border-radius: 4px;
+  padding: 0 5px;
 }
 
 /* La Suite numérique : services, cartes des liens, visio et signets du canal */
@@ -2901,7 +3058,8 @@ button.head-members.on {
 .head-visio button:hover {
   background: var(--btn-hover);
 }
-/* Sur le bleu du bouton, un anneau blanc à l'intérieur (le violet ne ressortirait pas). */
+/* Sur le violet du bouton, un anneau blanc à l'intérieur : celui du focus, violet
+   lui aussi, ne ressortirait pas. */
 .head-visio button:focus-visible {
   outline: 2px solid #fff;
   outline-offset: -4px;
@@ -2997,6 +3155,13 @@ button.head-members.on {
   gap: 6px;
 }
 /* Personne ou canal cité : un lien qui s’ouvre dans Alpaga. */
+/* Liens du texte des messages : soulignés, au repos comme au survol (RGAA 3.1, 10.6). C'est
+   le style par défaut du navigateur, qui ne vise que les ancres ayant une adresse ; la règle
+   le garde, quoi qu'on retouche ailleurs. Les pastilles de personne et de canal, déclarées
+   après, ne le sont qu'au survol. */
+.md a:any-link {
+  text-decoration: underline;
+}
 .md a.pill {
   text-decoration: none;
   cursor: pointer;
@@ -3312,7 +3477,9 @@ button.head-members.on {
   font-size: 12px;
   color: var(--muted);
 }
-.mention-hint kbd {
+.mention-hint kbd,
+.choice-desc kbd {
+  white-space: nowrap;
   padding: 0 4px;
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -3320,7 +3487,12 @@ button.head-members.on {
   font: inherit;
   color: var(--text-2);
 }
-/* Téléphone : lignes plus hautes pour le doigt, pas d’aide au clavier. */
+/* Téléphone : lignes plus hautes pour le doigt, pas d’aide au clavier. La liste tient
+   entre l’en-tête et la zone de saisie, qui mesure la place (--mention-max, #164). */
+html.mobile .mention-list {
+  max-height: min(380px, var(--mention-max, 60vh));
+  overscroll-behavior: contain;
+}
 html.mobile .mention-option {
   min-height: 48px;
 }

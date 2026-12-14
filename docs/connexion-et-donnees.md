@@ -1,6 +1,6 @@
 # Connexion, session et données locales
 
-Comment Alpaga se connecte à Tchap, où il garde la session, ce qu’il écrit sur l’appareil et comment il l’efface. Le code est surtout dans `src-tauri/src/matrix.rs` et `src-tauri/src/storage.rs`. Voir aussi [`architecture.md`](architecture.md) et [`securite.md`](securite.md).
+Comment Alpaga se connecte à Tchap, où il garde la session, ce qu’il écrit sur l’appareil et comment il l’efface. Ce que voient Tchap, la passerelle push, Apple et Google est dans [`donnees-personnelles.md`](donnees-personnelles.md). Le code est surtout dans `src-tauri/src/matrix.rs` et `src-tauri/src/storage.rs`. Voir aussi [`architecture.md`](architecture.md) et [`securite.md`](securite.md).
 
 ## Connexion
 
@@ -36,7 +36,7 @@ La session est un petit document JSON :
 | Mac | Trousseau de session, élément `fr.gouv.social.alpaga` / `session`. Le moteur le lit d’abord sans fenêtre, ce qui suffit quand l’élément appartient à l’app. Sinon (élément créé par une autre version), macOS demande l’accès ; le moteur recrée alors l’élément au nom de l’app, reconnue à sa signature. La déconnexion le supprime sans le lire, donc sans fenêtre. |
 | Windows | Gestionnaire d’identification de Windows. |
 | iOS | Trousseau d’iOS. |
-| Android | Fichier `session.json` du dossier privé de l’app, lisible par l’app seule (droits `0600`), exclu des sauvegardes et des transferts entre téléphones. Il n’est pas encore chiffré par une clé du Keystore (#61). |
+| Android | Fichier `session.enc` du dossier privé de l’app, chiffré (AES-256-GCM) par une clé du Keystore Android, qui ne sort pas du téléphone. Il est lisible par l’app seule (droits `0600`), et exclu des sauvegardes et des transferts entre téléphones. Une session enregistrée en clair (`session.json`) par une version précédente est chiffrée à la première ouverture. |
 
 **Au lancement**, le moteur lit la session, rouvre la même base avec la même phrase de passe et reprend la session. Si la reprise échoue, il efface la session et demande une nouvelle connexion (« Votre session a expiré »). Si le trousseau ne peut pas être lu, il n’efface rien et affiche « Impossible de lire le trousseau ».
 
@@ -103,6 +103,6 @@ Tant que la session n’est pas vérifiée et que le compte a une récupération
 ## Limites connues
 
 - Lien de retour par un schéma propre à l’app : une autre app du poste pourrait l’intercepter (voir « Connexion »).
-- Android : session dans un fichier, pas encore chiffré par le Keystore (#61).
+- iPhone : session et base locale dans les sauvegardes de l’iPhone (#198).
 - Messages enregistrés gardés en clair, même après la déconnexion (#101).
 - Base locale : contenus chiffrés, mais pas le fichier entier.

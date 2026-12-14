@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { focusables } from "../lib/focus";
+import { focusAfter } from "../lib/focus";
 import { colorFor, initials } from "../lib/format";
 import { avatarSrc } from "../lib/store";
 import type { Channel } from "../lib/types";
 import { IconGlobe, IconHash, IconLock, IconUsers } from "./icons";
 import cafe from "../mobile/mascotte/cafe.webp";
 import casque from "../mobile/mascotte/casque.webp";
-import coucou from "../mobile/mascotte/coucou.webp";
+import lunettes from "../mobile/mascotte/lunettes.webp";
+import ordinateur from "../mobile/mascotte/ordinateur.webp";
 import perplexe from "../mobile/mascotte/perplexe.webp";
 
-/** Poses de la mascotte pour les états vides, partagées avec le mobile. */
-const POSES = { cafe, casque, coucou, perplexe };
+/** Poses de la mascotte pour les états vides, partagées avec le mobile (dessins du site, #221). */
+const POSES = { cafe, casque, lunettes, ordinateur, perplexe };
 export type Pose = keyof typeof POSES;
 
 /** État vide : la mascotte au-dessus de la phrase qui dit quoi faire. */
@@ -38,7 +39,10 @@ export function useMenu() {
   useEffect(() => {
     if (!open) return;
     const root = ref.current;
-    const items = () => [...(root?.querySelectorAll<HTMLElement>(MENU_ITEMS) ?? [])];
+    // Un choix `disabled` ne prend pas le focus : les flèches le sautent, sinon elles s'y
+    // bloqueraient. Pour qu'un lecteur d'écran le trouve quand même, mieux vaut
+    // `aria-disabled` (WAI-ARIA), comme « Monter » et « Descendre » d'une section (#172).
+    const items = () => [...(root?.querySelectorAll<HTMLElement>(MENU_ITEMS) ?? [])].filter((el) => !el.matches(":disabled"));
     const button = () => root?.querySelector<HTMLElement>("[aria-expanded]") ?? null;
     const active = document.activeElement;
     if (active && active === button() && active.matches(":focus-visible")) items()[0]?.focus();
@@ -62,9 +66,7 @@ export function useMenu() {
         setOpen(false);
         const b = button();
         if (!b || e.shiftKey) return b?.focus();
-        const menu = root?.querySelector('[role="menu"]');
-        const after = focusables(document).filter((el) => !menu?.contains(el));
-        (after[after.indexOf(b) + 1] ?? b).focus();
+        focusAfter(b, root?.querySelector('[role="menu"]'));
         return;
       }
       const at = list.indexOf(document.activeElement as HTMLElement);

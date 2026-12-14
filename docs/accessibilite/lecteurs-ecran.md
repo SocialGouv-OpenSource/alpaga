@@ -24,7 +24,9 @@ Copier les cases d’une plateforme dans le ticket de la version, puis cocher. U
 
 Ce que ces essais ne savent pas : ce que prononce le lecteur d’écran, ses gestes, l’annonce d’un vrai message qui arrive, et la vraie app (WKWebView, WebView2, Android WebView). C’est l’objet de ce protocole.
 
-Certains écarts connus ont un essai « en attente », qui passera avec leur correction : #170 (titres et écrans du téléphone), #172 (menus et fenêtres au clavier). `ESSAIS_EN_ATTENTE=1 npm run test:navigateurs` les lance aussi.
+Un écart connu peut avoir son essai « en attente » (`enAttente`, dans `e2e/outils.ts`), qui passera avec sa correction. `ESSAIS_EN_ATTENTE=1 npm run test:navigateurs` lance aussi ces essais.
+
+L’[auto-évaluation RGAA](audit-rgaa.md) recense les autres écarts connus ; un passage avec les lecteurs d’écran la confirme ou la corrige.
 
 ## Préparation
 
@@ -46,6 +48,10 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
    - Titres, avec #170 :
      - sur le bureau, l’équipe, les sections de la colonne, puis le canal en titre de niveau 1 ;
      - sur le téléphone, un titre de niveau 1 par écran.
+   - Avec #194 :
+     - le repère « principal » est le canal sur le bureau, et l’écran du dessus sur le téléphone ;
+     - les listes annoncent leur nombre d’éléments : équipes, canaux d’une section, messages d’un jour, résultats, membres ;
+     - le titre de la fenêtre dit l’écran, par exemple « #général – Alpaga » : le lire avec la commande du lecteur d’écran qui donne le titre de la fenêtre.
 3. **Ouvrir un canal.**
    - La rangée est lue avec son état : « équipe-produit, sur invitation, 2 mentions », « annonces, non lu ».
    - Sur le bureau, le canal s’ouvre et le focus va dans sa zone de saisie (« Message dans #canal »).
@@ -66,13 +72,14 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
    - Bureau : « Répondre dans le fil » ouvre le panneau « Fil de discussion », et le focus va dans sa zone de saisie. Une réponse du second compte est annoncée « … dans le fil ». Échap ferme le panneau et rend le focus au bouton.
    - Téléphone : « N réponses » ouvre le fil, et le titre « Fil de discussion » est seul lisible (#170). « Retour » le ferme, et le focus revient au bouton qui l’avait ouvert (#170).
 8. **Chercher.**
-   - Bureau : « Rechercher dans les messages » ouvre le panneau « Recherche », et le champ prend le focus. Sur le téléphone, c’est l’onglet « Rechercher ».
-   - Chaque résultat est un bouton, lu avec son canal (« dans un fil » s’il y a lieu), son auteur, sa date et son texte. L’activer ouvre le message.
-   - Écart connu : le nombre de résultats s’affiche sous le titre sans être annoncé (#174).
+   - Bureau : dans « Aller à ou rechercher » (⌘ K), les messages trouvés suivent les canaux et les personnes, chacun une option lue avec son auteur, son canal et un extrait. ⌘ Entrée (Ctrl Entrée) ouvre le panneau « Recherche », et le champ prend le focus. ⌘ F (Ctrl F) ouvre la même fenêtre, nommée « Rechercher dans #canal » ; le retour arrière, champ vide, la remet sur tous les canaux. Sur le téléphone, c’est l’onglet « Rechercher », qui liste aussi les canaux et les personnes trouvés.
+   - Les filtres suivent le champ : « Mentions de moi » est un bouton à bascule (enfoncé ou non) ; « Dans quel canal », « Messages de » et « Date des messages » sont des menus déroulants natifs, lus avec l’option choisie. « Mentions » ouvre le même panneau, nommé « Mentions », le premier filtre enfoncé (#178).
+   - Chaque résultat est un bouton, lu avec son canal (« dans un fil » s’il y a lieu), son auteur, sa date et son texte. L’activer ouvre le message, surligné un instant.
+   - Le nombre de messages trouvés, sous le titre, est annoncé quand la frappe se pose, une seconde après la dernière lettre : « 12 messages », « Aucun message ». Il l’est de nouveau après une autre recherche, même s’il n’a pas changé. Sans texte, « Tapez au moins deux caractères » (#174).
 9. **Fenêtres et menus.**
-   - Bureau : « Aller à… » (⌘ K, Ctrl K sous Windows) s’annonce comme une fenêtre nommée, et le focus est dans son champ. Échap la ferme et rend le focus.
+   - Bureau : « Aller à ou rechercher » (⌘ K, Ctrl K sous Windows) s’annonce comme une fenêtre nommée, et le focus est dans son champ. Échap la ferme et rend le focus.
    - Bureau : « Plus d’actions » sur un message ouvre un menu nommé. Les flèches passent d’un choix à l’autre, et Échap rend le focus au bouton.
-   - Téléphone : un appui long sur un message ouvre la feuille « Actions du message », annoncée comme une fenêtre. Le curseur entre dans la feuille, et « Annuler » la ferme.
+   - Téléphone : après le texte de chaque message vient « Plus d’actions » (#197). L’activer, comme l’appui long, ouvre la feuille « Actions du message », annoncée comme une fenêtre. Le curseur entre dans la feuille, et « Annuler » la ferme. Au clavier, Tab atteint le bouton, qui se montre alors.
 
 ## VoiceOver sur Mac (app Mac)
 
@@ -88,7 +95,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Réglage « Navigation au clavier » coupé (Réglages Système > Clavier) :
   - Tab va d’un champ de texte à l’autre (zone de saisie, champs de recherche) ;
   - Option + Tab atteint tous les contrôles ;
-  - écart connu : dans une fenêtre, Tab seul en fait sortir le focus une fois sur deux (#172).
+  - dans une fenêtre, Tab seul fait le tour de ses contrôles, boutons compris, sans en sortir (#172).
 - [ ] Réglage « Navigation au clavier » activé : Tab atteint tous les contrôles dans l’ordre de l’écran (liens d’évitement, barre du haut, équipes, colonne, en-tête du canal, messages, zone de saisie). Le contour du focus se voit, en clair et en sombre.
 - [ ] Zoom, avec #161 :
   - ⌘ + agrandit l’interface par pas de 20 %, ⌘ − la réduit, ⌘ 0 la remet à 100 % ; sur un clavier AZERTY, ⌘ 0 peut demander ⌘ Maj à ;

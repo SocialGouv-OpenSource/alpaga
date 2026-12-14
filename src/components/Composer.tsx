@@ -3,6 +3,7 @@
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { emoticonBefore } from "../lib/emoticones";
 import { quotePreview } from "../lib/format";
 import { mentionLabel, mentionQuery } from "../lib/mentions";
 import {
@@ -77,6 +78,14 @@ export function Composer({
   const ref = useRef<HTMLTextAreaElement>(null);
   const id = useId();
 
+  // Raccourcis d’emoji (#258) : « :) » devient 🙂 dès le blanc tapé après lui, ou à l’envoi
+  // s’il finit le message. Retour arrière juste après rend le texte tapé, qui reste tel quel.
+  const emoticons = useStore((s) => s.emoticons);
+  /** La dernière transformation, que Retour arrière peut défaire. */
+  const converted = useRef<{ at: number; emoji: string; text: string } | null>(null);
+  /** Le raccourci rendu par Retour arrière : l’envoi ne le transforme pas. */
+  const kept = useRef<{ at: number; text: string } | null>(null);
+
   // Mentions (#22) : liste des membres quand un « @ » en début de mot précède le curseur.
   const [cursor, setCursor] = useState(0);
   const [focused, setFocused] = useState(false);
@@ -97,6 +106,32 @@ export function Composer({
   useEffect(() => {
     if (roomId && mentioning) void loadMentionable(roomId);
   }, [roomId, mentioning]);
+  // Téléphone : la liste tient entre l'en-tête de l'écran et la zone de saisie, et défile
+  // au-delà. Clavier ouvert, la place manque : sans cela, son haut, avec les premiers noms,
+  // sortirait de l'écran.
+  useLayoutEffect(() => {
+    const composer = ref.current?.closest<HTMLElement>(".composer");
+    const layer = composer?.closest<HTMLElement>(".m-layer");
+    if (!open || !composer || !layer) return;
+    const fit = () => {
+      const screen = layer.getBoundingClientRect().top;
+      const head = layer.querySelector(".m-head, .rhs-head")?.getBoundingClientRect().bottom ?? screen;
+      // 6 px entre la liste et la zone de saisie, 6 px au-dessus de la liste.
+      const limit = composer.getBoundingClientRect().top - 12;
+      // Sous l'en-tête. S'il y reste moins de 120 px (paysage, clavier ouvert), la liste passe
+      // par-dessus l'en-tête, sans dépasser le haut de l'écran.
+      const height = Math.max(limit - head, Math.min(120, limit - screen));
+      composer.style.setProperty("--mention-max", `${Math.round(height)}px`);
+    };
+    fit();
+    const resized = new ResizeObserver(fit);
+    resized.observe(layer);
+    resized.observe(composer);
+    return () => {
+      resized.disconnect();
+      composer.style.removeProperty("--mention-max");
+    };
+  }, [open]);
   useEffect(() => {
     if (open) document.getElementById(mentionOptionId(listId, active))?.scrollIntoView({ block: "nearest" });
   }, [open, active, listId]);
@@ -127,12 +162,29 @@ export function Composer({
     setCursor(el.value.length);
   }, [editedId, inPlace]);
 
+  // Téléphone : la modification se fait en bas, le message visé reste à l'écran. Le clavier
+  // qui s'ouvre raccourcit la liste, ancrée en bas : sans cela, il l'emporterait hors de vue.
+  useEffect(() => {
+    if (!editedId || inPlace) return;
+    const target = () => ref.current?.closest(".m-layer")?.querySelector<HTMLElement>(".msg.editing");
+    const list = target()?.closest<HTMLElement>(".scroller, .rhs-list");
+    if (!list) return;
+    const show = () => target()?.scrollIntoView({ block: "nearest" });
+    show();
+    const resized = new ResizeObserver(show);
+    resized.observe(list);
+    return () => resized.disconnect();
+  }, [editedId, inPlace]);
+
   const selection = () => {
     const el = ref.current;
     return { a: el?.selectionStart ?? value.length, b: el?.selectionEnd ?? value.length };
   };
 
   const replace = (next: string, start: number, end = start) => {
+    // Le focus tout de suite, pendant le geste : iOS n'ouvre le clavier qu'à cette condition.
+    // Sans cela, clavier fermé, le bouton « @ » n'ouvrait ni le clavier ni la liste des mentions.
+    ref.current?.focus({ preventScroll: true });
     setValue(next);
     setCursor(start === end ? start : -1);
     requestAnimationFrame(() => {
@@ -140,6 +192,50 @@ export function Composer({
       ref.current?.setSelectionRange(start, end);
     });
   };
+
+  /**
+   * Change le texte pendant la frappe : tout de suite, curseur compris, car la frappe
+   * continue (un curseur remis à l’image suivante renverrait les lettres en arrière).
+   * React ne touche plus au champ, qui a déjà la bonne valeur.
+   */
+  const retype = (el: HTMLTextAreaElement, next: string, caret: number) => {
+    el.value = next;
+    el.setSelectionRange(caret, caret);
+    setValue(next);
+    setCursor(caret);
+  };
+
+  /** Le blanc qui vient d’être tapé suit-il un raccourci ? Celui-ci devient son emoji. */
+  const autoEmoji = (el: HTMLTextAreaElement) => {
+    const caret = el.selectionStart;
+    if (caret !== el.selectionEnd || caret < 1) return;
+    const found = emoticonBefore(el.value, caret - 1);
+    if (!found) return;
+    const next = el.value.slice(0, found.start) + found.emoji + el.value.slice(found.end);
+    retype(el, next, caret - found.text.length + found.emoji.length);
+    converted.current = { at: found.start, emoji: found.emoji, text: found.text };
+  };
+
+  // Retour arrière juste après une transformation : le raccourci revient, suivi de son blanc.
+  // Par « beforeinput » : au clavier virtuel, la touche n’a souvent pas de nom.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const undo = (e: InputEvent) => {
+      const last = converted.current;
+      if (!last || e.inputType !== "deleteContentBackward") return;
+      const after = last.at + last.emoji.length + 1;
+      if (el.selectionStart !== after || el.selectionEnd !== after) return;
+      if (el.value.slice(last.at, last.at + last.emoji.length) !== last.emoji) return;
+      e.preventDefault();
+      converted.current = null;
+      kept.current = { at: last.at, text: last.text };
+      const next = el.value.slice(0, last.at) + last.text + el.value.slice(last.at + last.emoji.length);
+      retype(el, next, after - last.emoji.length + last.text.length);
+    };
+    el.addEventListener("beforeinput", undo);
+    return () => el.removeEventListener("beforeinput", undo);
+  });
 
   /** Entoure la sélection (gras, italique, barré, code) ; un second appel l'enlève. */
   const wrap = (marker: string) => {
@@ -225,11 +321,21 @@ export function Composer({
 
   const send = () => {
     if (!value.trim()) return;
+    // Un raccourci qui finit le message devient son emoji, sauf s’il a été rendu par Retour arrière.
+    const keep = kept.current;
+    converted.current = null;
+    kept.current = null;
+    const found = emoticons ? emoticonBefore(value, value.length) : null;
+    const text =
+      found && !(keep && keep.at === found.start && keep.text === found.text)
+        ? value.slice(0, found.start) + found.emoji
+        : value;
     if (editing) {
+      if (text !== value) setEditText(draftKey, text);
       void saveEdit(draftKey);
       if (inPlace) backToComposer(draftKey);
     } else {
-      onSend?.(value);
+      onSend?.(text);
     }
   };
 
@@ -325,11 +431,14 @@ export function Composer({
         <label htmlFor={id} className="sr-only">
           {editing ? "Modifier le message" : label}
         </label>
+        {/* L'étiquette est masquée et le texte indicatif s'efface à la saisie : le title
+            reprend l'étiquette, au survol (RGAA 11.1.3). */}
         <textarea
           id={id}
           ref={ref}
           rows={2}
           value={value}
+          title={editing ? "Modifier le message" : label}
           placeholder={editing ? undefined : placeholder}
           aria-autocomplete={roomId ? "list" : undefined}
           aria-expanded={roomId ? open : undefined}
@@ -338,13 +447,23 @@ export function Composer({
           onChange={(e) => {
             setValue(e.target.value);
             track(e.target);
+            converted.current = null;
+            const typed = e.nativeEvent as InputEvent;
+            const blank =
+              typed.inputType === "insertLineBreak" ||
+              typed.inputType === "insertParagraph" ||
+              (typed.inputType === "insertText" && /^\s$/u.test(typed.data ?? ""));
+            if (emoticons && blank) autoEmoji(e.target);
           }}
           onSelect={(e) => track(e.currentTarget)}
           onFocus={(e) => {
             setFocused(true);
             track(e.currentTarget);
           }}
-          onBlur={() => setFocused(false)}
+          onBlur={() => {
+            setFocused(false);
+            converted.current = null;
+          }}
           onKeyDown={onKeyDown}
         />
         {/* Les boutons ne prennent pas le focus : la saisie le garde, et sur

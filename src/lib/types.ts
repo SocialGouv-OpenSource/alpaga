@@ -1,5 +1,11 @@
 // Types partagés avec le moteur Rust (src-tauri/src/model.rs).
 
+/**
+ * Index local de tout l’historique, salons chiffrés compris (#25) : absent (la recherche
+ * ne voit que les messages chargés sur l’appareil), en cours (`progress` : 0 à 100) ou à jour.
+ */
+export type SearchIndex = { kind: "none" } | { kind: "building"; progress: number } | { kind: "ready" };
+
 export type SessionState =
   | { kind: "loading" }
   | { kind: "loggedOut"; error?: string | null }
@@ -297,6 +303,8 @@ export interface BackendEvents {
   openRoom(roomId: string): void;
   /** Fils où l’utilisateur a participé (« Mes fils »), au fil de la recherche. */
   participatedThreads(update: ParticipatedUpdate): void;
+  /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
+  notice(message: string): void;
 }
 
 /** Ce que l'interface attend d'un moteur : Tchap réel (Tauri) ou démo. */

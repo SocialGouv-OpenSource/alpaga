@@ -43,6 +43,9 @@ html.mobile :focus-visible {
   background: var(--bg);
   overflow: hidden;
 }
+/* Le main entoure la page et les couches : il prend la place de la page, sans
+   position, pour que les couches restent ancrées à l'app (onglets compris). */
+.m-main,
 .m-page,
 .m-screen {
   flex: 1;
@@ -528,6 +531,13 @@ html.mobile .msg:focus-within {
 html.mobile .msg.highlight {
   background: var(--highlight);
 }
+/* Message en cours de modification (#163) : surligné, avec le filet violet de
+   ce qui est choisi, pendant que la zone du bas le modifie. Il garde son texte :
+   on voit ce qu’on modifie. */
+html.mobile .msg.editing {
+  background: var(--selected);
+  box-shadow: inset 3px 0 0 var(--link);
+}
 html.mobile .msg.pressed {
   background: var(--hover);
 }
@@ -536,6 +546,33 @@ html.mobile .msg:hover .msg-gutter time {
 }
 html.mobile .acts {
   display: none;
+}
+/* « Plus d’actions » (#197) : le doigt garde l’appui long. Le bouton ne se voit qu’avec
+   le focus du clavier ; masqué comme .sr-only, il reste lu par VoiceOver et TalkBack. */
+html.mobile .m-msg-more {
+  position: absolute;
+  top: 2px;
+  right: 10px;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+html.mobile .m-msg-more:focus-visible {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  clip: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--text-2);
+  box-shadow: 0 2px 8px rgba(20, 29, 46, 0.12);
 }
 html.mobile .md a,
 html.mobile .msg button {
@@ -622,6 +659,20 @@ html.mobile .rhs .msg {
 }
 html.mobile .rhs-list {
   overscroll-behavior: contain;
+}
+/* Filtres de la recherche : une rangée qui défile, sans retour à la ligne. */
+html.mobile .search-filters {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 8px -16px 0;
+  padding: 2px 16px;
+}
+html.mobile .filter-chip {
+  flex: none;
+  height: 32px;
+  border-radius: 16px;
+  font-size: 13.5px;
 }
 
 /* Fenêtres du bureau en plein écran */
@@ -825,7 +876,7 @@ html.mobile .toast {
 .m-item:active {
   background: var(--hover);
 }
-.m-item + .m-item {
+.m-group-item + .m-group-item > .m-item {
   border-top: 1px solid var(--line-soft);
 }
 .m-item-label {
@@ -862,6 +913,11 @@ html.mobile .toast {
   border-radius: 16px 16px 0 0;
   background: var(--raised);
   animation: m-up 0.2s ease-out;
+  /* La feuille s’ouvre sous le doigt encore posé (appui long) : sans cela, iOS
+     sélectionne le texte du bouton qui s’y trouve et ouvre son menu Copier. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .m-sheet-grip {
   width: 36px;

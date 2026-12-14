@@ -27,6 +27,7 @@ import type {
   RoomRights,
   RoomSettings,
   RoomsUpdate,
+  SearchIndex,
   Section,
   SessionState,
   Team,
@@ -42,9 +43,28 @@ export type Rhs =
   | null
   | { kind: "thread"; roomId: string; rootId: string }
   | { kind: "search" }
-  | { kind: "mentions" }
   | { kind: "saved" }
   | { kind: "members"; scope: "channel" | "team" };
+/** Période d’une recherche, comptée depuis maintenant. */
+export type SearchDate = "all" | "today" | "week" | "month" | "year";
+
+/**
+ * Recherche dans les messages (#178) : le texte et les filtres du panneau. « Mentions »
+ * ouvre ce même panneau, `mentions` allumé.
+ */
+export interface SearchFilters {
+  text: string;
+  /** Seulement les messages qui vous citent. */
+  mentions: boolean;
+  /** Canal où chercher ; null : partout. */
+  room: string | null;
+  /** Auteur ; null : tout le monde. */
+  sender: string | null;
+  date: SearchDate;
+}
+
+export const NO_FILTERS: SearchFilters = { text: "", mentions: false, room: null, sender: null, date: "all" };
+
 export type Modal =
   | null
   | "switcher"
@@ -181,12 +201,20 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** Panneau de recherche du bureau, et onglet Rechercher du téléphone. */
+  search: SearchFilters;
+  /** Change à chaque recherche demandée d’ailleurs (« Aller à… ») : le champ reprend le focus. */
+  searchAsked: number;
+  /** Index local de l’historique : rien ne le remplit encore (#25). */
+  searchIndex: SearchIndex;
   /** Fils où l’utilisateur a participé, dans tous les salons rejoints (liste du serveur). */
   participated: ParticipatedThread[];
   /** Recherche de ces fils en cours, salon par salon. */
   participatedLoading: boolean;
   /** Fils affichés : ceux où l’on a participé (par défaut) ou tous ceux connus. */
   threadsFilter: ThreadsFilter;
+  /** Raccourcis comme « :) » transformés en emoji pendant la saisie (#258). */
+  emoticons: boolean;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
 }
@@ -197,6 +225,7 @@ export type ThreadsFilter = "mine" | "all";
 const SAVED_KEY = "alpaga.saved";
 const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
+const EMOTICONS_KEY = "alpaga.emoticons";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -258,9 +287,13 @@ let state: State = {
   verification: null,
   membersVersion: 0,
   toast: null,
+  search: NO_FILTERS,
+  searchAsked: 0,
+  searchIndex: { kind: "none" },
   participated: [],
   participatedLoading: false,
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
+  emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   threadsRead: {},
 };
 
@@ -331,6 +364,14 @@ function firstChannel(channels: Channel[], teamId: string): Channel | undefined 
 }
 
 export const channelTitle = (c: Channel) => (isDirect(c) ? c.name : `#${c.name}`);
+
+/** Ce qu’affiche la zone principale du bureau : le nom de son repère et du titre de la page. */
+export function mainLabel(s: State): string | undefined {
+  if (s.view === "threads") return "Fils de discussion";
+  if (s.view === "direct" && s.directDraft) return s.directDraft.name;
+  const c = s.channels.find((x) => x.id === s.channelId);
+  return c ? channelTitle(c) : undefined;
+}
 
 export function teamLabel(s: State, c: Channel): string {
   if (isDirect(c)) return c.kind === "dm" ? "Message direct" : "Groupe";
@@ -424,6 +465,11 @@ function newerThread(a: ThreadInfo | null, b: ThreadInfo | null): ThreadInfo | n
 export function setThreadsFilter(threadsFilter: ThreadsFilter) {
   setState({ threadsFilter });
   persist(THREADS_FILTER_KEY, threadsFilter);
+}
+
+export function setEmoticons(emoticons: boolean) {
+  setState({ emoticons });
+  persist(EMOTICONS_KEY, emoticons);
 }
 
 /**
@@ -521,6 +567,7 @@ function onSession(session: SessionState) {
       participated: [],
       participatedLoading: false,
       threadsRead: {},
+      search: NO_FILTERS,
     });
     resetThreads();
   }
@@ -626,6 +673,7 @@ async function bind() {
     verification: (update) => setState({ verification: update }),
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
+    notice: notify,
   });
 }
 
@@ -841,10 +889,26 @@ export function closeRhs() {
   setState({ rhs: null });
 }
 
-export function openPanel(kind: "search" | "mentions" | "saved") {
+export function openPanel(kind: "saved") {
   if (state.rhs?.kind === kind) return closeRhs();
   closeRhs();
   setState({ rhs: { kind } });
+}
+
+/** Ouvre le panneau de recherche sur ces filtres ; les autres repartent de zéro. */
+export function openSearch(filters: Partial<SearchFilters> = {}) {
+  if (state.rhs?.kind !== "search") closeRhs();
+  setState((st) => ({ search: { ...NO_FILTERS, ...filters }, searchAsked: st.searchAsked + 1, rhs: { kind: "search" } }));
+}
+
+/** Change le texte ou un filtre de la recherche. */
+export const setSearch = (patch: Partial<SearchFilters>) => setState((st) => ({ search: { ...st.search, ...patch } }));
+
+/** « Mentions » : le panneau de recherche, « Mentions de moi » allumé ; un second clic le ferme. */
+export function openMentions() {
+  if (state.rhs?.kind === "search" && state.search.mentions) return closeRhs();
+  closeRhs();
+  setState({ search: { ...NO_FILTERS, mentions: true }, rhs: { kind: "search" } });
 }
 
 /** Ouvre la liste des membres du canal ouvert ou de l’équipe ; un second clic la ferme. */

@@ -21,7 +21,7 @@ import {
 } from "../lib/store";
 import type { VerificationUpdate } from "../lib/types";
 import { IconAlert } from "./icons";
-import coucou from "../mobile/mascotte/coucou.webp";
+import aguets from "../mobile/mascotte/aguets.webp";
 import icone from "../mobile/mascotte/icone.webp";
 
 const SERVER_KEY = "alpaga.server";
@@ -39,15 +39,16 @@ function Brand() {
 }
 
 function Card({ children }: { children: ReactNode }) {
+  // L'écran entier est la zone principale (RGAA 9.2) : connexion, attente, vérification.
   return (
-    <div className="welcome">
+    <main className="welcome">
       <div className="welcome-card">
         {/* Sur ordinateur, la mascotte se penche par-dessus le bord de la carte. */}
-        {!IS_MOBILE && <img className="welcome-peek" src={coucou} alt="" draggable={false} />}
+        {!IS_MOBILE && <img className="welcome-peek" src={aguets} alt="" draggable={false} />}
         <Brand />
         {children}
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -172,6 +173,7 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
         </label>
         <input
           id="recovery"
+          required
           className="field"
           type="password"
           value={key}

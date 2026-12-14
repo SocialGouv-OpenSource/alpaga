@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { closeOnRowChoice } from "../lib/drawer";
+import { focusAfter } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
 import {
   byName,
@@ -16,6 +17,7 @@ import {
   openChannel,
   openMembers,
   openModal,
+  openMentions,
   openPanel,
   firstTeam,
   OTHER_TEAM,
@@ -74,31 +76,35 @@ export function TeamRail() {
 
   return (
     <nav className="rail" aria-label="Équipes">
-      {rail.map((t) => {
-        const inside = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
-        const mentions = inside.reduce((n, c) => n + c.mentions, 0);
-        const unread = inside.some((c) => c.unread || c.invited);
-        return (
-          <button
-            key={t.id}
-            type="button"
-            className={t.id === OTHER_TEAM ? "rail-team home" : "rail-team"}
-            style={t.id === OTHER_TEAM ? undefined : { background: colorFor(t.id) }}
-            aria-pressed={t.id === teamId}
-            aria-label={teamRowLabel(t.name, mentions, unread)}
-            title={t.name}
-            onClick={() => selectTeam(t.id)}
-          >
-            {t.id === OTHER_TEAM ? <IconHome size={26} /> : initials(t.name)}
-            <AvatarImage avatar={t.avatar} />
-            {mentions > 0 ? (
-              <span className="badge rail-badge">{mentions}</span>
-            ) : (
-              unread && <span className="rail-dot" aria-hidden="true" />
-            )}
-          </button>
-        );
-      })}
+      {/* Une liste (RGAA 9.3) : un lecteur d'écran annonce le nombre d'équipes. */}
+      <div className="flex-list" role="list">
+        {rail.map((t) => {
+          const inside = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
+          const mentions = inside.reduce((n, c) => n + c.mentions, 0);
+          const unread = inside.some((c) => c.unread || c.invited);
+          return (
+            <div key={t.id} role="listitem">
+              <button
+                type="button"
+                className={t.id === OTHER_TEAM ? "rail-team home" : "rail-team"}
+                style={t.id === OTHER_TEAM ? undefined : { background: colorFor(t.id) }}
+                aria-pressed={t.id === teamId}
+                aria-label={teamRowLabel(t.name, mentions, unread)}
+                title={t.name}
+                onClick={() => selectTeam(t.id)}
+              >
+                {t.id === OTHER_TEAM ? <IconHome size={26} /> : initials(t.name)}
+                <AvatarImage avatar={t.avatar} />
+                {mentions > 0 ? (
+                  <span className="badge rail-badge">{mentions}</span>
+                ) : (
+                  unread && <span className="rail-dot" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          );
+        })}
+      </div>
       <span className="rail-spacer" />
       <SuiteMenu />
       <UserMenu />
@@ -127,7 +133,7 @@ function UserMenu() {
         <Avatar id={session.userId} name={session.displayName} size={36} avatar={session.avatar} />
       </button>
       {open && (
-        <div className="menu" role="menu">
+        <div className="menu" role="menu" aria-label="Mon compte">
           <div className="menu-head">
             <div style={{ fontWeight: 700 }}>{session.displayName}</div>
             <div className="ellipsis" style={{ fontSize: 12, color: "var(--muted)" }}>
@@ -340,6 +346,7 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   return (
     <div
       className={`srow-wrap${menuOpen ? " menu-open" : ""}`}
+      role="listitem"
       onContextMenu={(e) => {
         if (c.invited) return;
         e.preventDefault();
@@ -425,11 +432,33 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
         if (opener?.isConnected) opener.focus();
         return;
       }
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-      e.preventDefault();
-      const items = [...(ref.current?.querySelectorAll<HTMLElement>(".menu-item") ?? [])];
+      if (e.key === "Tab") {
+        // Comme les autres menus (useMenu) : Tab le ferme et passe à ce qui suit le
+        // bouton « … », Maj+Tab revient au bouton (#172).
+        const inside = ref.current?.contains(document.activeElement);
+        onClose();
+        if (!inside || !opener?.isConnected) return;
+        e.preventDefault();
+        if (e.shiftKey) opener.focus();
+        else focusAfter(opener, ref.current);
+        return;
+      }
+      if (!ref.current?.contains(document.activeElement)) return;
+      const items = [...ref.current.querySelectorAll<HTMLElement>(".menu-item")];
       const at = items.indexOf(document.activeElement as HTMLElement);
-      items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+      const next =
+        e.key === "ArrowDown"
+          ? (at + 1) % items.length
+          : e.key === "ArrowUp"
+            ? (at <= 0 ? items.length : at) - 1
+            : e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? items.length - 1
+                : -1;
+      if (next < 0 || items.length === 0) return;
+      e.preventDefault();
+      items[next].focus();
     };
     window.addEventListener("mousedown", close);
     document.addEventListener("keydown", keys);
@@ -548,25 +577,27 @@ function SectionMenu({ id, name, shown }: { id: string; name: string; shown: str
             <IconPen />
             Renommer…
           </button>
+          {/* Indisponibles, Monter et Descendre restent atteignables aux flèches, comme le
+              recommande WAI-ARIA : un lecteur d'écran les annonce estompés (#172). */}
           <button
             type="button"
             role="menuitem"
             className="menu-item"
-            disabled={at <= 0}
-            onClick={pick(() => void moveSection(id, shown, -1))}
+            aria-disabled={at <= 0 || undefined}
+            onClick={at <= 0 ? undefined : pick(() => void moveSection(id, shown, -1))}
           >
             <IconArrowUp />
-            Monter
+            <span>Monter</span>
           </button>
           <button
             type="button"
             role="menuitem"
             className="menu-item"
-            disabled={at < 0 || at >= shown.length - 1}
-            onClick={pick(() => void moveSection(id, shown, 1))}
+            aria-disabled={at < 0 || at >= shown.length - 1 || undefined}
+            onClick={at < 0 || at >= shown.length - 1 ? undefined : pick(() => void moveSection(id, shown, 1))}
           >
             <IconArrowDown />
-            Descendre
+            <span>Descendre</span>
           </button>
           <div className="menu-sep" />
           <button
@@ -638,6 +669,7 @@ export function Sidebar() {
   const view = useStore((st) => st.view);
   const rhs = useStore((st) => st.rhs);
   const collapsed = useStore((st) => st.collapsed);
+  const mentionsOpen = useStore((st) => st.rhs?.kind === "search" && st.search.mentions);
   const timelines = useStore((st) => st.timelines);
   const participated = useStore((st) => st.participated);
   const threadsRead = useStore((st) => st.threadsRead);
@@ -681,8 +713,8 @@ export function Sidebar() {
       icon: <IconAt />,
       count: mentionCount,
       unread: plural(mentionCount, "non lue", "non lues"),
-      active: s.rhs?.kind === "mentions",
-      onClick: () => openPanel("mentions"),
+      active: mentionsOpen,
+      onClick: openMentions,
     },
     {
       key: "saved",
@@ -716,25 +748,28 @@ export function Sidebar() {
       <div style={{ padding: "0 12px 6px" }}>
         <button type="button" className="side-jump" onClick={() => openModal("switcher")}>
           <IconSearch />
-          <span style={{ flex: 1 }}>Aller à…</span>
+          <span style={{ flex: 1 }}>Aller à ou rechercher…</span>
           <kbd>{IS_MAC ? "⌘ K" : "Ctrl K"}</kbd>
         </button>
       </div>
       <div className="side-scroll">
-        {quick.map((q) => (
-          <button
-            key={q.key}
-            type="button"
-            className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
-            aria-label={q.count > 0 ? `${q.label}, ${q.unread}` : undefined}
-            aria-current={q.key === "threads" && q.active ? "page" : undefined}
-            onClick={q.onClick}
-          >
-            {q.icon}
-            <span style={{ flex: 1 }}>{q.label}</span>
-            {q.count > 0 && <span className="badge">{q.count}</span>}
-          </button>
-        ))}
+        <div role="list">
+          {quick.map((q) => (
+            <div key={q.key} role="listitem">
+              <button
+                type="button"
+                className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
+                aria-label={q.count > 0 ? `${q.label}, ${q.unread}` : undefined}
+                aria-current={q.key === "threads" && q.active ? "page" : undefined}
+                onClick={q.onClick}
+              >
+                {q.icon}
+                <span style={{ flex: 1 }}>{q.label}</span>
+                {q.count > 0 && <span className="badge">{q.count}</span>}
+              </button>
+            </div>
+          ))}
+        </div>
         {sections.map((section) => {
           const open = !s.collapsed[section.id];
           const items = open
@@ -767,15 +802,19 @@ export function Sidebar() {
                 )}
                 {section.custom && <SectionMenu id={section.id} name={section.label} shown={shown} />}
               </div>
-              {items.map((c) => (
-                <ChannelRow
-                  key={c.id}
-                  c={c}
-                  active={s.view === "channel" && c.id === s.channelId}
-                  menuOpen={rowMenu?.channelId === c.id}
-                  onMenu={openRowMenu}
-                />
-              ))}
+              {items.length > 0 && (
+                <div role="list">
+                  {items.map((c) => (
+                    <ChannelRow
+                      key={c.id}
+                      c={c}
+                      active={s.view === "channel" && c.id === s.channelId}
+                      menuOpen={rowMenu?.channelId === c.id}
+                      onMenu={openRowMenu}
+                    />
+                  ))}
+                </div>
+              )}
               {open && section.items.length === 0 && (
                 <div className="side-empty">
                   {section.custom

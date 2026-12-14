@@ -15,9 +15,9 @@ import {
   joinChannel,
   knownThreads,
   loadOlder,
+  mainLabel,
   openMembers,
   openModal,
-  openPanel,
   openThread,
   railTeams,
   send,
@@ -37,7 +37,6 @@ import {
   IconLock,
   IconMenu,
   IconPin,
-  IconSearch,
   IconSettings,
   IconUserPlus,
   IconUsers,
@@ -80,7 +79,6 @@ function ChannelHeader({ c }: { c: Channel }) {
       </div>
       {!c.invited && <VisioButton c={c} />}
       {!direct && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
-      <SearchButton />
     </header>
   );
 }
@@ -194,7 +192,7 @@ function ThreadsView() {
       <SessionBanner />
       <div className="cards">
         {threads.length === 0 && (
-          <EmptyState pose="casque">
+          <EmptyState pose={loading ? "ordinateur" : "casque"}>
             {loading
               ? "Recherche des fils dans vos canaux…"
               : mine
@@ -202,36 +200,40 @@ function ThreadsView() {
                 : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
           </EmptyState>
         )}
-        {threads.map(({ roomId, root, fresh }) => {
-          const c = channels.find((x) => x.id === roomId);
-          if (!c || !root.thread || !root.eventId) return null;
-          const rootId = root.eventId;
-          return (
-            <button
-              key={rootId}
-              type="button"
-              className={`card${fresh ? " fresh" : ""}`}
-              onClick={() => void openThread(roomId, rootId)}
-            >
-              <span className="card-where">
-                {channelTitle(c)} · {teamLabel(getState(), c)}
-                {fresh && <span className="card-new">Nouvelles réponses</span>}
-              </span>
-              <span className="card-row">
-                <Avatar id={root.sender} name={root.senderName} size={28} avatar={root.senderAvatar} />
-                <span style={{ display: "block", minWidth: 0 }}>
-                  <span style={{ display: "block", fontWeight: 700 }}>{root.senderName}</span>
-                  <span className="result-text">{plainPreview(root.body)}</span>
-                  <span className="card-meta">
-                    {plural(root.thread.count, "réponse", "réponses")}
-                    {root.thread.latestTs ? ` · dernière ${formatRelative(root.thread.latestTs)}` : ""}
-                    {root.thread.latestSender ? ` par ${root.thread.latestSender}` : ""}
+        {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
+        <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
+          {threads.map(({ roomId, root, fresh }) => {
+            const c = channels.find((x) => x.id === roomId);
+            if (!c || !root.thread || !root.eventId) return null;
+            const rootId = root.eventId;
+            return (
+              <div key={rootId} role="listitem">
+                <button
+                  type="button"
+                  className={`card${fresh ? " fresh" : ""}`}
+                  onClick={() => void openThread(roomId, rootId)}
+                >
+                  <span className="card-where">
+                    {channelTitle(c)} · {teamLabel(getState(), c)}
+                    {fresh && <span className="card-new">Nouvelles réponses</span>}
                   </span>
-                </span>
-              </span>
-            </button>
-          );
-        })}
+                  <span className="card-row">
+                    <Avatar id={root.sender} name={root.senderName} size={28} avatar={root.senderAvatar} />
+                    <span style={{ display: "block", minWidth: 0 }}>
+                      <span style={{ display: "block", fontWeight: 700 }}>{root.senderName}</span>
+                      <span className="result-text">{plainPreview(root.body)}</span>
+                      <span className="card-meta">
+                        {plural(root.thread.count, "réponse", "réponses")}
+                        {root.thread.latestTs ? ` · dernière ${formatRelative(root.thread.latestTs)}` : ""}
+                        {root.thread.latestSender ? ` par ${root.thread.latestSender}` : ""}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </>
   );
@@ -294,23 +296,6 @@ function ChannelMenu({ c }: { c: Channel }) {
         </div>
       )}
     </div>
-  );
-}
-
-/** Recherche dans les messages : une loupe, pour laisser la place au titre. */
-function SearchButton() {
-  const open = useStore((s) => s.rhs?.kind === "search");
-  return (
-    <button
-      type="button"
-      className={`head-search${open ? " on" : ""}`}
-      aria-label="Rechercher dans les messages"
-      aria-pressed={open}
-      title="Rechercher dans les messages"
-      onClick={() => openPanel("search")}
-    >
-      <IconSearch size={18} />
-    </button>
   );
 }
 
@@ -426,15 +411,8 @@ export function Main() {
   const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
   const draft = useStore((s) => s.directDraft);
   const loaded = useStore((s) => s.channels.length > 0);
-  // Nom du repère « contenu principal » : ce qui y est affiché.
-  const label =
-    view === "threads"
-      ? "Fils de discussion"
-      : view === "direct" && draft
-        ? draft.name
-        : channel
-          ? channelTitle(channel)
-          : undefined;
+  // Nom du repère « contenu principal » : ce qui y est affiché, comme le titre de la fenêtre.
+  const label = useStore(mainLabel);
   return (
     <main className="main" aria-label={label} inert={drawer}>
       <DrawerToggle />
