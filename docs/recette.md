@@ -66,6 +66,10 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Un message commencé dans un canal, et un autre dans un fil, sans les envoyer : après avoir quitté l’app (retirée des apps récentes sur le téléphone) puis l’avoir rouverte, chacun est toujours dans sa zone de saisie. Envoyé, il n’y revient plus.
 - [ ] Une image et un PDF envoyés depuis Tchap web, dans un canal chiffré puis dans un canal en clair : « Analyse antivirus… », puis l'image (avec sa légende) et la carte « PDF · taille ».
 - [ ] Le fichier de test EICAR envoyé depuis Tchap web arrive en carte rouge « Bloqué par l'antivirus de Tchap », sans aperçu.
+- [ ] Une image s'ouvre en grand au clic ; Échap, « Fermer » ou un clic sur le fond la referment, et le focus revient sur la vignette.
+- [ ] « Copier l'image » sur une photo de plusieurs Mo, puis la coller dans Aperçu (Fichier > Nouveau depuis le presse-papiers) ou dans un document.
+- [ ] « Télécharger » le même PDF deux fois : « nom.pdf », puis « nom (1).pdf » dans Téléchargements ; « Afficher dans le dossier » montre le second.
+- [ ] Le fichier enregistré est marqué comme venu d’Internet. Sur Mac, `xattr -p com.apple.quarantine` suivi du chemin du fichier donne une valeur, et non « No such xattr ». Sous Windows, ses Propriétés montrent « Ce fichier provient d’un autre ordinateur ». Aucun job de la CI ne le vérifie : elle ne lance les essais du moteur ni sur Mac ni sous Windows.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Bureau : un lien glissé depuis le navigateur et lâché sur la liste des messages s’ouvre dans le navigateur ; la fenêtre d’Alpaga ne change pas (#364).
 - [ ] Téléphone : un lien dont le texte ne montre pas le site (« cliquez ici ») affiche le site et l’adresse complète avant de s’ouvrir ; un appui long sur un lien montre son adresse sans l’ouvrir (#245).

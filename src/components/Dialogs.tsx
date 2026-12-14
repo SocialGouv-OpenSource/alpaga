@@ -53,6 +53,7 @@ import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
 import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
 import type { Account, BrowseItem, Channel, Members, NotificationPrefs, Person, RoomSettings, Team } from "../lib/types";
+import { ImageViewer } from "./Attachments";
 import { AvatarCropper } from "./AvatarCropper";
 import {
   IconAlert,
@@ -1610,6 +1611,7 @@ export function Modals() {
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "viewer") return <ImageViewer />;
   return null;
 }
 

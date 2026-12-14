@@ -1,6 +1,7 @@
 // Textes pour les lecteurs d’écran : ce que les pastilles, les icônes et les
 // messages qui arrivent disent à l’œil (RGAA 1.1, 7.5 et 11).
 
+import { attachmentName } from "./attachments";
 import { plainPreview, plural } from "./format";
 import type { Channel, Message } from "./types";
 
@@ -17,6 +18,8 @@ export function channelRowLabel(c: Channel, external: boolean | null): string {
   if (c.notify === "mute") parts.push("notifications coupées");
   if (c.invited) parts.push("invitation à rejoindre");
   else if (c.mentions > 0) parts.push(plural(c.mentions, "mention", "mentions"));
+  // En sourdine (#391) : la rangée ne dit ni nombre ni « non lu », comme elle ne les montre pas.
+  else if (c.notify === "mute") return parts.join(", ");
   else if (c.unreadCount) parts.push(plural(c.unreadCount, "non lu", "non lus"));
   else if (c.unread) parts.push("non lu");
   return parts.join(", ");
@@ -119,7 +122,7 @@ export function arrivalText(m: Message, place: string): string {
     case "audio":
       return `${intro} : un message audio`;
     case "file":
-      return `${intro} : fichier ${m.attachment?.name ?? m.body}`;
+      return `${intro} : fichier ${attachmentName(m.attachment?.name ?? m.body)}`;
     case "utd":
       return `${intro} : message chiffré, illisible pour l’instant`;
     case "emote":

@@ -1,5 +1,17 @@
-import { describe, expect, it } from "vitest";
-import { captionOf, fileMeta, fileType, forgetVerdicts, formatSize, imageBox, knownVerdict, scanAttachment } from "./attachments";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  attachmentName,
+  captionOf,
+  copyImage,
+  fileMeta,
+  fileType,
+  forgetVerdicts,
+  formatSize,
+  imageBox,
+  imageMeta,
+  knownVerdict,
+  scanAttachment,
+} from "./attachments";
 import type { Attachment, Message, MediaVerdict } from "./types";
 
 const file = (over: Partial<Attachment> = {}): Attachment => ({
@@ -31,6 +43,20 @@ describe("pièces jointes", () => {
     expect(fileMeta(file({ size: 1_258_291 })).replace(/\s/g, " ")).toBe("PDF · 1,2 Mo");
     expect(fileMeta(file())).toBe("PDF");
     expect(fileMeta(file({ name: "notes" }))).toBe("Fichier");
+  });
+
+  it("nom affiché : caractères de contrôle et de mise en forme invisibles remplacés", () => {
+    expect(attachmentName("rapport\u202Efdp.exe")).toBe("rapport_fdp.exe");
+    expect(attachmentName("photo\u2067gpj.\u2069app")).toBe("photo_gpj._app");
+    expect(attachmentName("note\u200F\u200B\uFEFF.txt")).toBe("note___.txt");
+    expect(attachmentName("ligne\nsuivante.txt")).toBe("ligne_suivante.txt");
+    expect(attachmentName("rapport\u2028final\u2029.pdf")).toBe("rapport_final_.pdf");
+    // Le reste ne bouge pas : accents, autres écritures, emojis, espaces.
+    const plain = "Compte rendu – équipe 😀 \u05E9\u0628.pdf";
+    expect(attachmentName(plain)).toBe(plain);
+    // Sous une image et sur la carte.
+    expect(imageMeta(file({ name: "plan\u202Egnp.exe", size: 2048 }))).toBe("plan_gnp.exe · 2 Ko");
+    expect(fileMeta(file({ name: "rapport\u202Efdp.exe" }))).toBe("EXE");
   });
 
   it("place d’une image : 360 × 240 au plus, proportions gardées", () => {
@@ -71,5 +97,51 @@ describe("pièces jointes", () => {
     expect(knownVerdict("$b")).toBeUndefined();
     fail = false;
     await expect(scanAttachment("$b", scan)).resolves.toBe("clean");
+  });
+});
+
+describe("copier l’image", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  it("écrit dans le presse-papiers dès le clic, avant que l’image n’arrive du moteur", async () => {
+    // WebKit n’accepte l’écriture que pendant le geste de l’utilisateur : elle part avec l’image à venir.
+    type Item = { data: Record<string, Promise<Blob>> };
+    const write = vi.fn(async (items: Item[]) => {
+      await items[0].data["image/png"];
+    });
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        constructor(public data: Record<string, Promise<Blob>>) {}
+      },
+    );
+    Object.defineProperty(navigator, "clipboard", { value: { write }, configurable: true });
+    let arrive: (bytes: ArrayBuffer) => void = () => {};
+    const done = copyImage(() => new Promise((resolve) => (arrive = resolve)));
+    expect(write).toHaveBeenCalledTimes(1);
+
+    // Un PNG passe tel quel.
+    arrive(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10]).buffer);
+    await done;
+    const png = await write.mock.calls[0][0][0].data["image/png"];
+    expect(png.type).toBe("image/png");
+    expect(png.size).toBe(6);
+  });
+
+  it("un échec du moteur fait échouer la copie", async () => {
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        constructor(public data: Record<string, Promise<Blob>>) {}
+      },
+    );
+    const write = async (items: { data: Record<string, Promise<Blob>> }[]) => {
+      await items[0].data["image/png"];
+    };
+    Object.defineProperty(navigator, "clipboard", { value: { write }, configurable: true });
+    await expect(copyImage(() => Promise.reject(new Error("image bloquée")))).rejects.toThrow("image bloquée");
   });
 });

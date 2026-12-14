@@ -7,5 +7,8 @@ export default defineConfig({
   plugins: [react()],
   test: {
     include: ["src/**/*.test.{ts,tsx}"],
+    // Un processus par fichier d'essais, le réglage par défaut : les essais de temps de
+    // markdown.test.ts comptent le temps du processeur de leur seul processus (#421).
+    pool: "forks",
   },
 });

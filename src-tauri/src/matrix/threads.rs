@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use matrix_sdk::{
     deserialized_responses::TimelineEvent,
+    notification_settings::RoomNotificationMode,
     ruma::{
         MilliSecondsSinceUnixEpoch,
         api::client::threads::get_threads::v1::IncludeThreads,
@@ -255,7 +256,10 @@ impl MatrixService {
             None => None,
         };
         let latest_ts = latest.as_ref().and_then(reply_ts).map(|ts| u64::from(ts.0));
-        let unread = unread_by_receipts(room, own, &event_id, latest.as_ref()).await;
+        // Canal en sourdine : un fil non lu ne compte plus, sauf s'il
+        // mentionne l'utilisateur (#378).
+        let unread = unread_by_receipts(room, own, &event_id, latest.as_ref()).await
+            && (!muted(room).await || mentions_me(room, &event_id, latest.as_ref()).await);
         Some(ParticipatedThread {
             room_id: room.room_id().to_string(),
             unread,
@@ -345,6 +349,64 @@ pub(super) fn root_content(raw: &Raw<AnySyncTimelineEvent>) -> (&'static str, St
 fn reply_ts(latest: &TimelineEvent) -> Option<MilliSecondsSinceUnixEpoch> {
     let ts: MilliSecondsSinceUnixEpoch = latest.raw().get_field("origin_server_ts").ok().flatten()?;
     Some(ts.min(MilliSecondsSinceUnixEpoch::now()))
+}
+
+/// Salon mis en sourdine par l'utilisateur (« Aucune ») : ses fils se taisent,
+/// comme lui (#378).
+async fn muted(room: &Room) -> bool {
+    room.user_defined_notification_mode().await == Some(RoomNotificationMode::Mute)
+}
+
+/// Une réponse non lue du fil mentionne l'utilisateur : la dernière, que le
+/// serveur joint à la racine, ou l'une de celles que le SDK a gardées.
+async fn mentions_me(room: &Room, root: &EventId, latest: Option<&TimelineEvent>) -> bool {
+    let own = room.own_user_id();
+    latest.is_some_and(|latest| mentions_user(latest.raw(), own))
+        || unread_reply_mentions(&room.client(), room.room_id(), root, own).await
+}
+
+/// La réponse mentionne l'utilisateur de façon explicite (`m.mentions`, comme
+/// l'écrivent Element et Tchap). Dans un canal en sourdine, la règle de
+/// sourdine passe avant celles des mentions : le SDK n'y compte aucune
+/// mention. D'où cette lecture directe (#378).
+pub(super) fn mentions_user(raw: &Raw<AnySyncTimelineEvent>, own: &UserId) -> bool {
+    raw.get_field::<serde_json::Value>("content")
+        .ok()
+        .flatten()
+        .and_then(|content| content.get("m.mentions")?.get("user_ids")?.as_array().cloned())
+        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(own.as_str())))
+}
+
+/// Messages non lus de la conversation principale, d'autres que
+/// l'utilisateur, qui le mentionnent de façon explicite : parmi ceux que le
+/// SDK a gardés, après le dernier accusé de lecture du salon (#378).
+pub(super) async fn unread_main_mentions(client: &Client, room: &Room) -> u64 {
+    let Some(event_cache) = client.event_cache() else { return 0 };
+    let Ok((cache, _drop_handles)) = event_cache.room(room.room_id()).await else { return 0 };
+    let Ok(events) = cache.events().await else { return 0 };
+    let own = room.own_user_id();
+    let read = room.read_receipts().latest_active.map(|receipt| receipt.event_id);
+    let start =
+        read.and_then(|read| events.iter().position(|event| event.event_id() == Some(&*read))).map_or(0, |at| at + 1);
+    let mentions = events[start..]
+        .iter()
+        .filter(|event| event.sender().as_deref() != Some(own))
+        .filter(|event| matrix_sdk::serde_helpers::extract_thread_root(event.raw()).is_none())
+        .filter(|event| mentions_user(event.raw(), own))
+        .count();
+    u64::try_from(mentions).unwrap_or(u64::MAX)
+}
+
+/// Une réponse d'un autre, après le dernier accusé de lecture du fil, parmi
+/// celles que le SDK a gardées, mentionne l'utilisateur (#378).
+pub(super) async fn unread_reply_mentions(client: &Client, room_id: &RoomId, root: &EventId, own: &UserId) -> bool {
+    let Some(event_cache) = client.event_cache() else { return false };
+    let Ok((thread, _drop_handles)) = event_cache.thread(room_id, root).await else { return false };
+    let Ok((events, _subscriber)) = thread.subscribe().await else { return false };
+    let read = thread.read_receipts().await.ok().and_then(|receipts| receipts.latest_active).map(|r| r.event_id);
+    let start =
+        read.and_then(|read| events.iter().position(|event| event.event_id() == Some(&*read))).map_or(0, |at| at + 1);
+    events[start..].iter().any(|event| event.sender().as_deref() != Some(own) && mentions_user(event.raw(), own))
 }
 
 /// Le fil a des réponses plus récentes que le dernier accusé de lecture connu,

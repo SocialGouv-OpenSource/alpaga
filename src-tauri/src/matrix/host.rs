@@ -4,7 +4,10 @@
 //! Dans l'app, c'est Tauri ([`AppHandle`]). Dans les tests, c'est un faux, sans
 //! fenêtre, sans navigateur et sans trousseau (`session_tests.rs`).
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -27,6 +30,10 @@ pub(crate) trait Host: Send + Sync {
     fn load_session(&self) -> Result<Option<StoredSession>>;
     fn save_session(&self, session: &StoredSession) -> Result<()>;
     fn clear_session(&self);
+    /// Dossier où vont les pièces jointes enregistrées : Téléchargements.
+    fn download_dir(&self) -> Result<PathBuf>;
+    /// Montre un fichier dans son dossier (Finder, Explorateur…).
+    fn reveal(&self, path: &Path) -> Result<()>;
     /// Pastille de l'app, d'après les non-lus de la liste des salons. Peut
     /// attendre le fil principal : le moteur l'appelle hors de ses tâches
     /// (`badge_task`).
@@ -63,6 +70,14 @@ impl Host for AppHandle {
 
     fn clear_session(&self) {
         storage::clear();
+    }
+
+    fn download_dir(&self) -> Result<PathBuf> {
+        self.path().download_dir().context("dossier Téléchargements introuvable")
+    }
+
+    fn reveal(&self, path: &Path) -> Result<()> {
+        tauri_plugin_opener::reveal_item_in_dir(path).context("ouverture du dossier")
     }
 
     fn set_badge(&self, unread: Unread) {
