@@ -111,12 +111,21 @@ pub fn with_dot(base: &Image<'_>) -> Image<'static> {
     Image::new_owned(rgba, width, height)
 }
 
+/// Taille des deux dessins de la barre des menus, en pixels : 16 × 22 pt,
+/// nets sur Retina.
+///
+/// Pour changer de dessin (#358) : remplacer `icons/tray/menu-bar-32x44.rgba`
+/// et `icons/tray/menu-bar-dot-32x44.rgba`, sans et avec point, en RGBA brut,
+/// noir sur transparent (image « template » : le Mac la met à la couleur de la
+/// barre). Les PNG voisins servent à les regarder. Pour une autre taille,
+/// changer ces fichiers et cette constante, rien d'autre.
+const MENU_BAR_SIZE: (u32, u32) = (32, 44);
+
 /// L'alpaga de profil, en noir sur transparent : le Mac l'adapte au thème de
-/// la barre des menus. 32 × 44 px pour 16 × 22 pt, nets sur Retina ; la
-/// silhouette fait environ 16 pt de haut.
+/// la barre des menus. La silhouette fait environ 16 pt de haut.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn menu_bar() -> Image<'static> {
-    Image::new(include_bytes!("../icons/tray/menu-bar-32x44.rgba"), 32, 44)
+    Image::new(include_bytes!("../icons/tray/menu-bar-32x44.rgba"), MENU_BAR_SIZE.0, MENU_BAR_SIZE.1)
 }
 
 /// L'alpaga de la barre des menus avec un point en haut à droite : des
@@ -124,7 +133,7 @@ pub fn menu_bar() -> Image<'static> {
 /// (`icons/tray/menu-bar-dot-32x44.png`), même format que [`menu_bar`].
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn menu_bar_dot() -> Image<'static> {
-    Image::new(include_bytes!("../icons/tray/menu-bar-dot-32x44.rgba"), 32, 44)
+    Image::new(include_bytes!("../icons/tray/menu-bar-dot-32x44.rgba"), MENU_BAR_SIZE.0, MENU_BAR_SIZE.1)
 }
 
 /// L'alpaga en blanc sur la tuile violette de l'icône, près de l'horloge :
@@ -150,19 +159,21 @@ mod tests {
         }
     }
 
-    /// L'alpaga à point est l'alpaga, plus un point en haut à droite : rien
-    /// d'autre ne change, et il reste noir sur transparent (image « template »).
+    /// Les deux dessins de la barre des menus, quels qu'ils soient : même
+    /// taille, noir sur transparent (image « template »), et distincts. Rien
+    /// d'autre n'est imposé, pour qu'un nouveau dessin les remplace sans
+    /// toucher au code (#358).
     #[test]
-    fn menu_bar_dot_adds_only_a_dot() {
+    fn menu_bar_icons_are_templates() {
         let (plain, dot) = (menu_bar(), menu_bar_dot());
         assert_eq!((dot.width(), dot.height()), (plain.width(), plain.height()));
-        for (i, (a, b)) in plain.rgba().chunks(4).zip(dot.rgba().chunks(4)).enumerate() {
-            let (x, y) = (i as u32 % dot.width(), i as u32 / dot.width());
-            assert_eq!(&b[..3], &[0, 0, 0], "pixel ({x}, {y}) pas noir");
-            if a != b {
-                assert!(x >= 18 && y <= 14, "pixel ({x}, {y}) changé hors du coin du point");
+        for icon in [&plain, &dot] {
+            for (i, pixel) in icon.rgba().chunks(4).enumerate() {
+                let (x, y) = (i as u32 % icon.width(), i as u32 / icon.width());
+                assert!(pixel[3] == 0 || pixel[..3] == [0, 0, 0], "pixel ({x}, {y}) ni noir ni transparent");
             }
         }
+        assert_ne!(plain.rgba(), dot.rgba(), "le point ne se voit pas");
     }
 
     /// Le point de la barre des tâches : rouge au centre, transparent aux coins.
