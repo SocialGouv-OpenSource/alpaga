@@ -1,7 +1,10 @@
-// Feuilles d’actions (bas de l’écran) : message (appui long), canal, équipe.
+// Feuilles d’actions (bas de l’écran) : message (appui long), qui a réagi (appui long sur
+// une réaction), canal, équipe, lien.
 
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  IconBell,
+  IconBellOff,
   IconBookmark,
   IconCheck,
   IconCopy,
@@ -16,9 +19,10 @@ import {
   IconUserPlus,
   IconUsers,
 } from "../components/icons";
+import { Avatar, channelName } from "../components/ui";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
-import { errorText, quotePreview } from "../lib/format";
+import { errorText, plural, quotePreview } from "../lib/format";
 import {
   askDelete,
   canCreateChannels,
@@ -28,6 +32,7 @@ import {
   getState,
   isDirect,
   notify,
+  NOTIFY_CHOICES,
   openMembers,
   openModal,
   openChannel,
@@ -35,18 +40,26 @@ import {
   placeChannel,
   savedKey,
   sectionOrderOf,
+  setNotifyMode,
   startEdit,
   toggleSaved,
   tlKey,
   useStore,
 } from "../lib/store";
-import { addReaction, reactedWith, toggleReaction, useQuickReactions } from "../lib/reactions";
+import {
+  addReaction,
+  myUserId,
+  reactedWith,
+  reactors,
+  reactorsText,
+  sameReaction,
+  toggleReaction,
+  useQuickReactions,
+} from "../lib/reactions";
 import type { Channel, Message, Section } from "../lib/types";
 import { closeSheet, useNav, type Sheet } from "./nav";
-import { IS_ANDROID } from "./platform";
-
-/** Android 13 et plus confirme lui-même chaque copie. */
-const SYSTEM_COPY_FEEDBACK = IS_ANDROID && Number(/Android (\d+)/.exec(navigator.userAgent)?.[1] ?? 0) >= 13;
+import { LinkSheet } from "./LinkSheet";
+import { SYSTEM_COPY_FEEDBACK } from "./platform";
 
 const EmojiPicker = lazy(() => import("../components/EmojiPicker"));
 
@@ -191,6 +204,52 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   );
 }
 
+/**
+ * Qui a réagi avec un emoji (#300), à l’appui long sur la réaction : les autres dans
+ * l’ordre de leurs réactions, puis vous, puis ceux que le moteur ne nomme pas.
+ */
+function ReactionsSheet({ sheet }: { sheet: Extract<Sheet, { kind: "reactions" }> }) {
+  // Suit les mises à jour tant que la feuille est ouverte.
+  useStore((s) => s.timelines);
+  const me = useStore(myUserId);
+  const myAvatar = useStore((s) => (s.session.kind === "ready" ? s.session.avatar : null));
+  // Les initiales de votre avatar : votre nom, pas « Vous ».
+  const myName = useStore((s) => (s.session.kind === "ready" ? s.session.displayName : "Vous"));
+  const found = findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId);
+  const r = found?.m.reactions.find((x) => sameReaction(x.key, sheet.key));
+  if (!found || !r) return <p className="m-sheet-preview">Plus personne n’a réagi avec {sheet.key}.</p>;
+  const { others, mine, unnamed } = reactors(r, me);
+  return (
+    <>
+      <div className="m-sheet-preview">
+        <strong>
+          {r.key} {plural(r.count, "personne", "personnes")}
+        </strong>
+        <span className="ellipsis">{quotePreview(found.m.body)}</span>
+      </div>
+      <ul className="m-sheet-people" aria-label={reactorsText(r, me)}>
+        {others.map((p) => (
+          <li key={p.userId} className="m-sheet-person">
+            <Avatar id={p.userId} name={p.name} size={32} />
+            <span className="ellipsis">{p.name}</span>
+          </li>
+        ))}
+        {mine && me && (
+          <li className="m-sheet-person">
+            <Avatar id={me} name={myName} size={32} avatar={myAvatar} />
+            <span>Vous</span>
+          </li>
+        )}
+        {unnamed > 0 && (
+          <li className="m-sheet-person m-sheet-person-more">
+            {others.length || mine ? `et ${plural(unnamed, "autre", "autres")}` : plural(unnamed, "personne", "personnes")}
+          </li>
+        )}
+      </ul>
+    </>
+  );
+}
+
 /** Où ranger un canal, dans l’ordre de la liste : Favoris, sections et Canaux, Basse priorité. */
 function placeChoices(c: Channel, sections: Section[], order: string[]) {
   const current = c.favourite
@@ -216,13 +275,36 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const [placing, setPlacing] = useState(false);
+  const [notifying, setNotifying] = useState(false);
   if (!c) return null;
   const { current, choices } = placeChoices(c, sections, order);
   const label = choices.find((x) => x.id === current)?.label ?? "";
+  if (notifying)
+    return (
+      <>
+        <div className="m-sheet-title">Notifications de {channelTitle(c)}</div>
+        {NOTIFY_CHOICES.map((choice) => (
+          <button
+            key={choice.label}
+            type="button"
+            className="m-sheet-item"
+            role="menuitemradio"
+            aria-checked={choice.mode === c.notify}
+            onClick={() => {
+              closeSheet();
+              if (choice.mode !== c.notify) void setNotifyMode(c.id, choice.mode);
+            }}
+          >
+            <span className="m-sheet-check">{choice.mode === c.notify && <IconCheck size={18} />}</span>
+            {choice.label}
+          </button>
+        ))}
+      </>
+    );
   if (placing)
     return (
       <>
-        <div className="m-sheet-title">Ranger {channelTitle(c)} dans</div>
+        <div className="m-sheet-title">Ranger {channelName(c)} dans</div>
         {choices.map((choice) => (
           <button
             key={choice.id}
@@ -253,6 +335,13 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
           <IconFolder size={20} />
           <span className="m-sheet-grow">Ranger dans…</span>
           <span className="m-sheet-value">{label}</span>
+        </button>
+      )}
+      {!c.invited && (
+        <button type="button" className="m-sheet-item" onClick={() => setNotifying(true)}>
+          {c.notify === "mute" ? <IconBellOff size={20} /> : <IconBell size={20} />}
+          <span className="m-sheet-grow">Notifications</span>
+          <span className="m-sheet-value">{NOTIFY_CHOICES.find((x) => x.mode === c.notify)?.label}</span>
         </button>
       )}
       {!c.invited && (
@@ -294,8 +383,10 @@ export function ActionSheet() {
 
 const SHEET_LABEL: Record<Sheet["kind"], string> = {
   message: "Actions du message",
+  reactions: "Qui a réagi",
   channel: "Options du canal",
   team: "Options de l’équipe",
+  link: "Adresse du lien",
 };
 
 /** Feuille ouverte : fenêtre modale, comme sur le bureau (focus gardé, Échap la ferme). */
@@ -319,10 +410,12 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
       >
         <div className="m-sheet-grip" aria-hidden="true" />
         {sheet.kind === "message" && <MessageSheet sheet={sheet} />}
+        {sheet.kind === "reactions" && <ReactionsSheet sheet={sheet} />}
         {sheet.kind === "channel" && <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} />}
         {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
+        {sheet.kind === "link" && <LinkSheet href={sheet.href} text={sheet.text} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
-          Annuler
+          {sheet.kind === "reactions" ? "Fermer" : "Annuler"}
         </button>
       </div>
     </div>

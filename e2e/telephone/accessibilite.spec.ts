@@ -44,7 +44,7 @@ test("liste des canaux : rangées et équipes nommées avec leur état", async (
   await ouvrirDemo(page, depart);
   await expect(page.getByRole("button", { name: /^équipe-produit, sur invitation, \d+ mentions?$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^prestataires, sur invitation, externes autorisés$/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: "annonces, non lu", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "annonces, 1 non lu", exact: true })).toBeVisible();
   // Les équipes, cachées par défaut (#269) : le tiroir s'ouvre par le bouton de l'en-tête.
   await page.getByRole("button", { name: /^Équipes/ }).tap();
   await expect(
@@ -82,7 +82,9 @@ test("écran d'un canal : retour, zone de saisie et mise en forme nommés", asyn
   const canal = await ouvrirGeneral(page);
   await expect(canal.getByRole("button", { name: "Retour aux canaux" })).toBeVisible();
   await expect(canal.getByRole("textbox", { name: "Message dans #général" })).toBeVisible();
-  await expect(canal.getByRole("toolbar", { name: "Mise en forme" })).toBeVisible();
+  // La barre de la zone de saisie ; la mise en forme s'ouvre par « Aa » (#369).
+  await expect(canal.getByRole("toolbar", { name: "Outils de saisie" })).toBeVisible();
+  await expect(canal.getByRole("button", { name: "Mise en forme" })).toHaveAttribute("aria-expanded", "false");
   await expect(canal.getByRole("img", { name: /^Lu par / }).first()).toBeVisible();
 });
 

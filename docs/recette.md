@@ -43,7 +43,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Mac : le `.dmg` s’ouvre, et l’app se lance sans avertissement de macOS : elle est signée et notarisée (#274). Si le job `macos` du tag a prévenu qu’il manquait les secrets d’Apple, elle est signée « ad hoc » : « Ouvrir quand même » laisse alors la lancer.
 - [ ] Windows : `Alpaga-Windows-x64-setup.exe` s’installe sans droits d’administrateur, après l’avertissement de SmartScreen.
 - [ ] Linux : le paquet `.deb` s’installe avec `sudo apt install ./<fichier>.deb` ; l’AppImage, rendue exécutable (`chmod +x`), se lance.
-- [ ] Android : `Alpaga-Android.apk`, téléchargé depuis le téléphone, s’installe après l’autorisation donnée au navigateur, puis « Installer quand même » si Play Protect le signale (#263).
+- [ ] Android, sur un vrai téléphone 64 bits, pas l’émulateur : `Alpaga-Android.apk`, téléchargé depuis le téléphone, s’installe après l’autorisation donnée au navigateur, puis « Installer quand même » si Play Protect le signale (#263). Il est signé par la clé de l’utilisateur : l’empreinte SHA-256 du certificat, dans le résumé du job `android` du tag, est celle de cette clé. Elle restera la même à chaque version, qui s’installera ainsi par-dessus la précédente.
 - [ ] iPhone : le build de la version arrive dans TestFlight et s’installe.
 - [ ] La version affichée dans « À propos d’Alpaga » (menu du compte) est celle du tag. Le bouton « Site » mène au site d’Alpaga, « Toutes les versions » à la page des versions de ce dépôt (#247).
 - [ ] Installée par-dessus la version précédente, l’app reprend la session. Sur Mac, une seule demande d’accès au trousseau, puis plus rien au lancement suivant. Sur iPhone, depuis le build précédent de TestFlight : la session reprend, toujours vérifiée, car la base locale passe telle quelle dans le groupe d’apps (#124).
@@ -63,6 +63,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Réseau coupé, un message envoyé reste « en cours d’envoi » ; le réseau rétabli, il part sans relancer l’app, et les messages suivants aussi.
 - [ ] Une réaction choisie dans le sélecteur (« Réagir » sur le bureau, « Plus de réactions » après un appui long sur le téléphone) et une réponse dans un fil apparaissent des deux côtés (#299).
 - [ ] iPhone et Android, au doigt et avec le clavier du téléphone : le bouton Emoji ouvre le sélecteur, qui insère l’emoji touché ; `:pou` propose 👍 ; `:)` suivi d’une espace devient 🙂. Sur iPhone, après l’insertion, la barre de suggestions du clavier ne propose plus l’ancien mot (#298). `:thumbsup:` devient 👍 même quand le clavier corrige le mot, et l’emoji proposé par le clavier pendant un code prend sa place, sans deux-points en trop (#227).
+- [ ] Un message commencé dans un canal, et un autre dans un fil, sans les envoyer : après avoir quitté l’app (retirée des apps récentes sur le téléphone) puis l’avoir rouverte, chacun est toujours dans sa zone de saisie. Envoyé, il n’y revient plus.
 - [ ] Une image et un PDF envoyés depuis Tchap web, dans un canal chiffré puis dans un canal en clair : « Analyse antivirus… », puis l'image (avec sa légende) et la carte « PDF · taille ».
 - [ ] Le fichier de test EICAR envoyé depuis Tchap web arrive en carte rouge « Bloqué par l'antivirus de Tchap », sans aperçu.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
@@ -72,6 +73,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] « Nouveau message » trouve le second compte dans l’annuaire et ouvre la conversation.
 - [ ] Bureau : un canal de test au nom écrit en arabe, où le second compte écrit. La ligne « Début de #… », le titre de la fenêtre et la bannière restent dans l’ordre, et la date d’un résultat de recherche reste à droite du nom (#333, #334, #360).
 - [ ] Une plateforme : un message enregistré sur l’ordinateur apparaît dans « Enregistrés » sur le téléphone, et inversement (#26).
+- [ ] Qui a réagi : au survol d’une réaction (bureau) ou à l’appui long (téléphone), le second compte est nommé, et « vous » quand on a réagi aussi.
 
 ### Fils
 
@@ -86,7 +88,6 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Bureau : un canal lu sur Tchap web jusqu’à un message, puis trois messages du second compte. En ouvrant le canal, une ligne « Nouveaux messages » précède le premier des trois ; elle reste jusqu’à ce qu’on quitte le canal, et n’est plus là à la visite suivante (#358).
 - [ ] Bureau : en lisant plus haut dans un canal, un message du second compte fait apparaître « ↓ 1 nouveau message » au-dessus de la zone de saisie ; le bouton ramène en bas (#358).
 - [ ] Liste des salons : un canal non lu montre son nombre de messages non lus dans une pastille grise, et une mention garde la pastille rouge. Une réponse de fil seule ne compte pas dans ce nombre (#358).
-- [ ] Mac et Windows, fenêtre fermée : avec seulement des messages ordinaires non lus, un « • » dans la pastille du Dock, un point sur le bouton de la barre des tâches, et l’alpaga à point dans la barre des menus du Mac. Avec des mentions, le nombre, comme avant. Avec la pastille réglée sur « mentions et messages privés » (Notifications), plus de point (#358).
 - [ ] Mac et Windows, avec les installateurs de la version : la pastille de l’icône (Dock, barre des menus, barre des tâches) suit les non-lus sans se figer. Elle monte à l’arrivée d’un message du second compte, et baisse quand on le lit, aussi dans Tchap web. Après une déconnexion, elle revient à zéro et ne réapparaît pas (#372).
 - [ ] Bureau : après une mise en veille d’une demi-heure, un message du second compte apparaît dans la liste et dans le canal ouvert, sans relancer Alpaga (#253).
 
@@ -125,6 +126,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Après une reconnexion, le thème choisi est gardé, et les messages enregistrés reviennent, puisqu’ils sont dans le compte ; les sections repliées de la barre latérale ne sont pas gardées (#148, #26).
 - [ ] Dans Tchap web, l’appareil d’Alpaga a disparu de la liste des appareils connectés.
 - [ ] Session d’Alpaga fermée depuis Tchap web (liste des appareils connectés) : Alpaga revient à l’écran de connexion, avec « Votre session a été fermée ». Après une relance, aucune session n’est reprise.
+- [ ] Bureau : le journal (Mac : `~/Library/Logs/fr.gouv.social.alpaga/alpaga.log`) note « synchronisation : en marche » après la connexion. Après la déconnexion, il ne contient plus que la ligne de fin de session, et `alpaga.1.log` n’existe plus.
 
 ## Sans compte : le mode démo
 

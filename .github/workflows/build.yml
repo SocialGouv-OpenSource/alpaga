@@ -1,13 +1,17 @@
 # Construit les versions d'Alpaga, jointes à chaque exécution (onglet « Artifacts ») : Windows
-# (.msi et .exe), macOS universel (Apple Silicon et Intel, .dmg), Android (.apk, téléphones
-# 64 bits) et iPhone (.ipa).
+# (.msi et .exe), macOS universel (Apple Silicon et Intel, .dmg), Linux (.deb et AppImage,
+# x86-64), Android (.apk, téléphones 64 bits) et iPhone (.ipa).
 # Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Le workflow tourne :
 # - pour une version (tag v*) : toutes les plateformes. Le job « publication » dépose ensuite les
-#   installateurs Windows et Mac, et l'APK signé, sous des noms stables, dans une version en
-#   brouillon de ce dépôt, à relire puis publier. Le job « ios » envoie l'app sur TestFlight ;
+#   installateurs Windows, Mac et Linux, et l'APK signé, sous des noms stables, dans une
+#   version en brouillon de ce dépôt, à relire puis publier. Le job « ios » envoie l'app sur
+#   TestFlight ;
 # - sur demande (onglet Actions, « Run workflow »), pour la plateforme choisie. Android et iPhone
 #   s'y construisent sans signature : de quoi vérifier que tout se construit. Avec
 #   « essai-publication », un essai de publication, sans rien construire ni publier.
+#   Règle de l'équipe (#367) : un build d'essai seulement pour une PR qui change le job
+#   concerné. Pour macos, ios et toutes : le matin, avant 14 h UTC. L'après-midi, GitHub
+#   manque de Mac arm64, et un build macos en occupe un 45 à 54 minutes.
 # Ni les PR ni les envois sur main ne lancent ce workflow.
 # Les secrets de signature du Mac, d'Android et de l'iPhone ne servent qu'aux tags v*
 # (environnement « versions » ; README, « Publier une version »).
@@ -21,7 +25,7 @@ on:
       plateforme:
         description: Plateforme à construire
         type: choice
-        options: [windows, macos, android, ios, toutes, essai-publication]
+        options: [windows, macos, linux, android, ios, toutes, essai-publication]
         default: windows
 
 # Aucun droit par défaut : chaque job demande les siens.
@@ -57,7 +61,9 @@ jobs:
             exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -107,8 +113,9 @@ jobs:
             exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
+          toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -213,6 +220,68 @@ jobs:
           SIGNATURE: ${{ steps.mac.outputs.signature }}
         run: outils/verifier-dmg.sh --signature "$SIGNATURE" src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
 
+  # Linux (x86-64) : paquet .deb et AppImage, sans signature. Ubuntu 22.04, car une AppImage ne
+  # tourne que sur une glibc égale ou plus récente que celle de son build.
+  linux:
+    if: github.event_name == 'push' || inputs.plateforme == 'linux' || inputs.plateforme == 'toutes'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Vérifier que le tag correspond à la version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version de src-tauri/tauri.conf.json ($version)."
+            exit 1
+          fi
+
+      # Celles du job « verifier » de checks.yml (libdbus, pour le trousseau du bureau, vient avec
+      # elles), et patchelf, que la documentation de Tauri demande pour l'AppImage.
+      - name: Bibliothèques système de Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+
+      # bundle.targets vaut « all » : sans --bundles, Tauri ferait aussi un .rpm.
+      - name: Construire le .deb et l'AppImage
+        run: npm run tauri build -- --bundles deb,appimage
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alpaga-linux
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
+
+      # Après l'envoi de l'artefact, pour pouvoir examiner un paquet refusé. Un échec ici empêche
+      # la publication.
+      - name: Vérifier les paquets
+        run: outils/verifier-linux.sh src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/appimage/*.AppImage
+
   # APK des téléphones 64 bits (arm64-v8a). Sur un tag : signé par la clé de l'utilisateur, puis
   # vérifié ; « publication » le joint à la version. Sur demande : sans signature, pour vérifier
   # que tout se construit.
@@ -259,8 +328,9 @@ jobs:
           base64 --decode <<<"$CLE" > "$RUNNER_TEMP/signature-android.p12"
           echo "ALPAGA_ANDROID_KEYSTORE=$RUNNER_TEMP/signature-android.p12" >> "$GITHUB_ENV"
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
+          toolchain: stable
           targets: aarch64-linux-android
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -367,8 +437,9 @@ jobs:
             exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # branche stable, 2026-12-10
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
+          toolchain: stable
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -415,14 +486,14 @@ jobs:
           (umask 077 && printf '%s\n' "$APPLE_API_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_"$APPLE_API_KEY".p8)
           xcrun altool --upload-app --type ios --file "${ipas[0]}" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
 
-  # Sur un tag v*, une fois les builds Windows et Mac réussis : version en brouillon de ce dépôt,
-  # invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job échoue,
-  # « Re-run failed jobs » ne relance que lui.
-  # Windows et Mac sont indispensables. L'APK n'est joint que si le job « android » a réussi :
-  # signé, puis vérifié. Sinon, la version part sans lui, avec un avertissement.
+  # Sur un tag v*, une fois les builds Windows, Mac et Linux réussis : version en brouillon de ce
+  # dépôt, invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job
+  # échoue, « Re-run failed jobs » ne relance que lui.
+  # Windows, Mac et Linux sont indispensables. L'APK n'est joint que si le job « android » a
+  # réussi : signé, puis vérifié. Sinon, la version part sans lui, avec un avertissement.
   publication:
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' }}
-    needs: [windows, macos, android]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' }}
+    needs: [windows, macos, linux, android]
     runs-on: ubuntu-latest
     # Écrire dans les versions du dépôt : créer le brouillon et y déposer les installateurs. Les
     # artefacts de cette exécution se téléchargent sans ce droit.
@@ -454,6 +525,8 @@ jobs:
           copier '*.dmg' Alpaga-macOS.dmg
           copier '*.msi' Alpaga-Windows-x64.msi
           copier '*-setup.exe' Alpaga-Windows-x64-setup.exe
+          copier '*.deb' Alpaga-Linux-x64.deb
+          copier '*.AppImage' Alpaga-Linux-x64.AppImage
           # Le nom que le job « android » donne à l'APK signé, jamais à un APK non signé.
           if [ "$ANDROID" = success ]; then
             copier Alpaga-Android.apk Alpaga-Android.apk
@@ -470,6 +543,7 @@ jobs:
 
             - **Mac** (Apple Silicon et Intel, macOS 11 ou plus) : `Alpaga-macOS.dmg`. ${{ needs.macos.outputs.signature == 'notarisee' && 'L’app est signée et notarisée par Apple : ouvrir le fichier, puis glisser Alpaga dans Applications.' || 'L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».' }}
             - **Windows** (10 ou 11, 64 bits) : `Alpaga-Windows-x64-setup.exe`, qui s’installe sans droits d’administrateur (le `.msi` installe Alpaga pour tout le poste et demande ces droits). L’installateur n’est pas signé : dans l’avertissement de SmartScreen, cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
+            - **Linux** (x86-64, Ubuntu 22.04 ou une distribution aussi récente) : `Alpaga-Linux-x64.deb` pour Debian et Ubuntu, à installer avec `sudo apt install ./Alpaga-Linux-x64.deb` ; sinon `Alpaga-Linux-x64.AppImage`, à rendre exécutable (`chmod +x Alpaga-Linux-x64.AppImage`), puis à lancer. La session est gardée dans le trousseau du bureau (Secret Service, par exemple GNOME Keyring).
             ${{ needs.android.result == 'success' && '- **Android** (8.0 ou plus, téléphones 64 bits) : `Alpaga-Android.apk`, à télécharger depuis le téléphone, puis à ouvrir. Android demande d’autoriser l’installation depuis le navigateur : l’accepter, puis installer. Si Play Protect avertit, choisir « Plus de détails », puis « Installer quand même ».' || '' }}
 
             Site : https://socialgouv-opensource.github.io/alpaga-website/

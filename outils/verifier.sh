@@ -56,6 +56,9 @@ etape "Moteur : clippy, avertissements refusés"
 cargo clippy --manifest-path "$MANIFESTE" --all-targets --locked -- -D warnings
 
 etape "Moteur : tests"
-cargo test --manifest-path "$MANIFESTE" --locked
+# Tous les essais du moteur sont dans la bibliothèque : ni main.rs, ni la documentation,
+# ni un dossier tests/ n'en ont. Sans --lib, cargo compilerait une seconde fois toute la
+# bibliothèque, bibliothèque statique du téléphone comprise, pour des essais vides (#348).
+cargo test --manifest-path "$MANIFESTE" --locked --lib
 
 printf '\n\033[1mTout est bon.\033[0m\n'

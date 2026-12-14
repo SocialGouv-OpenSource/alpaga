@@ -3,7 +3,18 @@
 // par défaut (#269) : le bouton de l’en-tête ou un glissement vers la droite l’ouvre.
 
 import { useCallback, useLayoutEffect, useMemo, useRef, type PointerEvent } from "react";
-import { IconAlert, IconChevron, IconGlobe, IconGrid, IconHash, IconHome, IconLock, IconSearch, IconUsers } from "../components/icons";
+import {
+  IconAlert,
+  IconBellOff,
+  IconChevron,
+  IconGlobe,
+  IconGrid,
+  IconHash,
+  IconHome,
+  IconLock,
+  IconSearch,
+  IconUsers,
+} from "../components/icons";
 import { Avatar, AvatarImage, RoomImage } from "../components/ui";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { useDialogFocus } from "../lib/focus";
@@ -72,6 +83,11 @@ function Row({ c }: { c: Channel }) {
         <span className="m-row-name ellipsis">{c.name}</span>
         {c.invited ? <span className="m-row-sub ellipsis">Invitation à rejoindre</span> : null}
       </span>
+      {c.notify === "mute" && (
+        <span className="m-row-mute">
+          <IconBellOff size={16} />
+        </span>
+      )}
       {external && (
         <span className="ext-tag" title="Externes autorisés">
           EXT
