@@ -1126,7 +1126,7 @@ export function AppearanceDialog() {
           <label className={`choice${emoticons ? " on" : ""}`}>
             <input type="checkbox" checked={emoticons} onChange={(e) => setEmoticons(e.target.checked)} />
             <span>
-              <span className="choice-title">Transformer les émoticônes en emoji</span>
+              <span className="choice-title">Transformer les émoticônes en emojis</span>
               <span className="choice-desc">
                 <kbd>:)</kbd> devient 🙂 dès l’espace qui suit. De même <kbd>:(</kbd> <kbd>;)</kbd> <kbd>:D</kbd>{" "}
                 <kbd>:P</kbd> <kbd>8)</kbd> <kbd>{"<3"}</kbd> et <kbd>:'(</kbd>. Pour garder le texte tapé, effacez juste

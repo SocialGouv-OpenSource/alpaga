@@ -2,7 +2,7 @@
 // Même moteur et même magasin que le bureau ; les fenêtres (inviter, paramètres,
 // compte…) sont celles du bureau, affichées en plein écran.
 
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Announcer } from "../components/Announcer";
 import { Modals } from "../components/Dialogs";
 import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
@@ -393,10 +393,30 @@ function usePageTitle() {
   }, [screen]);
 }
 
+/**
+ * Les onglets n’ont plus de bandeau en haut (#270) : un filet sépare leur titre de la
+ * liste dès qu’elle défile, comme sur iOS et Android. Ce qui défile porte `data-scrolled` ;
+ * la liste d’un autre onglet arrive sans.
+ */
+function useScrolledMark() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const page = ref.current;
+    if (!page) return;
+    const onScroll = (e: Event) => {
+      if (e.target instanceof HTMLElement) e.target.toggleAttribute("data-scrolled", e.target.scrollTop > 0);
+    };
+    page.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => page.removeEventListener("scroll", onScroll, { capture: true });
+  }, []);
+  return ref;
+}
+
 function Shell() {
   const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
   const layer = useStore((s) => isLayer(s.rhs));
   const depth = useDepth();
+  const page = useScrolledMark();
   useBackButton(depth);
   useLongPress();
   // Un écran recouvert par un autre devient inerte : le lecteur d’écran ne lit
@@ -407,7 +427,7 @@ function Shell() {
       {/* Un seul main, autour des écrans empilés (RGAA 9.2) : celui du dessus est le seul
           lisible, les autres sont inertes. Les onglets, dessous, restent hors du main. */}
       <main className="m-main">
-        <div className="m-page" inert={covered}>
+        <div className="m-page" ref={page} inert={covered}>
           <TabPage />
         </div>
         {channel && <ChannelScreen key={channel.id} c={channel} covered={layer} />}

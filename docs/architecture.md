@@ -33,16 +33,17 @@ flowchart LR
 
 | Module | Rôle |
 | --- | --- |
-| `lib.rs` | Démarrage : journaux, greffons Tauri (lien de retour, ouverture des liens, notifications, instance unique sur le bureau), protocole `alpaga-media`, liste des commandes. Fermer la fenêtre la cache sans quitter Alpaga. |
+| `lib.rs` | Démarrage : journaux, greffons Tauri (lien de retour, ouverture des liens, notifications, instance unique sur le bureau), protocole `alpaga-media`, liste des commandes. La fenêtre est créée là, d’après `tauri.conf.json` : sur le bureau, elle reprend le titre de la page. Fermer la fenêtre la cache sans quitter Alpaga. |
 | `matrix.rs` | `MatrixService`, le cœur : connexion, session, synchronisation, liste des salons groupés par espace, timelines, envoi, réactions, épinglés, membres, invitations, annuaire, compte, vérification de la session. |
 | `matrix/sending.rs` | Après une coupure : la synchronisation repart, sans boucler si le serveur la refuse, et les files d’envoi en pause sont relancées. |
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
 | `matrix/antivirus.rs` | Pièces jointes reçues : l’antivirus de Tchap (proxy `/_matrix/media_proxy/unstable/`) rend son verdict avant tout téléchargement. Les clés d’un fichier chiffré lui parviennent chiffrées pour lui seul. Seul un fichier déclaré sain est téléchargé et déchiffré par le SDK, qui le garde dans son cache chiffré. Les clés et les verdicts restent en mémoire, oubliés à la déconnexion. Un fichier sain s’enregistre dans Téléchargements, sans écraser un fichier existant (#144). |
 | `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Le changement s’affiche aussitôt, puis part par la file d’envoi du salon ; le moteur attend la réponse du serveur. S’il refuse, la requête est annulée : le message redevient tel qu’il était, et l’interface affiche l’erreur. |
+| `matrix/saved.rs` | Messages enregistrés : la liste du compte, chiffrée dans sa base locale (`StoreCipher`, clé protégée par la phrase de passe de la session). |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
 | `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
 | `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). |
-| `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur ; images des messages (la vignette, ou l’image entière avec `?full`), après le feu vert de l’antivirus, jamais gardées dans le cache du navigateur (`no-store`). |
+| `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur ; images des messages (la vignette, ou l’image entière avec `?full`), après le feu vert de l’antivirus. La WebView n’en garde aucune (`no-store`). |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element web. |
 | `appearance.rs` | iPhone : la fenêtre suit le thème choisi dans Alpaga (`overrideUserInterfaceStyle` sur la fenêtre UIKit), barre d’état et clavier compris. Sans effet ailleurs ; Android règle sa barre d’état dans `MainActivity.kt`. |
 | `icons.rs` | Petites icônes dessinées à la volée (pastille de la barre des tâches de Windows, icône de la barre des menus du Mac). Bureau seulement. |
@@ -59,7 +60,7 @@ flowchart LR
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils » et les modifications, dans `matrix/threads.rs` et `matrix/edits.rs`. Il y en a 56 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications et les messages enregistrés, dans `matrix/threads.rs`, `matrix/edits.rs` et `matrix/saved.rs`. Il y en a 59 :
 
 | Domaine | Commandes |
 | --- | --- |
@@ -68,6 +69,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Conversation | `timeline_open`, `timeline_close`, `timeline_paginate`, `send_message`, `toggle_reaction`, `mark_read`, `set_active_room` |
 | Pièces jointes | `media_scan`, `media_image`, `media_save`, `media_reveal` |
 | Modifier et supprimer | `message_edit`, `message_redact`, `room_rights` |
+| Messages enregistrés | `saved_list`, `saved_set`, `saved_import` |
 | Épinglés (visio, signets) | `pin_link`, `set_pinned` |
 | Fils | `threads_participated`, `threads_refresh` |
 | Salons | `browse`, `join`, `leave`, `create_channel`, `direct_room`, `start_direct`, `room_settings`, `update_room_settings` |
@@ -98,13 +100,13 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 - `lib/suite.ts` reconnaît les liens de La Suite numérique ; `lib/permalinks.ts`, les liens Tchap (`tchap.gouv.fr`, `matrix.to`) ; `lib/links.ts` ouvre les autres dans le navigateur, seulement en `http`, `https` et `mailto`.
 - `components/` : colonne des équipes et barre latérale (`Navigation.tsx`), canal et vues (`Main.tsx`), messages (`Messages.tsx`), zone de saisie (`Composer.tsx`), panneau de droite (`RightPanel.tsx` : fil, mentions, messages enregistrés, membres), fenêtres (`Dialogs.tsx`), écrans d’accueil et de vérification (`Welcome.tsx`).
 
-Ce que l’interface garde sur l’appareil, dans le stockage local de la WebView (clés `alpaga.*`) : le thème, le dernier serveur choisi, les messages enregistrés, les sections repliées et le filtre des fils. Rien de secret.
+Ce que l’interface garde sur l’appareil, dans le stockage local de la WebView (clés `alpaga.*`) : le thème, le dernier serveur choisi et le filtre des fils, réglages du poste ; les sections repliées du compte, effacées à la déconnexion. Rien de secret. À la déconnexion, l’état du compte quitte aussi la mémoire (`emptyAccount` dans `store.ts`). Les messages enregistrés sont dans la base chiffrée du compte : l’interface les lit au moteur à l’ouverture de la session et lui confie chaque changement (la démo les garde en mémoire).
 
 ## Mobile
 
 - **Partagé** : tout le moteur et `lib/store.ts`. Les écrans sont dans `src/mobile/` : onglets, liste des canaux, conversation en pleine page, feuilles, retour en arrière (`nav.ts`).
 - **Moteur** : la session est dans le trousseau d’iOS ; sur Android, dans un fichier du dossier privé de l’app, chiffré par une clé du Keystore et exclu des sauvegardes. Sur Android, les journaux vont dans logcat et les certificats des serveurs sont vérifiés par le système (`rustls-platform-verifier`). Pas d’instance unique, d’icône de barre des menus ni de pastille dessinée.
-- **Notifications** : seulement quand l’app tourne. Les notifications « push » demandent une passerelle propre à Alpaga.
+- **Notifications** : locales, calculées par le moteur pendant la synchronisation. En arrière-plan, iOS réveille l’app de temps en temps (`refresh.rs`), et sur Android un service de premier plan la garde connectée (`SyncService.kt`). Pas de push : il demanderait une passerelle propre à Alpaga. Détail : [push.md](push.md).
 - **Projets natifs** : générés par Tauri dans `src-tauri/gen/apple` et `src-tauri/gen/android`, puis retouchés à la main. Le README liste ces retouches.
 
 ## Journaux

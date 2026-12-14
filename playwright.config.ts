@@ -11,10 +11,12 @@ import { defineConfig, devices } from "@playwright/test";
 import type { Options } from "./e2e/outils";
 
 // Un port par copie de travail, tiré de son chemin : deux sessions peuvent lancer
-// leurs essais en même temps sans se gêner.
+// leurs essais en même temps sans se gêner. Il reste sous les ports éphémères
+// (32768 et au-delà sous Linux, 49152 sous macOS et Windows) : une connexion
+// sortante ne peut pas l'occuper au moment où les essais démarrent (#310).
 let empreinte = 5381;
 for (const c of process.cwd()) empreinte = (empreinte * 33 + c.charCodeAt(0)) >>> 0;
-const PORT = 41000 + (empreinte % 2000);
+const PORT = 30000 + (empreinte % 2000);
 
 const BUREAU = ["bureau/**/*.spec.ts", "commun/**/*.spec.ts"];
 const TELEPHONE = ["telephone/**/*.spec.ts", "commun/**/*.spec.ts"];
