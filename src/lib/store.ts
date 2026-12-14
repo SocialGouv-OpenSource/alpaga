@@ -277,9 +277,9 @@ export async function saveAttachment(eventId: string): Promise<void> {
   try {
     const name = await backend.mediaSave(eventId);
     setState({ downloaded: { ...state.downloaded, [eventId]: name } });
-    notify(`Enregistré dans Téléchargements : ${name}`);
+    notify(`Enregistré dans Téléchargements : ${name}`);
   } catch (e) {
-    notify(`Le téléchargement a échoué : ${errorText(e)}`);
+    notify(`Le téléchargement a échoué : ${errorText(e)}`);
   }
 }
 
