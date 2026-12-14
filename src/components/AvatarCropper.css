@@ -1,8 +1,5 @@
 /* Recadrage d'une photo de profil (AvatarCropper.tsx). Ordre dans la cascade :
    src/components/index.css. */
-.signature-preview a {
-  cursor: default;
-}
 /* Recadrage d’une photo de profil */
 .cropper-box {
   display: flex;

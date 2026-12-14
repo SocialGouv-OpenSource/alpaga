@@ -1,8 +1,5 @@
 /* Recherche : avancement de l'index et filtres (Search.tsx). Ordre dans la cascade :
    src/components/index.css. */
-.rhs-note .icon {
-  margin-top: 2px;
-}
 .index-progress {
   display: block;
   width: 100%;

@@ -20,10 +20,11 @@ async function ouvrirSupport(page: Page, mobile: boolean) {
 
 // Les textes mesurés : nom, type, taille et état de chaque pièce jointe. Le type en
 // pastille, à gauche de la carte (« PDF »), répète celui de la ligne du dessous, ou
-// l'extension du nom : décoratif et caché aux lecteurs d'écran, il sort de la mesure
-// (RGAA 3.2, texte purement décoratif). Il reste pâle en sombre (2,89:1), signalé à
-// DESIGN.
-const TEXTES = ".attachment-text, .msg-image-meta";
+// l'extension du nom : décoratif et caché aux lecteurs d'écran, il n'entre pas dans la
+// RGAA (3.2, texte purement décoratif). Il est mesuré quand même : une personne
+// malvoyante le lit aussi (#434). Sur un fichier refusé, la pastille montre une icône,
+// sans texte à mesurer.
+const TEXTES = ".attachment-type, .attachment-text, .msg-image-meta";
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(theme === "light" ? "thème clair" : "thème sombre", () => {

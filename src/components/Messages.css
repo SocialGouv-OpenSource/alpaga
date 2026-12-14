@@ -239,6 +239,9 @@
 .new-line + .msg .acts {
   top: 2px;
 }
+.acts .icon-btn.on {
+  color: var(--link);
+}
 .thread-link {
   margin-top: 6px;
   display: inline-flex;
@@ -496,6 +499,9 @@
   text-decoration: none;
   cursor: pointer;
 }
+.md a.pill:hover {
+  text-decoration: underline;
+}
 
 /* =====================================================================
    #21 Modifier et supprimer ses messages
@@ -528,6 +534,9 @@
 }
 .msg.editing .acts {
   display: none;
+}
+.msg-edit {
+  margin: 4px 0 2px;
 }
 
 /* Téléphone : « Modifier » et « Supprimer » dans la feuille du message (appui long) ;

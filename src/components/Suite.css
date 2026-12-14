@@ -158,9 +158,6 @@
   align-items: center;
   gap: 6px;
 }
-.md a.pill:hover {
-  text-decoration: underline;
-}
 /* Menu La Suite (« gaufre »), au-dessus de son compte dans la barre des équipes. */
 .rail-suite {
   display: grid;

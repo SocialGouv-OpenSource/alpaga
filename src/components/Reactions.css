@@ -1,8 +1,5 @@
 /* Réactions, réactions rapides et sélecteur des réactions (Reactions.tsx). Ordre dans
    la cascade : src/components/index.css. */
-.acts .icon-btn.on {
-  color: var(--link);
-}
 .reactions {
   display: flex;
   flex-wrap: wrap;

@@ -108,9 +108,6 @@
   color: var(--muted);
   text-align: center;
 }
-.msg-edit {
-  margin: 4px 0 2px;
-}
 .msg-edit .composer-wrap {
   padding: 0;
 }

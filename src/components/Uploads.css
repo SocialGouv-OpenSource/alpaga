@@ -55,7 +55,7 @@
 }
 .composer-file.error .attachment-type {
   background: transparent;
-  color: var(--danger-text);
+  color: var(--error-text);
 }
 .composer-file.error .attachment-meta {
   color: var(--error-text);

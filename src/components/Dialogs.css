@@ -413,6 +413,9 @@
   color-scheme: light;
   overflow-x: auto;
 }
+.signature-preview a {
+  cursor: default;
+}
 .dialog-shell {
   max-width: 100%;
   display: flex;
