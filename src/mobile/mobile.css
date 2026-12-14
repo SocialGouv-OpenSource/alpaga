@@ -698,7 +698,8 @@ html.mobile .composer .hint {
 /* Cibles tactiles (#321) : les boutons de la barre font 44 px de haut et se partagent sa
    largeur, jusqu’à 44 px chacun ; « Envoyer » fait 44 × 44. Le fond du bouton touché
    garde la taille d’avant : il ne couvre que le contenu (background-clip), avec les
-   mêmes coins. */
+   mêmes coins. Depuis #369, la barre ne porte que « Aa », Joindre, Emoji et Mention : à
+   320 px, ils ont tous leurs 44 px, et « Envoyer » reste à l’écran. */
 html.mobile .composer-bar {
   gap: 0;
   padding: 0 2px;
@@ -726,6 +727,40 @@ html.mobile .composer-bar .btn-icon {
   padding: 6px;
   border-radius: 14px;
   background-clip: content-box;
+}
+/* « Aa » (#369) ouvre la mise en forme. Ouverte, il passe à la couleur des liens et se
+   souligne : l’état ne tient pas à la seule couleur (RGAA 3.1). */
+html.mobile .fmt-toggle {
+  position: relative;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+html.mobile .fmt-toggle.on {
+  color: var(--link);
+}
+html.mobile .fmt-toggle.on::after {
+  content: "";
+  position: absolute;
+  left: 13px;
+  right: 13px;
+  bottom: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+/* La rangée de mise en forme, sous la barre : ses sept boutons se partagent la largeur, de
+   36 à 44 px (42 px à 320 px). Plus étroite encore, elle défile en elle-même, jamais la
+   page (RGAA 10.11). */
+html.mobile .composer-format {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html.mobile .composer-format[hidden] {
+  display: none;
+}
+html.mobile .composer-format .icon-btn {
+  min-width: 36px;
 }
 
 /* Panneaux du bureau (fil, membres, recherche…) en pleine page */

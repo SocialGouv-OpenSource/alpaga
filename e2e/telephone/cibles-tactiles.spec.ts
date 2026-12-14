@@ -1,8 +1,9 @@
 // Cibles tactiles au téléphone (#321) : Apple recommande 44 × 44 pt, Android 48 × 48 dp.
-// Dans la barre de mise en forme comme dans les catégories du sélecteur d'emoji, dix
-// cibles de 44 px ne tiennent pas dans la largeur d'un téléphone. Elles font donc 44 px de
-// haut et se partagent toute la largeur, jusqu'à 44 px chacune. Le fond de la cible
-// touchée garde la taille d'avant : il ne couvre que son contenu.
+// La barre de la zone de saisie ne porte que « Aa », Emoji, Mention et « Envoyer », en
+// 44 × 44 (#369). La mise en forme, que « Aa » ouvre, et les catégories du sélecteur
+// d'emoji ont trop de boutons pour 44 px chacun : ils font 44 px de haut et se partagent
+// toute la largeur, jusqu'à 44 px. Le fond de la cible touchée garde la taille d'avant :
+// il ne couvre que son contenu.
 
 import type { Locator, Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
@@ -58,19 +59,26 @@ async function boutons(zone: Locator) {
   );
 }
 
-test("barre de mise en forme : 44 px de haut, toute la largeur partagée, « Envoyer » en 44 × 44 (#321)", async ({
+test("barre de la zone de saisie : cibles de 44 × 44, « Envoyer » compris ; mise en forme sur toute la largeur (#321, #369)", async ({
   page,
   depart,
 }) => {
   await ouvrirDemo(page, depart);
   const canal = await ouvrirGeneral(page);
-  const barre = canal.getByRole("toolbar", { name: "Mise en forme" });
+  const barre = canal.getByRole("toolbar", { name: "Outils de saisie" });
   const liste = await boutons(barre);
-  const envoyer = liste.at(-1);
+  expect(liste.map((b) => b.nom)).toEqual(["Mise en forme", "Insérer un emoji", "Mentionner quelqu’un", "Envoyer"]);
   // Le carré violet qu'on voit reste de 32 px.
-  expect(envoyer).toMatchObject({ nom: "Envoyer", l: 44, h: 44, fond: "content-box", contenu: [32, 32] });
-  const autres = liste.slice(0, -1);
-  expect(autres.map((b) => b.nom)).toEqual([
+  expect(liste.at(-1)).toMatchObject({ nom: "Envoyer", l: 44, h: 44, fond: "content-box", contenu: [32, 32] });
+  for (const b of liste) {
+    expect(b.h, b.nom).toBe(44);
+    expect(b.l, b.nom).toBe(44);
+    expect(b.fond, b.nom).toBe("content-box");
+  }
+  // La mise en forme, ouverte par « Aa » : 44 px de haut, la largeur partagée.
+  await barre.getByRole("button", { name: "Mise en forme" }).tap();
+  const formes = await boutons(canal.getByRole("toolbar", { name: "Mise en forme" }));
+  expect(formes.map((b) => b.nom)).toEqual([
     "Gras",
     "Italique",
     "Barré",
@@ -78,20 +86,16 @@ test("barre de mise en forme : 44 px de haut, toute la largeur partagée, « Env
     "Code",
     "Liste à puces",
     "Liste numérotée",
-    "Insérer un emoji",
-    "Mentionner quelqu’un",
   ]);
-  for (const b of autres) {
+  for (const b of formes) {
     expect(b.h, b.nom).toBe(44);
-    // 36 px sur l'iPhone 15, 38 sous Android (Pixel 7) ; 28 avant.
+    // 44 px sur l'iPhone 15 et sous Android (Pixel 7) ; 28 avant #321.
     expect(b.l, b.nom).toBeGreaterThanOrEqual(36);
     expect(b.fond, b.nom).toBe("content-box");
   }
-  // Aucune place perdue : le dernier bouton touche « Envoyer ».
-  expect(envoyer!.gauche - autres.at(-1)!.droite).toBeLessThan(1);
-  // Un toucher en haut de la cible, hors du bouton d'avant (28 × 32), compte. Pas dans un
-  // coin : un coin arrondi ne reçoit pas le toucher.
-  const emoji = autres.find((b) => b.nom === "Insérer un emoji");
+  // Un toucher en haut de la cible, hors du fond qu'on voit, compte. Pas dans un coin : un
+  // coin arrondi ne reçoit pas le toucher.
+  const emoji = liste.find((b) => b.nom === "Insérer un emoji");
   await barre.getByRole("button", { name: "Insérer un emoji" }).tap({ position: { x: emoji!.l / 2, y: 2 } });
   await expect(page.getByRole("dialog", { name: "Emoji" })).toBeVisible();
 });
