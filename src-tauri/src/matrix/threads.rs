@@ -270,6 +270,7 @@ impl MatrixService {
                 body,
                 html: None,
                 kind,
+                attachment: None,
                 highlighted: false,
                 edited: false,
                 reactions: Vec::new(),
@@ -327,7 +328,7 @@ fn root_content(raw: &Raw<AnySyncTimelineEvent>) -> (&'static str, String) {
             SyncMessageLikeEvent::Redacted(_) => ("redacted", "Message supprimé".to_owned()),
         },
         Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomEncrypted(_))) => {
-            ("utd", "Message chiffré : la clé n’est pas encore disponible sur cet appareil.".to_owned())
+            ("utd", "Message chiffré\u{a0}: la clé n’est pas encore disponible sur cet appareil.".to_owned())
         }
         Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(_))) => {
             ("other", "Autocollant".to_owned())
@@ -407,6 +408,7 @@ mod tests {
                 body: String::new(),
                 html: None,
                 kind: "text",
+                attachment: None,
                 own: false,
                 highlighted: false,
                 edited: false,
