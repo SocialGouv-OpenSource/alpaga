@@ -6,7 +6,7 @@ Grille d’Alpaga au 13 décembre 2026, sur `main` (5418969). Cette version comp
 - les contrastes (#171) ;
 - les essais d’accessibilité (#175).
 
-Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172).
+Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nombre de résultats d’une recherche annoncé (#174), titre de la fenêtre, zone principale et listes (#194), barre d’actions au survol, étiquette de la saisie et champs obligatoires (#196).
 
 C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle sert à suivre les corrections et à préparer la [déclaration d’accessibilité](declaration.md). Les passages avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)) la confirmeront ou la corrigeront.
 
@@ -14,12 +14,12 @@ C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle ser
 
 | | Critères |
 |---|---|
-| Conformes (C) | 51 |
-| Non conformes (NC) | 12 |
+| Conformes (C) | 58 |
+| Non conformes (NC) | 5 |
 | Non applicables (NA) | 42 |
 | À vérifier sur appareil (AV) | 1 |
 
-**Taux de conformité : 81 %** (51 critères conformes sur 63 évalués). Avec le critère à vérifier, il sera de 80 % ou de 81 %. Alpaga est donc **partiellement conforme** (de 50 % à 99 %).
+**Taux de conformité : 92 %** (58 critères conformes sur 63 évalués). Avec le critère à vérifier, il sera de 91 % ou de 92 %. Alpaga est donc **partiellement conforme** (de 50 % à 99 %).
 
 Le taux suit la méthode du RGAA :
 - un critère est conforme s’il l’est sur tous les écrans de l’échantillon où il s’applique ;
@@ -32,14 +32,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 |---|---|---|
 | Liens du texte des messages distingués par la couleur seule | 3.1, 10.6 | #180 |
 | Téléphone : actions d’un message seulement par appui long | 7.1, 7.3 | #180 |
-| Nombre de résultats d’une recherche non annoncé | 7.5 | #174 |
-| Titre de la page identique sur tous les écrans | 8.6 | #180 |
-| Pas de zone principale (`main`) sur le téléphone ni à la connexion | 9.2 | #180 |
-| Listes non balisées (canaux, équipes, messages, résultats, membres) | 9.3 | #180 |
 | Fenêtre étroite (320 px) : des contrôles sortent de l’écran | 10.11 | #160 (PR #173) |
-| Barre d’actions au survol d’un message : recouvre le texte, Échap ne la masque pas | 10.13 | #180 |
-| Zone de saisie : étiquette masquée, seul le texte indicatif se voit | 11.1 | #180 |
-| « Nouveau canal » : le nom obligatoire n’est pas signalé | 11.10 | #180 |
 
 ## Méthode
 
@@ -133,7 +126,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 7.2 Alternative pertinente | NA | Aucun script n’a d’alternative. |
 | 7.3 Contrôlables au clavier et au pointeur | **NC** | Tout se fait au clavier sur le bureau. Depuis #172, ↓ et ↑ atteignent aussi les choix indisponibles d’un menu, sans s’y bloquer, et Tab ferme le menu « Ranger ». Une exception : sur le téléphone, les actions d’un message n’ont aucun accès au clavier, la barre d’actions y est masquée (#180). |
 | 7.4 Changement de contexte | C | Aucun changement de contexte sans action de l’utilisateur : choisir un serveur ou un thème ne fait rien d’autre. |
-| 7.5 Messages de statut | **NC** | Annoncés :<br>- les messages qui arrivent (#155) ;<br>- les bandeaux (`role="status"`) ;<br>- les erreurs (`role="alert"`).<br>Pas annoncé : le nombre de résultats d’une recherche (#174). |
+| 7.5 Messages de statut | C | Annoncés :<br>- les messages qui arrivent (#155) ;<br>- les bandeaux (`role="status"`) ;<br>- les erreurs (`role="alert"`) ;<br>- le nombre de résultats d’une recherche, une fois la frappe posée (#174). |
 
 ### 8. Éléments obligatoires
 
@@ -143,7 +136,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 8.2 Code valide | C | Sur chaque écran : aucun identifiant en double, aucune référence ARIA cassée, aucun élément interactif dans un autre. Le validateur du W3C n’a pas été passé. |
 | 8.3, 8.4 Langue par défaut | C | `lang="fr"`. |
 | 8.5 Titre de page | C | « Alpaga ». |
-| 8.6 Titre pertinent | **NC** | Le titre reste « Alpaga » sur tous les écrans : il ne dit pas où l’on est, par exemple « #général – Alpaga ». → #180 |
+| 8.6 Titre pertinent | C | Depuis #194, le titre dit l’écran affiché, puis « Alpaga » :<br>- sur le bureau, ce que montre la zone principale : « #général – Alpaga », « Fils de discussion – Alpaga » ;<br>- sur le téléphone, l’écran du dessus : « Canaux – Alpaga », « Fil de discussion – Alpaga » ;<br>- sans session : « Connexion – Alpaga », « Vérifiez cette session – Alpaga ».<br>Réserve : dans l’app de bureau, la fenêtre native garde le titre « Alpaga », que lisent la barre des tâches, Alt+Tab et les lecteurs d’écran. → #206 |
 | 8.7, 8.8 Changements de langue | NA | Interface en français seulement. Les messages en d’autres langues sont des contenus de tiers. |
 | 8.9 Balises pas seulement pour la présentation | C | Titres, listes et citations des messages sont sémantiques. |
 | 8.10 Sens de lecture | NA | Aucun texte de droite à gauche dans l’interface. |
@@ -153,8 +146,8 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | Critère | Résultat | Constat |
 |---|---|---|
 | 9.1 Titres | C | Depuis #170 :<br>- bureau : équipe en h2, sections en h3, canal en h1, panneau en h2 ;<br>- téléphone : un h1 par écran, sections en h2. |
-| 9.2 Structure du document | **NC** | Le bureau a ses repères : « Équipes » et « Canaux » en `nav`, le canal en `main` (un seul), le panneau en `aside`, et la barre du haut en `header` sur Mac. Deux manques : le téléphone n’a pas de `main` (les écrans sont des `section`), et l’écran de connexion non plus, sur le bureau comme sur le téléphone. → #180 |
-| 9.3 Listes | **NC** | Les suites visuelles ne sont pas des listes : rangées de la colonne et du téléphone, équipes, messages, résultats, membres. Seules les listes écrites dans les messages le sont. → #180 |
+| 9.2 Structure du document | C | Le bureau a ses repères : « Équipes » et « Canaux » en `nav`, le canal en `main` (un seul), le panneau en `aside`, et la barre du haut en `header` sur Mac. Depuis #194 :<br>- sur le téléphone, un seul `main` entoure les écrans empilés : seul celui du dessus est lisible, les onglets restent hors du `main` ;<br>- l’écran de connexion est un `main`, sur le bureau comme sur le téléphone. |
+| 9.3 Listes | C | Depuis #194, les suites visuelles sont des listes (`role="list"` et `role="listitem"`), sans changer leur aspect :<br>- équipes, raccourcis et canaux de chaque section, sur le bureau et le téléphone ;<br>- messages, une liste par jour, après le séparateur du jour ;<br>- résultats de recherche, mentions, messages enregistrés, fils ;<br>- membres et invités ;<br>- groupes du Compte, sur le téléphone.<br>Les listes écrites dans les messages l’étaient déjà. |
 | 9.4 Citations | C | Les citations des messages sont des `blockquote`. |
 
 ### 10. Présentation
@@ -172,21 +165,21 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 10.9, 10.10 Forme, taille ou position | C | Aucune information portée par la seule forme, taille ou position : l’état d’une rangée est aussi dans son nom. |
 | 10.11 Pas de double défilement à 320 px | **NC** | Bureau dans une fenêtre de 320 px : 34 contrôles sortent de l’écran, sans défilement pour les atteindre. Le téléphone tient en 320 px. → #160, PR #173 (la colonne en tiroir) |
 | 10.12 Espacement du texte | C | Avec l’espacement du critère, rien ne se chevauche. Seuls deux textes de la colonne de plus passent en points de suspension : le sous-titre de l’équipe et un nom de message direct. Leur contenu reste dans l’en-tête du canal et dans le nom de la rangée. |
-| 10.13 Contenus au survol ou au focus | **NC** | La barre d’actions d’un message (164 × 36 px) recouvre la fin de sa première ligne, et Échap ne la masque pas. → #180 |
+| 10.13 Contenus au survol ou au focus | C | La barre d’actions d’un message (164 × 36 px) recouvre la fin de sa première ligne. Depuis #196 :<br>- Échap la masque sans bouger le pointeur ni le focus ; elle revient quand le pointeur quitte le message ou que le focus bouge ;<br>- dans le fil ouvert, ou quand le focus est dans le message, Échap ne fait que ça : un second Échap ferme le fil ;<br>- une barre qui a le focus reste visible.<br>Elle reste affichée tant que le pointeur ou le focus est sur le message ou sur elle. |
 | 10.14 Contenus en CSS atteignables | C | La barre d’actions apparaît aussi au focus (`:focus-within`), et chaque arrêt du focus est visible (essais). |
 
 ### 11. Formulaires
 
 | Critère | Résultat | Constat |
 |---|---|---|
-| 11.1 Étiquette | **NC** | Tous les champs ont un nom. Mais la zone de saisie du canal et celle du fil ont une étiquette masquée, et seul leur texte indicatif se voit : il faut un `title` ou un texte visible (test 11.1.3). → #180 |
+| 11.1 Étiquette | C | Tous les champs ont un nom. Les zones de saisie (canal, fil, modification) ont une étiquette masquée : depuis #196, un `title` la reprend, par exemple « Message dans #général » (test 11.1.3). |
 | 11.2 Étiquette pertinente | C | « Message dans #canal », « Votre serveur Tchap », « Rechercher dans les messages »… |
 | 11.3 Étiquettes cohérentes | C | Mêmes étiquettes pour les mêmes fonctions, sur le bureau et le téléphone. |
 | 11.4 Étiquette accolée | C | Étiquettes visibles au-dessus des champs, à côté des cases. |
 | 11.5 à 11.7 Regroupements et légendes | C | « Accès » de « Nouveau canal » en `fieldset` et `legend`, thème en `radiogroup` nommé. Les cases de Notifications sont nommées par la fenêtre. |
 | 11.8 Listes de choix | C | Liste des serveurs Tchap de même nature, sans groupes à faire. |
 | 11.9 Intitulé des boutons | C | Aucun bouton sans nom, et les noms suivent les intitulés visibles. |
-| 11.10 Contrôle de saisie | **NC** | Le nom de « Nouveau canal » est obligatoire sans être signalé (ni `required`, ni mention), et le bouton « Créer » reste grisé sans explication. Les droits manquants, eux, sont expliqués. → #180 |
+| 11.10 Contrôle de saisie | C | Depuis #196, les champs obligatoires ont l’attribut `required` : nom d’un nouveau canal, nom dans les paramètres d’un canal ou d’une équipe, nom d’une section, lien d’un signet, clé de récupération. Les champs facultatifs le disent dans leur étiquette, « (facultatif) ». Les droits manquants sont expliqués. |
 | 11.11 Suggestions de correction | C | Les seuls refus (droits manquants) disent quoi faire. |
 | 11.12 Données modifiables ou récupérables | C | Un message envoyé se modifie, et sa suppression est confirmée dans une fenêtre d’alerte. |
 | 11.13 Finalité des champs | NA | Aucun champ de l’échantillon ne recueille de données personnelles : la connexion se fait sur la page de Tchap. |

@@ -125,13 +125,13 @@ Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie
 
 - le formatage du moteur (`cargo fmt --check`, selon `src-tauri/rustfmt.toml` : lignes de 120 caractères au plus ; `cargo fmt --manifest-path src-tauri/Cargo.toml` le corrige) ;
 - l’interface : types (`tsc`) et build (Vite), puis ses tests (`npm test`) ;
-- les essais dans Chromium et WebKit, sur ce build en mode démo (`npx playwright test`, essais dans `e2e/`) : l’accessibilité (rôles et noms accessibles, ordre et visibilité du focus, fenêtres et menus au clavier), le parcours du bureau (canal, message, fil, « Mes fils », recherche, « Aller à… », thèmes) et la non-régression des bugs corrigés, sur le bureau et le téléphone (un essai par bug visible dans la démo, liste en tête de `e2e/commun/non-regression.spec.ts`). Ils demandent une fois par machine les navigateurs de Playwright :
+- les essais dans Chromium et WebKit, sur ce build en mode démo (`npx playwright test`, essais dans `e2e/`) : l’accessibilité (rôles et noms accessibles, ordre et visibilité du focus, fenêtres et menus au clavier), le parcours du bureau (canal, message, fil, « Mes fils », recherche, « Aller à… », thèmes), celui du téléphone (équipe, canal, message, fil, onglets Fils, Mentions et Rechercher, thèmes, bouton Retour et retour du système) et la non-régression des bugs corrigés, sur le bureau et le téléphone (un essai par bug visible dans la démo, liste en tête de `e2e/commun/non-regression.spec.ts`). Ils demandent une fois par machine les navigateurs de Playwright :
 
   ```bash
   npx playwright install --only-shell chromium webkit
   ```
 
-  `npm run test:navigateurs` les lance seuls, build compris. Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
+  `npm run test:navigateurs` les lance seuls, build compris. Sur Mac, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) : un changement voulu de l’aspect les met à jour, avec DESIGN (`npx playwright test captures --update-snapshots`, après le build ; voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
 - le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test`.
 
 Les minutes de CI sont comptées : les PR ne lancent aucun workflow. Le workflow « Vérifications » (`.github/workflows/checks.yml`) fait les mêmes vérifications sous Linux, sauf les essais dans les navigateurs, seulement à la demande (onglet Actions, « Run workflow »). clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Chaque lundi, il cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).

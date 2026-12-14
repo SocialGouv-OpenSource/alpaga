@@ -43,6 +43,9 @@ html.mobile :focus-visible {
   background: var(--bg);
   overflow: hidden;
 }
+/* Le main entoure la page et les couches : il prend la place de la page, sans
+   position, pour que les couches restent ancrées à l'app (onglets compris). */
+.m-main,
 .m-page,
 .m-screen {
   flex: 1;
@@ -832,7 +835,7 @@ html.mobile .toast {
 .m-item:active {
   background: var(--hover);
 }
-.m-item + .m-item {
+.m-group-item + .m-group-item > .m-item {
   border-top: 1px solid var(--line-soft);
 }
 .m-item-label {

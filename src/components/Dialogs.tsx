@@ -603,6 +603,7 @@ export function CreateChannelDialog() {
             </label>
             <input
               id="cname"
+              required
               className="field"
               value={name}
               autoFocus
@@ -929,6 +930,7 @@ export function RoomSettingsDialog() {
             </label>
             <input
               id="sname"
+              required
               className="field"
               value={name}
               maxLength={100}
@@ -1644,6 +1646,7 @@ export function SectionNameDialog() {
             </label>
             <input
               id="section-name"
+              required
               className="field"
               value={name}
               maxLength={60}
@@ -1958,6 +1961,7 @@ export function BookmarkDialog() {
             </label>
             <input
               id="bookmark-link"
+              required
               className="field"
               value={link}
               autoFocus

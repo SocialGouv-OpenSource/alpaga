@@ -39,15 +39,16 @@ function Brand() {
 }
 
 function Card({ children }: { children: ReactNode }) {
+  // L'écran entier est la zone principale (RGAA 9.2) : connexion, attente, vérification.
   return (
-    <div className="welcome">
+    <main className="welcome">
       <div className="welcome-card">
         {/* Sur ordinateur, la mascotte se penche par-dessus le bord de la carte. */}
         {!IS_MOBILE && <img className="welcome-peek" src={coucou} alt="" draggable={false} />}
         <Brand />
         {children}
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -172,6 +173,7 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
         </label>
         <input
           id="recovery"
+          required
           className="field"
           type="password"
           value={key}

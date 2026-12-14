@@ -48,6 +48,10 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
    - Titres, avec #170 :
      - sur le bureau, l’équipe, les sections de la colonne, puis le canal en titre de niveau 1 ;
      - sur le téléphone, un titre de niveau 1 par écran.
+   - Avec #194 :
+     - le repère « principal » est le canal sur le bureau, et l’écran du dessus sur le téléphone ;
+     - les listes annoncent leur nombre d’éléments : équipes, canaux d’une section, messages d’un jour, résultats, membres ;
+     - le titre de la fenêtre dit l’écran, par exemple « #général – Alpaga » : le lire avec la commande du lecteur d’écran qui donne le titre de la fenêtre.
 3. **Ouvrir un canal.**
    - La rangée est lue avec son état : « équipe-produit, sur invitation, 2 mentions », « annonces, non lu ».
    - Sur le bureau, le canal s’ouvre et le focus va dans sa zone de saisie (« Message dans #canal »).
@@ -70,7 +74,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 8. **Chercher.**
    - Bureau : « Rechercher dans les messages » ouvre le panneau « Recherche », et le champ prend le focus. Sur le téléphone, c’est l’onglet « Rechercher ».
    - Chaque résultat est un bouton, lu avec son canal (« dans un fil » s’il y a lieu), son auteur, sa date et son texte. L’activer ouvre le message.
-   - Écart connu : le nombre de résultats s’affiche sous le titre sans être annoncé (#174).
+   - Le nombre de résultats, sous le titre, est annoncé quand la frappe se pose, une seconde après la dernière lettre : « 12 résultats », « Aucun résultat ». Il l’est de nouveau après une autre recherche, même s’il n’a pas changé. À l’ouverture, « Tapez au moins deux caractères » suit le nom du champ (#174).
 9. **Fenêtres et menus.**
    - Bureau : « Aller à… » (⌘ K, Ctrl K sous Windows) s’annonce comme une fenêtre nommée, et le focus est dans son champ. Échap la ferme et rend le focus.
    - Bureau : « Plus d’actions » sur un message ouvre un menu nommé. Les flèches passent d’un choix à l’autre, et Échap rend le focus au bouton.

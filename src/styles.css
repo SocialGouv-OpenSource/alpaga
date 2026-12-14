@@ -590,6 +590,15 @@ button:disabled {
   height: 20px;
   border-radius: 10px;
 }
+/* Liste pour les lecteurs d'écran (RGAA 9.3) dans une colonne flex : elle en reprend
+   la disposition, rien ne change à l'écran. */
+.flex-list {
+  display: flex;
+  flex-direction: inherit;
+  align-items: inherit;
+  gap: inherit;
+  flex: none;
+}
 .rail-spacer {
   flex: 1;
 }
@@ -1184,6 +1193,12 @@ button.head-members.on {
 .msg:focus-within .acts {
   opacity: 1;
   pointer-events: auto;
+}
+/* Échap masque la barre sans bouger le pointeur ni le focus (RGAA 10.13). Elle revient
+   quand le pointeur quitte le message ou que le focus bouge (lib/hoverbar.ts). */
+.msg[data-acts-off] .acts {
+  opacity: 0;
+  pointer-events: none;
 }
 .acts .icon-btn {
   width: 30px;
