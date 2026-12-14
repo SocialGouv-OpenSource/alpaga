@@ -38,6 +38,7 @@ flowchart LR
 | `matrix/sending.rs` | Après une coupure : la synchronisation repart, sans boucler si le serveur la refuse, et les files d’envoi en pause sont relancées. |
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
 | `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Le changement s’affiche aussitôt, puis part par la file d’envoi du salon ; le moteur attend la réponse du serveur. S’il refuse, la requête est annulée : le message redevient tel qu’il était, et l’interface affiche l’erreur. |
+| `matrix/saved.rs` | Messages enregistrés : la liste du compte, chiffrée dans sa base locale (`StoreCipher`, clé protégée par la phrase de passe de la session). |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
 | `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
 | `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). |
@@ -58,7 +59,7 @@ flowchart LR
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils » et les modifications, dans `matrix/threads.rs` et `matrix/edits.rs`. Il y en a 52 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications et les messages enregistrés, dans `matrix/threads.rs`, `matrix/edits.rs` et `matrix/saved.rs`. Il y en a 55 :
 
 | Domaine | Commandes |
 | --- | --- |
@@ -66,6 +67,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Vérification et récupération | `recover`, `skip_recovery`, `verification_start`, `verification_confirm`, `verification_mismatch`, `verification_cancel` |
 | Conversation | `timeline_open`, `timeline_close`, `timeline_paginate`, `send_message`, `toggle_reaction`, `mark_read`, `set_active_room` |
 | Modifier et supprimer | `message_edit`, `message_redact`, `room_rights` |
+| Messages enregistrés | `saved_list`, `saved_set`, `saved_import` |
 | Épinglés (visio, signets) | `pin_link`, `set_pinned` |
 | Fils | `threads_participated`, `threads_refresh` |
 | Salons | `browse`, `join`, `leave`, `create_channel`, `direct_room`, `start_direct`, `room_settings`, `update_room_settings` |
@@ -96,7 +98,7 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 - `lib/suite.ts` reconnaît les liens de La Suite numérique ; `lib/permalinks.ts`, les liens Tchap (`tchap.gouv.fr`, `matrix.to`) ; `lib/links.ts` ouvre les autres dans le navigateur, seulement en `http`, `https` et `mailto`.
 - `components/` : colonne des équipes et barre latérale (`Navigation.tsx`), canal et vues (`Main.tsx`), messages (`Messages.tsx`), zone de saisie (`Composer.tsx`), panneau de droite (`RightPanel.tsx` : fil, mentions, messages enregistrés, membres), fenêtres (`Dialogs.tsx`), écrans d’accueil et de vérification (`Welcome.tsx`).
 
-Ce que l’interface garde sur l’appareil, dans le stockage local de la WebView (clés `alpaga.*`) : le thème, le dernier serveur choisi, les messages enregistrés, les sections repliées et le filtre des fils. Rien de secret.
+Ce que l’interface garde sur l’appareil, dans le stockage local de la WebView (clés `alpaga.*`) : le thème, le dernier serveur choisi, les sections repliées et le filtre des fils. Rien de secret. Les messages enregistrés sont dans la base chiffrée du compte : l’interface les lit au moteur à l’ouverture de la session et lui confie chaque changement (la démo les garde en mémoire).
 
 ## Mobile
 

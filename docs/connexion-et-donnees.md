@@ -38,7 +38,7 @@ La session est un petit document JSON :
 | iOS | Trousseau d’iOS. |
 | Android | Fichier `session.enc` du dossier privé de l’app, chiffré (AES-256-GCM) par une clé du Keystore Android, qui ne sort pas du téléphone. Il est lisible par l’app seule (droits `0600`), et exclu des sauvegardes et des transferts entre téléphones. Une session enregistrée en clair (`session.json`) par une version précédente est chiffrée à la première ouverture. |
 
-**Au lancement**, le moteur lit la session, rouvre la même base avec la même phrase de passe et reprend la session. Si la reprise échoue, il efface la session et demande une nouvelle connexion (« Votre session a expiré »). Si le trousseau ne peut pas être lu, il n’efface rien et affiche « Impossible de lire le trousseau ».
+**Au lancement**, le moteur lit la session, rouvre la même base avec la même phrase de passe et reprend la session. Si la reprise échoue, il efface la session et demande une nouvelle connexion (« Votre session a expiré »). Si le trousseau ne peut pas être lu, il n’efface rien et affiche « Impossible de lire le trousseau » : la session reste rangée (`kept` dans l’état `loggedOut`) et reprendra au lancement suivant, une fois l’accès accordé. L’interface garde alors ce qu’elle a pour elle.
 
 **Si le serveur refuse le jeton** (session fermée depuis un autre appareil, pour un appareil perdu par exemple, ou expirée), le moteur ferme la session locale comme une déconnexion, sans appeler le serveur : la base locale et la session du trousseau sont effacées, et l’écran de connexion affiche « Votre session a été fermée ». Le moteur suit ces refus dès la première requête de la session : un refus au lancement ferme aussi la session.
 
@@ -54,7 +54,7 @@ Dans l’ordre :
 
 Au lancement suivant, les dossiers de bases qui ne correspondent à aucune session sont supprimés eux aussi.
 
-**Exception.** Les « Messages enregistrés » de l’interface ne sont pas effacés (#101).
+**Exception.** Les sections repliées de la barre latérale restent dans le stockage local de la WebView (#148).
 
 ## Données sur l’appareil
 
@@ -64,7 +64,7 @@ Quatre fichiers SQLite, dans `<données de l’app>/stores/<identifiant>/` :
 
 | Fichier | Contenu |
 | --- | --- |
-| `matrix-sdk-state.sqlite3` | État des salons : noms, membres, réglages, données de compte |
+| `matrix-sdk-state.sqlite3` | État des salons : noms, membres, réglages, données de compte ; messages enregistrés |
 | `matrix-sdk-crypto.sqlite3` | Clés de chiffrement de l’appareil et des salons |
 | `matrix-sdk-event-cache.sqlite3` | Messages déjà reçus |
 | `matrix-sdk-media.sqlite3` | Médias en cache, dont les vignettes d’avatars |
@@ -79,11 +79,15 @@ Le dossier de données de l’app est `~/Library/Application Support/fr.gouv.soc
 
 Ce n’est pas un chiffrement du fichier entier : la structure des tables, la taille des enregistrements et quelques champs techniques restent lisibles. Les contenus (messages, clés, noms) ne le sont pas sans la phrase de passe.
 
+**Messages enregistrés.** Leur liste est rangée dans `matrix-sdk-state.sqlite3`, à côté des données du SDK (`set_custom_value`). Le SDK ne chiffre pas ces valeurs-là, seulement leur clé : Alpaga les chiffre avec le même outil (`StoreCipher`), une clé aléatoire gardée dans la base et protégée par la phrase de passe de la session (`matrix/saved.rs`). La liste suit donc le compte : un autre compte du poste ne la voit pas, et elle disparaît avec la base à la déconnexion. La démo garde la sienne en mémoire.
+
 **En mémoire seulement.** « Mes fils » contient le début de messages déchiffrés : la liste n’est jamais écrite sur le disque.
 
 ### Interface
 
-L’interface garde quelques réglages dans le stockage local de sa WebView (clés `alpaga.*`) : thème, dernier serveur choisi, sections repliées, filtre des fils. Elle y garde aussi les **messages enregistrés**, texte compris, en clair : voir #101.
+L’interface garde quelques réglages dans le stockage local de sa WebView (clés `alpaga.*`) : thème, dernier serveur choisi, sections repliées, filtre des fils. Rien qui vienne des messages.
+
+Jusqu’à la version 0.2.0, elle y gardait aussi les messages enregistrés, en clair (`alpaga.saved`, #101). Au premier lancement suivant, avec une session ouverte, cette liste passe dans la base chiffrée du compte, pour les seuls salons dont il est membre (elle a pu être faite par un autre compte du poste), puis quitte la WebView. Sans session rangée, ou à la déconnexion, elle est effacée ; si le trousseau n’a pas pu être lu, elle attend la reprise de la session.
 
 ### Journaux
 
@@ -104,5 +108,4 @@ Tant que la session n’est pas vérifiée et que le compte a une récupération
 
 - Lien de retour par un schéma propre à l’app : une autre app du poste pourrait l’intercepter (voir « Connexion »).
 - iPhone : session et base locale dans les sauvegardes de l’iPhone (#198).
-- Messages enregistrés gardés en clair, même après la déconnexion (#101).
 - Base locale : contenus chiffrés, mais pas le fichier entier.
