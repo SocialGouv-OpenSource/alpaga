@@ -97,6 +97,7 @@ use crate::{
 
 #[cfg(test)]
 mod alerts_tests;
+pub(crate) mod antivirus;
 pub(crate) mod compose;
 pub(crate) mod edits;
 mod host;
@@ -255,6 +256,8 @@ pub struct MatrixService {
     known_threads: StdMutex<HashMap<String, HashSet<OwnedEventId>>>,
     /// Fils où l'utilisateur a participé, dans tous les salons (« Mes fils »).
     participated: threads::Participated,
+    /// Pièces jointes des messages affichés et verdicts de l'antivirus.
+    antivirus: antivirus::Antivirus,
 }
 
 impl MatrixService {
@@ -292,6 +295,7 @@ impl MatrixService {
             threads_due: StdMutex::new(HashSet::new()),
             known_threads: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
+            antivirus: antivirus::Antivirus::default(),
         }
     }
 
@@ -1032,6 +1036,7 @@ impl MatrixService {
         self.threads_due.lock().unwrap().clear();
         self.known_threads.lock().unwrap().clear();
         self.participated.clear();
+        self.antivirus.clear();
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
@@ -2167,7 +2172,11 @@ impl MatrixService {
             let known = Known { names: &names, avatars: &avatars };
             items
                 .iter()
-                .filter_map(|item| map_event(&item.unique_id().0, item.as_event()?, own, &known, &counts))
+                .filter_map(|item| {
+                    let event = item.as_event()?;
+                    self.antivirus.remember(event);
+                    map_event(&item.unique_id().0, event, own, &known, &counts)
+                })
                 .collect()
         };
         let _ = self.app.emit("pins", PinsUpdate { room_id: room.room_id().to_string(), items: messages, can_pin });
@@ -2299,6 +2308,7 @@ impl MatrixService {
                 let Some(event) = item.as_event() else { continue };
                 let known = Known { names: &names, avatars: &avatars };
                 let Some(message) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
+                self.antivirus.remember(event);
                 if big && !names.contains_key(event.sender().as_str()) {
                     unknown.insert(event.sender().to_owned());
                 }
@@ -2825,6 +2835,53 @@ fn html_body(formatted: &FormattedBody) -> Option<String> {
     (formatted.format == MessageFormat::Html && !formatted.body.trim().is_empty()).then(|| formatted.body.clone())
 }
 
+/// Pièce jointe d'un message : le nom, la taille, le type et les dimensions
+/// que l'envoyeur a donnés.
+fn attachment_of(msgtype: &MessageType) -> Option<Attachment> {
+    let (name, size, mimetype, width, height) = match msgtype {
+        MessageType::Image(content) => {
+            let info = content.info.as_deref();
+            let size = info.and_then(|info| info.size);
+            let mimetype = info.and_then(|info| info.mimetype.clone());
+            (content.filename(), size, mimetype, info.and_then(|info| info.width), info.and_then(|info| info.height))
+        }
+        MessageType::Video(content) => {
+            let info = content.info.as_deref();
+            let size = info.and_then(|info| info.size);
+            let mimetype = info.and_then(|info| info.mimetype.clone());
+            (content.filename(), size, mimetype, info.and_then(|info| info.width), info.and_then(|info| info.height))
+        }
+        MessageType::File(content) => {
+            let info = content.info.as_deref();
+            (
+                content.filename(),
+                info.and_then(|info| info.size),
+                info.and_then(|info| info.mimetype.clone()),
+                None,
+                None,
+            )
+        }
+        MessageType::Audio(content) => {
+            let info = content.info.as_deref();
+            (
+                content.filename(),
+                info.and_then(|info| info.size),
+                info.and_then(|info| info.mimetype.clone()),
+                None,
+                None,
+            )
+        }
+        _ => return None,
+    };
+    Some(Attachment {
+        name: name.to_owned(),
+        size: size.map(u64::from),
+        mimetype,
+        width: width.map(u64::from),
+        height: height.map(u64::from),
+    })
+}
+
 /// Noms et avatars déjà connus, pour les personnes dont le SDK n'a pas la fiche.
 struct Known<'a> {
     names: &'a HashMap<String, String>,
@@ -2844,6 +2901,7 @@ fn map_event(
     let mut thread = None;
     let mut edited = false;
     let mut html = None;
+    let mut attachment = None;
     let (kind, body): (&'static str, String) = match event.content() {
         TimelineItemContent::MsgLike(msg) => {
             // Le plus grand des trois comptes : celui du SDK (réponses vues
@@ -2871,9 +2929,15 @@ fn map_event(
                         MessageType::Text(content) => content.formatted.as_ref(),
                         MessageType::Notice(content) => content.formatted.as_ref(),
                         MessageType::Emote(content) => content.formatted.as_ref(),
+                        // Légende d'une pièce jointe, mise en forme.
+                        MessageType::Image(content) => content.caption().and(content.formatted.as_ref()),
+                        MessageType::File(content) => content.caption().and(content.formatted.as_ref()),
+                        MessageType::Video(content) => content.caption().and(content.formatted.as_ref()),
+                        MessageType::Audio(content) => content.caption().and(content.formatted.as_ref()),
                         _ => None,
                     };
                     html = formatted.and_then(html_body);
+                    attachment = attachment_of(message.msgtype());
                     let kind = match message.msgtype() {
                         MessageType::Notice(_) => "notice",
                         MessageType::Emote(_) => "emote",
@@ -2949,6 +3013,7 @@ fn map_event(
         body,
         html,
         kind,
+        attachment,
         own: event.is_own(),
         highlighted: event.is_highlighted(),
         edited,

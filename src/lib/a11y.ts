@@ -117,7 +117,7 @@ export function arrivalText(m: Message, place: string): string {
     case "audio":
       return `${intro} : un message audio`;
     case "file":
-      return `${intro} : fichier ${m.body}`;
+      return `${intro} : fichier ${m.attachment?.name ?? m.body}`;
     case "utd":
       return `${intro} : message chiffré, illisible pour l’instant`;
     case "emote":

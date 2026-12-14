@@ -129,6 +129,12 @@ async fn toggle_reaction(
     service.inner().clone().toggle_reaction(room_id, thread_root, event_id, key).await.map_err(fail)
 }
 
+/// Verdict de l'antivirus de Tchap sur la pièce jointe d'un message.
+#[tauri::command]
+async fn media_scan(service: Service<'_>, event_id: String) -> Result<matrix::antivirus::Verdict, String> {
+    service.inner().clone().media_scan(event_id).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn mark_read(service: Service<'_>, room_id: String, thread_root: Option<String>) -> Result<(), String> {
     service.inner().clone().mark_read(room_id, thread_root).await.map_err(fail)
@@ -471,6 +477,7 @@ pub fn run() {
             timeline_paginate,
             send_message,
             toggle_reaction,
+            media_scan,
             mark_read,
             pin_link,
             set_pinned,
