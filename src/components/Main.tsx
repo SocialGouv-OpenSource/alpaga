@@ -18,7 +18,6 @@ import {
   mainLabel,
   openMembers,
   openModal,
-  openPanel,
   openThread,
   railTeams,
   send,
@@ -38,7 +37,6 @@ import {
   IconLock,
   IconMenu,
   IconPin,
-  IconSearch,
   IconSettings,
   IconUserPlus,
   IconUsers,
@@ -81,7 +79,6 @@ function ChannelHeader({ c }: { c: Channel }) {
       </div>
       {!c.invited && <VisioButton c={c} />}
       {!direct && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
-      <SearchButton />
     </header>
   );
 }
@@ -299,23 +296,6 @@ function ChannelMenu({ c }: { c: Channel }) {
         </div>
       )}
     </div>
-  );
-}
-
-/** Recherche dans les messages : une loupe, pour laisser la place au titre. */
-function SearchButton() {
-  const open = useStore((s) => s.rhs?.kind === "search");
-  return (
-    <button
-      type="button"
-      className={`head-search${open ? " on" : ""}`}
-      aria-label="Rechercher dans les messages"
-      aria-pressed={open}
-      title="Rechercher dans les messages"
-      onClick={() => openPanel("search")}
-    >
-      <IconSearch size={18} />
-    </button>
   );
 }
 

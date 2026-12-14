@@ -104,8 +104,8 @@ test("ouvrir depuis l'onglet Mentions un canal où l'on est cité, puis revenir"
   const nonLues = async () => Number((await ongletMentions.getAttribute("aria-label"))?.match(/(\d+) non lues?$/)?.[1] ?? 0);
   const avant = await nonLues();
   await ongletMentions.tap();
-  const mentions = page.getByRole("complementary", { name: "Mentions récentes" });
-  await expect(mentions.getByRole("heading", { level: 1, name: "Mentions récentes" })).toBeVisible();
+  const mentions = page.getByRole("complementary", { name: "Mentions" });
+  await expect(mentions.getByRole("heading", { level: 1, name: "Mentions" })).toBeVisible();
   const produit = mentions.getByRole("button", { name: /^#équipe-produit\s*2$/ });
   await produit.tap();
   const ecran = canal(page, "#équipe-produit");
@@ -114,9 +114,19 @@ test("ouvrir depuis l'onglet Mentions un canal où l'on est cité, puis revenir"
   await page.goBack();
   await expect(ecran).toBeHidden();
   // Ses deux mentions sont lues : le canal quitte la liste et la pastille de l'onglet baisse d'autant.
-  await expect(mentions.getByRole("heading", { level: 1, name: "Mentions récentes" })).toBeVisible();
+  await expect(mentions.getByRole("heading", { level: 1, name: "Mentions" })).toBeVisible();
   await expect(produit).toBeHidden();
   await expect.poll(nonLues).toBe(avant - 2);
+});
+
+test("l'onglet Rechercher trouve aussi les canaux et les personnes (#178)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: "Rechercher", exact: true }).tap();
+  const recherche = page.getByRole("complementary", { name: "Recherche" });
+  await recherche.getByRole("searchbox").fill("café");
+  const canaux = recherche.getByRole("list", { name: "Canaux" });
+  await canaux.getByRole("button", { name: /^#café/ }).tap();
+  await expect(canal(page, "#café")).toBeVisible();
 });
 
 test("chercher un message, l'ouvrir, puis revenir par le retour du système", async ({ page, depart }) => {
@@ -206,4 +216,26 @@ test("équipes cachées par défaut : glissement vers la droite, Retour, bouton 
   await expect(tiroir).toBeHidden();
   await expect(bouton).toHaveAttribute("aria-expanded", "false");
   await expect(titreCanaux(page)).toContainText("Direction du numérique");
+});
+
+test("équipes : un vrai glissement du doigt ouvre le tiroir, puis un autre le referme (Chromium, comme la WebView d'Android)", async ({ page, depart, browserName }) => {
+  test.skip(browserName !== "chromium", "glissement au doigt par le protocole de Chromium");
+  await ouvrirDemo(page, depart);
+  const cdp = await page.context().newCDPSession(page);
+  /** Un doigt posé, déplacé en 6 pas, puis levé : le navigateur décide seul s'il fait défiler. */
+  const glisser = async (x: number, y: number, dx: number) => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 6; i++)
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (dx * i) / 6, y: y + i }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  const ligne = await ecranCanaux(page).getByRole("button", { name: /^général(,|$)/ }).boundingBox();
+  if (!ligne) throw new Error("liste invisible");
+  // La liste défile verticalement : le glissement horizontal doit rester à la page (#269).
+  await glisser(ligne.x + 60, ligne.y + 10, 150);
+  await expect(tiroirEquipes(page)).toBeVisible();
+  await expect(canal(page, "#général")).toHaveCount(0);
+  // Aussitôt après, pendant que le tiroir glisse encore, un glissement vers la gauche le referme.
+  await glisser(300, 400, -150);
+  await expect(tiroirEquipes(page)).toBeHidden();
 });

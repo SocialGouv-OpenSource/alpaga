@@ -98,6 +98,8 @@ use crate::{
 pub(crate) mod compose;
 pub(crate) mod edits;
 mod host;
+#[cfg(test)]
+mod messages_tests;
 mod sending;
 #[cfg(test)]
 mod session_tests;
