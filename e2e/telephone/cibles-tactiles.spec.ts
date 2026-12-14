@@ -1,6 +1,6 @@
 // Cibles tactiles au téléphone (#321) : Apple recommande 44 × 44 pt, Android 48 × 48 dp.
-// La barre de la zone de saisie ne porte que « Aa », Emoji, Mention et « Envoyer », en
-// 44 × 44 (#369). La mise en forme, que « Aa » ouvre, et les catégories du sélecteur
+// La barre de la zone de saisie ne porte que « Aa », Joindre (#146), Emoji, Mention et
+// « Envoyer », en 44 × 44 (#369). La mise en forme, que « Aa » ouvre, et les catégories du sélecteur
 // d'emoji ont trop de boutons pour 44 px chacun : ils font 44 px de haut et se partagent
 // toute la largeur, jusqu'à 44 px. Le fond de la cible touchée garde la taille d'avant :
 // il ne couvre que son contenu.
@@ -67,7 +67,13 @@ test("barre de la zone de saisie : cibles de 44 × 44, « Envoyer » compris ; m
   const canal = await ouvrirGeneral(page);
   const barre = canal.getByRole("toolbar", { name: "Outils de saisie" });
   const liste = await boutons(barre);
-  expect(liste.map((b) => b.nom)).toEqual(["Mise en forme", "Insérer un emoji", "Mentionner quelqu’un", "Envoyer"]);
+  expect(liste.map((b) => b.nom)).toEqual([
+    "Mise en forme",
+    "Joindre un fichier",
+    "Insérer un emoji",
+    "Mentionner quelqu’un",
+    "Envoyer",
+  ]);
   // Le carré violet qu'on voit reste de 32 px.
   expect(liste.at(-1)).toMatchObject({ nom: "Envoyer", l: 44, h: 44, fond: "content-box", contenu: [32, 32] });
   for (const b of liste) {
