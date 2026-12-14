@@ -72,8 +72,11 @@ Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation pa
   - `cafe`, `casque`, `lunettes`, `ordinateur` et `perplexe` dans les états vides, au-dessus de la phrase qui dit quoi faire (`EmptyState`, dans `src/components/ui.tsx`).
   - Ces poses viennent des dessins du site (dépôt `alpaga-website`, 224 px) ; `icone` reste celle de l’icône de l’app.
 - **Couleurs** : thème clair blanc et gris. L’accent violet de l’icône, `#7044c8` en clair et `#7a54dc` en sombre (`--primary`, dans `src/styles.css`), marque les liens, la sélection, le focus et les boutons principaux (`--btn`).
-- **Icône de l’app** : l’alpaga sur un carré violet, dans toutes les tailles et formats du Mac et de Windows (`src-tauri/icons/`).
-- **Barre des menus (Mac) et zone de notification (Windows)** : l’alpaga de profil, dessiné dans `src-tauri/icons/tray/profil.svg` et embarqué en images brutes RGBA (`src-tauri/src/icons.rs`). Les PNG voisins servent seulement à voir ces images.
+- **Icône de l’app** : la tête de l’alpaga, simplifiée, sur un carré violet uni. Elle vient du site : dépôt `alpaga-website`, branche `gh-pages`, dossier `icones/` (#380). Le site y garde aussi le logo, en couleur et en monochrome. L’app en reprend toutes les tailles et tous les formats :
+  - Mac et Windows : `src-tauri/icons/` ;
+  - iPhone et Android : voir [Version mobile](#version-mobile-ios-et-android) ;
+  - à côté du nom d’Alpaga, dans l’app : `src/mobile/mascotte/icone.webp`.
+- **Barre des menus (Mac) et zone de notification (Windows)** : le même alpaga, embarqué en images brutes RGBA (`src-tauri/src/icons.rs`). Dans la barre des menus, c’est une image « template », noire sur transparent : `menu-bar-32x44`, et `menu-bar-dot-32x44`, avec le point des messages non lus (#358). Les PNG voisins servent seulement à voir ces images.
 - **Téléphones** : icônes et écran de lancement, voir [Version mobile](#version-mobile-ios-et-android).
 
 ## Installer une version de test
@@ -227,10 +230,10 @@ Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.j
 - `app/build.gradle.kts` : composant Java de `rustls-platform-verifier` (vérification des certificats des serveurs par Android), à la version de Cargo.lock ; signature de l’APK de version par une clé gardée hors du dépôt (voir « Android : version de test signée ») ;
 - `SyncService.kt` : service de premier plan, démarré quand l’app quitte l’écran avec une session ouverte (#205) : la synchronisation continue en arrière-plan, même après un retrait des apps récentes, et signale les nouveaux messages, sans Firebase ; il affiche la notification permanente « Alpaga reste connecté » et poste les notifications de messages quand l’app n’a plus d’activité ;
 - `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ; déclaration de `SyncService` (type `specialUse`) ;
-- `res/mipmap-*` et `res/drawable/` : icône adaptative (l’alpaga sur dégradé violet) ;
+- `res/mipmap-*` et `res/drawable/` : icône adaptative (l’alpaga sur violet uni), avec sa couche monochrome pour les icônes à thème d’Android 13 et plus (#380) ;
 - `res/values*/colors.xml` et `themes.xml` : fond de lancement blanc, ou `#161b24` en sombre, comme l’écran d’attente de la page.
 
-Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, l’alpaga sur dégradé violet, sans les marges de l’icône du bureau, enregistrée sans couche de transparence comme l’exige l’App Store) et l’écran de lancement : l’icône d’Alpaga au centre, sur fond blanc ou `#161b24` en sombre, comme l’écran d’attente de la page (`LaunchScreen.storyboard`, avec `LaunchIcon` et `LaunchBackground` dans `Assets.xcassets`).
+Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, l’alpaga sur violet uni, sans les marges de l’icône du bureau, enregistrée sans couche de transparence comme l’exige l’App Store) et l’écran de lancement : l’icône d’Alpaga au centre, sur fond blanc ou `#161b24` en sombre, comme l’écran d’attente de la page (`LaunchScreen.storyboard`, avec `LaunchIcon` et `LaunchBackground` dans `Assets.xcassets`).
 
 ### TestFlight
 
