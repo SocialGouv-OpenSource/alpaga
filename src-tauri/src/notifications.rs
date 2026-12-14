@@ -564,15 +564,33 @@ fn compose_invite(inviter: &str, room: &str, direct: bool, space: bool) -> (Stri
     (without_direction_controls(title), without_direction_controls(&body))
 }
 
-async fn member_name(room: &Room, user_id: &UserId) -> String {
-    match room.get_member_no_sync(user_id).await {
-        Ok(Some(member)) => member.name().to_owned(),
-        _ => user_id.localpart().to_owned(),
-    }
+/// Un nom qu'on peut lire : il lui reste un caractère visible, une fois ôtés
+/// les contrôles du sens d'écriture et les espaces. Fait seulement de ces
+/// caractères, un nom laisserait la bannière sans dire qui écrit, ni où.
+pub(crate) fn readable(name: &str) -> bool {
+    !without_direction_controls(name).trim().is_empty()
 }
 
+/// Nom de l'auteur dans la bannière : son nom dans le salon, sinon celui tiré
+/// de son identifiant ([`crate::matrix::person_name`]).
+async fn member_name(room: &Room, user_id: &UserId) -> String {
+    let member = room.get_member_no_sync(user_id).await.ok().flatten();
+    crate::matrix::person_name(member.as_ref().and_then(|member| member.display_name()), user_id.as_str())
+}
+
+/// Nom du salon dans la bannière.
 async fn room_name(room: &Room) -> String {
-    room.display_name().await.map(|name| name.to_string()).unwrap_or_else(|_| "Alpaga".to_owned())
+    let name = room.display_name().await.map(|name| name.to_string()).unwrap_or_else(|_| "Alpaga".to_owned());
+    place_name(name, room.is_space())
+}
+
+/// Le nom d'un canal ou d'une équipe ; sans rien de lisible, un libellé neutre.
+fn place_name(name: String, space: bool) -> String {
+    match (readable(&name), space) {
+        (true, _) => name,
+        (false, true) => "Équipe sans nom".to_owned(),
+        (false, false) => "Canal sans nom".to_owned(),
+    }
 }
 
 fn now_ms() -> u64 {
@@ -683,6 +701,55 @@ mod tests {
         assert_eq!(
             compose_invite("\u{200E}Karim\u{202E}", "", true, false),
             ("Karim".into(), "Vous invite à une conversation privée".into())
+        );
+    }
+
+    /// Un nom fait seulement de caractères de contrôle du sens d'écriture ne
+    /// cache ni qui écrit ni où (#334) : la personne prend le nom tiré de son
+    /// identifiant, le salon un libellé neutre. Les quatre cas de la relecture,
+    /// puis les voisins.
+    #[test]
+    fn banner_says_who_and_where() {
+        let id = "@julie.martin-exemple.fr:serveur.exemple";
+        let person = |name: &str| crate::matrix::person_name(Some(name), id);
+        let says = || What::Says("bonjour".into());
+        // Message direct, auteur « U+202E U+2066 ».
+        assert_eq!(
+            compose(says(), &person("\u{202E}\u{2066}"), "DNU", true, false, true),
+            ("Julie Martin".into(), "bonjour".into())
+        );
+        // Message de canal, canal « U+2066 U+2069 ».
+        assert_eq!(
+            compose(says(), "Julie", &place_name("\u{2066}\u{2069}".into(), false), false, false, true),
+            ("Canal sans nom".into(), "Julie\u{a0}: bonjour".into())
+        );
+        // Mention, auteur « U+200F ».
+        assert_eq!(
+            compose(What::Hidden, &person("\u{200F}"), "DNU", false, true, true),
+            ("DNU".into(), "Julie Martin vous mentionne".into())
+        );
+        // Invitation, auteur « U+202E », canal « U+2068 U+2069 ».
+        assert_eq!(
+            compose_invite(&person("\u{202E}"), &place_name("\u{2068}\u{2069}".into(), false), false, false),
+            ("Canal sans nom".into(), "Julie Martin vous invite à rejoindre ce canal".into())
+        );
+
+        // Invitation à une conversation privée, équipe sans nom lisible, nom
+        // fait d'espaces.
+        assert_eq!(compose_invite(&person("\u{202E}"), "", true, false).0, "Julie Martin");
+        assert_eq!(place_name(" \u{200E}\u{a0}".into(), true), "Équipe sans nom");
+        assert_eq!(person(" \u{a0} "), "Julie Martin");
+        // Un nom lisible reste, ses contrôles retirés ensuite par la bannière.
+        assert_eq!(person("\u{2067}سلمى\u{2069}"), "\u{2067}سلمى\u{2069}");
+        assert_eq!(place_name("DNU".into(), false), "DNU");
+        // Sans nom : celui de l'identifiant. S'il n'a lui-même rien de
+        // lisible, l'identifiant entier, dont le serveur reste visible.
+        assert_eq!(crate::matrix::person_name(None, id), "Julie Martin");
+        let hidden = "@\u{202E}:serveur.exemple";
+        assert_eq!(crate::matrix::person_name(Some("\u{2066}"), hidden), hidden);
+        assert_eq!(
+            compose(says(), &crate::matrix::person_name(None, hidden), "DNU", true, false, true).0,
+            "@:serveur.exemple"
         );
     }
 }
