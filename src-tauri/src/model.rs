@@ -100,9 +100,11 @@ pub struct Channel {
     pub topic: String,
     pub member_count: u64,
     pub unread: bool,
-    /// Nombre de messages non lus, hors fils (#366) : le compteur du SDK, ou
-    /// celui du serveur s'il est plus grand. Un salon marqué non lu à la main
-    /// peut être `unread` à 0.
+    /// Messages non lus de la conversation principale, hors fils (#366) : le
+    /// compteur du SDK, qui ne compte que les messages qu'il a reçus. Celui du
+    /// serveur n'est pas pris : il compte aussi les réponses des fils. Un salon
+    /// peut donc être `unread` à 0 : réponses de fil seules, salon marqué non
+    /// lu, ou messages que le SDK n'a pas encore reçus.
     pub unread_count: u64,
     pub mentions: u64,
     /// Fils qui ont des réponses non lues (racines).

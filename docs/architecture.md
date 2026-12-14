@@ -56,7 +56,7 @@ flowchart LR
 - Le salon ouvert reçoit un abonnement, comme dans Element X : sans lui, les messages épinglés n’arrivent pas.
 - Chaque canal ou fil ouvert a sa `Timeline` (matrix-sdk-ui). Le moteur la traduit en messages pour l’interface (événement `timeline`) ; l’historique se charge par 40 messages.
 - Les non-lus des fils viennent de leurs propres accusés de lecture, comme dans Element : le moteur relève les fils dans les événements de chaque salon et ajoute leurs non-lus et mentions à ceux du salon.
-- Chaque salon de la liste porte aussi son nombre de messages non lus, hors fils (`unreadCount`) : le compteur du SDK, ou celui du serveur s’il est plus grand (#366).
+- Chaque salon de la liste porte aussi son nombre de messages non lus, hors fils (`unreadCount`) : le compteur du SDK, qui ne compte que les messages qu’il a reçus. Celui du serveur compte aussi les réponses des fils : il sert seulement à dire si le salon est non lu (#366).
 - La dernière position lue du compte (`m.fully_read`) est partagée avec Tchap web. Avec les messages d’un canal, le moteur donne à l’interface le premier qui la suit (`readMarker`), pour le repère « Nouveaux messages ». Quand on quitte le canal, il l’avance jusqu’au dernier message, comme Element X : le repère ne bouge pas pendant la visite (#366).
 - Les bannières : le SDK évalue chaque événement reçu avec les règles de notification du compte Tchap (`register_notification_handler`) ; `notifications.rs` décide de l’afficher.
 

@@ -1435,7 +1435,9 @@ impl MatrixService {
                     || counts.notification_count > 0
                     || room.is_marked_unread()
                     || !unread_threads.is_empty(),
-                unread_count: room.num_unread_messages().max(counts.notification_count),
+                // Le compteur du SDK seul : celui du serveur compte aussi les
+                // réponses des fils, qui ont leur propre vue (#366).
+                unread_count: room.num_unread_messages(),
                 mentions: (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count),
                 unread_threads,
                 favourite: room.is_favourite(),

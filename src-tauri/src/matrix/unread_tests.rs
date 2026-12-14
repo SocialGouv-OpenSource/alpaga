@@ -1,15 +1,15 @@
 //! Marques des nouveaux messages, côté moteur (#366, pour #358) : le nombre de
-//! non-lus de chaque salon dans la liste envoyée à l'interface, et la dernière
-//! position lue (`m.fully_read`, partagée avec Tchap web) à l'ouverture d'un
-//! canal, qui avance quand on le quitte. Sur le banc d'essai de
-//! `session_tests` : faux serveur Matrix, faux hôte, sans réseau.
+//! non-lus de chaque salon dans la liste envoyée à l'interface, hors fils, et
+//! la dernière position lue (`m.fully_read`, partagée avec Tchap web) à
+//! l'ouverture d'un canal, qui avance quand on le quitte. Sur le banc d'essai
+//! de `session_tests` : faux serveur Matrix, faux hôte, sans réseau.
 
 use std::time::{Duration, Instant};
 
 use matrix_sdk::{
     config::SyncSettings,
     test_utils::{
-        mocks::MatrixMockServer,
+        mocks::{MatrixMockServer, RoomRelationsResponseTemplate},
         wiremock::{
             Mock, ResponseTemplate,
             matchers::{method, path, path_regex},
@@ -20,10 +20,9 @@ use serde_json::{Value, json};
 
 use super::session_tests::{Bench, open_for, user_id};
 
-/// Un canal avec des non-lus, et un autre, tout lu.
-const UNREAD: &str = "!non-lus:localhost";
-const READ: &str = "!lu:localhost";
 const OTHER: &str = "@autre:localhost";
+/// Accusé `m.fully_read` : la dernière position lue qui avance.
+const FULLY_READ: &str = r"/receipt/m\.fully_read/";
 
 /// Une session ouverte sur le faux serveur, sans salon.
 async fn open_session(server: &MatrixMockServer) -> Bench {
@@ -53,16 +52,37 @@ fn state(kind: &str, key: &str, sender: &str, id: &str, content: Value) -> Value
     json!({ "type": kind, "state_key": key, "sender": sender, "event_id": id, "origin_server_ts": 1, "content": content })
 }
 
-fn message(id: &str, ts: u64, body: &str) -> Value {
+fn message(sender: &str, id: &str, ts: u64, body: &str) -> Value {
     json!({
-        "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": ts,
+        "type": "m.room.message", "sender": sender, "event_id": id, "origin_server_ts": ts,
         "content": { "msgtype": "m.text", "body": body },
     })
 }
 
-/// Un canal rejoint par vous et l'autre membre, avec ses messages, ses
-/// compteurs du serveur et ses données propres.
-fn room(messages: Vec<Value>, notifications: u64, highlights: u64, account_data: Vec<Value>) -> Value {
+/// Une réponse dans le fil de `root`.
+fn reply(id: &str, ts: u64, root: &str) -> Value {
+    json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": ts,
+        "content": {
+            "msgtype": "m.text", "body": "Réponse dans le fil",
+            "m.relates_to": { "rel_type": "m.thread", "event_id": root, "is_falling_back": true, "m.in_reply_to": { "event_id": root } },
+        },
+    })
+}
+
+/// Votre accusé de lecture public, sur `event`.
+fn read_up_to(event: &str) -> Value {
+    json!({ "type": "m.receipt", "content": { event: { "m.read": { user_id(): { "ts": 1000 } } } } })
+}
+
+/// La dernière position lue du compte, sur `event`.
+fn fully_read(event: &str) -> Value {
+    json!({ "type": "m.fully_read", "content": { "event_id": event } })
+}
+
+/// Un canal rejoint par vous et l'autre membre : ses messages, le compteur du
+/// serveur, vos accusés et ses données propres.
+fn room(messages: Vec<Value>, notifications: u64, receipts: Vec<Value>, account_data: Vec<Value>) -> Value {
     let me = user_id();
     json!({
         "state": { "events": [
@@ -71,7 +91,8 @@ fn room(messages: Vec<Value>, notifications: u64, highlights: u64, account_data:
             state("m.room.member", &me, &me, "$arrivee-moi", json!({ "membership": "join" })),
         ] },
         "timeline": { "events": messages, "limited": false, "prev_batch": "p0" },
-        "unread_notifications": { "notification_count": notifications, "highlight_count": highlights },
+        "unread_notifications": { "notification_count": notifications, "highlight_count": 0 },
+        "ephemeral": { "events": receipts },
         "account_data": { "events": account_data },
     })
 }
@@ -93,38 +114,12 @@ fn channel<'a>(rooms: &'a Value, id: &str) -> Option<&'a Value> {
     rooms["channels"].as_array()?.iter().find(|room| room["id"] == id)
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn nombre_de_non_lus_dans_la_liste_des_salons() {
-    let server = MatrixMockServer::new().await;
-    let bench = open_session(&server).await;
-    sync(
-        &bench,
-        &server,
-        json!({
-            "next_batch": "s1",
-            "rooms": { "join": {
-                UNREAD: room(vec![message("$a", 2, "Un"), message("$b", 3, "Deux")], 3, 1, vec![]),
-                READ: room(vec![], 0, 0, vec![]),
-            } },
-        }),
-    )
-    .await;
-    let rooms = rooms_when(&bench, "les deux canaux", |rooms| {
-        channel(rooms, UNREAD).is_some() && channel(rooms, READ).is_some()
-    })
-    .await;
-
-    // Le compteur du serveur, quand le SDK n'a pas vu tous les messages.
-    let unread = channel(&rooms, UNREAD).unwrap();
-    assert_eq!((&unread["unread"], &unread["unreadCount"], &unread["mentions"]), (&json!(true), &json!(3), &json!(1)));
-    let read = channel(&rooms, READ).unwrap();
-    assert_eq!((&read["unread"], &read["unreadCount"], &read["mentions"]), (&json!(false), &json!(0), &json!(0)));
-}
-
-/// Messages du canal envoyés à l'interface, et son repère de lecture.
-fn timeline_of(bench: &Bench, room: &str) -> Option<(Vec<(String, String)>, Value)> {
+/// Messages d'une timeline envoyés à l'interface (identifiant, événement), et
+/// son repère de lecture.
+fn timeline_of(bench: &Bench, room: &str, thread: Option<&str>) -> Option<(Vec<(String, String)>, Value)> {
     let updates = bench.emitted("timeline");
-    let last = updates.iter().rev().find(|update| update["roomId"] == room && update["threadRoot"].is_null())?;
+    let last =
+        updates.iter().rev().find(|update| update["roomId"] == room && update["threadRoot"].as_str() == thread)?;
     let items = last["items"]
         .as_array()?
         .iter()
@@ -133,70 +128,213 @@ fn timeline_of(bench: &Bench, room: &str) -> Option<(Vec<(String, String)>, Valu
     Some((items, last["readMarker"].clone()))
 }
 
+/// Attend une timeline de `count` messages, et la rend.
+async fn timeline_with(
+    bench: &Bench,
+    room: &str,
+    thread: Option<&str>,
+    count: usize,
+) -> (Vec<(String, String)>, Value) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some((items, marker)) = timeline_of(bench, room, thread)
+            && items.len() >= count
+        {
+            return (items, marker);
+        }
+        assert!(Instant::now() < deadline, "timeline de {room} : {:?}", timeline_of(bench, room, thread));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Chemins des accusés `m.fully_read` reçus par le faux serveur.
+async fn fully_read_sent(server: &MatrixMockServer) -> Vec<String> {
+    server
+        .server()
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|request| request.method.as_str() == "POST" && request.url.path().contains("/receipt/m.fully_read/"))
+        .map(|request| request.url.path().to_owned())
+        .collect()
+}
+
+async fn accept_fully_read(server: &MatrixMockServer) {
+    Mock::given(method("POST"))
+        .and(path_regex(FULLY_READ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server.server())
+        .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn repere_de_lecture_a_l_ouverture_puis_avance_en_quittant() {
+async fn non_lus_de_la_conversation_principale_hors_fils() {
+    const MUTED: &str = "!sourdine:localhost";
+    const READ: &str = "!lu:localhost";
+    const THREAD_ONLY: &str = "!fil-seul:localhost";
     let server = MatrixMockServer::new().await;
     let bench = open_session(&server).await;
-    // Lu jusqu'au premier message, sur Tchap web : les deux suivants sont nouveaux.
-    let fully_read = json!({ "type": "m.fully_read", "content": { "event_id": "$premier" } });
     sync(
         &bench,
         &server,
         json!({
             "next_batch": "s1",
             "rooms": { "join": {
-                UNREAD: room(
-                    vec![message("$premier", 2, "Lu"), message("$deuxieme", 3, "Nouveau"), message("$troisieme", 4, "Nouveau aussi")],
-                    2,
+                // En sourdine : le serveur ne compte rien, le SDK compte les deux messages.
+                MUTED: room(vec![message(OTHER, "$s1", 2, "Un"), message(OTHER, "$s2", 3, "Deux")], 0, vec![], vec![]),
+                // Tout lu.
+                READ: room(
+                    vec![message(OTHER, "$l1", 2, "Un"), message(OTHER, "$l2", 3, "Deux")],
                     0,
-                    vec![fully_read],
+                    vec![read_up_to("$l2")],
+                    vec![],
+                ),
+                // La conversation principale est lue ; seule une réponse de fil ne l'est
+                // pas, et le serveur la compte : le nombre n'en tient pas compte.
+                THREAD_ONLY: room(
+                    vec![message(OTHER, "$racine", 2, "Racine"), reply("$reponse", 3, "$racine")],
+                    1,
+                    vec![read_up_to("$racine")],
+                    vec![],
                 ),
             } },
         }),
     )
     .await;
-    Mock::given(method("POST"))
-        .and(path_regex(r"/receipt/m\.fully_read/"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-        .mount(server.server())
-        .await;
+    let rooms = rooms_when(&bench, "les trois canaux", |rooms| {
+        [MUTED, READ, THREAD_ONLY].iter().all(|id| channel(rooms, id).is_some())
+            && channel(rooms, MUTED).is_some_and(|room| room["unreadCount"] == json!(2))
+    })
+    .await;
 
-    bench.service.clone().timeline_open(UNREAD.to_owned(), None).await.unwrap();
+    let muted = channel(&rooms, MUTED).unwrap();
+    assert_eq!((&muted["unread"], &muted["unreadCount"]), (&json!(true), &json!(2)));
+    let read = channel(&rooms, READ).unwrap();
+    assert_eq!((&read["unread"], &read["unreadCount"]), (&json!(false), &json!(0)));
+    assert_eq!(channel(&rooms, THREAD_ONLY).unwrap()["unreadCount"], json!(0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repere_de_lecture_a_l_ouverture_puis_avance_en_quittant() {
+    const ROOM: &str = "!repere:localhost";
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    // Lu jusqu'au premier message, sur Tchap web. Votre message qui suit ne compte
+    // pas : le repère va au suivant de l'autre membre.
+    let me = user_id();
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s1",
+            "rooms": { "join": {
+                ROOM: room(
+                    vec![
+                        message(OTHER, "$premier", 2, "Lu"),
+                        message(&me, "$mien", 3, "Ma réponse"),
+                        message(OTHER, "$deuxieme", 4, "Nouveau"),
+                        message(OTHER, "$troisieme", 5, "Nouveau aussi"),
+                    ],
+                    2,
+                    vec![],
+                    vec![fully_read("$premier")],
+                ),
+            } },
+        }),
+    )
+    .await;
+    accept_fully_read(&server).await;
+
+    bench.service.clone().timeline_open(ROOM.to_owned(), None).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     let (items, marker) = loop {
-        if let Some((items, marker)) = timeline_of(&bench, UNREAD)
-            && items.len() == 3
+        if let Some((items, marker)) = timeline_of(&bench, ROOM, None)
+            && items.len() == 4
             && !marker.is_null()
         {
             break (items, marker);
         }
-        assert!(Instant::now() < deadline, "timeline : {:?}", timeline_of(&bench, UNREAD));
+        assert!(Instant::now() < deadline, "timeline : {:?}", timeline_of(&bench, ROOM, None));
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    // Le repère va avant le premier message arrivé depuis la dernière lecture.
+    // Le repère va avant le premier message arrivé d'un autre depuis la dernière lecture.
     let second = items.iter().find(|(_, event)| event == "$deuxieme").map(|(id, _)| id.clone());
     assert_eq!(marker.as_str(), second.as_deref());
 
     // En quittant le canal, la dernière position lue avance jusqu'au dernier message.
-    bench.service.timeline_close(UNREAD.to_owned(), None).await;
+    bench.service.timeline_close(ROOM.to_owned(), None).await;
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let sent: Vec<String> = server
-            .server()
-            .received_requests()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|request| {
-                request.method.as_str() == "POST" && request.url.path().contains("/receipt/m.fully_read/")
-            })
-            .map(|request| request.url.path().to_owned())
-            .collect();
-        if let Some(sent) = sent.first() {
+        if let Some(sent) = fully_read_sent(&server).await.first() {
             assert!(sent.ends_with("troisieme"), "position envoyée : {sent}");
             return;
         }
         assert!(Instant::now() < deadline, "la dernière position lue n'a pas avancé");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pas_de_repere_si_tout_est_lu_ou_si_la_position_n_est_pas_chargee() {
+    const ALL_READ: &str = "!tout-lu:localhost";
+    const NOT_LOADED: &str = "!position-ancienne:localhost";
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    let messages = |prefix: &str| (1..=3).map(|n| message(OTHER, &format!("${prefix}{n}"), n + 1, "Message")).collect();
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s1",
+            "rooms": { "join": {
+                ALL_READ: room(messages("t"), 0, vec![], vec![fully_read("$t3")]),
+                // Une position plus ancienne que les messages chargés.
+                NOT_LOADED: room(messages("a"), 3, vec![], vec![fully_read("$plus-ancien")]),
+            } },
+        }),
+    )
+    .await;
+
+    for room in [ALL_READ, NOT_LOADED] {
+        bench.service.clone().timeline_open(room.to_owned(), None).await.unwrap();
+        timeline_with(&bench, room, None, 3).await;
+        // Le temps que le SDK place un repère, s'il devait le faire.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (_, marker) = timeline_of(&bench, room, None).unwrap();
+        assert!(marker.is_null(), "{room} : repère inattendu {marker}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_fil_n_a_pas_de_repere_et_le_fermer_n_avance_rien() {
+    const ROOM: &str = "!fil:localhost";
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s1",
+            "rooms": { "join": {
+                ROOM: room(
+                    vec![message(OTHER, "$racine", 2, "Racine"), reply("$reponse", 3, "$racine")],
+                    1,
+                    vec![],
+                    vec![fully_read("$racine")],
+                ),
+            } },
+        }),
+    )
+    .await;
+    accept_fully_read(&server).await;
+    server.mock_room_relations().ok(RoomRelationsResponseTemplate::default()).mount().await;
+
+    bench.service.clone().timeline_open(ROOM.to_owned(), Some("$racine".to_owned())).await.unwrap();
+    let (_, marker) = timeline_with(&bench, ROOM, Some("$racine"), 1).await;
+    assert!(marker.is_null(), "repère dans un fil : {marker}");
+
+    bench.service.timeline_close(ROOM.to_owned(), Some("$racine".to_owned())).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(fully_read_sent(&server).await, Vec::<String>::new(), "fermer un fil a avancé la position lue");
 }
