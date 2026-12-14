@@ -29,6 +29,11 @@ export const IconSearch = ({ size }: P) => (
     <path d="m20 20-3.5-3.5" />
   </Icon>
 );
+export const IconMenu = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M4 6h16M4 12h16M4 18h16" />
+  </Icon>
+);
 export const IconHash = ({ size }: P) => (
   <Icon size={size}>
     <path d="M5 9h14M5 15h14M10 3 8 21M16 3l-2 18" />
@@ -327,6 +332,14 @@ export const IconSend = ({ size }: P) => (
   <Icon size={size}>
     <path d="m22 2-11 11" />
     <path d="m22 2-7 20-4-9-9-4z" />
+  </Icon>
+);
+export const IconSmile = ({ size }: P) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+    <path d="M9 9h.01" />
+    <path d="M15 9h.01" />
   </Icon>
 );
 /** Épingle : tête et pointe. */

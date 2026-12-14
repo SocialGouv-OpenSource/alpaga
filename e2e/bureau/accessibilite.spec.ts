@@ -9,6 +9,7 @@ import {
   focusAuClavier,
   focusDans,
   focusSansIndication,
+  listesMalFormees,
   ouvrirDemo,
   parcours,
   quiALeFocus,
@@ -116,7 +117,6 @@ test.describe("clavier", () => {
 
     test("il ne sort pas d'une fenêtre (#172)", async ({ page, depart, browserName }) => {
       test.skip(!surMac(browserName), "réglage propre au Mac");
-      enAttente("#172");
       await ouvrirDemo(page, depart);
       await page.getByRole("button", { name: "Parcourir les canaux", exact: true }).click();
       const fenetre = page.getByRole("dialog", { name: "Parcourir les canaux" });
@@ -175,7 +175,7 @@ test.describe("fenêtres ouvertes au clavier : focus dedans, gardé, rendu à la
     await ouvrirDemo(page, depart);
     await saisie(page).focus();
     await page.keyboard.press("ControlOrMeta+k");
-    const fenetre = page.getByRole("dialog", { name: "Aller à un canal, une personne ou une équipe" });
+    const fenetre = page.getByRole("dialog", { name: "Aller à ou rechercher" });
     await expect(fenetre).toBeVisible();
     await expect(fenetre.getByRole("combobox")).toBeFocused();
     expect(await sansNom(fenetre)).toEqual([]);
@@ -227,12 +227,10 @@ test.describe("menus ouverts au clavier", () => {
     {
       nom: "Section Migration Mattermost",
       ouvreur: (page) => page.getByRole("button", { name: "Options de la section Migration Mattermost" }),
-      ecarts: { fleches: "#172" },
     },
     {
       nom: "Ranger général",
       ouvreur: (page) => page.getByRole("button", { name: "Ranger général", exact: true }),
-      ecarts: { tab: "#172" },
     },
     { nom: "Canal #général", ouvreur: (page) => page.getByRole("main").getByRole("button", { name: "#général", exact: true }) },
     { nom: "Actions du message", ouvreur: (page) => page.getByRole("button", { name: "Plus d’actions" }).first() },
@@ -318,7 +316,6 @@ test.describe("menus ouverts au clavier", () => {
   });
 
   test("« Mon compte » : le menu porte un nom, comme les autres (#172)", async ({ page, depart }) => {
-    enAttente("#172");
     await ouvrirDemo(page, depart);
     await page.getByRole("button", { name: "Mon compte", exact: true }).click();
     await expect(page.getByRole("menu", { name: /\S/ })).toBeVisible();
@@ -328,9 +325,8 @@ test.describe("menus ouverts au clavier", () => {
 test.describe("panneau de droite ouvert au clavier : focus dedans, rendu à la fermeture", () => {
   const PANNEAUX: [string, (page: Page) => Locator][] = [
     ["Membres", (page) => page.getByRole("button", { name: /^Membres du canal/ })],
-    ["Recherche", (page) => page.getByRole("button", { name: "Rechercher dans les messages", exact: true })],
     ["Fil de discussion", (page) => page.getByRole("button", { name: "Répondre dans le fil" }).first()],
-    ["Mentions récentes", (page) => canaux(page).getByRole("button", { name: /^Mentions/ })],
+    ["Mentions", (page) => canaux(page).getByRole("button", { name: /^Mentions/ })],
     ["Messages enregistrés", (page) => canaux(page).getByRole("button", { name: "Enregistrés", exact: true })],
   ];
 
@@ -348,4 +344,160 @@ test.describe("panneau de droite ouvert au clavier : focus dedans, rendu à la f
       await expect(bouton).toBeFocused();
     });
   }
+});
+
+test.describe("recherche", () => {
+  test("le nombre de résultats est annoncé : la région existe avant la recherche, et son texte suit les résultats (#174)", async ({
+    page,
+    depart,
+  }) => {
+    await ouvrirDemo(page, depart);
+    // « Aller à ou rechercher », puis ⌘ Entrée : le panneau, le champ rempli (#178).
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.keyboard.type("migration");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    const panneau = page.getByRole("complementary", { name: "Recherche" });
+    const annonce = panneau.getByRole("status");
+    await expect(annonce).toBeAttached();
+    await expect(panneau.getByRole("searchbox")).toBeFocused();
+    expect(await sansNom(panneau)).toEqual([]);
+    await expect(annonce).toHaveText(/^\d+ messages?$/);
+    const n = await panneau.locator(".result").count();
+    expect(n).toBeGreaterThan(0);
+    await expect(annonce).toHaveText(`${n} ${n > 1 ? "messages" : "message"}`);
+    await panneau.getByRole("searchbox").fill("m");
+    await expect(annonce).toHaveText("Tapez au moins deux caractères");
+    await page.keyboard.type("zzz");
+    await expect(annonce).toHaveText("Aucun message");
+    // Une autre recherche, le même nombre : la région se vide à la frappe, puis le
+    // redit. Sans cela, rien ne changerait, et rien ne serait annoncé.
+    await page.keyboard.type("q");
+    await expect(annonce).toHaveText("");
+    await expect(annonce).toHaveText("Aucun message");
+  });
+});
+
+test.describe("structure (#194)", () => {
+  test("titre de la fenêtre : ce qu'affiche la zone principale", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await expect(page).toHaveTitle("#général – Alpaga");
+    await canaux(page).getByRole("button", { name: /^Fils de discussion/ }).click();
+    await expect(page).toHaveTitle("Fils de discussion – Alpaga");
+    await canaux(page).getByRole("button", { name: "café", exact: true }).click();
+    await expect(page).toHaveTitle("#café – Alpaga");
+  });
+
+  test("listes : équipes, rangées de la colonne, messages, résultats, membres", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const equipes = page.getByRole("navigation", { name: "Équipes" });
+    // Une équipe par élément : les boutons qui basculent d'une équipe à l'autre.
+    await expect(equipes.getByRole("listitem")).toHaveCount(await equipes.locator("button[aria-pressed]").count());
+    // Chaque canal de la colonne est un élément d'une liste, celle de sa section.
+    for (const nom of ["général", "café", "migration-tchap"]) {
+      const rangee = page.getByRole("button", { name: new RegExp(`^${nom}(,|$)`) });
+      await expect(canaux(page).getByRole("list").getByRole("listitem").filter({ has: rangee })).toHaveCount(1);
+    }
+    // Les messages du canal : une liste par jour.
+    const messages = page.getByRole("main", { name: "#général" }).getByRole("list");
+    await expect(messages.first().getByRole("listitem").first()).toBeVisible();
+    expect(await listesMalFormees(page), "canal ouvert").toEqual([]);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.keyboard.type("migration");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    const recherche = page.getByRole("complementary", { name: "Recherche" });
+    await expect(recherche.getByRole("list").getByRole("listitem")).toHaveCount(await recherche.locator(".result").count());
+    expect(await listesMalFormees(page), "recherche").toEqual([]);
+
+    await page.getByRole("main").getByRole("button", { name: /membres?$/ }).first().click();
+    const membres = page.getByRole("complementary", { name: "Membres" });
+    await expect(membres.getByRole("list", { name: /^\d+ membres?$/ }).getByRole("listitem").first()).toBeVisible();
+    expect(await listesMalFormees(page), "membres").toEqual([]);
+  });
+});
+
+test.describe("survol, étiquettes et champs obligatoires (#196)", () => {
+  /** Messages qui ont une barre d'actions (survol ou focus). */
+  const avecBarre = (zone: Locator, page: Page) => zone.locator(".msg[data-id]").filter({ has: page.locator(".acts") });
+
+  test("barre d'actions au survol : Échap la masque sans bouger le pointeur ni le focus", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const message = avecBarre(page.getByRole("main", { name: "#général" }), page).last();
+    const barre = message.locator(".acts");
+    await message.hover();
+    await expect(barre).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
+    await expect(barre).toHaveCSS("opacity", "0");
+    await expect(barre).toHaveCSS("pointer-events", "none");
+    await expect(saisie(page)).toBeFocused();
+    // Elle revient quand le pointeur quitte le message puis y retourne.
+    await page.mouse.move(1, 1);
+    await message.hover();
+    await expect(barre).toHaveCSS("opacity", "1");
+  });
+
+  test("barre d'actions au focus : Échap la masque, le focus reste ; elle revient quand il bouge", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    // Dans #équipe-produit, un message a une réaction : un bouton dans le message.
+    await canaux(page).getByRole("button", { name: /^équipe-produit(,|$)/ }).click();
+    await page.mouse.move(1, 1);
+    const message = avecBarre(page.getByRole("main", { name: "#équipe-produit" }), page)
+      .filter({ has: page.locator(".reaction") })
+      .first();
+    const barre = message.locator(".acts");
+    const reaction = message.locator(".reaction").first();
+    await reaction.focus();
+    await expect(barre).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
+    await expect(barre).toHaveCSS("opacity", "0");
+    await expect(reaction).toBeFocused();
+    // Le focus entre dans la barre : elle revient, et Échap ne cache pas ce qui a le focus.
+    const approuve = barre.getByRole("button", { name: "J’approuve" });
+    await approuve.focus();
+    await expect(barre).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
+    await expect(barre).toHaveCSS("opacity", "1");
+    await expect(approuve).toBeFocused();
+  });
+
+  test("fil ouvert : Échap masque la barre d'une réponse sans fermer le fil, puis le ferme", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await canaux(page).getByRole("button", { name: /^équipe-produit(,|$)/ }).click();
+    const canal = page.getByRole("main", { name: "#équipe-produit" });
+    await canal.getByRole("button", { name: /^\d+ réponses?/ }).first().click();
+    const fil = page.getByRole("complementary", { name: "Fil de discussion" });
+    await expect(fil).toBeVisible();
+    const reponse = avecBarre(fil, page).last();
+    await reponse.hover();
+    await expect(reponse.locator(".acts")).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
+    await expect(reponse.locator(".acts")).toHaveCSS("opacity", "0");
+    await expect(fil).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(fil).toBeHidden();
+
+    // Au survol d'un message du canal, Échap ferme le fil du premier coup, comme avant.
+    await canal.getByRole("button", { name: /^\d+ réponses?/ }).first().click();
+    await expect(fil).toBeVisible();
+    const message = avecBarre(canal, page).first();
+    await message.hover();
+    await expect(message.locator(".acts")).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
+    await expect(fil).toBeHidden();
+  });
+
+  test("zone de saisie : un title reprend l'étiquette masquée", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await expect(saisie(page)).toHaveAttribute("title", "Message dans #général");
+  });
+
+  test("« Nouveau canal » : le nom est obligatoire, l'objet facultatif", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await page.getByRole("button", { name: "Nouveau canal", exact: true }).click();
+    const fenetre = page.getByRole("dialog", { name: "Nouveau canal" });
+    await expect(fenetre.getByRole("textbox", { name: "Nom", exact: true })).toHaveJSProperty("required", true);
+    const objet = fenetre.getByRole("textbox", { name: /^Objet/ });
+    await expect(objet).toHaveJSProperty("required", false);
+    await expect(fenetre.getByText("(facultatif)")).toBeVisible();
+  });
 });

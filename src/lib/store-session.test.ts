@@ -4,7 +4,7 @@
 // pour tout le fichier.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getState, onSession, setDraft, toggleSection } from "./store";
+import { getState, NO_FILTERS, onSession, openSearch, setDraft, toggleSection } from "./store";
 
 /** Sections repliées d'un compte, déjà sur le disque au chargement du store. */
 const COLLAPSED = JSON.stringify({ channels: true });
@@ -93,8 +93,10 @@ describe("mémoire de l'interface", () => {
   it("est vidée à toute fin de session, même si la session reste rangée", () => {
     setDraft("general", "Brouillon du message");
     toggleSection("channels");
+    openSearch({ text: "budget", sender: "@alice:example.org" });
     onSession({ kind: "loggedOut", error: "Impossible de lire le trousseau : accès refusé", kept: true });
     expect(getState().drafts).toEqual({});
     expect(getState().collapsed).toEqual({});
+    expect(getState().search).toEqual(NO_FILTERS);
   });
 });

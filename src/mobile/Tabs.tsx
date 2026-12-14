@@ -1,21 +1,28 @@
 // Onglets du bas autres que l’accueil : fils, mentions, recherche, compte.
 
-import { useMemo, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import { usePeopleSearch } from "../components/Dialogs";
 import { IconBell, IconBookmark, IconContrast, IconInfo, IconKey, IconLogout, IconUser } from "../components/icons";
-import { MentionsPanel, SearchPanel } from "../components/RightPanel";
-import { Avatar, EmptyState } from "../components/ui";
-import { formatRelative, plainPreview, plural } from "../lib/format";
+import { SearchPanel } from "../components/RightPanel";
+import { Avatar, ChannelIcon, EmptyState } from "../components/ui";
+import { fold, formatRelative, plainPreview, plural } from "../lib/format";
+import { nameScore } from "../lib/search";
 import {
   channelTitle,
   getState,
   knownThreads,
   logout,
+  messagePerson,
+  NO_FILTERS,
+  openChannel,
   openModal,
   openPanel,
   openThread,
+  setSearch,
   setState,
   teamLabel,
   useStore,
+  type SearchFilters,
 } from "../lib/store";
 import { IconNext } from "./icons";
 
@@ -44,61 +51,144 @@ export function ThreadsTab() {
         {threads.length === 0 && (
           <EmptyState pose="casque">Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.</EmptyState>
         )}
-        {threads.map(({ roomId, root, fresh }) => {
-          const c = channels.find((x) => x.id === roomId);
-          if (!c || !root.thread || !root.eventId) return null;
-          const rootId = root.eventId;
-          return (
-            <button key={rootId} type="button" className={`m-card${fresh ? " fresh" : ""}`} onClick={() => void openThread(roomId, rootId)}>
-              <span className="m-card-where ellipsis">
-                {channelTitle(c)} · {teamLabel(getState(), c)}
-              </span>
-              <span className="m-card-row">
-                <Avatar id={root.sender} name={root.senderName} size={32} avatar={root.senderAvatar} />
-                <span className="m-card-text">
-                  <span className="m-card-name">
-                    {root.senderName}
-                    {fresh && <span className="m-card-new">Nouveau</span>}
+        {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
+        <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
+          {threads.map(({ roomId, root, fresh }) => {
+            const c = channels.find((x) => x.id === roomId);
+            if (!c || !root.thread || !root.eventId) return null;
+            const rootId = root.eventId;
+            return (
+              <div key={rootId} role="listitem">
+                <button type="button" className={`m-card${fresh ? " fresh" : ""}`} onClick={() => void openThread(roomId, rootId)}>
+                  <span className="m-card-where ellipsis">
+                    {channelTitle(c)} · {teamLabel(getState(), c)}
                   </span>
-                  <span className="m-card-body">{plainPreview(root.body)}</span>
-                  <span className="m-card-meta">
-                    {plural(root.thread.count, "réponse", "réponses")}
-                    {root.thread.latestTs ? ` · ${formatRelative(root.thread.latestTs)}` : ""}
+                  <span className="m-card-row">
+                    <Avatar id={root.sender} name={root.senderName} size={32} avatar={root.senderAvatar} />
+                    <span className="m-card-text">
+                      <span className="m-card-name">
+                        {root.senderName}
+                        {fresh && <span className="m-card-new">Nouveau</span>}
+                      </span>
+                      <span className="m-card-body">{plainPreview(root.body)}</span>
+                      <span className="m-card-meta">
+                        {plural(root.thread.count, "réponse", "réponses")}
+                        {root.thread.latestTs ? ` · ${formatRelative(root.thread.latestTs)}` : ""}
+                      </span>
+                    </span>
                   </span>
-                </span>
-              </span>
-            </button>
-          );
-        })}
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </section>
   );
 }
 
-/** Panneaux du bureau, en page : leur en-tête sert de titre. */
+/**
+ * Le panneau de recherche du bureau, en page : son en-tête sert de titre. L’onglet
+ * Mentions a ses filtres à lui, « Mentions de moi » allumé ; l’onglet Rechercher a ceux
+ * du store, avec les canaux et les personnes trouvés avant les messages (#178).
+ */
 export function MentionsTab() {
+  const [filters, setFilters] = useState<SearchFilters>({ ...NO_FILTERS, mentions: true });
   return (
     <section className="m-screen m-panel-tab">
-      <MentionsPanel />
+      <SearchPanel filters={filters} onChange={(patch) => setFilters((f) => ({ ...f, ...patch }))} />
     </section>
   );
 }
 
 export function SearchTab() {
+  const filters = useStore((s) => s.search);
   return (
     <section className="m-screen m-panel-tab">
-      <SearchPanel />
+      <SearchPanel filters={filters} onChange={setSearch} before={<FoundPlaces text={filters.text} />} />
     </section>
   );
 }
 
+/** Avant les messages : les canaux dont le nom correspond, et les personnes de l’annuaire. */
+function FoundPlaces({ text }: { text: string }) {
+  const channels = useStore((s) => s.channels);
+  const q = fold(text.trim());
+  const rooms = useMemo(
+    () =>
+      q.length < 2
+        ? []
+        : channels
+            .filter((c) => !c.invited)
+            .map((c) => ({ c, score: nameScore(c.name, q) }))
+            .filter((x) => x.score > 0)
+            .sort((a, b) => b.score - a.score || a.c.order - b.c.order)
+            .slice(0, 5)
+            .map((x) => x.c),
+    [channels, q],
+  );
+  const people = usePeopleSearch(text);
+  const listed = new Set(rooms.filter((c) => c.kind === "dm").map((c) => c.peer));
+  const persons = (people.results ?? []).filter((p) => p.userId && !listed.has(p.userId)).slice(0, 5);
+  const roomsId = useId();
+  const peopleId = useId();
+  if (!rooms.length && !persons.length) return null;
+  return (
+    <>
+      {rooms.length > 0 && (
+        <div className="rhs-group">
+          <div className="result-where" id={roomsId}>
+            Canaux
+          </div>
+          <div role="list" aria-labelledby={roomsId}>
+            {rooms.map((c) => (
+              <div key={c.id} role="listitem">
+                <button type="button" className="switch-item" onClick={() => void openChannel(c.id, true)}>
+                  <ChannelIcon channel={c} />
+                  <span className="ellipsis" style={{ flex: 1 }}>
+                    {channelTitle(c)}
+                  </span>
+                  <span className="switch-team">{teamLabel(getState(), c)}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {persons.length > 0 && (
+        <div className="rhs-group">
+          <div className="result-where" id={peopleId}>
+            Personnes de l’annuaire Tchap
+          </div>
+          <div role="list" aria-labelledby={peopleId}>
+            {persons.map((p) => (
+              <div key={p.userId} role="listitem">
+                <button type="button" className="switch-item" onClick={() => void messagePerson(p)}>
+                  <Avatar id={p.userId ?? p.name} name={p.name} size={20} avatar={p.avatar} />
+                  <span className="ellipsis" style={{ flex: 1 }}>
+                    {p.name}
+                  </span>
+                  <span className="switch-team">Écrire</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Une rangée d'un groupe du Compte : un élément de sa liste (RGAA 9.3). */
 function Item({ icon, label, onClick, danger }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
   return (
-    <button type="button" className={`m-item${danger ? " danger" : ""}`} onClick={onClick}>
-      {icon}
-      <span className="m-item-label">{label}</span>
-      {!danger && <IconNext />}
-    </button>
+    <div className="m-group-item" role="listitem">
+      <button type="button" className={`m-item${danger ? " danger" : ""}`} onClick={onClick}>
+        {icon}
+        <span className="m-item-label">{label}</span>
+        {!danger && <IconNext />}
+      </button>
+    </div>
   );
 }
 
@@ -120,7 +210,7 @@ export function AccountTab() {
           <div className="m-profile-name">{session.displayName}</div>
           <div className="m-profile-id">{mode === "demo" ? "Mode démo : données fictives" : session.userId}</div>
         </div>
-        <div className="m-group">
+        <div className="m-group" role="list">
           <Item icon={<IconUser size={20} />} label="Mon compte" onClick={() => openModal("account")} />
           {!session.verified && mode === "tauri" && (
             <Item icon={<IconKey size={20} />} label="Vérifier cette session" onClick={() => setState({ showRecovery: true })} />
@@ -133,10 +223,10 @@ export function AccountTab() {
             onClick={() => openPanel("saved")}
           />
         </div>
-        <div className="m-group">
+        <div className="m-group" role="list">
           <Item icon={<IconInfo size={20} />} label="À propos d’Alpaga" onClick={() => openModal("about")} />
         </div>
-        <div className="m-group">
+        <div className="m-group" role="list">
           <Item
             icon={<IconLogout size={20} />}
             label={mode === "demo" ? "Quitter la démo" : "Se déconnecter"}
