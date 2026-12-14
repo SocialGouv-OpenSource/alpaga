@@ -1,9 +1,10 @@
-# Vérifications du dépôt, sous Linux. Le dépôt est public : les runners standard de GitHub
-# Actions sont gratuits.
+# Vérifications du dépôt, sous Linux et sous macOS. Le dépôt est public : les runners
+# standard de GitHub Actions sont gratuits.
 # - À chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow ») :
 #   `npm run verifier`, le même script qu'en local (outils/verifier.sh). Sous Linux, clippy
 #   compile aussi le code propre à Linux, qu'il ne voit ni sur Mac ni sous Windows. Les
-#   captures de référence (#119) ne se comparent que sur Mac : elles sont sautées ici.
+#   captures de référence (#119) y sont sautées : le job « Navigateurs sur macOS » les
+#   compare, avec tous les essais des navigateurs (#260).
 # - Chaque lundi, et à la demande : les dépendances connues comme vulnérables (npm audit,
 #   cargo audit). Pas sur les PR : une alerte publiée le jour même ferait échouer une PR qui
 #   n'y est pour rien.
@@ -102,3 +103,49 @@ jobs:
 
       - name: npm run verifier
         run: npm run verifier
+
+  # Tous les essais des navigateurs, sous macOS (#260) : les captures de référence (#119) et
+  # les essais du réglage clavier du Mac, que Linux saute, y tournent aussi. L'image est
+  # épinglée : les captures sont faites sur elle, et une autre version de macOS rendrait les
+  # polices autrement. En changer, c'est refaire toutes les captures.
+  navigateurs-mac:
+    name: Navigateurs sur macOS
+    if: github.event_name != 'schedule'
+    runs-on: macos-26
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Sous macOS, les navigateurs n'ont besoin d'aucune bibliothèque système en plus.
+      - name: Navigateurs de Playwright
+        run: npx playwright install --only-shell chromium webkit
+
+      - name: npm run test:navigateurs
+        run: npm run test:navigateurs
+
+      # Une capture diffère, par exemple après un changement voulu de l'aspect : les captures
+      # changées sont refaites sur cette image et jointes au lancement (artefact
+      # « captures-macos »). Elles n'entrent dans le dépôt que si quelqu'un les regarde, puis
+      # les committe (e2e/captures.ts). Rien n'écrit dans le dépôt depuis ce job.
+      - name: Captures refaites sur cette image
+        if: failure()
+        run: npx playwright test captures --update-snapshots=changed
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: captures-macos
+          path: e2e/captures/
+          if-no-files-found: ignore
+          retention-days: 7
