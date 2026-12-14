@@ -131,7 +131,7 @@ Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie
   npx playwright install --only-shell chromium webkit
   ```
 
-  `npm run test:navigateurs` les lance seuls, build compris. Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
+  `npm run test:navigateurs` les lance seuls, build compris. Sur Mac, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) : un changement voulu de l’aspect les met à jour, avec DESIGN (`npx playwright test captures --update-snapshots`, après le build ; voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
 - le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test`.
 
 Les minutes de CI sont comptées : les PR ne lancent aucun workflow. Le workflow « Vérifications » (`.github/workflows/checks.yml`) fait les mêmes vérifications sous Linux, sauf les essais dans les navigateurs, seulement à la demande (onglet Actions, « Run workflow »). clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Chaque lundi, il cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
@@ -371,4 +371,4 @@ src-tauri/src/            Moteur (Rust)
 - **Liens.** Les liens web s’ouvrent dans le navigateur du système, jamais dans l’application. Seuls les liens Tchap vers un canal ou une personne restent dans Alpaga, qui ouvre la conversation.
 - **Images.** L’interface n’affiche que les images servies par l’application elle-même (avatars passés par le moteur, photos choisies sur l’ordinateur), plus le logo publié par Tchap dans l’aperçu de la signature mail. Une nouvelle photo de profil est recadrée et réduite sur l’ordinateur : seule l’image recadrée part vers Tchap.
 
-Constats détaillés des revues de sécurité : [docs/securite.md](docs/securite.md).
+Constats détaillés des revues de sécurité : [docs/securite.md](docs/securite.md). Données personnelles traitées, et où : [docs/donnees-personnelles.md](docs/donnees-personnelles.md).
