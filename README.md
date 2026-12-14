@@ -158,6 +158,8 @@ Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run
 
 Le workflow « Couverture du moteur » (`.github/workflows/couverture.yml`) mesure, avec cargo-llvm-cov, la part du code du moteur (`src-tauri/src`, hors fichiers d’essais `*_tests.rs`) qu’exerce `cargo test`. Il se lance à la main (onglet Actions, « Couverture du moteur », « Run workflow ») et tourne aussi dans une PR qui modifie son workflow. Le chiffre (lignes, fonctions, régions) et le détail fichier par fichier sont dans le résumé du lancement ; le rapport HTML, ligne par ligne, est dans l’artefact `couverture-html`.
 
+Dependabot (`.github/dependabot.yml`) propose le 1er de chaque mois, tôt le matin, une PR qui met à jour les actions des workflows, toutes ensemble, chaque version 7 jours après sa sortie (#186). Elle est en anglais et sans « Closes » : RELEASE la renomme en français à la fusion. Quand elle touche `build.yml`, un build d’essai `toutes` la vérifie, le matin. Les dépendances npm et cargo ne passent pas par lui : l’audit du lundi et les alertes Dependabot signalent leurs failles.
+
 Une PR qui change ce que voient les agents le décrit pour eux, en une phrase simple, dans sa description. RELEASE la reprend dans le commit de fusion (ligne « Pour les agents : … »), puis rassemble ces lignes dans les [notes de version](CHANGELOG.md) à chaque version. Aucune PR ne modifie `CHANGELOG.md` : chaque fusion mettrait les suivantes en conflit.
 
 Ni nom de collègue, ni identifiant Matrix, ni nom de salon, ni secret dans le dépôt, les tickets ou les captures d’écran : le mode démo n’a que des données fictives.

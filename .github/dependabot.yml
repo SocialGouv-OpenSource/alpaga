@@ -1,0 +1,22 @@
+# Mises à jour des actions des workflows, épinglées par SHA (#186) : une PR par mois, toutes
+# les actions ensemble. Une version n'est proposée que 7 jours après sa sortie : le temps
+# qu'une version piégée soit repérée et retirée. Ni npm ni cargo : l'audit du lundi
+# (checks.yml) et les alertes Dependabot signalent leurs failles. Décidé le 14/12/2026.
+# La PR arrive tôt le matin (heure de Paris), pour que le build d'essai qu'elle demande quand
+# elle touche build.yml se fasse avant la pénurie de Mac de l'après-midi (#367).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+      time: "06:00"
+      timezone: Europe/Paris
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "CI : "
+    labels: [DEVOPS]
