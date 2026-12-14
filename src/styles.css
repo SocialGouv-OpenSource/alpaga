@@ -1563,8 +1563,10 @@ button.head-members.on {
 .md .emote-who {
   color: var(--text-2);
 }
-/* Mention d'une personne ou d'un salon (lien matrix.to). */
+/* Mention d'une personne ou d'un salon (lien matrix.to). Le nom est isolé du texte
+   qui l'entoure (#333) : écrit de droite à gauche, il ne déplace pas la phrase. */
 .md .pill {
+  unicode-bidi: isolate;
   padding: 0 6px;
   border-radius: 10px;
   background: var(--primary-soft);

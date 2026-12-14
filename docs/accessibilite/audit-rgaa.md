@@ -138,7 +138,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 8.6 Titre pertinent | C | Depuis #194, le titre dit l’écran affiché, puis « Alpaga » :<br>- sur le bureau, ce que montre la zone principale : « #général – Alpaga », « Fils de discussion – Alpaga » ;<br>- sur le téléphone, l’écran du dessus : « Canaux – Alpaga », « Fil de discussion – Alpaga » ;<br>- sans session : « Connexion – Alpaga », « Vérifiez cette session – Alpaga ».<br>Dans l’app de bureau, la fenêtre native reprend ce titre, que lisent la barre des tâches, Alt+Tab, le menu Fenêtre et les lecteurs d’écran (#206). |
 | 8.7, 8.8 Changements de langue | NA | Interface en français seulement. Les messages en d’autres langues sont des contenus de tiers. |
 | 8.9 Balises pas seulement pour la présentation | C | Titres, listes et citations des messages sont sémantiques. |
-| 8.10 Sens de lecture | NA | Aucun texte de droite à gauche dans l’interface. |
+| 8.10 Sens de lecture | NA | Aucun texte de droite à gauche dans l’interface. Les noms, salons, objets et extraits venus des autres sont des contenus de tiers. Depuis #333, ceux qui contiennent des lettres d’une écriture de droite à gauche ou un caractère de contrôle du sens d’écriture sont isolés (`<bdi>`) : ils ne déplacent plus le texte d’Alpaga sur la même ligne. |
 
 ### 9. Structuration
 

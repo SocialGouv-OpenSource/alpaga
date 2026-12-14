@@ -52,6 +52,34 @@ export function formatRelative(ts: number): string {
 
 export const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
+/**
+ * Caractères de contrôle du sens d’écriture (propriété Unicode Bidi_Control) : marques
+ * (U+061C, U+200E, U+200F), enchâssements et forçages (U+202A à U+202E), isolements
+ * (U+2066 à U+2069).
+ */
+const BIDI_CONTROLS = /\p{Bidi_Control}/gu;
+
+/**
+ * De quoi déplacer le texte qui l’entoure sur la même ligne : un caractère de contrôle
+ * du sens d’écriture, ou une lettre d’une écriture de droite à gauche (hébreu, arabe,
+ * syriaque, thâna, n’ko…, leurs formes de présentation, et celles du plan supplémentaire).
+ */
+const MAY_REORDER = /[\p{Bidi_Control}\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+/**
+ * Texte venu des autres à isoler du nôtre (#333). Sans lettre d’une écriture de droite à
+ * gauche ni caractère de contrôle, il ne peut pas déplacer notre texte, écrit de gauche à
+ * droite : il reste tel quel.
+ */
+export const needsIsolation = (text: string) => MAY_REORDER.test(text);
+
+/**
+ * Texte venu des autres, sans ses caractères de contrôle du sens d’écriture, pour
+ * le texte brut que la page ne peut pas isoler dans un `<bdi>`, comme une infobulle
+ * (#333). Les lettres arabes ou hébraïques restent.
+ */
+export const stripBidiControls = (text: string) => text.replace(BIDI_CONTROLS, "");
+
 /** « Julie, Karim et Sophie ». */
 export function frenchList(items: string[]): string {
   if (items.length < 2) return items.join("");

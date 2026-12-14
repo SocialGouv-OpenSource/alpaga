@@ -16,6 +16,7 @@ import {
   IconUserPlus,
   IconUsers,
 } from "../components/icons";
+import { channelName } from "../components/ui";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, quotePreview } from "../lib/format";
@@ -220,7 +221,7 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
   if (placing)
     return (
       <>
-        <div className="m-sheet-title">Ranger {channelTitle(c)} dans</div>
+        <div className="m-sheet-title">Ranger {channelName(c)} dans</div>
         {choices.map((choice) => (
           <button
             key={choice.id}
