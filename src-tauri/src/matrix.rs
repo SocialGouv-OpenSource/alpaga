@@ -702,12 +702,18 @@ impl MatrixService {
                 // Clé acceptée : on ne la redemande plus pendant cette session,
                 // même si l'état de vérification met un instant à se mettre à jour.
                 self.stop_asking_recovery.store(true, Ordering::Relaxed);
-                self.verified_here.store(true, Ordering::Relaxed);
+                // Vérifiée seulement si le coffre avait la clé de signature des
+                // appareils : le SDK s'en sert alors pour signer celui-ci. Sans
+                // elle (coffre incomplet, ou secrets chiffrés avec une autre
+                // clé), la clé ouvre le coffre sans rien signer (#325).
+                let signed =
+                    client.encryption().cross_signing_status().await.is_some_and(|status| status.has_self_signing);
+                self.verified_here.store(signed, Ordering::Relaxed);
                 self.set_state(SessionState::Ready {
                     user_id: me.user_id,
                     display_name: me.display_name,
                     avatar: me.avatar,
-                    verified: true,
+                    verified: signed,
                 });
                 Ok(())
             }

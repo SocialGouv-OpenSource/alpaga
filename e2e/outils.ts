@@ -250,3 +250,72 @@ export async function listesMalFormees(page: Page): Promise<string[]> {
     return fautes;
   });
 }
+
+/**
+ * Textes de `selecteur` sous le contraste demandé (RGAA 3.2) : 4,5:1, ou 3:1 pour un
+ * grand texte (24 px, ou 18,66 px en gras). Le fond est celui des ancêtres, superposés
+ * avec leur transparence ; l'opacité des ancêtres n'est pas comptée. Les emojis, en
+ * couleur par eux-mêmes, ne comptent pas (#315).
+ */
+export async function contrastesFaibles(page: Page, selecteur: string): Promise<string[]> {
+  return page.evaluate((selecteur) => {
+    const toile = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!toile) return ["pas de canvas pour lire les couleurs"];
+    const rgba = (couleur: string) => {
+      toile.clearRect(0, 0, 1, 1);
+      toile.fillStyle = "rgba(0, 0, 0, 0)";
+      toile.fillStyle = couleur;
+      toile.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = toile.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
+    };
+    const luminance = ([r, g, b]: number[]) => {
+      const f = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const fond = (el: Element) => {
+      const chaine: Element[] = [];
+      for (let e: Element | null = el; e; e = e.parentElement) chaine.unshift(e);
+      let acc = [255, 255, 255];
+      for (const e of chaine) {
+        const c = rgba(getComputedStyle(e).backgroundColor);
+        acc = acc.map((v, i) => c[i] * c[3] + v * (1 - c[3]));
+      }
+      return acc;
+    };
+    const faibles: string[] = [];
+    for (const zone of document.querySelectorAll(selecteur)) {
+      for (const el of [zone, ...zone.querySelectorAll("*")]) {
+        const texte = [...el.childNodes]
+          .filter((n) => n.nodeType === Node.TEXT_NODE)
+          .map((n) => n.textContent)
+          .join("")
+          .replace(/[\p{Extended_Pictographic}️‍]/gu, "")
+          .trim();
+        const boite = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        if (!texte || boite.width === 0 || boite.height === 0 || style.visibility !== "visible") continue;
+        const derriere = fond(el);
+        const [r, g, b, a] = rgba(style.color);
+        const devant = [r, g, b].map((v, i) => v * a + derriere[i] * (1 - a));
+        const [l1, l2] = [luminance(devant), luminance(derriere)];
+        const rapport = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        const taille = parseFloat(style.fontSize);
+        const grand = taille >= 24 || (taille >= 18.66 && Number(style.fontWeight) >= 700);
+        if (rapport < (grand ? 3 : 4.5)) faibles.push(`« ${texte.slice(0, 30)} » : ${rapport.toFixed(2)}:1`);
+      }
+    }
+    return faibles;
+  }, selecteur);
+}
+
+/** Contrôles de `zone` plus petits que `cote` × `cote` px, pour les cibles tactiles. */
+export async function ciblesPetites(zone: Locator, cote: number): Promise<string[]> {
+  const boites = await zone.getByRole("button").evaluateAll((boutons) =>
+    boutons.map((b) => {
+      const r = b.getBoundingClientRect();
+      return { nom: b.getAttribute("aria-label") ?? (b.textContent ?? "").trim(), l: r.width, h: r.height };
+    }),
+  );
+  return boites.filter((b) => b.l < cote || b.h < cote).map((b) => `${b.nom} : ${Math.round(b.l)} × ${Math.round(b.h)}`);
+}
