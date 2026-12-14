@@ -146,17 +146,24 @@ export function MentionList({
           </div>
         </Fragment>
       ))}
-      <div className="mention-hint" aria-hidden="true">
-        <span>
-          <kbd>↑</kbd> <kbd>↓</kbd> pour choisir
-        </span>
-        <span>
-          <kbd>Entrée</kbd> ou <kbd>Tab</kbd> pour insérer
-        </span>
-        <span>
-          <kbd>Échap</kbd> pour fermer
-        </span>
-      </div>
+      <SuggestionHint />
+    </div>
+  );
+}
+
+/** Les touches de la liste, sous elle : pour l’œil seulement, le lecteur d’écran a les siennes. */
+export function SuggestionHint() {
+  return (
+    <div className="mention-hint" aria-hidden="true">
+      <span>
+        <kbd>↑</kbd> <kbd>↓</kbd> pour choisir
+      </span>
+      <span>
+        <kbd>Entrée</kbd> ou <kbd>Tab</kbd> pour insérer
+      </span>
+      <span>
+        <kbd>Échap</kbd> pour fermer
+      </span>
     </div>
   );
 }
