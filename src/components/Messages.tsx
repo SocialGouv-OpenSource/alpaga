@@ -1,6 +1,7 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { arrivedBelow, lastSeen } from "../lib/arrived";
 import { captionOf } from "../lib/attachments";
 import {
   formatDay,
@@ -35,6 +36,7 @@ import { IS_MOBILE } from "../mobile/platform";
 import { MessageAttachment } from "./Attachments";
 import { Composer } from "./Composer";
 import {
+  IconArrowDown,
   IconBookmark,
   IconCopy,
   IconFile,
@@ -476,9 +478,20 @@ interface ListProps {
   avatarSize?: number;
   after?: number;
   onOpenThread?: (m: Message) => void;
+  /** Premier message nouveau : le repère « Nouveaux messages » se pose avant lui (#358). */
+  newFrom?: string | null;
 }
 
-export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread }: ListProps) {
+/** Ligne rouge avant le premier message arrivé depuis la dernière lecture (#358). */
+function NewMessagesLine() {
+  return (
+    <div className="new-line" role="separator" aria-label="Nouveaux messages">
+      <span aria-hidden="true">Nouveaux messages</span>
+    </div>
+  );
+}
+
+export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread, newFrom }: ListProps) {
   // Une liste par jour, après son séparateur (RGAA 9.3) : un lecteur d'écran annonce
   // le nombre de messages du jour, et passe de l'un à l'autre.
   return (
@@ -492,22 +505,28 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
           )}
           {rows.length > 0 && (
             <div role="list">
-              {rows.map((row) => (
-                <div key={row.key} role="listitem">
-                  {row.type === "system" ? (
-                    <SystemLine items={row.items} />
-                  ) : (
-                    <MessageItem
-                      m={row.m}
-                      grouped={row.grouped}
-                      roomId={roomId}
-                      threadRoot={threadRoot}
-                      avatarSize={avatarSize}
-                      onOpenThread={onOpenThread}
-                    />
-                  )}
-                </div>
-              ))}
+              {rows.map((row) => {
+                // Dans l'élément de la liste, avant le message : la liste reste une liste.
+                const first =
+                  !!newFrom && (row.type === "system" ? row.items.some((m) => m.id === newFrom) : row.m.id === newFrom);
+                return (
+                  <div key={row.key} role="listitem">
+                    {first && <NewMessagesLine />}
+                    {row.type === "system" ? (
+                      <SystemLine items={row.items} />
+                    ) : (
+                      <MessageItem
+                        m={row.m}
+                        grouped={row.grouped && !first}
+                        roomId={roomId}
+                        threadRoot={threadRoot}
+                        avatarSize={avatarSize}
+                        onOpenThread={onOpenThread}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </Fragment>
@@ -516,26 +535,37 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
   );
 }
 
+/** En deçà, on est en bas de la conversation : les messages qui arrivent se voient. */
+const NEAR_BOTTOM = 40;
+
 /**
  * Zone défilante ancrée en bas (comme une messagerie) : charger l'historique
- * ne fait pas sauter l'affichage.
+ * ne fait pas sauter l'affichage. `onBottom` dit, à chaque défilement et après
+ * chaque rendu, si l'on est en bas (#358).
  */
 export function BottomScroller({
   children,
   resetKey,
   onNearTop,
+  onBottom,
+  scrollerRef,
 }: {
   children: ReactNode;
   resetKey: string;
   onNearTop: () => void;
+  onBottom?: (atBottom: boolean) => void;
+  scrollerRef?: RefObject<HTMLDivElement | null>;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const own = useRef<HTMLDivElement>(null);
+  const ref = scrollerRef ?? own;
 
   const check = () => {
     const el = ref.current;
     if (!el) return;
     const fromTop = el.scrollHeight - el.clientHeight - Math.abs(el.scrollTop);
     if (fromTop < 400) onNearTop();
+    // Liste en colonne inversée : 0 en bas, négatif en remontant.
+    onBottom?.(Math.abs(el.scrollTop) < NEAR_BOTTOM);
   };
 
   useLayoutEffect(() => {
@@ -552,13 +582,30 @@ export function BottomScroller({
   );
 }
 
-/** Zone défilante qui suit les nouveaux messages si l'on est déjà en bas (panneau du fil). */
-export function FollowScroller({ children, dep }: { children: ReactNode; dep: unknown }) {
-  const ref = useRef<HTMLDivElement>(null);
+/**
+ * Zone défilante qui suit les nouveaux messages si l'on est déjà en bas (panneau du fil).
+ * `onBottom` dit, à chaque défilement et à chaque nouveau message, si l'on est en bas (#358).
+ */
+export function FollowScroller({
+  children,
+  dep,
+  onBottom,
+  scrollerRef,
+}: {
+  children: ReactNode;
+  dep: unknown;
+  onBottom?: (atBottom: boolean) => void;
+  scrollerRef?: RefObject<HTMLDivElement | null>;
+}) {
+  const own = useRef<HTMLDivElement>(null);
+  const ref = scrollerRef ?? own;
   const stick = useRef(true);
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
+    onBottom?.(stick.current);
+    // `onBottom` change à chaque rendu du panneau : seuls les nouveaux messages comptent ici.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dep]);
   return (
     <div
@@ -567,10 +614,55 @@ export function FollowScroller({ children, dep }: { children: ReactNode; dep: un
       style={{ padding: "12px 0" }}
       onScroll={() => {
         const el = ref.current;
-        if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        if (!el) return;
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        onBottom?.(stick.current);
       }}
     >
       {children}
+    </div>
+  );
+}
+
+/**
+ * Messages des autres arrivés plus bas pendant qu'on lit plus haut (#358) : leur
+ * nombre, et de quoi suivre la zone défilante (`onBottom`) ou repartir de zéro.
+ * Le repère est le dernier message vu en étant vraiment en bas : un message qui
+ * arrive juste avant que le défilement ne soit pris en compte compte quand même.
+ */
+export function useArrivedBelow(items: Message[]) {
+  const [since, setSince] = useState<number | null>(null);
+  const latest = useRef(items);
+  latest.current = items;
+  const seen = useRef(lastSeen(items));
+  return {
+    count: arrivedBelow(items, since),
+    onBottom: (atBottom: boolean) => {
+      if (atBottom) {
+        seen.current = lastSeen(latest.current);
+        setSince(null);
+      } else setSince((current) => current ?? seen.current);
+    },
+    reset: () => setSince(null),
+  };
+}
+
+/** Bonne vitesse pour ramener la conversation en bas : sans glissement si le système le demande. */
+export const scrollBehavior = (): ScrollBehavior =>
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+
+/**
+ * « ↓ 2 nouveaux messages », sur le bas de la conversation, au-dessus de la zone de
+ * saisie (#358, bureau). Rien quand on est en bas : les messages se voient arriver.
+ */
+export function NewBelow({ count, onJump }: { count: number; onJump: () => void }) {
+  if (IS_MOBILE || count === 0) return null;
+  return (
+    <div className="new-below">
+      <button type="button" className="new-below-btn" onClick={onJump}>
+        <IconArrowDown size={14} />
+        {plural(count, "nouveau message", "nouveaux messages")}
+      </button>
     </div>
   );
 }

@@ -78,14 +78,14 @@ use matrix_sdk_ui::{
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
     sync_service::SyncService,
     timeline::{
-        EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, Profile, RoomExt, Timeline, TimelineDetails,
-        TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking,
-        VirtualTimelineItem,
+        EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, Profile, ReactionInfo, RoomExt, Timeline,
+        TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent,
+        TimelineReadReceiptTracking, VirtualTimelineItem,
     },
 };
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
-use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot, watch};
 use url::Url;
 
 use crate::{
@@ -101,8 +101,11 @@ pub(crate) mod antivirus;
 pub(crate) mod compose;
 pub(crate) mod edits;
 mod host;
+mod http;
 #[cfg(test)]
 mod messages_tests;
+#[cfg(test)]
+mod reactions_tests;
 #[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;
@@ -113,6 +116,8 @@ mod sso;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+#[cfg(test)]
+mod unread_tests;
 
 use host::Host;
 
@@ -140,6 +145,11 @@ const AVATAR_SIZE: u32 = 96;
 
 /// Lecteurs envoyés à l'interface pour un message (le reste est compté).
 const READERS_SHOWN: usize = 12;
+
+/// Personnes envoyées à l'interface pour une réaction (le reste est compté) :
+/// assez pour la liste de l'appui long, sans alourdir la timeline quand une
+/// annonce reçoit des centaines de réactions.
+const REACTION_SENDERS_SHOWN: usize = 50;
 
 /// Fils dont on demande le nombre de réponses au serveur à l'ouverture d'un
 /// canal (les plus actifs d'abord).
@@ -209,6 +219,9 @@ pub struct MatrixService {
     login_cancel: StdMutex<Option<Arc<Notify>>>,
     sso_wait: StdMutex<Option<SsoWait>>,
     rooms: StdMutex<RoomsUpdate>,
+    /// Compte de la pastille, déposé par la liste des salons sans attendre :
+    /// `badge_task` l'applique (#253).
+    badge: watch::Sender<u32>,
     /// Demande de recalcul de la liste des salons sans changement de la liste
     /// elle-même (sections modifiées dans les réglages du compte).
     rooms_refresh: Arc<Notify>,
@@ -276,6 +289,7 @@ impl MatrixService {
             login_cancel: StdMutex::new(None),
             sso_wait: StdMutex::new(None),
             rooms: StdMutex::new(RoomsUpdate::default()),
+            badge: watch::Sender::new(0),
             rooms_refresh: Arc::new(Notify::new()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
@@ -367,6 +381,8 @@ impl MatrixService {
         // (valeur par défaut du SDK) ; l'extension de notification prend le sien.
         Client::builder()
             .homeserver_url(homeserver)
+            // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
+            .http_client(http::client()?)
             .sqlite_store(dir, Some(passphrase))
             .with_encryption_settings(EncryptionSettings {
                 auto_enable_cross_signing: false,
@@ -395,7 +411,7 @@ impl MatrixService {
                 tracing::warn!("trousseau illisible : {e:#}");
                 // La session et sa base restent : elles reprendront quand l'accès sera accordé.
                 self.session_kept.store(true, Ordering::Relaxed);
-                self.logged_out(Some(format!("Impossible de lire le trousseau : {e}")));
+                self.logged_out(Some(format!("Impossible de lire le trousseau\u{a0}: {e}")));
                 return;
             }
         };
@@ -547,13 +563,23 @@ impl MatrixService {
                 .await;
         }
         // Sections de la barre latérale : Tchap web les change dans les réglages
-        // du compte et dans les étiquettes des salons.
+        // du compte et dans les étiquettes des salons. Messages enregistrés : un
+        // autre appareil en ajoute ou en retire dans les données du compte (#26).
         let refresh = self.rooms_refresh.clone();
+        let service = Arc::downgrade(&self);
         client.add_event_handler(move |event: Raw<AnyGlobalAccountDataEvent>| {
             let refresh = refresh.clone();
+            let service = service.clone();
             async move {
-                if event.get_field::<String>("type").ok().flatten().as_deref() == Some(sections::SETTINGS_EVENT) {
-                    refresh.notify_one();
+                match event.get_field::<String>("type").ok().flatten().as_deref() {
+                    Some(sections::SETTINGS_EVENT) => refresh.notify_one(),
+                    Some(saved::SAVED_EVENT) => {
+                        // Hors du traitement de la synchronisation, qui attend les gestionnaires.
+                        if let Some(service) = service.upgrade() {
+                            tauri::async_runtime::spawn(service.saved_changed());
+                        }
+                    }
+                    _ => {}
                 }
             }
         });
@@ -571,7 +597,10 @@ impl MatrixService {
             client.account().get_display_name().await.ok().flatten().unwrap_or_else(|| localpart(&user_id));
         let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
         *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
+        // Abonnée avant la liste des salons : aucun compte de la pastille ne se perd.
+        let badge_counts = self.badge.subscribe();
         let tasks = vec![
+            tauri::async_runtime::spawn(self.clone().badge_task(badge_counts)),
             tauri::async_runtime::spawn(self.clone().rooms_task(client.clone(), sync.clone(), spaces.clone())),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
@@ -773,7 +802,7 @@ impl MatrixService {
             Some(identity) => Some(identity),
             None => encryption.request_user_identity(&user_id).await?,
         }
-        .context("Votre compte n'a pas encore de clés de chiffrement : utilisez la clé de récupération.")?;
+        .context("Votre compte n'a pas encore de clés de chiffrement\u{a0}: utilisez la clé de récupération.")?;
         if tracing::enabled!(tracing::Level::DEBUG)
             && let Ok(devices) = encryption.get_user_devices(&user_id).await
         {
@@ -848,7 +877,8 @@ impl MatrixService {
                     _ => {
                         let _ = request.cancel().await;
                         return self.verification_failed(
-                            "L'autre appareil propose un QR code : choisissez plutôt la comparaison d'emojis.".into(),
+                            "L'autre appareil propose un QR code\u{a0}: choisissez plutôt la comparaison d'emojis."
+                                .into(),
                         );
                     }
                 },
@@ -1111,7 +1141,7 @@ impl MatrixService {
         if let Ok(max) = client.load_or_fetch_max_upload_size().await
             && data.len() as u64 > u64::from(max)
         {
-            return Err(anyhow!("Image trop lourde : {} Mo au plus.", u64::from(max) / 1_048_576));
+            return Err(anyhow!("Image trop lourde\u{a0}: {} Mo au plus.", u64::from(max) / 1_048_576));
         }
         let mut request = create_content::v3::Request::new(data);
         request.content_type = Some(mime);
@@ -1215,13 +1245,26 @@ impl MatrixService {
                 }
             }
             let update = self.build_rooms_update(&client, &spaces, &rooms).await;
-            if let Some(alerts) = &self.alerts {
-                alerts.set_badge(notifications::badge_count(&update));
-            }
+            // La pastille peut attendre le fil principal : la liste ne l'attend pas (#253).
+            self.badge.send_replace(notifications::badge_count(&update));
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
         }
         drop(controller);
+    }
+
+    /// Pastille de l'app, hors de la liste des salons (#253). Sur le bureau,
+    /// elle passe par le fil principal, qui peut tarder : la liste dépose son
+    /// compte sans attendre, et cette tâche applique le dernier, hors des fils
+    /// du moteur. Si elle reste bloquée, seule la pastille prend du retard.
+    async fn badge_task(self: Arc<Self>, mut counts: watch::Receiver<u32>) {
+        while counts.changed().await.is_ok() {
+            let count = *counts.borrow_and_update();
+            let this = self.clone();
+            if tauri::async_runtime::spawn_blocking(move || this.app.set_badge(count)).await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Fils de discussion : le SDK compte les non-lus de chacun (accusés de
@@ -1422,6 +1465,9 @@ impl MatrixService {
                     || counts.notification_count > 0
                     || room.is_marked_unread()
                     || !unread_threads.is_empty(),
+                // Le compteur du SDK seul : celui du serveur compte aussi les
+                // réponses des fils, qui ont leur propre vue (#366).
+                unread_count: room.num_unread_messages(),
                 mentions: (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count),
                 unread_threads,
                 favourite: room.is_favourite(),
@@ -1542,7 +1588,7 @@ impl MatrixService {
             "low" => Some(TagName::LowPriority),
             "none" => None,
             tag if sections::is_section_tag(tag) => Some(TagName::from(tag)),
-            _ => return Err(anyhow!("place inconnue : {target}")),
+            _ => return Err(anyhow!("place inconnue\u{a0}: {target}")),
         };
         let is_place = |name: &TagName| {
             matches!(name, TagName::Favorite | TagName::LowPriority) || sections::is_section_tag(name.as_ref())
@@ -1694,10 +1740,9 @@ impl MatrixService {
         let room_id = room.room_id().to_owned();
 
         if let Some(space) = space {
-            space
-                .send_state_event_for_key(&room_id, SpaceChildEventContent::new(vec![server]))
-                .await
-                .with_context(|| format!("le canal « {name} » a été créé, mais n'a pas pu être rangé dans l'équipe"))?;
+            space.send_state_event_for_key(&room_id, SpaceChildEventContent::new(vec![server])).await.with_context(
+                || format!("le canal «\u{a0}{name}\u{a0}» a été créé, mais n'a pas pu être rangé dans l'équipe"),
+            )?;
         }
         Ok(room_id.to_string())
     }
@@ -1815,7 +1860,7 @@ impl MatrixService {
             "admin" => Int::from(100),
             "moderator" => Int::from(50),
             "member" => room.power_levels().await.context("lecture des droits")?.users_default,
-            _ => return Err(anyhow!("rôle inconnu : {role}")),
+            _ => return Err(anyhow!("rôle inconnu\u{a0}: {role}")),
         };
         room.update_power_levels(vec![(&user_id, level)]).await.context("Tchap a refusé le changement de rôle")?;
         Ok(())
@@ -2112,7 +2157,22 @@ impl MatrixService {
         let key = Self::key(&room_id, thread_root.as_deref());
         if let Some(active) = self.active.lock().await.as_mut() {
             let pins = thread_root.is_none().then(|| active.timelines.remove(&Self::pins_key(&room_id))).flatten();
-            for handle in [active.timelines.remove(&key), pins].into_iter().flatten() {
+            let main = active.timelines.remove(&key);
+            // En quittant le canal, la dernière position lue (m.fully_read,
+            // partagée avec Tchap web) avance jusqu'au dernier message, comme
+            // dans Element X (#366) : le repère « Nouveaux messages » reste en
+            // place pendant la visite, et la suivante repart d'ici.
+            if thread_root.is_none()
+                && let Some(handle) = &main
+            {
+                let timeline = handle.timeline.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
+                        tracing::warn!("dernière position lue non enregistrée : {e:#}");
+                    }
+                });
+            }
+            for handle in [main, pins].into_iter().flatten() {
                 handle.task.abort();
             }
             if thread_root.is_none()
@@ -2297,6 +2357,10 @@ impl MatrixService {
         }
         let mut messages = Vec::with_capacity(items.len());
         let mut at_start = false;
+        // Repère de lecture du compte (m.fully_read), placé par le SDK : le
+        // message qui le suit est le premier à lire (#366).
+        let mut after_read_marker = false;
+        let mut read_marker = None;
         let mut unknown = HashSet::new();
         let mut empty_roots = Vec::new();
         let mut mark = DefaultHasher::new();
@@ -2306,14 +2370,20 @@ impl MatrixService {
             let counts = self.thread_counts.lock().unwrap();
             for item in items.iter() {
                 if let Some(virtual_item) = item.as_virtual() {
-                    if matches!(virtual_item, VirtualTimelineItem::TimelineStart) {
-                        at_start = true;
+                    match virtual_item {
+                        VirtualTimelineItem::TimelineStart => at_start = true,
+                        VirtualTimelineItem::ReadMarker => after_read_marker = thread.is_none(),
+                        _ => {}
                     }
                     continue;
                 }
                 let Some(event) = item.as_event() else { continue };
                 let known = Known { names: &names, avatars: &avatars };
                 let Some(message) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
+                if after_read_marker {
+                    after_read_marker = false;
+                    read_marker = Some(message.id.clone());
+                }
                 self.antivirus.remember(event);
                 if big && !names.contains_key(event.sender().as_str()) {
                     unknown.insert(event.sender().to_owned());
@@ -2338,6 +2408,7 @@ impl MatrixService {
                 thread_root: thread.map(str::to_owned),
                 items: messages,
                 at_start,
+                read_marker,
             },
         );
 
@@ -2685,7 +2756,7 @@ async fn identity_call(
             .ok()
             .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_owned));
         return Err(match reason {
-            Some(reason) => anyhow!("le serveur d'identité de Tchap a refusé la demande ({status}) : {reason}"),
+            Some(reason) => anyhow!("le serveur d'identité de Tchap a refusé la demande ({status})\u{a0}: {reason}"),
             None => anyhow!("le serveur d'identité de Tchap a refusé la demande ({status})"),
         });
     }
@@ -2754,9 +2825,9 @@ fn cancel_reason(info: &CancelInfo) -> String {
     match info.cancel_code() {
         CancelCode::User if info.cancelled_by_us() => "Vérification annulée.".into(),
         CancelCode::User => "Vérification refusée sur l'autre appareil.".into(),
-        CancelCode::Timeout => "Délai dépassé : l'autre appareil n'a pas répondu à temps.".into(),
+        CancelCode::Timeout => "Délai dépassé\u{a0}: l'autre appareil n'a pas répondu à temps.".into(),
         CancelCode::MismatchedSas => {
-            "Les emojis ne correspondaient pas : par sécurité, la vérification est annulée.".into()
+            "Les emojis ne correspondaient pas\u{a0}: par sécurité, la vérification est annulée.".into()
         }
         CancelCode::Accepted => "La demande a été prise en charge par un autre de vos appareils.".into(),
         _ => format!("La vérification a échoué ({}).", info.reason()),
@@ -2888,6 +2959,17 @@ fn attachment_of(msgtype: &MessageType) -> Option<Attachment> {
     })
 }
 
+/// Personnes à montrer pour une réaction, de la première à la dernière à
+/// avoir réagi : le SDK les garde dans l'ordre d'arrivée, qui n'est pas
+/// toujours celui des réactions (écho local, historique chargé ensuite).
+fn reaction_senders<'a>(
+    senders: impl IntoIterator<Item = (&'a OwnedUserId, &'a ReactionInfo)>,
+) -> impl Iterator<Item = &'a OwnedUserId> {
+    let mut senders: Vec<_> = senders.into_iter().collect();
+    senders.sort_by_key(|(_, info)| info.timestamp);
+    senders.into_iter().take(REACTION_SENDERS_SHOWN).map(|(user, _)| user)
+}
+
 /// Noms et avatars déjà connus, pour les personnes dont le SDK n'a pas la fiche.
 struct Known<'a> {
     names: &'a HashMap<String, String>,
@@ -2957,7 +3039,7 @@ fn map_event(
                 }
                 MsgLikeKind::Redacted => ("redacted", "Message supprimé".to_owned()),
                 MsgLikeKind::UnableToDecrypt(_) => {
-                    ("utd", "Message chiffré : la clé n’est pas encore disponible sur cet appareil.".to_owned())
+                    ("utd", "Message chiffré\u{a0}: la clé n’est pas encore disponible sur cet appareil.".to_owned())
                 }
                 MsgLikeKind::Sticker(_) => ("other", "Autocollant".to_owned()),
                 MsgLikeKind::Poll(_) => ("other", "Sondage (bientôt pris en charge)".to_owned()),
@@ -3026,7 +3108,17 @@ fn map_event(
         reactions: event
             .reactions()
             .iter()
-            .map(|(key, senders)| Reaction { key: key.clone(), count: senders.len(), mine: senders.contains_key(own) })
+            .map(|(key, senders)| Reaction {
+                key: key.clone(),
+                count: senders.len(),
+                mine: senders.contains_key(own),
+                senders: reaction_senders(senders)
+                    .map(|user| ReactionSender {
+                        user_id: user.to_string(),
+                        name: names.get(user.as_str()).cloned().unwrap_or_else(|| fallback_name(user.as_str())),
+                    })
+                    .collect(),
+            })
             .collect(),
         thread,
         send_state,
@@ -3038,6 +3130,21 @@ fn map_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personnes_d_une_reaction_dans_l_ordre_et_plafonnees() {
+        use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, UInt};
+        let users: Vec<OwnedUserId> =
+            (0..60).map(|n| UserId::parse(format!("@membre{n}:localhost")).unwrap()).collect();
+        // Rangées par le SDK de la plus récente à la plus ancienne.
+        let infos: Vec<ReactionInfo> = (0..60u32)
+            .map(|n| ReactionInfo { timestamp: MilliSecondsSinceUnixEpoch(UInt::from(1000 - n)), send_state: None })
+            .collect();
+        let shown: Vec<&OwnedUserId> = reaction_senders(users.iter().zip(&infos)).collect();
+        assert_eq!(shown.len(), REACTION_SENDERS_SHOWN, "les autres sont seulement comptées");
+        assert_eq!(shown[0], &users[59], "la première à avoir réagi en tête");
+        assert_eq!(shown[REACTION_SENDERS_SHOWN - 1], &users[10]);
+    }
 
     #[test]
     fn readable_names_from_tchap_ids() {

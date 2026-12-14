@@ -98,7 +98,7 @@ async fn session_with_room(server: &MatrixMockServer) -> Bench {
 /// Requêtes `PUT` reçues par le faux serveur dont le chemin contient `part` :
 /// chemin et corps. Les envois passent par la file d'envoi du salon, après la
 /// réponse de la commande : on attend qu'il y en ait `count`.
-async fn received(server: &MatrixMockServer, part: &str, count: usize) -> Vec<(String, Value)> {
+pub(super) async fn received(server: &MatrixMockServer, part: &str, count: usize) -> Vec<(String, Value)> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let found: Vec<(String, Value)> = server
@@ -121,7 +121,7 @@ async fn received(server: &MatrixMockServer, part: &str, count: usize) -> Vec<(S
 }
 
 /// Segment du chemin qui suit `name` : `/rooms/{salon}/…`, `/redact/{message}/…`.
-fn segment_after(path: &str, name: &str) -> String {
+pub(super) fn segment_after(path: &str, name: &str) -> String {
     let mut segments = path.split('/');
     segments.find(|segment| *segment == name);
     segments.next().unwrap_or_default().to_owned()

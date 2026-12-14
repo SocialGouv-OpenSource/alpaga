@@ -132,6 +132,8 @@ export interface TimelineState {
   atStart: boolean;
   loading: boolean;
   error?: string;
+  /** Canal : premier message après la dernière position lue, s'il est chargé (#358, #366). */
+  readMarker?: string | null;
 }
 
 /** Messages épinglés d’un canal et droit d’en épingler. */
@@ -228,15 +230,20 @@ function load<T>(key: string, fallback: T): T {
 }
 
 /**
- * Messages enregistrés : la liste vit dans le moteur (base chiffrée du compte, ou
- * mémoire de la démo) ; `state.saved` en est la copie affichée. Elle est lue une
- * fois par session, et rien n’est écrit avant, pour ne pas écraser la liste
- * rangée. `savedTurn` change à chaque fin de session : une réponse qui arrive
- * après est ignorée.
+ * Messages enregistrés : la liste vit dans le moteur (données du compte, retrouvées
+ * sur tous ses appareils, ou mémoire de la démo) ; `state.saved` en est la copie
+ * affichée. Elle est lue une fois par session, et rien n’est changé avant. Les
+ * ajouts et retraits partent un par un, et la réponse du dernier fait foi.
+ * `savedTurn` change à chaque fin de session : une réponse qui arrive après est
+ * ignorée.
  */
 let savedTurn = 0;
 let savedLoad: "idle" | "loading" | "ready" = "idle";
 let savedWrites: Promise<void> = Promise.resolve();
+/** Ajouts et retraits envoyés au moteur, encore sans réponse. */
+let savedPending = 0;
+/** Une liste du moteur est arrivée pendant une lecture ou un envoi : à relire ensuite. */
+let savedStale = false;
 
 function persist(key: string, value: unknown) {
   try {
@@ -682,7 +689,10 @@ export function markCurrentRead() {
 function onTimeline(update: TimelineUpdate) {
   const key = tlKey(update.roomId, update.threadRoot);
   setState((s) => ({
-    timelines: { ...s.timelines, [key]: { items: update.items, atStart: update.atStart, loading: false } },
+    timelines: {
+      ...s.timelines,
+      [key]: { items: update.items, atStart: update.atStart, loading: false, readMarker: update.readMarker ?? null },
+    },
   }));
   if (!update.threadRoot && update.roomId === state.channelId && state.view === "channel" && document.hasFocus()) {
     markReadSoon(update.roomId);
@@ -728,6 +738,7 @@ async function bind() {
     verification: (update) => setState({ verification: update }),
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
+    savedMessages: onSavedMessages,
     notice: notify,
   });
 }
@@ -878,7 +889,8 @@ export async function openChannel(roomId: string, byUser = false) {
     lastChannel: { ...st.lastChannel, [teamId]: roomId },
     rhs: staleThread ? null : st.rhs,
   }));
-  if (previous && previous !== roomId && backend.mode === "tauri") {
+  // Quitter un canal : le moteur avance sa position lue (#366). La démo fait de même.
+  if (previous && previous !== roomId) {
     void backend.timelineClose(previous, null).catch(() => {});
   }
   if (!channel || channel.invited) return;
@@ -1127,19 +1139,23 @@ export async function confirmDelete(): Promise<string | null> {
   return null;
 }
 
-const paginating = new Set<string>();
-export async function loadOlder(roomId: string, threadRoot: string | null) {
+/** Chargements d'historique en cours : un second appel attend la fin du premier. */
+const paginating = new Map<string, Promise<void>>();
+export function loadOlder(roomId: string, threadRoot: string | null): Promise<void> {
   const key = tlKey(roomId, threadRoot);
+  const running = paginating.get(key);
+  if (running) return running;
   const timeline = state.timelines[key];
-  if (!timeline || timeline.atStart || timeline.loading || paginating.has(key)) return;
-  paginating.add(key);
-  try {
-    if (await backend.timelinePaginate(roomId, threadRoot)) setTimeline(key, { atStart: true });
-  } catch (e) {
-    notify(errorText(e));
-  } finally {
-    paginating.delete(key);
-  }
+  if (!timeline || timeline.atStart || timeline.loading) return Promise.resolve();
+  const run = Promise.resolve()
+    .then(() => backend.timelinePaginate(roomId, threadRoot))
+    .then((atStart) => {
+      if (atStart) setTimeline(key, { atStart: true });
+    })
+    .catch((e) => notify(errorText(e)))
+    .finally(() => paginating.delete(key));
+  paginating.set(key, run);
+  return run;
 }
 
 const strip = (key: string) => key.replace(/️/g, "");
@@ -1157,30 +1173,27 @@ export const savedKey = (m: Message) => m.eventId ?? m.id;
 export function toggleSaved(roomId: string, threadRoot: string | null, m: Message) {
   if (!savedReady()) return;
   const key = savedKey(m);
-  const saved = state.saved.some((x) => x.key === key)
-    ? state.saved.filter((x) => x.key !== key)
-    : [
-        {
-          key,
-          roomId,
-          threadRoot,
-          sender: m.sender,
-          senderName: m.senderName,
-          senderAvatar: m.senderAvatar,
-          body: m.body,
-          ts: m.ts,
-        },
-        ...state.saved,
-      ];
-  setState({ saved });
-  writeSaved(saved);
+  if (state.saved.some((x) => x.key === key)) return removeSaved(key);
+  // Les autres appareils ne connaissent que les messages envoyés.
+  if (!m.eventId) return notify("Message pas encore envoyé : enregistrez-le dans un instant.");
+  const entry: SavedMessage = {
+    key,
+    roomId,
+    threadRoot,
+    sender: m.sender,
+    senderName: m.senderName,
+    senderAvatar: m.senderAvatar,
+    body: m.body,
+    ts: m.ts,
+  };
+  setState({ saved: [entry, ...state.saved] });
+  writeSaved((target) => target.savedAdd(entry));
 }
 
 export function removeSaved(key: string) {
   if (!savedReady()) return;
-  const saved = state.saved.filter((x) => x.key !== key);
-  setState({ saved });
-  writeSaved(saved);
+  setState({ saved: state.saved.filter((x) => x.key !== key) });
+  writeSaved((target) => target.savedRemove(key));
 }
 
 /** Lit la liste de la session ouverte, une fois ; après un échec, nouvel essai au prochain changement d’état. */
@@ -1188,11 +1201,13 @@ function loadSaved() {
   if (savedLoad !== "idle") return;
   savedLoad = "loading";
   const turn = savedTurn;
-  readSaved(backend).then(
+  const target = backend;
+  readSaved(target).then(
     (saved) => {
       if (turn !== savedTurn) return;
       savedLoad = "ready";
       setState({ saved });
+      if (savedStale) reloadSaved(target, turn);
     },
     (e) => {
       if (turn !== savedTurn) return;
@@ -1230,15 +1245,52 @@ async function readSaved(target: Backend): Promise<SavedMessage[]> {
 function resetSaved() {
   savedTurn += 1;
   savedLoad = "idle";
+  savedPending = 0;
+  savedStale = false;
 }
 
-/** Confie la liste au moteur, une écriture après l'autre. */
-function writeSaved(saved: SavedMessage[]) {
+/**
+ * Confie un ajout ou un retrait au moteur, l’un après l’autre. Il rend la liste du
+ * compte : celle du dernier envoi remplace la copie affichée. Après un échec, ou
+ * une liste venue d’un autre appareil pendant les envois, la liste est relue.
+ */
+function writeSaved(change: (target: Backend) => Promise<SavedMessage[]>) {
   const target = backend;
   const turn = savedTurn;
-  savedWrites = savedWrites
-    .then(() => (turn === savedTurn ? target.savedSet(saved) : undefined))
-    .catch((e) => notify(errorText(e)));
+  savedPending += 1;
+  savedWrites = savedWrites.then(async () => {
+    if (turn !== savedTurn) return;
+    try {
+      const saved = await change(target);
+      if (turn === savedTurn && savedPending === 1) setState({ saved });
+    } catch (e) {
+      notify(errorText(e));
+      savedStale = true;
+    } finally {
+      if (turn === savedTurn) {
+        savedPending -= 1;
+        if (savedPending === 0 && savedStale) reloadSaved(target, turn);
+      }
+    }
+  });
+}
+
+/** Relit la liste du moteur ; rien n’en change si un envoi est parti entre-temps. */
+function reloadSaved(target: Backend, turn: number) {
+  savedStale = false;
+  target.savedList().then(
+    (saved) => {
+      if (turn === savedTurn && savedPending === 0) setState({ saved });
+    },
+    (e) => console.warn("messages enregistrés indisponibles :", errorText(e)),
+  );
+}
+
+/** La liste a changé sur un autre appareil : elle remplace la copie affichée, sauf pendant une lecture ou un envoi. */
+function onSavedMessages(saved: SavedMessage[]) {
+  if (savedLoad === "idle") return;
+  if (savedLoad === "loading" || savedPending > 0) savedStale = true;
+  else setState({ saved });
 }
 
 /** Tant que la liste de la session n'est pas lue, rien ne change : l'écriture effacerait la liste rangée. */
@@ -1580,7 +1632,7 @@ export function setAutoOpen(value: boolean) {
 export function closeChannel() {
   const s = state;
   if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
-  if (s.channelId && backend.mode === "tauri") void backend.timelineClose(s.channelId, null).catch(() => {});
+  if (s.channelId) void backend.timelineClose(s.channelId, null).catch(() => {});
   setState({ channelId: null });
 }
 

@@ -46,6 +46,12 @@ export interface Channel {
   topic: string;
   memberCount: number;
   unread: boolean;
+  /**
+   * Messages non lus de la conversation principale, hors fils (#366), comptés par le SDK
+   * parmi ceux qu’il a reçus. `unread` peut être vrai avec 0 : réponses de fil seules, salon
+   * marqué non lu, messages pas encore reçus. Absent de la démo pour l’instant.
+   */
+  unreadCount?: number;
   mentions: number;
   /** Fils qui ont des réponses non lues (identifiants des racines). */
   unreadThreads: string[];
@@ -80,10 +86,18 @@ export interface RoomsUpdate {
   sectionOrder: string[];
 }
 
+/** Une personne qui a réagi à un message. */
+export interface ReactionSender {
+  userId: string;
+  name: string;
+}
+
 export interface Reaction {
   key: string;
   count: number;
   mine: boolean;
+  /** Qui a réagi, de la première à la dernière réaction, vous compris. Au-delà des 50 premières, `count` dit combien d’autres. */
+  senders: ReactionSender[];
 }
 
 export interface ThreadInfo {
@@ -159,6 +173,12 @@ export interface TimelineUpdate {
   threadRoot: string | null;
   items: Message[];
   atStart: boolean;
+  /**
+   * Canal seulement (#366) : `id` du premier message après la dernière position lue du
+   * compte (`m.fully_read`, partagée avec Tchap web), pour le repère « Nouveaux messages ».
+   * Absent ou null si tout est lu, ou si cette position n’est pas parmi les messages chargés.
+   */
+  readMarker?: string | null;
 }
 
 export interface RoomMeta {
@@ -341,6 +361,8 @@ export interface BackendEvents {
   openRoom(roomId: string): void;
   /** Fils où l’utilisateur a participé (« Mes fils »), au fil de la recherche. */
   participatedThreads(update: ParticipatedUpdate): void;
+  /** Messages enregistrés : la liste a changé sur un autre appareil du compte. */
+  savedMessages(list: SavedMessage[]): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
 }
@@ -383,10 +405,16 @@ export interface Backend {
   /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
   roomRights(roomId: string): Promise<RoomRights>;
-  /** Messages enregistrés du compte : chiffrés dans sa base locale (la démo : en mémoire). */
+  /**
+   * Messages enregistrés du compte, des plus récents aux plus anciens : la liste
+   * suit le compte sur tous ses appareils, le texte reste chiffré sur chacun (la
+   * démo : en mémoire).
+   */
   savedList(): Promise<SavedMessage[]>;
-  /** Remplace la liste des messages enregistrés. */
-  savedSet(list: SavedMessage[]): Promise<void>;
+  /** Enregistre un message envoyé, en tête de liste ; rend la liste. */
+  savedAdd(message: SavedMessage): Promise<SavedMessage[]>;
+  /** Retire un message de la liste, sur tous les appareils ; rend la liste. */
+  savedRemove(key: string): Promise<SavedMessage[]>;
   /**
    * Reprend la liste que l’interface gardait en clair avant #101, pour les seuls
    * salons du compte, et rend la liste complète.

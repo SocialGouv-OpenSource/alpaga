@@ -318,6 +318,12 @@ button:disabled {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* Focus rendu après un choix au doigt, là où focus({ focusVisible: false }) ne suffit pas :
+   pas d’anneau jusqu’à la prochaine touche du clavier (#304). Il l’emporte sur les anneaux
+   propres à un élément. */
+.quiet-focus:focus-visible {
+  outline: none !important;
+}
 /* Liens d'évitement (RGAA 12.7) : au-dessus de la fenêtre jusqu'à ce qu'ils aient le focus. */
 .skip-links a {
   position: fixed;
@@ -1037,11 +1043,68 @@ button.head-members.on {
 .scroller-inner {
   padding: 8px 0 12px;
 }
+/* « ↓ N nouveaux messages » (#358) : posé sur le bas de la conversation, au-dessus de
+   la zone de saisie, quand des messages arrivent pendant qu'on lit plus haut. Le
+   support, de hauteur nulle, ne change rien à la disposition. */
+.new-below {
+  position: relative;
+  z-index: 4;
+  height: 0;
+}
+.new-below-btn {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 16px;
+  background: var(--btn);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(20, 29, 46, 0.25);
+  animation: new-below-in 0.16s ease-out;
+}
+.new-below-btn:hover {
+  background: var(--btn-hover);
+}
+@keyframes new-below-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
 .history-status {
   padding: 12px 20px;
   text-align: center;
   font-size: 12px;
   color: var(--muted);
+}
+/* Repère « Nouveaux messages » (#358) : une ligne rouge, comme les pastilles des mentions,
+   avant le premier message arrivé depuis la dernière lecture. 4,7:1 en clair, 7,6:1 en
+   sombre. Le salon qui s'ouvre dessus la laisse un peu sous le haut de la zone. */
+.new-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 20px 2px;
+  color: var(--danger-text);
+  font-size: 12px;
+  font-weight: 700;
+  scroll-margin-top: 24px;
+}
+.new-line::before {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--danger);
 }
 .intro {
   padding: 40px 20px 8px;
@@ -3548,6 +3611,10 @@ html.mobile .mention-hint {
 /* Sélecteur d’emoji (#264) : au-dessus de la zone de saisie, à droite, comme dans Mattermost. */
 .emoji-toggle[aria-expanded="true"] {
   background: var(--selected);
+}
+/* Le cadre prend le focus à l’ouverture, au téléphone (#320) : la fenêtre se voit assez. */
+.emoji-picker:focus {
+  outline: none;
 }
 .emoji-picker {
   position: absolute;

@@ -55,6 +55,12 @@ strip = true
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
+# Linux : la session va dans le trousseau du bureau par Secret Service (GNOME
+# Keyring, KWallet), échange chiffré en Rust. Sans ces options, keyring garderait
+# la session en mémoire seulement. Accord de l'utilisateur du 2026-12-14 (#218).
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+
 # Mac : bannières par UNUserNotificationCenter (notifications.rs). Le greffon de
 # notification de Tauri passe par NSUserNotificationCenter, que macOS n'affiche plus.
 [target.'cfg(target_os = "macos")'.dependencies]
