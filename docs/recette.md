@@ -60,6 +60,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Messages
 
 - [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
+- [ ] « Nouveau canal », puis « Nouvelle section », avec un nom fait seulement d’espaces ou de caractères invisibles (U+200B, U+2800…). Le message « Ce nom ne contient aucun caractère visible » s’affiche sous le champ, et le bouton reste grisé ; une lettre le débloque (#437).
 - [ ] Réseau coupé, un message envoyé reste « en cours d’envoi » ; le réseau rétabli, il part sans relancer l’app, et les messages suivants aussi.
 - [ ] Une réaction choisie dans le sélecteur (« Réagir » sur le bureau, « Plus de réactions » après un appui long sur le téléphone) et une réponse dans un fil apparaissent des deux côtés (#299).
 - [ ] iPhone et Android, au doigt et avec le clavier du téléphone : le bouton Emoji ouvre le sélecteur, qui insère l’emoji touché ; `:pou` propose 👍 ; `:)` suivi d’une espace devient 🙂. Sur iPhone, après l’insertion, la barre de suggestions du clavier ne propose plus l’ancien mot (#298). `:thumbsup:` devient 👍 même quand le clavier corrige le mot, et l’emoji proposé par le clavier pendant un code prend sa place, sans deux-points en trop (#227).
