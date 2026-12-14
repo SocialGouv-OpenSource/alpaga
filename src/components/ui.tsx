@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { focusAfter } from "../lib/focus";
-import { colorFor, initials } from "../lib/format";
-import { avatarSrc } from "../lib/store";
+import { colorFor, initials, needsIsolation } from "../lib/format";
+import { avatarSrc, channelTitle, isDirect } from "../lib/store";
 import type { Channel } from "../lib/types";
 import { IconGlobe, IconHash, IconLock, IconUsers } from "./icons";
 import cafe from "../mobile/mascotte/cafe.webp";
@@ -171,6 +171,38 @@ export function ChannelIcon({ channel }: { channel: Channel }) {
   return <RoomImage avatar={channel.avatar}>{icon}</RoomImage>;
 }
 
+// ------------------------------------------------------------------ texte venu des autres (#333)
+//
+// Un nom écrit de droite à gauche, ou qui contient un caractère de contrôle du sens
+// d’écriture, peut déplacer le texte d’Alpaga qui l’entoure sur la même ligne. Il va
+// alors dans un `<bdi>`, qui l’isole. Un texte qui ne peut rien déplacer (lettres
+// latines, chiffres, ponctuation) reste tel quel : la page ne change pas.
+
+/** Texte venu des autres (nom, salon, objet, extrait) dans une ligne d’Alpaga, isolé s’il le faut. */
+export function isolated(text: string): ReactNode {
+  return needsIsolation(text) ? <bdi>{text}</bdi> : text;
+}
+
+/** Titre d’un canal dans une ligne d’Alpaga, « #nom » : son nom isolé s’il le faut, le dièse devant. */
+export function channelName(c: Channel): ReactNode {
+  if (!needsIsolation(c.name)) return channelTitle(c);
+  return isDirect(c) ? <bdi>{c.name}</bdi> : <>#<bdi>{c.name}</bdi></>;
+}
+
+/**
+ * Phrase d’Alpaga où s’insèrent des textes venus des autres, isolés s’il le faut :
+ * sentence`Début de ${channelName(c)}`. Sans rien à isoler, elle reste une seule chaîne.
+ */
+export function sentence(parts: TemplateStringsArray, ...values: ReactNode[]): ReactNode {
+  if (values.every((v) => typeof v === "string" && !needsIsolation(v)))
+    return parts.reduce((out, part, i) => `${out}${values[i - 1] as string}${part}`);
+  return parts.flatMap((part, i) => {
+    if (i === 0) return [part];
+    const value = values[i - 1];
+    return [<Fragment key={i}>{typeof value === "string" ? isolated(value) : value}</Fragment>, part];
+  });
+}
+
 export function accessLabel(c: Channel, external: boolean | null): string {
   const crypto = c.encrypted ? "chiffré" : "non chiffré";
   if (c.kind === "dm") return `Message direct · ${crypto}`;
@@ -179,17 +211,26 @@ export function accessLabel(c: Channel, external: boolean | null): string {
   return `${who}${external ? " · externes autorisés" : ""} · ${crypto}`;
 }
 
-export function channelIntro(c: Channel, teamName: string, external: boolean | null): string {
+/** Présentation d’un canal, sous son titre : son objet et son équipe y sont isolés s’il le faut (#333). */
+export function channelIntro(c: Channel, teamName: string, external: boolean | null): ReactNode {
   if (c.kind === "dm" || c.kind === "group")
     return c.encrypted
       ? "Les messages de cette conversation sont chiffrés de bout en bout."
       : "Conversation privée.";
   const base =
     c.kind === "team"
-      ? `Les membres de ${teamName} trouvent ce canal dans « Parcourir les canaux » et le rejoignent en un clic.`
+      ? sentence`Les membres de ${teamName} trouvent ce canal dans « Parcourir les canaux » et le rejoignent en un clic.`
       : c.kind === "forum"
         ? "Forum ouvert à tous les agents de Tchap."
         : "Seules les personnes invitées voient ce canal.";
-  const topic = c.topic ? `${c.topic.replace(/[.\s]+$/, "")}. ` : "";
-  return topic + base + (external ? " Des externes y sont invités nommément." : "");
+  const topic = c.topic ? sentence`${c.topic.replace(/[.\s]+$/, "")}. ` : "";
+  const more = external ? " Des externes y sont invités nommément." : "";
+  if (typeof topic === "string" && typeof base === "string") return topic + base + more;
+  return (
+    <>
+      {topic}
+      {base}
+      {more}
+    </>
+  );
 }

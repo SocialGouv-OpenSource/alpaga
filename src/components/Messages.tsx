@@ -1,9 +1,20 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { arrivedBelow, lastSeen } from "../lib/arrived";
 import { captionOf } from "../lib/attachments";
-import { formatDay, formatRelative, formatTime, frenchList, plural, stripReplyFallback } from "../lib/format";
+import {
+  formatDay,
+  formatRelative,
+  formatTime,
+  frenchList,
+  needsIsolation,
+  plural,
+  stripBidiControls,
+  stripReplyFallback,
+} from "../lib/format";
 import { RichBody, type MessageLink } from "../lib/markdown";
+import { onMessageListKey, useMessageList } from "../lib/messagelist";
 import {
   askDelete,
   canDelete,
@@ -26,6 +37,7 @@ import { IS_MOBILE } from "../mobile/platform";
 import { MessageAttachment } from "./Attachments";
 import { Composer } from "./Composer";
 import {
+  IconArrowDown,
   IconBookmark,
   IconCopy,
   IconFile,
@@ -40,14 +52,22 @@ import {
 } from "./icons";
 import { QuickReactions, ReactButton } from "./Reactions";
 import { LinkCards } from "./Suite";
-import { Avatar, useMenu } from "./ui";
+import { Avatar, isolated, sentence, useMenu } from "./ui";
 
 function SystemLine({ items }: { items: Message[] }) {
   const shown = items.slice(0, 3).map((m) => m.body);
   const more = items.length - shown.length;
   return (
     <div className="msg-system">
-      {shown.join(" · ")}
+      {/* Chaque changement porte un nom : isolé des autres s’il le faut (#333). */}
+      {shown.some(needsIsolation)
+        ? shown.map((body, i) => (
+            <Fragment key={i}>
+              {i > 0 && " · "}
+              {isolated(body)}
+            </Fragment>
+          ))
+        : shown.join(" · ")}
       {more > 0 && ` · et ${plural(more, "autre changement", "autres changements")}`}
     </div>
   );
@@ -109,7 +129,7 @@ function MessageContent({ m }: { m: Message }) {
         <RichBody
           body={m.body}
           html={m.html}
-          prefix={<em className="emote-who">* {m.senderName} </em>}
+          prefix={<em className="emote-who">* {isolated(m.senderName)} </em>}
           after={cards}
         />
       );
@@ -130,7 +150,8 @@ function Readers({ m }: { m: Message }) {
   const shown = m.readers.slice(0, IS_MOBILE ? 1 : 3);
   const more = m.readersCount - shown.length;
   const unnamed = m.readersCount - m.readers.length;
-  const names = m.readers.map((r) => r.name);
+  // Une infobulle ne peut pas isoler un nom : on y retire ce qui force le sens d’écriture (#333).
+  const names = m.readers.map((r) => stripBidiControls(r.name));
   if (unnamed > 0) names.push(plural(unnamed, "autre personne", "autres personnes"));
   const label = `Lu par ${frenchList(names)}`;
   return (
@@ -329,20 +350,42 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         {threadUnread && <span className="card-new">Nouvelles réponses</span>}
         <span className="thread-last">
           {m.thread.latestTs ? `Dernière réponse ${formatRelative(m.thread.latestTs)}` : ""}
-          {m.thread.latestSender ? ` · ${m.thread.latestSender}` : ""}
+          {m.thread.latestSender ? sentence` · ${m.thread.latestSender}` : ""}
         </span>
       </button>
     ) : null;
   // Les lecteurs se placent à droite de la dernière ligne (fil ou réactions).
   const readers = m.readersCount > 0 ? <Readers m={m} /> : null;
+  // Sur le bureau, le message est un arrêt du clavier (#133, messagelist.ts) : un lecteur
+  // d'écran y annonce l'auteur, l'heure et le texte.
+  const id = useId();
+  const keyboard = !IS_MOBILE;
+  const label = grouped ? `${id}-who ${id}-when ${id}-text` : `${id}-meta ${id}-text`;
   return (
-    <div className={classes} data-id={m.id}>
+    <div
+      className={classes}
+      data-id={m.id}
+      role={keyboard ? "article" : undefined}
+      aria-roledescription={keyboard ? "message" : undefined}
+      aria-labelledby={keyboard ? label : undefined}
+      tabIndex={keyboard ? -1 : undefined}
+    >
       <div className="msg-gutter" style={{ width: avatarSize }}>
-        {grouped ? <time>{formatTime(m.ts)}</time> : <Avatar id={m.sender} name={m.senderName} size={avatarSize} avatar={m.senderAvatar} />}
+        {grouped ? (
+          <time id={`${id}-when`}>{formatTime(m.ts)}</time>
+        ) : (
+          <Avatar id={m.sender} name={m.senderName} size={avatarSize} avatar={m.senderAvatar} />
+        )}
       </div>
       <div className="msg-body">
+        {/* Message regroupé avec le précédent : son auteur, pour le lecteur d'écran seulement. */}
+        {grouped && keyboard && (
+          <span id={`${id}-who`} hidden>
+            {m.senderName}
+          </span>
+        )}
         {!grouped && (
-          <div className="msg-meta">
+          <div className="msg-meta" id={`${id}-meta`}>
             <span className="msg-name">{m.senderName}</span>
             <span className="msg-time">{formatTime(m.ts)}</span>
             {m.edited && <span className="msg-time">(modifié)</span>}
@@ -373,7 +416,9 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             />
           </div>
         ) : (
-          <MessageContent m={m} />
+          <div id={`${id}-text`}>
+            <MessageContent m={m} />
+          </div>
         )}
         {m.sendState && (
           <div className={`msg-state ${m.sendState}`}>
@@ -458,9 +503,20 @@ interface ListProps {
   avatarSize?: number;
   after?: number;
   onOpenThread?: (m: Message) => void;
+  /** Premier message nouveau : le repère « Nouveaux messages » se pose avant lui (#358). */
+  newFrom?: string | null;
 }
 
-export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread }: ListProps) {
+/** Ligne rouge avant le premier message arrivé depuis la dernière lecture (#358). */
+function NewMessagesLine() {
+  return (
+    <div className="new-line" role="separator" aria-label="Nouveaux messages">
+      <span aria-hidden="true">Nouveaux messages</span>
+    </div>
+  );
+}
+
+export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread, newFrom }: ListProps) {
   // Une liste par jour, après son séparateur (RGAA 9.3) : un lecteur d'écran annonce
   // le nombre de messages du jour, et passe de l'un à l'autre.
   return (
@@ -474,22 +530,28 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
           )}
           {rows.length > 0 && (
             <div role="list">
-              {rows.map((row) => (
-                <div key={row.key} role="listitem">
-                  {row.type === "system" ? (
-                    <SystemLine items={row.items} />
-                  ) : (
-                    <MessageItem
-                      m={row.m}
-                      grouped={row.grouped}
-                      roomId={roomId}
-                      threadRoot={threadRoot}
-                      avatarSize={avatarSize}
-                      onOpenThread={onOpenThread}
-                    />
-                  )}
-                </div>
-              ))}
+              {rows.map((row) => {
+                // Dans l'élément de la liste, avant le message : la liste reste une liste.
+                const first =
+                  !!newFrom && (row.type === "system" ? row.items.some((m) => m.id === newFrom) : row.m.id === newFrom);
+                return (
+                  <div key={row.key} role="listitem">
+                    {first && <NewMessagesLine />}
+                    {row.type === "system" ? (
+                      <SystemLine items={row.items} />
+                    ) : (
+                      <MessageItem
+                        m={row.m}
+                        grouped={row.grouped && !first}
+                        roomId={roomId}
+                        threadRoot={threadRoot}
+                        avatarSize={avatarSize}
+                        onOpenThread={onOpenThread}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </Fragment>
@@ -498,26 +560,37 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
   );
 }
 
+/** En deçà, on est en bas de la conversation : les messages qui arrivent se voient. */
+const NEAR_BOTTOM = 40;
+
 /**
  * Zone défilante ancrée en bas (comme une messagerie) : charger l'historique
- * ne fait pas sauter l'affichage.
+ * ne fait pas sauter l'affichage. `onBottom` dit, à chaque défilement et après
+ * chaque rendu, si l'on est en bas (#358).
  */
 export function BottomScroller({
   children,
   resetKey,
   onNearTop,
+  onBottom,
+  scrollerRef,
 }: {
   children: ReactNode;
   resetKey: string;
   onNearTop: () => void;
+  onBottom?: (atBottom: boolean) => void;
+  scrollerRef?: RefObject<HTMLDivElement | null>;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const own = useRef<HTMLDivElement>(null);
+  const ref = scrollerRef ?? own;
 
   const check = () => {
     const el = ref.current;
     if (!el) return;
     const fromTop = el.scrollHeight - el.clientHeight - Math.abs(el.scrollTop);
     if (fromTop < 400) onNearTop();
+    // Liste en colonne inversée : 0 en bas, négatif en remontant.
+    onBottom?.(Math.abs(el.scrollTop) < NEAR_BOTTOM);
   };
 
   useLayoutEffect(() => {
@@ -526,33 +599,98 @@ export function BottomScroller({
 
   // Tant que l'écran n'est pas rempli, on charge l'historique.
   useEffect(check);
+  useMessageList(ref);
 
   return (
-    <div className="scroller" ref={ref} onScroll={check}>
+    <div className="scroller" ref={ref} onScroll={check} onKeyDown={onMessageListKey}>
       <div className="scroller-inner">{children}</div>
     </div>
   );
 }
 
-/** Zone défilante qui suit les nouveaux messages si l'on est déjà en bas (panneau du fil). */
-export function FollowScroller({ children, dep }: { children: ReactNode; dep: unknown }) {
-  const ref = useRef<HTMLDivElement>(null);
+/**
+ * Zone défilante qui suit les nouveaux messages si l'on est déjà en bas (panneau du fil).
+ * `onBottom` dit, à chaque défilement et à chaque nouveau message, si l'on est en bas (#358).
+ */
+export function FollowScroller({
+  children,
+  dep,
+  onBottom,
+  scrollerRef,
+}: {
+  children: ReactNode;
+  dep: unknown;
+  onBottom?: (atBottom: boolean) => void;
+  scrollerRef?: RefObject<HTMLDivElement | null>;
+}) {
+  const own = useRef<HTMLDivElement>(null);
+  const ref = scrollerRef ?? own;
   const stick = useRef(true);
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
+    onBottom?.(stick.current);
+    // `onBottom` change à chaque rendu du panneau : seuls les nouveaux messages comptent ici.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dep]);
+  useMessageList(ref);
   return (
     <div
       className="rhs-list"
       ref={ref}
       style={{ padding: "12px 0" }}
+      onKeyDown={onMessageListKey}
       onScroll={() => {
         const el = ref.current;
-        if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        if (!el) return;
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        onBottom?.(stick.current);
       }}
     >
       {children}
+    </div>
+  );
+}
+
+/**
+ * Messages des autres arrivés plus bas pendant qu'on lit plus haut (#358) : leur
+ * nombre, et de quoi suivre la zone défilante (`onBottom`) ou repartir de zéro.
+ * Le repère est le dernier message vu en étant vraiment en bas : un message qui
+ * arrive juste avant que le défilement ne soit pris en compte compte quand même.
+ */
+export function useArrivedBelow(items: Message[]) {
+  const [since, setSince] = useState<number | null>(null);
+  const latest = useRef(items);
+  latest.current = items;
+  const seen = useRef(lastSeen(items));
+  return {
+    count: arrivedBelow(items, since),
+    onBottom: (atBottom: boolean) => {
+      if (atBottom) {
+        seen.current = lastSeen(latest.current);
+        setSince(null);
+      } else setSince((current) => current ?? seen.current);
+    },
+    reset: () => setSince(null),
+  };
+}
+
+/** Bonne vitesse pour ramener la conversation en bas : sans glissement si le système le demande. */
+export const scrollBehavior = (): ScrollBehavior =>
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+
+/**
+ * « ↓ 2 nouveaux messages », sur le bas de la conversation, au-dessus de la zone de
+ * saisie (#358, bureau). Rien quand on est en bas : les messages se voient arriver.
+ */
+export function NewBelow({ count, onJump }: { count: number; onJump: () => void }) {
+  if (IS_MOBILE || count === 0) return null;
+  return (
+    <div className="new-below">
+      <button type="button" className="new-below-btn" onClick={onJump}>
+        <IconArrowDown size={14} />
+        {plural(count, "nouveau message", "nouveaux messages")}
+      </button>
     </div>
   );
 }

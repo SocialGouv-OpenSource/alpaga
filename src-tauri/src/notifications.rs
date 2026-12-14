@@ -56,7 +56,11 @@ const INVITE_GRACE: Duration = Duration::from_secs(15);
 
 #[cfg(target_os = "macos")]
 const SOUND: &str = "NSUserNotificationDefaultSoundName";
-#[cfg(not(target_os = "macos"))]
+/// Linux : nom de la spécification freedesktop des sons, joué par le service
+/// de notifications du bureau.
+#[cfg(target_os = "linux")]
+const SOUND: &str = "message-new-instant";
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const SOUND: &str = "Default";
 
 /// Réglages des notifications, propres à cet ordinateur.
@@ -372,46 +376,80 @@ impl Alerts {
         }
     }
 
-    /// Pastille : mentions et messages privés en attente.
-    // Linux, seulement pour les vérifications de la CI : aucune pastille après le `return`.
-    #[cfg_attr(not(any(target_os = "macos", windows)), allow(clippy::needless_return))]
+    /// Pastille : mentions et messages privés en attente. Elle passe par le
+    /// fil principal, sans l'attendre (#253) : l'icône de la barre des menus
+    /// (Mac), près de l'horloge (Windows) ou dans la zone de notification
+    /// (Linux) y attend sinon sa réponse, et l'appelant restait bloqué tant que
+    /// le fil principal était occupé.
+    // Téléphone : aucune pastille après le `return`.
+    #[cfg_attr(mobile, allow(clippy::needless_return))]
     pub fn set_badge(&self, count: u32) {
         let previous = self.badge.lock().unwrap().replace(count);
         if previous == Some(count) {
             return;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(desktop)]
         {
-            if let Some(window) = self.app.get_webview_window("main") {
-                let _ = window.set_badge_count((count > 0).then_some(i64::from(count)));
-            }
-            if let Some(tray) = self.app.tray_by_id(TRAY) {
-                let _ = tray.set_title((count > 0).then(|| count.to_string()));
-            }
-        }
-        #[cfg(windows)]
-        {
-            if let Some(window) = self.app.get_webview_window("main") {
-                let _ = window.set_overlay_icon((count > 0).then(|| icons::count_badge(count)));
-            }
-            if let Some(tray) = self.app.tray_by_id(TRAY) {
-                let tooltip = match count {
-                    0 => "Alpaga".to_owned(),
-                    1 => "Alpaga\u{a0}: 1 message pour vous".to_owned(),
-                    n => format!("Alpaga\u{a0}: {n} messages pour vous"),
-                };
-                let _ = tray.set_tooltip(Some(tooltip));
-                if (previous.unwrap_or(0) > 0) != (count > 0) {
-                    let base = tray_icon(&self.app);
-                    let icon = if count > 0 { icons::with_dot(&base) } else { base };
-                    let _ = tray.set_icon(Some(icon));
-                }
-            }
+            let app = self.app.clone();
+            let _ = self.app.run_on_main_thread(move || show_badge(&app, count, previous));
         }
     }
 }
 
-/// Icône près de l'horloge (Windows) ou dans la barre des menus (Mac).
+/// Pastille, sur le fil principal : sur l'icône de l'app, et dans la barre des
+/// menus (Mac), près de l'horloge (Windows) ou dans la zone de notification
+/// (Linux).
+#[cfg(desktop)]
+#[cfg_attr(target_os = "macos", allow(unused_variables))]
+fn show_badge(app: &AppHandle, count: u32, previous: Option<u32>) {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_badge_count((count > 0).then_some(i64::from(count)));
+        }
+        if let Some(tray) = app.tray_by_id(TRAY) {
+            let _ = tray.set_title((count > 0).then(|| count.to_string()));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_overlay_icon((count > 0).then(|| icons::count_badge(count)));
+        }
+        if let Some(tray) = app.tray_by_id(TRAY) {
+            let tooltip = match count {
+                0 => "Alpaga".to_owned(),
+                1 => "Alpaga\u{a0}: 1 message pour vous".to_owned(),
+                n => format!("Alpaga\u{a0}: {n} messages pour vous"),
+            };
+            let _ = tray.set_tooltip(Some(tooltip));
+            if (previous.unwrap_or(0) > 0) != (count > 0) {
+                let base = tray_icon(app);
+                let icon = if count > 0 { icons::with_dot(&base) } else { base };
+                let _ = tray.set_icon(Some(icon));
+            }
+        }
+    }
+    // Linux : le nombre sur l'icône du lanceur, là où le bureau le permet
+    // (API Unity : Ubuntu, KDE), et un point sur l'icône de la barre, dont
+    // l'info-bulle ne s'affiche pas.
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_badge_count((count > 0).then_some(i64::from(count)));
+        }
+        if let Some(tray) = app.tray_by_id(TRAY)
+            && (previous.unwrap_or(0) > 0) != (count > 0)
+        {
+            let base = tray_icon(app);
+            let icon = if count > 0 { icons::with_dot(&base) } else { base };
+            let _ = tray.set_icon(Some(icon));
+        }
+    }
+}
+
+/// Icône près de l'horloge (Windows), dans la barre des menus (Mac) ou dans
+/// la zone de notification du bureau (Linux).
 #[cfg(desktop)]
 pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Ouvrir Alpaga", true, None::<&str>)?;
@@ -564,15 +602,33 @@ fn compose_invite(inviter: &str, room: &str, direct: bool, space: bool) -> (Stri
     (without_direction_controls(title), without_direction_controls(&body))
 }
 
-async fn member_name(room: &Room, user_id: &UserId) -> String {
-    match room.get_member_no_sync(user_id).await {
-        Ok(Some(member)) => member.name().to_owned(),
-        _ => user_id.localpart().to_owned(),
-    }
+/// Un nom qu'on peut lire : il lui reste un caractère visible, une fois ôtés
+/// les contrôles du sens d'écriture et les espaces. Fait seulement de ces
+/// caractères, un nom laisserait la bannière sans dire qui écrit, ni où.
+pub(crate) fn readable(name: &str) -> bool {
+    !without_direction_controls(name).trim().is_empty()
 }
 
+/// Nom de l'auteur dans la bannière : son nom dans le salon, sinon celui tiré
+/// de son identifiant ([`crate::matrix::person_name`]).
+async fn member_name(room: &Room, user_id: &UserId) -> String {
+    let member = room.get_member_no_sync(user_id).await.ok().flatten();
+    crate::matrix::person_name(member.as_ref().and_then(|member| member.display_name()), user_id.as_str())
+}
+
+/// Nom du salon dans la bannière.
 async fn room_name(room: &Room) -> String {
-    room.display_name().await.map(|name| name.to_string()).unwrap_or_else(|_| "Alpaga".to_owned())
+    let name = room.display_name().await.map(|name| name.to_string()).unwrap_or_else(|_| "Alpaga".to_owned());
+    place_name(name, room.is_space())
+}
+
+/// Le nom d'un canal ou d'une équipe ; sans rien de lisible, un libellé neutre.
+fn place_name(name: String, space: bool) -> String {
+    match (readable(&name), space) {
+        (true, _) => name,
+        (false, true) => "Équipe sans nom".to_owned(),
+        (false, false) => "Canal sans nom".to_owned(),
+    }
 }
 
 fn now_ms() -> u64 {
@@ -683,6 +739,55 @@ mod tests {
         assert_eq!(
             compose_invite("\u{200E}Karim\u{202E}", "", true, false),
             ("Karim".into(), "Vous invite à une conversation privée".into())
+        );
+    }
+
+    /// Un nom fait seulement de caractères de contrôle du sens d'écriture ne
+    /// cache ni qui écrit ni où (#334) : la personne prend le nom tiré de son
+    /// identifiant, le salon un libellé neutre. Les quatre cas de la relecture,
+    /// puis les voisins.
+    #[test]
+    fn banner_says_who_and_where() {
+        let id = "@julie.martin-exemple.fr:serveur.exemple";
+        let person = |name: &str| crate::matrix::person_name(Some(name), id);
+        let says = || What::Says("bonjour".into());
+        // Message direct, auteur « U+202E U+2066 ».
+        assert_eq!(
+            compose(says(), &person("\u{202E}\u{2066}"), "DNU", true, false, true),
+            ("Julie Martin".into(), "bonjour".into())
+        );
+        // Message de canal, canal « U+2066 U+2069 ».
+        assert_eq!(
+            compose(says(), "Julie", &place_name("\u{2066}\u{2069}".into(), false), false, false, true),
+            ("Canal sans nom".into(), "Julie\u{a0}: bonjour".into())
+        );
+        // Mention, auteur « U+200F ».
+        assert_eq!(
+            compose(What::Hidden, &person("\u{200F}"), "DNU", false, true, true),
+            ("DNU".into(), "Julie Martin vous mentionne".into())
+        );
+        // Invitation, auteur « U+202E », canal « U+2068 U+2069 ».
+        assert_eq!(
+            compose_invite(&person("\u{202E}"), &place_name("\u{2068}\u{2069}".into(), false), false, false),
+            ("Canal sans nom".into(), "Julie Martin vous invite à rejoindre ce canal".into())
+        );
+
+        // Invitation à une conversation privée, équipe sans nom lisible, nom
+        // fait d'espaces.
+        assert_eq!(compose_invite(&person("\u{202E}"), "", true, false).0, "Julie Martin");
+        assert_eq!(place_name(" \u{200E}\u{a0}".into(), true), "Équipe sans nom");
+        assert_eq!(person(" \u{a0} "), "Julie Martin");
+        // Un nom lisible reste, ses contrôles retirés ensuite par la bannière.
+        assert_eq!(person("\u{2067}سلمى\u{2069}"), "\u{2067}سلمى\u{2069}");
+        assert_eq!(place_name("DNU".into(), false), "DNU");
+        // Sans nom : celui de l'identifiant. S'il n'a lui-même rien de
+        // lisible, l'identifiant entier, dont le serveur reste visible.
+        assert_eq!(crate::matrix::person_name(None, id), "Julie Martin");
+        let hidden = "@\u{202E}:serveur.exemple";
+        assert_eq!(crate::matrix::person_name(Some("\u{2066}"), hidden), hidden);
+        assert_eq!(
+            compose(says(), &crate::matrix::person_name(None, hidden), "DNU", true, false, true).0,
+            "@:serveur.exemple"
         );
     }
 }

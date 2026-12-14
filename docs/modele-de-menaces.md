@@ -5,7 +5,7 @@ Cette page dit ce qu’Alpaga protège, contre qui, et ce qui l’assure. Chaque
 - Les constats détaillés des revues de sécurité sont dans [securite.md](securite.md).
 - Les données traitées, et leurs limites, sont dans [donnees-personnelles.md](donnees-personnelles.md).
 
-**Périmètre.** La page couvre l’app de bureau (Mac, Windows) et l’app mobile (iPhone, Android). La passerelle des notifications push (#54) n’est pas encore dans main. Sa revue de sécurité est dans #41.
+**Périmètre.** La page couvre l’app de bureau (Mac, Windows, Linux) et l’app mobile (iPhone, Android). La passerelle des notifications push (#54) n’est pas encore dans main. Sa revue de sécurité est dans #41.
 
 ## Ce qu’Alpaga protège
 
@@ -52,8 +52,11 @@ Deux cas sortent de ce modèle :
 - **À relire.** `MAX_MARKDOWN` et `MAX_DEPTH` dans `src/lib/markdown.tsx`, les essais de temps de `src/lib/markdown.test.ts` (#212).
 
 **A3. Un lien trompeur, ou un lien d’un autre type** (`file:`, `javascript:`…).
-- **Défense.** Seuls les liens `https:`, `http:` et `mailto:` s’ouvrent, dans le navigateur ou la messagerie du système. Sur le bureau, l’adresse réelle s’affiche au survol du lien.
-- **À relire.** `src/lib/links.ts`, et l’attribut `title` des liens dans `src/lib/markdown.tsx`.
+- **Défense.** Seuls les liens `https:`, `http:` et `mailto:` s’ouvrent, dans le navigateur ou la messagerie du système. L’adresse réelle se voit avant d’ouvrir un lien (#245) :
+  - sur le bureau, au survol du lien, et dans une bulle en bas de la fenêtre quand il prend le focus au clavier ;
+  - sur le téléphone, une feuille montre le site où mène le lien, puis son adresse complète, quand le texte du lien ne montre pas ce site. Un appui long sur un lien montre cette feuille sans l’ouvrir.
+  - Un site écrit hors de l’alphabet latin s’affiche sous sa forme technique (`xn--…`), et une adresse qui cache le site derrière un identifiant (`https://impots.gouv.fr@…`) passe toujours par la feuille.
+- **À relire.** `src/lib/links.ts` (`textShowsDestination`), l’attribut `title` des liens dans `src/lib/markdown.tsx`, `src/mobile/LinkSheet.tsx` et `src/components/LinkStatus.tsx`.
 
 **A4. Une image piégée**, par exemple un SVG qui contient un script, ou un autre fichier qui se fait passer pour une image.
 - **Défense.** Les images reçues, aujourd’hui les avatars, passent par le protocole `alpaga-media:` du moteur. Leur type est lu dans leurs premiers octets, pas dans ce que déclare l’expéditeur, et le SVG est refusé.
@@ -88,6 +91,7 @@ Deux cas sortent de ce modèle :
     - dans le trousseau, sur Mac ;
     - dans le trousseau, sur iPhone. L’élément est partagé avec l’extension de notification de l’app. Il n’est lisible qu’après le premier déverrouillage du téléphone, et sur ce téléphone seulement (`AfterFirstUnlockThisDeviceOnly`) ;
     - dans le gestionnaire d’identification, sur Windows ;
+    - dans le trousseau du bureau, par Secret Service, sous Linux ;
     - dans un fichier chiffré par une clé du Keystore, sur Android.
   - La base locale du SDK est chiffrée avec une phrase de passe aléatoire de 256 bits, qui n’est gardée nulle part ailleurs.
 - **À relire.** `src-tauri/src/storage.rs`, et `build_client` dans `src-tauri/src/matrix.rs`.

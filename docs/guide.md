@@ -85,6 +85,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 ## Écrire et lire des messages
 
 - **Envoyer.** Entrée envoie le message. Maj + Entrée passe à la ligne.
+- **Reprendre un message commencé.** Ce que vous tapez reste dans la zone de saisie de son canal ou de son fil, même si vous quittez Alpaga ou si le téléphone l’arrête. Il en part quand vous l’envoyez, et la déconnexion l’efface.
 - **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code.
 - **Mentionner quelqu’un.** Tapez « @ » et choisissez une personne du canal dans la liste : elle est prévenue. Les modérateurs peuvent prévenir tout le canal avec « @room ». Quand un message vous cite, il est mis en avant.
 - **Réagir.**
@@ -97,7 +98,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - Si le serveur refuse la modification ou la suppression, Alpaga vous le dit, et le message reste tel qu’il était.
 - **Partager un message.** Le menu « Plus d’actions » propose aussi « Copier le texte » et « Copier le lien ». Le lien se colle dans un document.
 - **Savoir qui a lu.** Les avatars des personnes qui ont lu un message s’affichent à droite de sa dernière ligne.
-- **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Ces messages restent sur cet appareil : ils ne passent pas sur vos autres appareils.
+- **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Vous les retrouvez sur tous vos appareils connectés à votre compte, le bureau comme le téléphone, et vous seul les voyez. Un message en cours d’envoi s’enregistre une fois parti.
 
 Un canal qui a des messages non lus s’affiche en gras. Une pastille signale les messages qui vous mentionnent.
 
@@ -159,7 +160,7 @@ Les messages qui vous concernent suivent les règles de votre compte Tchap : mes
 - **Thème.** Dans le menu de votre compte, « Apparence » propose le thème Système (celui de votre ordinateur), Clair ou Sombre.
 - **Taille du texte.** Ctrl + et Ctrl − agrandissent ou réduisent l’interface, et Ctrl 0 la remet à sa taille. Sur Mac, ce sont ⌘ +, ⌘ − et ⌘ 0.
 - **Petite fenêtre.** Dans une fenêtre étroite ou très agrandie, la liste des canaux se range dans un tiroir. Ouvrez-la avec le bouton ☰ en haut à gauche. Refermez-la avec Échap, ou d’un clic à côté.
-- **Clavier et lecteurs d’écran.** À la première pression sur Tab, des liens mènent directement à la zone de saisie ou à la liste des canaux. Les menus se parcourent avec les flèches, et Échap les referme.
+- **Clavier et lecteurs d’écran.** À la première pression sur Tab, des liens mènent directement à la zone de saisie ou à la liste des canaux. Les menus se parcourent avec les flèches, et Échap les referme. Sur ordinateur, depuis la zone de saisie, Maj + Tab va au dernier message. ↑ et ↓ passent d’un message à l’autre, Tab entre dans ses actions, et Échap revient à la zone de saisie.
 
 ## Votre compte
 
@@ -171,7 +172,7 @@ Le menu de votre compte, en bas de la barre des équipes, ouvre :
   - copier une signature mail « Me contacter sur Tchap » ;
 - **Notifications** et **Apparence**, décrits plus haut ;
 - **À propos d’Alpaga**, qui donne la version installée et l’adresse du site ;
-- **Se déconnecter.** Alpaga efface alors de cet appareil votre session et la copie de vos conversations. Pour l’instant, vos messages enregistrés y restent.
+- **Se déconnecter.** Alpaga efface alors de cet appareil votre session et la copie de vos conversations. Vos messages enregistrés restent dans votre compte : vous les retrouvez à la connexion suivante.
 
 ## La Suite numérique
 
@@ -188,6 +189,8 @@ Dans un canal :
 L’app pour iPhone reprend les mêmes canaux, fils et messages directs, dans une interface faite pour le téléphone. Elle est en test, et ne vous prévient pas encore quand elle est fermée.
 
 Pour changer d’équipe, touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Une pastille sur cette image signale des messages non lus dans une autre équipe.
+
+Quand le texte d’un lien ne montre pas le site où il mène, par exemple « Plan de migration », Alpaga vous montre ce site et l’adresse complète avant de l’ouvrir. Un appui long sur un lien montre son adresse sans l’ouvrir, et permet de la copier.
 
 ## Vos données
 

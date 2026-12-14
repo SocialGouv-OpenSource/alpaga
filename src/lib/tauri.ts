@@ -6,6 +6,7 @@ import type {
   Account,
   Backend,
   BrowseItem,
+  Draft,
   MediaVerdict,
   Members,
   NotificationPrefs,
@@ -57,7 +58,8 @@ export function createTauriBackend(): Backend {
     redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
     roomRights: (roomId) => invoke<RoomRights>("room_rights", { roomId }),
     savedList: () => invoke<SavedMessage[]>("saved_list"),
-    savedSet: (list) => invoke("saved_set", { list }),
+    savedAdd: (message) => invoke<SavedMessage[]>("saved_add", { message }),
+    savedRemove: (key) => invoke<SavedMessage[]>("saved_remove", { key }),
     savedImport: (legacy) => invoke<SavedMessage[]>("saved_import", { legacy }),
     pinLink: (roomId, url, title, replace) => invoke<string>("pin_link", { roomId, url, title, replace }),
     setPinned: (roomId, eventId, pinned) => invoke("set_pinned", { roomId, eventId, pinned }),
@@ -93,6 +95,8 @@ export function createTauriBackend(): Backend {
     setActiveRoom: (roomId) => invoke("set_active_room", { roomId }),
     threadsParticipated: () => invoke<ParticipatedUpdate>("threads_participated"),
     threadsRefresh: (roomId) => invoke("threads_refresh", { roomId }),
+    draftLoad: (roomId, threadRoot) => invoke<Draft | null>("draft_load", { roomId, threadRoot }),
+    draftSave: (roomId, threadRoot, draft) => invoke("draft_save", { roomId, threadRoot, draft }),
     async on(handlers) {
       const unlisten = await Promise.all([
         listen<SessionState>("session", (e) => handlers.session(e.payload)),
@@ -103,6 +107,7 @@ export function createTauriBackend(): Backend {
         listen<VerificationUpdate>("verification", (e) => handlers.verification(e.payload)),
         listen<string>("open-room", (e) => handlers.openRoom(e.payload)),
         listen<ParticipatedUpdate>("participated-threads", (e) => handlers.participatedThreads(e.payload)),
+        listen<SavedMessage[]>("saved-messages", (e) => handlers.savedMessages(e.payload)),
         listen<string>("notice", (e) => handlers.notice(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());
