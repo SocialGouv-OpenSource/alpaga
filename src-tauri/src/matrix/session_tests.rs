@@ -33,7 +33,11 @@ use serde_json::{Value, json};
 use tokio::{sync::Notify, task::JoinHandle};
 use url::Url;
 
-use super::{Host, MatrixService, URL_SCHEME, antivirus::Verdict, uploads::Upload};
+use super::{
+    Host, MatrixService, URL_SCHEME,
+    antivirus::Verdict,
+    uploads::{SendOutcome, Upload},
+};
 use crate::{
     model::SessionState,
     notifications::Unread,
@@ -643,7 +647,8 @@ async fn piece_jointe_enregistree_dans_telechargements() {
 /// avec ses dimensions ; l'avancée arrive à la page. Un
 /// fichier plus gros que la limite du serveur n'est même pas téléversé. Un
 /// SVG part en fichier quelconque, et une photo sans ses métadonnées (#365),
-/// même HEIC, envoyée en fichier (#370).
+/// même HEIC, envoyée en fichier (#370). Une photo brute (DNG), que le moteur
+/// ne sait pas nettoyer, ne part qu'avec l'accord de l'agent (#450).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fichier_joint_envoye_dans_le_salon() {
     let server = MatrixMockServer::new().await;
@@ -687,7 +692,7 @@ async fn fichier_joint_envoye_dans_le_salon() {
             "msgtype": "m.image",
             "body": "plan.png",
             "url": "mxc://example.org/plan",
-            "info": { "mimetype": "image/png", "size": 8, "w": 1200, "h": 540 },
+            "info": { "mimetype": "image/png", "size": 20, "w": 1200, "h": 540 },
         }))
         .ok(event_id!("$plan"))
         .mock_once()
@@ -780,6 +785,30 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .named("événement du HEIC, en fichier")
         .mount()
         .await;
+    let dng = b"II*\0\x08\0\0\0 GPS48N".to_vec();
+    Mock::given(method("POST"))
+        .and(path("/_matrix/media/v3/upload"))
+        .and(header("content-type", "application/octet-stream"))
+        .and(body_bytes(dng.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "content_uri": "mxc://example.org/dng" })))
+        .with_priority(1)
+        .expect(1)
+        .named("DNG téléversé une fois, avec l'accord de l'agent")
+        .mount(server.server())
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.file",
+            "body": "photo.dng",
+            "url": "mxc://example.org/dng",
+            "info": { "mimetype": "application/octet-stream", "size": dng.len() },
+        }))
+        .ok(event_id!("$dng"))
+        .mock_once()
+        .named("événement du DNG, en fichier")
+        .mount()
+        .await;
     Mock::given(method("POST"))
         .and(path("/_matrix/media/v3/upload"))
         .respond_with(ResponseTemplate::new(500))
@@ -802,6 +831,7 @@ async fn fichier_joint_envoye_dans_le_salon() {
         mimetype: mimetype.to_owned(),
         width: size.map(|(width, _)| width),
         height: size.map(|(_, height)| height),
+        send_uncleaned: false,
     };
     let service = &bench.service;
 
@@ -813,7 +843,10 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .unwrap();
     service
         .clone()
-        .send_file(upload("u2", "plan.png", "image/png", Some((1200, 540))), b"\x89PNG\r\n\x1a\n".to_vec())
+        .send_file(
+            upload("u2", "plan.png", "image/png", Some((1200, 540))),
+            b"\x89PNG\r\n\x1a\n\0\0\0\0IEND\xae\x42\x60\x82".to_vec(),
+        )
         .await
         .unwrap();
     service
@@ -823,6 +856,13 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .unwrap();
     service.clone().send_file(upload("u5", "photo.jpg", "image/jpeg", Some((4, 3))), photo).await.unwrap();
     service.clone().send_file(upload("u6", "IMG_0001.HEIC", "", None), heic).await.unwrap();
+    // Une photo brute (DNG), que le moteur ne sait pas nettoyer : rien ne part
+    // sans l'accord de l'agent ; avec lui, elle part telle quelle (#450).
+    let held =
+        service.clone().send_file(upload("u7", "photo.dng", "image/x-adobe-dng", None), dng.clone()).await.unwrap();
+    assert_eq!(held, SendOutcome::Uncleaned);
+    let agreed = Upload { send_uncleaned: true, ..upload("u8", "photo.dng", "image/x-adobe-dng", None) };
+    assert_eq!(service.clone().send_file(agreed, dng).await.unwrap(), SendOutcome::Sent);
     let error =
         service.clone().send_file(upload("u3", "video.mp4", "video/mp4", None), vec![0; 1001]).await.unwrap_err();
     assert!(error.to_string().contains("trop volumineux"), "{error:#}");
@@ -838,4 +878,5 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .collect();
     assert!(progress.iter().any(|p| p["id"] == "u1"), "avancée du fichier : {progress:?}");
     assert!(progress.iter().all(|p| p["id"] != "u3"), "avancée d'un fichier refusé : {progress:?}");
+    assert!(progress.iter().all(|p| p["id"] != "u7"), "avancée d'un fichier retenu : {progress:?}");
 }

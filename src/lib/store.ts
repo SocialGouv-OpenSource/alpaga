@@ -1,7 +1,7 @@
 // État de l'application et actions. Un seul magasin, lu avec useStore().
 
 import { useSyncExternalStore } from "react";
-import { forgetVerdicts } from "./attachments";
+import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
 import { errorText, fold, stripReplyFallback } from "./format";
@@ -34,6 +34,7 @@ import type {
   SavedMessage,
   SearchIndex,
   Section,
+  SendOutcome,
   SessionState,
   Team,
   ThreadInfo,
@@ -93,6 +94,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Photos ou vidéos que le moteur n’a pas pu nettoyer de leur position : les envoyer quand même ? (#450) */
+  | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
   | "about"
   /** Image en grand : l’image du message `viewing`. */
@@ -196,6 +199,8 @@ export interface State {
   downloaded: Record<string, string>;
   /** Fichiers joints de chaque zone de saisie, avant et pendant leur envoi. */
   composerFiles: Record<string, ComposerFile[]>;
+  /** Question posée avant d’envoyer des photos ou des vidéos que le moteur n’a pas pu nettoyer de leur position (#450). */
+  uncleaned: UncleanedQuestion | null;
   /** Plus grande pièce jointe que le serveur accepte, en octets ; lue une fois. */
   uploadLimit: number | null;
   /** Droits de suppression par canal, lus à son ouverture. */
@@ -351,6 +356,7 @@ let state: State = {
   viewing: null,
   downloaded: {},
   composerFiles: {},
+  uncleaned: null,
   uploadLimit: null,
   rights: {},
   mentionRefs: {},
@@ -662,6 +668,7 @@ function emptyAccount(): Partial<State> {
     viewing: null,
     downloaded: {},
     composerFiles: {},
+    uncleaned: null,
     uploadLimit: null,
     rights: {},
     mentionRefs: {},
@@ -1025,7 +1032,11 @@ export function showThreads() {
   void refreshParticipated();
 }
 export const openModal = (modal: Modal, room: string | null = null) => setState({ modal, modalRoom: room });
-export const closeModal = () => setState({ modal: null, modalRoom: null });
+export const closeModal = () => {
+  setState({ modal: null, modalRoom: null });
+  // Fermer la question des fichiers non nettoyés (Échap, clic à côté), c’est ne pas les envoyer (#450).
+  settleUncleaned(false);
+};
 
 export function toggleSection(id: string) {
   const collapsed = { ...state.collapsed, [id]: !state.collapsed[id] };
@@ -1167,7 +1178,15 @@ export interface ComposerFile {
   errorTitle: string | null;
 }
 
+/** Question posée avant d’envoyer des photos ou des vidéos que le moteur n’a pas pu nettoyer de leur position (#450). */
+export interface UncleanedQuestion {
+  /** Noms des fichiers, tels que leurs cartes les montrent. */
+  names: string[];
+}
+
 let attachedCount = 0;
+/** Réponse attendue à la question des fichiers non nettoyés : envoyer quand même, ou non. */
+let uncleanedAnswer: ((send: boolean) => void) | null = null;
 
 /** Lit une fois la limite du serveur ; sans elle, le moteur refusera ce qui la dépasse. */
 export async function loadUploadLimit(): Promise<number | null> {
@@ -1245,30 +1264,88 @@ export function removeComposerFile(key: string, id: string) {
 
 /** Déconnexion, changement de moteur : rien ne reste des fichiers joints. */
 function forgetComposerFiles() {
+  settleUncleaned(false);
   for (const files of Object.values(state.composerFiles)) {
     for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview);
   }
 }
 
 /** Envoie les fichiers prêts, un par un. Un fichier envoyé quitte la zone de
- * saisie ; un fichier refusé y reste, en rouge, et ne part pas. */
+ * saisie ; un fichier refusé y reste, en rouge, et ne part pas. Une photo ou
+ * une vidéo que le moteur n’a pas pu nettoyer de sa position attend l’accord de
+ * l’agent : une seule question pour toutes, après les autres fichiers. Sans
+ * accord, elles restent jointes, et rien ne part (#450). */
 async function sendComposerFiles(key: string, roomId: string, threadRoot: string | null) {
+  const held: ComposerFile[] = [];
   for (const f of (state.composerFiles[key] ?? []).filter((f) => f.state === "ready")) {
-    // Contrôlé avant de lire le fichier en mémoire : la limite a pu arriver depuis.
-    const limit = await uploadLimitOrFallback();
-    if (f.file.size > limit) {
-      updateComposerFile(f.id, tooBig(f.file.size, limit));
-      continue;
-    }
-    updateComposerFile(f.id, { state: "sending", percent: 0 });
-    try {
-      const file = { id: f.id, roomId, threadRoot, name: fileName(f.file), mimetype: f.file.type, width: f.width, height: f.height };
-      await backend.sendFile(file, await f.file.arrayBuffer());
-      removeComposerFile(key, f.id);
-    } catch (e) {
-      updateComposerFile(f.id, { state: "error", error: "Refusé à l’envoi", errorTitle: errorText(e) });
-    }
+    if ((await sendComposerFile(key, f, roomId, threadRoot, false)) === "uncleaned") held.push(f);
   }
+  if (!held.length || !(await askUncleaned(held.map((f) => attachmentName(fileName(f.file)))))) return;
+  for (const f of held) {
+    // Retiré de la zone de saisie pendant la question : il ne part pas.
+    if (!(state.composerFiles[key] ?? []).some((c) => c.id === f.id && c.state === "ready")) continue;
+    await sendComposerFile(key, f, roomId, threadRoot, true);
+  }
+}
+
+/** Envoie un fichier joint. Retenu par le moteur (#450), il reste prêt dans la zone de saisie. */
+async function sendComposerFile(
+  key: string,
+  f: ComposerFile,
+  roomId: string,
+  threadRoot: string | null,
+  sendUncleaned: boolean,
+): Promise<SendOutcome | null> {
+  // Contrôlé avant de lire le fichier en mémoire : la limite a pu arriver depuis.
+  const limit = await uploadLimitOrFallback();
+  if (f.file.size > limit) {
+    updateComposerFile(f.id, tooBig(f.file.size, limit));
+    return null;
+  }
+  updateComposerFile(f.id, { state: "sending", percent: 0 });
+  try {
+    const file = {
+      id: f.id,
+      roomId,
+      threadRoot,
+      name: fileName(f.file),
+      mimetype: f.file.type,
+      width: f.width,
+      height: f.height,
+      sendUncleaned,
+    };
+    const outcome = await backend.sendFile(file, await f.file.arrayBuffer());
+    if (outcome === "uncleaned") updateComposerFile(f.id, { state: "ready", percent: 0 });
+    else removeComposerFile(key, f.id);
+    return outcome;
+  } catch (e) {
+    updateComposerFile(f.id, { state: "error", error: "Refusé à l’envoi", errorTitle: errorText(e) });
+    return null;
+  }
+}
+
+/** Pose la question, une fois pour tous les fichiers retenus ; la réponse dit s’ils partent. */
+function askUncleaned(names: string[]): Promise<boolean> {
+  // Une question restée ouverte : sans réponse, ses fichiers ne partent pas.
+  settleUncleaned(false);
+  return new Promise((resolve) => {
+    uncleanedAnswer = resolve;
+    setState({ uncleaned: { names }, modal: "uncleaned-files", modalRoom: null });
+  });
+}
+
+/** Réponse de l’agent : envoyer quand même les fichiers non nettoyés, ou non (#450). */
+export function answerUncleaned(send: boolean) {
+  if (state.modal === "uncleaned-files") setState({ modal: null, modalRoom: null });
+  settleUncleaned(send);
+}
+
+/** Rend la réponse attendue, s’il y en a une, et oublie la question. */
+function settleUncleaned(send: boolean) {
+  const resolve = uncleanedAnswer;
+  uncleanedAnswer = null;
+  if (state.uncleaned) setState({ uncleaned: null });
+  resolve?.(send);
 }
 
 // ---------------------------------------------------------------- mentions

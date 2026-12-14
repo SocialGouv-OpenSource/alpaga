@@ -19,6 +19,7 @@ import type {
   RoomSettings,
   RoomsUpdate,
   SavedMessage,
+  SendOutcome,
   SessionState,
   TimelineUpdate,
   VerificationUpdate,
@@ -43,7 +44,7 @@ export function createTauriBackend(): Backend {
     mediaReveal: (eventId) => invoke<void>("media_reveal", { eventId }),
     uploadLimit: () => invoke<number>("media_upload_limit"),
     // Les octets tels quels dans le corps de la requête ; la description dans un en-tête.
-    sendFile: (file, bytes) => invoke<void>("media_send", bytes, { headers: { "alpaga-upload": asciiJson(file) } }),
+    sendFile: (file, bytes) => invoke<SendOutcome>("media_send", bytes, { headers: { "alpaga-upload": asciiJson(file) } }),
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),
     login: (homeserver) => invoke("login", { homeserver }),

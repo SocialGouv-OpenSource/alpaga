@@ -5,6 +5,7 @@ import { useDialogFocus } from "../lib/focus";
 import { errorText, fold, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
+  answerUncleaned,
   browseTeam,
   byRecency,
   canCreateChannels,
@@ -1632,6 +1633,7 @@ export function Modals() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
@@ -1952,6 +1954,53 @@ export function DeleteMessageDialog() {
           </button>
           <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>
             {busy ? "Suppression…" : "Supprimer"}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * Photos et vidéos que le moteur n’a pas pu nettoyer de leur position (#450) : une
+ * seule question pour toutes, avant de les envoyer. « Ne pas l’envoyer » a le focus,
+ * et Échap ou un clic à côté valent ce choix : rien ne part, les fichiers restent
+ * joints, et le focus revient à la zone de saisie.
+ */
+export function UncleanedFilesDialog() {
+  const question = useStore((s) => s.uncleaned);
+  const id = useId();
+  if (!question) return null;
+  const { names } = question;
+  const one = names.length === 1;
+  return (
+    <Overlay label="Fichiers non nettoyés" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h2 id={`${id}-title`}>
+              {one ? "Envoyer ce fichier quand même ?" : `Envoyer ces ${names.length} fichiers quand même ?`}
+            </h2>
+          </div>
+        </div>
+        <div className="dialog-body" id={`${id}-text`}>
+          <p>
+            {one
+              ? "Ce fichier n’a pas pu être nettoyé : il contient peut-être l’endroit où il a été pris."
+              : "Ces fichiers n’ont pas pu être nettoyés : ils contiennent peut-être l’endroit où ils ont été pris."}
+          </p>
+          <ul style={{ margin: "8px 0 0", paddingLeft: 20, overflowWrap: "anywhere" }}>
+            {names.map((name, i) => (
+              <li key={i}>{isolated(name)}</li>
+            ))}
+          </ul>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={() => answerUncleaned(false)}>
+            {one ? "Ne pas l’envoyer" : "Ne pas les envoyer"}
+          </button>
+          <button type="button" className="btn btn-danger" onClick={() => answerUncleaned(true)}>
+            Envoyer quand même
           </button>
         </div>
       </div>

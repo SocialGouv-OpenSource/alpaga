@@ -393,7 +393,12 @@ export interface OutgoingFile {
   /** Dimensions d’une image. */
   width: number | null;
   height: number | null;
+  /** L’agent a choisi de l’envoyer quand même : photo ou vidéo que le moteur n’a pas pu nettoyer de sa position (#450). */
+  sendUncleaned: boolean;
 }
+
+/** Issue d’un envoi : parti, ou retenu, sans rien envoyer, parce que le moteur n’a pas pu le nettoyer de sa position (#450). */
+export type SendOutcome = "sent" | "uncleaned";
 
 /** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
 export interface UploadProgress {
@@ -422,7 +427,7 @@ export interface Backend {
   /** Plus grande pièce jointe que le serveur accepte, en octets. */
   uploadLimit(): Promise<number>;
   /** Envoie un fichier joint dans le canal ou le fil ; l’avancée arrive par `uploadProgress`. */
-  sendFile(file: OutgoingFile, bytes: ArrayBuffer): Promise<void>;
+  sendFile(file: OutgoingFile, bytes: ArrayBuffer): Promise<SendOutcome>;
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;

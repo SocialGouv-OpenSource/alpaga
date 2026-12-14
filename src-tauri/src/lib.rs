@@ -162,7 +162,10 @@ async fn media_upload_limit(service: Service<'_>) -> Result<u64, String> {
 /// de la requête, sans passer par du JSON ; sa description, en JSON, dans
 /// l'en-tête `alpaga-upload` (la page y échappe tout caractère non ASCII).
 #[tauri::command]
-async fn media_send(service: Service<'_>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+async fn media_send(
+    service: Service<'_>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<matrix::uploads::SendOutcome, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("octets du fichier absents".into());
     };

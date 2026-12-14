@@ -78,6 +78,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Un fichier glissé depuis le Finder sur la conversation, puis une capture d'écran collée (⌘V), se joignent au message ; un fichier lâché sur la liste des canaux ne remplace pas l'app.
 - [ ] Une vidéo de plus de 20 Mio reste en rouge, « Trop volumineux », et ne part pas.
 - [ ] Une photo prise au téléphone, avec sa position, envoyée depuis Alpaga : téléchargée depuis Tchap web, elle est à l'endroit, et ses informations (sur Mac, Aperçu > Outils > Afficher l'inspecteur) ne montrent ni position ni appareil (#365).
+- [ ] Une photo brute (DNG) jointe avec un PDF : le PDF part, puis une seule question, « Envoyer ce fichier quand même ? », avec le nom du fichier. VoiceOver l’annonce comme une alerte, et le focus est sur « Ne pas l’envoyer ». Échap : rien ne part, la photo reste jointe, et le focus revient à la zone de saisie. « Envoyer quand même » : elle part (#450).
 - [ ] Un fichier SVG arrive dans Tchap web en fichier à télécharger, pas en image.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Bureau : un lien glissé depuis le navigateur et lâché sur la liste des messages s’ouvre dans le navigateur ; la fenêtre d’Alpaga ne change pas (#364).
