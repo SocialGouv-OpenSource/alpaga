@@ -13,6 +13,7 @@ import {
   scanAttachment,
 } from "./attachments";
 import type { Attachment, Message, MediaVerdict } from "./types";
+import { asciiJson, formatMib } from "./uploads";
 
 const file = (over: Partial<Attachment> = {}): Attachment => ({
   name: "fiche-premiers-pas.pdf",
@@ -143,5 +144,20 @@ describe("copier l’image", () => {
     };
     Object.defineProperty(navigator, "clipboard", { value: { write }, configurable: true });
     await expect(copyImage(() => Promise.reject(new Error("image bloquée")))).rejects.toThrow("image bloquée");
+  });
+});
+
+describe("fichiers joints", () => {
+  it("décrit le fichier en JSON ASCII, lisible tel quel par le moteur", () => {
+    const description = { name: "réunion 🦙.pdf", roomId: "!a:b", note: "ligne\nsuivante" };
+    const header = asciiJson(description);
+    expect(header).toMatch(/^[\x20-\x7e]+$/);
+    expect(JSON.parse(header)).toEqual(description);
+  });
+
+  it("dit les tailles en Mio, comme la limite du serveur", () => {
+    expect(formatMib(20 * 1024 * 1024)).toBe("20 Mio");
+    expect(formatMib(32.4 * 1024 * 1024)).toBe("32,4 Mio");
+    expect(formatMib(250 * 1024 * 1024 + 1)).toBe("250 Mio");
   });
 });

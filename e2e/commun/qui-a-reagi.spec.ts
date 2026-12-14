@@ -101,11 +101,11 @@ test("téléphone : l'appui long sur une réaction montre qui a réagi, sans la 
   test.skip(!isMobile, "sur le bureau, l'infobulle : essai précédent");
   await ouvrirDemo(page, depart);
   const { reaction } = await reactionDuMessage(page, true);
-  // Le canal s'ouvre sur ses derniers messages : la réaction est plus haut.
-  await reaction.scrollIntoViewIfNeeded();
-  const cadre = await reaction.boundingBox();
-  if (!cadre) throw new Error("réaction invisible");
-  await page.mouse.move(cadre.x + cadre.width / 2, cadre.y + cadre.height / 2);
+  // Le canal s'ouvre sur ses derniers messages : la réaction est plus haut. `hover` la
+  // fait venir, attend qu'elle ne bouge plus et qu'elle soit bien sous le doigt : un
+  // appui posé à une place mesurée pendant que la conversation glisse encore tomberait
+  // à côté, sans fenêtre (#446).
+  await reaction.hover();
   await page.mouse.down();
   const feuille = page.getByRole("dialog", { name: "Qui a réagi" });
   await expect(feuille).toBeVisible();

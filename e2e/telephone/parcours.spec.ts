@@ -39,11 +39,14 @@ async function envoyer(page: Page, ecran: Locator, saisie: string, texte: string
   await expect(champ).toHaveValue("");
 }
 
-/** Appui long sur un message : la feuille de ses actions. */
+/**
+ * Appui long sur un message : la feuille de ses actions. Le doigt se pose une fois le
+ * message immobile et bien sous lui (`hover` l'attend) : à l'ouverture, la conversation
+ * peut encore glisser vers le bas, et un appui posé à l'ancienne place du message
+ * tomberait à côté, sans feuille (#446).
+ */
 async function actionsDuMessage(page: Page, message: Locator) {
-  const cadre = await message.boundingBox();
-  if (!cadre) throw new Error("message invisible");
-  await page.mouse.move(cadre.x + 30, cadre.y + 10);
+  await message.hover({ position: { x: 30, y: 10 } });
   await page.mouse.down();
   const feuille = page.getByRole("dialog", { name: "Actions du message" });
   await expect(feuille).toBeVisible();

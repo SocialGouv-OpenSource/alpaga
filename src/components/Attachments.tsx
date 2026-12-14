@@ -28,6 +28,7 @@ import {
   useStore,
   type Viewing,
 } from "../lib/store";
+import { setDarkScreen } from "../lib/theme";
 import type { Attachment, Message } from "../lib/types";
 import { KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
@@ -235,6 +236,11 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
   const shell = useRef<HTMLDivElement>(null);
   useDialogFocus(shell, closeModal);
   useViewerGestures(shell, closeModal, IS_MOBILE);
+  // Téléphone : l’heure et les icônes des barres du système en clair sur le noir (#336).
+  useEffect(() => {
+    setDarkScreen(true);
+    return () => setDarkScreen(false);
+  }, []);
   // La vignette, déjà dans le cache, en attendant l’image entière.
   const [full, setFull] = useState(false);
   const download = useDownload(eventId);

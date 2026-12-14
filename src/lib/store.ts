@@ -1,6 +1,7 @@
 // État de l'application et actions. Un seul magasin, lu avec useStore().
 
 import { useSyncExternalStore } from "react";
+import { takeCameraPhotos } from "../mobile/camera";
 import { forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
@@ -9,6 +10,7 @@ import { isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
 import { createTauriBackend } from "./tauri";
+import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploads";
 import type {
   Account,
   Attachment,
@@ -193,6 +195,10 @@ export interface State {
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
+  /** Fichiers joints de chaque zone de saisie, avant et pendant leur envoi. */
+  composerFiles: Record<string, ComposerFile[]>;
+  /** Plus grande pièce jointe que le serveur accepte, en octets ; lue une fois. */
+  uploadLimit: number | null;
   /** Droits de suppression par canal, lus à son ouverture. */
   rights: Record<string, RoomRights>;
   /** Mentions choisies dans la liste, par zone de saisie : liens et notifications à l’envoi. */
@@ -348,6 +354,8 @@ let state: State = {
   deleting: null,
   viewing: null,
   downloaded: {},
+  composerFiles: {},
+  uploadLimit: null,
   rights: {},
   mentionRefs: {},
   mentionable: {},
@@ -657,6 +665,8 @@ function emptyAccount(): Partial<State> {
     deleting: null,
     viewing: null,
     downloaded: {},
+    composerFiles: {},
+    uploadLimit: null,
     rights: {},
     mentionRefs: {},
     mentionable: {},
@@ -674,6 +684,7 @@ function emptyAccount(): Partial<State> {
 /** Ce que le module tient de la session : listes à relire, demandes et minuteries en attente. */
 function forgetAccount() {
   forgetVerdicts();
+  forgetComposerFiles();
   resetSaved();
   resetDrafts();
   resetThreads();
@@ -789,6 +800,7 @@ async function bind() {
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
     notice: notify,
+    uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
   });
 }
 
@@ -1120,11 +1132,15 @@ const setMentionRefs = (key: string, refs: MentionRef[]) =>
 
 export async function send(roomId: string, threadRoot: string | null, body: string) {
   const text = body.trim();
-  if (!text) return;
   const key = tlKey(roomId, threadRoot);
+  const files = (state.composerFiles[key] ?? []).some((f) => f.state === "ready");
+  if (!text && !files) return;
   const refs = state.mentionRefs[key] ?? [];
   setDraft(key, "");
   setMentionRefs(key, []);
+  // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
+  if (files) await sendComposerFiles(key, roomId, threadRoot);
+  if (!text) return;
   const { markdown, mentions } = withMentions(text, refs);
   try {
     await backend.sendMessage(roomId, threadRoot, markdown, mentions);
@@ -1134,6 +1150,130 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     setDraft(key, text);
     setMentionRefs(key, refs);
     notify(`Message non envoyé : ${errorText(e)}`);
+  }
+}
+
+// ---------------------------------------------------------------- fichiers joints (#146)
+
+/** Fichier joint à une zone de saisie, en mémoire seulement. */
+export interface ComposerFile {
+  id: string;
+  file: File;
+  /** Aperçu d’une image (adresse blob:), rendu à la mémoire quand la carte part. */
+  preview: string | null;
+  width: number | null;
+  height: number | null;
+  /** Prêt, en cours d’envoi, ou refusé : trop volumineux, ou refusé à l’envoi. */
+  state: "ready" | "sending" | "error";
+  percent: number;
+  error: string | null;
+  /** Précision de l’erreur, en infobulle. */
+  errorTitle: string | null;
+}
+
+let attachedCount = 0;
+
+/** Lit une fois la limite du serveur ; sans elle, le moteur refusera ce qui la dépasse. */
+export async function loadUploadLimit(): Promise<number | null> {
+  if (state.uploadLimit === null) {
+    try {
+      setState({ uploadLimit: await backend.uploadLimit() });
+    } catch {
+      // Le moteur compare de toute façon chaque fichier à la limite.
+    }
+  }
+  return state.uploadLimit;
+}
+
+/** La limite du serveur, relue si elle manque encore ; sans elle, le plafond de repli. */
+async function uploadLimitOrFallback(): Promise<number> {
+  return (await loadUploadLimit()) ?? FALLBACK_UPLOAD_LIMIT;
+}
+
+/** Fichier refusé avant d’être lu : sa taille dépasse la limite. */
+const tooBig = (size: number, limit: number): Pick<ComposerFile, "state" | "error" | "errorTitle"> => ({
+  state: "error",
+  error: `Trop volumineux : ${formatMib(size)}`,
+  errorTitle: `${formatMib(limit)} au plus par fichier`,
+});
+
+const setComposerFiles = (key: string, files: ComposerFile[]) =>
+  setState({ composerFiles: { ...state.composerFiles, [key]: files } });
+
+function updateComposerFile(id: string, change: Partial<ComposerFile>) {
+  for (const [key, files] of Object.entries(state.composerFiles)) {
+    if (files.some((f) => f.id === id)) setComposerFiles(key, files.map((f) => (f.id === id ? { ...f, ...change } : f)));
+  }
+}
+
+/** Dimensions d’une image, ou null si la WebView ne sait pas la lire. */
+async function imageSize(file: File): Promise<{ width: number; height: number } | null> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const size = { width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    return size;
+  } catch {
+    return null;
+  }
+}
+
+/** Joint des fichiers à une zone de saisie : trombone, glisser-déposer ou image collée. */
+export async function attachFiles(key: string, files: File[]) {
+  if (!files.length) return;
+  const limit = await uploadLimitOrFallback();
+  // Android : une photo prise passe en mémoire, et le téléphone n’en garde rien (#383).
+  const picked = await takeCameraPhotos(files, limit);
+  const added = await Promise.all(
+    picked.map(async (file): Promise<ComposerFile> => {
+      const refused = file.size > limit;
+      const size = !refused && PREVIEWABLE.has(file.type) ? await imageSize(file) : null;
+      return {
+        id: `fichier-${++attachedCount}`,
+        file,
+        preview: size ? URL.createObjectURL(file) : null,
+        width: size?.width ?? null,
+        height: size?.height ?? null,
+        percent: 0,
+        ...(refused ? tooBig(file.size, limit) : { state: "ready" as const, error: null, errorTitle: null }),
+      };
+    }),
+  );
+  setComposerFiles(key, [...(state.composerFiles[key] ?? []), ...added]);
+}
+
+export function removeComposerFile(key: string, id: string) {
+  const files = state.composerFiles[key] ?? [];
+  const gone = files.find((f) => f.id === id);
+  if (gone?.preview) URL.revokeObjectURL(gone.preview);
+  setComposerFiles(key, files.filter((f) => f.id !== id));
+}
+
+/** Déconnexion, changement de moteur : rien ne reste des fichiers joints. */
+function forgetComposerFiles() {
+  for (const files of Object.values(state.composerFiles)) {
+    for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview);
+  }
+}
+
+/** Envoie les fichiers prêts, un par un. Un fichier envoyé quitte la zone de
+ * saisie ; un fichier refusé y reste, en rouge, et ne part pas. */
+async function sendComposerFiles(key: string, roomId: string, threadRoot: string | null) {
+  for (const f of (state.composerFiles[key] ?? []).filter((f) => f.state === "ready")) {
+    // Contrôlé avant de lire le fichier en mémoire : la limite a pu arriver depuis.
+    const limit = await uploadLimitOrFallback();
+    if (f.file.size > limit) {
+      updateComposerFile(f.id, tooBig(f.file.size, limit));
+      continue;
+    }
+    updateComposerFile(f.id, { state: "sending", percent: 0 });
+    try {
+      const file = { id: f.id, roomId, threadRoot, name: fileName(f.file), mimetype: f.file.type, width: f.width, height: f.height };
+      await backend.sendFile(file, await f.file.arrayBuffer());
+      removeComposerFile(key, f.id);
+    } catch (e) {
+      updateComposerFile(f.id, { state: "error", error: "Refusé à l’envoi", errorTitle: errorText(e) });
+    }
   }
 }
 

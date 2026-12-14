@@ -25,7 +25,7 @@ mod storage;
 #[cfg(test)]
 mod typographie_tests;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use matrix::{MatrixService, compose::OutgoingMentions};
 use model::{Account, BrowseItem, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate, SessionState};
@@ -152,6 +152,29 @@ async fn media_image(service: Service<'_>, event_id: String) -> Result<tauri::ip
 #[tauri::command]
 async fn media_save(service: Service<'_>, event_id: String) -> Result<String, String> {
     service.inner().clone().media_save(event_id).await.map_err(fail)
+}
+
+/// Plus grande pièce jointe que le serveur accepte, en octets.
+#[tauri::command]
+async fn media_upload_limit(service: Service<'_>) -> Result<u64, String> {
+    service.upload_limit().await.map_err(fail)
+}
+
+/// Envoie un fichier joint (#146). Ses octets arrivent tels quels dans le corps
+/// de la requête, sans passer par du JSON ; sa description, en JSON, dans
+/// l'en-tête `alpaga-upload` (la page y échappe tout caractère non ASCII).
+#[tauri::command]
+async fn media_send(service: Service<'_>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("octets du fichier absents".into());
+    };
+    let upload = request
+        .headers()
+        .get("alpaga-upload")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| serde_json::from_str(value).ok())
+        .ok_or("description du fichier absente")?;
+    service.inner().clone().send_file(upload, bytes.clone()).await.map_err(fail)
 }
 
 /// Montre dans son dossier le fichier enregistré pour ce message. L'appel attend
@@ -561,6 +584,13 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
                 window.state::<Arc<Alerts>>().closed_to_background();
+                advance_read_markers(window.app_handle());
+            }
+            // Téléphone : en arrière-plan (Android onPause, iOS), le canal
+            // ouvert est lu jusqu'ici (#390).
+            #[cfg(mobile)]
+            if let tauri::WindowEvent::Suspended = event {
+                advance_read_markers(window.app_handle());
             }
             // iPhone : en arrière-plan, ce qui précède est vu ; les messages
             // suivants attendent un réveil (`refresh.rs`).
@@ -593,6 +623,8 @@ pub fn run() {
             media_export,
             media_share,
             media_reveal,
+            media_upload_limit,
+            media_send,
             mark_read,
             pin_link,
             set_pinned,
@@ -640,6 +672,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")
         .run(|_app, _event| {
+            // En quittant Alpaga, le canal ouvert est lu jusqu'ici (#390) : deux
+            // secondes au plus, pour ne pas retenir la sortie sans réseau.
+            if let tauri::RunEvent::Exit = _event {
+                let service = _app.state::<Arc<MatrixService>>().inner().clone();
+                tauri::async_runtime::block_on(async move {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
+                });
+            }
             // Mac : un clic sur l'icône du Dock rouvre la fenêtre fermée.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
@@ -662,6 +702,12 @@ pub fn run() {
                 _ => {}
             }
         });
+}
+
+/// Les canaux ouverts : leur dernière position lue avance (#390), sans attendre.
+fn advance_read_markers(app: &AppHandle) {
+    let service = app.state::<Arc<MatrixService>>().inner().clone();
+    tauri::async_runtime::spawn(async move { service.advance_read_markers().await });
 }
 
 /// Android : fenêtre principale recréée pour une activité ouverte alors que le
