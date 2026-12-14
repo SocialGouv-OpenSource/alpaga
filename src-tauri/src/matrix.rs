@@ -95,6 +95,8 @@ use crate::{
     storage::{self, StoredSession},
 };
 
+#[cfg(test)]
+mod alerts_tests;
 pub(crate) mod compose;
 pub(crate) mod edits;
 mod host;
@@ -588,6 +590,34 @@ impl MatrixService {
         let sync = self.active.lock().await.as_ref().map(|active| active.sync.clone());
         if let Some(sync) = sync {
             sync.start().await;
+        }
+    }
+
+    /// iPhone, réveil en arrière-plan (`refresh.rs`) : la synchronisation
+    /// reprend quelques secondes, le temps de recevoir et de signaler les
+    /// nouveaux messages. iOS accorde une trentaine de secondes.
+    #[cfg(target_os = "ios")]
+    pub async fn catch_up(&self) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        if let Some(alerts) = &self.alerts {
+            alerts.set_catching_up(true);
+        }
+        // App lancée par le réveil : la session se restaure d'abord.
+        let sync = loop {
+            if let Some(active) = self.active.lock().await.as_ref() {
+                break Some(active.sync.clone());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break None;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        };
+        if let Some(sync) = sync {
+            sync.start().await;
+            tokio::time::sleep_until(deadline).await;
+        }
+        if let Some(alerts) = &self.alerts {
+            alerts.caught_up();
         }
     }
 

@@ -9,7 +9,6 @@ import {
   canEdit,
   copyMessageLink,
   copyMessageText,
-  react,
   savedKey,
   setPinned,
   setState,
@@ -18,6 +17,7 @@ import {
   toggleSaved,
   useStore,
 } from "../lib/store";
+import { reactionLabel, toggleReaction } from "../lib/reactions";
 import type { Message } from "../lib/types";
 import { buildRows, byDay } from "../lib/rows";
 import { openSheet } from "../mobile/nav";
@@ -33,9 +33,10 @@ import {
   IconPen,
   IconPin,
   IconReply,
-  IconThumb,
+  IconSmile,
   IconTrash,
 } from "./icons";
+import { QuickReactions, ReactButton } from "./Reactions";
 import { LinkCards } from "./Suite";
 import { Avatar, useMenu } from "./ui";
 
@@ -264,13 +265,15 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   const canAct = !!m.eventId && m.kind !== "redacted";
   const editingThis = useStore((s) => !!m.eventId && s.editing[tlKey(roomId, threadRoot)]?.eventId === m.eventId);
   const menu = useMenu();
+  /** Sélecteur d’emoji ouvert pour réagir (#299) : la barre reste visible, comme pour le menu. */
+  const [picking, setPicking] = useState(false);
   const classes = [
     "msg",
     grouped && "grouped",
     m.highlighted && "highlight",
     m.sendState === "sending" && "pending",
     editingThis && "editing",
-    menu.open && "menu-open",
+    (menu.open || picking) && "menu-open",
   ]
     .filter(Boolean)
     .join(" ");
@@ -282,14 +285,28 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             key={r.key}
             type="button"
             className={`reaction${r.mine ? " mine" : ""}`}
+            aria-label={reactionLabel(r.key, r.count, r.mine)}
             title={r.mine ? "Retirer votre réaction" : "Ajouter cette réaction"}
             aria-pressed={r.mine}
-            onClick={() => react(roomId, threadRoot, m, r.key)}
+            onClick={() => toggleReaction(roomId, threadRoot, m, r.key)}
           >
-            <span>{r.key}</span>
-            {r.count}
+            <span aria-hidden="true">{r.key}</span>
+            <span aria-hidden="true">{r.count}</span>
           </button>
         ))}
+        {canAct && !IS_MOBILE && (
+          <ReactButton
+            roomId={roomId}
+            threadRoot={threadRoot}
+            m={m}
+            label="Ajouter une réaction"
+            className="reaction reaction-add"
+            onOpen={setPicking}
+          >
+            <IconSmile size={14} />
+            <span aria-hidden="true">+</span>
+          </ReactButton>
+        )}
       </div>
     ) : null;
   const threadLink =
@@ -377,15 +394,11 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
       )}
       {canAct && (
         <div className="acts">
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="J’approuve"
-            title="J’approuve"
-            onClick={() => react(roomId, threadRoot, m)}
-          >
-            <IconThumb />
-          </button>
+          <QuickReactions roomId={roomId} threadRoot={threadRoot} m={m} />
+          <ReactButton roomId={roomId} threadRoot={threadRoot} m={m} label="Réagir" className="icon-btn" onOpen={setPicking}>
+            <IconSmile />
+          </ReactButton>
+          <span className="acts-sep" aria-hidden="true" />
           {onOpenThread && (
             <button
               type="button"

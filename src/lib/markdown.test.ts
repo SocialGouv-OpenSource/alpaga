@@ -81,6 +81,11 @@ describe("messages piégés : le temps de calcul", () => {
   // de 7 essais : une machine chargée en ralentit certains, rarement tous. Une borne
   // de 200 ms seule échouait à tort sur un Mac chargé (239 ms, #212), et laissait
   // passer une forme devenue quadratique tant qu'elle restait en dessous.
+  //
+  // Sur les runners partagés de la CI, le rapport dépassait encore la borne de temps
+  // en temps, sans que le code y soit pour rien (5,43 puis 11,11 pour une borne de 4,
+  // #282). La mesure est donc refaite, 5 fois au plus, tant qu'il la dépasse : un vrai
+  // retour en arrière la dépasse à chaque fois.
   const LONG = 10_000;
   const COURT = LONG / 16;
   /** `motif` répété, sur moins de `n` caractères. */
@@ -116,8 +121,11 @@ describe("messages piégés : le temps de calcul", () => {
     const court = forme(COURT);
     expect(long.length).toBeLessThanOrEqual(LONG);
     lire(long, 1);
-    // Au moins 2 ms par mesure : en dessous, l'horloge et les appels pèsent trop.
-    const fois = Math.ceil(2 / Math.max(lire(long, 1), 0.001));
+    // Au moins 5 ms par mesure : en dessous, l'horloge, les appels et les à-coups d'une
+    // machine partagée pèsent trop. Le nombre de lectures se règle sur la plus rapide
+    // de 3 : une seule lecture lente le ferait trop petit.
+    const unique = Math.min(lire(long, 1), lire(long, 1), lire(long, 1));
+    const fois = Math.ceil(5 / Math.max(unique, 0.001));
     lire(court, 16 * fois);
     let tLong = Infinity;
     let tCourts = Infinity;
@@ -128,6 +136,25 @@ describe("messages piégés : le temps de calcul", () => {
     return { rapport: tLong / tCourts, long: tLong / fois };
   }
 
+  /** Rapports mesurés, jusqu'au premier sous la borne (5 au plus), et meilleur temps long. */
+  function sousLaBorne(forme: (n: number) => string, borne: number): { rapports: number[]; long: number } {
+    const rapports: number[] = [];
+    let long = Infinity;
+    for (let tour = 0; tour < 5; tour++) {
+      const mesure = croissance(forme);
+      rapports.push(mesure.rapport);
+      long = Math.min(long, mesure.long);
+      if (mesure.rapport < borne) break;
+    }
+    return { rapports, long };
+  }
+
+  /** Le meilleur rapport, sous la borne, avec tous les rapports mesurés en cas d'échec. */
+  function attendreSous(rapports: number[], borne: number) {
+    const lus = rapports.map((r) => r.toFixed(2).replace(".", ",")).join(" ; ");
+    expect(Math.min(...rapports), `rapports mesurés : ${lus}`).toBeLessThan(borne);
+  }
+
   // Le cube de la longueur donnerait un rapport de 256 : la borne de 64 sépare le carré
   // (16) du cube, et celle de 4 la longueur (1) du carré. Une seconde au plafond laisse
   // une marge large : les formes les plus lentes y prennent moins de 100 ms sur un Mac
@@ -135,8 +162,8 @@ describe("messages piégés : le temps de calcul", () => {
   it.each(formes.filter(([, , carre]) => !carre))(
     "%s : temps qui croît comme la longueur",
     (_, forme) => {
-      const { rapport, long } = croissance(forme);
-      expect(rapport).toBeLessThan(4);
+      const { rapports, long } = sousLaBorne(forme, 4);
+      attendreSous(rapports, 4);
       expect(long).toBeLessThan(1000);
     },
     30_000,
@@ -146,8 +173,8 @@ describe("messages piégés : le temps de calcul", () => {
   it.each(formes.filter(([, , carre]) => carre))(
     "%s : pas pire que le carré de la longueur, et moins d'une seconde",
     (_, forme) => {
-      const { rapport, long } = croissance(forme);
-      expect(rapport).toBeLessThan(64);
+      const { rapports, long } = sousLaBorne(forme, 64);
+      attendreSous(rapports, 64);
       expect(long).toBeLessThan(1000);
     },
     30_000,
