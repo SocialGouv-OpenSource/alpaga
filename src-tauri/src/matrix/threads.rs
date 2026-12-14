@@ -295,7 +295,11 @@ impl MatrixService {
             return (name, avatar);
         }
         let member = room.get_member_no_sync(user).await.ok().flatten();
-        let member_name = member.as_ref().and_then(|m| m.display_name()).filter(|n| !n.is_empty()).map(str::to_owned);
+        let member_name = member
+            .as_ref()
+            .and_then(|m| m.display_name())
+            .filter(|n| crate::notifications::readable(n))
+            .map(str::to_owned);
         let member_avatar = member.as_ref().and_then(|m| m.avatar_url()).map(|url| url.to_string());
         if let Some(name) = &member_name {
             self.names.lock().unwrap().insert(user.to_string(), name.clone());

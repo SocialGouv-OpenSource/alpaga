@@ -90,6 +90,22 @@ describe("qui a réagi (#300)", () => {
     expect(reactorsText(reaction({ count: 3, mine: true }), ME)).toBe("Vous et 2\u00a0autres avez réagi avec 👍");
   });
 
+  it("noms de droite à gauche ou piégés : isolés, sans contrôles (#379)", () => {
+    const salma = { ...person("سلمى"), userId: "@salma:exemple.fr" };
+    const piege = { ...person("\u202Eeiluj\u2069"), userId: "@piege:exemple.fr" };
+    const vide = { ...person("\u200F\u2067"), userId: "@vide:exemple.fr" };
+    // L’arabe garde ses lettres, isolé : « et vous » reste à sa place.
+    expect(reactorsText(reaction({ count: 2, mine: true, senders: [salma] }), ME)).toBe(
+      "\u2068سلمى\u2069 et vous avez réagi avec 👍",
+    );
+    // Le forçage de droite à gauche et le U+2069 caché sont retirés : le reste ne bouge pas.
+    expect(reactorsText(reaction({ count: 2, senders: [piege, marie] }), ME)).toBe(
+      "Eiluj et Marie Lefèvre ont réagi avec 👍",
+    );
+    // Fait seulement de contrôles : l’identifiant.
+    expect(reactorsText(reaction({ senders: [vide] }), ME)).toBe("@vide:exemple.fr a réagi avec 👍");
+  });
+
   it("sans session, personne n’est « vous »", () => {
     expect(reactorsText(reaction({ count: 2, senders: [vous, marie] }), null)).toBe(
       "Vous Même et Marie Lefèvre ont réagi avec 👍",
