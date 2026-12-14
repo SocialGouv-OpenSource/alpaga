@@ -141,6 +141,10 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Tab suit le même ordre que sur Mac avec la navigation au clavier, et le contour du focus se voit.
 - [ ] Zoom : Ctrl +, Ctrl − et Ctrl 0, avec les mêmes attentes que sur Mac (#161).
 - [ ] Contraste élevé de Windows (Paramètres > Accessibilité > Thèmes de contraste) : le texte, les bords des boutons et des champs, les pastilles et le focus restent visibles.
+- [ ] Liste des messages, un seul arrêt de Tab (#133) :
+  - en mode navigation, Tab n’atteint que les contrôles du message choisi ; les touches B (boutons) et K (liens), et la liste NVDA + F7, trouvent ceux de tous les messages ;
+  - en lecture continue, noter si le texte d’un message est lu deux fois : d’abord comme nom du message, puis comme contenu. Si oui, ouvrir un ticket sous #30 : le nom pourrait se limiter à l’auteur et à l’heure, avec le texte en description.
+- [ ] Poignée du panneau de droite (#344) : noter s’il faut passer en mode formulaire (NVDA + Espace) pour que ← et → règlent la largeur. Si oui, le dire dans l’aide de la poignée.
 
 ## VoiceOver sur iPhone (build de test)
 
