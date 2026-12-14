@@ -54,13 +54,12 @@
   --accent-line: #b6a1e6;
   --primary-disabled: #c5b5ea;
   --primary-disabled-text: #fff;
-  /* Boutons d'action : le bleu d'avant, pour le moment (choix de l'utilisateur,
-     2026-12-13). Le violet reste pour ce qui est sélectionné, les liens et le focus.
-     Pour revenir au violet : --btn: var(--primary), etc. */
-  --btn: #2b5cd6;
-  --btn-hover: #1d45a8;
-  --btn-disabled: #9fb4e6;
-  --btn-disabled-text: #fff;
+  /* Boutons d'action : le violet de l'accent, en clair comme en sombre (choix de
+     l'utilisateur, #121). Texte blanc à 6,3:1 en clair, 5,1:1 en sombre. */
+  --btn: var(--primary);
+  --btn-hover: var(--primary-dark);
+  --btn-disabled: var(--primary-disabled);
+  --btn-disabled-text: var(--primary-disabled-text);
   --selected: #f6f3fd;
   --selected-line: #d3c6f2;
   /* Texte d’accent : compteurs, erreurs. */
@@ -141,10 +140,6 @@
   --accent-line: #5f47a8;
   --primary-disabled: #3a3160;
   --primary-disabled-text: #9a90b8;
-  --btn: #3a6be3;
-  --btn-hover: #2b5cd6;
-  --btn-disabled: #2c3c5e;
-  --btn-disabled-text: #8d9ab3;
   --selected: #221e38;
   --selected-line: #4a3c85;
 }
@@ -2926,7 +2921,8 @@ button.head-members.on {
 .head-visio button:hover {
   background: var(--btn-hover);
 }
-/* Sur le bleu du bouton, un anneau blanc à l'intérieur (le violet ne ressortirait pas). */
+/* Sur le violet du bouton, un anneau blanc à l'intérieur : celui du focus, violet
+   lui aussi, ne ressortirait pas. */
 .head-visio button:focus-visible {
   outline: 2px solid #fff;
   outline-offset: -4px;

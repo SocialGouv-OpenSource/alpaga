@@ -20,6 +20,7 @@ import {
 } from "../lib/store";
 import type { Message } from "../lib/types";
 import { buildRows, byDay } from "../lib/rows";
+import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import {
@@ -358,6 +359,22 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
           </div>
         )}
       </div>
+      {IS_MOBILE && (
+        // Les actions du message sans appui long (#197) : pour le clavier, et pour
+        // VoiceOver et TalkBack, qui l'annoncent après le texte. Invisible au doigt.
+        <button
+          type="button"
+          className="m-msg-more"
+          aria-label="Plus d’actions"
+          aria-haspopup="dialog"
+          onClick={(e) => {
+            e.currentTarget.closest(".msg")?.classList.add("pressed");
+            openSheet({ kind: "message", roomId, threadRoot, messageId: m.id });
+          }}
+        >
+          <IconMore />
+        </button>
+      )}
       {canAct && (
         <div className="acts">
           <button

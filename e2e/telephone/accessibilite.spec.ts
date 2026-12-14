@@ -109,6 +109,33 @@ test("actions d'un message, à l'appui long : fenêtre nommée, focus dedans, An
   await expect(feuille).toBeHidden();
 });
 
+test("actions d'un message sans appui long : « Plus d'actions », pour le clavier et les lecteurs d'écran (#197)", async ({
+  page,
+  depart,
+  suivant,
+  precedent,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirGeneral(page);
+  const bouton = canal.locator(".msg[data-id]").last().getByRole("button", { name: "Plus d’actions" });
+  // Dans l'arbre accessible, lu après le texte du message ; invisible au doigt.
+  await expect(bouton).toBeAttached();
+  expect((await bouton.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
+  // Le clavier y arrive (Tab, ou ⌥ Tab dans WebKit), et le bouton se montre.
+  await bouton.focus();
+  await page.keyboard.press(precedent);
+  await page.keyboard.press(suivant);
+  await expect(bouton).toBeFocused();
+  expect((await bouton.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(40);
+  await page.keyboard.press("Enter");
+  const feuille = page.getByRole("dialog", { name: "Actions du message" });
+  await expect(feuille).toBeVisible();
+  expect(await focusDans(feuille), `le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(feuille).toBeHidden();
+  await expect(bouton).toBeFocused();
+});
+
 test.describe("écrans et titres (#170)", () => {
   test("l'écran recouvert par un canal n'est plus lu ni atteint", async ({ page, depart }) => {
     await ouvrirDemo(page, depart);
