@@ -67,3 +67,37 @@ test("sélecteur d'emoji : un clic sur un emoji l'insère à la place du curseur
   await expect(selecteur).toBeHidden();
   await expect(saisie).toHaveValue("a😀b");
 });
+
+test("codes :nom: : suggestions pendant la frappe, et un code complet devient son emoji (#286)", async ({ page, depart, isMobile }) => {
+  await ouvrirDemo(page, depart);
+  const { saisie } = await saisieDeGeneral(page, isMobile);
+  await page.keyboard.type("Bravo :pou");
+  const liste = page.getByRole("listbox", { name: "Emojis" });
+  const premier = liste.getByRole("option").first();
+  await expect(premier).toHaveAccessibleName(/^pouce vers le haut/i);
+  await expect(saisie).toHaveAttribute("aria-expanded", "true");
+  if (isMobile) await premier.tap();
+  else await page.keyboard.press("Enter");
+  await expect(liste).toBeHidden();
+  await expect(saisie).toHaveValue("Bravo 👍 ");
+
+  // Un code complet devient son emoji au deux-points final, une fois la liste chargée.
+  await page.keyboard.type("et :+1");
+  await expect(liste).toBeVisible();
+  await page.keyboard.type(": merci");
+  await expect(saisie).toHaveValue("Bravo 👍 et 👍 merci");
+
+  // Ni dans une heure ni dans une adresse.
+  await page.keyboard.type(" à 10:30 sur https://exemple.fr");
+  await expect(liste).toBeHidden();
+  await expect(saisie).toHaveValue("Bravo 👍 et 👍 merci à 10:30 sur https://exemple.fr");
+  if (!isMobile) {
+    // Échap ferme la liste, qui ne revient qu'avec un autre code.
+    await page.keyboard.type(" :coe");
+    await expect(liste).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(liste).toBeHidden();
+    await page.keyboard.type("u");
+    await expect(liste).toBeHidden();
+  }
+});

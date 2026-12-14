@@ -2,7 +2,7 @@
 
 import type { CompactEmoji } from "emojibase";
 import { describe, expect, it } from "vitest";
-import { buildEmoji, searchEmoji, searchFold, versionSamples } from "./emoji";
+import { buildEmoji, emojiCodeBefore, emojiQuery, searchEmoji, searchFold, versionSamples } from "./emoji";
 
 const data: CompactEmoji[] = [
   { group: 1, hexcode: "1F44E", label: "pouce vers le bas", order: 360, tags: ["-1", "bas", "non"], unicode: "👎" },
@@ -61,6 +61,11 @@ describe("searchEmoji", () => {
     expect(found("licorne")).toEqual([]);
   });
 
+  it("à égalité, les récents et les courants d’abord", () => {
+    expect(searchEmoji(all, "pouce", 135, ["👎"]).map((e) => e.unicode)).toEqual(["👎", "👍", "🤏"]);
+    expect(searchEmoji(all, "pouce", 135, ["🤏", "👎"]).map((e) => e.unicode)).toEqual(["🤏", "👎", "👍"]);
+  });
+
   it("à égalité, les plus anciens d’abord : 🤏 (Emoji 12) après 👍 (Emoji 0.6)", () => {
     expect(found("pouce").indexOf("🤏")).toBeGreaterThan(found("pouce").indexOf("👍"));
     expect(found("pouce et")).toEqual(["🤏"]);
@@ -88,5 +93,38 @@ describe("versionSamples", () => {
     const samples = new Map(versionSamples(all, byVersion));
     expect(samples.get(11)?.[0]).toBe("🥰");
     expect([...samples.values()].flat()).not.toContain("♟️");
+  });
+});
+
+describe("emojiQuery", () => {
+  it("un deux-points en début de mot, puis deux lettres au moins", () => {
+    expect(emojiQuery("Bravo :pou", 10)).toEqual({ start: 6, query: "pou" });
+    expect(emojiQuery(":+1", 3)).toEqual({ start: 0, query: "+1" });
+    expect(emojiQuery("(:smile", 7)).toEqual({ start: 1, query: "smile" });
+    expect(emojiQuery("Bravo :p", 8)).toBeNull();
+  });
+
+  it("jamais dans une heure, une adresse, un mot ou du code, ni après un blanc", () => {
+    expect(emojiQuery("à 10:30", 7)).toBeNull();
+    expect(emojiQuery("https://exemple.fr", 10)).toBeNull();
+    expect(emojiQuery("note:po", 7)).toBeNull();
+    expect(emojiQuery("`a :po", 6)).toBeNull();
+    expect(emojiQuery("Bravo :pou ce", 13)).toBeNull();
+  });
+});
+
+describe("emojiCodeBefore", () => {
+  const all = buildEmoji(data, codes, versions);
+
+  it("un code connu, tapé jusqu’au deux-points final, en majuscules aussi", () => {
+    expect(emojiCodeBefore("Bravo :thumbsup:", 16, all)).toEqual({ start: 6, emoji: expect.objectContaining({ unicode: "👍" }) });
+    expect(emojiCodeBefore(":+1:", 4, all)?.emoji.unicode).toBe("👍");
+    expect(emojiCodeBefore(":HEART:", 7, all)?.emoji.unicode).toBe("❤️");
+  });
+
+  it("rien pour un code inconnu, collé à un mot ou dans du code", () => {
+    expect(emojiCodeBefore(":licorne:", 9, all)).toBeNull();
+    expect(emojiCodeBefore("a:heart:", 8, all)).toBeNull();
+    expect(emojiCodeBefore("` :heart:", 9, all)).toBeNull();
   });
 });
