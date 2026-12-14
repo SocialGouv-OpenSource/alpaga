@@ -1842,12 +1842,10 @@ button.head-members.on {
   width: auto;
   user-select: none;
 }
-.empty-art.coucou {
-  height: 80px;
-}
 /* En sombre, le trait foncé de la mascotte se perd sur le fond (le « ? », les notes, la
    vapeur du café) : liseré clair tout autour, comme un autocollant. */
-:root[data-theme="dark"] .empty-art {
+:root[data-theme="dark"] .empty-art,
+:root[data-theme="dark"] .welcome-peek {
   filter: drop-shadow(2px 0 0 #f4f1fa) drop-shadow(-2px 0 0 #f4f1fa) drop-shadow(0 2px 0 #f4f1fa)
     drop-shadow(0 -2px 0 #f4f1fa);
 }
@@ -2450,12 +2448,13 @@ button.head-members.on {
   border-color: transparent;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
 }
-/* La mascotte se penche : le rebord dessiné sous ses pattes se pose sur le bord haut de la carte. */
+/* La mascotte se penche : le rebord dessiné sous ses pattes se pose sur le bord haut de la carte.
+   L'image est carrée, avec des marges transparentes : le dessin fait 128 px de large. */
 .welcome-peek {
   position: absolute;
-  top: -83px;
-  right: 40px;
-  width: 132px;
+  top: -109px;
+  right: 30px;
+  width: 152px;
   height: auto;
   pointer-events: none;
   user-select: none;
