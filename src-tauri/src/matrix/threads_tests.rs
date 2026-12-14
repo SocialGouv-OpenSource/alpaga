@@ -1,10 +1,14 @@
 //! « Mes fils » (#113) : les fils où l'utilisateur a participé, demandés au
 //! serveur salon par salon, lus ou non lus d'après les accusés de lecture,
 //! puis rafraîchis après une réponse ; et l'accusé de lecture envoyé quand on
-//! lit un canal. Sur le banc d'essai de `session_tests` : faux serveur Matrix,
-//! faux hôte, sans réseau.
+//! lit un canal. Le nombre de réponses sous les racines d'un canal (#288).
+//! Sur le banc d'essai de `session_tests` : faux serveur Matrix, faux hôte,
+//! sans réseau.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use matrix_sdk::{
     config::SyncSettings,
@@ -92,6 +96,12 @@ fn thread_root(root: &str, body: &str, count: u32, reply: &str, reply_sender: &s
 
 /// Une session ouverte sur le faux serveur, avec le salon synchronisé.
 async fn session_with_room(server: &MatrixMockServer) -> Bench {
+    session_synced(server, sync_response()).await
+}
+
+/// Une session ouverte sur le faux serveur, après une synchronisation qui
+/// renvoie `sync`.
+async fn session_synced(server: &MatrixMockServer, sync: Value) -> Bench {
     server.mock_versions().ok().mount().await;
     server.mock_room_state_encryption().plain().mount().await;
     let bench = Bench::new();
@@ -105,7 +115,7 @@ async fn session_with_room(server: &MatrixMockServer) -> Bench {
     let client = bench.service.client().await.unwrap();
     let _sync = Mock::given(method("GET"))
         .and(path("/_matrix/client/v3/sync"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(sync_response()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sync))
         .mount_as_scoped(server.server())
         .await;
     client.sync_once(SyncSettings::default()).await.unwrap();
@@ -243,4 +253,178 @@ async fn accuse_de_lecture_du_canal() {
     assert_eq!(receipts.len(), 1, "{receipts:?}");
     let event = receipts[0].rsplit('/').next().unwrap_or_default();
     assert!(event == LATEST || event == LATEST.replacen('$', "%24", 1), "{receipts:?}");
+}
+
+/// Racine envoyée avec le résumé de son fil (7 réponses), dont le SDK n'a vu
+/// passer qu'une réponse.
+const ROOT_BUNDLED: &str = "$racine-resumee";
+/// Racine dont le SDK a vu 2 réponses ; la liste des fils du serveur en compte 4.
+const ROOT_LISTED: &str = "$racine-listee";
+/// Racine dont le SDK a vu 3 réponses ; la liste du serveur, en retard, en
+/// compte 1.
+const ROOT_SEEN: &str = "$racine-vue";
+/// Racines que le SDK croit sans réponse : il ne connaît leur fil que par un
+/// accusé de lecture posé dedans depuis un autre appareil. Le serveur compte 3
+/// réponses à la première, aucune à la seconde.
+const ROOT_EMPTY: &str = "$racine-vide";
+const ROOT_DEAD: &str = "$racine-sans-reponse";
+
+/// Le salon avec ses fils, tel que le serveur l'envoie à la synchronisation :
+/// les racines, les réponses que le SDK voit passer, et les accusés de lecture
+/// de l'utilisateur dans les fils dont il n'a vu aucune réponse.
+fn channel_sync() -> Value {
+    let me = user_id();
+    let me = me.as_str();
+    let state = |kind: &str, key: &str, sender: &str, id: &str, ts: u64, content: Value| json!({ "type": kind, "state_key": key, "sender": sender, "event_id": id, "origin_server_ts": ts, "content": content });
+    let message = |id: &str, ts: u64, body: &str| {
+        json!({
+            "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": ts,
+            "content": { "msgtype": "m.text", "body": body },
+        })
+    };
+    let reply = |id: &str, ts: u64, root: &str| {
+        json!({
+            "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": ts,
+            "content": {
+                "msgtype": "m.text", "body": "Réponse",
+                "m.relates_to": { "rel_type": "m.thread", "event_id": root, "is_falling_back": true, "m.in_reply_to": { "event_id": root } },
+            },
+        })
+    };
+    let mut bundled = message(ROOT_BUNDLED, 10, "Question résumée");
+    bundled["unsigned"] = json!({ "m.relations": { "m.thread": {
+        "latest_event": reply("$reponse-resumee", 11, ROOT_BUNDLED), "count": 7, "current_user_participated": false,
+    } } });
+    json!({
+        "next_batch": "s1",
+        "rooms": { "join": { ROOM: {
+            "state": { "events": [
+                state("m.room.create", "", OTHER, "$creation", 1, json!({ "creator": OTHER, "room_version": "10" })),
+                state("m.room.member", OTHER, OTHER, "$arrivee-autre", 2, json!({ "membership": "join", "displayname": "Autre Membre" })),
+                state("m.room.member", me, me, "$arrivee-moi", 3, json!({ "membership": "join" })),
+            ] },
+            "timeline": {
+                "events": [
+                    bundled,
+                    reply("$reponse-resumee", 11, ROOT_BUNDLED),
+                    message(ROOT_LISTED, 12, "Question listée"),
+                    reply("$reponse-listee-1", 13, ROOT_LISTED),
+                    reply("$reponse-listee-2", 14, ROOT_LISTED),
+                    message(ROOT_SEEN, 15, "Question vue"),
+                    reply("$reponse-vue-1", 16, ROOT_SEEN),
+                    reply("$reponse-vue-2", 17, ROOT_SEEN),
+                    reply("$reponse-vue-3", 18, ROOT_SEEN),
+                    message(ROOT_EMPTY, 19, "Question sans réponse vue"),
+                    message(ROOT_DEAD, 20, "Question restée sans réponse"),
+                ],
+                "limited": false,
+                "prev_batch": "p0",
+            },
+            "ephemeral": { "events": [{ "type": "m.receipt", "content": {
+                "$reponse-vide-lue": { "m.read": { me: { "ts": 30, "thread_id": ROOT_EMPTY } } },
+                "$reponse-morte-lue": { "m.read": { me: { "ts": 31, "thread_id": ROOT_DEAD } } },
+            } }] },
+        } } },
+    })
+}
+
+/// Nombre de réponses affiché sous chaque message du canal, dans le dernier
+/// envoi de sa timeline à l'interface (rien : pas de fil affiché).
+fn shown_counts(bench: &Bench) -> HashMap<String, Option<u64>> {
+    let updates = bench.emitted("timeline");
+    let Some(update) = updates.iter().rev().find(|update| update["roomId"] == ROOM && update["threadRoot"].is_null())
+    else {
+        return HashMap::new();
+    };
+    update["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| Some((item["eventId"].as_str()?.to_owned(), item["thread"]["count"].as_u64())))
+        .collect()
+}
+
+/// Événements demandés un à un au serveur (`GET /rooms/{id}/event/{id}`).
+async fn events_asked(server: &MatrixMockServer) -> Vec<String> {
+    server
+        .server()
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| request.method.as_str() == "GET" && request.url.path().contains("/event/"))
+        .filter_map(|request| Some(request.url.path().rsplit('/').next()?.replacen("%24", "$", 1)))
+        .collect()
+}
+
+/// Le nombre affiché sous une racine est le plus grand des trois : celui du
+/// SDK (réponses vues passer), celui de la liste des fils du serveur, et celui
+/// du résumé joint à la racine. Une racine que le SDK croit sans réponse est
+/// demandée au serveur, une seule fois (#288).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nombre_de_reponses_des_fils_d_un_canal() {
+    let server = MatrixMockServer::new().await;
+    let bench = session_synced(&server, channel_sync()).await;
+    let _listed = threads_listed(
+        &server,
+        json!([
+            thread_root(ROOT_LISTED, "Question listée", 4, "$reponse-listee-4", OTHER, 40),
+            thread_root(ROOT_SEEN, "Question vue", 1, "$reponse-vue-1", OTHER, 16),
+        ]),
+    )
+    .await;
+    // Une à une, le serveur joint à la racine le nombre de réponses de son fil :
+    // 3 pour la première, aucun résumé pour l'autre, restée sans réponse.
+    let mut empty = thread_root(ROOT_EMPTY, "Question sans réponse vue", 3, "$reponse-vide-3", OTHER, 35);
+    empty["origin_server_ts"] = json!(19);
+    let mut dead = thread_root(ROOT_DEAD, "Question restée sans réponse", 0, "", OTHER, 0);
+    dead["origin_server_ts"] = json!(20);
+    dead.as_object_mut().unwrap().remove("unsigned");
+    for (root, event) in [(ROOT_EMPTY, empty), (ROOT_DEAD, dead)] {
+        Mock::given(method("GET"))
+            .and(path_regex(format!(r"/event/(%24|\$){}$", &root[1..])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(event))
+            .mount(server.server())
+            .await;
+    }
+
+    // Le canal ouvert, ses fils comptés : la liste des fils du serveur arrive
+    // à l'ouverture, les racines que le SDK croit vides juste après.
+    bench.service.timeline(ROOM, None).await.unwrap();
+    let expected: HashMap<String, Option<u64>> = [
+        (ROOT_BUNDLED, Some(7)),
+        (ROOT_LISTED, Some(4)),
+        (ROOT_SEEN, Some(3)),
+        (ROOT_EMPTY, Some(3)),
+        (ROOT_DEAD, None),
+    ]
+    .into_iter()
+    .map(|(root, count)| (root.to_owned(), count))
+    .collect();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let shown = shown_counts(&bench);
+        let roots: HashMap<String, Option<u64>> =
+            shown.into_iter().filter(|(id, _)| expected.contains_key(id)).collect();
+        if roots == expected {
+            break;
+        }
+        assert!(Instant::now() < deadline, "réponses affichées : {roots:?}, attendues : {expected:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Seules les racines que le SDK croit vides sont demandées une à une, une
+    // fois chacune, même quand le canal est de nouveau envoyé à l'interface.
+    let once = |asked: &[String]| {
+        for root in [ROOT_BUNDLED, ROOT_LISTED, ROOT_SEEN, ROOT_EMPTY, ROOT_DEAD] {
+            let times = asked.iter().filter(|id| *id == root).count();
+            let wanted = usize::from(root == ROOT_EMPTY || root == ROOT_DEAD);
+            assert_eq!(times, wanted, "{root} demandée {times} fois : {asked:?}");
+        }
+    };
+    once(&events_asked(&server).await);
+    bench.service.reemit(ROOM, None).await;
+    bench.service.reemit(ROOM, None).await;
+    assert_eq!(shown_counts(&bench).get(ROOT_DEAD), Some(&None), "la racine restée sans réponse n'a pas de fil");
+    once(&events_asked(&server).await);
 }
