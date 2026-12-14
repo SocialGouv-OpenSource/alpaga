@@ -78,6 +78,8 @@ Les installateurs se téléchargent sur le [site d’Alpaga](https://socialgouv-
 
 Les nouveautés de chaque version sont décrites dans les [notes de version](CHANGELOG.md).
 
+Pour les agents, le [guide d’Alpaga](docs/guide.md) explique l’installation, la connexion et l’usage au quotidien.
+
 Les installateurs ne portent pas encore de signature reconnue par macOS ou Windows : au premier lancement, le système demande une confirmation.
 
 **Mac** (Apple Silicon ou Intel, macOS 11 ou plus) : télécharger `Alpaga-macOS.dmg`, l’ouvrir et glisser Alpaga dans Applications.
@@ -135,7 +137,7 @@ Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie
   `npm run test:navigateurs` les lance seuls, build compris. Sur Mac, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) : un changement voulu de l’aspect les met à jour, avec DESIGN (`npx playwright test captures --update-snapshots`, après le build ; voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
 - le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test`.
 
-Les minutes de CI sont comptées : les PR ne lancent aucun workflow. Le workflow « Vérifications » (`.github/workflows/checks.yml`) fait les mêmes vérifications sous Linux, sauf les essais dans les navigateurs, seulement à la demande (onglet Actions, « Run workflow »). clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Chaque lundi, il cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
+Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run verifier` sous Linux. Il tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Les captures de référence ne se comparent que sur Mac. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
 
 Une PR qui change ce que voient les agents le décrit pour eux, en une phrase simple, dans sa description. RELEASE la reprend dans le commit de fusion (ligne « Pour les agents : … »), puis rassemble ces lignes dans les [notes de version](CHANGELOG.md) à chaque version. Aucune PR ne modifie `CHANGELOG.md` : chaque fusion mettrait les suivantes en conflit.
 

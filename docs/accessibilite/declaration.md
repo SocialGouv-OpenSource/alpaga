@@ -26,9 +26,9 @@ Alpaga est **partiellement conforme** avec le référentiel général d’améli
 
 ## Résultats des tests
 
-L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **95 % des critères du RGAA version 4.1.2 sont respectés** :
-- 60 critères conformes ;
-- 3 non conformes ;
+L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **98 % des critères du RGAA version 4.1.2 sont respectés** :
+- 62 critères conformes ;
+- 1 non conforme ;
 - 42 non applicables ;
 - 1 critère encore à vérifier sur téléphone.
 
@@ -38,7 +38,6 @@ Le détail est dans la grille d’évaluation : [lien vers la grille].
 
 ### Non-conformités
 
-- Sur téléphone, les actions d’un message s’ouvrent seulement par un appui long : réagir, répondre, modifier, supprimer. Elles restent possibles avec VoiceOver et TalkBack (toucher deux fois et maintenir), mais rien ne signale qu’elles existent, et un clavier n’y accède pas (critères 7.1 et 7.3).
 - Dans une fenêtre très étroite (320 px), des contrôles sortent de l’écran sur ordinateur (critère 10.11).
 
 ### Dérogations pour charge disproportionnée
