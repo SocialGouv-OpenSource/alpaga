@@ -330,6 +330,21 @@ function withDemoReaders(rooms: Record<string, Message[]>): Record<string, Messa
   );
 }
 
+/**
+ * Non-lus de la démo (#358), à la manière du moteur (#366) : le premier message nouveau de
+ * chaque salon non lu. Le nombre de non-lus (`unreadCount`) et le repère « Nouveaux
+ * messages » (`readMarker`) en découlent. #atlas-dev et #front-end sont non lus sans nouveau
+ * message dans la conversation : le premier n'a qu'une réponse de fil, le second est comme
+ * un salon marqué non lu.
+ */
+const DEMO_FIRST_NEW: Record<string, string> = {
+  produit: "$p2",
+  support: "$s4",
+  annonces: "$a1",
+  incidents: "$i2",
+  "dm-ml": "$d1",
+};
+
 function seedMessages(): Record<string, Message[]> {
   return {
     migration: [
@@ -456,6 +471,16 @@ export function createDemoBackend(): Backend {
   const browseOnly = browseOnlyChannels();
   const messages = withDemoReaders(seedMessages());
   const replies = seedReplies();
+  // Dernière position lue de chaque canal, comme le moteur (#366) : ici, le premier message
+  // qui la suit. Elle ne bouge pas pendant la visite, et passe après le dernier message
+  // quand on quitte le canal.
+  const firstNew: Record<string, string> = { ...DEMO_FIRST_NEW };
+  // Messages des autres à partir du premier nouveau, comme le compteur du moteur.
+  for (const c of channels) {
+    const list = messages[c.id] ?? [];
+    const at = list.findIndex((m) => m.eventId === firstNew[c.id]);
+    c.unreadCount = at < 0 ? 0 : list.slice(at).filter((m) => !m.own).length;
+  }
   let counter = 0;
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
@@ -550,7 +575,10 @@ export function createDemoBackend(): Backend {
     const items = threadRoot
       ? [findRoot(roomId, threadRoot), ...(replies[threadRoot] ?? [])].filter((m): m is Message => !!m)
       : (messages[roomId] ?? []).map((m) => ({ ...m, thread: threadInfo(m.eventId) }));
-    handlers?.timeline({ roomId, threadRoot, items: items.map((m) => ({ ...m })), atStart: true });
+    // Canal seulement : le premier message après la dernière position lue (#366).
+    const from = threadRoot ? undefined : firstNew[roomId];
+    const readMarker = from ? (items.find((m) => m.eventId === from)?.id ?? null) : null;
+    handlers?.timeline({ roomId, threadRoot, items: items.map((m) => ({ ...m })), atStart: true, readMarker });
   }
 
   function findMessage(roomId: string, eventId: string): Message | undefined {
@@ -623,7 +651,10 @@ export function createDemoBackend(): Backend {
           (messages[roomId] ?? []).forEach((m) => m.eventId && replies[m.eventId] && emitTimeline(roomId, m.eventId));
       });
     },
-    timelineClose: async () => {},
+    // Quitter un canal : tout y est lu (#366).
+    timelineClose: async (roomId, threadRoot) => {
+      if (!threadRoot) delete firstNew[roomId];
+    },
     timelinePaginate: async () => true,
     sendMessage: async (roomId, threadRoot, body, mentions) => {
       const sent: Message = {
@@ -729,9 +760,10 @@ export function createDemoBackend(): Backend {
         return;
       }
       const target = channels.find((c) => c.id === roomId);
-      if (target && (target.unread || target.mentions)) {
+      if (target && (target.unread || target.mentions || target.unreadCount)) {
         target.unread = false;
         target.mentions = 0;
+        target.unreadCount = 0;
         later(emitRooms);
       }
     },

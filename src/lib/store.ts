@@ -884,7 +884,8 @@ export async function openChannel(roomId: string, byUser = false) {
     lastChannel: { ...st.lastChannel, [teamId]: roomId },
     rhs: staleThread ? null : st.rhs,
   }));
-  if (previous && previous !== roomId && backend.mode === "tauri") {
+  // Quitter un canal : le moteur avance sa position lue (#366). La démo fait de même.
+  if (previous && previous !== roomId) {
     void backend.timelineClose(previous, null).catch(() => {});
   }
   if (!channel || channel.invited) return;
@@ -1622,7 +1623,7 @@ export function setAutoOpen(value: boolean) {
 export function closeChannel() {
   const s = state;
   if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
-  if (s.channelId && backend.mode === "tauri") void backend.timelineClose(s.channelId, null).catch(() => {});
+  if (s.channelId) void backend.timelineClose(s.channelId, null).catch(() => {});
   setState({ channelId: null });
 }
 
