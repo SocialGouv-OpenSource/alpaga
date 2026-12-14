@@ -13,7 +13,7 @@ set -euo pipefail
 
 TAG=${1:?Usage : outils/version-mac.sh vX.Y.Z [--deposer]}
 MODE=${2:-}
-DEPOT=gary-van-woerkens/alpaga-website
+DEPOT=SocialGouv-OpenSource/alpaga-website
 LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 cd "$(git rev-parse --show-toplevel)"
