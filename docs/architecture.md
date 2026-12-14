@@ -42,7 +42,7 @@ flowchart LR
 | `matrix/saved.rs` | Messages enregistrés : la liste dans les données du compte (`fr.gouv.social.alpaga.saved_messages`, seulement les références), retrouvée sur tous les appareils ; le texte, l’auteur et la date chiffrés dans la base locale (`StoreCipher`, clé protégée par la phrase de passe de la session). |
 | `matrix/drafts.rs` | Brouillons des zones de saisie, un par canal et par fil : rangés par le SDK dans la base chiffrée du compte (`Room::save_composer_draft`), pour survivre à un redémarrage de la page ou de l’app. |
 | `model.rs` | Données envoyées à l’interface, en JSON, champs en camelCase. Leur pendant TypeScript est dans `src/lib/types.ts`. |
-| `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
+| `storage.rs` | Session dans le trousseau du système : Trousseau macOS et iOS, gestionnaire d’identifiants de Windows, Secret Service sous Linux (GNOME Keyring, KWallet) ; sur Android, un fichier du dossier privé de l’app, chiffré par une clé AES-256 du Keystore Android (`SessionCipher.kt`). |
 | `notifications.rs` | Bannières selon les règles de notification du compte, pastille, icône de la barre des menus (Mac) ou près de l’horloge (Windows). |
 | `media.rs` | Protocole `alpaga-media://` : avatars servis depuis le cache du SDK ou le serveur ; images des messages, après le feu vert de l’antivirus. La WebView n’en garde aucune (`no-store`). |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element web. |
