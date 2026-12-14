@@ -106,10 +106,8 @@ test("téléphone, clavier ouvert : la feuille et les résultats restent au-dess
   test.skip(!isMobile, "le clavier du téléphone");
   await ouvrirDemo(page, depart);
   const message = await dernierMessage(page, true);
-  // Appui long, comme au doigt.
-  const cadre = await message.boundingBox();
-  if (!cadre) throw new Error("message invisible");
-  await page.mouse.move(cadre.x + 30, cadre.y + 10);
+  // Appui long, comme au doigt, une fois le message immobile et sous le doigt (#446).
+  await message.hover({ position: { x: 30, y: 10 } });
   await page.mouse.down();
   const feuille = page.getByRole("dialog", { name: "Actions du message" });
   await expect(feuille).toBeVisible();
@@ -141,9 +139,8 @@ test("téléphone, clavier ouvert : la feuille et les résultats restent au-dess
 /** Appui long sur le dernier message de #général, « Plus de réactions », puis « coeur » dans la recherche. */
 async function chercherDansLaFeuille(page: Page) {
   const message = await dernierMessage(page, true);
-  const cadre = await message.boundingBox();
-  if (!cadre) throw new Error("message invisible");
-  await page.mouse.move(cadre.x + 30, cadre.y + 10);
+  // Le doigt se pose une fois le message immobile et sous lui (#446).
+  await message.hover({ position: { x: 30, y: 10 } });
   await page.mouse.down();
   const feuille = page.getByRole("dialog", { name: "Actions du message" });
   await expect(feuille).toBeVisible();
