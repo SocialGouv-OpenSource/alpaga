@@ -26,9 +26,9 @@ import {
 } from "../lib/store";
 import { AccountTab, MentionsTab, SearchTab, ThreadsTab } from "./Tabs";
 import { ChannelScreen } from "./ChannelScreen";
-import { Home } from "./Home";
+import { Home, TeamDrawer } from "./Home";
 import { IconChats } from "./icons";
-import { closeSheet, getNav, openSheet, setTab, useNav, type Tab } from "./nav";
+import { closeSheet, closeTeams, getNav, openSheet, setTab, useNav, type Tab } from "./nav";
 import { ActionSheet } from "./Sheets";
 import icone from "./mascotte/icone.webp";
 import "./mobile.css";
@@ -118,16 +118,18 @@ function useResumeRead() {
 function useDepth(): number {
   const tab = useNav((n) => n.tab);
   const sheet = useNav((n) => n.sheet);
+  const teams = useNav((n) => n.teams);
   const channelOpen = useStore((s) => s.channelId !== null);
   const layer = useStore((s) => isLayer(s.rhs));
   const modal = useStore((s) => s.modal !== null || s.showRecovery);
-  return [tab !== "home", channelOpen, layer, modal, sheet !== null].filter(Boolean).length;
+  return [tab !== "home", channelOpen, layer, modal, sheet !== null, teams].filter(Boolean).length;
 }
 
 /** Ferme la couche du dessus (bouton Retour d’Android, geste retour). */
 function closeTop() {
   const s = getState();
   if (getNav().sheet) closeSheet();
+  else if (getNav().teams) closeTeams();
   else if (s.showRecovery) setState({ showRecovery: false });
   else if (s.modal) closeModal();
   else if (isLayer(s.rhs)) closeRhs();
@@ -414,6 +416,7 @@ function Shell() {
       <TabBar covered={covered} />
       <Modals />
       <RecoveryDialog />
+      <TeamDrawer />
       <ActionSheet />
       <Toast />
       <Announcer />

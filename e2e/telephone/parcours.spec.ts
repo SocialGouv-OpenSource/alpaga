@@ -9,6 +9,18 @@ const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" 
 const ecranCanaux = (page: Page) => page.getByRole("region", { name: "Canaux" });
 const canal = (page: Page, nom: string) => page.getByRole("region", { name: nom, exact: true });
 const fil = (page: Page) => page.getByRole("complementary", { name: "Fil de discussion" });
+const tiroirEquipes = (page: Page) => page.getByRole("dialog", { name: "Équipes" });
+/** Le titre de l'écran des canaux : le nom de l'équipe affichée. */
+const titreCanaux = (page: Page) => ecranCanaux(page).getByRole("heading", { level: 1 });
+
+/** Choisit une équipe dans le tiroir des équipes, ouvert par le bouton de l'en-tête (#269). */
+async function choisirEquipe(page: Page, nom: string) {
+  await ecranCanaux(page).getByRole("button", { name: /^Équipes/ }).tap();
+  await tiroirEquipes(page).getByRole("button", { name: new RegExp(`^${nom}`) }).tap();
+  // Le tiroir se referme une fois l'équipe choisie.
+  await expect(tiroirEquipes(page)).toBeHidden();
+  await expect(titreCanaux(page)).toContainText(nom);
+}
 
 /** Ouvre un canal depuis la liste, au doigt. */
 async function ouvrirCanal(page: Page, nom: string) {
@@ -41,9 +53,7 @@ async function actionsDuMessage(page: Page, message: Locator) {
 
 test("ouvrir une équipe et un canal, envoyer un message, puis revenir à la liste", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
-  const atlas = page.getByRole("navigation", { name: "Équipes" }).getByRole("button", { name: /^Projet Atlas/ });
-  await atlas.tap();
-  await expect(atlas).toHaveAttribute("aria-pressed", "true");
+  await choisirEquipe(page, "Projet Atlas");
   const ecran = await ouvrirCanal(page, "atlas-dev");
   await expect(ecran).toContainText("Revue de code ouverte");
   // Le canal recouvre la liste et les onglets.
@@ -57,7 +67,7 @@ test("ouvrir une équipe et un canal, envoyer un message, puis revenir à la lis
   await ecran.getByRole("button", { name: "Retour aux canaux" }).tap();
   await expect(ecran).toBeHidden();
   await expect(ecranCanaux(page)).toBeVisible();
-  await expect(atlas).toHaveAttribute("aria-pressed", "true");
+  await expect(titreCanaux(page)).toContainText("Projet Atlas");
   await expect(onglets(page)).not.toHaveAttribute("inert", /.*/);
 });
 
@@ -164,4 +174,36 @@ test("thèmes clair et sombre, gardés d'un lancement à l'autre", async ({ page
   await expect(html).toHaveAttribute("data-theme", "dark");
   await fenetre.getByRole("radio", { name: /Clair/ }).check();
   await expect(html).toHaveAttribute("data-theme", "light");
+});
+
+test("équipes cachées par défaut : glissement vers la droite, Retour, bouton de l'en-tête (#269)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const tiroir = tiroirEquipes(page);
+  await expect(tiroir).toBeHidden();
+  await expect(page.getByRole("navigation", { name: "Équipes" })).toHaveCount(0);
+
+  // Un glissement vers la droite, parti du milieu de la liste, ouvre le tiroir…
+  const liste = await ecranCanaux(page).getByRole("button", { name: /^général(,|$)/ }).boundingBox();
+  if (!liste) throw new Error("liste invisible");
+  await page.mouse.move(liste.x + 60, liste.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(liste.x + 180, liste.y + 20, { steps: 6 });
+  await page.mouse.up();
+  await expect(tiroir).toBeVisible();
+  // … sans ouvrir le canal sous le doigt.
+  await expect(canal(page, "#général")).toHaveCount(0);
+  // Le retour du système le referme.
+  await page.goBack();
+  await expect(tiroir).toBeHidden();
+  await expect(ecranCanaux(page)).toBeVisible();
+
+  // Le bouton de l'en-tête l'ouvre sur l'équipe affichée ; toucher à côté le referme.
+  const bouton = ecranCanaux(page).getByRole("button", { name: /^Équipes/ });
+  await bouton.tap();
+  await expect(bouton).toHaveAttribute("aria-expanded", "true");
+  await expect(tiroir.getByRole("button", { name: /^Direction du numérique/ })).toHaveAttribute("aria-pressed", "true");
+  await page.touchscreen.tap(360, 400);
+  await expect(tiroir).toBeHidden();
+  await expect(bouton).toHaveAttribute("aria-expanded", "false");
+  await expect(titreCanaux(page)).toContainText("Direction du numérique");
 });

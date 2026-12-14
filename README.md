@@ -148,7 +148,7 @@ Ni nom de collègue, ni identifiant Matrix, ni nom de salon, ni secret dans le d
 Même moteur Rust et même logique (`src/lib/store.ts`) que sur le bureau ; seule l’interface change, dans `src/mobile/` :
 
 - onglets en bas : **Canaux**, **Fils**, **Mentions**, **Rechercher**, **Compte** ;
-- les équipes en colonne à gauche de la liste des canaux, s’il y en a plusieurs ;
+- les équipes, s’il y en a plusieurs, dans un tiroir caché par défaut : le bouton de l’équipe, à gauche de l’en-tête, ou un glissement vers la droite sur la liste l’ouvre ; choisir une équipe le referme ;
 - le canal, puis le fil, s’ouvrent en pleine page ; la zone de saisie est la même que sur le bureau ;
 - **appui long sur un message** : réagir, répondre dans le fil, copier le texte, enregistrer ;
 - les fenêtres du bureau (inviter, paramètres, mon compte, notifications…) s’affichent en plein écran ;

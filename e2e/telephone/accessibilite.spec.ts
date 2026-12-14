@@ -34,8 +34,10 @@ test("liste des canaux : rangées et équipes nommées avec leur état", async (
   await expect(page.getByRole("button", { name: /^équipe-produit, sur invitation, \d+ mentions?$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^prestataires, sur invitation, externes autorisés$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "annonces, non lu", exact: true })).toBeVisible();
+  // Les équipes, cachées par défaut (#269) : le tiroir s'ouvre par le bouton de l'en-tête.
+  await page.getByRole("button", { name: /^Équipes/ }).tap();
   await expect(
-    page.getByRole("navigation", { name: "Équipes" }).getByRole("button", { name: /^Direction du numérique, \d+ mentions?$/ }),
+    page.getByRole("dialog", { name: "Équipes" }).getByRole("button", { name: /^Direction du numérique, \d+ mentions?$/ }),
   ).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -204,8 +206,12 @@ test.describe("structure (#194)", () => {
 
   test("listes : équipes, canaux, messages, groupes du Compte", async ({ page, depart }) => {
     await ouvrirDemo(page, depart);
-    const equipes = page.getByRole("navigation", { name: "Équipes" });
+    await page.getByRole("button", { name: /^Équipes/ }).tap();
+    const equipes = page.getByRole("dialog", { name: "Équipes" });
+    await expect(equipes.getByRole("listitem").first()).toBeVisible();
     await expect(equipes.getByRole("listitem")).toHaveCount(await equipes.locator("button[aria-pressed]").count());
+    await page.keyboard.press("Escape");
+    await expect(equipes).toBeHidden();
     const general = page.getByRole("button", { name: "général", exact: true });
     await expect(page.getByRole("list").getByRole("listitem").filter({ has: general })).toHaveCount(1);
     expect(await listesMalFormees(page), "Canaux").toEqual([]);

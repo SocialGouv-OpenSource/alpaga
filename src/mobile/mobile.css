@@ -107,7 +107,9 @@ html.mobile :focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .m-layer,
   .m-sheet,
-  .m-sheet-backdrop {
+  .m-sheet-backdrop,
+  .m-drawer,
+  .m-drawer-backdrop {
     animation: none;
   }
 }
@@ -273,33 +275,111 @@ html.keyboard .m-tabbar {
   white-space: nowrap;
 }
 
-/* Accueil : équipes et canaux */
+/* Accueil : canaux de l’équipe choisie. Un glissement horizontal reste à la page :
+   vers la droite, il ouvre le tiroir des équipes (#269). */
 .m-home {
   flex: 1;
   min-height: 0;
   display: flex;
+  touch-action: pan-y;
 }
-.m-rail {
-  flex: none;
-  width: calc(64px + var(--sal));
-  padding: 12px 0 12px var(--sal);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  overflow-y: auto;
-  background: var(--rail);
-  border-right: 1px solid var(--line);
-}
-.m-rail-team {
+/* Bouton des équipes, à gauche de l’en-tête : l’équipe affichée. */
+.m-head-teams {
   position: relative;
-  padding: 3px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border: none;
-  border-radius: 14px;
   background: none;
 }
-.m-rail-team[aria-pressed="true"] {
+.m-head-teams .m-team-avatar {
+  border-radius: 9px;
+}
+.m-head-teams .m-rail-badge,
+.m-head-teams .m-rail-dot {
+  box-shadow: 0 0 0 2px var(--side);
+}
+.m-head-teams .m-rail-badge {
+  top: 0;
+  right: -4px;
+}
+.m-head-teams .m-rail-dot {
+  top: 3px;
+  right: 1px;
+}
+/* Tiroir des équipes : glisse depuis la gauche, par-dessus la liste voilée. */
+.m-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  background: var(--overlay);
+  animation: m-fade 0.15s;
+}
+.m-drawer {
+  width: min(300px, 84vw);
+  height: 100%;
+  overflow-y: auto;
+  padding: calc(10px + var(--sat)) 12px calc(12px + var(--sab)) max(12px, var(--sal));
+  background: var(--side);
+  color: var(--side-strong);
+  box-shadow: 8px 0 28px rgba(15, 22, 36, 0.22);
+  animation: m-drawer 0.2s ease-out;
+  touch-action: pan-y;
+  outline: none;
+}
+.m-drawer-title {
+  margin: 6px 6px 12px;
+  font-size: 17px;
+  font-weight: 700;
+}
+.m-drawer .flex-list {
+  flex-direction: column;
+  gap: 4px;
+}
+.m-drawer-team {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px;
+  border: none;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.m-drawer-team[aria-pressed="true"] {
+  background: var(--side-active);
+}
+.m-drawer-team[aria-pressed="true"] .m-team-avatar {
   box-shadow: 0 0 0 2px var(--rail-ring);
+}
+.m-drawer-name {
+  flex: 1;
+  font-weight: 600;
+}
+.m-drawer-team .m-rail-badge,
+.m-drawer-team .m-rail-dot {
+  position: static;
+  flex: none;
+  box-shadow: none;
+}
+.m-drawer-team .m-rail-dot {
+  margin-right: 4px;
+}
+@keyframes m-drawer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
 }
 .m-rail-badge,
 .m-rail-dot {
