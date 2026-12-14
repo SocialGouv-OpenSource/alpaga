@@ -328,7 +328,7 @@ pub(super) fn root_content(raw: &Raw<AnySyncTimelineEvent>) -> (&'static str, St
             SyncMessageLikeEvent::Redacted(_) => ("redacted", "Message supprimé".to_owned()),
         },
         Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomEncrypted(_))) => {
-            ("utd", "Message chiffré : la clé n’est pas encore disponible sur cet appareil.".to_owned())
+            ("utd", "Message chiffré\u{a0}: la clé n’est pas encore disponible sur cet appareil.".to_owned())
         }
         Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(_))) => {
             ("other", "Autocollant".to_owned())
