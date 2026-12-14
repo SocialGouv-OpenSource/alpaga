@@ -325,10 +325,14 @@ html.keyboard .m-tabbar {
   animation: m-fade 0.15s;
   touch-action: pan-y;
 }
+/* Seule la liste défile, entre le titre et le bas de l’écran : sinon, sous Android, elle
+   passait sous la barre d’état et l’heure se superposait aux équipes (#277). */
 .m-drawer {
   width: min(300px, 84vw);
   height: 100%;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   padding: calc(10px + var(--sat)) 12px calc(12px + var(--sab)) max(12px, var(--sal));
   background: var(--side);
   color: var(--side-strong);
@@ -338,13 +342,22 @@ html.keyboard .m-tabbar {
   outline: none;
 }
 .m-drawer-title {
-  margin: 6px 6px 12px;
+  flex: none;
+  margin: 6px 6px 16px;
   font-size: 17px;
   font-weight: 700;
 }
 .m-drawer .flex-list {
+  flex: 1 1 auto;
+  min-height: 0;
   flex-direction: column;
   gap: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  /* La place du contour du focus, que le bord de la liste couperait. */
+  margin: -4px;
+  padding: 4px;
 }
 .m-drawer-team {
   width: 100%;
