@@ -257,7 +257,10 @@ test.describe("menus ouverts au clavier", () => {
         await ouvrirDemo(page, depart);
         const { liste, bouton } = await ouvrirMenu(page, menu, suivant, precedent);
         expect(await sansNom(liste)).toEqual([]);
-        const coche = liste.locator('[aria-checked="true"]');
+        // Le choix coché d’un menu de choix (« Ranger »). Un menu d’actions garde le focus
+        // sur son premier choix, même s’il contient un groupe coché (« Notifications »
+        // du canal) : comme le veut WAI-ARIA pour un menu.
+        const coche = liste.locator(':scope > [aria-checked="true"]');
         await expect((await coche.count()) ? coche : liste.locator(CHOIX).first()).toBeFocused();
         await page.keyboard.press("Escape");
         await expect(liste).toBeHidden();
