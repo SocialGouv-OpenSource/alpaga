@@ -29,7 +29,10 @@
 //!
 //! Sans dépendance : ces formats se découpent en blocs, que l'on garde, que
 //! l'on retire ou que l'on efface, sans décoder l'image. Un fichier qui ne se
-//! découpe pas comme prévu part tel quel. Les autres formats aussi.
+//! découpe pas comme prévu part tel quel. Les autres formats aussi, avec leurs
+//! métadonnées : le TIFF et le DNG (photos brutes) gardent leur position.
+
+use std::collections::{HashMap, HashSet};
 
 /// Le fichier sans ses métadonnées, selon son format (`image_type`) ; tel
 /// quel sinon.
@@ -407,43 +410,47 @@ fn heif(bytes: &[u8]) -> Option<Vec<u8>> {
     let child = |kind: &[u8; 4]| children.iter().find(|b| &b.kind == kind);
     let Some(iinf) = child(b"iinf") else { return Some(bytes.to_vec()) };
     let items = heif_metadata(bytes, iinf)?;
+    let wanted: HashSet<u64> = items.iter().map(|&(id, _)| id).collect();
     let locations = match child(b"iloc") {
-        Some(iloc) => heif_locations(bytes, iloc)?,
-        None => Vec::new(),
+        Some(iloc) => heif_locations(bytes, iloc, &wanted)?,
+        None => HashMap::new(),
     };
     let mut out = bytes.to_vec();
+    // Toutes les métadonnées ensemble tiennent dans le fichier : des morceaux
+    // répétés à dessein, ou d'innombrables éléments, ne se recopient pas sans
+    // fin (relecture de #370).
+    let mut budget = bytes.len();
     for (id, metadata) in items {
-        let location = locations.iter().find(|location| location.id == id)?;
-        // Les octets sont dans le fichier, ou dans les données de `idat`.
-        let origin = match location.method {
-            0 => 0,
-            1 => child(b"idat")?.body,
-            _ => return None,
-        };
-        let ranges = location
-            .extents
-            .iter()
-            .map(|&(offset, length)| {
-                let start = origin.checked_add(usize::try_from(offset).ok()?)?;
-                let end = start.checked_add(usize::try_from(length).ok()?)?;
-                // Longueur nulle : « jusqu'à la fin », que l'on ne suit pas.
-                (length > 0 && end <= bytes.len()).then_some(start..end)
-            })
-            .collect::<Option<Vec<_>>>()?;
-        // Un élément plus long que le fichier : des morceaux répétés à dessein.
-        let total = ranges.iter().try_fold(0usize, |total, range| total.checked_add(range.len()))?;
-        if total > bytes.len() {
-            return None;
-        }
-        let item: Vec<u8> = ranges.iter().flat_map(|range| bytes[range.clone()].iter().copied()).collect();
-        let mut replaced = match metadata {
-            Metadata::Exif => heif_exif(&item),
-            Metadata::Xmp => vec![b' '; item.len()],
-        }
-        .into_iter();
-        for range in ranges {
-            for byte in &mut out[range] {
-                *byte = replaced.next().unwrap_or(0);
+        // Situé deux fois, un élément est effacé aux deux endroits.
+        for location in locations.get(&id)? {
+            // Les octets sont dans le fichier, ou dans les données de `idat`.
+            let origin = match location.method {
+                0 => 0,
+                1 => child(b"idat")?.body,
+                _ => return None,
+            };
+            let ranges = location
+                .extents
+                .iter()
+                .map(|&(offset, length)| {
+                    let start = origin.checked_add(usize::try_from(offset).ok()?)?;
+                    let end = start.checked_add(usize::try_from(length).ok()?)?;
+                    // Longueur nulle : « jusqu'à la fin », que l'on ne suit pas.
+                    (length > 0 && end <= bytes.len()).then_some(start..end)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let total = ranges.iter().try_fold(0usize, |total, range| total.checked_add(range.len()))?;
+            budget = budget.checked_sub(total)?;
+            let item: Vec<u8> = ranges.iter().flat_map(|range| bytes[range.clone()].iter().copied()).collect();
+            let mut replaced = match metadata {
+                Metadata::Exif => heif_exif(&item),
+                Metadata::Xmp => vec![b' '; item.len()],
+            }
+            .into_iter();
+            for range in ranges {
+                for byte in &mut out[range] {
+                    *byte = replaced.next().unwrap_or(0);
+                }
             }
         }
     }
@@ -572,12 +579,13 @@ fn heif_metadata(bytes: &[u8], iinf: &IsoBox) -> Option<Vec<(u64, Metadata)>> {
 /// Où sont les octets d'un élément, d'après `iloc` : façon de les situer (0 :
 /// dans le fichier, 1 : dans `idat`) et morceaux (position, longueur).
 struct Location {
-    id: u64,
     method: u64,
     extents: Vec<(u64, u64)>,
 }
 
-fn heif_locations(bytes: &[u8], iloc: &IsoBox) -> Option<Vec<Location>> {
+/// Les emplacements des éléments `wanted`, par identifiant. Ceux des autres
+/// éléments sont lus, pas gardés.
+fn heif_locations(bytes: &[u8], iloc: &IsoBox, wanted: &HashSet<u64>) -> Option<HashMap<u64, Vec<Location>>> {
     let mut r = Reader { bytes, pos: iloc.body, end: iloc.end };
     let version = r.uint(1)?;
     r.take(3)?;
@@ -585,23 +593,35 @@ fn heif_locations(bytes: &[u8], iloc: &IsoBox) -> Option<Vec<Location>> {
     let sizes = r.uint(2)?;
     let size = |shift: u32| usize::try_from((sizes >> shift) & 0xF).ok();
     let (offset_size, length_size, base_size) = (size(12)?, size(8)?, size(4)?);
+    // Sans longueur, un morceau irait « jusqu'à la fin », que l'on ne suit
+    // pas, et il ne lirait aucun octet : 65 535 morceaux par élément, pour
+    // des milliers d'éléments, se liraient sans fin (relecture de #370). Avec
+    // une longueur, chaque morceau lit au moins un octet de la boîte.
+    if length_size == 0 {
+        return None;
+    }
     let index_size = if version == 1 || version == 2 { size(0)? } else { 0 };
     let wide = if version < 2 { 2 } else { 4 };
     let count = r.uint(wide)?;
-    let mut locations = Vec::new();
+    let mut locations: HashMap<u64, Vec<Location>> = HashMap::new();
     for _ in 0..count {
         let id = r.uint(wide)?;
         let method = if version == 1 || version == 2 { r.uint(2)? & 0xF } else { 0 };
         r.take(2)?;
         let base = r.uint(base_size)?;
+        let keep = wanted.contains(&id);
         let mut extents = Vec::new();
         for _ in 0..r.uint(2)? {
             r.uint(index_size)?;
             let offset = r.uint(offset_size)?;
             let length = r.uint(length_size)?;
-            extents.push((base.checked_add(offset)?, length));
+            if keep {
+                extents.push((base.checked_add(offset)?, length));
+            }
         }
-        locations.push(Location { id, method, extents });
+        if keep {
+            locations.entry(id).or_default().push(Location { method, extents });
+        }
     }
     Some(locations)
 }
@@ -958,6 +978,64 @@ pub(super) mod tests {
         let cut = photo.len() - 20;
         photo.truncate(cut);
         assert_eq!(without_metadata("image/heic", photo.clone()), photo);
+    }
+
+    /// Un `iinf` d'un seul élément, l'EXIF numéro 1.
+    fn exif_item_info() -> Vec<u8> {
+        iso_box(b"iinf", &[[0, 0, 0, 0, 0, 1].as_slice(), &iso_box(b"infe", b"\x02\0\0\0\0\x01\0\0Exif\0")].concat())
+    }
+
+    /// Un emplacement d'`iloc` version 1, positions et longueurs sur 4 octets :
+    /// l'élément `id`, en un morceau.
+    fn iloc_entry(id: u16, offset: usize, length: usize) -> Vec<u8> {
+        let (offset, length) = (u32::try_from(offset).unwrap(), u32::try_from(length).unwrap());
+        [&id.to_be_bytes()[..], &[0, 0, 0, 0, 0, 1], &offset.to_be_bytes(), &length.to_be_bytes()].concat()
+    }
+
+    /// L'EXIF situé deux fois dans `iloc` : ses deux copies sont effacées, pas
+    /// seulement la première.
+    #[test]
+    fn heic_exif_situe_deux_fois() {
+        let exif = [6u32.to_be_bytes().as_slice(), b"Exif\0\0", &phone_exif(true, 6)].concat();
+        let meta = |first: usize| {
+            let entries = [iloc_entry(1, first, exif.len()), iloc_entry(1, first + exif.len(), exif.len())].concat();
+            let iloc = iso_box(b"iloc", &[[1, 0, 0, 0, 0x44, 0, 0, 2].as_slice(), &entries].concat());
+            iso_box(b"meta", &[[0u8; 4].as_slice(), &exif_item_info(), &iloc].concat())
+        };
+        // Les deux copies sont dans `mdat`, juste après `meta` : leurs positions
+        // dépendent de la taille de `meta`, qui n'en dépend pas.
+        let photo = [meta(meta(0).len() + 8), iso_box(b"mdat", &[exif.clone(), exif.clone()].concat())].concat();
+        assert!(contains(&photo, b"Phone"));
+        let sent = without_metadata("image/heic", photo.clone());
+        assert_eq!(sent.len(), photo.len());
+        assert!(!contains(&sent, b"Phone"), "une copie de l'EXIF reste");
+    }
+
+    /// Relecture de #370 : un `iloc` sans taille de longueur ne lit aucun
+    /// octet par morceau. 65 535 éléments de 65 535 morceaux demandaient des
+    /// dizaines de gigaoctets ; il est refusé tout de suite, et le fichier
+    /// part tel quel.
+    #[test]
+    fn heic_morceaux_sans_longueur_refuses() {
+        // Version 1, toutes les tailles à 0 : l'élément 1, sa méthode, sa
+        // référence, puis 0xFFFF morceaux, sans un octet chacun.
+        let item = [0u8, 1, 0, 0, 0, 0, 0xFF, 0xFF];
+        let iloc = iso_box(b"iloc", &[[1, 0, 0, 0, 0, 0, 0xFF, 0xFF].as_slice(), &item.repeat(0xFFFF)].concat());
+        let photo = iso_box(b"meta", &[[0u8; 4].as_slice(), &exif_item_info(), &iloc].concat());
+        assert_eq!(tries("image/heic", &photo), Ok(photo));
+    }
+
+    /// Relecture de #370 : deux éléments EXIF qui couvrent chacun les quatre
+    /// cinquièmes du fichier. Chacun y tient, pas les deux ensemble : refusé.
+    #[test]
+    fn heic_metadonnees_plus_longues_que_le_fichier() {
+        let infe = |id: u8| iso_box(b"infe", &[b"\x02\0\0\0\0".as_slice(), &[id], b"\0\0Exif\0"].concat());
+        let iinf = iso_box(b"iinf", &[[0, 0, 0, 0, 0, 2].as_slice(), &infe(1), &infe(2)].concat());
+        let entries = [iloc_entry(1, 0, 800), iloc_entry(2, 0, 800)].concat();
+        let iloc = iso_box(b"iloc", &[[1, 0, 0, 0, 0x44, 0, 0, 2].as_slice(), &entries].concat());
+        let photo = [iso_box(b"meta", &[[0u8; 4].as_slice(), &iinf, &iloc].concat()), vec![0; 1000]].concat();
+        assert!(photo.len() > 800 && photo.len() < 1600);
+        assert_eq!(tries("image/heic", &photo), Ok(photo));
     }
 
     /// Lance `without_metadata` sans laisser une panique arrêter l'essai : `Err` la décrit.
