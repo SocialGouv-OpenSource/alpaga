@@ -50,7 +50,7 @@ Deux permissions ont été retirées :
 
 ### Lien de retour de connexion
 
-À la fin de la connexion, le navigateur rouvre Alpaga par `fr.gouv.social.alpaga://sso?state=…`. Le moteur n'accepte que ce schéma, l'hôte `sso` et le code aléatoire de la connexion en cours. Ce code fait 128 bits, tirés de l'aléa du système, et ne sert qu'une fois. Tout autre lien est ignoré ; le journal note l'hôte, sans le reste de l'adresse. Les tests de ce contrôle font l'objet de #56.
+À la fin de la connexion, le navigateur rouvre Alpaga par `fr.gouv.social.alpaga://sso?state=…`. Le moteur n'accepte que ce schéma, l'hôte `sso` et le code aléatoire de la connexion en cours. Ce code fait 128 bits, tirés de l'aléa du système, et ne sert qu'une fois. Tout autre lien est ignoré ; le journal note l'hôte, sans le reste de l'adresse. Ce contrôle est dans `src-tauri/src/matrix/sso.rs`, avec ses essais (#56).
 
 ### Commandes du moteur
 
@@ -76,7 +76,7 @@ Aucun secret dans l'historique : 33 commits, sur toutes les branches. Le `.gitig
   - journaux (#40) ;
   - dépendances (#37) ;
   - CI (#51) ;
-  - passerelle push (#41).
+  - passerelle push (#41) ;
+  - essais du lien de retour de la connexion (#56).
 - **À venir :**
-  - essais du lien de retour de la connexion (#56) ;
   - mises à jour des actions de la CI (#186).
