@@ -20,7 +20,7 @@ cargo audit --file src-tauri/Cargo.lock
 - [ ] `npm run verifier` : formatage, types et build de l’interface, tests de l’interface, essais dans Chromium et WebKit en mode démo (accessibilité, parcours du bureau et du téléphone, non-régression des bugs corrigés), clippy, tests du moteur. Playwright demande une fois par machine ses navigateurs : `npx playwright install --only-shell chromium webkit`.
 - [ ] `npm audit` et `cargo audit` : aucune dépendance connue comme vulnérable, ou chaque vulnérabilité traitée. `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`.
 - [ ] Dernier audit du lundi (workflow « Vérifications ») vert, ou vulnérabilités traitées.
-- [ ] Vérification sous Linux (workflow « Vérifications ») verte sur le commit de main qui sera la version.
+- [ ] Workflow « Vérifications » vert sur le commit de main qui sera la version : sous Linux et pour le code de l’iPhone.
 
 Le workflow « Vérifications » tourne sur chaque PR et chaque commit de main. La version part donc d’un commit déjà vérifié sous Linux. Le build Windows du tag vérifie la construction dans un environnement propre, et l’audit tourne chaque lundi.
 
