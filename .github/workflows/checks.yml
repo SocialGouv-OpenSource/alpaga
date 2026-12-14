@@ -81,9 +81,9 @@ jobs:
   # tout est lancé.
   changements:
     name: Fichiers changés
-    # Sur un brouillon, les jobs macOS ne tournent pas, et les parties de npm run verifier
-    # tournent toutes : rien à lire.
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    # Aussi sur un brouillon, où l'équipe itère : seules les parties utiles de npm run verifier
+    # y tournent. Les jobs macOS et Windows, eux, sautent les brouillons par leur propre condition.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
