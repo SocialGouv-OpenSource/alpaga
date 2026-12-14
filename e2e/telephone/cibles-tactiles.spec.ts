@@ -7,19 +7,29 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
+/**
+ * Attend la fin des animations de la page, puis deux images. On mesure et on touche une
+ * cible immobile : sous charge, Playwright peut la croire arrêtée entre deux images d'une
+ * animation, et le toucher tomberait à côté.
+ */
+async function immobile(page: Page) {
+  await page.evaluate(async () => {
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+        .map((a) => a.finished.catch(() => undefined)),
+    );
+    await new Promise((fin) => requestAnimationFrame(() => requestAnimationFrame(fin)));
+  });
+}
+
 async function ouvrirGeneral(page: Page) {
   await page.getByRole("button", { name: "général", exact: true }).tap();
   const canal = page.getByRole("region", { name: "#général" });
   await expect(canal).toBeVisible();
   // La page glisse depuis la droite : on mesure une fois arrivée.
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
-        .map((a) => a.finished),
-    ),
-  );
+  await immobile(page);
   return canal;
 }
 
@@ -95,6 +105,11 @@ test("sélecteur d'emoji : catégories de 44 px de haut, toute la largeur partag
   await canal.getByRole("button", { name: "Insérer un emoji" }).tap();
   const selecteur = page.getByRole("dialog", { name: "Emoji" });
   await expect(selecteur).toBeVisible();
+  // La liste des emojis se charge à part, la première fois : tant qu'elle n'est pas là, une
+  // catégorie n'a pas de grille où mener. La feuille monte depuis le bas : on mesure et on
+  // touche une fois arrivée.
+  await expect(selecteur.getByRole("listbox", { name: "Emoji" })).toBeVisible();
+  await immobile(page);
   const categories = await boutons(selecteur);
   expect(categories).toHaveLength(9);
   for (const c of categories) {
