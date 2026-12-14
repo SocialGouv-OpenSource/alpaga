@@ -17,6 +17,8 @@ mod notifications;
 mod refresh;
 mod sections;
 mod storage;
+#[cfg(test)]
+mod typographie_tests;
 
 use std::sync::Arc;
 
@@ -125,6 +127,12 @@ async fn toggle_reaction(
     key: String,
 ) -> Result<(), String> {
     service.inner().clone().toggle_reaction(room_id, thread_root, event_id, key).await.map_err(fail)
+}
+
+/// Verdict de l'antivirus de Tchap sur la pièce jointe d'un message.
+#[tauri::command]
+async fn media_scan(service: Service<'_>, event_id: String) -> Result<matrix::antivirus::Verdict, String> {
+    service.inner().clone().media_scan(event_id).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -322,7 +330,7 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .windows
         .iter()
         .find(|w| w.label == "main")
-        .ok_or("fenêtre « main » absente de tauri.conf.json")?;
+        .ok_or("fenêtre «\u{a0}main\u{a0}» absente de tauri.conf.json")?;
     let builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
@@ -469,6 +477,7 @@ pub fn run() {
             timeline_paginate,
             send_message,
             toggle_reaction,
+            media_scan,
             mark_read,
             pin_link,
             set_pinned,
@@ -506,7 +515,8 @@ pub fn run() {
             matrix::edits::message_redact,
             matrix::edits::room_rights,
             matrix::saved::saved_list,
-            matrix::saved::saved_set,
+            matrix::saved::saved_add,
+            matrix::saved::saved_remove,
             matrix::saved::saved_import,
         ])
         .build(tauri::generate_context!())

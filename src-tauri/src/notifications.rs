@@ -56,7 +56,11 @@ const INVITE_GRACE: Duration = Duration::from_secs(15);
 
 #[cfg(target_os = "macos")]
 const SOUND: &str = "NSUserNotificationDefaultSoundName";
-#[cfg(not(target_os = "macos"))]
+/// Linux : nom de la spécification freedesktop des sons, joué par le service
+/// de notifications du bureau.
+#[cfg(target_os = "linux")]
+const SOUND: &str = "message-new-instant";
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const SOUND: &str = "Default";
 
 /// Réglages des notifications, propres à cet ordinateur.
@@ -365,7 +369,7 @@ impl Alerts {
                 self.save();
                 self.show(
                     "Alpaga reste ouvert",
-                    "Il continue de vous prévenir des nouveaux messages. Pour le quitter : clic droit sur son \
+                    "Il continue de vous prévenir des nouveaux messages. Pour le quitter\u{a0}: clic droit sur son \
                      icône près de l'horloge, puis «\u{a0}Quitter Alpaga\u{a0}».",
                     None,
                     false,
@@ -374,46 +378,80 @@ impl Alerts {
         }
     }
 
-    /// Pastille : mentions et messages privés en attente.
-    // Linux, seulement pour les vérifications de la CI : aucune pastille après le `return`.
-    #[cfg_attr(not(any(target_os = "macos", windows)), allow(clippy::needless_return))]
+    /// Pastille : mentions et messages privés en attente. Elle passe par le
+    /// fil principal, sans l'attendre (#253) : l'icône de la barre des menus
+    /// (Mac), près de l'horloge (Windows) ou dans la zone de notification
+    /// (Linux) y attend sinon sa réponse, et l'appelant restait bloqué tant que
+    /// le fil principal était occupé.
+    // Téléphone : aucune pastille après le `return`.
+    #[cfg_attr(mobile, allow(clippy::needless_return))]
     pub fn set_badge(&self, count: u32) {
         let previous = self.badge.lock().unwrap().replace(count);
         if previous == Some(count) {
             return;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(desktop)]
         {
-            if let Some(window) = self.app.get_webview_window("main") {
-                let _ = window.set_badge_count((count > 0).then_some(i64::from(count)));
-            }
-            if let Some(tray) = self.app.tray_by_id(TRAY) {
-                let _ = tray.set_title((count > 0).then(|| count.to_string()));
-            }
-        }
-        #[cfg(windows)]
-        {
-            if let Some(window) = self.app.get_webview_window("main") {
-                let _ = window.set_overlay_icon((count > 0).then(|| icons::count_badge(count)));
-            }
-            if let Some(tray) = self.app.tray_by_id(TRAY) {
-                let tooltip = match count {
-                    0 => "Alpaga".to_owned(),
-                    1 => "Alpaga : 1 message pour vous".to_owned(),
-                    n => format!("Alpaga : {n} messages pour vous"),
-                };
-                let _ = tray.set_tooltip(Some(tooltip));
-                if (previous.unwrap_or(0) > 0) != (count > 0) {
-                    let base = tray_icon(&self.app);
-                    let icon = if count > 0 { icons::with_dot(&base) } else { base };
-                    let _ = tray.set_icon(Some(icon));
-                }
-            }
+            let app = self.app.clone();
+            let _ = self.app.run_on_main_thread(move || show_badge(&app, count, previous));
         }
     }
 }
 
-/// Icône près de l'horloge (Windows) ou dans la barre des menus (Mac).
+/// Pastille, sur le fil principal : sur l'icône de l'app, et dans la barre des
+/// menus (Mac), près de l'horloge (Windows) ou dans la zone de notification
+/// (Linux).
+#[cfg(desktop)]
+#[cfg_attr(target_os = "macos", allow(unused_variables))]
+fn show_badge(app: &AppHandle, count: u32, previous: Option<u32>) {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_badge_count((count > 0).then_some(i64::from(count)));
+        }
+        if let Some(tray) = app.tray_by_id(TRAY) {
+            let _ = tray.set_title((count > 0).then(|| count.to_string()));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_overlay_icon((count > 0).then(|| icons::count_badge(count)));
+        }
+        if let Some(tray) = app.tray_by_id(TRAY) {
+            let tooltip = match count {
+                0 => "Alpaga".to_owned(),
+                1 => "Alpaga\u{a0}: 1 message pour vous".to_owned(),
+                n => format!("Alpaga\u{a0}: {n} messages pour vous"),
+            };
+            let _ = tray.set_tooltip(Some(tooltip));
+            if (previous.unwrap_or(0) > 0) != (count > 0) {
+                let base = tray_icon(app);
+                let icon = if count > 0 { icons::with_dot(&base) } else { base };
+                let _ = tray.set_icon(Some(icon));
+            }
+        }
+    }
+    // Linux : le nombre sur l'icône du lanceur, là où le bureau le permet
+    // (API Unity : Ubuntu, KDE), et un point sur l'icône de la barre, dont
+    // l'info-bulle ne s'affiche pas.
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_badge_count((count > 0).then_some(i64::from(count)));
+        }
+        if let Some(tray) = app.tray_by_id(TRAY)
+            && (previous.unwrap_or(0) > 0) != (count > 0)
+        {
+            let base = tray_icon(app);
+            let icon = if count > 0 { icons::with_dot(&base) } else { base };
+            let _ = tray.set_icon(Some(icon));
+        }
+    }
+}
+
+/// Icône près de l'horloge (Windows), dans la barre des menus (Mac) ou dans
+/// la zone de notification du bureau (Linux).
 #[cfg(desktop)]
 pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Ouvrir Alpaga", true, None::<&str>)?;

@@ -42,11 +42,17 @@ Deux permissions ont été retirées :
 
 ### Protocole `alpaga-media:`
 
-- **Rôle.** Le moteur sert les avatars depuis le cache du SDK ou depuis le serveur. La page n'a jamais le jeton d'accès.
-- **Adresse.** Elle est vérifiée caractère par caractère : nom du serveur, puis identifiant du média. Une adresse invalide reçoit une erreur 400.
+- **Rôle.** Le moteur sert les avatars depuis le cache du SDK ou depuis le serveur, et les images des messages. La page n'a jamais le jeton d'accès, ni les clés des fichiers chiffrés.
+- **Adresse.** Elle est vérifiée caractère par caractère : nom du serveur, puis identifiant du média. Une adresse invalide reçoit une erreur 400. L'adresse d'une image de message est l'identifiant de l'événement (il commence par `$`, ce qu'un nom de serveur ne fait jamais) : le moteur ne sert que les messages qu'il a affichés, et seulement après le feu vert de l'antivirus.
 - **Type.** Il est déduit des premiers octets : PNG, JPEG, GIF ou WebP, sinon `application/octet-stream`. Jamais de SVG, donc jamais de script dans une image.
 - **Lecture.** La page peut afficher ces images, mais pas lire leur contenu : `alpaga-media:` est absent de `connect-src`.
-- **Cache.** Les réponses portent `Cache-Control: no-store` : la WebView ne garde aucune image sur le disque. Le cache est celui du SDK, dans la base chiffrée du compte, effacée à la déconnexion (test : `images_stay_out_of_the_webview_cache`).
+- **Cache.** Les réponses, avatars comme images des messages, portent `Cache-Control: no-store` : la WebView ne garde aucune image sur le disque, une image déchiffrée n'y est donc jamais écrite en clair. Le cache est celui du SDK, dans la base chiffrée du compte, effacée à la déconnexion (test : `images_stay_out_of_the_webview_cache`).
+
+### Antivirus des pièces jointes (#143)
+
+- **Avant tout téléchargement.** Le proxy antivirus de Tchap analyse le fichier et sa vignette (`scan`, ou `scan_encrypted` pour un fichier chiffré). Un fichier refusé (`MCS_MEDIA_NOT_CLEAN`, type interdit) n'est jamais téléchargé ; une analyse impossible non plus. Essai : `piece_jointe_analysee_avant_tout_telechargement`.
+- **Clés des fichiers chiffrés.** Elles partent chiffrées pour le proxy seul (`PkEncryption` de vodozemac, clé publique donnée par le proxy), jamais en clair, comme dans les clients Tchap. Essai : `the_scanner_reads_the_encrypted_keys`.
+- **Mémoire.** Les clés des fichiers et les verdicts restent dans le moteur, en mémoire, et sont oubliés à la déconnexion.
 
 ### Lien de retour de connexion
 
@@ -54,11 +60,11 @@ Deux permissions ont été retirées :
 
 ### Commandes du moteur
 
-L'interface dispose de 55 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`, et les trois des messages enregistrés (#101) : `saved_list`, `saved_set` et `saved_import`.
+L'interface dispose de 57 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`, les quatre des messages enregistrés (#101, #26) : `saved_list`, `saved_add`, `saved_remove` et `saved_import`, et celle des pièces jointes (#143) : `media_scan`.
 
 - **Identifiants.** Ceux des salons, des messages et des personnes passent par les types de Matrix (`RoomId::parse`, `EventId::parse`, `UserId::parse`) avant tout usage. Le serveur vérifie ensuite les droits.
 - **Fichiers.** Aucune commande ne lit ni n'écrit un fichier choisi par la page.
-- **Messages enregistrés.** La page confie la liste au moteur, qui la chiffre dans la base du compte : rien n'en reste dans le stockage de la WebView. `saved_import` ne reprend de l'ancienne liste en clair que les messages des salons dont le compte est membre.
+- **Messages enregistrés.** La page confie la liste au moteur. Il chiffre le texte, l'auteur et la date dans la base du compte : rien n'en reste dans le stockage de la WebView. Dans les données du compte, qui ne sont pas chiffrées sur le serveur, il ne range que les références : salon, message, fil (#26). `saved_add` refuse un message sans identifiant du serveur. `saved_import` ne reprend de l'ancienne liste en clair que les messages des salons dont le compte est membre.
 - **Liens épinglés.** Seulement en `https:` ou `http:`. Le titre et l'adresse sont échappés dans le HTML envoyé (test : `pinned_link_title_cannot_inject_html`).
 - **Serveur d'identité.** Son adresse est fixe : celui de Tchap. Une adresse e-mail n'y part que sous forme d'empreinte SHA-256, salée par le serveur.
 - **Serveur de connexion.** Il est choisi dans la liste des serveurs Tchap de l'écran de connexion (`servers.ts`). Le moteur ne revérifie pas ce choix, ce qui est sans conséquence : la commande est refusée quand une session est déjà ouverte. Le moteur ouvre la page de connexion du serveur dans le navigateur ; l'app ne voit jamais le mot de passe.

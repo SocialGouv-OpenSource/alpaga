@@ -3,7 +3,18 @@
 // le focus. Un lecteur d'écran lit dans l'ordre de cet arbre, en balayant.
 
 import type { Page } from "@playwright/test";
-import { expect, focusDans, listesMalFormees, ouvrirDemo, quiALeFocus, sansNom, test } from "../outils";
+import {
+  ciblesPetites,
+  contrastesFaibles,
+  enAttente,
+  expect,
+  focusDans,
+  listesMalFormees,
+  ouvrirDemo,
+  quiALeFocus,
+  sansNom,
+  test,
+} from "../outils";
 
 const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
 
@@ -225,5 +236,95 @@ test.describe("structure (#194)", () => {
     const compte = page.getByRole("region", { name: "Compte" });
     await expect(compte.getByRole("list").getByRole("listitem").filter({ hasText: "Notifications" })).toHaveCount(1);
     expect(await listesMalFormees(page), "Compte").toEqual([]);
+  });
+});
+
+// Depuis l'auto-évaluation RGAA (#184) : tiroir des équipes (#277), barre du bas (#278),
+// sélecteur d'emoji (#275) et réactions (#301), revus dans #315.
+test.describe("tiroir, barre du bas, emoji et réactions (#315)", () => {
+  test("tiroir des équipes (#277) : focus sur l'équipe affichée, gardé dedans, rendu au bouton", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const bouton = page.getByRole("button", { name: /^Équipes/ });
+    await expect(bouton).toHaveAttribute("aria-haspopup", "dialog");
+    await expect(bouton).toHaveAttribute("aria-expanded", "false");
+    await bouton.focus();
+    await page.keyboard.press("Enter");
+    const tiroir = page.getByRole("dialog", { name: "Équipes" });
+    await expect(tiroir).toBeVisible();
+    await expect(bouton).toHaveAttribute("aria-expanded", "true");
+    await expect(tiroir.getByRole("button", { pressed: true })).toBeFocused();
+    // Tab tourne dans le tiroir sans en sortir.
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press("Tab");
+      expect(await focusDans(tiroir), `le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+    }
+    await page.keyboard.press("Escape");
+    await expect(tiroir).toBeHidden();
+    await expect(bouton).toBeFocused();
+    // Choisir une équipe ferme aussi le tiroir et rend le focus au bouton.
+    await page.keyboard.press("Enter");
+    await expect(tiroir.getByRole("button", { pressed: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(tiroir).toBeHidden();
+    await expect(bouton).toBeFocused();
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(theme === "light" ? "thème clair" : "thème sombre", () => {
+      test.use({ colorScheme: theme });
+
+      test("tiroir des équipes et barre du bas (#277, #278) : cibles de 44 px, contrastes suffisants", async ({ page, depart }) => {
+        await ouvrirDemo(page, depart);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        expect(await ciblesPetites(onglets(page), 44), "barre du bas").toEqual([]);
+        expect(await contrastesFaibles(page, 'nav[aria-label="Sections"]'), "barre du bas").toEqual([]);
+        const bouton = page.getByRole("button", { name: /^Équipes/ });
+        const boite = await bouton.boundingBox();
+        expect(Math.min(boite?.width ?? 0, boite?.height ?? 0), "bouton des équipes").toBeGreaterThanOrEqual(44);
+        await bouton.tap();
+        const tiroir = page.getByRole("dialog", { name: "Équipes" });
+        await expect(tiroir).toBeVisible();
+        // Le tiroir glisse depuis la gauche : on mesure une fois arrivé.
+        await page.locator(".m-drawer-backdrop").evaluate((voile) =>
+          Promise.all(voile.getAnimations({ subtree: true }).map((a) => a.finished)),
+        );
+        expect(await ciblesPetites(tiroir, 44), "tiroir").toEqual([]);
+        expect(await contrastesFaibles(page, ".m-drawer"), "tiroir").toEqual([]);
+      });
+    });
+  }
+
+  test("sélecteur d'emoji de la zone de saisie (#275) : le focus y entre, Échap le ferme (#320)", async ({ page, depart }) => {
+    enAttente("#320");
+    await ouvrirDemo(page, depart);
+    const canal = await ouvrirGeneral(page);
+    await canal.getByRole("button", { name: "Insérer un emoji" }).tap();
+    const selecteur = page.getByRole("dialog", { name: "Emoji" });
+    await expect(selecteur).toBeVisible();
+    expect(await focusDans(selecteur), `le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(selecteur).toBeHidden();
+    expect(await focusDans(canal), `le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+  });
+
+  test("réactions (#301) : « Plus de réactions » garde le focus dans la feuille, Échap le rend au message", async ({
+    page,
+    depart,
+  }) => {
+    await ouvrirDemo(page, depart);
+    const canal = await ouvrirGeneral(page);
+    const plus = canal.locator(".msg[data-id]").last().getByRole("button", { name: "Plus d’actions" });
+    await plus.focus();
+    await page.keyboard.press("Enter");
+    const feuille = page.getByRole("dialog", { name: "Actions du message" });
+    const reactions = feuille.getByRole("group", { name: "Réagir" });
+    await expect(reactions.getByRole("button", { name: /^Réagir \S/u }).first()).toBeFocused();
+    expect(await ciblesPetites(reactions, 44), "réactions de la feuille").toEqual([]);
+    await reactions.getByRole("button", { name: "Plus de réactions" }).press("Enter");
+    await expect(feuille.getByRole("listbox", { name: "Emoji" })).toBeVisible();
+    expect(await focusDans(feuille), `le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(feuille).toBeHidden();
+    await expect(plus).toBeFocused();
   });
 });

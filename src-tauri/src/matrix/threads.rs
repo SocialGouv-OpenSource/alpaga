@@ -270,6 +270,7 @@ impl MatrixService {
                 body,
                 html: None,
                 kind,
+                attachment: None,
                 highlighted: false,
                 edited: false,
                 reactions: Vec::new(),
@@ -283,7 +284,7 @@ impl MatrixService {
 
     /// Nom et avatar d'une personne : déjà connus, sinon sa fiche de membre
     /// dans la base locale, sinon un nom tiré de son identifiant.
-    async fn person(&self, room: &Room, user: &UserId) -> (String, Option<String>) {
+    pub(super) async fn person(&self, room: &Room, user: &UserId) -> (String, Option<String>) {
         let name = self.names.lock().unwrap().get(user.as_str()).cloned();
         let avatar = self.avatars.lock().unwrap().get(user.as_str()).cloned();
         if let Some(name) = name {
@@ -309,7 +310,7 @@ impl MatrixService {
 
 /// Genre et texte d'une racine de fil, d'après l'événement (déjà déchiffré
 /// quand le SDK avait la clé).
-fn root_content(raw: &Raw<AnySyncTimelineEvent>) -> (&'static str, String) {
+pub(super) fn root_content(raw: &Raw<AnySyncTimelineEvent>) -> (&'static str, String) {
     match raw.deserialize() {
         Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(event))) => match event {
             SyncMessageLikeEvent::Original(event) => {
@@ -327,7 +328,7 @@ fn root_content(raw: &Raw<AnySyncTimelineEvent>) -> (&'static str, String) {
             SyncMessageLikeEvent::Redacted(_) => ("redacted", "Message supprimé".to_owned()),
         },
         Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomEncrypted(_))) => {
-            ("utd", "Message chiffré : la clé n’est pas encore disponible sur cet appareil.".to_owned())
+            ("utd", "Message chiffré\u{a0}: la clé n’est pas encore disponible sur cet appareil.".to_owned())
         }
         Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(_))) => {
             ("other", "Autocollant".to_owned())
@@ -407,6 +408,7 @@ mod tests {
                 body: String::new(),
                 html: None,
                 kind: "text",
+                attachment: None,
                 own: false,
                 highlighted: false,
                 edited: false,

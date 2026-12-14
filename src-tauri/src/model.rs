@@ -100,6 +100,12 @@ pub struct Channel {
     pub topic: String,
     pub member_count: u64,
     pub unread: bool,
+    /// Messages non lus de la conversation principale, hors fils (#366) : le
+    /// compteur du SDK, qui ne compte que les messages qu'il a reçus. Celui du
+    /// serveur n'est pas pris : il compte aussi les réponses des fils. Un salon
+    /// peut donc être `unread` à 0 : réponses de fil seules, salon marqué non
+    /// lu, ou messages que le SDK n'a pas encore reçus.
+    pub unread_count: u64,
     pub mentions: u64,
     /// Fils qui ont des réponses non lues (racines).
     pub unread_threads: Vec<String>,
@@ -139,12 +145,24 @@ pub struct RoomsUpdate {
     pub section_order: Vec<String>,
 }
 
+/// Réaction sous un message : un emoji, combien de personnes l'ont mis, si
+/// l'utilisateur en fait partie, et qui.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Reaction {
     pub key: String,
     pub count: usize,
     pub mine: bool,
+    /// Qui a réagi, de la première à la dernière réaction, utilisateur compris.
+    /// Au-delà des premières, `count` dit combien d'autres.
+    pub senders: Vec<ReactionSender>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionSender {
+    pub user_id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -182,6 +200,9 @@ pub struct Message {
     /// `text`, `notice`, `emote`, `image`, `file`, `video`, `audio`, `utd`,
     /// `redacted`, `membership` ou `other`.
     pub kind: &'static str,
+    /// Pièce jointe d'une image, d'un fichier, d'une vidéo ou d'un son. Le
+    /// corps du message est alors sa légende s'il diffère du nom du fichier.
+    pub attachment: Option<Attachment>,
     pub own: bool,
     pub highlighted: bool,
     pub edited: bool,
@@ -196,6 +217,22 @@ pub struct Message {
     pub readers_count: usize,
 }
 
+/// Ce que l'envoyeur dit d'une pièce jointe. Le fichier lui-même reste dans
+/// le moteur (`media_scan`, protocole `alpaga-media`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    /// Nom du fichier.
+    pub name: String,
+    /// Taille en octets.
+    pub size: Option<u64>,
+    pub mimetype: Option<String>,
+    /// Dimensions d'une image ou d'une vidéo, en pixels : la page réserve sa
+    /// place avant de l'avoir.
+    pub width: Option<u64>,
+    pub height: Option<u64>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TimelineUpdate {
@@ -203,6 +240,11 @@ pub struct TimelineUpdate {
     pub thread_root: Option<String>,
     pub items: Vec<Message>,
     pub at_start: bool,
+    /// Canal seulement (#366) : le premier message après le repère de lecture
+    /// du compte (`m.fully_read`, partagé avec Tchap web), placé par le SDK
+    /// après ses propres messages. Rien si tout est lu, ou si la dernière
+    /// position lue n'est pas parmi les messages chargés.
+    pub read_marker: Option<String>,
 }
 
 /// Messages épinglés d'un canal (visio du canal, signets).

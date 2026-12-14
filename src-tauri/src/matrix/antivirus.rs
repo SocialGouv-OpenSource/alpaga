@@ -1,0 +1,571 @@
+//! Pièces jointes reçues : l'antivirus de Tchap les analyse avant qu'Alpaga
+//! ne les télécharge, comme le font le client web et les applis mobiles.
+//!
+//! Le proxy antivirus (matrix-content-scanner) répond à l'adresse du serveur,
+//! sous `/_matrix/media_proxy/unstable/`. Alpaga lui demande d'abord un
+//! verdict : `scan` pour un fichier en clair, `scan_encrypted` pour un fichier
+//! chiffré. Le SDK ne télécharge et ne déchiffre ensuite que les fichiers
+//! déclarés sains. Il les garde dans son cache, chiffré sur le disque. Un
+//! fichier refusé (403 `MCS_MEDIA_NOT_CLEAN`, ou type de fichier interdit)
+//! n'est jamais téléchargé. Une analyse impossible n'est pas un feu vert :
+//! rien n'est téléchargé non plus.
+//!
+//! Pour un fichier chiffré, le proxy a besoin de ses clés. Elles partent
+//! chiffrées pour lui seul (`PkEncryption` de vodozemac, avec la clé publique
+//! qu'il donne à `public_key`), comme dans les clients Tchap.
+//!
+//! La page ne connaît que l'identifiant de l'événement : les clés des fichiers
+//! restent dans le moteur, en mémoire, et sont oubliées à la déconnexion.
+
+use matrix_sdk::{
+    HttpError, RumaApiError,
+    bytes::BufMut,
+    config::RequestConfig,
+    encryption::vodozemac::{Curve25519PublicKey, base64_encode, pk_encryption::PkEncryption},
+    ruma::{
+        api::{
+            EmptyBody, IncomingResponse, Metadata, OutgoingBody, OutgoingRequest,
+            auth_scheme::{AccessToken, NoAuthentication},
+            error::{DeserializationError, ErrorBody, IntoHttpError},
+            path_builder::PathBuilder,
+        },
+        events::room::EncryptedFile,
+        exports::http,
+        metadata,
+    },
+};
+use serde::{Deserialize, Serialize};
+
+use super::{
+    Client, Context, EventId, EventTimelineItem, HashMap, MatrixService, MediaFormat, MediaRequestParameters,
+    MediaSource, MediaThumbnailSettings, MessageType, Method, MsgLikeKind, OwnedServerName, Result, StdMutex,
+    TimelineItemContent, anyhow,
+};
+
+/// Taille demandée au serveur pour la vignette d'une image en clair : le
+/// double de la place qu'elle prend au plus dans un message (360 × 240), pour
+/// les écrans haute densité.
+const PREVIEW_WIDTH: u32 = 720;
+const PREVIEW_HEIGHT: u32 = 480;
+
+/// Verdict de l'antivirus sur une pièce jointe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Verdict {
+    Clean,
+    Blocked,
+}
+
+/// Fichiers d'une pièce jointe : le fichier lui-même et la vignette jointe
+/// par l'envoyeur, s'il y en a une. Les deux passent par l'antivirus.
+#[derive(Clone)]
+pub(super) struct MediaFiles {
+    source: MediaSource,
+    thumbnail: Option<MediaSource>,
+}
+
+#[derive(Default)]
+pub(super) struct Antivirus {
+    /// Pièces jointes des messages affichés (événement → fichiers).
+    files: StdMutex<HashMap<String, MediaFiles>>,
+    /// Verdicts déjà rendus (adresse `mxc://` → verdict). Un fichier ne
+    /// change pas : il n'est analysé qu'une fois par session.
+    verdicts: StdMutex<HashMap<String, Verdict>>,
+    /// Clé publique du proxy.
+    public_key: StdMutex<Option<Curve25519PublicKey>>,
+}
+
+impl Antivirus {
+    /// Retient les fichiers de la pièce jointe d'un message affiché.
+    pub(super) fn remember(&self, event: &EventTimelineItem) {
+        if let (Some(event_id), Some(files)) = (event.event_id(), files_of(event)) {
+            self.files.lock().unwrap().insert(event_id.to_string(), files);
+        }
+    }
+
+    /// Tout oublier (déconnexion).
+    pub(super) fn clear(&self) {
+        self.files.lock().unwrap().clear();
+        self.verdicts.lock().unwrap().clear();
+        *self.public_key.lock().unwrap() = None;
+    }
+
+    /// Essais : la pièce jointe d'un message, sans passer par une timeline.
+    #[cfg(test)]
+    pub(super) fn remember_file(&self, event_id: &str, mxc: &str) {
+        let source = MediaSource::Plain(mxc.into());
+        self.files.lock().unwrap().insert(event_id.to_owned(), MediaFiles { source, thumbnail: None });
+    }
+
+    fn files(&self, event_id: &str) -> Result<MediaFiles> {
+        self.files.lock().unwrap().get(event_id).cloned().context("pièce jointe inconnue")
+    }
+
+    /// Verdict sur une pièce jointe : bloquée si son fichier ou sa vignette l'est.
+    async fn check(&self, client: &Client, files: &MediaFiles) -> Result<Verdict> {
+        for source in std::iter::once(&files.source).chain(files.thumbnail.as_ref()) {
+            if self.scan(client, source).await? == Verdict::Blocked {
+                return Ok(Verdict::Blocked);
+            }
+        }
+        Ok(Verdict::Clean)
+    }
+
+    async fn scan(&self, client: &Client, source: &MediaSource) -> Result<Verdict> {
+        let key = mxc_of(source).to_owned();
+        if let Some(verdict) = self.verdicts.lock().unwrap().get(&key).copied() {
+            return Ok(verdict);
+        }
+        let verdict = match source {
+            MediaSource::Plain(uri) => {
+                let (server_name, media_id) = uri.parts().context("adresse de fichier invalide")?;
+                let request = ScanRequest { server_name: server_name.to_owned(), media_id: media_id.to_owned() };
+                verdict_of(client.send(request).with_request_config(retries(client)).await)?
+            }
+            MediaSource::Encrypted(file) => self.scan_encrypted(client, file).await?,
+        };
+        self.verdicts.lock().unwrap().insert(key, verdict);
+        Ok(verdict)
+    }
+
+    async fn scan_encrypted(&self, client: &Client, file: &EncryptedFile) -> Result<Verdict> {
+        let request = ScanEncryptedRequest { body: encrypted_body(self.public_key(client).await?, file)? };
+        match client.send(request).with_request_config(retries(client)).await {
+            // Le proxy a changé de clé : on la redemande, une seule fois.
+            Err(error) if reason(&error).as_deref() == Some("MCS_BAD_DECRYPTION") => {
+                *self.public_key.lock().unwrap() = None;
+                let request = ScanEncryptedRequest { body: encrypted_body(self.public_key(client).await?, file)? };
+                verdict_of(client.send(request).with_request_config(retries(client)).await)
+            }
+            result => verdict_of(result),
+        }
+    }
+
+    async fn public_key(&self, client: &Client) -> Result<Curve25519PublicKey> {
+        if let Some(key) = *self.public_key.lock().unwrap() {
+            return Ok(key);
+        }
+        let response = client.send(PublicKeyRequest).await.context("antivirus injoignable")?;
+        let key = Curve25519PublicKey::from_base64(&response.public_key).context("clé de l'antivirus illisible")?;
+        *self.public_key.lock().unwrap() = Some(key);
+        Ok(key)
+    }
+}
+
+impl MatrixService {
+    /// Verdict de l'antivirus sur la pièce jointe d'un message affiché.
+    pub async fn media_scan(&self, event_id: String) -> Result<Verdict> {
+        let files = self.antivirus.files(EventId::parse(&event_id)?.as_str())?;
+        let client = self.client().await?;
+        self.antivirus.check(&client, &files).await
+    }
+
+    /// Image d'un message, pour la page : sa vignette, sinon l'image
+    /// elle-même. Jamais sans le feu vert de l'antivirus.
+    pub async fn message_image(&self, event_id: &str) -> Result<Vec<u8>> {
+        let files = self.antivirus.files(EventId::parse(event_id)?.as_str())?;
+        let client = self.client().await?;
+        if self.antivirus.check(&client, &files).await? != Verdict::Clean {
+            return Err(anyhow!("image bloquée par l'antivirus de Tchap"));
+        }
+        client.media().get_media_content(&preview(&files), true).await.context("téléchargement d'une image")
+    }
+}
+
+/// Fichiers de la pièce jointe d'un message (image, fichier, vidéo, son).
+fn files_of(event: &EventTimelineItem) -> Option<MediaFiles> {
+    let TimelineItemContent::MsgLike(msg) = event.content() else { return None };
+    let MsgLikeKind::Message(message) = &msg.kind else { return None };
+    let (source, thumbnail) = match message.msgtype() {
+        MessageType::Image(content) => {
+            (&content.source, content.info.as_ref().and_then(|info| info.thumbnail_source.clone()))
+        }
+        MessageType::File(content) => (&content.source, None),
+        MessageType::Video(content) => (&content.source, None),
+        MessageType::Audio(content) => (&content.source, None),
+        _ => return None,
+    };
+    Some(MediaFiles { source: source.clone(), thumbnail })
+}
+
+/// Ce que la page affiche d'une image : la vignette de l'envoyeur ; à défaut,
+/// pour une image en clair, une vignette faite par le serveur (à partir de
+/// l'image analysée) ; pour une image chiffrée, l'image elle-même.
+fn preview(files: &MediaFiles) -> MediaRequestParameters {
+    match (&files.thumbnail, &files.source) {
+        (Some(thumbnail), _) => MediaRequestParameters { source: thumbnail.clone(), format: MediaFormat::File },
+        (None, MediaSource::Plain(uri)) => {
+            let mut settings =
+                MediaThumbnailSettings::with_method(Method::Scale, PREVIEW_WIDTH.into(), PREVIEW_HEIGHT.into());
+            settings.animated = true;
+            MediaRequestParameters { source: MediaSource::Plain(uri.clone()), format: MediaFormat::Thumbnail(settings) }
+        }
+        (None, source) => MediaRequestParameters { source: source.clone(), format: MediaFormat::File },
+    }
+}
+
+/// Proxy en panne (502…) : trois nouvelles tentatives, puis la page propose
+/// de réessayer, au lieu d'attendre indéfiniment.
+fn retries(client: &Client) -> RequestConfig {
+    client.request_config().retry_limit(3)
+}
+
+fn mxc_of(source: &MediaSource) -> &str {
+    match source {
+        MediaSource::Plain(uri) => uri.as_str(),
+        MediaSource::Encrypted(file) => file.url.as_str(),
+    }
+}
+
+/// Verdict d'après la réponse du proxy. Un refus explicite (fichier infecté
+/// ou type interdit) est un verdict ; toute autre erreur n'en est pas un.
+fn verdict_of(result: Result<ScanResponse, HttpError>) -> Result<Verdict> {
+    match result {
+        Ok(response) => Ok(if response.clean { Verdict::Clean } else { Verdict::Blocked }),
+        Err(error) => match reason(&error).as_deref() {
+            Some("MCS_MEDIA_NOT_CLEAN" | "MCS_MIME_TYPE_FORBIDDEN") => Ok(Verdict::Blocked),
+            _ => Err(anyhow::Error::new(error).context("analyse antivirus impossible")),
+        },
+    }
+}
+
+/// Raison d'un refus du proxy : `{"reason": "MCS_…", "info": "…"}`.
+fn reason(error: &HttpError) -> Option<String> {
+    match &error.as_client_api_error()?.body {
+        ErrorBody::Json(json) => json.get("reason")?.as_str().map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// Les clés d'un fichier chiffré, chiffrées pour le proxy :
+/// `{"file": …}` passé par `PkEncryption`, en base64 sans remplissage.
+fn encrypted_body(key: Curve25519PublicKey, file: &EncryptedFile) -> Result<EncryptedBody> {
+    #[derive(Serialize)]
+    struct Plain<'a> {
+        file: &'a EncryptedFile,
+    }
+    let plain = serde_json::to_vec(&Plain { file })?;
+    let message = PkEncryption::from_key(key)
+        .encrypt(&plain)
+        .map_err(|error| anyhow!("chiffrement pour l'antivirus\u{a0}: {error}"))?;
+    Ok(EncryptedBody {
+        ciphertext: base64_encode(&message.ciphertext),
+        mac: base64_encode(&message.mac),
+        ephemeral: message.ephemeral_key.to_base64(),
+    })
+}
+
+// ------------------------------------------------------- requêtes au proxy
+//
+// API : https://github.com/element-hq/matrix-content-scanner-python/blob/main/docs/api.md
+// Le proxy répond à l'adresse du serveur, comme chez Tchap : la requête
+// part vers l'adresse que le client connaît, avec le jeton d'accès (médias
+// authentifiés), et le SDK la renouvelle au besoin.
+
+/// `GET /_matrix/media_proxy/unstable/public_key`
+#[derive(Clone, Debug)]
+struct PublicKeyRequest;
+
+metadata! {
+    @for PublicKeyRequest,
+    method: GET,
+    rate_limited: false,
+    authentication: NoAuthentication,
+    history: {
+        unstable => "/_matrix/media_proxy/unstable/public_key",
+    },
+}
+
+impl OutgoingRequest for PublicKeyRequest {
+    type Body = EmptyBody;
+    type EndpointError = RumaApiError;
+    type IncomingResponse = PublicKeyResponse;
+
+    fn try_into_http_request_inner(
+        self,
+        base_url: &str,
+        path: <Self::PathBuilder as PathBuilder>::Input<'_>,
+    ) -> Result<http::Request<Self::Body>, IntoHttpError> {
+        let url = Self::make_endpoint_url(path, base_url, &[], "")?;
+        Ok(http::Request::builder().method(Self::METHOD).uri(url).body(EmptyBody)?)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct PublicKeyResponse {
+    public_key: String,
+}
+
+impl IncomingResponse for PublicKeyResponse {
+    type EndpointError = RumaApiError;
+
+    fn try_from_http_response_inner(response: http::Response<&[u8]>) -> Result<Self, DeserializationError> {
+        Ok(serde_json::from_slice(response.body())?)
+    }
+}
+
+/// `GET /_matrix/media_proxy/unstable/scan/{serveur}/{identifiant}`
+#[derive(Clone, Debug)]
+struct ScanRequest {
+    server_name: OwnedServerName,
+    media_id: String,
+}
+
+metadata! {
+    @for ScanRequest,
+    method: GET,
+    rate_limited: false,
+    authentication: AccessToken,
+    history: {
+        unstable => "/_matrix/media_proxy/unstable/scan/{server_name}/{media_id}",
+    },
+}
+
+impl OutgoingRequest for ScanRequest {
+    type Body = EmptyBody;
+    type EndpointError = RumaApiError;
+    type IncomingResponse = ScanResponse;
+
+    fn try_into_http_request_inner(
+        self,
+        base_url: &str,
+        path: <Self::PathBuilder as PathBuilder>::Input<'_>,
+    ) -> Result<http::Request<Self::Body>, IntoHttpError> {
+        let url = Self::make_endpoint_url(path, base_url, &[&self.server_name, &self.media_id], "")?;
+        Ok(http::Request::builder().method(Self::METHOD).uri(url).body(EmptyBody)?)
+    }
+}
+
+/// `POST /_matrix/media_proxy/unstable/scan_encrypted`
+#[derive(Clone, Debug)]
+struct ScanEncryptedRequest {
+    body: EncryptedBody,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct EncryptedBody {
+    ciphertext: String,
+    mac: String,
+    ephemeral: String,
+}
+
+#[derive(Serialize)]
+struct ScanEncryptedBody {
+    encrypted_body: EncryptedBody,
+}
+
+impl OutgoingBody for ScanEncryptedBody {
+    type Error = serde_json::Error;
+
+    fn content_type(&self) -> Option<http::HeaderValue> {
+        Some(http::HeaderValue::from_static("application/json"))
+    }
+
+    fn try_into_buf<T: Default + BufMut + AsRef<[u8]>>(self) -> Result<T, Self::Error> {
+        let mut writer = T::default().writer();
+        serde_json::to_writer(&mut writer, &self)?;
+        Ok(writer.into_inner())
+    }
+}
+
+metadata! {
+    @for ScanEncryptedRequest,
+    method: POST,
+    rate_limited: false,
+    authentication: AccessToken,
+    history: {
+        unstable => "/_matrix/media_proxy/unstable/scan_encrypted",
+    },
+}
+
+impl OutgoingRequest for ScanEncryptedRequest {
+    type Body = ScanEncryptedBody;
+    type EndpointError = RumaApiError;
+    type IncomingResponse = ScanResponse;
+
+    fn try_into_http_request_inner(
+        self,
+        base_url: &str,
+        path: <Self::PathBuilder as PathBuilder>::Input<'_>,
+    ) -> Result<http::Request<Self::Body>, IntoHttpError> {
+        let url = Self::make_endpoint_url(path, base_url, &[], "")?;
+        let body = ScanEncryptedBody { encrypted_body: self.body };
+        Ok(http::Request::builder().method(Self::METHOD).uri(url).body(body)?)
+    }
+}
+
+/// Réponse aux deux analyses : `{"clean": true|false, "info": "…"}`.
+#[derive(Debug, Deserialize)]
+struct ScanResponse {
+    clean: bool,
+}
+
+impl IncomingResponse for ScanResponse {
+    type EndpointError = RumaApiError;
+
+    fn try_from_http_response_inner(response: http::Response<&[u8]>) -> Result<Self, DeserializationError> {
+        Ok(serde_json::from_slice(response.body())?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use matrix_sdk::{
+        encryption::vodozemac::pk_encryption::{Message, PkDecryption},
+        ruma::OwnedMxcUri,
+        test_utils::{
+            mocks::MatrixMockServer,
+            wiremock::{
+                Mock, Request, ResponseTemplate,
+                matchers::{method, path},
+            },
+        },
+    };
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    async fn scanner() -> (MatrixMockServer, Client) {
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        let client = server.client_builder().build().await;
+        (server, client)
+    }
+
+    fn plain(media_id: &str) -> MediaSource {
+        MediaSource::Plain(OwnedMxcUri::from(format!("mxc://example.org/{media_id}")))
+    }
+
+    fn file(source: MediaSource) -> MediaFiles {
+        MediaFiles { source, thumbnail: None }
+    }
+
+    async fn answer(server: &MatrixMockServer, media_id: &str, status: u16, body: Value) {
+        Mock::given(method("GET"))
+            .and(path(format!("/_matrix/media_proxy/unstable/scan/example.org/{media_id}")))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(server.server())
+            .await;
+    }
+
+    #[tokio::test]
+    async fn verdicts_of_the_scanner() {
+        let (server, client) = scanner().await;
+        Mock::given(method("GET"))
+            .and(path("/_matrix/media_proxy/unstable/scan/example.org/sain"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "clean": true, "info": "File is clean" })))
+            .expect(1)
+            .named("une seule analyse par fichier")
+            .mount(server.server())
+            .await;
+        let virus = json!({ "reason": "MCS_MEDIA_NOT_CLEAN", "info": "***VIRUS DETECTED***" });
+        answer(&server, "virus", 403, virus).await;
+        answer(&server, "macro", 403, json!({ "reason": "MCS_MIME_TYPE_FORBIDDEN", "info": "" })).await;
+        answer(&server, "douteux", 200, json!({ "clean": false, "info": "" })).await;
+        answer(&server, "absent", 404, json!({ "reason": "M_NOT_FOUND", "info": "Not found" })).await;
+        let antivirus = Antivirus::default();
+
+        assert_eq!(antivirus.check(&client, &file(plain("sain"))).await.unwrap(), Verdict::Clean);
+        assert_eq!(antivirus.check(&client, &file(plain("sain"))).await.unwrap(), Verdict::Clean);
+        for refused in ["virus", "macro", "douteux"] {
+            assert_eq!(antivirus.check(&client, &file(plain(refused))).await.unwrap(), Verdict::Blocked, "{refused}");
+        }
+        // Une vignette refusée bloque l'image entière.
+        let image = MediaFiles { source: plain("sain"), thumbnail: Some(plain("virus")) };
+        assert_eq!(antivirus.check(&client, &image).await.unwrap(), Verdict::Blocked);
+        // Analyse impossible : pas de verdict, et rien de retenu.
+        assert!(antivirus.check(&client, &file(plain("absent"))).await.is_err());
+        assert!(!antivirus.verdicts.lock().unwrap().contains_key("mxc://example.org/absent"));
+    }
+
+    /// Le proxy a changé de clé : Alpaga la redemande et recommence, une fois.
+    #[tokio::test]
+    async fn encrypted_file_after_a_key_change() {
+        let (server, client) = scanner().await;
+        let old = PkDecryption::new();
+        let current = Arc::new(PkDecryption::new());
+        for (key, times) in [(old.public_key(), Some(1)), (current.public_key(), None)] {
+            let mock = Mock::given(method("GET"))
+                .and(path("/_matrix/media_proxy/unstable/public_key"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "public_key": key.to_base64() })));
+            match times {
+                Some(times) => mock.up_to_n_times(times).mount(server.server()).await,
+                None => mock.mount(server.server()).await,
+            }
+        }
+        let scanner_key = current.clone();
+        Mock::given(method("POST"))
+            .and(path("/_matrix/media_proxy/unstable/scan_encrypted"))
+            .respond_with(move |request: &Request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                let sealed = &body["encrypted_body"];
+                let field = |name: &str| sealed[name].as_str().unwrap().to_owned();
+                let message = Message::from_base64(&field("ciphertext"), &field("mac"), &field("ephemeral")).unwrap();
+                match scanner_key.decrypt(&message) {
+                    Ok(plain) => {
+                        let plain: Value = serde_json::from_slice(&plain).unwrap();
+                        let clean = plain["file"]["url"] == "mxc://example.org/chiffre";
+                        ResponseTemplate::new(200).set_body_json(json!({ "clean": clean, "info": "" }))
+                    }
+                    Err(_) => ResponseTemplate::new(403)
+                        .set_body_json(json!({ "reason": "MCS_BAD_DECRYPTION", "info": "Failed to decrypt" })),
+                }
+            })
+            .expect(2)
+            .mount(server.server())
+            .await;
+        let antivirus = Antivirus::default();
+
+        let encrypted = file(MediaSource::Encrypted(Box::new(encrypted_file())));
+        assert_eq!(antivirus.check(&client, &encrypted).await.unwrap(), Verdict::Clean);
+        assert_eq!(*antivirus.public_key.lock().unwrap(), Some(current.public_key()));
+    }
+
+    fn encrypted_file() -> EncryptedFile {
+        serde_json::from_value(serde_json::json!({
+            "v": "v2",
+            "url": "mxc://example.org/chiffre",
+            "key": { "alg": "A256CTR", "ext": true, "k": "qcHVMSgYg-71CauWBezXI5qkaRb0LuIy-Wx5kIaHMIA", "key_ops": ["encrypt", "decrypt"], "kty": "oct" },
+            "iv": "X85+XgHN+HEAAAAAAAAAAA",
+            "hashes": { "sha256": "5qG4fFnbbVdlAB1Q72JDKwCagV6Dbkx9uds4rSak37c" },
+        }))
+        .unwrap()
+    }
+
+    /// Le proxy, qui a la clé secrète, retrouve `{"file": …}` tel quel.
+    #[test]
+    fn the_scanner_reads_the_encrypted_keys() {
+        let scanner = PkDecryption::new();
+        let file = encrypted_file();
+        let body = encrypted_body(scanner.public_key(), &file).unwrap();
+        let message = Message::from_base64(&body.ciphertext, &body.mac, &body.ephemeral).unwrap();
+        let plain: serde_json::Value = serde_json::from_slice(&scanner.decrypt(&message).unwrap()).unwrap();
+        assert_eq!(plain, serde_json::json!({ "file": serde_json::to_value(&file).unwrap() }));
+        // Les clés ne passent jamais en clair.
+        let sent = serde_json::to_string(&ScanEncryptedBody { encrypted_body: body }).unwrap();
+        assert!(!sent.contains("qcHVMSgYg"), "{sent}");
+        assert!(sent.starts_with(r#"{"encrypted_body":{"ciphertext":""#), "{sent}");
+    }
+
+    #[test]
+    fn preview_prefers_the_sender_thumbnail() {
+        let plain = MediaSource::Plain(OwnedMxcUri::from("mxc://example.org/image"));
+        let thumbnail = MediaSource::Plain(OwnedMxcUri::from("mxc://example.org/vignette"));
+        let encrypted = MediaSource::Encrypted(Box::new(encrypted_file()));
+
+        let with_thumbnail = preview(&MediaFiles { source: plain.clone(), thumbnail: Some(thumbnail) });
+        assert_eq!(mxc_of(&with_thumbnail.source), "mxc://example.org/vignette");
+        assert!(matches!(with_thumbnail.format, MediaFormat::File));
+
+        // Image en clair : le serveur en fait une vignette.
+        let server = preview(&MediaFiles { source: plain, thumbnail: None });
+        assert!(matches!(server.format, MediaFormat::Thumbnail(_)));
+
+        // Image chiffrée sans vignette : le serveur ne peut pas la réduire.
+        let whole = preview(&MediaFiles { source: encrypted, thumbnail: None });
+        assert_eq!(mxc_of(&whole.source), "mxc://example.org/chiffre");
+        assert!(matches!(whole.format, MediaFormat::File));
+    }
+}

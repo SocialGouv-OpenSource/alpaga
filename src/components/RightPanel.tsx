@@ -29,7 +29,7 @@ import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import { IndexNote, Marked, SearchFilterBar, openHit } from "./Search";
 import { IconClose, IconMore, IconUserPlus } from "./icons";
-import { FollowScroller, MessageItem, MessageRows } from "./Messages";
+import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Avatar, EmptyState } from "./ui";
 
 const TITLES = {
@@ -154,10 +154,19 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const root = rootInThread ?? fallbackRoot;
   const replies = items.filter((m) => m.eventId !== rootId);
   const count = Math.max(replies.length, root?.thread?.count ?? 0);
+  // Des réponses arrivent pendant qu'on lit plus haut : un bouton ramène en bas (#358).
+  const scroller = useRef<HTMLDivElement>(null);
+  const below = useArrivedBelow(replies);
+  const jump = () => {
+    below.reset();
+    const el = scroller.current;
+    el?.scrollTo({ top: el.scrollHeight, behavior: scrollBehavior() });
+    el?.parentElement?.querySelector<HTMLElement>(".composer[data-draft] textarea")?.focus();
+  };
 
   return (
     <Panel title={TITLES.thread} sub={channel ? `dans ${channelTitle(channel)}` : ""}>
-      <FollowScroller dep={items.length}>
+      <FollowScroller dep={items.length} onBottom={below.onBottom} scrollerRef={scroller}>
         {root ? (
           <MessageItem
             m={root}
@@ -173,6 +182,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
         {thread?.error && <p className="empty">Impossible de charger le fil : {thread.error}</p>}
         <MessageRows roomId={roomId} threadRoot={rootId} items={replies} avatarSize={32} after={root?.ts} />
       </FollowScroller>
+      <NewBelow count={below.count} onJump={jump} />
       <Composer
         draftKey={tlKey(roomId, rootId)}
         focusKey={rootId}
@@ -326,7 +336,7 @@ function DesktopSearch() {
 function SavedPanel() {
   const saved = useStore((s) => s.saved);
   return (
-    <Panel title={TITLES.saved} sub="Visibles de vous seul, sur cet appareil">
+    <Panel title={TITLES.saved} sub="Visibles de vous seul, sur tous vos appareils">
       <div className="rhs-list">
         {saved.length > 0 && (
           <div role="list">

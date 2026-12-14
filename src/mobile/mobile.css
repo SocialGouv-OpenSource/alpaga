@@ -1055,6 +1055,11 @@ html.mobile .toast {
   user-select: none;
   -webkit-touch-callout: none;
 }
+/* Clavier ouvert (recherche du sélecteur d’emoji) : il cache la barre d’accueil, dont la
+   marge ne sert plus. Une rangée de résultats de plus tient au-dessus (#304). */
+html.keyboard .m-sheet {
+  padding-bottom: 8px;
+}
 .m-sheet-grip {
   width: 36px;
   height: 5px;
@@ -1225,17 +1230,15 @@ html.mobile .emoji-cell[aria-selected="true"] {
 html.mobile .emoji-preview {
   display: none;
 }
-/* Cibles tactiles (#321) : les catégories font 44 px de haut et se partagent la largeur,
-   le fond de celle qu’on touche gardant sa taille ; la recherche se touche sur toute la
-   hauteur du champ. */
+/* Au doigt (#227, #321) : chaque catégorie prend sa part de la rangée, jusqu’à 44 px de
+   large, sur 44 px de haut, au lieu d’une case de 30 px entre deux vides ; le fond de celle
+   qu’on touche garde sa taille d’avant. La recherche se touche sur toute la hauteur de son
+   cadre. */
 html.mobile .emoji-search {
   margin-bottom: 0;
 }
-html.mobile .emoji-search input {
-  align-self: stretch;
-}
 html.mobile .emoji-groups {
-  padding: 0 4px;
+  padding: 0 4px 2px;
 }
 html.mobile .emoji-group {
   flex: 1 1 0;
@@ -1245,6 +1248,9 @@ html.mobile .emoji-group {
   padding: 7px 4px;
   border-radius: 10px / 13px;
   background-clip: content-box;
+}
+html.mobile .emoji-search input {
+  align-self: stretch;
 }
 
 /* Moins de barres (#270) : les pages des onglets n’ont plus de bandeau en haut. Leur

@@ -63,6 +63,7 @@ const message = (over: Partial<Message>): Message => ({
   body: "bonjour",
   html: null,
   kind: "text",
+  attachment: null,
   own: false,
   highlighted: false,
   edited: false,

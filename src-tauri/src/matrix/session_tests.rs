@@ -10,7 +10,7 @@ use std::{
     fs,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -22,14 +22,17 @@ use matrix_sdk::{
     test_utils::{
         client::{mock_session_meta, mock_session_tokens},
         mocks::MatrixMockServer,
-        wiremock::{Mock, ResponseTemplate, matchers::any},
+        wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{any, method, path, path_regex},
+        },
     },
 };
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use url::Url;
 
-use super::{Host, MatrixService, URL_SCHEME};
+use super::{Host, MatrixService, URL_SCHEME, antivirus::Verdict};
 use crate::{
     model::SessionState,
     storage::{StoredSession, random_hex},
@@ -47,6 +50,10 @@ struct Seen {
     session: Mutex<Option<StoredSession>>,
     /// Trousseau illisible (verrouillé, accès refusé).
     locked: AtomicBool,
+    /// Comptes reçus par la pastille, dans l'ordre.
+    badges: Mutex<Vec<u32>>,
+    /// Pastille bloquée, comme un fil principal occupé : elle attend qu'on la libère.
+    badge_held: (Mutex<bool>, Condvar),
 }
 
 /// L'app autour du service, tout en mémoire.
@@ -85,6 +92,12 @@ impl Host for FakeHost {
 
     fn clear_session(&self) {
         *self.seen.session.lock().unwrap() = None;
+    }
+
+    fn set_badge(&self, count: u32) {
+        let (held, released) = &self.seen.badge_held;
+        let _held = released.wait_while(held.lock().unwrap(), |held| *held).unwrap();
+        self.seen.badges.lock().unwrap().push(count);
     }
 }
 
@@ -151,6 +164,18 @@ impl Bench {
         tokio::time::timeout(Duration::from_secs(10), opened).await.expect("page de connexion jamais ouverte")
     }
 
+    /// Bloque la pastille (`true`), comme un fil principal occupé, ou la libère.
+    pub(super) fn hold_badge(&self, hold: bool) {
+        let (held, released) = &self.seen.badge_held;
+        *held.lock().unwrap() = hold;
+        released.notify_all();
+    }
+
+    /// Comptes reçus par la pastille, dans l'ordre.
+    pub(super) fn badges(&self) -> Vec<u32> {
+        self.seen.badges.lock().unwrap().clone()
+    }
+
     /// Attend un état de session : le moteur y arrive par ses tâches de fond.
     async fn wait_state(&self, what: &str, expected: impl Fn(&SessionState) -> bool) -> SessionState {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -162,6 +187,12 @@ impl Bench {
             assert!(Instant::now() < deadline, "{what} : état toujours {state:?}, après {:?}", self.session_kinds());
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+
+    /// Ce que le moteur a envoyé à l'interface sous ce nom, dans l'ordre.
+    pub(super) fn emitted(&self, event: &str) -> Vec<Value> {
+        let events = self.seen.events.lock().unwrap();
+        events.iter().filter(|(name, _)| name == event).map(|(_, payload)| payload.clone()).collect()
     }
 
     /// États de session envoyés à l'interface, dans l'ordre.
@@ -177,6 +208,8 @@ impl Bench {
 
 impl Drop for Bench {
     fn drop(&mut self) {
+        // Une pastille restée bloquée retiendrait la fin de l'essai.
+        self.hold_badge(false);
         // Une tâche de fond du moteur peut encore écrire dans une base pendant
         // la suppression, et y recréer un fichier : on recommence jusqu'à ce
         // que le dossier ait disparu.
@@ -399,4 +432,62 @@ async fn jeton_refuse_par_le_serveur() {
     }
     assert!(bench.stored().is_none(), "session gardée");
     assert!(bench.stores().is_empty(), "base gardée");
+}
+
+/// Une pièce jointe passe par l'antivirus avant tout téléchargement : saine,
+/// elle est téléchargée une fois puis servie depuis le cache du SDK ;
+/// infectée, elle n'est jamais téléchargée. La déconnexion oublie tout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn piece_jointe_analysee_avant_tout_telechargement() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    server.mock_logout().ok().mount().await;
+    let scan = |media_id: &str| {
+        Mock::given(method("GET")).and(path(format!("/_matrix/media_proxy/unstable/scan/example.org/{media_id}")))
+    };
+    scan("sain")
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "clean": true, "info": "File is clean" })))
+        .mount(server.server())
+        .await;
+    scan("virus")
+        .respond_with(
+            ResponseTemplate::new(403).set_body_json(json!({ "reason": "MCS_MEDIA_NOT_CLEAN", "info": "***VIRUS***" })),
+        )
+        .mount(server.server())
+        .await;
+    let image = b"\x89PNG\r\n\x1a\nimage".to_vec();
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v1/media/thumbnail/example\.org/sain$"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(image.clone()))
+        .expect(1)
+        .named("vignette téléchargée une fois")
+        .mount(server.server())
+        .await;
+    Mock::given(path_regex(r"/media/.*/example\.org/virus"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"EICAR".to_vec()))
+        .expect(0)
+        .named("fichier infecté téléchargé")
+        .mount(server.server())
+        .await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    let antivirus = &bench.service.antivirus;
+    antivirus.remember_file("$sain:example.org", "mxc://example.org/sain");
+    antivirus.remember_file("$virus:example.org", "mxc://example.org/virus");
+    let service = &bench.service;
+
+    assert_eq!(service.media_scan("$sain:example.org".to_owned()).await.unwrap(), Verdict::Clean);
+    assert_eq!(service.message_image("$sain:example.org").await.unwrap(), image);
+    assert_eq!(service.message_image("$sain:example.org").await.unwrap(), image, "depuis le cache");
+    assert_eq!(service.media_scan("$virus:example.org".to_owned()).await.unwrap(), Verdict::Blocked);
+    assert!(service.message_image("$virus:example.org").await.is_err());
+    // Un message jamais affiché, ou un identifiant invalide : rien.
+    assert!(service.media_scan("$autre:example.org".to_owned()).await.is_err());
+    assert!(service.media_scan("pas-un-identifiant".to_owned()).await.is_err());
+
+    service.clone().logout().await.unwrap();
+    assert!(service.media_scan("$sain:example.org".to_owned()).await.is_err(), "pièce jointe oubliée");
 }
