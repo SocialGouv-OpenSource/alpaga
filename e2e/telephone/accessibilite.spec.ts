@@ -127,9 +127,8 @@ test("actions d'un message, à l'appui long : fenêtre nommée, focus dedans, An
   await ouvrirDemo(page, depart);
   await ouvrirGeneral(page);
   const message = page.locator(".msg[data-id]").last();
-  const cadre = await message.boundingBox();
-  if (!cadre) throw new Error("message invisible");
-  await page.mouse.move(cadre.x + 30, cadre.y + 10);
+  // Le doigt se pose une fois le message immobile et sous lui (#446).
+  await message.hover({ position: { x: 30, y: 10 } });
   await page.mouse.down();
   const feuille = page.getByRole("dialog", { name: "Actions du message" });
   await expect(feuille).toBeVisible();
