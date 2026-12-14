@@ -41,13 +41,24 @@ export function reactors(r: Reaction, me: string | null): { others: ReactionSend
 /** « 12 autres », sans retour à la ligne entre le nombre et le mot. */
 const count = (n: number, one: string, many: string) => `${n}\u00a0${n > 1 ? many : one}`;
 
-/** « Marie Lefèvre, Karim Benali et vous avez réagi avec 👍 » : infobulle, lecteur d’écran. */
+/**
+ * Noms dans la phrase, au plus. Au-delà, l’infobulle serait trop haute, et le lecteur
+ * d’écran lirait tous les noms à chaque focus sur la réaction. La feuille du téléphone
+ * garde la liste entière.
+ */
+const NAMED = 10;
+
+/**
+ * « Marie Lefèvre, Karim Benali et vous avez réagi avec 👍 » : infobulle, lecteur d’écran.
+ * Dix noms au plus, puis « vous », puis « et 38 autres ».
+ */
 export function reactorsText(r: Reaction, me: string | null): string {
   const { others, mine, unnamed } = reactors(r, me);
-  const items = others.map((s) => s.name);
+  const items = others.slice(0, NAMED).map((s) => s.name);
   if (mine) items.push("vous");
   // « et 12 autres » après des noms ; « 3 personnes » si le moteur n’en nomme aucune.
-  if (unnamed > 0) items.push(items.length ? count(unnamed, "autre", "autres") : count(unnamed, "personne", "personnes"));
+  const rest = unnamed + Math.max(0, others.length - NAMED);
+  if (rest > 0) items.push(items.length ? count(rest, "autre", "autres") : count(rest, "personne", "personnes"));
   const verb = mine ? "avez" : others.length + unnamed > 1 ? "ont" : "a";
   const who = frenchList(items);
   return `${who.charAt(0).toUpperCase()}${who.slice(1)} ${verb} réagi avec ${r.key}`;

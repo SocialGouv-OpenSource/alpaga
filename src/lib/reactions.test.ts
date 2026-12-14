@@ -54,10 +54,25 @@ describe("qui a réagi (#300)", () => {
     );
   });
 
-  it("au-delà des 50 que le moteur nomme : « et N autres »", () => {
+  it("dix noms au plus, puis « vous », puis « et N autres » (relecture de DESIGN)", () => {
+    const named = (n: number) => Array.from({ length: n }, (_, i) => person(`Personne ${i + 1}`));
+    const dix = named(10)
+      .map((p) => p.name)
+      .join(", ");
+    expect(reactorsText(reaction({ count: 10, senders: named(10) }), ME)).toBe(
+      `${dix.replace(/, Personne 10$/, " et Personne 10")} ont réagi avec 👍`,
+    );
+    expect(reactorsText(reaction({ count: 11, senders: named(11) }), ME)).toBe(`${dix} et 1\u00a0autre ont réagi avec 👍`);
+    // Les 50 que nomme le moteur, et 12 de plus : 10 noms, puis 40 + 12 autres.
+    expect(reactorsText(reaction({ count: 62, senders: named(50) }), ME)).toBe(`${dix} et 52\u00a0autres ont réagi avec 👍`);
+    // « vous » reste, après les dix noms.
+    expect(reactorsText(reaction({ count: 62, mine: true, senders: named(50) }), ME)).toBe(
+      `${dix}, vous et 51\u00a0autres avez réagi avec 👍`,
+    );
+  });
+
+  it("au-delà des 50 que le moteur nomme, vous êtes compté", () => {
     const named = Array.from({ length: 50 }, (_, i) => person(`Personne ${i + 1}`));
-    const text = reactorsText(reaction({ count: 62, senders: named }), ME);
-    expect(text).toMatch(/^Personne 1, Personne 2, .*, Personne 49, Personne 50 et 12\u00a0autres ont réagi avec 👍$/);
     // Votre réaction est venue après les 50 premières : vous êtes compté, pas nommé deux fois.
     expect(reactors(reaction({ count: 62, mine: true, senders: named }), ME)).toEqual({
       others: named,
