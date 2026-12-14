@@ -660,6 +660,20 @@ html.mobile .rhs .msg {
 html.mobile .rhs-list {
   overscroll-behavior: contain;
 }
+/* Filtres de la recherche : une rangée qui défile, sans retour à la ligne. */
+html.mobile .search-filters {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 8px -16px 0;
+  padding: 2px 16px;
+}
+html.mobile .filter-chip {
+  flex: none;
+  height: 32px;
+  border-radius: 16px;
+  font-size: 13.5px;
+}
 
 /* Fenêtres du bureau en plein écran */
 html.mobile .overlay {

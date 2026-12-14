@@ -991,7 +991,6 @@ button.head-members.on {
   background: var(--msg-hover);
   color: var(--text-2);
 }
-.head-search,
 .head-icon {
   flex: none;
   width: 32px;
@@ -1006,8 +1005,6 @@ button.head-members.on {
   color: var(--muted);
   cursor: pointer;
 }
-.head-search:hover,
-.head-search.on,
 .head-icon:hover {
   background: var(--msg-hover);
   color: var(--text-2);
@@ -1679,6 +1676,78 @@ button.head-members.on {
 }
 .rhs-note .icon {
   margin-top: 2px;
+}
+.index-progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin-top: 6px;
+  accent-color: var(--primary);
+}
+/* Filtres de la recherche (#178) : des puces. Dans, De et Date sont des menus natifs,
+   invisibles, posés sur la puce : clavier, lecteurs d'écran et téléphone les connaissent. */
+.search-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.filter-chip {
+  position: relative;
+  max-width: 100%;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--field);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.filter-chip:hover {
+  border-color: var(--field-edge);
+}
+.filter-chip.on {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--link);
+  font-weight: 600;
+}
+.filter-chip .icon {
+  flex: none;
+}
+.filter-select .icon {
+  transform: rotate(90deg);
+}
+.filter-select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
+}
+.filter-select:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.rhs-group {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+/* Message ouvert depuis la recherche : surligné le temps de le repérer. */
+.msg.found {
+  animation: found 2s ease-out;
+}
+@keyframes found {
+  0%,
+  60% {
+    background: var(--highlight);
+  }
 }
 .rhs-list {
   flex: 1;
@@ -2860,6 +2929,72 @@ button.head-members.on {
   font-weight: 600;
   color: var(--muted);
 }
+/* « Dans #canal » : la portée de ⌘ F, avant le champ ; la croix ou le retour arrière la retire. */
+.switch-scope {
+  flex: none;
+  max-width: 45%;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 10px;
+  border-radius: 13px;
+  background: var(--primary-soft);
+  color: var(--link);
+  font-size: 13px;
+  font-weight: 600;
+}
+.switch-scope button {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 11px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.switch-scope button:hover {
+  background: var(--primary-ring);
+}
+.switch-msg {
+  height: auto;
+  min-height: 48px;
+  padding: 6px 10px;
+}
+.switch-msg-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.switch-msg-text strong {
+  color: var(--text);
+}
+.switch-msg-body {
+  color: var(--text);
+}
+.switch-msg mark {
+  background: var(--mark);
+  color: inherit;
+  border-radius: 2px;
+}
+.switch-search kbd {
+  flex: none;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--field);
+  border-radius: 4px;
+  padding: 0 5px;
+}
 
 /* La Suite numérique : services, cartes des liens, visio et signets du canal */
 .service-mark {
@@ -3342,7 +3477,9 @@ button.head-members.on {
   font-size: 12px;
   color: var(--muted);
 }
-.mention-hint kbd {
+.mention-hint kbd,
+.choice-desc kbd {
+  white-space: nowrap;
   padding: 0 4px;
   border: 1px solid var(--line);
   border-radius: 4px;
