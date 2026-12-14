@@ -2911,6 +2911,18 @@ fn profile_name(profile: &TimelineDetails<Profile>, user: &UserId, names: &HashM
     .unwrap_or_else(|| fallback_name(user.as_str()))
 }
 
+/// Nom d'une personne qu'on peut lire : le sien, s'il a un caractère visible
+/// ([`notifications::readable`]) ; sinon celui tiré de son identifiant ;
+/// sinon l'identifiant entier. Un nom fait seulement de caractères de
+/// contrôle du sens d'écriture ne cache pas ainsi qui écrit (#334).
+pub(crate) fn person_name(name: Option<&str>, user_id: &str) -> String {
+    [name.map(str::to_owned), Some(fallback_name(user_id))]
+        .into_iter()
+        .flatten()
+        .find(|name| notifications::readable(name))
+        .unwrap_or_else(|| user_id.to_owned())
+}
+
 /// Nombre de réponses que le serveur joint à la racine d'un fil.
 fn bundled_thread_count<T>(raw: &Raw<T>) -> Option<u32> {
     let unsigned: serde_json::Value = raw.get_field("unsigned").ok().flatten()?;
