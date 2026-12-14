@@ -26,7 +26,7 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 | Donnée | Où | Protection | Effacée |
 | --- | --- | --- | --- |
 | Session : adresse du serveur, identifiants du compte et de l’appareil, jetons d’accès, phrase de passe de la base locale | Trousseau (Mac, iPhone), gestionnaire d’identification (Windows), fichier du dossier privé de l’app (Android) | Celle du système. Sur Android, le fichier est chiffré par une clé du Keystore | À la déconnexion |
-| Base locale du SDK : salons, membres, messages reçus, clés de chiffrement, avatars | Dossier de données de l’app | Contenus chiffrés, mais pas la structure des fichiers | À la déconnexion |
+| Base locale du SDK : salons, membres, messages reçus, clés de chiffrement, avatars | Dossier de données de l’app. Sur iPhone, dossier du groupe d’apps, que l’extension de notification lit aussi pour déchiffrer les messages (#124) | Contenus chiffrés, mais pas la structure des fichiers | À la déconnexion |
 | Messages enregistrés : texte, auteur, salon | Stockage local de la WebView | Aucune | Restent après la déconnexion (#101) |
 | Avatars affichés | Cache disque de la WebView | Aucune | Restent après la déconnexion (#148) |
 | Réglages : thème, dernier serveur choisi, sections repliées, filtre des fils | Stockage local de la WebView | Aucune | Restent après la déconnexion (#148) |
