@@ -172,3 +172,125 @@ test("pièces jointes : rien n'est montré avant le feu vert de l'antivirus", as
   await expect(carte("suivi-canaux.xlsm")).toHaveClass(/blocked/);
   await expect(carte("suivi-canaux.xlsm")).toContainText("Bloqué par l’antivirus de Tchap");
 });
+
+test("image en grand : le focus, la fermeture et la copie", async ({ page, depart, browserName, context }) => {
+  await ouvrirDemo(page, depart);
+  await canaux(page).getByRole("button", { name: /^support-utilisateurs(,|$)/ }).click();
+  const vignette = page.getByRole("main").getByRole("button", { name: "Ouvrir plan-de-bascule.png" });
+  const visionneuse = page.getByRole("dialog", { name: "plan-de-bascule.png" });
+  const fermer = visionneuse.getByRole("button", { name: "Fermer" });
+
+  // Ouverte, elle donne le focus à « Fermer » ; Échap la referme et le rend à la vignette.
+  await vignette.click();
+  await expect(visionneuse).toContainText("Julie Moreau · 09:40 · 86 Ko");
+  await expect(fermer).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(visionneuse).toBeHidden();
+  await expect(vignette).toBeFocused();
+
+  // Un clic sur le fond, puis « Fermer », la referment de même.
+  await vignette.click();
+  await expect(fermer).toBeFocused();
+  await page.locator(".viewer-stage").click({ position: { x: 4, y: 4 } });
+  await expect(visionneuse).toBeHidden();
+  await expect(vignette).toBeFocused();
+  await vignette.click();
+  await fermer.click();
+  await expect(visionneuse).toBeHidden();
+  await expect(vignette).toBeFocused();
+
+  // La copie : l'image du moteur (un JPEG dans la démo) arrive en PNG dans le presse-papiers.
+  if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await vignette.click();
+  await visionneuse.getByRole("button", { name: "Copier l’image" }).click();
+  await expect(page.locator(".toast")).toHaveText("Image copiée");
+  // WebKit ne laisse relire le presse-papiers qu'au geste de l'utilisateur : le toast suffit.
+  if (browserName !== "chromium") return;
+  const types = await page.evaluate(async () => (await navigator.clipboard.read()).flatMap((item) => item.types));
+  expect(types).toContain("image/png");
+});
+
+test("pièces jointes : enregistrées dans Téléchargements, sans rien écraser", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await canaux(page).getByRole("button", { name: /^support-utilisateurs(,|$)/ }).click();
+  const conversation = page.getByRole("main");
+  const carte = conversation.locator(".attachment", { hasText: "fiche-premiers-pas.pdf" });
+  const telecharger = carte.getByRole("button", { name: "Télécharger fiche-premiers-pas.pdf" });
+
+  await telecharger.click();
+  await expect(page.locator(".toast")).toHaveText("Enregistré dans Téléchargements : fiche-premiers-pas.pdf");
+  await expect(carte).toContainText("Enregistré · Afficher dans le dossier");
+  // Le même fichier une seconde fois : un nouveau nom, le premier reste.
+  await telecharger.click();
+  await expect(page.locator(".toast")).toHaveText("Enregistré dans Téléchargements : fiche-premiers-pas (1).pdf");
+  // L'image s'enregistre aussi depuis la visionneuse ; le fichier refusé n'a pas de bouton.
+  await conversation.getByRole("button", { name: "Ouvrir plan-de-bascule.png" }).click();
+  await page.getByRole("dialog", { name: "plan-de-bascule.png" }).getByRole("button", { name: "Télécharger" }).click();
+  await expect(page.locator(".toast")).toHaveText("Enregistré dans Téléchargements : plan-de-bascule.png");
+  await page.keyboard.press("Escape");
+  await expect(conversation.locator(".attachment.blocked").getByRole("button")).toHaveCount(0);
+});
+
+test("fichiers joints : joindre, retirer, envoyer avant le texte, refuser", async ({ page, depart, browserName }) => {
+  await ouvrirDemo(page, depart);
+  const fichiers = page.getByRole("list", { name: "Fichiers joints" });
+  const saisie = page.getByRole("textbox", { name: "Message dans #général" });
+  // Le trombone ouvre le choix du système ; une image y gagne son aperçu.
+  const [choix] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.getByRole("button", { name: "Joindre un fichier" }).click(),
+  ]);
+  await choix.setFiles("src-tauri/icons/32x32.png");
+  await expect(fichiers.getByRole("listitem")).toHaveCount(1);
+  await expect(fichiers.locator("img")).toHaveCount(1);
+  await fichiers.getByRole("button", { name: "Retirer 32x32.png" }).click();
+  await expect(fichiers).toHaveCount(0);
+  await expect(saisie).toBeFocused();
+
+  // Glisser-déposer sur la conversation : le voile, puis les cartes.
+  const depot = await page.evaluateHandle(() => {
+    const transfert = new DataTransfer();
+    transfert.items.add(new File([new Uint8Array(1_258_291)], "compte-rendu.pdf", { type: "application/pdf" }));
+    transfert.items.add(new File([new Uint8Array(21 * 1024 * 1024)], "reunion.mp4", { type: "video/mp4" }));
+    transfert.items.add(new File(["X5O!P%@AP"], "eicar.com", { type: "application/octet-stream" }));
+    return transfert;
+  });
+  const cible = page.locator(".drop-target");
+  await cible.dispatchEvent("dragenter", { dataTransfer: depot });
+  await expect(page.locator(".drop-zone")).toHaveText(
+    "Déposez les fichiers pour les envoyer dans « #général »20 Mio au plus par fichier",
+  );
+  await cible.dispatchEvent("drop", { dataTransfer: depot });
+  await expect(page.locator(".drop-zone")).toHaveCount(0);
+  await expect(fichiers.getByRole("listitem")).toHaveCount(3);
+  await expect(fichiers.getByRole("listitem").nth(0)).toContainText("compte-rendu.pdfPDF · 1,2 Mo");
+  const tropGros = fichiers.getByRole("listitem").nth(1);
+  await expect(tropGros).toContainText("Trop volumineux : 21 Mio");
+  await expect(tropGros).toHaveAttribute("title", "20 Mio au plus par fichier");
+
+  // Les fichiers partent d'abord, chacun en événement à part, puis le texte.
+  await saisie.fill("Le compte rendu de jeudi");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(fichiers).toContainText("Envoi…");
+  const conversation = page.getByRole("main");
+  await expect(conversation.locator(".attachment", { hasText: "compte-rendu.pdf" })).toBeVisible();
+  await expect(conversation.getByText("Le compte rendu de jeudi")).toBeVisible();
+  const lignes = await conversation.locator(".msg[data-id]").allTextContents();
+  const fichier = lignes.findIndex((l) => l.includes("compte-rendu.pdf"));
+  expect(fichier).toBeGreaterThanOrEqual(0);
+  expect(lignes.findIndex((l) => l.includes("Le compte rendu de jeudi"))).toBeGreaterThan(fichier);
+  // Trop volumineux ou refusé par le serveur : la carte reste, en rouge, et le fichier ne part pas.
+  await expect(fichiers.locator(".composer-file.error")).toHaveCount(2);
+  await expect(fichiers.getByRole("listitem").nth(1)).toContainText("Refusé à l’envoi");
+  await expect(conversation.locator(".attachment", { hasText: "eicar.com" })).toHaveCount(0);
+
+  // Une image collée se joint aussi (WebKit ne crée pas d'événement de collage avec des fichiers).
+  if (browserName === "chromium") {
+    await saisie.evaluate((zone) => {
+      const transfert = new DataTransfer();
+      transfert.items.add(new File(["png"], "capture.png", { type: "image/png" }));
+      zone.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfert, bubbles: true, cancelable: true }));
+    });
+    await expect(fichiers.getByRole("listitem").last()).toContainText("capture.png");
+  }
+});

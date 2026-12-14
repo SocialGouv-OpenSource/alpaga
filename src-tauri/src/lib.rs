@@ -23,7 +23,7 @@ mod storage;
 #[cfg(test)]
 mod typographie_tests;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use matrix::{MatrixService, compose::OutgoingMentions};
 use model::{Account, BrowseItem, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate, SessionState};
@@ -136,6 +136,55 @@ async fn toggle_reaction(
 #[tauri::command]
 async fn media_scan(service: Service<'_>, event_id: String) -> Result<matrix::antivirus::Verdict, String> {
     service.inner().clone().media_scan(event_id).await.map_err(fail)
+}
+
+/// Image entière d'un message, après le feu vert de l'antivirus, pour la
+/// copier dans le presse-papiers. Octets bruts : la page reçoit un ArrayBuffer.
+#[tauri::command]
+async fn media_image(service: Service<'_>, event_id: String) -> Result<tauri::ipc::Response, String> {
+    service.inner().clone().message_image(&event_id, true).await.map(tauri::ipc::Response::new).map_err(fail)
+}
+
+/// Enregistre la pièce jointe d'un message dans Téléchargements, après le feu
+/// vert de l'antivirus ; rend le nom du fichier écrit.
+#[tauri::command]
+async fn media_save(service: Service<'_>, event_id: String) -> Result<String, String> {
+    service.inner().clone().media_save(event_id).await.map_err(fail)
+}
+
+/// Plus grande pièce jointe que le serveur accepte, en octets.
+#[tauri::command]
+async fn media_upload_limit(service: Service<'_>) -> Result<u64, String> {
+    service.upload_limit().await.map_err(fail)
+}
+
+/// Envoie un fichier joint (#146). Ses octets arrivent tels quels dans le corps
+/// de la requête, sans passer par du JSON ; sa description, en JSON, dans
+/// l'en-tête `alpaga-upload` (la page y échappe tout caractère non ASCII).
+#[tauri::command]
+async fn media_send(service: Service<'_>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("octets du fichier absents".into());
+    };
+    let upload = request
+        .headers()
+        .get("alpaga-upload")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| serde_json::from_str(value).ok())
+        .ok_or("description du fichier absente")?;
+    service.inner().clone().send_file(upload, bytes.clone()).await.map_err(fail)
+}
+
+/// Montre dans son dossier le fichier enregistré pour ce message. L'appel attend
+/// le Finder, l'Explorateur ou D-Bus : il passe hors du fil principal, comme la
+/// commande d'opener.
+#[tauri::command]
+async fn media_reveal(service: Service<'_>, event_id: String) -> Result<(), String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.media_reveal(event_id))
+        .await
+        .map_err(|e| fail(e.into()))?
+        .map_err(fail)
 }
 
 #[tauri::command]
@@ -343,12 +392,33 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let builder = navigation::guard(tauri::WebviewWindowBuilder::from_config(app, config)?, app);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
-        if let Err(e) = window.set_title(&title) {
+        if let Err(e) = window.set_title(&window_title(&title)) {
             tracing::debug!("titre de la fenêtre inchangé : {e}");
         }
     });
     builder.build()?;
     Ok(())
+}
+
+/// Titre de la fenêtre native : celui de la page (#231), sans les caractères
+/// de contrôle du sens d'écriture (#360). Il contient le nom du salon ouvert,
+/// choisi par un autre compte, et le système ne sait pas l'isoler du reste.
+#[cfg(desktop)]
+fn window_title(page_title: &str) -> String {
+    notifications::without_direction_controls(page_title)
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    /// Un nom de salon qui contient des caractères de contrôle du sens
+    /// d'écriture n'en garde aucun dans le titre de la fenêtre (#360). Le
+    /// titre de la page est « <écran> – Alpaga » (`pageTitle`, `src/lib/a11y.ts`).
+    #[test]
+    fn titre_de_la_fenetre_sans_controles_du_sens_d_ecriture() {
+        assert_eq!(super::window_title("\u{202E}canal-projet\u{2069} – Alpaga"), "canal-projet – Alpaga");
+        assert_eq!(super::window_title("\u{200F}\u{2067}فريق العمل\u{2069} – Alpaga"), "فريق العمل – Alpaga");
+        assert_eq!(super::window_title("Alpaga"), "Alpaga");
+    }
 }
 
 /// Remet la fenêtre au premier plan (retour du navigateur, second lancement,
@@ -466,6 +536,13 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
                 window.state::<Arc<Alerts>>().closed_to_background();
+                advance_read_markers(window.app_handle());
+            }
+            // Téléphone : en arrière-plan (Android onPause, iOS), le canal
+            // ouvert est lu jusqu'ici (#390).
+            #[cfg(mobile)]
+            if let tauri::WindowEvent::Suspended = event {
+                advance_read_markers(window.app_handle());
             }
             // iPhone : en arrière-plan, ce qui précède est vu ; les messages
             // suivants attendent un réveil (`refresh.rs`).
@@ -493,6 +570,11 @@ pub fn run() {
             send_message,
             toggle_reaction,
             media_scan,
+            media_image,
+            media_save,
+            media_reveal,
+            media_upload_limit,
+            media_send,
             mark_read,
             pin_link,
             set_pinned,
@@ -540,6 +622,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")
         .run(|_app, _event| {
+            // En quittant Alpaga, le canal ouvert est lu jusqu'ici (#390) : deux
+            // secondes au plus, pour ne pas retenir la sortie sans réseau.
+            if let tauri::RunEvent::Exit = _event {
+                let service = _app.state::<Arc<MatrixService>>().inner().clone();
+                tauri::async_runtime::block_on(async move {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
+                });
+            }
             // Mac : un clic sur l'icône du Dock rouvre la fenêtre fermée.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
@@ -562,6 +652,12 @@ pub fn run() {
                 _ => {}
             }
         });
+}
+
+/// Les canaux ouverts : leur dernière position lue avance (#390), sans attendre.
+fn advance_read_markers(app: &AppHandle) {
+    let service = app.state::<Arc<MatrixService>>().inner().clone();
+    tauri::async_runtime::spawn(async move { service.advance_read_markers().await });
 }
 
 /// Android : fenêtre principale recréée pour une activité ouverte alors que le

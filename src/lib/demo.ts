@@ -294,6 +294,23 @@ function attached(
 }
 
 /** Image fictive du « plan de bascule » envoyé dans #support-utilisateurs. */
+/**
+ * Le plan de bascule en JPEG, comme le moteur rendrait une photo reçue : la
+ * copie passe ainsi par la conversion en PNG.
+ */
+async function demoPlanJpeg(): Promise<ArrayBuffer> {
+  const image = new Image();
+  image.src = demoPlan();
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200;
+  canvas.height = 540;
+  canvas.getContext("2d")?.drawImage(image, 0, 0, 1200, 540);
+  const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+  if (!jpeg) throw new Error("image illisible");
+  return jpeg.arrayBuffer();
+}
+
 function demoPlan(): string {
   const steps = [
     [200, "#7044c8", "Lundi", "Gel des créations"],
@@ -322,6 +339,15 @@ const DEMO_SCANS: Record<string, [MediaVerdict, number]> = {
   $s3: ["clean", 6000],
   $s4: ["blocked", 1200],
 };
+/** Noms des pièces jointes saines, et combien de fois chacune a été enregistrée. */
+const DEMO_FILES: Record<string, string> = {
+  $s1: "plan-de-bascule.png",
+  $s2: "fiche-premiers-pas.pdf",
+  $s3: "export-canaux.csv",
+};
+const demoSaves: Record<string, number> = {};
+/** Pièces jointes envoyées dans la démo : l’adresse d’une image et les octets. */
+const demoSent: Record<string, { url: string | null; bytes: ArrayBuffer }> = {};
 
 /**
  * Accusés de lecture fictifs : la plupart des membres ont lu jusqu’au dernier
@@ -669,13 +695,28 @@ export function createDemoBackend(): Backend {
     mode: "demo",
     avatarSrc: (mxc) =>
       photos.get(mxc) ?? (mxc.startsWith("mxc://demo/") ? demoAvatar(mxc.slice("mxc://demo/".length)) : null),
-    mediaSrc: (eventId) => (eventId === "$s1" ? demoPlan() : null),
+    mediaSrc: (eventId) => (eventId === "$s1" ? demoPlan() : (demoSent[eventId]?.url ?? null)),
     mediaScan: (eventId) =>
       new Promise((resolve, reject) => {
         const scan = DEMO_SCANS[eventId];
         if (!scan) reject(new Error("pièce jointe inconnue"));
         else setTimeout(() => resolve(scan[0]), scan[1]);
       }),
+    mediaSave: (eventId) =>
+      new Promise((resolve, reject) => {
+        const name = DEMO_FILES[eventId];
+        if (!name) return reject(new Error("fichier bloqué par l’antivirus de Tchap"));
+        // Comme le moteur : « nom (1).ext » quand le nom est déjà pris.
+        const n = (demoSaves[eventId] = (demoSaves[eventId] ?? -1) + 1);
+        setTimeout(() => resolve(n ? name.replace(/(\.[^.]*)?$/, ` (${n})$1`) : name), 500);
+      }),
+    mediaReveal: async () => {},
+    mediaImage: async (eventId) => {
+      const sent = demoSent[eventId];
+      if (sent?.url) return sent.bytes;
+      if (eventId !== "$s1") throw new Error("cette pièce jointe n’est pas une image");
+      return demoPlanJpeg();
+    },
     sessionState: async () => session,
     roomsSnapshot: async () => snapshot(),
     login: async () => {},
@@ -737,6 +778,42 @@ export function createDemoBackend(): Backend {
       if (!threadRoot) delete firstNew[roomId];
     },
     timelinePaginate: async () => true,
+    uploadLimit: async () => 20 * 1024 * 1024,
+    sendFile: (file, bytes) =>
+      new Promise<void>((resolve, reject) => {
+        let percent = 0;
+        const step = () => {
+          percent = Math.min(100, percent + 20);
+          handlers?.uploadProgress({ id: file.id, percent });
+          if (percent < 100) return void window.setTimeout(step, 120);
+          // Comme un serveur qui refuse le fichier : pour voir la carte rouge.
+          if (/^eicar/i.test(file.name)) return reject(new Error("fichier refusé par le serveur"));
+          const image = file.mimetype.startsWith("image/");
+          const sent: Message = {
+            ...attached(`me${++counter}`, "me", "00:00", image ? "image" : "file", {
+              name: file.name,
+              size: bytes.byteLength,
+              mimetype: file.mimetype || null,
+              width: file.width,
+              height: file.height,
+            }),
+            ts: Date.now(),
+            highlighted: false,
+          };
+          const eventId = `$me${counter}`;
+          DEMO_SCANS[eventId] = ["clean", 300];
+          DEMO_FILES[eventId] = file.name;
+          demoSent[eventId] = { url: image ? URL.createObjectURL(new Blob([bytes], { type: file.mimetype })) : null, bytes };
+          if (file.threadRoot) (replies[file.threadRoot] ??= []).push(sent);
+          else (messages[file.roomId] ??= []).push(sent);
+          later(() => {
+            emitTimeline(file.roomId, null);
+            if (file.threadRoot) emitTimeline(file.roomId, file.threadRoot);
+          });
+          resolve();
+        };
+        window.setTimeout(step, 120);
+      }),
     sendMessage: async (roomId, threadRoot, body, mentions) => {
       const sent: Message = {
         ...message(`me${++counter}`, "me", "00:00", mentions ? mentions.plain : body),

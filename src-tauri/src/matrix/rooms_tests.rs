@@ -287,13 +287,63 @@ async fn la_liste_n_attend_pas_la_pastille() {
         channel(rooms, DIRECT).is_some_and(|room| room["unread"] == json!(true))
     })
     .await;
-    assert_eq!(bench.badges(), Vec::<u32>::new(), "la pastille bloquée a répondu");
+    assert_eq!(bench.badges(), vec![], "la pastille bloquée a répondu");
 
-    // Le fil principal se libère : la pastille reçoit le dernier compte.
+    // Le fil principal se libère : la pastille reçoit les derniers non-lus,
+    // dont le message direct à compter.
     bench.hold_badge(false);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while bench.badges().last() != Some(&1) {
+    while bench.badges().last().map(|unread| (unread.mentions, unread.messages > 0)) != Some((1, true)) {
         assert!(Instant::now() < deadline, "pastille : {:?}", bench.badges());
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// Des noms sans caractère visible (#381) : un autre compte pourrait s'en servir
+/// pour se cacher. La liste, l'en-tête et le titre de la fenêtre prennent alors
+/// un libellé neutre : « Équipe sans nom », « Canal sans nom », « Conversation
+/// sans nom ».
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn noms_sans_caractere_visible() {
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s1",
+            "account_data": { "events": [{ "type": "m.direct", "content": { OTHER: [DIRECT] } }] },
+            "rooms": { "join": {
+                TEAM: joined(vec![
+                    state("m.room.create", "", me, "$e1", 1, json!({ "creator": me, "room_version": "10", "type": "m.space" })),
+                    state("m.room.member", me, me, "$e2", 2, json!({ "membership": "join" })),
+                    // Remplissage de hangeul et braille vide : des blancs dessinés.
+                    state("m.room.name", "", me, "$e3", 3, json!({ "name": "\u{3164}\u{2800}" })),
+                ], vec![]),
+                FORUM: joined(vec![
+                    state("m.room.create", "", OTHER, "$f1", 4, json!({ "creator": OTHER, "room_version": "10" })),
+                    state("m.room.join_rules", "", OTHER, "$f2", 5, json!({ "join_rule": "public" })),
+                    state("m.room.member", me, me, "$f3", 6, json!({ "membership": "join" })),
+                    // Largeur nulle, joint de mots, marque d'ordre des octets.
+                    state("m.room.name", "", OTHER, "$f4", 7, json!({ "name": "\u{200B}\u{2060}\u{FEFF}" })),
+                ], vec![]),
+                DIRECT: joined(vec![
+                    state("m.room.create", "", OTHER, "$d1", 8, json!({ "creator": OTHER, "room_version": "10" })),
+                    state("m.room.member", OTHER, OTHER, "$d2", 9, json!({ "membership": "join", "displayname": "\u{202E}\u{200B}" })),
+                    state("m.room.member", me, me, "$d3", 10, json!({ "membership": "join" })),
+                ], vec![]),
+            } },
+        }),
+    )
+    .await;
+    let rooms = rooms_when(&bench, "salons attendus", |rooms| {
+        [FORUM, DIRECT].iter().all(|id| channel(rooms, id).is_some())
+            && rooms["teams"].as_array().is_some_and(|t| !t.is_empty())
+    })
+    .await;
+    assert_eq!(rooms["teams"][0]["name"], "Équipe sans nom", "{rooms:#}");
+    assert_eq!(channel(&rooms, FORUM).unwrap()["name"], "Canal sans nom");
+    assert_eq!(channel(&rooms, DIRECT).unwrap()["name"], "Conversation sans nom");
 }

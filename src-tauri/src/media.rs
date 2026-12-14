@@ -10,7 +10,8 @@
 //! - avatar : `alpaga-media://localhost/<serveur>%2F<identifiant>` ;
 //! - image d'un message : `alpaga-media://localhost/<identifiant de
 //!   l'événement>`, qui commence par `$` (`%24`), ce qu'un nom de serveur ne
-//!   fait jamais. Le moteur ne la sert qu'après le feu vert de l'antivirus.
+//!   fait jamais. Le moteur ne la sert qu'après le feu vert de l'antivirus :
+//!   sa vignette, ou l'image entière avec `?full` (visionneuse).
 
 use std::sync::Arc;
 
@@ -29,7 +30,7 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
         responder.respond(empty(StatusCode::SERVICE_UNAVAILABLE));
         return;
     };
-    let target = target(request.uri().path());
+    let target = target(request.uri().path(), request.uri().query());
     tauri::async_runtime::spawn(async move {
         let response = match target {
             None => empty(StatusCode::BAD_REQUEST),
@@ -40,7 +41,7 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
                     empty(StatusCode::NOT_FOUND)
                 }
             },
-            Some(Target::Message { event_id }) => match service.message_image(&event_id).await {
+            Some(Target::Message { event_id, full }) => match service.message_image(&event_id, full).await {
                 Ok(bytes) => image_response(bytes),
                 Err(error) => {
                     tracing::debug!("image de message indisponible : {error:#}");
@@ -74,19 +75,26 @@ enum Target {
         server: String,
         media_id: String,
     },
-    /// Image du message qui porte cet identifiant d'événement.
+    /// Image du message qui porte cet identifiant d'événement : sa vignette,
+    /// ou l'image entière (`full`).
     Message {
         event_id: String,
+        full: bool,
     },
 }
 
-fn target(path: &str) -> Option<Target> {
+fn target(path: &str, query: Option<&str>) -> Option<Target> {
     let decoded = percent_decode(path.trim_start_matches('/'))?;
     if decoded.starts_with('$') {
         // Le moteur vérifie l'identifiant (`EventId::parse`) et ne sert que
         // les messages qu'il a affichés.
         let ok = decoded.len() <= 255 && decoded.chars().all(|c| c.is_ascii_graphic());
-        return ok.then_some(Target::Message { event_id: decoded });
+        let full = match query {
+            None => false,
+            Some("full") => true,
+            Some(_) => return None,
+        };
+        return ok.then_some(Target::Message { event_id: decoded, full });
     }
     let (server, media_id) = media_path(&decoded)?;
     Some(Target::Avatar { server, media_id })
@@ -139,23 +147,27 @@ mod tests {
     #[test]
     fn media_addresses() {
         assert_eq!(
-            target("/agent.social.tchap.gouv.fr%2FAbCd_12-x"),
+            target("/agent.social.tchap.gouv.fr%2FAbCd_12-x", None),
             avatar("agent.social.tchap.gouv.fr", "AbCd_12-x")
         );
-        assert_eq!(target("/localhost%3A8448%2Fabc"), avatar("localhost:8448", "abc"));
-        assert_eq!(target("/serveur%2F..%2Fetc"), None);
-        assert_eq!(target("/sans-identifiant"), None);
-        assert_eq!(target("/%ZZ"), None);
+        assert_eq!(target("/localhost%3A8448%2Fabc", None), avatar("localhost:8448", "abc"));
+        assert_eq!(target("/serveur%2F..%2Fetc", None), None);
+        assert_eq!(target("/sans-identifiant", None), None);
+        assert_eq!(target("/%ZZ", None), None);
     }
 
     #[test]
     fn message_image_addresses() {
         // Identifiant d'événement des salons récents (base64 « URL ») ou
         // anciens (base64 avec « / » et « + »), encodé par la page.
-        assert_eq!(target("/%24AbC-d_e"), Some(Target::Message { event_id: "$AbC-d_e".to_owned() }));
-        assert_eq!(target("/%24a%2Fb%2Bc"), Some(Target::Message { event_id: "$a/b+c".to_owned() }));
-        assert_eq!(target("/%24avec%20espace"), None);
-        assert_eq!(target(&format!("/%24{}", "a".repeat(255))), None);
+        let message = |event_id: &str, full| Some(Target::Message { event_id: event_id.to_owned(), full });
+        assert_eq!(target("/%24AbC-d_e", None), message("$AbC-d_e", false));
+        assert_eq!(target("/%24a%2Fb%2Bc", None), message("$a/b+c", false));
+        assert_eq!(target("/%24avec%20espace", None), None);
+        assert_eq!(target(&format!("/%24{}", "a".repeat(255)), None), None);
+        // L'image entière, pour la visionneuse ; toute autre requête est refusée.
+        assert_eq!(target("/%24AbC-d_e", Some("full")), message("$AbC-d_e", true));
+        assert_eq!(target("/%24AbC-d_e", Some("full=1")), None);
     }
 
     #[test]

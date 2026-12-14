@@ -746,6 +746,13 @@ button:disabled {
 .side-jump:hover {
   border-color: var(--side-field-line-hover);
 }
+/* Colonne étroite : le libellé tient sur une ligne, coupé au besoin. */
+.side-jump > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .side-jump kbd {
   font-family: inherit;
   font-size: 11px;
@@ -1302,6 +1309,11 @@ button.head-members.on {
   width: 30px;
   height: 30px;
 }
+/* Premier message après le repère « Nouveaux messages » (#358) : sa barre reste dans le
+   message, sans cacher l'étiquette du repère. */
+.new-line + .msg .acts {
+  top: 2px;
+}
 .acts .icon-btn.on {
   color: var(--link);
 }
@@ -1583,6 +1595,9 @@ button.head-members.on {
   border: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
+  /* Pas de mot coupé en plein milieu (« Responsabl/e ») : un tableau trop large défile
+     dans son cadre. */
+  overflow-wrap: normal;
 }
 .md th {
   background: var(--chip);
@@ -3900,6 +3915,36 @@ html.mobile .mention-hint {
   height: 100%;
   object-fit: contain;
 }
+/* Une fois l’image arrivée, le cadre devient le bouton qui l’ouvre en grand (#144). */
+.msg-image-open {
+  cursor: zoom-in;
+}
+/* Au survol de l’image, en haut à droite : copier. */
+.attach-acts {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(20, 29, 46, 0.12);
+  opacity: 0;
+}
+.msg-image:hover .attach-acts,
+.msg-image:focus-within .attach-acts {
+  opacity: 1;
+}
+.attach-acts .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+/* Téléphone : pas de survol ; l’image s’ouvre en grand d’un appui. */
+html.mobile .attach-acts {
+  display: none;
+}
 .msg-image-meta {
   font-size: 12px;
   color: var(--muted);
@@ -3917,6 +3962,9 @@ html.mobile .mention-hint {
   border-radius: 10px;
   background: var(--surface);
 }
+/* Le type en pastille (« PDF ») : le violet des textes, --link, et non celui des fonds.
+   Sur --primary-soft, il fait 5,3:1 en clair et 6,7:1 en sombre, où --primary ne
+   faisait que 2,9:1 (#434). */
 .attachment-type {
   width: 36px;
   height: 36px;
@@ -3926,7 +3974,7 @@ html.mobile .mention-hint {
   justify-content: center;
   border-radius: 8px;
   background: var(--primary-soft);
-  color: var(--primary);
+  color: var(--link);
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.02em;
@@ -3961,14 +4009,16 @@ html.mobile .mention-hint {
   border-width: 2px;
   vertical-align: -1px;
 }
-/* Refusé par l'antivirus : rouge, sans aperçu ni téléchargement. */
+/* Refusé par l'antivirus : rouge, sans aperçu ni téléchargement. L'icône d'alerte, à la
+   place du type, a la couleur du texte d'erreur, comme la ligne du dessous : 8:1 en clair,
+   au lieu de 4,1:1 avec --danger-text (#434). */
 .attachment.blocked {
   border-color: transparent;
   background: var(--error-bg);
 }
 .attachment.blocked .attachment-type {
   background: transparent;
-  color: var(--danger-text);
+  color: var(--error-text);
 }
 .attachment.blocked .attachment-meta {
   color: var(--error-text);
@@ -3985,4 +4035,209 @@ html.mobile .mention-hint {
 }
 .emoji-suggest .mention-name::first-letter {
   text-transform: uppercase;
+}
+
+/* ---------------------------------------------------------------- image en grand (#144) */
+/* Fond presque noir en clair comme en sombre (contraste du texte : 8,6:1). Au-dessus
+   des fenêtres et des menus, sous le toast qui confirme la copie. */
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  background: rgba(10, 11, 15, 0.96);
+  backdrop-filter: blur(8px);
+  color: #f2f3f5;
+}
+.viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: max(10px, env(safe-area-inset-top)) 12px 10px;
+}
+.viewer-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.viewer-who strong {
+  font-weight: 600;
+  color: #fff;
+}
+.viewer-who span {
+  color: #a9adb6;
+}
+.viewer .icon-btn {
+  color: #e6e7ea;
+}
+.viewer .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.viewer-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 8px 24px 32px;
+}
+.viewer-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+}
+/* Téléphone : l’image prend toute la largeur ; ni « Copier l’image » ni partage pour l’instant,
+   ils viendront avec le point 2 de #336. Glissée vers le bas pour fermer (#336), l’image laisse
+   voir l’app par transparence, et le bandeau s’efface : src/mobile/zoom.ts pose --dismiss, de 0 à 1. */
+html.mobile .viewer {
+  background: rgb(10 11 15 / calc(1 - 0.7 * var(--dismiss, 0)));
+}
+/* Marges des barres du système par --sat et --sab (mobile.css) : sous Android, env() vaut 0
+   en affichage bord à bord, et le bandeau passait sous l’heure et la batterie. */
+html.mobile .viewer-bar {
+  padding: max(10px, var(--sat)) max(12px, var(--sar)) 10px max(12px, var(--sal));
+  opacity: calc(1 - var(--dismiss, 0));
+}
+html.mobile .viewer-copy {
+  display: none;
+}
+/* Au doigt (#336), la scène prend tous les gestes : pincer, toucher deux fois, faire glisser.
+   L’image zoome et se déplace par --zoom, --zoom-x et --zoom-y, sans sortir de la scène. */
+html.mobile .viewer-stage {
+  position: relative;
+  overflow: hidden;
+  padding: 0 0 max(24px, var(--sab));
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+html.mobile .viewer-stage img {
+  border-radius: 0;
+  box-shadow: none;
+  transform: translate(var(--zoom-x, 0px), var(--zoom-y, 0px)) scale(var(--zoom, 1));
+  /* Pas de menu d’iOS à l’appui long (Partager, Enregistrer dans Photos, Copier). Il sortait
+     l’image déchiffrée de l’app sans le dire. Et, suivi d’un glissement vers le bas, il
+     laissait parfois la WebView sans aucun clic, jusqu’au redémarrage de l’app. */
+  -webkit-touch-callout: none;
+}
+/* Retour en place, double toucher : l’image y va en douceur. */
+html.mobile .viewer-settle .viewer-stage img {
+  transition: transform 0.2s ease-out;
+}
+html.mobile .viewer-settle,
+html.mobile .viewer-settle .viewer-bar {
+  transition:
+    background-color 0.2s ease-out,
+    opacity 0.2s ease-out;
+}
+
+/* ---------------------------------------------------------------- fichiers joints (#146) */
+/* Zone de saisie : les fichiers joints, au-dessus du texte, partent avec le message. */
+.composer-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 10px 2px;
+}
+.composer-file {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 248px;
+  max-width: 100%;
+  padding: 6px 4px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.composer-file > img,
+.composer-file .attachment-type {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.composer-file .attachment-text {
+  font-size: 13px;
+}
+.composer-file .icon-btn {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  align-self: flex-start;
+}
+/* Envoi en cours : un filet qui avance en bas de la carte (--progress, de 0 à 100 %). */
+.composer-file-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: var(--progress, 0%);
+  background: var(--primary);
+  transition: width 0.2s;
+}
+/* Trop volumineux ou refusé : la carte le dit ; le fichier ne part pas avec le message. */
+.composer-file.error {
+  border-color: var(--danger);
+  background: var(--error-bg);
+}
+.composer-file.error .attachment-type {
+  background: transparent;
+  color: var(--error-text);
+}
+.composer-file.error .attachment-meta {
+  color: var(--error-text);
+}
+html.mobile .composer-files {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+html.mobile .composer-file {
+  flex: none;
+  width: 200px;
+}
+
+/* Glisser-déposer : un voile sur la conversation tant qu’un fichier la survole. */
+.drop-zone {
+  position: absolute;
+  inset: 8px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 2px dashed var(--primary);
+  border-radius: 12px;
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+}
+.drop-zone > svg {
+  color: var(--primary);
+}
+.drop-zone small {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* La zone qui reçoit les fichiers (#20) : la conversation et la zone de saisie, dans
+   une enveloppe en position relative qui prend la place qu’elles avaient. */
+.drop-target {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }

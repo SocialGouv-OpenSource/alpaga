@@ -148,19 +148,33 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
     setActive(next);
   };
 
+  /** Catégorie touchée pendant « Chargement… » : on y va dès que la liste arrive (#219). */
+  const pending = useRef<string | null>(null);
+
   /** Catégorie choisie : la recherche s’efface, la grille va à son début. */
   const jump = (key: string) => {
     setQuery("");
     byKeys.current = false;
     requestAnimationFrame(() => {
-      const section = grid.current?.querySelector<HTMLElement>(`[data-section="${key}"]`);
-      if (!section || !grid.current) return;
+      if (!grid.current) {
+        pending.current = key;
+        return;
+      }
+      pending.current = null;
+      const section = grid.current.querySelector<HTMLElement>(`[data-section="${key}"]`);
+      if (!section) return;
       grid.current.scrollTop = section.offsetTop;
       const first = Number(section.querySelector("[role=option]")?.getAttribute("data-index"));
       if (!Number.isNaN(first)) setActive(first);
       if (!IS_MOBILE) search.current?.focus();
     });
   };
+  // La liste est là : la catégorie touchée pendant le chargement est servie.
+  useEffect(() => {
+    if (all && pending.current) jump(pending.current);
+    // `jump` change à chaque rendu ; seule l'arrivée de la liste compte ici.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all]);
 
   // Les catégories restent en place pendant la recherche : en choisir une l’efface.
   const nav = [

@@ -36,7 +36,8 @@ class SyncService : Service() {
       this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
     )
     val notification = NotificationCompat.Builder(this, CHANNEL)
-      .setSmallIcon(applicationInfo.icon)
+      // Petite icône d'Alpaga, blanche sur transparent (#389) : Android n'en garde que la forme.
+      .setSmallIcon(R.drawable.ic_stat_alpaga)
       .setContentTitle("Alpaga reste connecté")
       .setContentText("Pour vous prévenir des nouveaux messages.")
       .setContentIntent(open)
@@ -77,7 +78,7 @@ class SyncService : Service() {
       val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
       val open = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE)
       val notification = NotificationCompat.Builder(context, MESSAGES)
-        .setSmallIcon(android.R.drawable.ic_dialog_info)
+        .setSmallIcon(R.drawable.ic_stat_alpaga)
         .setContentTitle(title)
         .setContentText(body)
         .setContentIntent(open)

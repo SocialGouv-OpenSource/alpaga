@@ -9,14 +9,17 @@ import { quotePreview } from "../lib/format";
 import { mentionLabel, mentionQuery } from "../lib/mentions";
 import {
   addMention,
+  attachFiles,
   cancelEdit,
   editLast,
   loadMentionable,
+  loadUploadLimit,
   saveEdit,
   setDraft,
   setEditText,
   useStore,
 } from "../lib/store";
+import { formatMib } from "../lib/uploads";
 import { IS_MOBILE } from "../mobile/platform";
 import {
   IconAt,
@@ -34,6 +37,7 @@ import {
 } from "./icons";
 import { EmojiSuggestions, useEmojiOptions } from "./EmojiSuggestions";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
+import { ComposerFiles } from "./Uploads";
 import { IS_MAC } from "./Navigation";
 
 /** Le sélecteur d’emoji (#264) et sa liste ne sont chargés qu’à la première ouverture. */
@@ -104,6 +108,18 @@ export function Composer({
   const typedCode = useRef<{ start: number; query: string; erased: boolean } | null>(null);
   /** Changement en cours par `retype` : onChange ne le retransforme pas. */
   const retyping = useRef(false);
+
+  // Fichiers joints (#146) : dans un canal ou un fil, pas pendant une modification.
+  const canAttach = Boolean(roomId) && !inPlace && !editing;
+  const files = useStore((s) => s.composerFiles[draftKey]);
+  const limit = useStore((s) => s.uploadLimit);
+  const ready = files?.some((f) => f.state === "ready") ?? false;
+  /** Fichiers en cours d’envoi : le texte partira après eux. */
+  const busy = files?.some((f) => f.state === "sending") ?? false;
+  const fileInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (canAttach) void loadUploadLimit();
+  }, [canAttach]);
 
   // Mentions (#22) : liste des membres quand un « @ » en début de mot précède le curseur.
   const [cursor, setCursor] = useState(0);
@@ -442,7 +458,7 @@ export function Composer({
   };
 
   const send = () => {
-    if (!value.trim()) return;
+    if (editing ? !value.trim() : busy || !(value.trim() || ready)) return;
     // Un raccourci qui finit le message devient son emoji, sauf s’il a été rendu par Retour arrière.
     const keep = kept.current;
     converted.current = null;
@@ -619,6 +635,7 @@ export function Composer({
             />
           </Suspense>
         )}
+        {canAttach && <ComposerFiles draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
         {editing && !inPlace && (
           <div className="composer-context">
             <IconPen size={16} />
@@ -681,7 +698,28 @@ export function Composer({
             keyboardEmoji(e.currentTarget, "compositionend", e.data);
           }}
           onKeyDown={onKeyDown}
+          onPaste={(e) => {
+            // Une image collée (⌘V) se joint au message.
+            const pasted = [...(e.clipboardData?.files ?? [])];
+            if (!canAttach || !pasted.length) return;
+            e.preventDefault();
+            void attachFiles(draftKey, pasted);
+          }}
         />
+        {canAttach && (
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(e) => {
+              void attachFiles(draftKey, [...(e.target.files ?? [])]);
+              e.target.value = "";
+            }}
+          />
+        )}
         {/* Les boutons ne prennent pas le focus : la saisie le garde, et sur
             téléphone le clavier reste ouvert au lieu de se fermer sous le doigt. */}
         <div
@@ -711,15 +749,17 @@ export function Composer({
           {!inPlace && (
             <>
               <span className="bar-sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="icon-btn wide-only"
-                aria-label="Joindre un fichier (bientôt disponible)"
-                title="Pièces jointes : bientôt disponible"
-                disabled
-              >
-                <IconClip />
-              </button>
+              {canAttach && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Joindre un fichier"
+                  title={limit !== null ? `Joindre un fichier (${formatMib(limit)} au plus)` : "Joindre un fichier"}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <IconClip />
+                </button>
+              )}
               <button
                 type="button"
                 ref={emojiButton}
@@ -770,7 +810,7 @@ export function Composer({
                 aria-label={editing ? "Enregistrer" : "Envoyer"}
                 title={editing ? "Enregistrer" : "Envoyer"}
                 onClick={send}
-                disabled={!value.trim()}
+                disabled={editing ? !value.trim() : busy || (!value.trim() && !ready)}
               >
                 {editing ? <IconCheck size={16} /> : <IconSend size={16} />}
               </button>

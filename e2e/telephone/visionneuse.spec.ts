@@ -1,0 +1,278 @@
+// Image en grand au doigt (#336), en mode démo, dans WebKit (iPhone) et Chromium
+// (Android) : toucher deux fois ou pincer pour zoomer, faire glisser l'image zoomée,
+// la glisser vers le bas pour la fermer, ou la fermer par le retour du système.
+//
+// Playwright n'a pas de toucher à plusieurs doigts dans WebKit : les gestes passent par
+// des événements de pointeur envoyés à la scène, comme ceux du doigt. Un dernier essai,
+// dans Chromium seul, pose de vrais doigts : le navigateur ne doit pas prendre le geste.
+import type { Locator, Page } from "@playwright/test";
+import { expect, ouvrirDemo, test } from "../outils";
+
+type Point = { x: number; y: number };
+type Cadre = { x: number; y: number; width: number; height: number };
+
+const visionneuse = (page: Page) => page.getByRole("dialog", { name: "plan-de-bascule.png" });
+const vignette = (page: Page) => page.getByRole("button", { name: "Ouvrir plan-de-bascule.png" });
+
+/** Ouvre en grand l'image du plan de bascule, dans #support-utilisateurs. */
+async function ouvrirImage(page: Page, depart: string): Promise<Locator> {
+  await ouvrirDemo(page, depart);
+  await page
+    .getByRole("region", { name: "Canaux" })
+    .getByRole("button", { name: /^support-utilisateurs(,|$)/ })
+    .tap();
+  await vignette(page).tap();
+  const dialog = visionneuse(page);
+  await expect(dialog).toBeVisible();
+  // L'image entière a remplacé la vignette : une seule image dans la scène.
+  await expect(dialog.locator(".viewer-stage img")).toHaveCount(1);
+  return dialog;
+}
+
+/** Le cadre de l'image à l'écran, zoom compris. */
+async function cadre(dialog: Locator): Promise<Cadre> {
+  const box = await dialog.locator(".viewer-stage img:not([hidden])").boundingBox();
+  if (!box) throw new Error("image invisible");
+  return box;
+}
+
+/** Le cadre de la scène, où l'image zoomée reste. */
+async function scene(dialog: Locator): Promise<Cadre> {
+  const box = await dialog.locator(".viewer-stage").boundingBox();
+  if (!box) throw new Error("scène invisible");
+  return box;
+}
+
+/** Fraction de l'image (de 0 à 1 sur chaque axe) sous un point de l'écran. */
+const sous = (c: Cadre, p: Point): Point => ({ x: (p.x - c.x) / c.width, y: (p.y - c.y) / c.height });
+
+/** Doigts posés sur la scène : événements de pointeur `touch`, l'un après l'autre. */
+function doigts(dialog: Locator) {
+  const cible = dialog.locator(".viewer-stage");
+  /** Le premier doigt posé est le doigt « primaire ». */
+  const envoyer = (type: string, id: number, p: Point, primaire = id === 1) =>
+    cible.dispatchEvent(type, {
+      pointerId: id,
+      pointerType: "touch",
+      isPrimary: primaire,
+      button: 0,
+      clientX: p.x,
+      clientY: p.y,
+      bubbles: true,
+      cancelable: true,
+    });
+  return {
+    envoyer,
+    /** Les deux touchers partent d'un bloc dans la page : leur délai ne dépend pas de la charge de la machine. */
+    async toucherDeuxFois(p: Point) {
+      await cible.evaluate((scene, { x, y }) => {
+        for (const type of ["pointerdown", "pointerup", "pointerdown", "pointerup"])
+          scene.dispatchEvent(
+            new PointerEvent(type, { pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }),
+          );
+      }, p);
+    },
+    /** Deux doigts à l'horizontale autour de `centre`, écartés de `de` à `a` pixels. */
+    async pincer(centre: Point, de: number, a: number) {
+      const doigt = (id: number, ecart: number): Point => ({ x: centre.x + (id === 1 ? -ecart : ecart) / 2, y: centre.y });
+      await envoyer("pointerdown", 1, doigt(1, de));
+      await envoyer("pointerdown", 2, doigt(2, de));
+      for (let i = 1; i <= 5; i++) {
+        const ecart = de + ((a - de) * i) / 5;
+        await envoyer("pointermove", 1, doigt(1, ecart));
+        await envoyer("pointermove", 2, doigt(2, ecart));
+      }
+      await envoyer("pointerup", 1, doigt(1, a));
+      await envoyer("pointerup", 2, doigt(2, a));
+    },
+    /** Un doigt qui glisse de `de` à `a`. */
+    async glisser(de: Point, a: Point, id = 1) {
+      await envoyer("pointerdown", id, de, true);
+      for (let i = 1; i <= 5; i++)
+        await envoyer("pointermove", id, { x: de.x + ((a.x - de.x) * i) / 5, y: de.y + ((a.y - de.y) * i) / 5 }, true);
+      await envoyer("pointerup", id, a, true);
+    },
+  };
+}
+
+/** Un doigt (la souris de Playwright) qui glisse lentement vers le bas, puis s'arrête et se lève. */
+async function glisserLentement(page: Page, de: Point, dy: number) {
+  await page.mouse.move(de.x, de.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 6; i++) {
+    await page.mouse.move(de.x, de.y + (dy * i) / 6);
+    await page.waitForTimeout(25);
+  }
+  // Arrêté avant de se lever : le geste n'a plus d'élan.
+  await page.waitForTimeout(150);
+  await page.mouse.up();
+}
+
+test("toucher deux fois zoome sur le point touché, puis revient à l'image entière", async ({ page, depart }) => {
+  const dialog = await ouvrirImage(page, depart);
+  const entiere = await cadre(dialog);
+  // Vers la droite de l'image, sur « Jeudi ».
+  const point = { x: entiere.x + entiere.width * 0.8, y: entiere.y + entiere.height * 0.45 };
+  const avant = sous(entiere, point);
+
+  await doigts(dialog).toucherDeuxFois(point);
+  await expect.poll(async () => (await cadre(dialog)).width / entiere.width).toBeCloseTo(2.5, 2);
+  // Le point touché n'a pas bougé : la même partie de l'image est sous le doigt.
+  const zoomee = await cadre(dialog);
+  expect(sous(zoomee, point).x).toBeCloseTo(avant.x, 2);
+  expect(sous(zoomee, point).y).toBeCloseTo(avant.y, 2);
+
+  await doigts(dialog).toucherDeuxFois(point);
+  await expect.poll(async () => (await cadre(dialog)).width).toBeCloseTo(entiere.width, 0);
+  expect((await cadre(dialog)).x).toBeCloseTo(entiere.x, 0);
+  expect((await cadre(dialog)).y).toBeCloseTo(entiere.y, 0);
+});
+
+test("pincer zoome, au plus quatre fois ; le doigt déplace l'image zoomée sans laisser de vide", async ({ page, depart }) => {
+  const dialog = await ouvrirImage(page, depart);
+  const entiere = await cadre(dialog);
+  const bord = await scene(dialog);
+  const centre = { x: entiere.x + entiere.width / 2, y: entiere.y + entiere.height / 2 };
+  const geste = doigts(dialog);
+
+  // Doigts deux fois plus écartés : image deux fois plus grande, toujours centrée sous les doigts.
+  await geste.pincer(centre, 80, 160);
+  let c = await cadre(dialog);
+  expect(c.width / entiere.width).toBeCloseTo(2, 2);
+  expect(c.x + c.width / 2).toBeCloseTo(centre.x, 0);
+  // Beaucoup plus : le zoom s'arrête à quatre fois.
+  await geste.pincer(centre, 40, 400);
+  c = await cadre(dialog);
+  expect(c.width / entiere.width).toBeCloseTo(4, 2);
+
+  // Tirée loin vers la droite, l'image s'arrête à son bord gauche : pas de vide à gauche.
+  await geste.glisser(centre, { x: centre.x + 2000, y: centre.y });
+  c = await cadre(dialog);
+  expect(c.x).toBeCloseTo(bord.x, 0);
+  // Tirée loin vers le bas : plus haute que la scène (l'écran de l'iPhone des essais), elle
+  // la couvre encore ; moins haute (celui du Pixel), elle y reste entière.
+  await geste.glisser(centre, { x: centre.x, y: centre.y + 2000 });
+  c = await cadre(dialog);
+  if (c.height > bord.height) expect(c.y).toBeCloseTo(bord.y, 0);
+  else expect(c.y + c.height).toBeCloseTo(bord.y + bord.height, 0);
+  // Zoomée, un glissement vers le bas la déplace : elle ne se ferme pas.
+  await expect(dialog).toBeVisible();
+
+  // Doigts rapprochés : retour à l'image entière, à sa place.
+  await geste.pincer(centre, 400, 40);
+  c = await cadre(dialog);
+  expect(c.width).toBeCloseTo(entiere.width, 0);
+  expect(c.x).toBeCloseTo(entiere.x, 0);
+  expect(c.y).toBeCloseTo(entiere.y, 0);
+});
+
+test("glisser vers le bas ferme l'image ; un petit glissement la remet en place", async ({ page, depart }) => {
+  const dialog = await ouvrirImage(page, depart);
+  const entiere = await cadre(dialog);
+  const centre = { x: entiere.x + entiere.width / 2, y: entiere.y + entiere.height / 2 };
+
+  // Un petit glissement lent : l'image revient à sa place, la visionneuse reste ouverte.
+  await glisserLentement(page, centre, 60);
+  await expect.poll(async () => (await cadre(dialog)).y).toBeCloseTo(entiere.y, 0);
+  await expect(dialog).toBeVisible();
+
+  // Vers le côté, à zoom 1, rien ne bouge.
+  await doigts(dialog).glisser(centre, { x: centre.x + 150, y: centre.y + 10 });
+  expect((await cadre(dialog)).x).toBeCloseTo(entiere.x, 0);
+  await expect(dialog).toBeVisible();
+
+  // Assez loin vers le bas : la visionneuse se ferme, et le focus revient à la vignette.
+  await glisserLentement(page, centre, 200);
+  await expect(dialog).toBeHidden();
+  await expect(vignette(page)).toBeFocused();
+  // Le canal reste ouvert.
+  await expect(page.getByRole("region", { name: "#support-utilisateurs", exact: true })).toBeVisible();
+});
+
+test("un doigt dont la fin n'est jamais arrivée ne fait pas pincer le suivant", async ({ page, depart }) => {
+  const dialog = await ouvrirImage(page, depart);
+  const entiere = await cadre(dialog);
+  const centre = { x: entiere.x + entiere.width / 2, y: entiere.y + entiere.height / 2 };
+  const geste = doigts(dialog);
+  // Un geste repris par le système : la page peut ne jamais recevoir sa fin.
+  await geste.envoyer("pointerdown", 11, centre, true);
+  // Le doigt suivant, seul à l'écran, glisse vers le bas : la visionneuse se ferme.
+  await geste.glisser(centre, { x: centre.x, y: centre.y + 200 }, 12);
+  await expect(dialog).toBeHidden();
+});
+
+test("le retour du système ferme l'image, même zoomée, et seulement elle", async ({ page, depart }) => {
+  const dialog = await ouvrirImage(page, depart);
+  const entiere = await cadre(dialog);
+  await doigts(dialog).toucherDeuxFois({ x: entiere.x + entiere.width / 2, y: entiere.y + entiere.height / 2 });
+  await expect.poll(async () => (await cadre(dialog)).width / entiere.width).toBeCloseTo(2.5, 2);
+  await page.goBack();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("region", { name: "#support-utilisateurs", exact: true })).toBeVisible();
+  // Rouverte, l'image est de nouveau entière.
+  await vignette(page).tap();
+  await expect(visionneuse(page).locator(".viewer-stage img")).toHaveCount(1);
+  expect((await cadre(visionneuse(page))).width).toBeCloseTo(entiere.width, 0);
+});
+
+test("au vrai doigt, le navigateur laisse les gestes à la visionneuse (Chromium, comme la WebView d'Android)", async ({ page, depart, browserName }) => {
+  test.skip(browserName !== "chromium", "toucher à plusieurs doigts par le protocole de Chromium");
+  const dialog = await ouvrirImage(page, depart);
+  const cdp = await page.context().newCDPSession(page);
+  const toucher = (type: "touchStart" | "touchMove" | "touchEnd", touchPoints: Point[]) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: touchPoints.map((p, id) => ({ ...p, id })) });
+  const entiere = await cadre(dialog);
+  const centre = { x: entiere.x + entiere.width / 2, y: entiere.y + entiere.height / 2 };
+
+  // Deux doigts qui s'écartent : l'image grandit, la page ne zoome pas.
+  await toucher("touchStart", [{ x: centre.x - 40, y: centre.y }, { x: centre.x + 40, y: centre.y }]);
+  for (let i = 1; i <= 6; i++)
+    await toucher("touchMove", [{ x: centre.x - 40 - i * 10, y: centre.y }, { x: centre.x + 40 + i * 10, y: centre.y }]);
+  await toucher("touchEnd", []);
+  expect((await cadre(dialog)).width / entiere.width).toBeCloseTo(2.5, 1);
+  expect(await page.evaluate(() => window.visualViewport?.scale ?? 1)).toBe(1);
+
+  // Deux doigts qui se rapprochent : l'image entière.
+  await toucher("touchStart", [{ x: centre.x - 100, y: centre.y }, { x: centre.x + 100, y: centre.y }]);
+  for (let i = 1; i <= 6; i++)
+    await toucher("touchMove", [{ x: centre.x - 100 + i * 15, y: centre.y }, { x: centre.x + 100 - i * 15, y: centre.y }]);
+  await toucher("touchEnd", []);
+  expect((await cadre(dialog)).width).toBeCloseTo(entiere.width, 0);
+
+  // Un doigt qui glisse vers le bas : la visionneuse se ferme.
+  await toucher("touchStart", [centre]);
+  for (let i = 1; i <= 8; i++) await toucher("touchMove", [{ x: centre.x, y: centre.y + i * 25 }]);
+  await toucher("touchEnd", []);
+  await expect(dialog).toBeHidden();
+});
+
+test("Android : l'heure et les icônes des barres du système en clair tant que l'image est ouverte", async ({
+  page,
+  depart,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "pont d'Android, simulé dans Chromium");
+  // Le pont de MainActivity, simulé : il garde chaque réglage des barres du système.
+  await page.addInitScript(() => {
+    const barres: boolean[] = [];
+    Object.assign(window, {
+      barres,
+      AlpagaAndroid: {
+        insets: () => JSON.stringify({ top: 0, right: 0, bottom: 0, left: 0, ime: false }),
+        systemBars: (sombre: boolean) => barres.push(sombre),
+      },
+    });
+  });
+  const dernierReglage = () =>
+    page.evaluate(() => {
+      const barres = (window as unknown as { barres: boolean[] }).barres;
+      return barres[barres.length - 1];
+    });
+  const dialog = await ouvrirImage(page, depart);
+  // Thème clair : icônes claires sur le noir de la visionneuse.
+  await expect.poll(dernierReglage).toBe(true);
+  await dialog.getByRole("button", { name: "Fermer" }).tap();
+  await expect(dialog).toBeHidden();
+  // Puis foncées, comme le thème.
+  await expect.poll(dernierReglage).toBe(false);
+});
