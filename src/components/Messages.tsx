@@ -1,7 +1,7 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { formatDay, formatRelative, formatTime, frenchList, plural, sameDay, stripReplyFallback } from "../lib/format";
+import { formatDay, formatRelative, formatTime, frenchList, plural, stripReplyFallback } from "../lib/format";
 import { RichBody, type MessageLink } from "../lib/markdown";
 import {
   askDelete,
@@ -19,6 +19,8 @@ import {
   useStore,
 } from "../lib/store";
 import type { Message } from "../lib/types";
+import { buildRows, byDay } from "../lib/rows";
+import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import {
@@ -36,39 +38,6 @@ import {
 } from "./icons";
 import { LinkCards } from "./Suite";
 import { Avatar, useMenu } from "./ui";
-
-const GROUP_WINDOW = 5 * 60 * 1000;
-
-type Row =
-  | { type: "day"; key: string; ts: number }
-  | { type: "system"; key: string; items: Message[] }
-  | { type: "msg"; key: string; m: Message; grouped: boolean };
-
-/** `after` : horodatage du message qui précède la liste (racine d'un fil), pour éviter un séparateur inutile. */
-export function buildRows(items: Message[], after?: number): Row[] {
-  const rows: Row[] = [];
-  let prev: Message | null = null;
-  for (const m of items) {
-    const reference = prev?.ts ?? after;
-    if (reference === undefined || !sameDay(reference, m.ts)) rows.push({ type: "day", key: `day-${m.id}`, ts: m.ts });
-    if (m.kind === "membership") {
-      const last = rows[rows.length - 1];
-      if (last?.type === "system") last.items.push(m);
-      else rows.push({ type: "system", key: m.id, items: [m] });
-    } else {
-      const grouped =
-        !!prev &&
-        prev.kind !== "membership" &&
-        prev.sender === m.sender &&
-        sameDay(prev.ts, m.ts) &&
-        m.ts - prev.ts < GROUP_WINDOW &&
-        !prev.thread;
-      rows.push({ type: "msg", key: m.id, m, grouped });
-    }
-    prev = m;
-  }
-  return rows;
-}
 
 function SystemLine({ items }: { items: Message[] }) {
   const shown = items.slice(0, 3).map((m) => m.body);
@@ -365,7 +334,14 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         {/* Sur téléphone, la modification se fait dans la zone de saisie du bas. */}
         {editingThis && !IS_MOBILE ? (
           <div className="msg-edit">
-            <Composer draftKey={tlKey(roomId, threadRoot)} label="Modifier le message" placeholder="" inPlace />
+            <Composer
+              draftKey={tlKey(roomId, threadRoot)}
+              label="Modifier le message"
+              placeholder=""
+              inPlace
+              roomId={roomId}
+              threadRoot={threadRoot}
+            />
           </div>
         ) : (
           <MessageContent m={m} />
@@ -383,6 +359,22 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
           </div>
         )}
       </div>
+      {IS_MOBILE && (
+        // Les actions du message sans appui long (#197) : pour le clavier, et pour
+        // VoiceOver et TalkBack, qui l'annoncent après le texte. Invisible au doigt.
+        <button
+          type="button"
+          className="m-msg-more"
+          aria-label="Plus d’actions"
+          aria-haspopup="dialog"
+          onClick={(e) => {
+            e.currentTarget.closest(".msg")?.classList.add("pressed");
+            openSheet({ kind: "message", roomId, threadRoot, messageId: m.id });
+          }}
+        >
+          <IconMore />
+        </button>
+      )}
       {canAct && (
         <div className="acts">
           <button
@@ -444,25 +436,36 @@ interface ListProps {
 }
 
 export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread }: ListProps) {
+  // Une liste par jour, après son séparateur (RGAA 9.3) : un lecteur d'écran annonce
+  // le nombre de messages du jour, et passe de l'un à l'autre.
   return (
     <>
-      {buildRows(items, after).map((row) => (
-        <Fragment key={row.key}>
-          {row.type === "day" && (
+      {byDay(buildRows(items, after)).map(({ key, day, rows }) => (
+        <Fragment key={key}>
+          {day && (
             <div className="day" role="separator">
-              <span>{formatDay(row.ts)}</span>
+              <span>{formatDay(day.ts)}</span>
             </div>
           )}
-          {row.type === "system" && <SystemLine items={row.items} />}
-          {row.type === "msg" && (
-            <MessageItem
-              m={row.m}
-              grouped={row.grouped}
-              roomId={roomId}
-              threadRoot={threadRoot}
-              avatarSize={avatarSize}
-              onOpenThread={onOpenThread}
-            />
+          {rows.length > 0 && (
+            <div role="list">
+              {rows.map((row) => (
+                <div key={row.key} role="listitem">
+                  {row.type === "system" ? (
+                    <SystemLine items={row.items} />
+                  ) : (
+                    <MessageItem
+                      m={row.m}
+                      grouped={row.grouped}
+                      roomId={roomId}
+                      threadRoot={threadRoot}
+                      avatarSize={avatarSize}
+                      onOpenThread={onOpenThread}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
           )}
         </Fragment>
       ))}

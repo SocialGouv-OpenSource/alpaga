@@ -1,7 +1,12 @@
 //! Alpaga : client desktop pour Tchap, à l'ergonomie de Mattermost.
 
 #[cfg(target_os = "ios")]
+mod app_group;
+#[cfg(target_os = "ios")]
 mod appearance;
+// Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+mod backup;
 #[cfg(desktop)]
 mod icons;
 mod matrix;
@@ -15,7 +20,7 @@ mod storage;
 
 use std::sync::Arc;
 
-use matrix::MatrixService;
+use matrix::{MatrixService, compose::OutgoingMentions};
 use model::{Account, BrowseItem, Members, NewChannel, Person, RoomSettings, RoomsUpdate, SessionState};
 use notifications::{Alerts, NotificationPrefs};
 use tauri::{AppHandle, Manager, State};
@@ -106,8 +111,9 @@ async fn send_message(
     room_id: String,
     thread_root: Option<String>,
     body: String,
+    mentions: Option<OutgoingMentions>,
 ) -> Result<(), String> {
-    service.inner().clone().send_message(room_id, thread_root, body).await.map_err(fail)
+    service.inner().clone().send_message(room_id, thread_root, body, mentions).await.map_err(fail)
 }
 
 #[tauri::command]

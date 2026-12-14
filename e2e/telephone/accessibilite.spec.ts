@@ -1,0 +1,223 @@
+// Accessibilité du téléphone (#137) : ce que VoiceOver (iPhone, WebKit) et
+// TalkBack (Android, Chromium) trouvent dans l'arbre accessible, les feuilles et
+// le focus. Un lecteur d'écran lit dans l'ordre de cet arbre, en balayant.
+
+import type { Page } from "@playwright/test";
+import { expect, focusDans, listesMalFormees, ouvrirDemo, quiALeFocus, sansNom, test } from "../outils";
+
+const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
+
+/** Ouvre le canal #général depuis la liste. */
+async function ouvrirGeneral(page: Page) {
+  await page.getByRole("button", { name: "général", exact: true }).tap();
+  const canal = page.getByRole("region", { name: "#général" });
+  await expect(canal).toBeVisible();
+  return canal;
+}
+
+test("onglets : nommés avec ce qu'ils signalent, l'onglet courant indiqué", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const barre = onglets(page);
+  for (const nom of [/^Canaux/, /^Fils/, /^Mentions/, /^Rechercher$/, /^Compte/]) {
+    await expect(barre.getByRole("button", { name: nom })).toBeVisible();
+  }
+  // Les pastilles sont dites en mots : « Mentions, 4 non lues ».
+  await expect(barre.getByRole("button", { name: /^Mentions, \d+ non lues?$/ })).toBeVisible();
+  await expect(barre.getByRole("button", { name: /^Canaux/ })).toHaveAttribute("aria-current", "page");
+  await barre.getByRole("button", { name: /^Compte/ }).tap();
+  await expect(barre.getByRole("button", { name: /^Compte/ })).toHaveAttribute("aria-current", "page");
+  await expect(barre.getByRole("button", { name: /^Canaux/ })).not.toHaveAttribute("aria-current", /.*/);
+});
+
+test("liste des canaux : rangées et équipes nommées avec leur état", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await expect(page.getByRole("button", { name: /^équipe-produit, sur invitation, \d+ mentions?$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^prestataires, sur invitation, externes autorisés$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "annonces, non lu", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Équipes" }).getByRole("button", { name: /^Direction du numérique, \d+ mentions?$/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+});
+
+test("aucun contrôle, image ni fenêtre sans nom, dans chaque onglet et dans un canal", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  expect(await sansNom(page), "Canaux").toEqual([]);
+  for (const onglet of [/^Fils/, /^Mentions/, /^Rechercher$/, /^Compte/]) {
+    await onglets(page).getByRole("button", { name: onglet }).tap();
+    expect(await sansNom(page), String(onglet)).toEqual([]);
+  }
+  await onglets(page).getByRole("button", { name: /^Canaux/ }).tap();
+  const canal = await ouvrirGeneral(page);
+  expect(await sansNom(canal), "canal").toEqual([]);
+});
+
+test("recherche : le nombre de résultats est annoncé, et suit les résultats (#174)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: /^Rechercher$/ }).tap();
+  const panneau = page.getByRole("complementary", { name: "Recherche" });
+  const annonce = panneau.getByRole("status");
+  await expect(annonce).toHaveText("Tapez au moins deux caractères");
+  await panneau.getByRole("searchbox").fill("migration");
+  await expect(annonce).toHaveText(/^\d+ messages?$/);
+  const n = await panneau.locator(".result").count();
+  expect(n).toBeGreaterThan(0);
+  await expect(annonce).toHaveText(`${n} ${n > 1 ? "messages" : "message"}`);
+});
+
+test("écran d'un canal : retour, zone de saisie et mise en forme nommés", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirGeneral(page);
+  await expect(canal.getByRole("button", { name: "Retour aux canaux" })).toBeVisible();
+  await expect(canal.getByRole("textbox", { name: "Message dans #général" })).toBeVisible();
+  await expect(canal.getByRole("toolbar", { name: "Mise en forme" })).toBeVisible();
+  await expect(canal.getByRole("img", { name: /^Lu par / }).first()).toBeVisible();
+});
+
+test("feuille « Options du canal » : fenêtre nommée, focus dedans, Annuler, focus rendu", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirGeneral(page);
+  const entete = canal.getByRole("button", { name: /^#général/ });
+  await expect(entete).toHaveAttribute("aria-haspopup", "menu");
+  await entete.focus();
+  await page.keyboard.press("Enter");
+  const feuille = page.getByRole("dialog", { name: "Options du canal" });
+  await expect(feuille).toBeVisible();
+  expect(await focusDans(feuille), `le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+  expect(await sansNom(feuille)).toEqual([]);
+  // Sans clavier, VoiceOver et TalkBack ferment la feuille par un bouton.
+  await expect(feuille.getByRole("button", { name: "Annuler" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(feuille).toBeHidden();
+  await expect(entete).toBeFocused();
+});
+
+test("actions d'un message, à l'appui long : fenêtre nommée, focus dedans, Annuler", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await ouvrirGeneral(page);
+  const message = page.locator(".msg[data-id]").last();
+  const cadre = await message.boundingBox();
+  if (!cadre) throw new Error("message invisible");
+  await page.mouse.move(cadre.x + 30, cadre.y + 10);
+  await page.mouse.down();
+  const feuille = page.getByRole("dialog", { name: "Actions du message" });
+  await expect(feuille).toBeVisible();
+  await page.mouse.up();
+  expect(await focusDans(feuille), `le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+  expect(await sansNom(feuille)).toEqual([]);
+  await expect(feuille.getByRole("group", { name: "Réagir" }).getByRole("button", { name: /^Réagir / }).first()).toBeVisible();
+  await feuille.getByRole("button", { name: "Annuler" }).tap();
+  await expect(feuille).toBeHidden();
+});
+
+test("actions d'un message sans appui long : « Plus d'actions », pour le clavier et les lecteurs d'écran (#197)", async ({
+  page,
+  depart,
+  suivant,
+  precedent,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirGeneral(page);
+  const bouton = canal.locator(".msg[data-id]").last().getByRole("button", { name: "Plus d’actions" });
+  // Dans l'arbre accessible, lu après le texte du message ; invisible au doigt.
+  await expect(bouton).toBeAttached();
+  expect((await bouton.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
+  // Le clavier y arrive (Tab, ou ⌥ Tab dans WebKit), et le bouton se montre.
+  await bouton.focus();
+  await page.keyboard.press(precedent);
+  await page.keyboard.press(suivant);
+  await expect(bouton).toBeFocused();
+  expect((await bouton.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(40);
+  await page.keyboard.press("Enter");
+  const feuille = page.getByRole("dialog", { name: "Actions du message" });
+  await expect(feuille).toBeVisible();
+  expect(await focusDans(feuille), `le focus est sur ${await quiALeFocus(page)}`).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(feuille).toBeHidden();
+  await expect(bouton).toBeFocused();
+});
+
+test.describe("écrans et titres (#170)", () => {
+  test("l'écran recouvert par un canal n'est plus lu ni atteint", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await ouvrirGeneral(page);
+    const exposes = await page.evaluate(() =>
+      [...document.querySelectorAll("section.m-screen button, nav.m-tabbar button")]
+        .filter((b) => !b.closest('[inert], [aria-hidden="true"]'))
+        .map((b) => b.getAttribute("aria-label") || (b.textContent ?? "").trim()),
+    );
+    expect(exposes, "boutons de la liste ou des onglets encore exposés sous le canal").toEqual([]);
+  });
+
+  test("à l'ouverture d'un canal, le focus va à son titre", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const canal = await ouvrirGeneral(page);
+    const titre = canal.getByRole("heading", { level: 1 });
+    await expect(titre).toHaveText(/#général/);
+    expect(await titre.evaluate((t) => t.contains(document.activeElement)), `le focus est sur ${await quiALeFocus(page)}`).toBe(
+      true,
+    );
+  });
+
+  test("un seul titre de niveau 1 par écran", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const h1 = () =>
+      page.evaluate(
+        () =>
+          [...document.querySelectorAll("h1")].filter(
+            (h) => h.getClientRects().length > 0 && !h.closest('[inert], [aria-hidden="true"]'),
+          ).length,
+      );
+    expect(await h1(), "Canaux").toBe(1);
+    for (const onglet of [/^Fils/, /^Mentions/, /^Rechercher$/, /^Compte/]) {
+      await onglets(page).getByRole("button", { name: onglet }).tap();
+      expect(await h1(), String(onglet)).toBe(1);
+    }
+    await onglets(page).getByRole("button", { name: /^Canaux/ }).tap();
+    await ouvrirGeneral(page);
+    expect(await h1(), "canal").toBe(1);
+  });
+});
+
+test.describe("structure (#194)", () => {
+  test("titre de la fenêtre : l'écran du dessus", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await expect(page).toHaveTitle("Canaux – Alpaga");
+    const canal = await ouvrirGeneral(page);
+    await expect(page).toHaveTitle("#général – Alpaga");
+    await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+    await expect(page).toHaveTitle("Canaux – Alpaga");
+    await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+    await expect(page).toHaveTitle("Compte – Alpaga");
+  });
+
+  test("une seule zone principale, qui contient l'écran du dessus", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const main = page.getByRole("main");
+    await expect(main).toHaveCount(1);
+    await expect(main.getByRole("region", { name: "Canaux" })).toBeVisible();
+    await ouvrirGeneral(page);
+    await expect(main).toHaveCount(1);
+    await expect(main.getByRole("region", { name: "#général" })).toBeVisible();
+    // Les onglets restent hors de la zone principale.
+    await expect(main.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
+  });
+
+  test("listes : équipes, canaux, messages, groupes du Compte", async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const equipes = page.getByRole("navigation", { name: "Équipes" });
+    await expect(equipes.getByRole("listitem")).toHaveCount(await equipes.locator("button[aria-pressed]").count());
+    const general = page.getByRole("button", { name: "général", exact: true });
+    await expect(page.getByRole("list").getByRole("listitem").filter({ has: general })).toHaveCount(1);
+    expect(await listesMalFormees(page), "Canaux").toEqual([]);
+
+    const canal = await ouvrirGeneral(page);
+    await expect(canal.getByRole("list").first().getByRole("listitem").first()).toBeVisible();
+    expect(await listesMalFormees(page), "canal").toEqual([]);
+    await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+
+    await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+    const compte = page.getByRole("region", { name: "Compte" });
+    await expect(compte.getByRole("list").getByRole("listitem").filter({ hasText: "Notifications" })).toHaveCount(1);
+    expect(await listesMalFormees(page), "Compte").toEqual([]);
+  });
+});

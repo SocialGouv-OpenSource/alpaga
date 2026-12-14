@@ -1,7 +1,9 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useDialogFocus } from "../lib/focus";
 import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
+import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   browseTeam,
   byRecency,
@@ -20,9 +22,12 @@ import {
   loadMembers,
   loadNotificationPrefs,
   loadRoomSettings,
+  isDirect,
   messagePerson,
+  NO_FILTERS,
   openChannel,
   openPermalink,
+  openSearch,
   openToExternals,
   OTHER_TEAM,
   pinLink,
@@ -35,6 +40,7 @@ import {
   searchPeople,
   selectTeam,
   sendTestNotification,
+  setEmoticons,
   setPinned,
   shareLink,
   teamLabel,
@@ -60,7 +66,7 @@ import {
 } from "./icons";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
-import { searchMessages } from "./RightPanel";
+import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
@@ -75,15 +81,19 @@ interface OverlayProps {
 }
 
 function Overlay({ children, label, top = 80, alert }: OverlayProps) {
+  const shell = useRef<HTMLDivElement>(null);
+  useDialogFocus(shell);
   return (
     <div
       className="overlay"
-      style={{ paddingTop: top }}
+      style={{ "--overlay-top": `${top}px` } as CSSProperties}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) closeModal();
       }}
     >
       <div
+        ref={shell}
+        tabIndex={-1}
         role={alert ? "alertdialog" : "dialog"}
         aria-modal="true"
         aria-label={alert ? undefined : label}
@@ -114,7 +124,7 @@ function DialogHead({ title, sub }: { title: string; sub: string }) {
 // ---------------------------------------------------------------- annuaire
 
 /** Recherche dans l’annuaire Tchap, 350 ms après la dernière frappe, dès 2 caractères. */
-function usePeopleSearch(query: string) {
+export function usePeopleSearch(query: string) {
   const [results, setResults] = useState<Person[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,13 +172,7 @@ function personInfo(p: Person, noAccount: string) {
 
 // ---------------------------------------------------------------- Aller à…
 
-function score(c: Channel | Team, q: string): number {
-  if (!q) return 1;
-  const name = fold(c.name);
-  if (name.startsWith(q)) return 3;
-  if (name.split(/[\s\-_.,]+/).some((w) => w.startsWith(q))) return 2;
-  return name.includes(q) ? 1 : 0;
-}
+const score = (c: Channel | Team, q: string) => nameScore(c.name, q);
 
 /** `link` : lien vers un canal dont on n’est pas membre (il s’ouvre dans Tchap). */
 type SwitchItem =
@@ -176,19 +180,43 @@ type SwitchItem =
   | { kind: "team"; t: Team }
   | { kind: "person"; p: Person }
   | { kind: "link"; href: string }
-  | { kind: "search"; text: string };
+  | { kind: "message"; h: Hit }
+  | { kind: "search"; text: string; count: number };
 
+/** Raccourci qui ouvre tous les messages trouvés dans le panneau de recherche. */
+const ALL_KEYS = IS_MAC ? "⌘ ↵" : "Ctrl ↵";
+
+function allLabel(text: string, n: number): string {
+  if (n === 0) return `Rechercher « ${text} » dans les messages`;
+  if (n === 1) return `Voir le message qui contient « ${text} »`;
+  if (n >= HIT_LIMIT) return `Voir les messages qui contiennent « ${text} »`;
+  return `Voir les ${n} messages qui contiennent « ${text} »`;
+}
+
+/**
+ * « Aller à ou rechercher » (⌘ K, #178) : les canaux, les équipes et les personnes, puis
+ * les messages les plus récents qui contiennent le texte. Avec ⌘ F, la recherche porte sur
+ * le canal ouvert : la puce « Dans #canal » le rappelle, le retour arrière la retire.
+ */
 export function QuickSwitcher() {
   const channels = useStore((s) => s.channels);
   const allTeams = useStore((s) => s.teams);
+  const timelines = useStore((s) => s.timelines);
+  const [scope, setScope] = useState(() => getState().modalRoom);
+  const scoped = useMemo(() => channels.find((c) => c.id === scope) ?? null, [channels, scope]);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const text = query.trim();
   // Lien Tchap collé (vu dans un document, un courriel…) : il mène au canal ou à la personne.
-  const permalink = useMemo(() => parsePermalink(query), [query]);
-  const people = usePeopleSearch(permalink ? "" : query);
+  const permalink = useMemo(() => (scoped ? null : parsePermalink(query)), [query, scoped]);
+  const people = usePeopleSearch(permalink || scoped ? "" : query);
+  // Les messages : sur le bureau ; le téléphone a son onglet Rechercher.
+  const findMessages = !permalink && !IS_MOBILE && longEnough(text);
 
   const rooms = useMemo(() => {
+    if (scoped) return [];
     if (permalink) return channels.filter((c) => isPermalinkTo(c, permalink));
     const q = fold(query.trim());
     return channels
@@ -203,19 +231,19 @@ export function QuickSwitcher() {
       )
       .slice(0, 50)
       .map((x) => x.c);
-  }, [channels, query, permalink]);
+  }, [channels, query, permalink, scoped]);
 
   // Puis les équipes (espaces Tchap), quand on tape leur nom.
   const teams = useMemo(() => {
     const q = fold(query.trim());
-    if (!q || permalink) return [];
+    if (!q || permalink || scoped) return [];
     return allTeams
       .map((t) => ({ t, score: score(t, q) }))
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 5)
       .map((x) => x.t);
-  }, [allTeams, query, permalink]);
+  }, [allTeams, query, permalink, scoped]);
 
   // Puis les personnes de l’annuaire, comme dans Element ; une conversation
   // déjà listée ne revient pas en double.
@@ -228,33 +256,59 @@ export function QuickSwitcher() {
     return (people.results ?? []).filter((p) => p.userId && !listed.has(p.userId)).slice(0, 8);
   }, [people.results, rooms, permalink]);
 
+  const hits = useMemo(
+    () => (findMessages ? searchHits(getState(), { ...NO_FILTERS, text, room: scope }) : []),
+    // timelines : de nouveaux messages arrivent pendant la saisie.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [findMessages, text, scope, timelines],
+  );
+
   const items: SwitchItem[] = useMemo(
     () => [
       ...rooms.map((c) => ({ kind: "channel" as const, c })),
       ...teams.map((t) => ({ kind: "team" as const, t })),
       ...persons.map((p) => ({ kind: "person" as const, p })),
-      ...(permalink?.kind === "room" && !rooms.length ? [{ kind: "link" as const, href: query.trim() }] : []),
-      // En dernier, comme dans Slack : chercher ce texte dans les messages (bureau).
-      ...(!permalink && !IS_MOBILE && query.trim().length >= 2 ? [{ kind: "search" as const, text: query.trim() }] : []),
+      ...(permalink?.kind === "room" && !rooms.length ? [{ kind: "link" as const, href: text }] : []),
+      // Puis les messages les plus récents, et de quoi les voir tous dans le panneau.
+      ...hits.slice(0, scoped ? 8 : 3).map((h) => ({ kind: "message" as const, h })),
+      ...(findMessages ? [{ kind: "search" as const, text, count: hits.length }] : []),
     ],
-    [rooms, teams, persons, permalink, query],
+    [rooms, teams, persons, permalink, text, hits, findMessages, scoped],
   );
-  const lookingUp = !permalink && query.trim().length >= 2;
+  const lookingUp = !permalink && !scoped && text.length >= 2;
+  const firstMessage = items.findIndex((x) => x.kind === "message");
+  const where = scoped ? channelTitle(scoped) : "";
+  const title = scoped
+    ? `Rechercher dans ${where}`
+    : IS_MOBILE
+      ? "Aller à un canal, une personne ou une équipe"
+      : "Aller à ou rechercher";
+  const roomName = (id: string) => {
+    const c = channels.find((x) => x.id === id);
+    return !c ? "Canal quitté" : isDirect(c) ? "Message privé" : channelTitle(c);
+  };
 
   useEffect(() => setIndex(0), [query]);
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
   }, [index]);
 
+  /** Tous les messages trouvés, dans le panneau de recherche. */
+  const all = () => {
+    closeModal();
+    openSearch({ text, room: scope });
+  };
+
   const pick = (item: SwitchItem | undefined) => {
     if (item?.kind === "channel") void openChannel(item.c.id, true);
     else if (item?.kind === "team") {
       closeModal();
       selectTeam(item.t.id);
-    } else if (item?.kind === "search") {
+    } else if (item?.kind === "message") {
       closeModal();
-      searchMessages(item.text);
-    } else if (item?.kind === "person") void messagePerson(item.p);
+      openHit(item.h);
+    } else if (item?.kind === "search") all();
+    else if (item?.kind === "person") void messagePerson(item.p);
     else if (item?.kind === "link" && permalink) {
       closeModal();
       openPermalink(permalink, item.href);
@@ -262,20 +316,43 @@ export function QuickSwitcher() {
   };
 
   return (
-    <Overlay label="Aller à un canal, une personne ou une équipe" top={96}>
+    <Overlay label={title} top={96}>
       <div className="dialog">
         <div className="switch-input">
           <IconSearch size={18} />
+          {scoped && (
+            <span className="switch-scope">
+              <span className="ellipsis">Dans {where}</span>
+              <button
+                type="button"
+                aria-label={`Chercher dans tous les canaux, pas seulement ${where}`}
+                title="Chercher partout (retour arrière)"
+                onClick={() => {
+                  setScope(null);
+                  input.current?.focus();
+                }}
+              >
+                <IconClose size={12} />
+              </button>
+            </span>
+          )}
           <label htmlFor="switch" className="sr-only">
-            Aller à
+            {title}
           </label>
           <input
+            ref={input}
             id="switch"
             value={query}
             autoFocus
             autoComplete="off"
             spellCheck={false}
-            placeholder="Canal, personne, équipe ou lien Tchap…"
+            placeholder={
+              scoped
+                ? "Mot ou expression…"
+                : IS_MOBILE
+                  ? "Canal, personne, équipe ou lien Tchap…"
+                  : "Canal, personne, équipe ou mot à chercher…"
+            }
             role="combobox"
             aria-expanded="true"
             aria-controls="switch-list"
@@ -288,9 +365,15 @@ export function QuickSwitcher() {
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setIndex((i) => Math.max(i - 1, 0));
+              } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                if (findMessages) all();
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 pick(items[index]);
+              } else if (e.key === "Backspace" && scoped && !query) {
+                e.preventDefault();
+                setScope(null);
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 closeModal();
@@ -314,6 +397,11 @@ export function QuickSwitcher() {
                 Personnes de l’annuaire Tchap
               </div>
             ),
+            i === firstMessage && (
+              <div key="messages" className="switch-group" role="presentation">
+                {scoped ? `Messages de ${where}` : "Messages"}
+              </div>
+            ),
             item.kind === "search" ? (
               <button
                 key="search"
@@ -321,14 +409,44 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item switch-search"
+                aria-keyshortcuts={IS_MAC ? "Meta+Enter" : "Control+Enter"}
                 onMouseMove={() => setIndex(i)}
                 onClick={() => pick(item)}
               >
                 <IconSearch />
                 <span className="ellipsis" style={{ flex: 1 }}>
-                  Rechercher « {item.text} » dans les messages
+                  {allLabel(item.text, item.count)}
+                </span>
+                <kbd aria-hidden="true">{ALL_KEYS}</kbd>
+              </button>
+            ) : item.kind === "message" ? (
+              <button
+                key={`msg:${item.h.m.id}`}
+                id={`switch-${i}`}
+                data-index={i}
+                type="button"
+                role="option"
+                tabIndex={-1}
+                aria-selected={i === index}
+                className="switch-item switch-msg"
+                onMouseMove={() => setIndex(i)}
+                onClick={() => pick(item)}
+              >
+                <Avatar id={item.h.m.sender} name={item.h.m.senderName} size={20} avatar={item.h.m.senderAvatar} />
+                <span className="switch-msg-text">
+                  <span className="ellipsis">
+                    <strong>{item.h.m.senderName}</strong> · {roomName(item.h.roomId)}
+                    {item.h.threadRoot ? " · dans un fil" : ""}
+                  </span>
+                  <span className="switch-msg-body ellipsis">
+                    <Marked text={snippet(quotePreview(item.h.m.body), text)} query={text} />
+                  </span>
+                </span>
+                <span className="switch-team">
+                  {new Date(item.h.m.ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}
                 </span>
               </button>
             ) : item.kind === "team" ? (
@@ -338,6 +456,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item"
                 onMouseMove={() => setIndex(i)}
@@ -356,6 +475,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item"
                 onMouseMove={() => setIndex(i)}
@@ -374,6 +494,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className={`switch-item${item.c.unread || item.c.mentions ? " unread" : ""}`}
                 onMouseMove={() => setIndex(i)}
@@ -393,6 +514,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item"
                 onMouseMove={() => setIndex(i)}
@@ -593,6 +715,7 @@ export function CreateChannelDialog() {
             </label>
             <input
               id="cname"
+              required
               className="field"
               value={name}
               autoFocus
@@ -919,6 +1042,7 @@ export function RoomSettingsDialog() {
             </label>
             <input
               id="sname"
+              required
               className="field"
               value={name}
               maxLength={100}
@@ -965,6 +1089,7 @@ const THEMES: { id: ThemeChoice; name: string }[] = [
 /** Apparence : thème clair, sombre ou celui du système, propre à cet appareil. */
 export function AppearanceDialog() {
   const [choice, setChoice] = useState(themeChoice);
+  const emoticons = useStore((s) => s.emoticons);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -997,6 +1122,17 @@ export function AppearanceDialog() {
             « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
             y compris quand il change au fil de la journée.
           </p>
+          <label className={`choice${emoticons ? " on" : ""}`}>
+            <input type="checkbox" checked={emoticons} onChange={(e) => setEmoticons(e.target.checked)} />
+            <span>
+              <span className="choice-title">Transformer les émoticônes en emoji</span>
+              <span className="choice-desc">
+                <kbd>:)</kbd> devient 🙂 dès l’espace qui suit. De même <kbd>:(</kbd> <kbd>;)</kbd> <kbd>:D</kbd>{" "}
+                <kbd>:P</kbd> <kbd>8)</kbd> <kbd>{"<3"}</kbd> et <kbd>:'(</kbd>. Pour garder le texte tapé, effacez juste
+                après.
+              </span>
+            </span>
+          </label>
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-primary" onClick={closeModal}>
               Terminé
@@ -1449,8 +1585,8 @@ export function Modals() {
 
 // ---------------------------------------------------------------- à propos
 
-const SITE = "https://gary-van-woerkens.github.io/alpaga-website/";
-const VERSIONS = "https://github.com/gary-van-woerkens/alpaga-website/releases";
+const SITE = "https://socialgouv-opensource.github.io/alpaga-website/";
+const VERSIONS = "https://github.com/SocialGouv-OpenSource/alpaga/releases";
 
 /** À propos d’Alpaga : la mascotte, la version, le site public. */
 function AboutDialog() {
@@ -1634,6 +1770,7 @@ export function SectionNameDialog() {
             </label>
             <input
               id="section-name"
+              required
               className="field"
               value={name}
               maxLength={60}
@@ -1948,6 +2085,7 @@ export function BookmarkDialog() {
             </label>
             <input
               id="bookmark-link"
+              required
               className="field"
               value={link}
               autoFocus

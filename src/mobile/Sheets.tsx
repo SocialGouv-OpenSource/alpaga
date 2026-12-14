@@ -1,6 +1,6 @@
 // Feuilles d’actions (bas de l’écran) : message (appui long), canal, équipe.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   IconBookmark,
   IconCheck,
@@ -16,6 +16,7 @@ import {
   IconUsers,
 } from "../components/icons";
 import { copyText } from "../lib/clipboard";
+import { useDialogFocus } from "../lib/focus";
 import { errorText, quotePreview } from "../lib/format";
 import {
   askDelete,
@@ -245,7 +246,19 @@ function TeamSheet({ teamId }: { teamId: string }) {
 
 export function ActionSheet() {
   const sheet = useNav((n) => n.sheet);
-  if (!sheet) return null;
+  return sheet ? <SheetFrame sheet={sheet} /> : null;
+}
+
+const SHEET_LABEL: Record<Sheet["kind"], string> = {
+  message: "Actions du message",
+  channel: "Options du canal",
+  team: "Options de l’équipe",
+};
+
+/** Feuille ouverte : fenêtre modale, comme sur le bureau (focus gardé, Échap la ferme). */
+function SheetFrame({ sheet }: { sheet: Sheet }) {
+  const frame = useRef<HTMLDivElement>(null);
+  useDialogFocus(frame, closeSheet);
   return (
     <div
       className="m-sheet-backdrop"
@@ -253,7 +266,14 @@ export function ActionSheet() {
         if (e.target === e.currentTarget) closeSheet();
       }}
     >
-      <div className="m-sheet" role="menu">
+      <div
+        ref={frame}
+        tabIndex={-1}
+        className="m-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={SHEET_LABEL[sheet.kind]}
+      >
         <div className="m-sheet-grip" aria-hidden="true" />
         {sheet.kind === "message" && <MessageSheet sheet={sheet} />}
         {sheet.kind === "channel" && <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} />}

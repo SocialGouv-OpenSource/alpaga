@@ -5,6 +5,7 @@ import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
 import { errorText, fold, stripReplyFallback } from "./format";
 import { isTauri, openExternal } from "./links";
+import { editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
 import { createTauriBackend } from "./tauri";
 import type {
@@ -12,6 +13,7 @@ import type {
   Backend,
   BrowseItem,
   Channel,
+  Member,
   MemberRole,
   Members,
   Message,
@@ -25,6 +27,7 @@ import type {
   RoomRights,
   RoomSettings,
   RoomsUpdate,
+  SearchIndex,
   Section,
   SessionState,
   Team,
@@ -40,9 +43,28 @@ export type Rhs =
   | null
   | { kind: "thread"; roomId: string; rootId: string }
   | { kind: "search" }
-  | { kind: "mentions" }
   | { kind: "saved" }
   | { kind: "members"; scope: "channel" | "team" };
+/** Période d’une recherche, comptée depuis maintenant. */
+export type SearchDate = "all" | "today" | "week" | "month" | "year";
+
+/**
+ * Recherche dans les messages (#178) : le texte et les filtres du panneau. « Mentions »
+ * ouvre ce même panneau, `mentions` allumé.
+ */
+export interface SearchFilters {
+  text: string;
+  /** Seulement les messages qui vous citent. */
+  mentions: boolean;
+  /** Canal où chercher ; null : partout. */
+  room: string | null;
+  /** Auteur ; null : tout le monde. */
+  sender: string | null;
+  date: SearchDate;
+}
+
+export const NO_FILTERS: SearchFilters = { text: "", mentions: false, room: null, sender: null, date: "all" };
+
 export type Modal =
   | null
   | "switcher"
@@ -77,6 +99,17 @@ export interface Editing {
   /** Texte de départ : rien n’est envoyé s’il n’a pas changé. */
   original: string;
   text: string;
+  /** Mentions du message et celles ajoutées : elles redeviennent des liens à l’enregistrement. */
+  mentions: MentionRef[];
+}
+
+/** Personnes qu’on peut mentionner dans un canal (ses membres entrés), et le droit de prévenir tout le canal. */
+export interface Mentionable {
+  people: Member[];
+  canMentionRoom: boolean;
+  loadedAt: number;
+  /** `membersVersion` au chargement : une invitation ou un retrait le rend périmé. */
+  version: number;
 }
 
 /** Message à supprimer, en attente de confirmation. */
@@ -157,6 +190,10 @@ export interface State {
   deleting: Deleting | null;
   /** Droits de suppression par canal, lus à son ouverture. */
   rights: Record<string, RoomRights>;
+  /** Mentions choisies dans la liste, par zone de saisie : liens et notifications à l’envoi. */
+  mentionRefs: Record<string, MentionRef[]>;
+  /** Membres mentionnables par canal, lus à la première « @ ». */
+  mentionable: Record<string, Mentionable>;
   saved: SavedMessage[];
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
@@ -164,12 +201,20 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** Panneau de recherche du bureau, et onglet Rechercher du téléphone. */
+  search: SearchFilters;
+  /** Change à chaque recherche demandée d’ailleurs (« Aller à… ») : le champ reprend le focus. */
+  searchAsked: number;
+  /** Index local de l’historique : rien ne le remplit encore (#25). */
+  searchIndex: SearchIndex;
   /** Fils où l’utilisateur a participé, dans tous les salons rejoints (liste du serveur). */
   participated: ParticipatedThread[];
   /** Recherche de ces fils en cours, salon par salon. */
   participatedLoading: boolean;
   /** Fils affichés : ceux où l’on a participé (par défaut) ou tous ceux connus. */
   threadsFilter: ThreadsFilter;
+  /** Raccourcis comme « :) » transformés en emoji pendant la saisie (#258). */
+  emoticons: boolean;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
 }
@@ -180,6 +225,7 @@ export type ThreadsFilter = "mine" | "all";
 const SAVED_KEY = "alpaga.saved";
 const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
+const EMOTICONS_KEY = "alpaga.emoticons";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -234,14 +280,20 @@ let state: State = {
   editing: {},
   deleting: null,
   rights: {},
+  mentionRefs: {},
+  mentionable: {},
   saved: load(SAVED_KEY, []),
   showRecovery: false,
   verification: null,
   membersVersion: 0,
   toast: null,
+  search: NO_FILTERS,
+  searchAsked: 0,
+  searchIndex: { kind: "none" },
   participated: [],
   participatedLoading: false,
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
+  emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   threadsRead: {},
 };
 
@@ -312,6 +364,14 @@ function firstChannel(channels: Channel[], teamId: string): Channel | undefined 
 }
 
 export const channelTitle = (c: Channel) => (isDirect(c) ? c.name : `#${c.name}`);
+
+/** Ce qu’affiche la zone principale du bureau : le nom de son repère et du titre de la page. */
+export function mainLabel(s: State): string | undefined {
+  if (s.view === "threads") return "Fils de discussion";
+  if (s.view === "direct" && s.directDraft) return s.directDraft.name;
+  const c = s.channels.find((x) => x.id === s.channelId);
+  return c ? channelTitle(c) : undefined;
+}
 
 export function teamLabel(s: State, c: Channel): string {
   if (isDirect(c)) return c.kind === "dm" ? "Message direct" : "Groupe";
@@ -407,6 +467,11 @@ export function setThreadsFilter(threadsFilter: ThreadsFilter) {
   persist(THREADS_FILTER_KEY, threadsFilter);
 }
 
+export function setEmoticons(emoticons: boolean) {
+  setState({ emoticons });
+  persist(EMOTICONS_KEY, emoticons);
+}
+
 /**
  * Fils où l’utilisateur a participé, dans tous les salons : ce que le moteur
  * sait déjà, puis la suite par l’événement `participatedThreads`. Le moteur ne
@@ -497,9 +562,12 @@ function onSession(session: SessionState) {
       editing: {},
       deleting: null,
       rights: {},
+      mentionRefs: {},
+      mentionable: {},
       participated: [],
       participatedLoading: false,
       threadsRead: {},
+      search: NO_FILTERS,
     });
     resetThreads();
   }
@@ -605,6 +673,7 @@ async function bind() {
     verification: (update) => setState({ verification: update }),
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
+    notice: notify,
   });
 }
 
@@ -664,6 +733,8 @@ function switchBackend(next: Backend) {
     editing: {},
     deleting: null,
     rights: {},
+    mentionRefs: {},
+    mentionable: {},
     participated: [],
     participatedLoading: false,
     threadsRead: {},
@@ -818,10 +889,26 @@ export function closeRhs() {
   setState({ rhs: null });
 }
 
-export function openPanel(kind: "search" | "mentions" | "saved") {
+export function openPanel(kind: "saved") {
   if (state.rhs?.kind === kind) return closeRhs();
   closeRhs();
   setState({ rhs: { kind } });
+}
+
+/** Ouvre le panneau de recherche sur ces filtres ; les autres repartent de zéro. */
+export function openSearch(filters: Partial<SearchFilters> = {}) {
+  if (state.rhs?.kind !== "search") closeRhs();
+  setState((st) => ({ search: { ...NO_FILTERS, ...filters }, searchAsked: st.searchAsked + 1, rhs: { kind: "search" } }));
+}
+
+/** Change le texte ou un filtre de la recherche. */
+export const setSearch = (patch: Partial<SearchFilters>) => setState((st) => ({ search: { ...st.search, ...patch } }));
+
+/** « Mentions » : le panneau de recherche, « Mentions de moi » allumé ; un second clic le ferme. */
+export function openMentions() {
+  if (state.rhs?.kind === "search" && state.search.mentions) return closeRhs();
+  closeRhs();
+  setState({ search: { ...NO_FILTERS, mentions: true }, rhs: { kind: "search" } });
 }
 
 /** Ouvre la liste des membres du canal ouvert ou de l’équipe ; un second clic la ferme. */
@@ -854,18 +941,62 @@ export function setDraft(key: string, value: string) {
   setState((s) => ({ drafts: { ...s.drafts, [key]: value } }));
 }
 
+const setMentionRefs = (key: string, refs: MentionRef[]) =>
+  setState((s) => ({ mentionRefs: { ...s.mentionRefs, [key]: refs } }));
+
 export async function send(roomId: string, threadRoot: string | null, body: string) {
   const text = body.trim();
   if (!text) return;
   const key = tlKey(roomId, threadRoot);
+  const refs = state.mentionRefs[key] ?? [];
   setDraft(key, "");
+  setMentionRefs(key, []);
+  const { markdown, mentions } = withMentions(text, refs);
   try {
-    await backend.sendMessage(roomId, threadRoot, text);
+    await backend.sendMessage(roomId, threadRoot, markdown, mentions);
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
     setDraft(key, text);
+    setMentionRefs(key, refs);
     notify(`Message non envoyé : ${errorText(e)}`);
+  }
+}
+
+// ---------------------------------------------------------------- mentions
+
+/** Mention choisie dans la liste d’une zone de saisie ; `editing` : dans la modification en cours. */
+export function addMention(key: string, ref: MentionRef, editing: boolean) {
+  const add = (list: MentionRef[]) => [...list.filter((r) => r.label !== ref.label), ref];
+  setState((s) => {
+    const edit = s.editing[key];
+    if (editing && edit) return { editing: { ...s.editing, [key]: { ...edit, mentions: add(edit.mentions) } } };
+    return { mentionRefs: { ...s.mentionRefs, [key]: add(s.mentionRefs[key] ?? []) } };
+  });
+}
+
+const mentionableLoading = new Set<string>();
+
+/** Membres d’un canal pour la liste des mentions : à la première « @ », puis au plus toutes les 5 minutes. */
+export async function loadMentionable(roomId: string) {
+  const known = state.mentionable[roomId];
+  const fresh = known && known.version === state.membersVersion && Date.now() - known.loadedAt < 5 * 60_000;
+  if (fresh || mentionableLoading.has(roomId)) return;
+  mentionableLoading.add(roomId);
+  try {
+    const version = state.membersVersion;
+    const members = await backend.members(roomId);
+    const entry: Mentionable = {
+      people: members.members.filter((m) => !m.invited),
+      canMentionRoom: members.canMentionRoom,
+      loadedAt: Date.now(),
+      version,
+    };
+    setState((s) => ({ mentionable: { ...s.mentionable, [roomId]: entry } }));
+  } catch {
+    // Membres illisibles : la liste propose ceux qui ont écrit dans le canal.
+  } finally {
+    mentionableLoading.delete(roomId);
   }
 }
 
@@ -894,8 +1025,9 @@ export async function loadRights(roomId: string) {
 export function startEdit(roomId: string, threadRoot: string | null, m: Message) {
   if (!canEdit(m) || !m.eventId) return;
   const key = tlKey(roomId, threadRoot);
-  const original = stripReplyFallback(m.body);
-  const editing: Editing = { roomId, threadRoot, eventId: m.eventId, original, text: original };
+  // Les personnes citées par un lien redeviennent « @Nom » : leur lien reste à l’enregistrement.
+  const { text, refs } = editableMentions(stripReplyFallback(m.body), m.html);
+  const editing: Editing = { roomId, threadRoot, eventId: m.eventId, original: text, text, mentions: refs };
   setState((s) => ({ editing: { ...s.editing, [key]: editing } }));
 }
 
@@ -928,8 +1060,9 @@ export async function saveEdit(key: string) {
   if (!edit || !text) return;
   cancelEdit(key);
   if (text === edit.original.trim()) return;
+  const { markdown, mentions } = withMentions(text, edit.mentions);
   try {
-    await backend.editMessage(edit.roomId, edit.threadRoot, edit.eventId, text);
+    await backend.editMessage(edit.roomId, edit.threadRoot, edit.eventId, markdown, mentions);
   } catch (e) {
     // Le texte revient dans la zone de saisie, pour réessayer.
     setState((s) => ({ editing: { ...s.editing, [key]: { ...edit, text } } }));

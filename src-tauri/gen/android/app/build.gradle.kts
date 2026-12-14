@@ -25,6 +25,19 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    // Version signée : la clé reste hors du dépôt, chez l'utilisateur ;
+    // `outils/version-android.sh` donne son chemin et son mot de passe. Sans
+    // eux, l'APK de version sort non signé.
+    signingConfigs {
+        System.getenv("ALPAGA_ANDROID_KEYSTORE")?.let { keystore ->
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("ALPAGA_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = "alpaga"
+                keyPassword = System.getenv("ALPAGA_ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -39,6 +52,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             optimization {
                enable = true
             }
