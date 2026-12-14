@@ -120,7 +120,7 @@ function SessionBanner() {
   return (
     <button type="button" className="m-banner" onClick={() => setState({ showRecovery: true })}>
       <IconAlert />
-      <span>Session non vérifiée : l’historique chiffré peut rester illisible. Toucher pour vérifier.</span>
+      <span>Session non vérifiée : l’historique chiffré peut rester illisible. Toucher pour vérifier.</span>
     </button>
   );
 }

@@ -28,4 +28,4 @@ export function signatureHtml(permalink: string): string {
 }
 
 /** Version texte, pour les messageries qui refusent le HTML. */
-export const signatureText = (permalink: string) => `Me contacter sur Tchap : ${permalink}`;
+export const signatureText = (permalink: string) => `Me contacter sur Tchap : ${permalink}`;
