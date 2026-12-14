@@ -337,8 +337,25 @@ interface RowProps {
   onMenu: (menu: RowMenu) => void;
 }
 
+/** Le focus est perdu : sur la page, ou nulle part. */
+const focusLost = () => !document.activeElement || document.activeElement === document.body;
+
+/**
+ * Rangée dont le bouton « … » doit reprendre le focus après un choix du menu « Ranger »
+ * (#386). Si le canal change de section, sa rangée est recréée ailleurs dans la liste :
+ * c'est la nouvelle qui le reprend, en s'affichant. Le vœu ne vaut que quelques secondes.
+ */
+let refocusRow: { id: string; until: number } | null = null;
+
 function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   const external = useStore((s) => isExternal(s, c));
+  const more = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const want = refocusRow;
+    if (!want || want.id !== c.id || Date.now() > want.until || !focusLost()) return;
+    refocusRow = null;
+    more.current?.focus();
+  }, [c.id]);
   const unread = c.unread || c.invited;
   const count = c.invited ? 0 : (c.unreadCount ?? 0);
   // Salon lu : en retrait, pour que les non-lus ressortent d'un coup d'œil (#358).
@@ -395,6 +412,7 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
       </button>
       {!c.invited && (
         <button
+          ref={more}
           type="button"
           className="srow-more"
           aria-haspopup="menu"
@@ -436,10 +454,13 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
   }, [menu.x, menu.y]);
 
   useEffect(() => {
+    /** Fermé par un clic ailleurs : le focus va là où l'on a cliqué. */
+    let clickedAway = false;
     const close = (e: MouseEvent) => {
       const target = e.target as Element;
       // Le bouton « … » de la rangée referme lui-même son menu.
       if (ref.current?.contains(target) || target.closest?.(`[data-row-menu="${CSS.escape(menu.channelId)}"]`)) return;
+      clickedAway = true;
       onClose();
     };
     const keys = (e: KeyboardEvent) => {
@@ -481,10 +502,19 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
     window.addEventListener("mousedown", close);
     document.addEventListener("keydown", keys);
     window.addEventListener("resize", onClose);
+    const id = menu.channelId;
     return () => {
       window.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", keys);
       window.removeEventListener("resize", onClose);
+      // Un choix disparaît avec le menu : le focus tomberait sur la page (#386). Il revient
+      // au bouton « … » de la rangée, ou à celui de sa nouvelle place.
+      if (clickedAway) return;
+      requestAnimationFrame(() => {
+        if (!focusLost()) return;
+        document.querySelector<HTMLElement>(`[data-row-menu="${CSS.escape(id)}"]`)?.focus();
+        refocusRow = { id, until: Date.now() + 5000 };
+      });
     };
   }, [onClose, opener, menu.channelId]);
 
