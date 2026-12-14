@@ -16,7 +16,6 @@ use matrix_sdk::{
         },
     },
 };
-use matrix_sdk_ui::timeline::EventSendState;
 use serde_json::{Value, json};
 
 use super::{
@@ -148,24 +147,31 @@ async fn reactions_shown(bench: &Bench, thread: Option<&str>, event_id: &str, ex
     }
 }
 
-/// Attend que la réaction de l'utilisateur soit partie : le SDK connaît alors
-/// son identifiant, et la retirer la supprime sur le serveur.
-async fn reaction_sent(bench: &Bench, thread: Option<&str>, target: &str, key: &str) {
+/// Attend l'écho de la réaction de l'utilisateur : le SDK connaît alors son
+/// identifiant, et la retirer la supprime sur le serveur.
+///
+/// « Envoyée » ne suffit pas (#405). Une fois la réaction partie, la file
+/// d'envoi du SDK la range aussi dans son cache d'événements, comme si la
+/// synchronisation l'avait rapportée. Cet écho la remet sur le message : s'il
+/// arrive après le retrait, la réaction revient, et seul l'écho de sa
+/// suppression par la synchronisation l'enlèverait. Une réaction venue de cet
+/// écho n'a plus d'état d'envoi.
+async fn reaction_echoed(bench: &Bench, thread: Option<&str>, target: &str, key: &str) {
     let timeline = bench.service.timeline(ROOM, thread).await.unwrap();
     let me = user_id();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let sent = timeline.items().await.iter().filter_map(|item| item.as_event()).find_map(|event| {
+        let state = timeline.items().await.iter().filter_map(|item| item.as_event()).find_map(|event| {
             if event.event_id()?.as_str() != target {
                 return None;
             }
             let (_, info) = event.reactions().get(key)?.iter().find(|(user, _)| user.as_str() == me)?;
-            Some(matches!(info.send_state, None | Some(EventSendState::Sent { .. })))
+            Some(info.send_state.clone())
         });
-        if sent == Some(true) {
+        if matches!(state, Some(None)) {
             return;
         }
-        assert!(Instant::now() < deadline, "réaction jamais partie : {sent:?}");
+        assert!(Instant::now() < deadline, "réaction sans écho : {state:?}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
@@ -192,7 +198,7 @@ async fn reaction_envoyee_puis_retiree() {
     assert_eq!(segment_after(&sent[0].0, "rooms"), ROOM);
     assert_eq!(sent[0].1, annotation(MESSAGE, "👍"));
 
-    reaction_sent(&bench, None, MESSAGE, "👍").await;
+    reaction_echoed(&bench, None, MESSAGE, "👍").await;
     bench.service.clone().toggle_reaction(ROOM.into(), None, MESSAGE.into(), "👍".into()).await.unwrap();
     reactions_shown(&bench, None, MESSAGE, json!([])).await;
     let redactions = received(&server, "/redact/", 1).await;
