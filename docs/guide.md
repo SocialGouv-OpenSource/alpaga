@@ -76,7 +76,7 @@ Sur l’écran de connexion, « Mode démo » ouvre Alpaga avec des données fic
 
   Ces sections sont les mêmes que dans Tchap. Les messages directs restent visibles quelle que soit l’équipe ouverte.
 - **Au centre, la conversation** du canal ouvert.
-- **À droite**, quand vous en ouvrez un, le fil de discussion d’un message.
+- **À droite**, quand vous en ouvrez un, le fil de discussion d’un message. Faites glisser le bord gauche de ce panneau pour l’élargir ou le rétrécir ; un double clic lui rend sa largeur de départ. Sans glisser, les boutons « Élargir le panneau » et « Rétrécir le panneau », en haut du panneau, la changent d’un clic. Au clavier, Tab atteint ce bord, et les flèches ← et → en changent la largeur. Alpaga retient la largeur choisie.
 
 « Aller à… » ouvre un canal, une conversation ou une équipe au clavier : appuyez sur Ctrl K (⌘ K sur Mac) et tapez quelques lettres. Il cherche aussi un texte dans les messages déjà chargés sur votre appareil.
 

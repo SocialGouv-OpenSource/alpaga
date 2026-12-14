@@ -76,6 +76,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
    Rien n’est annoncé pour l’historique chargé en remontant, ni pour les arrivées et départs.
 7. **Ouvrir un fil, répondre, le fermer.**
    - Bureau : « Répondre dans le fil » ouvre le panneau « Fil de discussion », et le focus va dans sa zone de saisie. Une réponse du second compte est annoncée « … dans le fil ». Échap ferme le panneau et rend le focus au bouton.
+   - Bureau : le premier arrêt de Tab du panneau est sa poignée, lue comme un séparateur « Largeur du panneau », avec sa largeur (« 440 pixels »). ← l’élargit et → le rétrécit ; la nouvelle largeur est dite (#344). Après le titre, les boutons « Élargir le panneau » et « Rétrécir le panneau » font de même, de 64 pixels ; à la plus grande ou à la plus petite largeur, le bouton est dit indisponible.
    - Téléphone : « N réponses » ouvre le fil, et le titre « Fil de discussion » est seul lisible (#170). « Retour » le ferme, et le focus revient au bouton qui l’avait ouvert (#170).
 8. **Chercher.**
    - Bureau : dans « Aller à ou rechercher » (⌘ K), les messages trouvés suivent les canaux et les personnes, chacun une option lue avec son auteur, son canal et un extrait. ⌘ Entrée (Ctrl Entrée) ouvre le panneau « Recherche », et le champ prend le focus. ⌘ F (Ctrl F) ouvre la même fenêtre, nommée « Rechercher dans #canal » ; le retour arrière, champ vide, la remet sur tous les canaux. Sur le téléphone, c’est l’onglet « Rechercher », qui liste aussi les canaux et les personnes trouvés.
