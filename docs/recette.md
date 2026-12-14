@@ -87,6 +87,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Bureau : en lisant plus haut dans un canal, un message du second compte fait apparaître « ↓ 1 nouveau message » au-dessus de la zone de saisie ; le bouton ramène en bas (#358).
 - [ ] Liste des salons : un canal non lu montre son nombre de messages non lus dans une pastille grise, et une mention garde la pastille rouge. Une réponse de fil seule ne compte pas dans ce nombre (#358).
 - [ ] Mac et Windows, fenêtre fermée : avec seulement des messages ordinaires non lus, un « • » dans la pastille du Dock, un point sur le bouton de la barre des tâches, et l’alpaga à point dans la barre des menus du Mac. Avec des mentions, le nombre, comme avant. Avec la pastille réglée sur « mentions et messages privés » (Notifications), plus de point (#358).
+- [ ] Mac et Windows, avec les installateurs de la version : la pastille de l’icône (Dock, barre des menus, barre des tâches) suit les non-lus sans se figer. Elle monte à l’arrivée d’un message du second compte, et baisse quand on le lit, aussi dans Tchap web. Après une déconnexion, elle revient à zéro et ne réapparaît pas (#372).
 - [ ] Bureau : après une mise en veille d’une demi-heure, un message du second compte apparaît dans la liste et dans le canal ouvert, sans relancer Alpaga (#253).
 
 ### Notifications
