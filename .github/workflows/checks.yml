@@ -11,7 +11,7 @@
 #   PR : ils ne bloquent aucune fusion, et l'organisation n'a que 5 places sur Mac (décision du
 #   14/12). Ils tournent sur main, où un commit plus récent annule ceux du précédent (#367), et
 #   à la demande, branches comprises (« Run workflow »). L'après-midi, GitHub manque de Mac
-#   arm64 : « Code de l'iPhone » tourne donc sur un Mac Intel, un autre réservoir.
+#   arm64 : tous deux tournent donc sur un Mac Intel, un autre réservoir (#367, #417).
 # - « Code de Windows » : clippy pour le code propre à Windows, sur un runner Windows (#374).
 #   Sur une PR, seulement hors brouillon, et si elle touche le moteur.
 # - « Android (Kotlin) » : le Kotlin d'Android, compilé dans un APK de débogage (#455). Sur une
@@ -393,7 +393,9 @@ jobs:
   # Tous les essais des navigateurs, sous macOS (#260) : les captures de référence (#119) et
   # les essais du réglage clavier du Mac, que Linux saute, y tournent aussi. L'image est
   # épinglée : les captures sont faites sur elle, et une autre version de macOS rendrait les
-  # polices autrement. En changer, c'est refaire toutes les captures.
+  # polices autrement. En changer, c'est refaire toutes les captures. macOS 26 sur un Mac Intel
+  # (#417) : l'après-midi, GitHub manque de Mac arm64. Playwright fournit Chromium et WebKit pour
+  # lui, et les captures faites sur Mac arm64 y passent telles quelles (essai du 14/12).
   # Pas sur les PR : sur main et à la demande seulement (voir en tête).
   navigateurs-mac:
     name: Navigateurs sur macOS
@@ -402,7 +404,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-navigateurs-${{ github.event_name == 'push' && github.ref || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 30
