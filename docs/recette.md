@@ -1,18 +1,35 @@
 # Recette avant chaque version
 
-À passer avant de poser le tag d’une version (voir « Publier une version » dans le README), sur le commit du tag. Compter une demi-heure par plateforme.
+Elle se passe en deux temps (voir « Publier une version » dans le README) :
+
+- **la partie automatique** en local, sur le commit de la version, avant de poser le tag : le tag lance un build Windows d’environ 25 minutes, que GitHub compte double, soit 45 à 60 minutes du quota de CI ;
+- **la partie à la main** avec les installateurs du brouillon et les builds de test du téléphone, avant de publier la version : les installateurs Windows n’existent qu’après le tag. Compter une demi-heure par plateforme.
 
 Copier la liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket ; la version attend sa correction, ou part avec une limite écrite dans les notes de version.
 
 ## Ce qui est automatique
 
-- [ ] `npm run verifier`, sur le commit du tag : formatage, types et build de l’interface, clippy, tests du moteur.
-- [ ] Workflow « Vérifications » lancé à la demande sur `main` : les mêmes vérifications sous Linux, et l’audit des dépendances. Il coûte une dizaine de minutes de CI : le lancer une fois par version, avec l’accord d’ALPAGA.
-- [ ] Dernier audit du lundi vert, ou vulnérabilités traitées.
+Sur le commit de la version, avant de poser le tag, en local :
 
-À venir, et retirés alors de la partie manuelle : tests de l’interface (#43), parcours en mode démo sur le bureau et le téléphone (#44), tests du moteur avec un faux serveur Matrix (#42).
+```bash
+npm run verifier
+npm audit
+cargo audit --file src-tauri/Cargo.lock
+```
+
+- [ ] `npm run verifier` : formatage, types et build de l’interface, tests de l’interface, essais dans Chromium et WebKit en mode démo (accessibilité, parcours du bureau et du téléphone, non-régression des bugs corrigés), clippy, tests du moteur. Playwright demande une fois par machine ses navigateurs : `npx playwright install --only-shell chromium webkit`.
+- [ ] `npm audit` et `cargo audit` : aucune dépendance connue comme vulnérable, ou chaque vulnérabilité traitée. `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`.
+- [ ] Dernier audit du lundi (workflow « Vérifications ») vert, ou vulnérabilités traitées.
+
+Pas de workflow « Vérifications » lancé à chaque version : une exécution coûte une dizaine de minutes de CI, pour rien de plus qu’en local. Le build Windows du tag vérifie déjà la construction dans un environnement propre, et l’audit tourne chaque lundi.
+
+Les parcours du bureau (#116) et du téléphone (#117) et la non-régression des bugs corrigés (#118), en mode démo, vérifient l’interface seule, sans le moteur Rust, Tchap ni la fenêtre native. Sur le téléphone, ils ne remplacent pas un vrai appareil : clavier à l’écran, geste retour d’iOS, encoche. Ils ne retirent donc aucune case de la partie manuelle. À venir : les tests du moteur avec un faux serveur Matrix (#42), qui retireront des cases de la partie manuelle.
+
+Sur Mac, les essais dans les navigateurs comparent aussi les vues principales à des captures de référence (#119) : canal et fils de discussion sur le bureau, liste des canaux et canal sur le téléphone, en clair et en sombre. Ils repèrent un changement de l’aspect de ces vues, voulu ou non, sans dire s’il est réussi : ils ne retirent aucune case de la partie manuelle.
 
 ## Ce qui reste à faire à la main
+
+Après le tag, avant de publier : avec les installateurs du brouillon (`Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`) et les builds de test du téléphone. Le brouillon reste invisible du public tant qu’il n’est pas publié.
 
 **Préparation.** Un compte Tchap de test, pas un compte personnel. Un second compte, pour les messages directs et les notifications. Tchap web ouvert avec le compte de test, pour voir les deux côtés.
 
@@ -35,6 +52,7 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (
 ### Messages
 
 - [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
+- [ ] Réseau coupé, un message envoyé reste « en cours d’envoi » ; le réseau rétabli, il part sans relancer l’app, et les messages suivants aussi.
 - [ ] Une réaction et une réponse dans un fil apparaissent des deux côtés.
 - [ ] Un lien web dans un message s’ouvre dans le navigateur du système.
 - [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
@@ -57,6 +75,10 @@ Plateformes : **Mac**, **Windows**, **iPhone** (build TestFlight), **Android** (
 
 - [ ] Thème clair, sombre et celui du système (menu du compte, Apparence) : textes lisibles, pas de couleur oubliée.
 - [ ] Mascotte sur la page de connexion, et icône de l’app à jour (Dock ou barre des tâches, écran d’accueil du téléphone).
+
+### Accessibilité
+
+- [ ] Le protocole des [essais avec les lecteurs d’écran](accessibilite/lecteurs-ecran.md), sur chaque plateforme : VoiceOver sur Mac, NVDA sur Windows, VoiceOver sur iPhone, TalkBack sur Android. Compter trois quarts d’heure par plateforme, en plus du reste.
 
 ### Déconnexion
 

@@ -157,6 +157,14 @@ export interface PinsUpdate {
   canPin: boolean;
 }
 
+/** Droits de suppression dans un canal, d’après ses niveaux de pouvoir Matrix. */
+export interface RoomRights {
+  /** Ses propres messages : presque partout, sauf dans un canal en lecture seule. */
+  canRedactOwn: boolean;
+  /** Les messages des autres : les modérateurs et les administrateurs. */
+  canRedactOthers: boolean;
+}
+
 export interface BrowseItem {
   id: string;
   name: string;
@@ -204,6 +212,19 @@ export interface Members {
   /** L’utilisateur peut ouvrir le canal aux externes (définitif). */
   canOpenToExternals: boolean;
   myRole: MemberRole;
+  /** Droit de prévenir tout le canal par « @room » (modérateurs par défaut sur Tchap). */
+  canMentionRoom: boolean;
+}
+
+/**
+ * Mentions d’un message, comme Element : le texte brut garde « @Prénom Nom »,
+ * le Markdown envoyé à côté a les liens matrix.to, et l’événement le champ
+ * `m.mentions`, qui notifie les personnes citées (et tout le canal pour @room).
+ */
+export interface OutgoingMentions {
+  plain: string;
+  userIds: string[];
+  room: boolean;
 }
 
 /** Nom et description d’un canal ou d’une équipe, et droit de les modifier. */
@@ -276,6 +297,8 @@ export interface BackendEvents {
   openRoom(roomId: string): void;
   /** Fils où l’utilisateur a participé (« Mes fils »), au fil de la recherche. */
   participatedThreads(update: ParticipatedUpdate): void;
+  /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
+  notice(message: string): void;
 }
 
 /** Ce que l'interface attend d'un moteur : Tchap réel (Tauri) ou démo. */
@@ -298,8 +321,20 @@ export interface Backend {
   timelineOpen(roomId: string, threadRoot: string | null): Promise<void>;
   timelineClose(roomId: string, threadRoot: string | null): Promise<void>;
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
-  sendMessage(roomId: string, threadRoot: string | null, body: string): Promise<void>;
+  /** `body` est du Markdown ; avec des mentions, il porte leurs liens et `mentions` le texte brut. */
+  sendMessage(roomId: string, threadRoot: string | null, body: string, mentions?: OutgoingMentions | null): Promise<void>;
   toggleReaction(roomId: string, threadRoot: string | null, eventId: string, key: string): Promise<void>;
+  /** Remplace le texte d’un de ses messages (Markdown), cherché dans le canal ou le fil `threadRoot`. */
+  editMessage(
+    roomId: string,
+    threadRoot: string | null,
+    eventId: string,
+    body: string,
+    mentions?: OutgoingMentions | null,
+  ): Promise<void>;
+  /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
+  redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
+  roomRights(roomId: string): Promise<RoomRights>;
   /**
    * Envoie un lien dans le canal et l’épingle (visio du canal, signet) ; rend
    * l’identifiant du message. `replace` : message épinglé qui laisse sa place.

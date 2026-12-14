@@ -1,0 +1,171 @@
+# Accessibilité : essais avec les lecteurs d’écran
+
+Un essai automatique ne fait pas parler un lecteur d’écran. Ces essais se font donc à la main, sur de vrais appareils, à la recette de chaque version (voir [la recette](../recette.md)) :
+
+- l’app Mac, avec VoiceOver ;
+- l’app Windows, avec NVDA ;
+- le build de test de l’iPhone, avec VoiceOver ;
+- l’APK de test d’Android, avec TalkBack.
+
+Copier les cases d’une plateforme dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket, sous #30. Compter trois quarts d’heure par plateforme.
+
+## Ce qui est déjà automatique
+
+`npm run verifier` lance des essais d’accessibilité (`e2e/`) dans deux moteurs. Chromium tient lieu de Windows et d’Android, WebKit de l’app Mac et de l’iPhone. Les essais tournent sur le mode démo et vérifient :
+
+- **les repères** : « Équipes », « Canaux », le canal ouvert, la barre du haut sur Mac. Ils vérifient aussi le titre du canal et la présence des régions d’annonce ;
+- **les noms** : aucun bouton, champ, image ni fenêtre sans nom. Les rangées de canaux et les onglets disent leur état, par exemple « équipe-produit, sur invitation, 2 mentions » ;
+- **le clavier, sur le bureau** :
+  - les liens d’évitement ;
+  - l’ordre du focus, sans piège ;
+  - un focus visible en clair et en sombre ;
+  - dans les fenêtres, les menus et le panneau de droite, le focus entre, reste, puis revient au bouton qui les a ouverts ;
+- **le téléphone** : l’onglet courant est signalé, et les feuilles ont un nom et un bouton « Annuler ».
+
+Ce que ces essais ne savent pas : ce que prononce le lecteur d’écran, ses gestes, l’annonce d’un vrai message qui arrive, et la vraie app (WKWebView, WebView2, Android WebView). C’est l’objet de ce protocole.
+
+Un écart connu peut avoir son essai « en attente » (`enAttente`, dans `e2e/outils.ts`), qui passera avec sa correction. `ESSAIS_EN_ATTENTE=1 npm run test:navigateurs` lance aussi ces essais.
+
+L’[auto-évaluation RGAA](audit-rgaa.md) recense les autres écarts connus ; un passage avec les lecteurs d’écran la confirme ou la corrige.
+
+## Préparation
+
+- Le compte de test et le second compte de la recette. Avec le second, sur Tchap web, écrire dans le canal ouvert pour essayer les annonces.
+- Un canal de test avec quelques messages, dont un fil et une mention du compte de test.
+- Le lecteur d’écran en français, à son débit habituel.
+
+**Ce qu’on entend ne se compare pas mot pour mot** : chaque lecteur d’écran a ses tournures. On vérifie que l’information y est (le nom, le rôle, l’état), dans un ordre qui a du sens.
+
+## Le parcours
+
+Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans les sections suivantes.
+
+1. **Se connecter.**
+   - L’écran « Connexion » : le titre, puis le choix du serveur, lu avec son libellé (« Votre serveur Tchap ») et sa valeur.
+   - « Se connecter » ouvre la page de Tchap dans le navigateur. Au retour dans Alpaga, on lit « Connexion en cours », puis la synchronisation, puis l’app.
+2. **Repères et titres.**
+   - Repères : « Équipes », « Canaux » et le canal ouvert, par exemple « #général ». Sur Mac, il y a aussi « Barre du haut ».
+   - Titres, avec #170 :
+     - sur le bureau, l’équipe, les sections de la colonne, puis le canal en titre de niveau 1 ;
+     - sur le téléphone, un titre de niveau 1 par écran.
+   - Avec #194 :
+     - le repère « principal » est le canal sur le bureau, et l’écran du dessus sur le téléphone ;
+     - les listes annoncent leur nombre d’éléments : équipes, canaux d’une section, messages d’un jour, résultats, membres ;
+     - le titre de la fenêtre dit l’écran, par exemple « #général – Alpaga » : le lire avec la commande du lecteur d’écran qui donne le titre de la fenêtre.
+3. **Ouvrir un canal.**
+   - La rangée est lue avec son état : « équipe-produit, sur invitation, 2 mentions », « annonces, non lu ».
+   - Sur le bureau, le canal s’ouvre et le focus va dans sa zone de saisie (« Message dans #canal »).
+   - Sur le téléphone, avec #170 : le curseur se pose sur le titre du canal, et la liste du dessous n’est plus lue.
+4. **Lire les messages.**
+   - Pour chaque message : l’auteur, l’heure, puis le texte. Sur le bureau viennent ensuite ses actions : « J’approuve », « Répondre dans le fil », « Plus d’actions »…
+   - Les avatars ne sont pas lus. Les lecteurs se lisent en une phrase, par exemple « Lu par Prénom Nom, Prénom Nom, Prénom Nom et 2 autres personnes ».
+5. **Envoyer un message.** Écrire, puis Entrée (bureau) ou « Envoyer » (téléphone). Le message part et la zone de saisie se vide. Votre propre message n’est pas annoncé.
+6. **Recevoir un message**, introduit par #155. Le second compte écrit dans le canal ouvert. Le lecteur d’écran annonce le message une fois, sans couper ce qu’il lisait :
+   - un message : « Prénom Nom dans #canal : texte » ;
+   - une mention : « Prénom Nom vous mentionne dans #canal : texte » ;
+   - un message direct : « Prénom Nom : texte » ;
+   - une image ou un fichier : « Prénom Nom dans #canal : une image » ;
+   - plus de trois messages d’un coup : « 4 nouveaux messages dans #canal ».
+
+   Rien n’est annoncé pour l’historique chargé en remontant, ni pour les arrivées et départs.
+7. **Ouvrir un fil, répondre, le fermer.**
+   - Bureau : « Répondre dans le fil » ouvre le panneau « Fil de discussion », et le focus va dans sa zone de saisie. Une réponse du second compte est annoncée « … dans le fil ». Échap ferme le panneau et rend le focus au bouton.
+   - Téléphone : « N réponses » ouvre le fil, et le titre « Fil de discussion » est seul lisible (#170). « Retour » le ferme, et le focus revient au bouton qui l’avait ouvert (#170).
+8. **Chercher.**
+   - Bureau : « Rechercher dans les messages » ouvre le panneau « Recherche », et le champ prend le focus. Sur le téléphone, c’est l’onglet « Rechercher ».
+   - Chaque résultat est un bouton, lu avec son canal (« dans un fil » s’il y a lieu), son auteur, sa date et son texte. L’activer ouvre le message.
+   - Le nombre de résultats, sous le titre, est annoncé quand la frappe se pose, une seconde après la dernière lettre : « 12 résultats », « Aucun résultat ». Il l’est de nouveau après une autre recherche, même s’il n’a pas changé. À l’ouverture, « Tapez au moins deux caractères » suit le nom du champ (#174).
+9. **Fenêtres et menus.**
+   - Bureau : « Aller à… » (⌘ K, Ctrl K sous Windows) s’annonce comme une fenêtre nommée, et le focus est dans son champ. Échap la ferme et rend le focus.
+   - Bureau : « Plus d’actions » sur un message ouvre un menu nommé. Les flèches passent d’un choix à l’autre, et Échap rend le focus au bouton.
+   - Téléphone : un appui long sur un message ouvre la feuille « Actions du message », annoncée comme une fenêtre. Le curseur entre dans la feuille, et « Annuler » la ferme.
+
+## VoiceOver sur Mac (app Mac)
+
+**Gestes**
+- Activer : ⌘ F5, ou trois appuis rapides sur Touch ID.
+- VO veut dire Contrôle + Option.
+- Lire : VO + flèches. Pour entrer dans le contenu de la fenêtre : VO + Maj + ↓.
+- Rotor : VO + U. Les flèches ← et → changent de liste (Repères, Titres, Contrôles de formulaire), puis Entrée y va.
+- Titre suivant : VO + ⌘ + H.
+
+**Cases**
+- [ ] Le parcours, étapes 1 à 9.
+- [ ] Réglage « Navigation au clavier » coupé (Réglages Système > Clavier) :
+  - Tab va d’un champ de texte à l’autre (zone de saisie, champs de recherche) ;
+  - Option + Tab atteint tous les contrôles ;
+  - dans une fenêtre, Tab seul fait le tour de ses contrôles, boutons compris, sans en sortir (#172).
+- [ ] Réglage « Navigation au clavier » activé : Tab atteint tous les contrôles dans l’ordre de l’écran (liens d’évitement, barre du haut, équipes, colonne, en-tête du canal, messages, zone de saisie). Le contour du focus se voit, en clair et en sombre.
+- [ ] Zoom, avec #161 :
+  - ⌘ + agrandit l’interface par pas de 20 %, ⌘ − la réduit, ⌘ 0 la remet à 100 % ; sur un clavier AZERTY, ⌘ 0 peut demander ⌘ Maj à ;
+  - à 200 % dans une fenêtre de 1280 × 800, rien n’est coupé et rien ne se chevauche.
+- [ ] Animations réduites (Réglages Système > Accessibilité > Affichage > Réduire les animations) : les glissements et les fondus deviennent immédiats ; l’indicateur de chargement tourne plus lentement (#161).
+
+## NVDA sur Windows (app Windows)
+
+**Gestes**
+- Installer NVDA depuis nvaccess.org. Le démarrer avec Ctrl + Alt + N.
+- La touche NVDA est Inser, ou Verr. Maj selon le réglage.
+- Il y a deux modes. En mode navigation, NVDA lit la page et l’on saute d’élément en élément :
+  - H : titre suivant ;
+  - D : repère suivant ;
+  - B : bouton suivant ;
+  - E : champ de saisie suivant ;
+  - NVDA + F7 : liste des titres, des liens et des repères.
+- Le mode formulaire sert à écrire. NVDA + Espace passe d’un mode à l’autre.
+
+**Cases**
+- [ ] Le parcours, étapes 1 à 9.
+- [ ] En entrant dans la zone de saisie, NVDA passe en mode formulaire et l’on peut écrire. Échap revient au mode navigation.
+- [ ] Les annonces de l’étape 6 arrivent en mode navigation comme en mode formulaire.
+- [ ] Tab suit le même ordre que sur Mac avec la navigation au clavier, et le contour du focus se voit.
+- [ ] Zoom : Ctrl +, Ctrl − et Ctrl 0, avec les mêmes attentes que sur Mac (#161).
+- [ ] Contraste élevé de Windows (Paramètres > Accessibilité > Thèmes de contraste) : le texte, les bords des boutons et des champs, les pastilles et le focus restent visibles.
+
+## VoiceOver sur iPhone (build de test)
+
+**Gestes**
+- Activer : Réglages > Accessibilité > VoiceOver, ou trois clics sur le bouton latéral (Réglages > Accessibilité > Raccourci accessibilité).
+- Balayer à droite ou à gauche : élément suivant ou précédent.
+- Toucher deux fois : activer.
+- Toucher deux fois et maintenir : appui long.
+- Rotor : tourner deux doigts sur l’écran, choisir « Titres », puis balayer vers le haut ou le bas.
+- Frotter deux doigts en Z : retour ou Échap.
+
+**Cases**
+- [ ] Le parcours, étapes 1 à 9.
+- [ ] Onglets du bas : chacun est lu avec ce qu’il signale, par exemple « Mentions, 4 non lues ». L’onglet courant est signalé comme tel.
+- [ ] Ouvrir un canal, avec #170 :
+  - le curseur va sur le titre du canal ;
+  - en balayant, on ne lit plus la liste ni les onglets du dessous ;
+  - « Retour aux canaux » ramène le curseur sur la rangée du canal.
+- [ ] Actions d’un message : toucher deux fois et maintenir sur le message ouvre la feuille « Actions du message ». « Annuler » la ferme. Noter si le geste Échap la ferme aussi.
+- [ ] Écrire : le clavier s’ouvre dans « Message dans #canal », et « Envoyer » envoie.
+- [ ] Taille du texte (Réglages > Accessibilité > Affichage et taille du texte > Police plus grande) : noter si le texte d’Alpaga grandit. S’il ne suit pas, ouvrir un ticket sous #30.
+
+## TalkBack sur Android (APK de test)
+
+**Gestes**
+- Activer : Paramètres > Accessibilité > TalkBack, ou les deux touches de volume maintenues trois secondes (raccourci à activer).
+- Balayer à droite ou à gauche : élément suivant ou précédent.
+- Toucher deux fois : activer.
+- Toucher deux fois et maintenir : appui long.
+- Commandes de lecture : choisir « Titres », puis balayer vers le haut ou le bas. Le geste qui les change dépend de la version de TalkBack (voir son tutoriel).
+
+**Cases**
+- [ ] Le parcours, étapes 1 à 9.
+- [ ] Onglets du bas et ouverture d’un canal : mêmes attentes que sur iPhone, avec #170.
+- [ ] Retour d’Android (geste ou bouton) : il ferme la couche du dessus, une à la fois. D’abord la feuille, puis la fenêtre, le fil et le canal ; enfin, il revient à l’onglet « Canaux ».
+- [ ] Actions d’un message : toucher deux fois et maintenir ouvre la feuille « Actions du message ».
+- [ ] Taille de police (Paramètres > Affichage > Taille de police) : noter si le texte d’Alpaga grandit. S’il ne suit pas, ouvrir un ticket sous #30.
+
+## Contrastes et focus dans WebKit (app Mac, iPhone)
+
+Les couleurs viennent des mêmes variables CSS dans tous les moteurs. DESIGN les a mesurées dans Chromium (#30, #102, #171). Les essais automatiques vérifient aussi, dans WebKit, que chaque arrêt du focus se voit, en clair et en sombre.
+
+- [ ] Dans l’app Mac et sur l’iPhone, en clair puis en sombre, regarder ce qui dépend du moteur :
+  - les bords et les indications grisées des champs ;
+  - la liste déroulante « Votre serveur Tchap » ;
+  - les cases à cocher et les boutons d’option des fenêtres ;
+  - les barres de défilement ;
+  - le contour du focus autour de la zone de saisie.

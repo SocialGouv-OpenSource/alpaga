@@ -1,6 +1,7 @@
 // Écrans d'accueil : connexion, attente du navigateur, synchronisation, clé de récupération.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { useDialogFocus } from "../lib/focus";
 import { isTauri } from "../lib/links";
 import { IS_MOBILE } from "../mobile/platform";
 import { DEFAULT_SERVER, TCHAP_SERVERS } from "../lib/servers";
@@ -20,7 +21,7 @@ import {
 } from "../lib/store";
 import type { VerificationUpdate } from "../lib/types";
 import { IconAlert } from "./icons";
-import coucou from "../mobile/mascotte/coucou.webp";
+import aguets from "../mobile/mascotte/aguets.webp";
 import icone from "../mobile/mascotte/icone.webp";
 
 const SERVER_KEY = "alpaga.server";
@@ -38,15 +39,16 @@ function Brand() {
 }
 
 function Card({ children }: { children: ReactNode }) {
+  // L'écran entier est la zone principale (RGAA 9.2) : connexion, attente, vérification.
   return (
-    <div className="welcome">
+    <main className="welcome">
       <div className="welcome-card">
         {/* Sur ordinateur, la mascotte se penche par-dessus le bord de la carte. */}
-        {!IS_MOBILE && <img className="welcome-peek" src={coucou} alt="" draggable={false} />}
+        {!IS_MOBILE && <img className="welcome-peek" src={aguets} alt="" draggable={false} />}
         <Brand />
         {children}
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -171,6 +173,7 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
         </label>
         <input
           id="recovery"
+          required
           className="field"
           type="password"
           value={key}
@@ -317,10 +320,22 @@ export function RecoveryScreen({ error }: { error?: string | null }) {
 /** Même vérification, ouverte plus tard depuis l'application (session non vérifiée). */
 export function RecoveryDialog() {
   const show = useStore((s) => s.showRecovery && s.session.kind === "ready" && !s.session.verified);
-  if (!show) return null;
+  return show ? <RecoveryCard /> : null;
+}
+
+function RecoveryCard() {
+  const card = useRef<HTMLDivElement>(null);
+  useDialogFocus(card);
   return (
     <div className="overlay">
-      <div className="welcome-card" role="dialog" aria-modal="true" aria-label="Vérifier cette session">
+      <div
+        ref={card}
+        tabIndex={-1}
+        className="welcome-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Vérifier cette session"
+      >
         <Brand />
         <h1 style={{ margin: "0 0 6px", fontSize: 18 }}>Vérifiez cette session</h1>
         <p style={{ margin: "0 0 18px", color: "var(--muted)" }}>{VERIFY_INTRO}</p>

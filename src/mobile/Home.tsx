@@ -4,6 +4,7 @@
 import { useMemo } from "react";
 import { IconAlert, IconChevron, IconGlobe, IconGrid, IconHash, IconHome, IconLock, IconSearch, IconUsers } from "../components/icons";
 import { Avatar, AvatarImage, RoomImage } from "../components/ui";
+import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { colorFor, initials, plural } from "../lib/format";
 import { buildSections } from "../components/Navigation";
 import {
@@ -57,7 +58,13 @@ function Row({ c }: { c: Channel }) {
   const external = useStore((s) => isExternal(s, c));
   const classes = ["m-row", (c.unread || c.invited) && "unread", c.lowPriority && "muted"].filter(Boolean).join(" ");
   return (
-    <button type="button" className={classes} data-sheet-room={c.id} onClick={() => void openChannel(c.id, true)}>
+    <button
+      type="button"
+      className={classes}
+      aria-label={channelRowLabel(c, external)}
+      data-sheet-room={c.id}
+      onClick={() => void openChannel(c.id, true)}
+    >
       <RoomIcon c={c} />
       <span className="m-row-text">
         <span className="m-row-name ellipsis">{c.name}</span>
@@ -77,24 +84,32 @@ function TeamRail({ teams, current }: { teams: RailTeam[]; current: string }) {
   const channels = useStore((s) => s.channels);
   return (
     <nav className="m-rail" aria-label="Équipes">
-      {teams.map((t) => {
-        const own = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
-        const mentions = own.reduce((n, c) => n + c.mentions, 0);
-        const unread = own.some((c) => c.unread);
-        return (
-          <button
-            key={t.id}
-            type="button"
-            className="m-rail-team"
-            aria-pressed={t.id === current}
-            aria-label={t.name}
-            onClick={() => selectTeam(t.id)}
-          >
-            <TeamAvatar team={t} />
-            {mentions > 0 ? <span className="m-rail-badge">{mentions}</span> : unread ? <span className="m-rail-dot" /> : null}
-          </button>
-        );
-      })}
+      {/* Une liste (RGAA 9.3) : un lecteur d'écran annonce le nombre d'équipes. */}
+      <div className="flex-list" role="list">
+        {teams.map((t) => {
+          const own = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
+          const mentions = own.reduce((n, c) => n + c.mentions, 0);
+          const unread = own.some((c) => c.unread);
+          return (
+            <div key={t.id} role="listitem">
+              <button
+                type="button"
+                className="m-rail-team"
+                aria-pressed={t.id === current}
+                aria-label={teamRowLabel(t.name, mentions, unread)}
+                onClick={() => selectTeam(t.id)}
+              >
+                <TeamAvatar team={t} />
+                {mentions > 0 ? (
+                  <span className="m-rail-badge">{mentions}</span>
+                ) : unread ? (
+                  <span className="m-rail-dot" />
+                ) : null}
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </nav>
   );
 }
@@ -130,23 +145,27 @@ export function Home() {
     <section className="m-screen" aria-label="Canaux">
       <header className="m-head">
         {realTeam ? (
-          <button
-            type="button"
-            className="m-head-team"
-            aria-haspopup="menu"
-            onClick={() => openSheet({ kind: "team", teamId: team.id })}
-          >
-            <span className="m-head-text">
-              <span className="m-head-title">
-                <span className="ellipsis">{team.name}</span>
-                <IconDown />
+          // Le titre de l’écran entoure le bouton du menu de l’équipe, comme
+          // le nom du canal sur le bureau.
+          <h1 className="m-head-h">
+            <button
+              type="button"
+              className="m-head-team"
+              aria-haspopup="menu"
+              onClick={() => openSheet({ kind: "team", teamId: team.id })}
+            >
+              <span className="m-head-text">
+                <span className="m-head-title">
+                  <span className="ellipsis">{team.name}</span>
+                  <IconDown />
+                </span>
+                <span className="m-head-sub ellipsis">{plural(team.memberCount ?? 0, "membre", "membres")}</span>
               </span>
-              <span className="m-head-sub ellipsis">{plural(team.memberCount ?? 0, "membre", "membres")}</span>
-            </span>
-          </button>
+            </button>
+          </h1>
         ) : (
           <div className="m-head-text m-head-team">
-            <span className="m-head-title ellipsis">{team?.name ?? "Alpaga"}</span>
+            <h1 className="m-head-title ellipsis">{team?.name ?? "Alpaga"}</h1>
             <span className="m-head-sub">Salons rangés dans aucun espace</span>
           </div>
         )}
@@ -169,18 +188,26 @@ export function Home() {
             const items = open ? section.items : section.items.filter((c) => c.unread || c.mentions || c.invited);
             return (
               <div className="m-section" key={section.id}>
-                <button
-                  type="button"
-                  className="m-section-head"
-                  aria-expanded={open}
-                  onClick={() => toggleSection(section.id)}
-                >
-                  <IconChevron size={12} />
-                  {section.label}
-                </button>
-                {items.map((c) => (
-                  <Row key={c.id} c={c} />
-                ))}
+                <h2 className="m-section-h">
+                  <button
+                    type="button"
+                    className="m-section-head"
+                    aria-expanded={open}
+                    onClick={() => toggleSection(section.id)}
+                  >
+                    <IconChevron size={12} />
+                    {section.label}
+                  </button>
+                </h2>
+                {items.length > 0 && (
+                  <div role="list">
+                    {items.map((c) => (
+                      <div key={c.id} role="listitem">
+                        <Row c={c} />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}

@@ -1,6 +1,8 @@
 // Zone principale : un canal (en-tête, messages, saisie) ou la vue « Fils de discussion ».
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
+import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatRelative, plainPreview, plural } from "../lib/format";
 import {
   channelTitle,
@@ -13,6 +15,7 @@ import {
   joinChannel,
   knownThreads,
   loadOlder,
+  mainLabel,
   openMembers,
   openModal,
   openPanel,
@@ -33,6 +36,7 @@ import {
   IconChevron,
   IconLink,
   IconLock,
+  IconMenu,
   IconPin,
   IconSearch,
   IconSettings,
@@ -68,9 +72,9 @@ function ChannelHeader({ c }: { c: Channel }) {
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
           {direct ? <h1 className="ellipsis">{channelTitle(c)}</h1> : <ChannelMenu c={c} />}
-          <span className={`chip${c.encrypted ? "" : " warn"}`}>
+          <span className={`chip${c.encrypted ? "" : " warn"}`} title={accessLabel(c, external)}>
             <IconLock size={12} />
-            {accessLabel(c, external)}
+            <span className="chip-text">{accessLabel(c, external)}</span>
           </span>
         </div>
         <div className="head-topic ellipsis">{c.topic || (direct ? "Conversation privée" : "Aucun objet défini")}</div>
@@ -141,6 +145,7 @@ function ChannelView({ c }: { c: Channel }) {
           <Composer
             draftKey={tlKey(c.id, null)}
             focusKey={c.id}
+            roomId={c.id}
             label={`Message dans ${channelTitle(c)}`}
             placeholder={`Écrire dans ${channelTitle(c)}`}
             onSend={(body) => void send(c.id, null, body)}
@@ -190,7 +195,7 @@ function ThreadsView() {
       <SessionBanner />
       <div className="cards">
         {threads.length === 0 && (
-          <EmptyState pose="casque">
+          <EmptyState pose={loading ? "ordinateur" : "casque"}>
             {loading
               ? "Recherche des fils dans vos canaux…"
               : mine
@@ -198,36 +203,40 @@ function ThreadsView() {
                 : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
           </EmptyState>
         )}
-        {threads.map(({ roomId, root, fresh }) => {
-          const c = channels.find((x) => x.id === roomId);
-          if (!c || !root.thread || !root.eventId) return null;
-          const rootId = root.eventId;
-          return (
-            <button
-              key={rootId}
-              type="button"
-              className={`card${fresh ? " fresh" : ""}`}
-              onClick={() => void openThread(roomId, rootId)}
-            >
-              <span className="card-where">
-                {channelTitle(c)} · {teamLabel(getState(), c)}
-                {fresh && <span className="card-new">Nouvelles réponses</span>}
-              </span>
-              <span className="card-row">
-                <Avatar id={root.sender} name={root.senderName} size={28} avatar={root.senderAvatar} />
-                <span style={{ display: "block", minWidth: 0 }}>
-                  <span style={{ display: "block", fontWeight: 700 }}>{root.senderName}</span>
-                  <span className="result-text">{plainPreview(root.body)}</span>
-                  <span className="card-meta">
-                    {plural(root.thread.count, "réponse", "réponses")}
-                    {root.thread.latestTs ? ` · dernière ${formatRelative(root.thread.latestTs)}` : ""}
-                    {root.thread.latestSender ? ` par ${root.thread.latestSender}` : ""}
+        {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
+        <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
+          {threads.map(({ roomId, root, fresh }) => {
+            const c = channels.find((x) => x.id === roomId);
+            if (!c || !root.thread || !root.eventId) return null;
+            const rootId = root.eventId;
+            return (
+              <div key={rootId} role="listitem">
+                <button
+                  type="button"
+                  className={`card${fresh ? " fresh" : ""}`}
+                  onClick={() => void openThread(roomId, rootId)}
+                >
+                  <span className="card-where">
+                    {channelTitle(c)} · {teamLabel(getState(), c)}
+                    {fresh && <span className="card-new">Nouvelles réponses</span>}
                   </span>
-                </span>
-              </span>
-            </button>
-          );
-        })}
+                  <span className="card-row">
+                    <Avatar id={root.sender} name={root.senderName} size={28} avatar={root.senderAvatar} />
+                    <span style={{ display: "block", minWidth: 0 }}>
+                      <span style={{ display: "block", fontWeight: 700 }}>{root.senderName}</span>
+                      <span className="result-text">{plainPreview(root.body)}</span>
+                      <span className="card-meta">
+                        {plural(root.thread.count, "réponse", "réponses")}
+                        {root.thread.latestTs ? ` · dernière ${formatRelative(root.thread.latestTs)}` : ""}
+                        {root.thread.latestSender ? ` par ${root.thread.latestSender}` : ""}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </>
   );
@@ -374,13 +383,59 @@ function DirectDraftView({ person }: { person: Person }) {
   );
 }
 
+/**
+ * Fenêtre très étroite ou zoomée (#160) : le bouton ☰ ouvre la colonne des
+ * canaux en tiroir (drawer.ts). Caché au-delà de 600 px.
+ */
+function DrawerToggle() {
+  const open = useDrawer();
+  const ref = useRef<HTMLButtonElement>(null);
+  const shown = useRef(false);
+  useEffect(() => {
+    if (open) {
+      shown.current = true;
+      focusChannelList();
+      return;
+    }
+    if (!shown.current) return;
+    shown.current = false;
+    // Fenêtre élargie : la colonne reste à l'écran, et le focus avec elle.
+    if (!isNarrow()) return;
+    // Le focus était dans le tiroir : il va au contenu choisi (zone de saisie,
+    // sinon ce bouton), ou revient à ce bouton si l'on a refermé sans rien
+    // choisir. Un panneau de droite qui s'ouvre le prend ensuite de lui-même.
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.closest(".side")) return;
+    if (drawerClosedBy() === "choice") focusComposer();
+    else ref.current?.focus();
+  }, [open]);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className="icon-btn side-toggle"
+      aria-label="Liste des canaux"
+      title="Liste des canaux"
+      aria-expanded={open}
+      aria-controls="canaux"
+      onClick={() => (open ? closeDrawer() : openDrawer())}
+    >
+      <IconMenu size={18} />
+    </button>
+  );
+}
+
 export function Main() {
+  const drawer = useDrawer();
   const view = useStore((s) => s.view);
   const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
   const draft = useStore((s) => s.directDraft);
   const loaded = useStore((s) => s.channels.length > 0);
+  // Nom du repère « contenu principal » : ce qui y est affiché, comme le titre de la fenêtre.
+  const label = useStore(mainLabel);
   return (
-    <main className="main">
+    <main className="main" aria-label={label} inert={drawer}>
+      <DrawerToggle />
       {view === "threads" ? (
         <ThreadsView />
       ) : view === "direct" && draft ? (
@@ -391,7 +446,7 @@ export function Main() {
         <div className="invite">
           {loaded ? (
             <>
-              <h2>Aucun canal sélectionné</h2>
+              <h1>Aucun canal sélectionné</h1>
               <p>Choisissez un canal dans la liste, ou parcourez les canaux de l’équipe.</p>
             </>
           ) : (

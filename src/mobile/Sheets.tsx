@@ -1,22 +1,28 @@
 // Feuilles d’actions (bas de l’écran) : message (appui long), canal, équipe.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   IconBookmark,
   IconCheck,
   IconCopy,
   IconFolder,
   IconGrid,
+  IconPen,
   IconPlus,
   IconReply,
   IconSettings,
+  IconTrash,
   IconUserPlus,
   IconUsers,
 } from "../components/icons";
 import { copyText } from "../lib/clipboard";
-import { errorText, plainPreview } from "../lib/format";
+import { useDialogFocus } from "../lib/focus";
+import { errorText, quotePreview } from "../lib/format";
 import {
+  askDelete,
   canCreateChannels,
+  canDelete,
+  canEdit,
   channelTitle,
   getState,
   isDirect,
@@ -29,6 +35,7 @@ import {
   react,
   savedKey,
   sectionOrderOf,
+  startEdit,
   toggleSaved,
   tlKey,
   useStore,
@@ -42,11 +49,11 @@ const SYSTEM_COPY_FEEDBACK = IS_ANDROID && Number(/Android (\d+)/.exec(navigator
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
 
-function Action({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+function Action({ icon, label, onClick, danger }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
   return (
     <button
       type="button"
-      className="m-sheet-item"
+      className={`m-sheet-item${danger ? " danger" : ""}`}
       onClick={() => {
         closeSheet();
         onClick();
@@ -72,6 +79,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   useStore((s) => s.timelines);
   const found = findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId);
   const saved = useStore((s) => (found ? s.saved.some((x) => x.key === savedKey(found.m)) : false));
+  const deletable = useStore((s) => (found ? canDelete(s, sheet.roomId, found.m) : false));
   if (!found) return null;
   const { m, threadRoot } = found;
   const canAct = !!m.eventId && m.kind !== "redacted";
@@ -79,7 +87,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
     <>
       <div className="m-sheet-preview">
         <strong>{m.senderName}</strong>
-        <span className="ellipsis">{plainPreview(m.body)}</span>
+        <span className="ellipsis">{quotePreview(m.body)}</span>
       </div>
       {canAct && (
         <div className="m-sheet-reactions" role="group" aria-label="Réagir">
@@ -118,11 +126,22 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           }
         />
       )}
+      {canEdit(m) && (
+        <Action icon={<IconPen size={20} />} label="Modifier" onClick={() => startEdit(sheet.roomId, threadRoot, m)} />
+      )}
       {canAct && (
         <Action
           icon={<IconBookmark size={20} />}
           label={saved ? "Retirer des enregistrés" : "Enregistrer"}
           onClick={() => toggleSaved(sheet.roomId, threadRoot, m)}
+        />
+      )}
+      {deletable && (
+        <Action
+          icon={<IconTrash size={20} />}
+          label="Supprimer"
+          danger
+          onClick={() => askDelete(sheet.roomId, threadRoot, m)}
         />
       )}
     </>
@@ -227,7 +246,19 @@ function TeamSheet({ teamId }: { teamId: string }) {
 
 export function ActionSheet() {
   const sheet = useNav((n) => n.sheet);
-  if (!sheet) return null;
+  return sheet ? <SheetFrame sheet={sheet} /> : null;
+}
+
+const SHEET_LABEL: Record<Sheet["kind"], string> = {
+  message: "Actions du message",
+  channel: "Options du canal",
+  team: "Options de l’équipe",
+};
+
+/** Feuille ouverte : fenêtre modale, comme sur le bureau (focus gardé, Échap la ferme). */
+function SheetFrame({ sheet }: { sheet: Sheet }) {
+  const frame = useRef<HTMLDivElement>(null);
+  useDialogFocus(frame, closeSheet);
   return (
     <div
       className="m-sheet-backdrop"
@@ -235,7 +266,14 @@ export function ActionSheet() {
         if (e.target === e.currentTarget) closeSheet();
       }}
     >
-      <div className="m-sheet" role="menu">
+      <div
+        ref={frame}
+        tabIndex={-1}
+        className="m-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={SHEET_LABEL[sheet.kind]}
+      >
         <div className="m-sheet-grip" aria-hidden="true" />
         {sheet.kind === "message" && <MessageSheet sheet={sheet} />}
         {sheet.kind === "channel" && <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} />}

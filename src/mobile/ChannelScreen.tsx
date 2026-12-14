@@ -1,6 +1,7 @@
 // Canal en pleine page : en-tête (retour, nom qui ouvre les actions), messages,
 // zone de saisie (la même que sur le bureau, et la même que dans les fils).
 
+import { useEffect, useRef } from "react";
 import { Composer } from "../components/Composer";
 import { BottomScroller, MessageRows } from "../components/Messages";
 import { channelIntro } from "../components/ui";
@@ -58,30 +59,52 @@ function Invite({ c }: { c: Channel }) {
   );
 }
 
-export function ChannelScreen({ c }: { c: Channel }) {
+export function ChannelScreen({ c, covered }: { c: Channel; covered: boolean }) {
   const timeline = useStore((s) => s.timelines[tlKey(c.id, null)]);
   const external = useStore((s) => isExternal(s, c));
   const teamName = useStore((s) => railTeams(s.teams, s.channels).find((t) => c.teamIds.includes(t.id))?.name ?? "l’équipe");
   const items = timeline?.items ?? [];
   const direct = isDirect(c);
 
+  // L’écran du canal recouvre la liste : le focus, et avec lui le curseur du
+  // lecteur d’écran, va à son titre (sans défilement : l’écran arrive en
+  // glissant de la droite). À la fermeture, il revient à la rangée du canal
+  // dans la liste, s’il s’était perdu.
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    title.current?.focus({ preventScroll: true });
+    return () => {
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      document.querySelector<HTMLElement>(`.m-page [data-sheet-room="${CSS.escape(c.id)}"]`)?.focus();
+    };
+  }, [c.id]);
+
   return (
-    <section className="m-layer m-channel" aria-label={channelTitle(c)} data-room={c.id} data-thread="">
+    <section
+      className="m-layer m-channel"
+      aria-label={channelTitle(c)}
+      data-room={c.id}
+      data-thread=""
+      inert={covered}
+    >
       <header className="m-head">
         <BackButton onClick={closeChannel} label="Retour aux canaux" />
-        <button
-          type="button"
-          className="m-head-room"
-          aria-haspopup="menu"
-          disabled={c.invited}
-          onClick={() => openSheet({ kind: "channel", roomId: c.id })}
-        >
-          <RoomIcon c={c} size={32} />
-          <span className="m-head-text">
-            <span className="m-head-title ellipsis">{direct ? c.name : channelTitle(c)}</span>
-            <span className="m-head-sub ellipsis">{subtitle(c, external)}</span>
-          </span>
-        </button>
+        <h1 ref={title} className="m-head-h" tabIndex={-1}>
+          <button
+            type="button"
+            className="m-head-room"
+            aria-haspopup="menu"
+            disabled={c.invited}
+            onClick={() => openSheet({ kind: "channel", roomId: c.id })}
+          >
+            <RoomIcon c={c} size={32} />
+            <span className="m-head-text">
+              <span className="m-head-title ellipsis">{direct ? c.name : channelTitle(c)}</span>
+              <span className="m-head-sub ellipsis">{subtitle(c, external)}</span>
+            </span>
+          </button>
+        </h1>
       </header>
       {c.invited ? (
         <Invite c={c} />
@@ -109,6 +132,7 @@ export function ChannelScreen({ c }: { c: Channel }) {
           <Composer
             draftKey={tlKey(c.id, null)}
             focusKey={c.id}
+            roomId={c.id}
             label={`Message dans ${channelTitle(c)}`}
             placeholder={direct ? `Écrire à ${c.name}` : `Écrire dans ${channelTitle(c)}`}
             onSend={(body) => void send(c.id, null, body)}

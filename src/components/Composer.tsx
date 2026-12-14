@@ -2,18 +2,48 @@
 // Barre de mise en forme à la Mattermost : le texte reste du Markdown, que le
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
-import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from "react";
-import { setDraft, useStore } from "../lib/store";
-import { IconAt, IconClip, IconCode, IconLink, IconList, IconListOrdered, IconQuote, IconSend } from "./icons";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { quotePreview } from "../lib/format";
+import { mentionLabel, mentionQuery } from "../lib/mentions";
+import {
+  addMention,
+  cancelEdit,
+  editLast,
+  loadMentionable,
+  saveEdit,
+  setDraft,
+  setEditText,
+  useStore,
+} from "../lib/store";
+import { IS_MOBILE } from "../mobile/platform";
+import {
+  IconAt,
+  IconCheck,
+  IconClip,
+  IconClose,
+  IconCode,
+  IconLink,
+  IconList,
+  IconListOrdered,
+  IconPen,
+  IconQuote,
+  IconSend,
+} from "./icons";
+import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
 import { IS_MAC } from "./Navigation";
 
 interface Props {
   draftKey: string;
   label: string;
   placeholder: string;
-  onSend: (body: string) => void;
+  onSend?: (body: string) => void;
   /** Donne le focus quand cette valeur change (changement de canal, ouverture d'un fil). */
   focusKey?: string;
+  /** Timeline de la zone de saisie : mentions des membres du canal, modification de ses messages (flèche du haut). */
+  roomId?: string;
+  threadRoot?: string | null;
+  /** Modification sur place d'un message, au bureau : la zone de saisie remplace son texte. */
+  inPlace?: boolean;
 }
 
 /** Écran tactile : Entrée va à la ligne (bouton Envoyer) et le clavier ne s’ouvre pas d’office. */
@@ -22,10 +52,83 @@ const TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)
 /** Raccourci affiché dans les infobulles, selon le système. */
 const keys = (mac: string, other: string) => (IS_MAC ? mac : other);
 
-export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Props) {
-  const value = useStore((s) => s.drafts[draftKey] ?? "");
+/** Fin d'une modification sur place : le focus revient à la zone de saisie du bas. */
+const backToComposer = (key: string) =>
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLTextAreaElement>(`.composer[data-draft="${CSS.escape(key)}"] textarea`)?.focus(),
+  );
+
+export function Composer({
+  draftKey,
+  label,
+  placeholder,
+  onSend,
+  focusKey,
+  roomId,
+  threadRoot = null,
+  inPlace = false,
+}: Props) {
+  const draft = useStore((s) => s.drafts[draftKey] ?? "");
+  // Modification d'un de ses messages : sur place au bureau ; sur téléphone, dans la zone
+  // du bas, où son texte prend la place du brouillon, qui attend.
+  const editing = useStore((s) => (inPlace || IS_MOBILE ? s.editing[draftKey] : undefined));
+  const value = editing ? editing.text : draft;
+  const setValue = (next: string) => (editing ? setEditText(draftKey, next) : setDraft(draftKey, next));
   const ref = useRef<HTMLTextAreaElement>(null);
   const id = useId();
+
+  // Mentions (#22) : liste des membres quand un « @ » en début de mot précède le curseur.
+  const [cursor, setCursor] = useState(0);
+  const [focused, setFocused] = useState(false);
+  /** Début de la mention fermée par Échap : la liste ne revient qu’avec une autre. */
+  const [dismissed, setDismissed] = useState<number | null>(null);
+  const [selected, setSelected] = useState(0);
+  const token = roomId && focused && cursor >= 0 ? mentionQuery(value, cursor) : null;
+  const { options, direct } = useMentionOptions(roomId, token ? token.query : null);
+  const open = !!token && dismissed !== token.start && options.length > 0;
+  const active = Math.min(selected, options.length - 1);
+  const listId = `${id}-mentions`;
+  const mentioning = !!token;
+
+  useEffect(() => setSelected(0), [token?.start, token?.query]);
+  useEffect(() => {
+    if (dismissed !== null && token?.start !== dismissed) setDismissed(null);
+  }, [token?.start, dismissed]);
+  useEffect(() => {
+    if (roomId && mentioning) void loadMentionable(roomId);
+  }, [roomId, mentioning]);
+  // Téléphone : la liste tient entre l'en-tête de l'écran et la zone de saisie, et défile
+  // au-delà. Clavier ouvert, la place manque : sans cela, son haut, avec les premiers noms,
+  // sortirait de l'écran.
+  useLayoutEffect(() => {
+    const composer = ref.current?.closest<HTMLElement>(".composer");
+    const layer = composer?.closest<HTMLElement>(".m-layer");
+    if (!open || !composer || !layer) return;
+    const fit = () => {
+      const screen = layer.getBoundingClientRect().top;
+      const head = layer.querySelector(".m-head, .rhs-head")?.getBoundingClientRect().bottom ?? screen;
+      // 6 px entre la liste et la zone de saisie, 6 px au-dessus de la liste.
+      const limit = composer.getBoundingClientRect().top - 12;
+      // Sous l'en-tête. S'il y reste moins de 120 px (paysage, clavier ouvert), la liste passe
+      // par-dessus l'en-tête, sans dépasser le haut de l'écran.
+      const height = Math.max(limit - head, Math.min(120, limit - screen));
+      composer.style.setProperty("--mention-max", `${Math.round(height)}px`);
+    };
+    fit();
+    const resized = new ResizeObserver(fit);
+    resized.observe(layer);
+    resized.observe(composer);
+    return () => {
+      resized.disconnect();
+      composer.style.removeProperty("--mention-max");
+    };
+  }, [open]);
+  useEffect(() => {
+    if (open) document.getElementById(mentionOptionId(listId, active))?.scrollIntoView({ block: "nearest" });
+  }, [open, active, listId]);
+
+  /** Curseur dans le texte ; -1 pendant une sélection, qui n’ouvre pas la liste. */
+  const track = (el: HTMLTextAreaElement) => setCursor(el.selectionStart === el.selectionEnd ? el.selectionEnd : -1);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -38,13 +141,43 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
     if (focusKey !== undefined && !TOUCH) ref.current?.focus();
   }, [focusKey]);
 
+  // Modification qui commence : focus et curseur à la fin, au doigt aussi (on vient de la
+  // demander). Sur place, le message vient à l'écran (flèche du haut).
+  const editedId = editing?.eventId;
+  useEffect(() => {
+    const el = ref.current;
+    if (!editedId || !el) return;
+    if (inPlace) el.closest(".msg")?.scrollIntoView({ block: "nearest" });
+    el.focus({ preventScroll: inPlace });
+    el.setSelectionRange(el.value.length, el.value.length);
+    setCursor(el.value.length);
+  }, [editedId, inPlace]);
+
+  // Téléphone : la modification se fait en bas, le message visé reste à l'écran. Le clavier
+  // qui s'ouvre raccourcit la liste, ancrée en bas : sans cela, il l'emporterait hors de vue.
+  useEffect(() => {
+    if (!editedId || inPlace) return;
+    const target = () => ref.current?.closest(".m-layer")?.querySelector<HTMLElement>(".msg.editing");
+    const list = target()?.closest<HTMLElement>(".scroller, .rhs-list");
+    if (!list) return;
+    const show = () => target()?.scrollIntoView({ block: "nearest" });
+    show();
+    const resized = new ResizeObserver(show);
+    resized.observe(list);
+    return () => resized.disconnect();
+  }, [editedId, inPlace]);
+
   const selection = () => {
     const el = ref.current;
     return { a: el?.selectionStart ?? value.length, b: el?.selectionEnd ?? value.length };
   };
 
   const replace = (next: string, start: number, end = start) => {
-    setDraft(draftKey, next);
+    // Le focus tout de suite, pendant le geste : iOS n'ouvre le clavier qu'à cette condition.
+    // Sans cela, clavier fermé, le bouton « @ » n'ouvrait ni le clavier ni la liste des mentions.
+    ref.current?.focus({ preventScroll: true });
+    setValue(next);
+    setCursor(start === end ? start : -1);
     requestAnimationFrame(() => {
       ref.current?.focus();
       ref.current?.setSelectionRange(start, end);
@@ -111,11 +244,71 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
     replace(value.slice(0, a) + text + value.slice(b), a + text.length);
   };
 
+  /** Bouton « @ » : ouvre la liste, en début de mot. */
+  const mention = () => {
+    const { a } = selection();
+    insert(a > 0 && !/\s/.test(value[a - 1]) ? " @" : "@");
+  };
+
+  /** La mention choisie remplace ce qui est tapé depuis « @ » (le mot entier), suivie d’une espace. */
+  const choose = (option: MentionOption) => {
+    if (!token) return;
+    const label = option.kind === "room" ? "@room" : mentionLabel(option.name);
+    const rest = value.slice(cursor);
+    const tail = rest.slice(/^[\p{L}\p{N}_.-]*/u.exec(rest)?.[0].length ?? 0);
+    const next = `${value.slice(0, token.start)}${label}${tail.startsWith(" ") ? "" : " "}${tail}`;
+    if (option.kind === "person") addMention(draftKey, { label, userId: option.userId }, !!editing);
+    replace(next, token.start + label.length + 1);
+  };
+
+  const cancel = () => {
+    cancelEdit(draftKey);
+    if (inPlace) backToComposer(draftKey);
+  };
+
   const send = () => {
-    if (value.trim()) onSend(value);
+    if (!value.trim()) return;
+    if (editing) {
+      void saveEdit(draftKey);
+      if (inPlace) backToComposer(draftKey);
+    } else {
+      onSend?.(value);
+    }
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    const plain = !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
+    if (open) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setSelected((active + (e.key === "ArrowDown" ? 1 : options.length - 1)) % options.length);
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && plain && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        choose(options[active]);
+        return;
+      }
+      if (e.key === "Escape") {
+        // Ferme la liste seulement : ni la modification ni le fil.
+        e.preventDefault();
+        e.stopPropagation();
+        if (token) setDismissed(token.start);
+        return;
+      }
+    }
+    if (e.key === "Escape" && editing) {
+      // Échap annule la modification, sans fermer le fil (raccourci global de App).
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+      return;
+    }
+    // Flèche du haut dans une zone vide : modifier son dernier message, comme dans Mattermost.
+    if (e.key === "ArrowUp" && plain && !value && !editing && !inPlace && roomId) {
+      if (editLast(roomId, threadRoot)) e.preventDefault();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !TOUCH) {
       e.preventDefault();
       send();
@@ -143,17 +336,61 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
 
   return (
     <div className="composer-wrap">
-      <div className="composer">
+      <div className="composer" data-draft={inPlace ? undefined : draftKey}>
+        {open && token && (
+          <MentionList
+            id={listId}
+            options={options}
+            selected={active}
+            query={token.query}
+            direct={direct}
+            onHover={setSelected}
+            onChoose={choose}
+          />
+        )}
+        {editing && !inPlace && (
+          <div className="composer-context">
+            <IconPen size={16} />
+            <strong>Modifier le message</strong>
+            <span className="ellipsis">{quotePreview(editing.original)}</span>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Annuler la modification"
+              title="Annuler la modification"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={cancel}
+            >
+              <IconClose size={16} />
+            </button>
+          </div>
+        )}
         <label htmlFor={id} className="sr-only">
-          {label}
+          {editing ? "Modifier le message" : label}
         </label>
+        {/* L'étiquette est masquée et le texte indicatif s'efface à la saisie : le title
+            reprend l'étiquette, au survol (RGAA 11.1.3). */}
         <textarea
           id={id}
           ref={ref}
           rows={2}
           value={value}
-          placeholder={placeholder}
-          onChange={(e) => setDraft(draftKey, e.target.value)}
+          title={editing ? "Modifier le message" : label}
+          placeholder={editing ? undefined : placeholder}
+          aria-autocomplete={roomId ? "list" : undefined}
+          aria-expanded={roomId ? open : undefined}
+          aria-controls={open ? listId : undefined}
+          aria-activedescendant={open ? mentionOptionId(listId, active) : undefined}
+          onChange={(e) => {
+            setValue(e.target.value);
+            track(e.target);
+          }}
+          onSelect={(e) => track(e.currentTarget)}
+          onFocus={(e) => {
+            setFocused(true);
+            track(e.currentTarget);
+          }}
+          onBlur={() => setFocused(false)}
           onKeyDown={onKeyDown}
         />
         {/* Les boutons ne prennent pas le focus : la saisie le garde, et sur
@@ -191,9 +428,11 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
           >
             S
           </button>
-          <button type="button" className="icon-btn fmt wide-only" aria-label="Titre" title="Titre" onClick={heading}>
-            H
-          </button>
+          {!inPlace && (
+            <button type="button" className="icon-btn fmt wide-only" aria-label="Titre" title="Titre" onClick={heading}>
+              H
+            </button>
+          )}
           <span className="bar-sep" aria-hidden="true" />
           <button
             type="button"
@@ -207,52 +446,75 @@ export function Composer({ draftKey, label, placeholder, onSend, focusKey }: Pro
           <button type="button" className="icon-btn" aria-label="Code" title="Code" onClick={code}>
             <IconCode />
           </button>
-          <button type="button" className="icon-btn wide-only" aria-label="Citation" title="Citation" onClick={quote}>
-            <IconQuote />
-          </button>
+          {!inPlace && (
+            <button type="button" className="icon-btn wide-only" aria-label="Citation" title="Citation" onClick={quote}>
+              <IconQuote />
+            </button>
+          )}
           <button type="button" className="icon-btn" aria-label="Liste à puces" title="Liste à puces" onClick={bullets}>
             <IconList />
           </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Liste numérotée"
-            title="Liste numérotée"
-            onClick={numbers}
-          >
-            <IconListOrdered />
-          </button>
-          <span className="bar-sep" aria-hidden="true" />
-          <button
-            type="button"
-            className="icon-btn wide-only"
-            aria-label="Joindre un fichier (bientôt disponible)"
-            title="Pièces jointes : bientôt disponible"
-            disabled
-          >
-            <IconClip />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Mentionner quelqu’un"
-            title="Mentionner quelqu’un"
-            onClick={() => insert("@")}
-          >
-            <IconAt />
-          </button>
-          <span style={{ flex: 1 }} />
-          <span className="hint">Maj + Entrée : nouvelle ligne</span>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm btn-icon"
-            aria-label="Envoyer"
-            title="Envoyer"
-            onClick={send}
-            disabled={!value.trim()}
-          >
-            <IconSend size={16} />
-          </button>
+          {!inPlace && (
+            <>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Liste numérotée"
+                title="Liste numérotée"
+                onClick={numbers}
+              >
+                <IconListOrdered />
+              </button>
+              <span className="bar-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="icon-btn wide-only"
+                aria-label="Joindre un fichier (bientôt disponible)"
+                title="Pièces jointes : bientôt disponible"
+                disabled
+              >
+                <IconClip />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Mentionner quelqu’un"
+                title="Mentionner quelqu’un"
+                onClick={mention}
+              >
+                <IconAt />
+              </button>
+            </>
+          )}
+          {inPlace ? (
+            <>
+              <span className="hint">Échap pour annuler · Entrée pour enregistrer</span>
+              {/* Ensemble, pour passer à la ligne d'un bloc quand la place manque. */}
+              <span className="msg-edit-actions">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={cancel}>
+                  Annuler
+                </button>
+                <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={!value.trim()}>
+                  Enregistrer
+                </button>
+              </span>
+            </>
+          ) : (
+            <>
+              <span style={{ flex: 1 }} />
+              <span className="hint">Maj + Entrée : nouvelle ligne</span>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm btn-icon"
+                aria-label={editing ? "Enregistrer" : "Envoyer"}
+                title={editing ? "Enregistrer" : "Envoyer"}
+                onClick={send}
+                disabled={!value.trim()}
+              >
+                {editing ? <IconCheck size={16} /> : <IconSend size={16} />}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -1,7 +1,8 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { errorText, fold, plural } from "../lib/format";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useDialogFocus } from "../lib/focus";
+import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
 import {
   browseTeam,
   byRecency,
@@ -9,6 +10,7 @@ import {
   changeAvatar,
   channelTitle,
   closeModal,
+  confirmDelete,
   createChannel,
   createSection,
   deleteSection,
@@ -65,16 +67,35 @@ import { Avatar, AvatarImage, ChannelIcon } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
 import { version } from "../../package.json";
 
-function Overlay({ children, label, top = 80 }: { children: ReactNode; label: string; top?: number }) {
+interface OverlayProps {
+  children: ReactNode;
+  label: string;
+  top?: number;
+  /** Confirmation (role alertdialog) : identifiants du titre et du texte. */
+  alert?: { title: string; text: string };
+}
+
+function Overlay({ children, label, top = 80, alert }: OverlayProps) {
+  const shell = useRef<HTMLDivElement>(null);
+  useDialogFocus(shell);
   return (
     <div
       className="overlay"
-      style={{ paddingTop: top }}
+      style={{ "--overlay-top": `${top}px` } as CSSProperties}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) closeModal();
       }}
     >
-      <div role="dialog" aria-modal="true" aria-label={label} className="dialog-shell">
+      <div
+        ref={shell}
+        tabIndex={-1}
+        role={alert ? "alertdialog" : "dialog"}
+        aria-modal="true"
+        aria-label={alert ? undefined : label}
+        aria-labelledby={alert?.title}
+        aria-describedby={alert?.text}
+        className="dialog-shell"
+      >
         {children}
       </div>
     </div>
@@ -305,6 +326,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item switch-search"
                 onMouseMove={() => setIndex(i)}
@@ -322,6 +344,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item"
                 onMouseMove={() => setIndex(i)}
@@ -340,6 +363,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item"
                 onMouseMove={() => setIndex(i)}
@@ -358,6 +382,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className={`switch-item${item.c.unread || item.c.mentions ? " unread" : ""}`}
                 onMouseMove={() => setIndex(i)}
@@ -377,6 +402,7 @@ export function QuickSwitcher() {
                 data-index={i}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === index}
                 className="switch-item"
                 onMouseMove={() => setIndex(i)}
@@ -577,6 +603,7 @@ export function CreateChannelDialog() {
             </label>
             <input
               id="cname"
+              required
               className="field"
               value={name}
               autoFocus
@@ -903,6 +930,7 @@ export function RoomSettingsDialog() {
             </label>
             <input
               id="sname"
+              required
               className="field"
               value={name}
               maxLength={100}
@@ -1424,6 +1452,7 @@ export function Modals() {
   if (modal === "new-message") return <NewMessageDialog />;
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
+  if (modal === "delete-message") return <DeleteMessageDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
@@ -1432,8 +1461,8 @@ export function Modals() {
 
 // ---------------------------------------------------------------- à propos
 
-const SITE = "https://gary-van-woerkens.github.io/alpaga-website/";
-const VERSIONS = "https://github.com/gary-van-woerkens/alpaga-website/releases";
+const SITE = "https://socialgouv-opensource.github.io/alpaga-website/";
+const VERSIONS = "https://github.com/SocialGouv-OpenSource/alpaga-website/releases";
 
 /** À propos d’Alpaga : la mascotte, la version, le site public. */
 function AboutDialog() {
@@ -1617,6 +1646,7 @@ export function SectionNameDialog() {
             </label>
             <input
               id="section-name"
+              required
               className="field"
               value={name}
               maxLength={60}
@@ -1680,6 +1710,67 @@ export function DeleteSectionDialog() {
               {busy ? "Suppression…" : "Supprimer"}
             </button>
           </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Suppression d’un message, le sien ou, pour un modérateur, celui d’un autre : pour tout le monde. */
+export function DeleteMessageDialog() {
+  const target = useStore((s) => s.deleting);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+  if (!target) return null;
+
+  const remove = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const failure = await confirmDelete();
+    setBusy(false);
+    if (failure) setError(failure);
+  };
+
+  return (
+    <Overlay label="Supprimer le message" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h2 id={`${id}-title`}>
+              {target.own ? "Supprimer le message ?" : `Supprimer le message de ${target.senderName} ?`}
+            </h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            Il sera remplacé par « Message supprimé » pour tous les membres du canal, sur Tchap aussi. Vous ne pourrez
+            pas le récupérer.
+          </p>
+          <blockquote className="confirm-quote">
+            <Avatar id={target.sender} name={target.senderName} size={24} avatar={target.senderAvatar} />
+            <div className="confirm-quote-body">
+              <div className="confirm-quote-meta">
+                <strong>{target.senderName}</strong>
+                <time>{formatTime(target.ts)}</time>
+              </div>
+              <div className="confirm-quote-text">{quotePreview(target.body)}</div>
+            </div>
+          </blockquote>
+          {error && (
+            <div className="row-error" role="alert">
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>
+            {busy ? "Suppression…" : "Supprimer"}
+          </button>
         </div>
       </div>
     </Overlay>
@@ -1870,6 +1961,7 @@ export function BookmarkDialog() {
             </label>
             <input
               id="bookmark-link"
+              required
               className="field"
               value={link}
               autoFocus
