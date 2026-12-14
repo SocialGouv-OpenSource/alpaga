@@ -1,6 +1,6 @@
 # Alpaga
 
-Client de bureau pour **Tchap**, pour Mac et Windows. Il reprend l’organisation de Mattermost : des équipes, des canaux et des fils de discussion.
+Client pour **Tchap**, sur Mac, Windows et Linux, avec une version de test pour iPhone et Android. Il reprend l’organisation de Mattermost : des équipes, des canaux et des fils de discussion.
 
 > **Nom.** « Alpaga » (identifiant `fr.gouv.social.alpaga`) remplace « Causerie », le nom de travail. Avant toute diffusion publique, dans les magasins d’applications par exemple, le nom doit être validé par le service juridique.
 >
@@ -23,11 +23,13 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Fonction | État |
 | --- | --- |
 | Connexion Tchap : page du serveur ouverte dans le navigateur, jamais de mot de passe dans l’app | ✅ |
-| Session gardée dans le trousseau (macOS), le gestionnaire d’identifiants (Windows) ou le trousseau du bureau par Secret Service (Linux) | ✅ |
+| Session gardée dans le trousseau (macOS, iPhone), le gestionnaire d’identifiants (Windows), le trousseau du bureau par Secret Service (Linux) ou un fichier chiffré par une clé du Keystore (Android) | ✅ |
 | Vérification de la session depuis un autre appareil (comparaison d’emojis) ou avec la clé de récupération | ✅ |
 | Équipes (espaces), canaux, messages directs, invitations, favoris, basse priorité | ✅ |
 | Sections personnelles de la barre latérale (créer, renommer, monter ou descendre, supprimer ; ranger un canal par son bouton « … » ou un clic droit), au format d’Element : les mêmes que dans Tchap web | ✅ |
-| Lecture, envoi en Markdown, réactions, accusés de lecture, non-lus et mentions, réponses des fils comprises (comme dans Element) | ✅ |
+| Lecture, envoi en Markdown, réactions avec n’importe quel emoji, accusés de lecture, non-lus et mentions, réponses des fils comprises (comme dans Element) | ✅ |
+| Mentions à la saisie : « @ » propose les membres du canal, les plus actifs d’abord, et « @room » | ✅ |
+| Images et fichiers reçus, montrés après l’analyse de l’antivirus de Tchap ; un fichier refusé n’est jamais téléchargé | ✅ |
 | Sélecteur d’emoji dans la zone de saisie, comme dans Mattermost : recherche en français (« cœur », « pouce ») ou par code (`:+1:`), catégories, récents, nom et code en aperçu ; au clavier, flèches, Entrée et Échap ; liste chargée à la première ouverture | ✅ |
 | Nouveau message : chercher une personne dans l’annuaire Tchap (« Aller à… », ou « Nouveau message » dans le menu du crayon et le « + » de Messages directs) ; comme dans Element, la conversation à deux qui existe déjà s’ouvre, sinon elle n’est créée qu’au premier message | ✅ |
 | Fils de discussion : lecture et réponse | ✅ |
@@ -39,7 +41,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
 | Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
-| Notifications système (Mac, Windows et Linux) : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal | ✅ |
+| Notifications système, sur ordinateur (Mac, Windows et Linux) et sur téléphone : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal. Sur le téléphone, aussi en arrière-plan, sans passerelle de push ([docs/push.md](docs/push.md)) | ✅ |
 | Notifications réglables par canal (tous les messages, mentions et mots-clés, aucune), rangées dans les règles du compte comme avec Tchap web : un canal coupé n’a plus de pastille | ✅ |
 | Fenêtre fermée, Alpaga reste ouvert : pastille sur l’icône (Dock, barre des tâches, lanceur Linux selon le bureau) et icône dans la barre des menus (Mac), près de l’horloge (Windows) ou dans la zone de notification (Linux, avec un point quand un message attend) | ✅ |
 | Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
@@ -48,9 +50,9 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Codes d’emoji comme dans Mattermost : `:pou` propose 👍 et les autres, choisis aux flèches et à Entrée ou au doigt ; `:+1:` tapé en entier devient 👍 ; jamais dans du code, une heure ni une adresse | ✅ |
 | La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio du canal et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
 | Liens Tchap (`tchap.gouv.fr`, `matrix.to`) vers un canal ou une personne : ouverts dans Alpaga, aussi collés dans « Aller à… » ; « Copier le lien du canal » | ✅ |
-| Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android pas encore distribué |
-| Pièces jointes et images (passage par l’antivirus de Tchap) | 🔜 |
-| Mentions avec autocomplétion | 🔜 |
+| Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android par l’APK joint aux versions |
+| Envoi d’images et de fichiers, jusqu’à 20 Mio : trombone, glisser-déposer ou image collée ; photos envoyées sans leur position ni leurs autres métadonnées | ✅ |
+| Image reçue ouverte en grand et copiée ; pièce jointe enregistrée dans Téléchargements, après le feu vert de l’antivirus | ✅ |
 | Index de recherche complet, salons chiffrés compris | 🔜 |
 
 Un **mode démo** (bouton sur l’écran de connexion) montre l’interface avec des données fictives, sans réseau.
@@ -111,7 +113,7 @@ Une nouvelle version demande les mêmes étapes.
 
 La session Tchap est gardée dans le trousseau du bureau, par Secret Service (GNOME Keyring, par exemple).
 
-**Android** (8.0 ou plus, téléphones 64 bits) : depuis le téléphone, télécharger `Alpaga-Android.apk`, puis l’ouvrir.
+**Android** (8.0 ou plus, téléphones 64 bits) : depuis le téléphone, télécharger `Alpaga-Android.apk`, joint à chaque version depuis la 0.3.0 et signé, puis l’ouvrir.
 
 1. Android demande d’autoriser le navigateur à installer des applications : ouvrir les paramètres proposés, activer l’autorisation, puis revenir.
 2. Toucher « Installer ». Si Play Protect signale une application inconnue, choisir « Plus de détails », puis « Installer quand même ».
@@ -168,7 +170,7 @@ Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie
   `npm run test:navigateurs` les lance seuls, build compris. Dans la CI, sous macOS, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) faites sur la même image. Après un changement voulu de l’aspect, la CI joint au lancement les captures refaites : on committe celles qui sont voulues, avec DESIGN (voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
 - le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test --lib` (tous les essais du moteur sont dans la bibliothèque).
 
-Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run verifier` sous Linux. Il tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, sur un runner macOS Intel (`macos-26-intel`) : clippy pour la cible de l’iPhone, sans signature ni build de l’app. L’après-midi, GitHub manque de Mac arm64, et les Mac Intel sont un autre réservoir. Aucun ordinateur ne le compile avec `npm run verifier`. Un troisième job, « Navigateurs sur macOS », lance sous macOS tous les essais des navigateurs, captures de référence et essais propres au Mac compris. Les runners macOS sont rares : sur une PR, ces deux jobs ne tournent que hors brouillon, et seulement si elle touche ce qu’ils vérifient, le moteur pour le premier, l’interface et ses essais pour le second. Une PR qui sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours. Sur main, un commit plus récent annule ceux du précédent, en file ou en cours : seul le dernier commit de main passe sur macOS. La vérification Linux, elle, tourne pour chaque commit. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
+Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run verifier` sous Linux. Il tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, que `npm run verifier` ne compile sur aucun ordinateur : clippy pour la cible de l’iPhone, sans signature ni build de l’app, sur un runner macOS Intel (`macos-26-intel`). L’après-midi, GitHub manque de Mac arm64, et les Mac Intel sont un autre réservoir. « Code de Windows (clippy) » fait de même, sur un runner Windows, pour le code propre à Windows : notifications, et dépendances du bureau comme le gestionnaire d’identifiants. Un dernier job, « Navigateurs sur macOS », lance sous macOS tous les essais des navigateurs, captures de référence et essais propres au Mac compris. Sur une PR, ces trois jobs ne tournent que hors brouillon, et seulement si elle touche ce qu’ils vérifient : le moteur pour ceux de l’iPhone et de Windows, l’interface et ses essais pour celui des navigateurs. Une PR qui sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours. Sur main, un commit plus récent annule les jobs macOS du précédent, en file ou en cours : seul le dernier commit de main passe sur macOS. Les vérifications sous Linux et sous Windows, elles, tournent pour chaque commit. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
 
 Le workflow « Couverture du moteur » (`.github/workflows/couverture.yml`) mesure, avec cargo-llvm-cov, la part du code du moteur (`src-tauri/src`, hors fichiers d’essais `*_tests.rs`) qu’exerce `cargo test`. Il se lance à la main (onglet Actions, « Couverture du moteur », « Run workflow ») et tourne aussi dans une PR qui modifie son workflow. Le chiffre (lignes, fonctions, régions) et le détail fichier par fichier sont dans le résumé du lancement ; le rapport HTML, ligne par ligne, est dans l’artefact `couverture-html`.
 
