@@ -606,8 +606,7 @@ impl MatrixService {
             }
         });
         sync.start().await;
-        let display_name =
-            client.account().get_display_name().await.ok().flatten().unwrap_or_else(|| localpart(&user_id));
+        let display_name = person_name(client.account().get_display_name().await.ok().flatten().as_deref(), &user_id);
         let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
         *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
         // Réglages des notifications par canal : Tchap web et Element les
@@ -1444,7 +1443,7 @@ impl MatrixService {
                 let space_id = filter.space_room.room_id.to_string();
                 teams.push(Team {
                     id: space_id.clone(),
-                    name: filter.space_room.display_name.clone(),
+                    name: notifications::named(filter.space_room.display_name.clone(), notifications::UNNAMED_TEAM),
                     avatar: filter.space_room.avatar_url.as_ref().map(|url| url.to_string()),
                     member_count: filter.space_room.num_joined_members,
                     can_add_channels: can_add_channels(client, &filter.space_room.room_id).await,
@@ -1488,6 +1487,13 @@ impl MatrixService {
             let counts = room.unread_notification_counts();
             let name =
                 room.cached_display_name().map(|n| n.to_string()).or_else(|| room.name()).unwrap_or_else(|| id.clone());
+            // Sans caractère visible, un libellé neutre (#381) : la rangée, l'en-tête
+            // et le titre de la fenêtre disent quelque chose.
+            let direct = matches!(kind, "dm" | "group");
+            let name = notifications::named(
+                name,
+                if direct { notifications::UNNAMED_DIRECT } else { notifications::UNNAMED_CHANNEL },
+            );
             let peer = if targets.len() == 1 { targets.iter().next().map(|t| t.as_str().to_owned()) } else { None };
             // Message direct sans avatar propre : celui de l'autre personne.
             let mut avatar = room.avatar_url().map(|url| url.to_string());
@@ -1761,7 +1767,7 @@ impl MatrixService {
                     }
                 },
                 id: r.room_id.to_string(),
-                name: r.display_name.clone(),
+                name: notifications::named(r.display_name.clone(), notifications::UNNAMED_CHANNEL),
                 avatar: r.avatar_url.as_ref().map(|url| url.to_string()),
                 topic: r.topic.clone().unwrap_or_default(),
                 member_count: r.num_joined_members,
@@ -1929,7 +1935,7 @@ impl MatrixService {
                 let external = is_external_server(target.server_name().as_str());
                 Member {
                     user_id: target.to_string(),
-                    name: m.name().to_owned(),
+                    name: person_name(m.display_name(), target.as_str()),
                     avatar: m.avatar_url().map(|url| url.to_string()),
                     role: role_of(m.power_level()),
                     invited: *m.membership() == MembershipState::Invite,
@@ -2048,7 +2054,7 @@ impl MatrixService {
             .filter(|u| u.user_id != me)
             .map(|u| Person {
                 external: is_external_server(u.user_id.server_name().as_str()),
-                name: u.display_name.clone().unwrap_or_else(|| u.user_id.localpart().to_owned()),
+                name: person_name(u.display_name.as_deref(), u.user_id.as_str()),
                 avatar: u.avatar_url.as_ref().map(|url| url.to_string()),
                 user_id: Some(u.user_id.to_string()),
                 email: None,
@@ -2264,6 +2270,28 @@ impl MatrixService {
         Ok(())
     }
 
+    /// La dernière position lue des canaux ouverts (pas de leurs fils) avance
+    /// jusqu'à leur dernier message (#390) : quand l'app passe en arrière-plan,
+    /// que sa fenêtre se ferme ou qu'elle quitte, comme en quittant le canal.
+    /// Sinon, au retour, le repère « Nouveaux messages » s'afficherait
+    /// au-dessus de messages déjà vus.
+    pub async fn advance_read_markers(&self) {
+        let timelines: Vec<Arc<Timeline>> = match self.active.lock().await.as_ref() {
+            // Clés des canaux : l'identifiant seul. Celles des fils portent « | »,
+            // celles des messages épinglés finissent par « #pins ».
+            Some(active) => active
+                .timelines
+                .iter()
+                .filter(|(key, _)| !key.contains('|') && !key.ends_with("#pins"))
+                .map(|(_, handle)| handle.timeline.clone())
+                .collect(),
+            None => return,
+        };
+        for timeline in timelines {
+            advance_read_marker(&timeline).await;
+        }
+    }
+
     pub async fn timeline_close(&self, room_id: String, thread_root: Option<String>) {
         let key = Self::key(&room_id, thread_root.as_deref());
         if let Some(active) = self.active.lock().await.as_mut() {
@@ -2277,11 +2305,7 @@ impl MatrixService {
                 && let Some(handle) = &main
             {
                 let timeline = handle.timeline.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
-                        tracing::warn!("dernière position lue non enregistrée : {e:#}");
-                    }
-                });
+                tauri::async_runtime::spawn(async move { advance_read_marker(&timeline).await });
             }
             for handle in [main, pins].into_iter().flatten() {
                 handle.task.abort();
@@ -2454,7 +2478,7 @@ impl MatrixService {
             for event in items.iter().filter_map(|item| item.as_event()) {
                 let TimelineDetails::Ready(profile) = event.sender_profile() else { continue };
                 let user = event.sender().as_str();
-                if let Some(name) = profile.display_name.as_deref().filter(|name| !name.is_empty())
+                if let Some(name) = profile.display_name.as_deref().filter(|name| notifications::readable(name))
                     && names.get(user).map(String::as_str) != Some(name)
                 {
                     names.insert(user.to_owned(), name.to_owned());
@@ -2602,7 +2626,7 @@ impl MatrixService {
             let mut names = self.names.lock().unwrap();
             let mut avatars = self.avatars.lock().unwrap();
             for member in &members {
-                if let Some(name) = member.display_name().filter(|name| !name.is_empty()) {
+                if let Some(name) = member.display_name().filter(|name| notifications::readable(name)) {
                     names.insert(member.user_id().to_string(), name.to_owned());
                 }
                 if let Some(url) = member.avatar_url() {
@@ -2622,7 +2646,8 @@ impl MatrixService {
             match account.fetch_user_profile_of(&user).await {
                 Ok(profile) => {
                     let field = |name: &str| profile.get(name).and_then(|v| v.as_str()).filter(|v| !v.is_empty());
-                    if let Some(name) = field("displayname") {
+                    // Un nom sans caractère visible n'entre pas dans le cache (#381).
+                    if let Some(name) = field("displayname").filter(|name| notifications::readable(name)) {
                         self.names.lock().unwrap().insert(user.to_string(), name.to_owned());
                         found = true;
                     }
@@ -2727,6 +2752,13 @@ impl MatrixService {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         timeline.mark_as_read(ReceiptType::Read).await.context("accusé de lecture")?;
         Ok(())
+    }
+}
+
+/// La dernière position lue (m.fully_read) avance jusqu'au dernier message.
+async fn advance_read_marker(timeline: &Timeline) {
+    if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
+        tracing::warn!("dernière position lue non enregistrée : {e:#}");
     }
 }
 
@@ -3033,7 +3065,7 @@ fn profile_name(profile: &TimelineDetails<Profile>, user: &UserId, names: &HashM
         TimelineDetails::Ready(p) => p.display_name.clone(),
         _ => None,
     }
-    .filter(|name| !name.is_empty())
+    .filter(|name| notifications::readable(name))
     .or_else(|| names.get(user.as_str()).cloned())
     .unwrap_or_else(|| fallback_name(user.as_str()))
 }
