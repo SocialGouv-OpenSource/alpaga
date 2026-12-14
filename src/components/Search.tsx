@@ -74,7 +74,7 @@ function ChipSelect({ label, name, shown, value, onChange, children }: ChipSelec
   return (
     <span className={`filter-chip filter-select${shown !== null ? " on" : ""}`}>
       <span className="ellipsis" aria-hidden="true">
-        {shown !== null ? `${label} : ${shown}` : label}
+        {shown !== null ? `${label} : ${shown}` : label}
       </span>
       <IconChevron size={10} />
       <select aria-label={name} value={value} onChange={(e) => onChange(e.target.value)}>

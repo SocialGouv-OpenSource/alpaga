@@ -170,7 +170,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
           <div className="history-status">Chargement du fil…</div>
         )}
         <div className="thread-divider">{plural(count, "réponse", "réponses")}</div>
-        {thread?.error && <p className="empty">Impossible de charger le fil : {thread.error}</p>}
+        {thread?.error && <p className="empty">Impossible de charger le fil : {thread.error}</p>}
         <MessageRows roomId={roomId} threadRoot={rootId} items={replies} avatarSize={32} after={root?.ts} />
       </FollowScroller>
       <Composer
@@ -359,7 +359,7 @@ function SavedPanel() {
         {saved.length === 0 && (
           <EmptyState pose="cafe">
             {IS_MOBILE
-              ? "Appuyez longuement sur un message, puis « Enregistrer », pour le retrouver ici."
+              ? "Appuyez longuement sur un message, puis « Enregistrer », pour le retrouver ici."
               : "Survolez un message et cliquez sur le signet pour le retrouver ici."}
           </EmptyState>
         )}
@@ -461,7 +461,7 @@ function MemberRow({
                 disabled={busy}
                 onClick={() => changeRole(role)}
               >
-                {role === "admin" && confirm === "admin" ? "Confirmer : nommer administrateur" : ROLE_ACTION[role]}
+                {role === "admin" && confirm === "admin" ? "Confirmer : nommer administrateur" : ROLE_ACTION[role]}
               </button>
             ))}
           {m.canRemove && (
@@ -471,11 +471,11 @@ function MemberRow({
               disabled={busy}
               onClick={remove}
             >
-              {confirm === "remove" ? `Confirmer : ${removeLabel.toLowerCase()}` : removeLabel}
+              {confirm === "remove" ? `Confirmer : ${removeLabel.toLowerCase()}` : removeLabel}
             </button>
           )}
           {confirm === "admin" && (
-            <p className="member-note">Sans retour pour vous : un administrateur ne peut pas en rétrograder un autre.</p>
+            <p className="member-note">Sans retour pour vous : un administrateur ne peut pas en rétrograder un autre.</p>
           )}
           {confirm === "remove" && team && !m.invited && (
             <p className="member-note">La personne reste dans les canaux de l’équipe qu’elle a déjà rejoints.</p>
@@ -569,7 +569,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
                 <div className="spinner" style={{ margin: "8px auto" }} />
               </div>
             )}
-            {error && <p className="empty">Impossible de lire les membres : {error}</p>}
+            {error && <p className="empty">Impossible de lire les membres : {error}</p>}
             {info && (
               <>
                 <div className="members-group" id={presentId}>

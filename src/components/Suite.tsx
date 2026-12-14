@@ -92,8 +92,8 @@ function LinkCard({ card }: { card: Card }) {
       <button
         type="button"
         className={`btn btn-sm btn-icon ${service.id === "visio" ? "btn-primary" : "btn-secondary"}`}
-        aria-label={`${service.action} : ${title}`}
-        title={`${service.action} : ${card.href} (navigateur)`}
+        aria-label={`${service.action} : ${title}`}
+        title={`${service.action} : ${card.href} (navigateur)`}
         onClick={() => openExternal(card.href)}
       >
         {service.id === "visio" ? <IconVideo size={16} /> : <IconExternal size={16} />}
@@ -141,7 +141,7 @@ export function VisioButton({ c }: { c: Channel }) {
         type="button"
         className="head-icon"
         aria-label="Visio"
-        title="Visio : associer une salle à cette conversation"
+        title="Visio : associer une salle à cette conversation"
         onClick={() => openModal("visio", c.id)}
       >
         <IconVideo size={18} />
@@ -214,7 +214,7 @@ function Bookmark({ roomId, link, canPin }: { roomId: string; link: PinnedLink; 
         <button
           type="button"
           className="bookmark-remove"
-          aria-label={`Retirer « ${label} » des signets`}
+          aria-label={`Retirer « ${label} » des signets`}
           title="Retirer des signets (le message reste dans le canal)"
           onClick={() => void setPinned(roomId, link.eventId, false)}
         >
