@@ -2760,7 +2760,35 @@ impl MatrixService {
     /// chaque fil a le sien : lire le canal ne lit pas ses fils.
     pub async fn mark_read(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        timeline.mark_as_read(ReceiptType::Read).await.context("accusé de lecture")?;
+        let Some(root) = thread_root else {
+            timeline.mark_as_read(ReceiptType::Read).await.context("accusé de lecture")?;
+            return Ok(());
+        };
+        // Fil : l'accusé va à sa dernière réponse (#488). Le SDK le posait sur
+        // le dernier message de la timeline du fil, qui peut être la racine
+        // d'un fil encore sans réponse, ou une réponse supprimée, détachée du
+        // fil. Synapse refuse alors l'accusé (« is not related to thread »),
+        // et le fil, comme le salon, reste non lu sur le serveur.
+        let root = EventId::parse(&root)?;
+        let Some(latest) = timeline.items().await.iter().rev().find_map(|item| {
+            let event = item.as_event()?;
+            let in_thread = matrix_sdk::serde_helpers::extract_thread_root(event.original_json()?)
+                .is_some_and(|thread| thread == root);
+            in_thread.then(|| event.event_id().map(ToOwned::to_owned)).flatten()
+        }) else {
+            return Ok(());
+        };
+        let room = timeline.room();
+        let thread = matrix_sdk::ruma::events::receipt::ReceiptThread::Thread(root);
+        let current = room
+            .load_user_receipt(matrix_sdk::ruma::events::receipt::ReceiptType::Read, &thread, room.own_user_id())
+            .await
+            .ok()
+            .flatten();
+        if current.is_some_and(|(event_id, _)| event_id == latest) {
+            return Ok(());
+        }
+        room.send_single_receipt(ReceiptType::Read, thread, latest).await.context("accusé de lecture")?;
         Ok(())
     }
 }

@@ -460,3 +460,93 @@ async fn mes_fils_d_un_canal_en_sourdine() {
     assert_eq!(thread(&update, ROOT_UNREAD)["unread"], json!(false), "sourdine : {update:#}");
     assert_eq!(thread(&update, ROOT_MENTION)["unread"], json!(true), "mention : {update:#}");
 }
+
+/// Le serveur sert ce fil : sa racine (`GET /event`) et ses réponses, en une
+/// page (`GET /relations`, de la plus récente à la plus ancienne).
+async fn thread_served(server: &MatrixMockServer, root: &str, newest_first: Vec<Value>) {
+    Mock::given(method("GET"))
+        .and(path_regex(format!(r"/relations/(%24|\$){}$", &root[1..])))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": newest_first })))
+        .mount(server.server())
+        .await;
+    let mut event = thread_root(root, "Question", 0, "", OTHER, 0);
+    event.as_object_mut().unwrap().remove("unsigned");
+    Mock::given(method("GET"))
+        .and(path_regex(format!(r"/event/(%24|\$){}$", &root[1..])))
+        .respond_with(ResponseTemplate::new(200).set_body_json(event))
+        .mount(server.server())
+        .await;
+}
+
+/// Messages de la timeline d'un fil, une fois `count` messages affichés.
+async fn thread_shown(bench: &Bench, root: &str, count: usize) {
+    let timeline = bench.service.timeline(ROOM, Some(root)).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let shown = timeline.items().await.iter().filter(|item| item.as_event().is_some()).count();
+        if shown == count {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{shown} messages affichés dans {root}, {count} attendus");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Accusés de lecture reçus par le faux serveur : l'évènement visé et le fil.
+async fn receipts_sent(server: &MatrixMockServer) -> Vec<(String, Value)> {
+    server
+        .server()
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|request| request.method.as_str() == "POST" && request.url.path().contains("/receipt/m.read/"))
+        .map(|request| {
+            let event = request.url.path().rsplit('/').next().unwrap_or_default().replacen("%24", "$", 1);
+            (event, serde_json::from_slice::<Value>(&request.body).unwrap_or_default()["thread_id"].clone())
+        })
+        .collect()
+}
+
+/// L'accusé de lecture d'un fil va à sa dernière réponse : jamais à la racine
+/// d'un fil sans réponse, ni à une réponse supprimée, que Synapse refuse
+/// (« is not related to thread », #488).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accuse_de_lecture_d_un_fil() {
+    const ROOT_NEW: &str = "$racine-sans-fil";
+    const ROOT_CUT: &str = "$racine-coupee";
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_room(&server).await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/receipt/m\.read/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server.server())
+        .await;
+    let reply = |id: &str, ts: u64| {
+        json!({
+            "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": ts, "room_id": ROOM,
+            "content": { "msgtype": "m.text", "body": "Réponse", "m.relates_to": { "rel_type": "m.thread", "event_id": ROOT_CUT } },
+        })
+    };
+    // La dernière réponse, supprimée, n'est plus reliée au fil.
+    let deleted = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$reponse-supprimee", "origin_server_ts": 30,
+        "room_id": ROOM, "content": {},
+        "unsigned": { "redacted_because": {
+            "type": "m.room.redaction", "sender": OTHER, "event_id": "$suppression", "origin_server_ts": 31,
+            "room_id": ROOM, "redacts": "$reponse-supprimee", "content": { "redacts": "$reponse-supprimee" },
+        } },
+    });
+    thread_served(&server, ROOT_NEW, vec![]).await;
+    thread_served(&server, ROOT_CUT, vec![deleted, reply("$reponse-gardee", 20)]).await;
+
+    // Un fil que l'on ouvre sur un message sans réponse : rien à lire.
+    thread_shown(&bench, ROOT_NEW, 1).await;
+    bench.service.clone().mark_read(ROOM.to_owned(), Some(ROOT_NEW.to_owned())).await.unwrap();
+    assert_eq!(receipts_sent(&server).await, vec![]);
+
+    // Un fil dont la dernière réponse est supprimée : la réponse d'avant.
+    thread_shown(&bench, ROOT_CUT, 3).await;
+    bench.service.clone().mark_read(ROOM.to_owned(), Some(ROOT_CUT.to_owned())).await.unwrap();
+    assert_eq!(receipts_sent(&server).await, vec![("$reponse-gardee".to_owned(), json!(ROOT_CUT))]);
+}
