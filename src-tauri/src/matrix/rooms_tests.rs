@@ -97,12 +97,14 @@ fn first_sync() -> Value {
                     })),
                     state("m.room.member", me, me, "$canal-arrivee", 7, json!({ "membership": "join" })),
                     state("m.room.name", "", OTHER, "$canal-nom", 8, json!({ "name": "canal-equipe" })),
+                    state("im.vector.room.access_rules", "", OTHER, "$canal-acces", 9, json!({ "rule": "restricted" })),
                 ], vec![tags(json!({ SECTION: {} }))]),
                 FORUM: joined(vec![
                     state("m.room.create", "", OTHER, "$forum-creation", 9, json!({ "creator": OTHER, "room_version": "10" })),
                     state("m.room.join_rules", "", OTHER, "$forum-regle", 10, json!({ "join_rule": "public" })),
                     state("m.room.member", me, me, "$forum-arrivee", 11, json!({ "membership": "join" })),
                     state("m.room.name", "", OTHER, "$forum-nom", 12, json!({ "name": "forum" })),
+                    state("im.vector.room.access_rules", "", OTHER, "$forum-acces", 13, json!({ "rule": "unrestricted" })),
                 ], vec![]),
                 DIRECT: joined(vec![
                     state("m.room.create", "", OTHER, "$direct-creation", 13, json!({ "creator": OTHER, "room_version": "10" })),
@@ -214,6 +216,10 @@ async fn equipes_canaux_messages_directs_et_invitations() {
     let forum = channel(&rooms, FORUM).unwrap();
     assert_eq!(forum["kind"], "forum");
     assert_eq!(forum["teamIds"], json!([]));
+
+    // Externes admis ou non : connu dès la liste, sans ouvrir le salon (#485).
+    assert_eq!(forum["external"], json!(true), "{rooms:#}");
+    assert_eq!(team_channel["external"], json!(false), "{rooms:#}");
 
     // Message direct : déclaré dans `m.direct`, avec l'autre personne.
     let direct = channel(&rooms, DIRECT).unwrap();

@@ -146,6 +146,8 @@ const ROOM_LIMIT: usize = 5000;
 
 /// Événement d'état Tchap qui dit si les externes sont autorisés.
 const ACCESS_RULES_EVENT: &str = "im.vector.room.access_rules";
+/// Liste de la synchronisation qui apporte la règle d'accès des salons.
+const ACCESS_RULES_LIST: &str = "regles-d-acces";
 
 /// Au-delà de ce nombre de membres, la liste complète n'est pas chargée à
 /// l'ouverture d'un canal (elle peut peser des dizaines de mégaoctets) : seuls
@@ -568,6 +570,17 @@ impl MatrixService {
                 .await
                 .context("démarrage de la synchronisation")?,
         );
+        // Règle d'accès Tchap de chaque salon, avec la liste des salons (#485) :
+        // l'étiquette EXT s'affiche sans ouvrir le salon. La liste du SDK ne
+        // laisse pas choisir l'état demandé : une seconde liste, sans message,
+        // couvre les mêmes salons.
+        let access_list = matrix_sdk::SlidingSyncList::builder(ACCESS_RULES_LIST)
+            .sync_mode(matrix_sdk::SlidingSyncMode::new_selective().add_range(0..=ROOM_LIMIT as u32 - 1))
+            .timeline_limit(0)
+            .required_state(vec![(StateEventType::from(ACCESS_RULES_EVENT), String::new())]);
+        if let Err(e) = sync.room_list_service().sliding_sync().add_list(access_list).await {
+            tracing::warn!("règles d'accès absentes de la synchronisation : {e:#}");
+        }
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
         // Bannières : le SDK évalue chaque événement reçu avec les règles de
         // notification du compte (mentions, mots-clés, salons en sourdine).
@@ -1553,7 +1566,7 @@ impl MatrixService {
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
-                external: access.get(&id).copied().flatten(),
+                external: local_access_rule(room).await.or_else(|| access.get(&id).copied()).flatten(),
                 name,
                 kind,
                 encrypted: room.encryption_state().is_encrypted(),
@@ -2269,7 +2282,7 @@ impl MatrixService {
             active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
             tauri::async_runtime::spawn(self.clone().refresh_threads(room.clone()));
             tauri::async_runtime::spawn(self.clone().open_pins(room.clone()));
-            if !self.access_rules.lock().unwrap().contains_key(&room_id) {
+            if !self.access_rules.lock().unwrap().contains_key(&room_id) && local_access_rule(&room).await.is_none() {
                 tauri::async_runtime::spawn(self.clone().fetch_access_rule(room));
             }
         }
@@ -2872,6 +2885,19 @@ fn find_direct(client: &Client, user: &UserId) -> Option<Room> {
         .get_dm_rooms(user)
         .filter(|room| matches!(room.active_members_count(), 0 | 2))
         .max_by_key(|room| room.recency_stamp())
+}
+
+/// Règle d'accès Tchap d'un salon d'après sa copie locale, que la
+/// synchronisation tient à jour : `Some(true)` si les externes sont admis,
+/// `None` si le SDK ne l'a pas encore reçue.
+async fn local_access_rule(room: &Room) -> Option<Option<bool>> {
+    use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
+    let content = match room.get_state_event(StateEventType::from(ACCESS_RULES_EVENT), "").await.ok()?? {
+        RawAnySyncOrStrippedState::Sync(raw) => raw.get_field::<serde_json::Value>("content"),
+        RawAnySyncOrStrippedState::Stripped(raw) => raw.get_field::<serde_json::Value>("content"),
+    }
+    .ok()??;
+    Some(content.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"))
 }
 
 /// Contenu de la règle d'accès Tchap d'un salon (`im.vector.room.access_rules`).
