@@ -535,3 +535,76 @@ async fn fil_plus_long_qu_une_page() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
+
+/// Un fil dont des réponses sont arrivées pendant que le salon n'était pas
+/// ouvert : la synchronisation n'en a livré que les dernières, après un trou.
+/// À l'ouverture, le fil les montre toutes, dans l'ordre (#490).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fil_troue_par_la_synchronisation() {
+    const ROOT_GAP: &str = "$racine-trouee";
+    let reply = |i: u64| {
+        json!({
+            "type": "m.room.message", "sender": OTHER, "event_id": format!("$reponse-trouee-{i}"),
+            "origin_server_ts": 100 + i, "room_id": ROOM,
+            "content": {
+                "msgtype": "m.text", "body": format!("Réponse {i}"),
+                "m.relates_to": { "rel_type": "m.thread", "event_id": ROOT_GAP },
+            },
+        })
+    };
+    // Première synchronisation : la racine et la première réponse.
+    let mut first = sync_response();
+    let mut root = thread_root(ROOT_GAP, "Question", 0, "", OTHER, 0);
+    root.as_object_mut().unwrap().remove("unsigned");
+    root["origin_server_ts"] = json!(50);
+    let events = first["rooms"]["join"][ROOM]["timeline"]["events"].as_array_mut().unwrap();
+    events.push(root);
+    events.push(reply(1));
+    let server = MatrixMockServer::new().await;
+    let bench = session_synced(&server, first).await;
+
+    // Le serveur : toutes les réponses depuis la fin, et celles d'avant le trou.
+    let newest_first = |to: u64| (1..=to).rev().map(reply).collect::<Vec<_>>();
+    Mock::given(method("GET"))
+        .and(path_regex(r"/relations/"))
+        .and(query_param_is_missing("from"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": newest_first(5) })))
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"/relations/"))
+        .and(query_param("from", "p-trou"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": newest_first(3) })))
+        .mount(server.server())
+        .await;
+
+    // Seconde synchronisation, limitée : les réponses 4 et 5, après un trou
+    // où sont passées les réponses 2 et 3.
+    let second = json!({
+        "next_batch": "s2",
+        "rooms": { "join": { ROOM: {
+            "timeline": { "events": [reply(4), reply(5)], "limited": true, "prev_batch": "p-trou" },
+        } } },
+    });
+    let client = bench.service.client().await.unwrap();
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(second))
+        .mount_as_scoped(server.server())
+        .await;
+    client.sync_once(SyncSettings::default()).await.unwrap();
+
+    let expected: Vec<String> =
+        std::iter::once(ROOT_GAP.to_owned()).chain((1..=5).map(|i| format!("$reponse-trouee-{i}"))).collect();
+    let timeline = bench.service.timeline(ROOM, Some(ROOT_GAP)).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let shown: Vec<String> =
+            timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
+        if shown == expected {
+            break;
+        }
+        assert!(Instant::now() < deadline, "messages affichés : {shown:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
