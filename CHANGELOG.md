@@ -13,6 +13,15 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.3.1 — 15 décembre 2026
+
+Corrige les défauts trouvés à la recette de la 0.3.0.
+
+- **Fils.** Un fil ouvert affiche tous ses messages, jusqu’au premier, même quand il est long ou que la synchronisation en a laissé passer. Le fait de l’avoir lu est enregistré sur sa dernière réponse, et non plus sur le message qui l’ouvre.
+- **Salons.** L’étiquette « EXT » des salons ouverts aux personnes extérieures apparaît dès la liste, sans ouvrir le salon.
+- **Pièces jointes.** Avant d’envoyer une photo ou une vidéo dont le lieu de prise de vue n’a pas pu être effacé, Alpaga vous demande : par défaut, elle ne part pas. Sur Android, une image ou un fichier reçu se partage, ou s’enregistre dans Téléchargements, depuis la visionneuse, la carte du message ou ses actions ; aucune copie déchiffrée ne reste.
+- **Noms.** Un canal ou une personne dont le nom n’est fait que de caractères invisibles s’affiche comme un nom absent (« Canal sans nom », ou le nom tiré de l’identifiant).
+
 ## 0.3.0 — 14 décembre 2026
 
 Pour Mac, Windows, Linux, iPhone et Android.
