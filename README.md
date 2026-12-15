@@ -262,15 +262,54 @@ Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri 
 
 ### TestFlight
 
+Chaque build de TestFlight part aujourd’hui du Mac de l’utilisateur, envoyé par Xcode avec la signature automatique : ni `.p12` ni secret, seulement le compte Apple connecté dans Xcode. La voie de la CI existe, mais elle n’est pas en service (voir plus bas).
+
 Une fois pour toutes :
 
-- dans Xcode, Réglages, Comptes : se connecter avec un identifiant Apple membre de l’équipe « Fabrique numerique des ministeres sociaux » (76GBKHVK25). Le premier build crée alors l’identifiant `fr.gouv.social.alpaga`, le certificat « Apple Distribution » et le profil de l’app ;
+- dans Xcode, Réglages, Comptes : se connecter avec un identifiant Apple membre de l’équipe « Fabrique numerique des ministeres sociaux » (76GBKHVK25). Le premier envoi crée alors l’identifiant `fr.gouv.social.alpaga` et le profil de l’app. Xcode signe avec le certificat de distribution que garde Apple (« Cloud Managed Apple Distribution ») : aucune clé à exporter ;
 - dans App Store Connect, Apps, « + », Nouvelle app : iOS, identifiant de lot `fr.gouv.social.alpaga`. Créer l’app demande le rôle Admin ou Gestionnaire d’apps ;
-- les secrets de signature de la CI : voir « Une fois pour toutes : les secrets de signature », dans « Publier une version ».
+- l’identifiant `fr.gouv.social.alpaga` porte le groupe d’apps `group.fr.gouv.social.alpaga`, que déclare `alpaga_iOS.entitlements` : l’app y range sa base locale, pour l’extension de notification (#124).
 
-À chaque version, augmenter `bundleVersion` dans `src-tauri/tauri.ios.conf.json` : l’App Store refuse deux builds de même numéro. Le tag `v*` lance alors le job `ios` de `build.yml`, qui construit l’archive signée et l’envoie sur TestFlight. Rien ne se construit sur un Mac.
+Ces trois réglages sont faits. Reste, sur le Mac qui envoie, le fichier des options d’envoi, hors du dépôt :
 
-Le build apparaît dans App Store Connect, onglet TestFlight, après quelques minutes de traitement. Il faut alors répondre à la question sur le chiffrement : l’app chiffre les messages (Olm et Megolm, algorithmes standard).
+```bash
+mkdir -p ~/.alpaga && cat > ~/.alpaga/envoi-testflight.plist <<'FIN'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>destination</key>
+	<string>upload</string>
+	<key>teamID</key>
+	<string>76GBKHVK25</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+</dict>
+</plist>
+FIN
+```
+
+À chaque version, une fois le tag posé (voir « Publier une version », où monte aussi le numéro de build, `bundleVersion` dans `src-tauri/tauri.ios.conf.json` : l’App Store refuse deux builds de même numéro), construire l’archive depuis le commit du tag, en tête détachée (`git switch --detach v0.3.0`, par exemple). Il faut environ 7 minutes :
+
+```bash
+npm run tauri ios build -- --export-method app-store-connect
+```
+
+L’archive est dans `src-tauri/gen/apple/build/alpaga_iOS.xcarchive`, et l’app signée pour l’App Store dans `src-tauri/gen/apple/build/arm64/`. Avant l’envoi, `plutil -p src-tauri/gen/apple/build/DistributionSummary.plist` montre ce que porte cette app : la version (`versionNumber`), le numéro de build (`buildNumber`) et le groupe d’apps (`com.apple.security.application-groups`). Puis envoyer l’archive, en 2 minutes environ :
+
+```bash
+xcodebuild -exportArchive -archivePath src-tauri/gen/apple/build/alpaga_iOS.xcarchive -exportOptionsPlist ~/.alpaga/envoi-testflight.plist -exportPath src-tauri/gen/apple/build/envoi -allowProvisioningUpdates
+```
+
+L’envoi se termine par « Upload succeeded » puis « ** EXPORT SUCCEEDED ** ». « No Accounts » veut dire qu’aucun compte n’est connecté dans Xcode : s’y reconnecter (Réglages, Comptes), puis relancer l’envoi. Le build réécrit `src-tauri/gen/apple/alpaga_iOS/alpaga_iOS.entitlements` sans en changer le contenu, mais sans son commentaire : `git checkout src-tauri/gen/apple/alpaga_iOS/alpaga_iOS.entitlements` le rend.
+
+Le build apparaît dans App Store Connect, onglet TestFlight, après quelques minutes de traitement. Aucune question sur le chiffrement : depuis le build 2, `src-tauri/Info.ios.plist` déclare `ITSAppUsesNonExemptEncryption` à `false`, comme Element X ; l’app chiffre les messages avec des algorithmes standard (Olm et Megolm). Les notes du build (« What to Test ») sont écrites dans le ticket de l’envoi : les coller dans App Store Connect, sur le build.
+
+La voie de la CI n’est pas en service. Le tag `v*` lance le job `ios` de `build.yml`, qui signerait l’archive sans compte Xcode, avec un certificat `.p12` et un profil (signature manuelle), puis l’enverrait sur TestFlight avec une clé d’API App Store Connect. Ses six secrets ne sont pas posés (voir « Une fois pour toutes : les secrets de signature », dans « Publier une version ») : sur un tag, le job échoue dès le début, en nommant les secrets absents, sans retenir le brouillon des autres plateformes. Une fois les secrets posés, il enverra le build du tag suivant. Le relancer pour un tag dont le build est déjà parti du Mac échouerait : même numéro de build.
 
 Limites actuelles :
 
@@ -366,7 +405,7 @@ base64 -i ~/.alpaga/signature-android.p12 | gh secret set ANDROID_KEYSTORE --env
 security find-generic-password -s "Alpaga Android" -a signature -w | gh secret set ANDROID_KEYSTORE_PASSWORD --env versions -R SocialGouv-OpenSource/alpaga
 ```
 
-Le certificat « Apple Distribution » et le profil durent un an, le certificat Developer ID cinq ans. Il faut les refaire à l’échéance, ou quand l’app gagne une capacité, par exemple les notifications push. Sans ces secrets, les jobs `ios` et `android` d’un tag échouent avec un message qui le dit. Le job `macos`, lui, continue avec un avertissement : l’app est signée ad hoc sans le certificat Developer ID, et n’est pas notarisée sans la clé d’API. La publication de Windows et de Mac ne dépend d’aucun de ces secrets.
+Le certificat « Apple Distribution » et le profil durent un an, le certificat Developer ID cinq ans. Il faut les refaire à l’échéance, ou quand l’app gagne une capacité, par exemple les notifications push. Sans ces secrets, les jobs `ios` et `android` d’un tag échouent avec un message qui le dit. Le job `macos`, lui, continue avec un avertissement : l’app est signée ad hoc sans le certificat Developer ID, et n’est pas notarisée sans la clé d’API. La publication de Windows et de Mac ne dépend d’aucun de ces secrets. Aujourd’hui, seuls les deux secrets Android sont posés : l’app Mac est signée ad hoc, sans notarisation, et le build de TestFlight part du Mac (voir [TestFlight](#testflight)).
 
 ### À chaque version
 
@@ -410,7 +449,7 @@ Par exemple, pour la version 0.2.0 :
 
    Le workflow vérifie d’abord que le tag correspond à la version de `src-tauri/tauri.conf.json` ; sinon, il s’arrête avant de construire.
 
-3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows`, `macos` et `linux` construisent les installateurs, `macos` et `linux` les vérifient, puis `publication` les dépose dans le brouillon. Le job `ios` envoie l’app sur TestFlight, où elle apparaît après quelques minutes de traitement. Le job `android` construit l’APK signé, que `publication` dépose aussi dans le brouillon. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent : un APK manquant, par exemple faute de secrets, s’ajoute ainsi au brouillon une fois les secrets créés.
+3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows`, `macos` et `linux` construisent les installateurs, `macos` et `linux` les vérifient, puis `publication` les dépose dans le brouillon. Le job `ios` échoue tant que ses secrets ne sont pas posés : le build de TestFlight part alors du Mac (voir [TestFlight](#testflight)). Le job `android` construit l’APK signé, que `publication` dépose aussi dans le brouillon. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent : un APK manquant, par exemple faute de secrets, s’ajoute ainsi au brouillon une fois les secrets créés.
 
 4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs et l’APK du brouillon, et le build de TestFlight : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
 
