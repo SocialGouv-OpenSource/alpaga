@@ -1293,6 +1293,9 @@ impl MatrixService {
                         for diff in diffs {
                             diff.apply(&mut rooms);
                         }
+                        if !listed {
+                            tauri::async_runtime::spawn(self.clone().fetch_access_rules(client.clone()));
+                        }
                         listed = true;
                     }
                     None => break,
@@ -1556,7 +1559,7 @@ impl MatrixService {
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
-                external: access.get(&id).copied().flatten(),
+                external: local_access_rule(room).await.or_else(|| access.get(&id).copied()).flatten(),
                 name,
                 kind,
                 encrypted: room.encryption_state().is_encrypted(),
@@ -1738,6 +1741,26 @@ impl MatrixService {
         }
         self.rooms_refresh.notify_one();
         Ok(())
+    }
+
+    /// Règle d'accès de chaque salon rejoint, demandée dès la première liste
+    /// (#485) : l'étiquette EXT s'affiche sans ouvrir le salon. La liste du
+    /// SDK ne laisse pas ajouter cet état à la synchronisation.
+    async fn fetch_access_rules(self: Arc<Self>, client: Client) {
+        let rooms: Vec<Room> = {
+            let known = self.access_rules.lock().unwrap();
+            client.joined_rooms().into_iter().filter(|room| !known.contains_key(room.room_id().as_str())).collect()
+        };
+        futures_util::stream::iter(rooms)
+            .for_each_concurrent(4, |room| {
+                let this = self.clone();
+                async move {
+                    if local_access_rule(&room).await.is_none() {
+                        this.fetch_access_rule(room).await;
+                    }
+                }
+            })
+            .await;
     }
 
     /// Lit la règle d'accès Tchap d'un salon (externes autorisés ou non).
@@ -2272,7 +2295,7 @@ impl MatrixService {
             active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
             tauri::async_runtime::spawn(self.clone().refresh_threads(room.clone()));
             tauri::async_runtime::spawn(self.clone().open_pins(room.clone()));
-            if !self.access_rules.lock().unwrap().contains_key(&room_id) {
+            if !self.access_rules.lock().unwrap().contains_key(&room_id) && local_access_rule(&room).await.is_none() {
                 tauri::async_runtime::spawn(self.clone().fetch_access_rule(room));
             }
         }
@@ -2889,6 +2912,19 @@ fn find_direct(client: &Client, user: &UserId) -> Option<Room> {
         .get_dm_rooms(user)
         .filter(|room| matches!(room.active_members_count(), 0 | 2))
         .max_by_key(|room| room.recency_stamp())
+}
+
+/// Règle d'accès Tchap d'un salon d'après sa copie locale, que la
+/// synchronisation tient à jour : `Some(true)` si les externes sont admis,
+/// `None` si le SDK ne l'a pas encore reçue.
+async fn local_access_rule(room: &Room) -> Option<Option<bool>> {
+    use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
+    let content = match room.get_state_event(StateEventType::from(ACCESS_RULES_EVENT), "").await.ok()?? {
+        RawAnySyncOrStrippedState::Sync(raw) => raw.get_field::<serde_json::Value>("content"),
+        RawAnySyncOrStrippedState::Stripped(raw) => raw.get_field::<serde_json::Value>("content"),
+    }
+    .ok()??;
+    Some(content.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"))
 }
 
 /// Contenu de la règle d'accès Tchap d'un salon (`im.vector.room.access_rules`).
