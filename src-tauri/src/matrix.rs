@@ -2788,7 +2788,7 @@ impl MatrixService {
         // et le fil, comme le salon, reste non lu sur le serveur.
         let root = EventId::parse(&root)?;
         let Some(latest) = timeline.items().await.iter().rev().find_map(|item| {
-            let event = item.as_event()?;
+            let event = item.as_event().filter(|event| !event.content().is_redacted())?;
             let in_thread = matrix_sdk::serde_helpers::extract_thread_root(event.original_json()?)
                 .is_some_and(|thread| thread == root);
             in_thread.then(|| event.event_id().map(ToOwned::to_owned)).flatten()
