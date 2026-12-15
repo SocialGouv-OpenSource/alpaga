@@ -250,13 +250,10 @@ jobs:
             exit 1
           fi
 
-      # Celles du job « verifier » de checks.yml (libdbus, pour le trousseau du bureau, vient avec
-      # elles), et patchelf, que la documentation de Tauri demande pour l'AppImage.
+      # Celles du moteur, et patchelf, que la documentation de Tauri demande pour l'AppImage. Le
+      # script coupe et relance un téléchargement apt trop lent (#479).
       - name: Bibliothèques système de Tauri
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
+        run: outils/bibliotheques-tauri.sh patchelf
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
