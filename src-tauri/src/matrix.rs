@@ -146,8 +146,6 @@ const ROOM_LIMIT: usize = 5000;
 
 /// Événement d'état Tchap qui dit si les externes sont autorisés.
 const ACCESS_RULES_EVENT: &str = "im.vector.room.access_rules";
-/// Liste de la synchronisation qui apporte la règle d'accès des salons.
-const ACCESS_RULES_LIST: &str = "regles-d-acces";
 
 /// Au-delà de ce nombre de membres, la liste complète n'est pas chargée à
 /// l'ouverture d'un canal (elle peut peser des dizaines de mégaoctets) : seuls
@@ -570,17 +568,6 @@ impl MatrixService {
                 .await
                 .context("démarrage de la synchronisation")?,
         );
-        // Règle d'accès Tchap de chaque salon, avec la liste des salons (#485) :
-        // l'étiquette EXT s'affiche sans ouvrir le salon. La liste du SDK ne
-        // laisse pas choisir l'état demandé : une seconde liste, sans message,
-        // couvre les mêmes salons.
-        let access_list = matrix_sdk::SlidingSyncList::builder(ACCESS_RULES_LIST)
-            .sync_mode(matrix_sdk::SlidingSyncMode::new_selective().add_range(0..=ROOM_LIMIT as u32 - 1))
-            .timeline_limit(0)
-            .required_state(vec![(StateEventType::from(ACCESS_RULES_EVENT), String::new())]);
-        if let Err(e) = sync.room_list_service().sliding_sync().add_list(access_list).await {
-            tracing::warn!("règles d'accès absentes de la synchronisation : {e:#}");
-        }
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
         // Bannières : le SDK évalue chaque événement reçu avec les règles de
         // notification du compte (mentions, mots-clés, salons en sourdine).
@@ -1303,6 +1290,9 @@ impl MatrixService {
                         for diff in diffs {
                             diff.apply(&mut rooms);
                         }
+                        if !listed {
+                            tauri::async_runtime::spawn(self.clone().fetch_access_rules(client.clone()));
+                        }
                         listed = true;
                     }
                     None => break,
@@ -1748,6 +1738,26 @@ impl MatrixService {
         }
         self.rooms_refresh.notify_one();
         Ok(())
+    }
+
+    /// Règle d'accès de chaque salon rejoint, demandée dès la première liste
+    /// (#485) : l'étiquette EXT s'affiche sans ouvrir le salon. La liste du
+    /// SDK ne laisse pas ajouter cet état à la synchronisation.
+    async fn fetch_access_rules(self: Arc<Self>, client: Client) {
+        let rooms: Vec<Room> = {
+            let known = self.access_rules.lock().unwrap();
+            client.joined_rooms().into_iter().filter(|room| !known.contains_key(room.room_id().as_str())).collect()
+        };
+        futures_util::stream::iter(rooms)
+            .for_each_concurrent(4, |room| {
+                let this = self.clone();
+                async move {
+                    if local_access_rule(&room).await.is_none() {
+                        this.fetch_access_rule(room).await;
+                    }
+                }
+            })
+            .await;
     }
 
     /// Lit la règle d'accès Tchap d'un salon (externes autorisés ou non).
