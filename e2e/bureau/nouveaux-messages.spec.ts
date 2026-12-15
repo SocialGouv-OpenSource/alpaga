@@ -3,12 +3,21 @@
 // `?arrivees`, la démo fait écrire un collègue toutes les 4 secondes dans la conversation
 // ouverte ; l'horloge de Playwright, arrêtée, les fait arriver une à une. L'essai attend
 // chaque arrivée, et non un temps écoulé : il ne dépend ni de la vitesse de la machine,
-// ni de l'instant où l'horloge s'est arrêtée (#446). Animations réduites : le bouton
-// ramène en bas d'un coup, sans glissement à attendre.
+// ni de l'instant où l'horloge s'est arrêtée (#446). Ni de l'heure du lancement : le
+// bouton compte les messages des autres plus récents que le dernier vu en bas, et la démo
+// date les siens d'aujourd'hui, de 8 h 30 à 11 h 32. Avant 11 h 32, les plus tardifs
+// seraient encore à venir, et compteraient (#481) : l'horloge part donc d'un après-midi.
+// Animations réduites : le bouton ramène en bas d'un coup, sans glissement à attendre.
 import type { Locator, Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
 test.use({ reducedMotion: "reduce" });
+
+/**
+ * Le 15 décembre 2026 à 15 h, à l'heure de la machine, qui est aussi celle de la page :
+ * après le dernier message de la démo (11 h 32), et loin de minuit.
+ */
+const APRES_MIDI = new Date(2026, 11, 15, 15, 0);
 
 const avecArrivees = (depart: string) => `${depart}${depart.includes("?") ? "&" : "?"}arrivees`;
 const bouton = (zone: Locator) => zone.getByRole("button", { name: /^\d+ nouveaux? messages?$/ });
@@ -69,11 +78,11 @@ async function prochain(page: Page, zone: Locator) {
 }
 
 /**
- * Ouvre #migration-tchap, l'horloge arrêtée : la minuterie des arrivées part de l'arrêt,
- * et rien n'arrive avant le premier `prochain`.
+ * Ouvre #migration-tchap, l'horloge partie de `APRES_MIDI` puis arrêtée : la minuterie
+ * des arrivées part de l'arrêt, et rien n'arrive avant le premier `prochain`.
  */
 async function ouvrirCanal(page: Page, depart: string) {
-  await page.clock.install();
+  await page.clock.install({ time: APRES_MIDI });
   await ouvrirDemo(page, avecArrivees(depart));
   await arreter(page);
   await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^migration-tchap(,|$)/ }).click();
