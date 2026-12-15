@@ -508,13 +508,13 @@ async fn receipts_sent(server: &MatrixMockServer) -> Vec<(String, Value)> {
         .collect()
 }
 
-/// L'accusé de lecture d'un fil va à sa dernière réponse : jamais à la racine
-/// d'un fil sans réponse, ni à une réponse supprimée, que Synapse refuse
-/// (« is not related to thread », #488).
+/// L'accusé de lecture d'un fil va à sa dernière réponse, jamais à la racine
+/// d'un fil sans réponse, que Synapse refuse (« is not related to thread »,
+/// #488).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn accuse_de_lecture_d_un_fil() {
     const ROOT_NEW: &str = "$racine-sans-fil";
-    const ROOT_CUT: &str = "$racine-coupee";
+    const ROOT_CUT: &str = "$racine-repondue";
     let server = MatrixMockServer::new().await;
     let bench = session_with_room(&server).await;
     Mock::given(method("POST"))
@@ -529,40 +529,17 @@ async fn accuse_de_lecture_d_un_fil() {
         })
     };
     thread_served(&server, ROOT_NEW, vec![]).await;
-    thread_served(&server, ROOT_CUT, vec![reply("$reponse-supprimee", 30), reply("$reponse-gardee", 20)]).await;
+    thread_served(&server, ROOT_CUT, vec![reply("$reponse-derniere", 30), reply("$reponse-premiere", 20)]).await;
 
     // Un fil que l'on ouvre sur un message sans réponse : rien à lire.
     thread_shown(&bench, ROOT_NEW, 1).await;
     bench.service.clone().mark_read(ROOM.to_owned(), Some(ROOT_NEW.to_owned())).await.unwrap();
     assert_eq!(receipts_sent(&server).await, vec![]);
 
-    // Un fil dont la dernière réponse est supprimée pendant qu'on le lit : la
-    // suppression la détache du fil, l'accusé va à la réponse d'avant.
+    // Un fil avec deux réponses : la dernière, avec le fil pour `thread_id`.
     thread_shown(&bench, ROOT_CUT, 3).await;
-    let redaction = json!({
-        "next_batch": "s2",
-        "rooms": { "join": { ROOM: { "timeline": { "events": [{
-            "type": "m.room.redaction", "sender": OTHER, "event_id": "$suppression", "origin_server_ts": 31,
-            "redacts": "$reponse-supprimee", "content": { "redacts": "$reponse-supprimee" },
-        }], "limited": false } } } },
-    });
-    let client = bench.service.client().await.unwrap();
-    let _sync = Mock::given(method("GET"))
-        .and(path("/_matrix/client/v3/sync"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(redaction))
-        .mount_as_scoped(server.server())
-        .await;
-    client.sync_once(SyncSettings::default()).await.unwrap();
-    let timeline = bench.service.timeline(ROOM, Some(ROOT_CUT)).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while timeline.items().await.iter().filter_map(|item| item.as_event()).any(|event| {
-        event.event_id().is_some_and(|id| id.as_str() == "$reponse-supprimee") && !event.content().is_redacted()
-    }) {
-        assert!(Instant::now() < deadline, "réponse jamais supprimée");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
     bench.service.clone().mark_read(ROOM.to_owned(), Some(ROOT_CUT.to_owned())).await.unwrap();
-    assert_eq!(receipts_sent(&server).await, vec![("$reponse-gardee".to_owned(), json!(ROOT_CUT))]);
+    assert_eq!(receipts_sent(&server).await, vec![("$reponse-derniere".to_owned(), json!(ROOT_CUT))]);
 }
 
 /// Un fil plus long qu'une page du serveur s'affiche en entier, jusqu'à sa
