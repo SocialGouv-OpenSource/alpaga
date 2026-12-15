@@ -16,7 +16,7 @@ use matrix_sdk::{
         mocks::MatrixMockServer,
         wiremock::{
             Mock, MockGuard, ResponseTemplate,
-            matchers::{method, path, path_regex},
+            matchers::{method, path, path_regex, query_param, query_param_is_missing},
         },
     },
 };
@@ -459,4 +459,79 @@ async fn mes_fils_d_un_canal_en_sourdine() {
     let update = participated(&bench).await;
     assert_eq!(thread(&update, ROOT_UNREAD)["unread"], json!(false), "sourdine : {update:#}");
     assert_eq!(thread(&update, ROOT_MENTION)["unread"], json!(true), "mention : {update:#}");
+}
+
+/// Un fil plus long qu'une page du serveur s'affiche en entier, jusqu'à sa
+/// racine (#490, #392) : 120 réponses, servies 50 par 50.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fil_plus_long_qu_une_page() {
+    const ROOT_LONG: &str = "$racine-longue";
+    const REPLIES: usize = 120;
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_room(&server).await;
+    let reply = |i: usize| {
+        json!({
+            "type": "m.room.message", "sender": OTHER, "event_id": format!("$reponse-longue-{i}"),
+            "origin_server_ts": 100 + i, "room_id": ROOM,
+            "content": {
+                "msgtype": "m.text", "body": format!("Réponse {i}"),
+                "m.relates_to": { "rel_type": "m.thread", "event_id": ROOT_LONG },
+            },
+        })
+    };
+    // Du plus récent au plus ancien : 119 à 70, 69 à 20, puis 19 à 0.
+    let page = |from: usize, to: usize, next: Option<&str>| {
+        let chunk: Vec<Value> = (to..from).rev().map(reply).collect();
+        let mut body = json!({ "chunk": chunk });
+        if let Some(next) = next {
+            body["next_batch"] = json!(next);
+        }
+        ResponseTemplate::new(200).set_body_json(body)
+    };
+    let relations = r"/relations/";
+    Mock::given(method("GET"))
+        .and(path_regex(relations))
+        .and(query_param_is_missing("from"))
+        .respond_with(page(REPLIES, 70, Some("t1")))
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(relations))
+        .and(query_param("from", "t1"))
+        .respond_with(page(70, 20, Some("t2")))
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(relations))
+        .and(query_param("from", "t2"))
+        .respond_with(page(20, 0, None))
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(format!(r"/event/(%24|\$){}$", &ROOT_LONG[1..])))
+        .respond_with(ResponseTemplate::new(200).set_body_json(thread_root(
+            ROOT_LONG,
+            "Longue discussion",
+            REPLIES as u32,
+            "$reponse-longue-119",
+            OTHER,
+            219,
+        )))
+        .mount(server.server())
+        .await;
+
+    let timeline = bench.service.timeline(ROOM, Some(ROOT_LONG)).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let shown: Vec<String> =
+            timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
+        if shown.len() == REPLIES + 1 {
+            assert_eq!(shown[0], ROOT_LONG);
+            assert_eq!(shown[1], "$reponse-longue-0");
+            assert_eq!(shown[REPLIES], "$reponse-longue-119");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{} messages affichés sur {}", shown.len(), REPLIES + 1);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
