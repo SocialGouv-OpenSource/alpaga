@@ -167,6 +167,9 @@ const REACTION_SENDERS_SHOWN: usize = 50;
 /// Fils dont on demande le nombre de réponses au serveur à l'ouverture d'un
 /// canal (les plus actifs d'abord).
 const THREADS_FETCHED: u32 = 50;
+/// Pages de 50 messages chargées au plus à l'ouverture d'un fil : 2000
+/// réponses, bien au-delà des fils de Tchap.
+const THREAD_PAGES: usize = 40;
 
 /// Serveur d'identité de Tchap, celui du client web officiel (`config.json`) :
 /// il relie une adresse e-mail à un compte et envoie les invitations par e-mail.
@@ -2454,7 +2457,21 @@ impl MatrixService {
         let (mut items, stream) = timeline.subscribe().await;
         pin_mut!(stream);
         self.emit_timeline(&timeline, thread.as_deref(), &items);
-        if items.len() < 30 {
+        if thread.is_some() {
+            // Un fil se charge jusqu'à sa racine (#490, #392). Le SDK n'en
+            // donne qu'un morceau par appel : une page du serveur, ou un bloc
+            // de son cache, parfois limité aux réponses vues par la
+            // synchronisation. Et le panneau du fil ne demande pas la suite
+            // quand on remonte.
+            let timeline = timeline.clone();
+            tauri::async_runtime::spawn(async move {
+                for _ in 0..THREAD_PAGES {
+                    if !matches!(timeline.paginate_backwards(50).await, Ok(false)) {
+                        break;
+                    }
+                }
+            });
+        } else if items.len() < 30 {
             let timeline = timeline.clone();
             tauri::async_runtime::spawn(async move {
                 let _ = timeline.paginate_backwards(50).await;
