@@ -555,13 +555,9 @@ async fn accuse_de_lecture_d_un_fil() {
     client.sync_once(SyncSettings::default()).await.unwrap();
     let timeline = bench.service.timeline(ROOM, Some(ROOT_CUT)).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while timeline
-        .items()
-        .await
-        .iter()
-        .filter_map(|item| item.as_event())
-        .any(|event| event.event_id().is_some_and(|id| id.as_str() == "$reponse-supprimee") && !event.content().is_redacted())
-    {
+    while timeline.items().await.iter().filter_map(|item| item.as_event()).any(|event| {
+        event.event_id().is_some_and(|id| id.as_str() == "$reponse-supprimee") && !event.content().is_redacted()
+    }) {
         assert!(Instant::now() < deadline, "réponse jamais supprimée");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
