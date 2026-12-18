@@ -71,7 +71,7 @@ export function RoomIcon({ c, size = 34 }: { c: Channel; size?: number }) {
 
 function Row({ c }: { c: Channel }) {
   const external = useStore((s) => isExternal(s, c));
-  const { unread, count, dot } = rowState(c);
+  const { unread, count, mentions, dot } = rowState(c);
   const classes = ["m-row", unread ? "unread" : "read", c.lowPriority && "muted"].filter(Boolean).join(" ");
   return (
     <button
@@ -96,11 +96,14 @@ function Row({ c }: { c: Channel }) {
           EXT
         </span>
       )}
-      {count > 0 ? (
-        // Mentions, ou messages non lus d’une conversation privée (#491).
-        <span className="badge">{count > 99 ? "99+" : count}</span>
+      {mentions > 0 ? (
+        // Mentions, ou messages non lus d’une conversation privée (#491) : la pastille rouge.
+        <span className="badge">{mentions > 99 ? "99+" : mentions}</span>
+      ) : count > 0 ? (
+        // Non-lus sans mention : leur nombre, dans la pastille neutre du bureau.
+        <span className="badge neutral">{count > 99 ? "99+" : count}</span>
       ) : dot ? (
-        // Non-lus sans mention : un point, sans nombre. Le nom de la rangée dit déjà « non lu ».
+        // Le nom de la rangée dit déjà « non lu ».
         <span className="m-unread-dot" aria-hidden="true" />
       ) : null}
     </button>

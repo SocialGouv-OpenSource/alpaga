@@ -33,7 +33,7 @@ Serveur Tchap ──▶ moteur d’Alpaga, sur l’appareil ──▶ notificati
 
 ## Pastille de l’icône
 
-La pastille compte ce qui attend la personne (`badge_count`, #491) : les mentions, et les messages non lus des conversations privées, à deux ou à plusieurs, où chaque message compte comme une mention. Le réglage d’un canal passe avant : réglé sur « Tous les messages », il compte comme une conversation privée ; une conversation réglée sur « Mentions et mots-clés » compte comme un canal ; un canal coupé ne compte pas. La liste des salons montre le même nombre, salon par salon (`src/lib/unread.ts`).
+La pastille compte ce qui attend la personne (`badge_count`, #491) : les mentions, et les messages non lus des conversations privées, à deux ou à plusieurs, où chaque message compte comme une mention. Le réglage d’un canal passe avant : réglé sur « Tous les messages », il compte comme une conversation privée ; une conversation réglée sur « Mentions et mots-clés » compte comme un canal ; un canal coupé ne compte pas. La liste des salons montre le même nombre, salon par salon, dans sa pastille rouge (`src/lib/unread.ts`) ; la pastille grise des autres non-lus (#358) n’y compte pas.
 
 Le moteur refait ce compte à chaque changement de la liste des salons, donc seulement pendant qu’il se synchronise. Une déconnexion remet la pastille à zéro.
 

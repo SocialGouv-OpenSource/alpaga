@@ -224,7 +224,7 @@ Dans un canal :
 L’app pour iPhone et Android reprend les mêmes canaux, fils et messages directs, dans une interface faite pour le téléphone. Elle est en test.
 
 - **En bas, cinq onglets :** Canaux, Fils, Mentions, Rechercher et Compte.
-- **Messages non lus.** Au téléphone, la pastille rouge d’un canal compte les messages qui vous mentionnent ; celle d’une conversation privée, à deux ou à plusieurs, tous ses messages non lus. Un canal qui n’a que d’autres messages non lus s’affiche en gras, avec un simple point.
+- **Messages non lus.** Comme sur ordinateur, un canal non lu s’affiche en gras, avec le nombre de ses messages non lus dans une pastille grise. La pastille rouge passe avant : elle compte les messages qui vous mentionnent et, pour une conversation privée, à deux ou à plusieurs, tous ses messages non lus.
 - **Changer d’équipe.** Touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Dans la liste des équipes, la pastille de chaque équipe donne le total des mentions de ses canaux, et un point signale d’autres messages non lus. Sur l’image de l’équipe, elle signale ce qui attend dans les autres équipes.
 - **Agir sur un message.** Faites un appui long sur le message : réagir, répondre dans le fil, copier le texte, enregistrer, et pour vos messages, modifier ou supprimer. Avec un lecteur d’écran ou un clavier, le bouton « Plus d’actions », après le texte du message, ouvre les mêmes choix.
 - **Sur Android,** le bouton Retour ferme la page ouverte, puis met Alpaga en arrière-plan sans le fermer.
