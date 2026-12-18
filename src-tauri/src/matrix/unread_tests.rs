@@ -48,7 +48,7 @@ pub(super) async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) 
     client.sync_once(SyncSettings::default()).await.unwrap();
 }
 
-fn state(kind: &str, key: &str, sender: &str, id: &str, content: Value) -> Value {
+pub(super) fn state(kind: &str, key: &str, sender: &str, id: &str, content: Value) -> Value {
     json!({ "type": kind, "state_key": key, "sender": sender, "event_id": id, "origin_server_ts": 1, "content": content })
 }
 
