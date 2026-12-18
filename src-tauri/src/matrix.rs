@@ -121,6 +121,9 @@ mod receipts;
 #[cfg(test)]
 mod receipts_tests;
 #[cfg(test)]
+mod room_mention_tests;
+pub(crate) mod room_mentions;
+#[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;
 mod sending;
@@ -1513,6 +1516,8 @@ impl MatrixService {
             _ => Layout::read(&sections::Settings::new()),
         };
         let mut channels = Vec::new();
+        // Les règles du compte, pour les canaux où @room est ignoré (#500).
+        let ruleset = notification_settings.ruleset().await;
         for (order, item) in rooms.iter().enumerate() {
             let room: &Room = item;
             if room.is_space() {
@@ -1565,6 +1570,7 @@ impl MatrixService {
             let (threads, thread_mentions) = self.thread_unreads(client, room.room_id()).await;
             let notify =
                 notification_settings.get_user_defined_room_notification_mode(room.room_id()).await.map(notify_mode);
+            let ignore_room_mention = room_mentions::is_ignored(&ruleset, room.room_id());
             // Canal coupé : ni gras ni pastille, comme dans Element, sauf s'il
             // a été marqué non lu à la main. Les compteurs du serveur peuvent
             // dater d'avant le réglage.
@@ -1627,6 +1633,7 @@ impl MatrixService {
                 favourite: room.is_favourite(),
                 low_priority: room.is_low_priority(),
                 notify,
+                ignore_room_mention,
                 invited: room.state() == RoomState::Invited,
                 order: order as u32,
                 aliases: room
@@ -1742,15 +1749,45 @@ impl MatrixService {
     pub async fn set_notify_mode(&self, room_id: String, mode: Option<NotifyMode>) -> Result<()> {
         let settings = self.active.lock().await.as_ref().context("non connecté")?.notification_settings.clone();
         let room_id = RoomId::parse(&room_id).context("canal inconnu")?;
+        // Le SDK efface toutes les règles sur mesure du salon, celles d'un
+        // @room ignoré comprises (#500) : elles sont reposées ensuite, sauf en
+        // sourdine, où plus rien ne notifie.
+        let ignored = mode != Some(NotifyMode::Mute) && room_mentions::is_ignored(&settings.ruleset().await, &room_id);
         match mode {
             Some(mode) => settings.set_room_notification_mode(&room_id, room_notification_mode(mode)).await,
             None => settings.delete_user_defined_room_rules(&room_id).await,
         }
         .context("Tchap a refusé le réglage")?;
+        if ignored && !room_mentions::is_ignored(&settings.ruleset().await, &room_id) {
+            let own = self.client().await?.user_id().context("non connecté")?.to_owned();
+            let kept = room_mentions::ignore(&settings, &own, &room_id).await;
+            if kept.is_err() {
+                self.rooms_refresh.notify_one();
+            }
+            kept.context("Réglage enregistré, mais @room n’est plus ignoré dans ce canal")?;
+        }
         // Les règles gardées ici sont déjà à jour : la liste suit sans attendre
         // que la synchronisation les rapporte.
         self.rooms_refresh.notify_one();
         Ok(())
+    }
+
+    /// Ignorer @room dans ce canal, ou non (#500) : `room_mentions`.
+    pub async fn set_room_mention_ignored(&self, room_id: String, ignored: bool) -> Result<()> {
+        let settings = self.active.lock().await.as_ref().context("non connecté")?.notification_settings.clone();
+        let room_id = RoomId::parse(&room_id).context("canal inconnu")?;
+        let result = if !ignored {
+            room_mentions::notice(&settings, &room_id).await
+        } else if settings.get_user_defined_room_notification_mode(&room_id).await == Some(RoomNotificationMode::Mute) {
+            // Leurs règles passeraient avant celle de la sourdine.
+            Err(anyhow!("ce canal est en sourdine"))
+        } else {
+            let own = self.client().await?.user_id().context("non connecté")?.to_owned();
+            room_mentions::ignore(&settings, &own, &room_id).await
+        };
+        // Même après un refus : une des deux règles a pu passer.
+        self.rooms_refresh.notify_one();
+        result.context("Tchap a refusé le réglage")
     }
 
     /// Comme avec Element, un salon n'est qu'à une place : Favoris, Basse
