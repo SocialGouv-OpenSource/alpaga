@@ -26,10 +26,13 @@ import {
   openChannel,
   OTHER_TEAM,
   railTeams,
+  ROOM_MENTION,
+  roomMentionSaved,
   savedKey,
   sectionHome,
   sectionOrderOf,
   setNotifyMode,
+  setRoomMentionIgnored,
   teamLabel,
   toggleSaved,
   type State,
@@ -343,6 +346,38 @@ describe("mode démo", () => {
     expect(getState().spoken).toBe("Notifications de #incidents-prod : mentions et mots-clés");
     vi.advanceTimersByTime(6000);
     expect(getState().spoken).toBeNull();
+  });
+
+  it("ignorer @room (#500) : montré aussitôt, gardé d’un niveau à l’autre, perdu en sourdine où il est refusé", async () => {
+    await settle(enterDemo());
+    const incidents = () => getState().channels.find((c) => c.id === "incidents");
+    expect(incidents()?.ignoreRoomMention ?? false).toBe(false);
+
+    const ignoring = setRoomMentionIgnored("incidents", true);
+    // Sans attendre la réponse.
+    expect(incidents()).toMatchObject({ ignoreRoomMention: true, notify: null });
+    expect(await settle(ignoring)).toBeNull();
+    expect(getState().toast).toBeNull();
+    await settle(setNotifyMode("incidents", "all", true));
+    expect(incidents()).toMatchObject({ ignoreRoomMention: true, notify: "all" });
+
+    const muting = setNotifyMode("incidents", "mute", true);
+    expect(incidents()).toMatchObject({ ignoreRoomMention: false, notify: "mute" });
+    await settle(muting);
+    // En sourdine, le moteur refuse : le refus revient à l’appelant, sans message bref.
+    expect(await settle(setRoomMentionIgnored("incidents", true))).toBe(
+      "Réglage de @room impossible : ce canal est en sourdine",
+    );
+    expect(getState().toast).toBeNull();
+    expect(incidents()).toMatchObject({ ignoreRoomMention: false, notify: "mute" });
+    await settle(setNotifyMode("incidents", null, true));
+    expect(incidents()).toMatchObject({ ignoreRoomMention: false, notify: null });
+
+    const c = incidents();
+    if (!c) throw new Error("canal de démo introuvable");
+    expect(roomMentionSaved(c, true)).toBe("Notifications de #incidents-prod : mentions de tout le canal ignorées");
+    expect(roomMentionSaved(c, false)).toBe("Notifications de #incidents-prod : mentions de tout le canal rétablies");
+    expect(ROOM_MENTION.muted).toBe("Sans objet : le canal est en sourdine.");
   });
 
   it("supprime un message seulement après la confirmation", async () => {
