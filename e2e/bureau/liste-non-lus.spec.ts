@@ -1,7 +1,8 @@
 // Liste des salons (#358) : un salon non lu se repère d'un coup d'œil. Il est en gras, avec
-// le nombre de ses non-lus dans une pastille grise, ou la pastille rouge de ses mentions ; les
-// salons lus passent en retrait. Tout reste lisible, en clair comme en sombre. La démo
-// simule le nombre que donne le moteur (#366).
+// le nombre de ses non-lus dans une pastille grise, ou la pastille rouge de ses mentions, qui
+// passe avant ; une conversation privée y compte ses messages non lus, et une équipe le total
+// de ses canaux (#491). Les salons lus passent en retrait. Tout reste lisible, en clair comme
+// en sombre. La démo simule le nombre que donne le moteur (#366).
 import type { Locator, Page } from "@playwright/test";
 import { contrastesFaibles, expect, ouvrirDemo, test } from "../outils";
 
@@ -38,6 +39,18 @@ for (const theme of ["light", "dark"] as const) {
       await expect(produit.locator(".badge")).toHaveText("2");
       await expect(produit.locator(".badge.neutral, .srow-dot")).toHaveCount(0);
       expect(await fond(produit.locator(".badge"))).not.toBe(await fond(annonces.locator(".badge")));
+      // Conversation privée (#491) : ses messages non lus, dans la pastille rouge des mentions.
+      const prive = rangee(page, /^Marie Lefèvre, 1 non lu$/);
+      await expect(prive.locator(".badge")).toHaveText("1");
+      await expect(prive.locator(".badge.neutral, .srow-dot")).toHaveCount(0);
+      expect(await fond(prive.locator(".badge"))).toBe(await fond(produit.locator(".badge")));
+      // Équipe (#491) : le total des pastilles rouges de ses canaux (2 et 1), sans les
+      // conversations privées, qui ne sont dans aucune équipe.
+      const equipe = page
+        .getByRole("navigation", { name: "Équipes" })
+        .getByRole("button", { name: /^Direction du numérique, 3 mentions$/ });
+      await expect(equipe.locator(".badge")).toHaveText("3");
+      expect(await fond(equipe.locator(".badge"))).toBe(await fond(produit.locator(".badge")));
       // Lu : texte normal, d'une autre couleur, sans pastille.
       const lu = await style(cafe);
       expect(lu.graisse).toBe("400");

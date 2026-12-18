@@ -33,6 +33,7 @@ import {
   useStore,
 } from "../lib/store";
 import type { Channel, Section, Team } from "../lib/types";
+import { mentionCount } from "../lib/unread";
 import {
   IconArrowDown,
   IconArrowUp,
@@ -65,6 +66,9 @@ import {
 import { SuiteMenu } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon, useMenu } from "./ui";
 
+/** Nombre d'une pastille : « 99+ » au-delà, pour qu'elle garde sa taille. */
+const capped = (count: number) => (count > 99 ? "99+" : count);
+
 export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 // ---------------------------------------------------------------- équipes
@@ -81,7 +85,8 @@ export function TeamRail() {
       <div className="flex-list" role="list">
         {rail.map((t) => {
           const inside = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
-          const mentions = inside.reduce((n, c) => n + c.mentions, 0);
+          // Total des pastilles rouges de ses canaux (#491).
+          const mentions = inside.reduce((n, c) => n + mentionCount(c), 0);
           const unread = inside.some((c) => c.unread || c.invited);
           return (
             <div key={t.id} role="listitem">
@@ -97,7 +102,7 @@ export function TeamRail() {
                 {t.id === OTHER_TEAM ? <IconHome size={26} /> : initials(t.name)}
                 <AvatarImage avatar={t.avatar} />
                 {mentions > 0 ? (
-                  <span className="badge rail-badge">{mentions}</span>
+                  <span className="badge rail-badge">{capped(mentions)}</span>
                 ) : (
                   unread && <span className="rail-dot" aria-hidden="true" />
                 )}
@@ -361,6 +366,9 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   // point, même non lu. Seule la pastille rouge de ses mentions se montre.
   const quiet = c.notify === "mute" && !c.invited;
   const unread = !quiet && (c.unread || c.invited);
+  // Pastille rouge (#491) : les mentions ; dans une conversation privée, où chaque message
+  // compte comme une mention, les messages non lus. Elle passe avant la pastille neutre.
+  const mentions = c.invited ? c.mentions : mentionCount(c);
   const count = quiet || c.invited ? 0 : (c.unreadCount ?? 0);
   // Salon lu : en retrait, pour que les non-lus ressortent d'un coup d'œil (#358).
   const classes = [
@@ -408,11 +416,11 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
             EXT
           </span>
         )}
-        {c.mentions > 0 ? (
-          <span className="badge">{c.mentions}</span>
+        {mentions > 0 ? (
+          <span className="badge">{capped(mentions)}</span>
         ) : count > 0 ? (
           // Non-lus sans mention : leur nombre, dans une pastille neutre (#358).
-          <span className="badge neutral">{count > 99 ? "99+" : count}</span>
+          <span className="badge neutral">{capped(count)}</span>
         ) : (
           // Non lu sans nombre (réponses de fil seules, salon marqué non lu) : un point.
           // Le nom de la rangée dit déjà « non lu ».
@@ -747,7 +755,7 @@ export function Sidebar() {
   );
   // Sections déplaçables affichées ici, dans l’ordre : « Monter » et « Descendre » s’y repèrent.
   const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);
-  const mentionCount = channels.reduce((n, c) => n + c.mentions, 0);
+  const allMentions = channels.reduce((n, c) => n + c.mentions, 0);
   const freshThreads = useMemo(
     () => knownThreads(getState()).filter((t) => t.fresh).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -768,8 +776,8 @@ export function Sidebar() {
       key: "mentions",
       label: "Mentions",
       icon: <IconAt />,
-      count: mentionCount,
-      unread: plural(mentionCount, "non lue", "non lues"),
+      count: allMentions,
+      unread: plural(allMentions, "non lue", "non lues"),
       active: mentionsOpen,
       onClick: openMentions,
     },

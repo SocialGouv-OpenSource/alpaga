@@ -110,6 +110,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Notifications
 
 - [ ] Bureau, fenêtre fermée : un message direct du second compte affiche une bannière ; un clic ouvre la conversation ; la pastille de l’icône compte le message.
+- [ ] Bureau, liste des salons (#491) : trois messages du second compte dans une conversation privée, puis dans une conversation à plusieurs : la pastille rouge de la conversation dit 3, sans mention, et la pastille de l’icône compte ces messages. Une mention dans un canal non lu remplace sa pastille grise par la rouge ; dans la colonne des équipes, la pastille de son équipe donne le total des mentions de ses canaux.
 - [ ] Bureau : un message ordinaire du second compte dans un canal, sans mention, met un point. Mac : « • » sur l’icône du Dock, et l’alpaga à point dans la barre des menus, clair comme sombre. Windows : un point sur le bouton de la barre des tâches. Le point disparaît quand tout est lu. Avec le réglage « mentions et messages privés », rien ne s’affiche pour ces messages, comme avant.
 - [ ] Linux : la bannière joue le son du bureau ; l’icône de la zone de notification prend un point tant qu’un message attend.
 - [ ] Mac et téléphone : à la première connexion, le système demande une fois l’autorisation d’afficher les notifications.
