@@ -141,6 +141,13 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const ARRIVALS = typeof location !== "undefined" && new URLSearchParams(location.search).has("arrivees");
 const ARRIVAL_EVERY = 4000;
 
+/**
+ * `?refus-notifications` dans l'adresse (essais, maquettes) : Tchap refuse le réglage des
+ * notifications d'un canal, pour voir l'erreur de la fenêtre « Notifications de … » (#500).
+ */
+const NOTIFY_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-notifications");
+
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
   { id: "!atlas:demo", name: "Projet Atlas", avatar: "mxc://demo/atlas", memberCount: 34, canAddChannels: true },
@@ -1160,6 +1167,7 @@ export function createDemoBackend(): Backend {
       await pause(300);
       const c = channels.find((x) => x.id === roomId);
       if (!c) throw new Error("canal introuvable");
+      if (NOTIFY_REFUSED) throw new Error("Tchap ne répond pas.");
       c.notify = mode;
       later(emitRooms);
     },

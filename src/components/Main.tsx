@@ -36,6 +36,7 @@ import type { Channel, Person } from "../lib/types";
 import { Composer } from "./Composer";
 import {
   IconAlert,
+  IconBell,
   IconCheck,
   IconChevron,
   IconLink,
@@ -383,6 +384,18 @@ function ChannelMenu({ c }: { c: Channel }) {
                 {choice.label}
               </button>
             ))}
+            {/* Les quatre choix rapides restent ; la fenêtre les explique (#500). */}
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={pick(() => openModal("channel-notifications", c.id))}
+            >
+              <span className="menu-check">
+                <IconBell />
+              </span>
+              Préférences de notification…
+            </button>
           </div>
           <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("visio", c.id))}>

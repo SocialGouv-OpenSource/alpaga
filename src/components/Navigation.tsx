@@ -562,7 +562,7 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
       ref={ref}
       className="menu menu-pop"
       role="menu"
-      aria-label={`Ranger ${c.name}`}
+      aria-label={`Canal ${c.name}`}
       style={{ left: pos.left, top: pos.top }}
     >
       <div className="menu-label">Ranger dans</div>
@@ -593,6 +593,22 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
           <IconPlus />
         </span>
         Nouvelle section…
+      </button>
+      {/* Régler un canal sans l’ouvrir (#500). */}
+      <div className="menu-sep" />
+      <button
+        type="button"
+        role="menuitem"
+        className="menu-item"
+        onClick={() => {
+          onClose();
+          openModal("channel-notifications", c.id);
+        }}
+      >
+        <span className="menu-check">
+          <IconBell />
+        </span>
+        Notifications…
       </button>
     </div>
   );

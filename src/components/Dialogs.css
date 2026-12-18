@@ -228,6 +228,18 @@
 .choice input {
   margin: 3px 0 0;
 }
+/* Groupe de choix avec sa légende : « Me prévenir » (#500). */
+.choice-group {
+  margin: 0;
+  padding: 0;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.choice-group > legend {
+  padding: 0;
+}
 /* Option secondaire, sous un choix principal. */
 .choice.plain {
   border: none;
