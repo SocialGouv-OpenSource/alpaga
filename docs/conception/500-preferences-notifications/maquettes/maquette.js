@@ -117,13 +117,6 @@
           desc: "Chaque nouveau fil du canal rejoint « Mes fils ».",
           tag: "À confirmer",
         })}
-        </fieldset>
-        <fieldset class="m500-group"><legend class="label">Messages du canal</legend>
-        ${caseACocher({
-          titre: "Masquer les arrivées et les départs",
-          desc: "« … a rejoint le canal », « … a quitté le canal » ne s’affichent plus ici.",
-          tag: "À confirmer · hors ticket",
-        })}
         </fieldset>`;
     const note = e.appareilCoupe
       ? `<div class="note warn">${ic("clocheCoupee")}<span>Les notifications sont coupées sur ${appareil} : ce canal ne vous y préviendra pas. <button type="button" class="btn-link">Les rétablir…</button></span></div>`

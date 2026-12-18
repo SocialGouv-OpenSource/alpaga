@@ -1,6 +1,6 @@
 # Préférences de notification d’un canal (#500)
 
-Dossier de conception du ticket [#500](https://github.com/SocialGouv-OpenSource/alpaga/issues/500) : « Ajout de la gestion des préférences de notification comme sur Mattermost ». **Proposition à valider : rien n’est codé.** La capture Mattermost est dans le ticket.
+Dossier de conception du ticket [#500](https://github.com/SocialGouv-OpenSource/alpaga/issues/500) : « Ajout de la gestion des préférences de notification comme sur Mattermost ». **Proposition à valider : rien n’est codé.** La capture Mattermost est dans le ticket, avec la précision d’Adrien du 18 décembre sur les arrivées et les départs.
 
 ## En bref
 
@@ -9,7 +9,8 @@ Dossier de conception du ticket [#500](https://github.com/SocialGouv-OpenSource/
 - Bureau : une fenêtre « Notifications de #canal », ouverte par le menu du canal et par le clic droit sur sa rangée. Téléphone : la feuille « Notifications » d’aujourd’hui, complétée.
 - Lot 1, sans toucher au moteur : la fenêtre et la feuille, avec les quatre niveaux, leurs explications et l’état de l’appareil.
 - Lot 2, avec le moteur : « Ignorer les mentions de tout le canal (@room) », par une règle de notification sur mesure.
-- Hors #500, à confirmer : réglages différents sur bureau et téléphone, suivi des fils, son par canal, arrivées et départs. Tchap n’a pas d’équivalent propre aujourd’hui.
+- Décidé par Adrien : les lignes « a rejoint le canal » et « a quitté le canal » restent affichées et ne notifient jamais, sans réglage. C’est déjà le cas pour la bannière, le son et le nombre de non-lus ; deux cas échappent encore, par le compteur du serveur ([détail](#arrivées-départs-et-autres-événements-du-canal)).
+- Hors #500, à confirmer : réglages différents sur bureau et téléphone, suivi des fils, son par canal. Tchap n’a pas d’équivalent propre aujourd’hui.
 
 | Bureau | Téléphone |
 | --- | --- |
@@ -31,7 +32,34 @@ Dossier de conception du ticket [#500](https://github.com/SocialGouv-OpenSource/
 | **Desktop Notifications / Mobile Notifications** (réglages distincts, « mêmes réglages que le bureau » coché par défaut) | Le niveau du canal vaut partout. Bannières, son et aperçu se règlent par appareil, pour tous les canaux. | Les règles sont celles du compte, pas d’un appareil. | **Pas d’équivalent par canal.** Alpaga fait toujours « mêmes réglages que le bureau ». |
 | **Follow all threads in this channel** | « Fils de discussion → Tous les fils » montre les fils des canaux consultés. | Rien, même avec MSC4306. | **Pas d’équivalent.** À confirmer, non recommandé. |
 | Mots-clés (cités par « keywords only ») | Respectés, mais on ne les modifie que dans Tchap web. | Règles `content` ; le SDK sait les lire et les écrire (`enabled_keywords`, `add_keyword`). | **Faisable proprement.** Réglage du compte, donc dans « Notifications », pas par canal. Ticket à part. |
-| Commentaire de RealVidy : ignorer « un utilisateur rejoint / quitte le canal » | Ces lignes s’affichent dans le canal, mais ne déclenchent ni bannière ni annonce du lecteur d’écran. | Element a un réglage d’affichage, pas de notification. | **Hors ticket, à confirmer.** C’est de l’affichage. |
+| Commentaire de RealVidy : ignorer « un utilisateur rejoint / quitte le canal » | Les lignes s’affichent. Pas de bannière, pas de son, pas de nombre de non-lus. Le drapeau « non lu » peut s’allumer dans deux cas. | La règle `.m.rule.member_event` du serveur ne notifie pas, quel que soit le niveau du canal. | **Décidé : affichage gardé, jamais de notification, pas de réglage.** Deux écarts à corriger, voir ci-dessous. |
+
+### Arrivées, départs et autres événements du canal
+
+Décision d’Adrien (ticket, 18 décembre 2026) : « je veux garder l’affichage des arrivées et des départs, mais sans notification ». Règle fixe, sans case à cocher : ni bannière, ni son, ni push, ni non-lu, ni pastille, quel que soit le niveau du canal, « Tous les messages » compris.
+
+Ce que fait le code aujourd’hui, lu sans le modifier :
+
+| Signal | Arrivée, départ, invitation d’un tiers, retrait, bannissement | Où |
+| --- | --- | --- |
+| Ligne dans la conversation | Affichée : « a rejoint le canal », « a quitté le canal », « a été invité », « a été retiré du canal », « a été banni ». | `matrix.rs`, `MembershipChange` (vers la ligne 3320) |
+| Bannière et son, bureau et téléphone, y compris en arrière-plan | **Jamais.** `describe` ne connaît que les messages, les autocollants et les messages chiffrés ; tout autre événement arrête `on_notification`. | `notifications.rs:331` et `:695` |
+| Invitation qui me vise | Bannière, comme voulu : c’est la seule branche des événements d’état. | `notifications.rs`, branche `Stripped` |
+| Nombre de non-lus (pastille grise), point de l’icône de l’app | **Jamais.** Le compteur du SDK ne compte que les messages (`marks_as_unread`). | `matrix.rs:1576`, `notifications.rs:625` |
+| Pastille rouge des mentions | **Jamais** : ces événements ne portent pas de mention. | `matrix.rs:1577` |
+| Drapeau « non lu » : rangée en gras avec un point, point de l’équipe | **Possible, dans deux cas.** Il s’allume aussi quand le compteur du serveur (`notification_count`) dépasse zéro. | `matrix.rs:1568-1572` |
+| Nombre sur l’icône de l’app | **Possible, dans les mêmes cas**, pour un canal réglé sur « Tous les messages » ou un message direct : `badge_count` y compte 1 dès que le canal est « non lu ». | `notifications.rs:655` |
+| Push du téléphone | Sans objet aujourd’hui : pas de push, les notifications du téléphone sont les bannières ci-dessus (`docs/push.md`). Avec une passerelle, le serveur déciderait par les mêmes règles : mêmes deux cas. | |
+| Annonce du lecteur d’écran | Jamais (`docs/accessibilite/lecteurs-ecran.md`, étape 6). | |
+
+Les deux cas où le serveur compte un événement d’état, et où Alpaga montre alors un canal « non lu » :
+
+1. **Le compte a changé la règle `.m.rule.member_event`.** Par défaut elle ne notifie pas, et elle passe avant la règle du canal : une arrivée ne compte donc pas, même en « Tous les messages ». Element propose de la changer dans ses réglages de notification (à vérifier dans Tchap web) ; si c’est fait, chaque arrivée ou départ compte.
+2. **Canal réglé sur « Tous les messages », autre événement d’état.** La règle du canal vaut pour tout événement du salon. Aucune règle par défaut n’écarte un changement de nom, de sujet, d’avatar, de droits ou d’épinglés : le serveur le compte.
+
+Ces deux cas viennent de la lecture de la spécification Matrix et du code, pas d’un essai sur le serveur Tchap. Aucun essai d’Alpaga ne les couvre : `unread_tests.rs`, `notify_tests.rs` et `alerts_tests.rs` n’ont des événements d’état que dans l’état initial du salon, jamais comme événement reçu.
+
+**Les autres événements d’état : même règle.** Changement de nom, de sujet ou d’avatar du canal, changement de droits, épinglés, invitation d’un tiers : jamais de notification. Alpaga ne les affiche d’ailleurs pas dans la conversation, sauf l’invitation d’un tiers ; un canal en gras sans rien de nouveau à y lire serait un faux signal. L’invitation qui me vise continue de notifier. Un cas discutable : le remplacement d’un salon (`m.room.tombstone`), voir la question 8.
 
 ## 2. Proposition
 
@@ -41,6 +69,8 @@ Dossier de conception du ticket [#500](https://github.com/SocialGouv-OpenSource/
 2. **Sur cet ordinateur (ce téléphone), pour tous les canaux.** Bannières, son, aperçu, pastille : la fenêtre « Notifications » d’aujourd’hui, inchangée. La nouvelle fenêtre en montre l’état et y mène.
 
 Cela remplace les blocs « Desktop » et « Mobile » de Mattermost, que Tchap ne sait pas tenir par canal.
+
+Rien à l’écran pour les arrivées et les départs : la règle est fixe. « Tous les messages » veut dire les messages, pas les événements du canal.
 
 ### Bureau
 
@@ -137,6 +167,17 @@ Tout existe côté moteur : `set_notify_mode`, `notification_prefs`.
 
 Le libellé « Aucune » des menus rapides ne change pas. Seules la fenêtre et la feuille disent « Aucune : mettre en sourdine ».
 
+### Lot à part, moteur seul : les événements du canal ne notifient jamais
+
+Indépendant de la fenêtre ; peut partir avant.
+
+| Rôle | Travail | Fichiers |
+| --- | --- | --- |
+| Moteur | D’abord les essais qui manquent : une arrivée, un départ, un changement de nom et de sujet reçus dans un canal par défaut, en « Tous les messages » et en message direct, avec un `notification_count` du serveur à 1. Attendu : pas de bannière, `unread` faux, pastille de l’app inchangée. Puis la correction du drapeau « non lu ». | `src-tauri/src/matrix.rs` (vers 1568), `matrix/unread_tests.rs`, `matrix/alerts_tests.rs`, `notifications.rs` (`badge_count`) |
+| Bureau, téléphone | Rien : ils affichent ce que le moteur envoie. | |
+
+Point d’attention pour la correction : le compteur du serveur sert aujourd’hui à voir les messages pas encore reçus et les réponses des fils (#366). On ne peut pas simplement l’ignorer.
+
 ### Lot 2 : ignorer @room
 
 | Rôle | Travail | Fichiers |
@@ -158,9 +199,11 @@ Repli si l’essai déçoit : l’interrupteur d’Element pour tout le compte (
 
 ### Hors #500 : options à confirmer
 
-Dessinées dans l’état 6 de la planche du bureau, avec l’étiquette « À confirmer ». Chacune a sa question ci-dessous.
+Les deux options sur les fils sont dessinées dans l’état 6 de la planche du bureau, avec l’étiquette « À confirmer » : voir la question 5. Les questions 4 et 6 couvrent les réglages par appareil et le son.
 
 ## 4. Questions pour Adrien
+
+Déjà tranché (18 décembre 2026) : les arrivées et les départs restent affichés et ne notifient jamais, sans réglage.
 
 | | Question | Recommandation |
 | --- | --- | --- |
@@ -170,6 +213,8 @@ Dessinées dans l’état 6 de la planche du bureau, avec l’étiquette « À c
 | 4 | Des réglages différents sur bureau et téléphone pour un même canal ? | **Non.** Tchap ne le permet pas ; ce serait un réglage local, absent de Tchap web, et faux le jour où le push passe par le serveur. |
 | 5 | Prévenir des réponses dans les fils où j’ai participé ? Suivre tous les fils d’un canal ? | **Pas dans #500.** Aujourd’hui ce ne serait possible que par appareil. À reprendre dans un ticket à part, quand Tchap activera le suivi des fils (MSC4306). |
 | 6 | Un son par canal, ou le choix du son ? | **Non.** Le son reste un réglage de l’appareil. Le choix du son serait un ticket à part. |
-| 7 | La demande de RealVidy : masquer les arrivées et les départs ? | **Hors #500.** Ces lignes ne notifient déjà pas. Si on les masque, c’est un réglage d’affichage, plutôt général (« Apparence ») que par canal. |
-| 8 | Un éditeur de mots-clés dans Alpaga ? | **Oui, dans un ticket à part**, dans la fenêtre « Notifications » : c’est un réglage du compte, pas d’un canal. |
-| 9 | Téléphone : la feuille reste ouverte après un choix, avec « Fermer » ? Aujourd’hui un choix la ferme. | **Oui**, dès qu’elle porte plus d’un réglage. Si le lot 2 ne se fait pas, on peut garder le comportement d’aujourd’hui. |
+| 7 | D’après le code, un canal en « Tous les messages » passe en « non lu » pour un changement de nom, de sujet ou d’avatar. J’applique la règle des arrivées et départs à tous les événements d’état : d’accord ? | **Oui.** Alpaga n’affiche pas ces changements dans la conversation : le canal serait en gras sans rien à lire. |
+| 8 | Remplacement d’un salon (`m.room.tombstone`) : le serveur le marque comme une mention, donc pastille rouge, sans bannière. Le garder ? | **Oui, seule exception.** C’est rare, et il faut alors changer de salon. À revoir si Alpaga affiche un jour ce remplacement. |
+| 9 | Si la règle des arrivées et départs a été activée dans Tchap web, Alpaga l’ignore-t-il ? | **Oui.** La règle fixe d’Alpaga passe avant ; Tchap web garde son réglage. |
+| 10 | Un éditeur de mots-clés dans Alpaga ? | **Oui, dans un ticket à part**, dans la fenêtre « Notifications » : c’est un réglage du compte, pas d’un canal. |
+| 11 | Téléphone : la feuille reste ouverte après un choix, avec « Fermer » ? Aujourd’hui un choix la ferme. | **Oui**, dès qu’elle porte plus d’un réglage. Si le lot 2 ne se fait pas, on peut garder le comportement d’aujourd’hui. |
