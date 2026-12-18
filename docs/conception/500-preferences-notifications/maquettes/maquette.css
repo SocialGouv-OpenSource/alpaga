@@ -1,0 +1,194 @@
+/* Maquette du ticket #500. Deux parties :
+   1. les quelques styles nouveaux que la proposition demande (préfixe m500-),
+      écrits avec les variables de l'app ;
+   2. la mise en page des planches (préfixe planche-), qui ne sert qu'ici. */
+
+/* ---------------------------------------------------------------- 1. nouveau */
+
+/* Groupe de choix avec sa légende, comme « Pastille de l’icône d’Alpaga ». */
+.m500-group {
+  margin: 0;
+  padding: 0;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.m500-group > legend {
+  padding: 0;
+}
+/* Option qui attend une décision de produit. */
+.m500-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--warn-line);
+  border-radius: 4px;
+  background: var(--warn-bg);
+  color: var(--warn-chip-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+/* Entrée ajoutée à un menu ou à une feuille qui existe : seulement sur les planches. */
+.planche .m500-nouveau {
+  outline: 2px dashed var(--accent-line);
+  outline-offset: -2px;
+}
+
+/* Téléphone : rangée de feuille sur deux lignes, et séparateur. */
+.m-sheet-item.m500-deux {
+  height: auto;
+  min-height: 50px;
+  padding-block: 7px;
+}
+.m500-sous {
+  display: block;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.3;
+}
+.m500-sep {
+  height: 1px;
+  margin: 6px 12px;
+  background: var(--line);
+}
+.m-sheet-value.m500-alerte {
+  color: var(--warn-chip-text);
+  font-weight: 600;
+}
+.m-sheet-item[aria-disabled="true"] > * {
+  opacity: 0.5;
+}
+/* Interrupteur : 3:1 entre la piste et le fond dans ses deux états (RGAA 3.3). */
+.m500-bascule {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background: var(--field-edge);
+}
+.m500-bascule::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s;
+}
+[aria-checked="true"] > .m500-bascule {
+  background: var(--primary);
+}
+[aria-checked="true"] > .m500-bascule::after {
+  transform: translateX(18px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .m500-bascule::after {
+    transition: none;
+  }
+}
+
+/* ---------------------------------------------------------------- 2. planches */
+
+html:has(> body.planche) {
+  background: var(--side);
+}
+body.planche {
+  margin: 0;
+  padding: 24px 28px 48px;
+  background: var(--side);
+}
+.planche-tete {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.planche-tete h1 {
+  margin: 0;
+  font-size: 20px;
+}
+.planche-tete p {
+  flex: 1;
+  margin: 0;
+  color: var(--muted);
+}
+.planche-grille {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  gap: 28px 32px;
+  align-items: start;
+}
+.planche-etat {
+  margin: 0;
+}
+.planche-etat > figcaption {
+  margin-bottom: 8px;
+  max-width: 560px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.planche-etat > figcaption strong {
+  display: block;
+  font-size: 14px;
+  color: var(--text);
+}
+/* Sur la planche, fenêtres, menus et feuilles restent dans leur case. */
+.planche .overlay {
+  position: static;
+  padding: 0;
+  background: none;
+  overflow: visible;
+}
+.planche .dialog {
+  box-shadow: 0 6px 24px rgba(15, 22, 36, 0.16);
+}
+.planche .menu {
+  position: static;
+}
+.planche-menus {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+}
+
+/* Téléphone : un cadre de 393 × 760, la conversation estompée derrière la feuille. */
+.planche-telephone {
+  position: relative;
+  width: 393px;
+  height: 760px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background: var(--bg);
+}
+.planche-telephone .m-sheet-backdrop {
+  position: absolute;
+  height: 100%;
+  animation: none;
+}
+.planche-telephone .m-sheet {
+  animation: none;
+}
+.planche-fond {
+  padding: 18px 16px;
+  color: var(--muted);
+  font-size: 16px;
+}
+.planche-fond b {
+  display: block;
+  color: var(--text);
+  font-size: 18px;
+}
+html.mobile .planche-grille {
+  grid-template-columns: repeat(3, max-content);
+}
+html.mobile .planche-etat > figcaption {
+  max-width: 393px;
+}

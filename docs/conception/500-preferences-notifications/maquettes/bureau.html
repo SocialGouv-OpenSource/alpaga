@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>#500 – Préférences de notification d’un canal – bureau</title>
+    <!-- Les styles de l'app, tels quels. La police Inter vient de node_modules (après `npm ci`) ;
+         sans elle, la planche s'affiche dans la police du système. -->
+    <link rel="stylesheet" href="../../../../node_modules/@fontsource-variable/inter/index.css" />
+    <link rel="stylesheet" href="../../../../src/styles.css" />
+    <link rel="stylesheet" href="../../../../src/components/index.css" />
+    <link rel="stylesheet" href="maquette.css" />
+    <script src="maquette.js"></script>
+  </head>
+  <body class="planche">
+    <header class="planche-tete">
+      <h1>#500 · Préférences de notification d’un canal · bureau</h1>
+      <p>Maquette : rien n’est branché. Les entrées en pointillé sont nouvelles.</p>
+      <button type="button" class="btn btn-secondary" data-bascule-theme>Clair / sombre</button>
+    </header>
+    <main class="planche-grille">
+      <figure class="planche-etat" id="entrees">
+        <figcaption>
+          <strong>0. Où on l’ouvre</strong>
+          Le menu du titre du canal garde ses quatre choix rapides et gagne « Préférences de notification… ». Le menu
+          d’une rangée de la barre latérale (clic droit, touche Menu) gagne « Notifications… ».
+        </figcaption>
+        <div class="planche-menus">
+          <div data-maquette="menuCanal"></div>
+          <div data-maquette="menuRangee"></div>
+        </div>
+      </figure>
+      <figure class="planche-etat" id="defaut">
+        <figcaption>
+          <strong>1. Par défaut, canal public</strong>
+          Ce que voit quelqu’un qui n’a rien réglé.
+        </figcaption>
+        <div data-maquette="fenetre:defaut"></div>
+      </figure>
+      <figure class="planche-etat" id="room">
+        <figcaption>
+          <strong>2. Tous les messages, @room ignoré, ordinateur muet</strong>
+          Le canal prévient à chaque message, mais les notifications sont coupées sur cet ordinateur : la note passe en
+          alerte et propose de les rétablir.
+        </figcaption>
+        <div data-maquette="fenetre:room"></div>
+      </figure>
+      <figure class="planche-etat" id="sourdine">
+        <figcaption>
+          <strong>3. Sourdine, canal privé</strong>
+          Un canal privé a les mêmes réglages qu’un canal public. En sourdine, la case @room n’a plus d’objet : elle est
+          inactive et dit pourquoi.
+        </figcaption>
+        <div data-maquette="fenetre:sourdine"></div>
+      </figure>
+      <figure class="planche-etat" id="direct">
+        <figcaption>
+          <strong>4. Message direct</strong>
+          Pas de case @room : on ne mentionne pas « tout le canal » dans un message direct. « Par défaut » y vaut « Tous
+          les messages ».
+        </figcaption>
+        <div data-maquette="fenetre:direct"></div>
+      </figure>
+      <figure class="planche-etat" id="erreur">
+        <figcaption>
+          <strong>5. Refus du serveur</strong>
+          Le choix revient à sa valeur précédente et l’erreur s’affiche dans la fenêtre, annoncée par le lecteur d’écran.
+        </figcaption>
+        <div data-maquette="fenetre:erreur"></div>
+      </figure>
+      <figure class="planche-etat" id="options">
+        <figcaption>
+          <strong>6. Options à confirmer</strong>
+          Ce que la capture Mattermost ou le commentaire du ticket demandent et que Tchap ne sait pas faire proprement
+          aujourd’hui. Hors du premier lot ; voir les questions du README.
+        </figcaption>
+        <div data-maquette="fenetre:options"></div>
+      </figure>
+    </main>
+  </body>
+</html>

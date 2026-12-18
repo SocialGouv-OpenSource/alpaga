@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr" class="mobile">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>#500 – Préférences de notification d’un canal – téléphone</title>
+    <!-- Les styles de l'app, tels quels. La police Inter vient de node_modules (après `npm ci`) ;
+         sans elle, la planche s'affiche dans la police du système. -->
+    <link rel="stylesheet" href="../../../../node_modules/@fontsource-variable/inter/index.css" />
+    <link rel="stylesheet" href="../../../../src/styles.css" />
+    <link rel="stylesheet" href="../../../../src/components/index.css" />
+    <link rel="stylesheet" href="../../../../src/mobile/mobile.css" />
+    <link rel="stylesheet" href="maquette.css" />
+    <script src="maquette.js"></script>
+  </head>
+  <body class="planche">
+    <header class="planche-tete">
+      <h1>#500 · Préférences de notification d’un canal · téléphone</h1>
+      <p>Maquette : rien n’est branché. L’entrée en pointillé existe déjà, sa destination change.</p>
+      <button type="button" class="btn btn-secondary" data-bascule-theme>Clair / sombre</button>
+    </header>
+    <main class="planche-grille">
+      <figure class="planche-etat" id="entree">
+        <figcaption>
+          <strong>0. Où on l’ouvre</strong>
+          La feuille « Options du canal » (titre du canal, ou appui long dans la liste), rangée « Notifications ».
+        </figcaption>
+        <div class="planche-telephone">
+          <div class="planche-fond"><b>#général</b>186 membres</div>
+          <div data-maquette="feuilleCanal"></div>
+        </div>
+      </figure>
+      <figure class="planche-etat" id="defaut">
+        <figcaption>
+          <strong>1. Par défaut, canal public</strong>
+          La feuille reste ouverte après un choix ; « Fermer » la referme.
+        </figcaption>
+        <div class="planche-telephone">
+          <div class="planche-fond"><b>#général</b>186 membres</div>
+          <div data-maquette="feuille:defaut"></div>
+        </div>
+      </figure>
+      <figure class="planche-etat" id="room">
+        <figcaption>
+          <strong>2. Tous les messages, @room ignoré, téléphone muet</strong>
+          La dernière rangée dit « Coupées » et mène aux notifications du téléphone.
+        </figcaption>
+        <div class="planche-telephone">
+          <div class="planche-fond"><b>#général</b>186 membres</div>
+          <div data-maquette="feuille:room"></div>
+        </div>
+      </figure>
+      <figure class="planche-etat" id="sourdine">
+        <figcaption>
+          <strong>3. Sourdine, canal privé</strong>
+          L’interrupteur @room est inactif et dit pourquoi.
+        </figcaption>
+        <div class="planche-telephone">
+          <div class="planche-fond"><b>#équipe-produit</b>12 membres</div>
+          <div data-maquette="feuille:sourdine"></div>
+        </div>
+      </figure>
+      <figure class="planche-etat" id="direct">
+        <figcaption>
+          <strong>4. Message direct</strong>
+          Sans l’interrupteur @room.
+        </figcaption>
+        <div class="planche-telephone">
+          <div class="planche-fond"><b>Marie Lefèvre</b>Message direct</div>
+          <div data-maquette="feuille:direct"></div>
+        </div>
+      </figure>
+    </main>
+  </body>
+</html>
