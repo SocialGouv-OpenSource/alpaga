@@ -250,6 +250,9 @@ pub struct MatrixService {
     /// Demande de recalcul de la liste des salons sans changement de la liste
     /// elle-même (sections modifiées dans les réglages du compte).
     rooms_refresh: Arc<Notify>,
+    /// Un changement des règles de notification d'un canal à la fois : le
+    /// niveau et « ignorer @room » se lisent l'un l'autre (#500).
+    rule_changes: AsyncMutex<()>,
     /// Une modification des sections à la fois : chacune relit les réglages
     /// que la précédente a écrits.
     section_writes: AsyncMutex<()>,
@@ -323,6 +326,7 @@ impl MatrixService {
             rooms: StdMutex::new(RoomsUpdate::default()),
             badge: watch::Sender::new(notifications::Unread::default()),
             rooms_refresh: Arc::new(Notify::new()),
+            rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
@@ -1733,6 +1737,7 @@ impl MatrixService {
     pub async fn set_notify_mode(&self, room_id: String, mode: Option<NotifyMode>) -> Result<()> {
         let settings = self.active.lock().await.as_ref().context("non connecté")?.notification_settings.clone();
         let room_id = RoomId::parse(&room_id).context("canal inconnu")?;
+        let _one_at_a_time = self.rule_changes.lock().await;
         // Le SDK efface toutes les règles sur mesure du salon, celles d'un
         // @room ignoré comprises (#500) : elles sont reposées ensuite, sauf en
         // sourdine, où plus rien ne notifie.
@@ -1760,6 +1765,7 @@ impl MatrixService {
     pub async fn set_room_mention_ignored(&self, room_id: String, ignored: bool) -> Result<()> {
         let settings = self.active.lock().await.as_ref().context("non connecté")?.notification_settings.clone();
         let room_id = RoomId::parse(&room_id).context("canal inconnu")?;
+        let _one_at_a_time = self.rule_changes.lock().await;
         let result = if !ignored {
             room_mentions::notice(&settings, &room_id).await
         } else if settings.get_user_defined_room_notification_mode(&room_id).await == Some(RoomNotificationMode::Mute) {

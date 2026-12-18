@@ -1,5 +1,5 @@
-// « Notifications de #canal » (#500, lot 1) : la fenêtre qui explique les quatre niveaux de
-// notification d'un canal. Elle s'ouvre par le menu du titre du canal, ou par le menu d'une
+// « Notifications de #canal » (#500) : la fenêtre qui explique les quatre niveaux de
+// notification d'un canal, et où l'on ignore les mentions de tout le canal (@room). Elle s'ouvre par le menu du titre du canal, ou par le menu d'une
 // rangée de la colonne de gauche, sans ouvrir le canal. Chaque choix part aussitôt ; aux
 // flèches, seul le niveau où l'on s'arrête est envoyé. La note du bas dit ce que fait cet
 // ordinateur et mène à ses réglages.
@@ -11,6 +11,12 @@ const titreDuCanal = (page: Page, nom: string) => page.getByRole("main").getByRo
 const niveau = (fenetre: Locator, nom: string) => fenetre.getByRole("radio", { name: nom, exact: true });
 /** Région d'état de l'app : ce qui s'y écrit est dit par les lecteurs d'écran. */
 const etat = (page: Page) => page.locator('.live-region[role="status"]');
+
+/** La case « ignorer @room » de la fenêtre. */
+const sansRoom = (fenetre: Locator) =>
+  fenetre.getByRole("checkbox", { name: "Ignorer les mentions de tout le canal (@room)", exact: true });
+const SANS_ROOM =
+  "Un message adressé à tout le canal compte comme un message ordinaire. Les mentions de votre nom vous préviennent toujours.";
 
 const NIVEAUX = ["Par défaut", "Tous les messages", "Mentions et mots-clés", "Aucune : mettre en sourdine"];
 
@@ -70,13 +76,18 @@ test("menu du titre du canal : les quatre choix rapides restent, la fenêtre s'o
     "Ni notification ni non-lu : le canal passe en retrait dans la liste. Une mention de votre nom garde sa pastille rouge.",
   );
   await expect(fenetre.getByText("Chaque choix est enregistré aussitôt.")).toBeVisible();
-  // Lot 1 : pas encore de case @room.
-  await expect(fenetre.getByRole("checkbox")).toHaveCount(0);
+  // La case @room, hors du groupe, avec son explication pour description.
+  await expect(fenetre.getByRole("checkbox")).toHaveCount(1);
+  await expect(sansRoom(fenetre)).not.toBeChecked();
+  await expect(sansRoom(fenetre)).toHaveAccessibleDescription(SANS_ROOM);
 
-  // Ordre de Tab : Fermer, le groupe (un seul arrêt), le lien de la note, Terminé, puis retour.
+  // Ordre de Tab : Fermer, le groupe (un seul arrêt), la case @room, le lien de la note,
+  // Terminé, puis retour.
   await expect(fenetre.getByRole("button", { name: "Fermer" })).toBeFocused();
   await page.keyboard.press(suivant);
   await expect(niveau(fenetre, "Par défaut")).toBeFocused();
+  await page.keyboard.press(suivant);
+  await expect(sansRoom(fenetre)).toBeFocused();
   await page.keyboard.press(suivant);
   await expect(fenetre.getByRole("button", { name: "Notifications de cet ordinateur…" })).toBeFocused();
   await page.keyboard.press(suivant);
@@ -192,6 +203,73 @@ test("message direct : « conversation », et « Par défaut » y vaut tous les 
     "Ni notification ni non-lu : la conversation passe en retrait dans la liste.",
   );
   await expect(fenetre.getByRole("checkbox")).toHaveCount(0);
+});
+
+test("ignorer @room : enregistré aussitôt, gardé d'un niveau à l'autre, sans objet en sourdine", async ({
+  page,
+  depart,
+  suivant,
+}) => {
+  await ouvrirDemo(page, depart);
+  let fenetre = await parLeTitre(page, "#général");
+  // Au clavier : Espace coche la case.
+  await niveau(fenetre, "Par défaut").focus();
+  await page.keyboard.press(suivant);
+  await expect(sansRoom(fenetre)).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(sansRoom(fenetre)).toBeChecked();
+  await expect(etat(page)).toHaveText("Notifications de #général : mentions de tout le canal ignorées");
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await expect(sansRoom(fenetre)).toBeFocused();
+
+  // Un autre niveau : la case reste cochée.
+  await niveau(fenetre, "Tous les messages").check();
+  await expect(etat(page)).toHaveText("Notifications de #général : tous les messages");
+  await expect(sansRoom(fenetre)).toBeChecked();
+  // Le réglage est celui du canal : il se retrouve à la réouverture.
+  await fenetre.getByRole("button", { name: "Terminé" }).click();
+  fenetre = await parLeTitre(page, "#général");
+  await expect(niveau(fenetre, "Tous les messages")).toBeChecked();
+  await expect(sansRoom(fenetre)).toBeChecked();
+
+  // En sourdine : sans objet. La case est décochée et inactive, mais reste atteignable au
+  // clavier, et dit pourquoi.
+  await niveau(fenetre, "Aucune : mettre en sourdine").check();
+  await expect(sansRoom(fenetre)).not.toBeChecked();
+  await expect(sansRoom(fenetre)).toHaveAttribute("aria-disabled", "true");
+  await expect(sansRoom(fenetre)).toHaveJSProperty("disabled", false);
+  await expect(sansRoom(fenetre)).toHaveAccessibleDescription("Sans objet : le canal est en sourdine.");
+  await sansRoom(fenetre).focus();
+  await page.keyboard.press("Space");
+  await expect(sansRoom(fenetre)).not.toBeChecked();
+  await expect(fenetre.getByRole("alert")).toHaveCount(0);
+
+  // La sourdine levée, la case redevient active, décochée : le réglage ne lui survit pas.
+  await niveau(fenetre, "Par défaut").check();
+  await expect(sansRoom(fenetre)).not.toHaveAttribute("aria-disabled");
+  await expect(sansRoom(fenetre)).toHaveAccessibleDescription(SANS_ROOM);
+  await expect(etat(page)).toHaveText("Notifications de #général : par défaut");
+  await expect(sansRoom(fenetre)).not.toBeChecked();
+
+  // Recochée, puis décochée.
+  await sansRoom(fenetre).check();
+  await expect(etat(page)).toHaveText("Notifications de #général : mentions de tout le canal ignorées");
+  await sansRoom(fenetre).uncheck();
+  await expect(etat(page)).toHaveText("Notifications de #général : mentions de tout le canal rétablies");
+});
+
+test("ignorer @room, refus de Tchap : la case revient, l'erreur s'affiche dans la fenêtre", async ({ page, depart }) => {
+  await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}refus-notifications`);
+  const fenetre = await parLeTitre(page, "#général");
+  await sansRoom(fenetre).focus();
+  await page.keyboard.press("Space");
+  await expect(fenetre.getByRole("alert")).toHaveText(
+    "Réglage de @room impossible : Tchap ne répond pas. Votre choix précédent est conservé.",
+  );
+  await expect(sansRoom(fenetre)).not.toBeChecked();
+  await expect(sansRoom(fenetre)).toBeFocused();
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await expect(etat(page)).toHaveText("");
 });
 
 test("refus de Tchap : le choix revient, l'erreur s'affiche dans la fenêtre, le focus ne bouge pas", async ({

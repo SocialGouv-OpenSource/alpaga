@@ -177,6 +177,8 @@ Les messages qui vous concernent suivent les règles de votre compte Tchap : mes
 
 Sur ordinateur, « Préférences de notification… », dans le même menu, ouvre la fenêtre « Notifications de #canal » : elle explique chaque choix, et rappelle si les notifications sont activées sur cet ordinateur. Pour régler un canal sans l’ouvrir, faites un clic droit sur son nom dans la liste, puis « Notifications… ».
 
+Dans cette fenêtre, « Ignorer les mentions de tout le canal (@room) » fait d’un message adressé à tout le canal un message ordinaire : il ne compte plus comme une mention. Les mentions de votre nom vous préviennent toujours. Ce choix vaut aussi dans Tchap web et sur votre téléphone ; mettre le canal en sourdine l’efface.
+
 **Sur Mac et sur le téléphone**, le système vous demande une fois d’autoriser les notifications d’Alpaga. Toucher ou cliquer une notification ouvre Alpaga ; sur ordinateur, directement sur le canal du message.
 
 **Quand vous fermez la fenêtre**, Alpaga reste ouvert pour vous prévenir :

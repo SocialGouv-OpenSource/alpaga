@@ -1169,6 +1169,17 @@ export function createDemoBackend(): Backend {
       if (!c) throw new Error("canal introuvable");
       if (NOTIFY_REFUSED) throw new Error("Tchap ne répond pas.");
       c.notify = mode;
+      // Comme le moteur : le réglage de @room ne survit pas à une sourdine.
+      if (mode === "mute") c.ignoreRoomMention = false;
+      later(emitRooms);
+    },
+    setRoomMentionIgnored: async (roomId, ignored) => {
+      await pause(300);
+      const c = channels.find((x) => x.id === roomId);
+      if (!c) throw new Error("canal introuvable");
+      if (NOTIFY_REFUSED) throw new Error("Tchap ne répond pas.");
+      if (ignored && c.notify === "mute") throw new Error("ce canal est en sourdine");
+      c.ignoreRoomMention = ignored;
       later(emitRooms);
     },
     notificationPrefs: async () => ({ ...notificationPrefs }),
