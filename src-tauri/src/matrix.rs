@@ -1765,11 +1765,15 @@ impl MatrixService {
         .context("Tchap a refusé le réglage")?;
         if ignored && !room_mentions::is_ignored(&settings.ruleset().await, &room_id) {
             let own = self.client().await?.user_id().context("non connecté")?.to_owned();
-            let kept = room_mentions::ignore(&settings, &own, &room_id).await;
+            // Le niveau, lui, est enregistré : un échec ici n'est pas un refus du
+            // réglage demandé. Après un second essai, la case revient décochée.
+            let mut kept = room_mentions::ignore(&settings, &own, &room_id).await;
             if kept.is_err() {
-                self.rooms_refresh.notify_one();
+                kept = room_mentions::ignore(&settings, &own, &room_id).await;
             }
-            kept.context("Réglage enregistré, mais @room n’est plus ignoré dans ce canal")?;
+            if let Err(e) = kept {
+                tracing::warn!("@room n'est plus ignoré dans {room_id} après le changement de niveau : {e:#}");
+            }
         }
         // Les règles gardées ici sont déjà à jour : la liste suit sans attendre
         // que la synchronisation les rapporte.
