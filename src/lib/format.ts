@@ -26,6 +26,15 @@ const timeFormat = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "
 
 export const formatTime = (ts: number) => timeFormat.format(ts);
 
+const fullDateFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+/**
+ * Date complète d’un message, pour l’infobulle de son heure (#506) : « vendredi 18 décembre
+ * 2026 à 14:32 ». Le jour et l’heure sont assemblés ici : d’un moteur à l’autre, `Intl` ne les
+ * relie pas de la même façon (« à », virgule ou rien).
+ */
+export const formatFullDate = (ts: number) => `${fullDateFormat.format(ts)} à ${formatTime(ts)}`;
+
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
 export function formatDay(ts: number): string {

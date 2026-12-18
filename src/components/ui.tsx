@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { focusAfter } from "../lib/focus";
-import { colorFor, initials, needsIsolation } from "../lib/format";
+import { colorFor, formatFullDate, formatTime, initials, needsIsolation } from "../lib/format";
 import { avatarSrc, channelTitle, isDirect } from "../lib/store";
 import type { Channel } from "../lib/types";
 import { IconGlobe, IconHash, IconLock, IconUsers } from "./icons";
@@ -128,6 +128,25 @@ export function AvatarImage({ avatar }: { avatar?: string | null }) {
       onLoad={() => setLoaded({ src, ok: true })}
       onError={() => setLoaded({ src, ok: false })}
     />
+  );
+}
+
+interface MessageTimeProps extends Omit<ComponentProps<"time">, "dateTime" | "title"> {
+  /** Date du message, en millisecondes. */
+  ts: number;
+}
+
+/**
+ * Heure d’un message. Au survol, une infobulle donne la date complète, jour de la semaine
+ * compris (#506) : celle du système (`title`), comme pour l’adresse d’un lien. Le texte reste
+ * l’heure seule, ou `children` : c’est lui que lit un lecteur d’écran, et le jour est déjà dit
+ * par le séparateur de date de la conversation.
+ */
+export function MessageTime({ ts, children, ...rest }: MessageTimeProps) {
+  return (
+    <time {...rest} dateTime={new Date(ts).toISOString()} title={formatFullDate(ts)}>
+      {children ?? formatTime(ts)}
+    </time>
   );
 }
 
