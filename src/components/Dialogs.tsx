@@ -33,6 +33,8 @@ import {
   notifyTitle,
   openChannel,
   openModal,
+  ROOM_MENTION,
+  roomMentionSaved,
   openPermalink,
   openSearch,
   openToExternals,
@@ -49,6 +51,7 @@ import {
   sendTestNotification,
   setEmoticons,
   setNotifyMode,
+  setRoomMentionIgnored,
   setPinned,
   shareLink,
   teamLabel,
@@ -1351,6 +1354,9 @@ export function NotificationsDialog() {
 /** Délai avant d’envoyer un niveau choisi aux flèches : on ne règle pas le canal à chaque pas. */
 const NOTIFY_SETTLE_MS = 400;
 
+/** Le refus de Tchap, suivi de ce qu’il advient du choix. */
+const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`;
+
 /**
  * « Notifications de #canal » (#500) : le niveau du canal, expliqué. C’est un réglage du
  * compte, qui vaut sur tous les appareils et dans Tchap web ; la note du bas rappelle ce que
@@ -1393,8 +1399,20 @@ export function ChannelNotificationsDialog() {
     setWaiting(null);
     if (mode === (getState().channels.find((c) => c.id === channel.id)?.notify ?? null)) return;
     void setNotifyMode(channel.id, mode, true).then((refusal) => {
-      if (refusal) setError(`${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`);
+      if (refusal) setError(kept(refusal));
       else announce(notifySaved(channel, mode));
+    });
+  };
+  // En sourdine, la case reste atteignable au clavier et dit pourquoi elle est sans objet.
+  const muted = shown === "mute";
+  const ignoreRoom = (ignored: boolean) => {
+    if (muted) return;
+    setError(null);
+    // Un niveau choisi aux flèches part d’abord : le moteur traite les deux dans l’ordre.
+    flush.current?.();
+    void setRoomMentionIgnored(channel.id, ignored).then((refusal) => {
+      if (refusal) setError(kept(refusal));
+      else announce(roomMentionSaved(channel, ignored));
     });
   };
   const pick = (mode: NotifyMode | null) => {
@@ -1448,6 +1466,26 @@ export function ChannelNotificationsDialog() {
               );
             })}
           </fieldset>
+          {!direct && (
+            <label className={`choice plain${muted ? " off" : ""}`}>
+              <input
+                type="checkbox"
+                checked={!muted && !!channel.ignoreRoomMention}
+                aria-disabled={muted || undefined}
+                aria-labelledby="notify-room-title"
+                aria-describedby="notify-room-desc"
+                onChange={(e) => ignoreRoom(e.target.checked)}
+              />
+              <span>
+                <span className="choice-title" id="notify-room-title">
+                  {ROOM_MENTION.title}
+                </span>
+                <span className="choice-desc" id="notify-room-desc">
+                  {muted ? ROOM_MENTION.muted : ROOM_MENTION.desc}
+                </span>
+              </span>
+            </label>
+          )}
           {error && (
             <p className="row-error" role="alert" style={{ margin: 0 }}>
               {error}

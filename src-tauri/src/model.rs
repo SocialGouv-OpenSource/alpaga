@@ -128,6 +128,9 @@ pub struct Channel {
     /// notification du compte : Tchap web et Element le montrent aussi.
     /// `None` : le réglage par défaut du compte.
     pub notify: Option<NotifyMode>,
+    /// @room ne vaut plus une mention dans ce canal (#500) : rangé dans les
+    /// règles de notification du compte, comme le niveau.
+    pub ignore_room_mention: bool,
     pub invited: bool,
     /// Rang dans l'ordre d'activité récente calculé par le SDK.
     pub order: u32,

@@ -1880,9 +1880,14 @@ function placed(c: Channel, target: Placement): Channel {
   return { ...free, section: target };
 }
 
-/** Le canal une fois ses notifications réglées : coupé, il n’a plus ni non-lu ni mention. */
+/**
+ * Le canal une fois ses notifications réglées : coupé, il n’a plus ni non-lu ni
+ * mention, et @room n’y est plus ignoré (ce réglage ne survit pas à une sourdine, #500).
+ */
 function notified(c: Channel, mode: NotifyMode | null): Channel {
-  return mode === "mute" ? { ...c, notify: mode, unread: false, mentions: 0 } : { ...c, notify: mode };
+  return mode === "mute"
+    ? { ...c, notify: mode, unread: false, mentions: 0, ignoreRoomMention: false }
+    : { ...c, notify: mode };
 }
 
 /**
@@ -1891,17 +1896,20 @@ function notified(c: Channel, mode: NotifyMode | null): Channel {
  */
 const pendingPlaces = new Map<string, { target: Placement; token: object }>();
 const pendingNotify = new Map<string, { mode: NotifyMode | null; token: object }>();
+const pendingRoomMention = new Map<string, { ignored: boolean; token: object }>();
 let pendingLayout: { sections: Section[]; sectionOrder: string[]; token: object } | null = null;
 const SETTLE_MS = 1500;
 
 function withPending(update: RoomsUpdate): Partial<State> {
   const channels =
-    pendingPlaces.size || pendingNotify.size
+    pendingPlaces.size || pendingNotify.size || pendingRoomMention.size
       ? update.channels.map((c) => {
           const place = pendingPlaces.get(c.id);
           const chosen = pendingNotify.get(c.id);
+          const room = pendingRoomMention.get(c.id);
           const shown = place ? placed(c, place.target) : c;
-          return chosen ? notified(shown, chosen.mode) : shown;
+          const told = room ? { ...shown, ignoreRoomMention: room.ignored } : shown;
+          return chosen ? notified(told, chosen.mode) : told;
         })
       : update.channels;
   return {
@@ -1951,6 +1959,8 @@ export async function placeChannel(roomId: string, target: Placement) {
 export async function setNotifyMode(roomId: string, mode: NotifyMode | null, quiet = false): Promise<string | null> {
   const token = {};
   pendingNotify.set(roomId, { mode, token });
+  // La sourdine efface le réglage de @room, même encore en attente de la synchronisation.
+  if (mode === "mute") pendingRoomMention.delete(roomId);
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? notified(c, mode) : c)) }));
   const release = () => {
     if (pendingNotify.get(roomId)?.token === token) pendingNotify.delete(roomId);
@@ -2049,6 +2059,49 @@ export const notifyScope = (c: Pick<Channel, "kind">) =>
 export function notifySaved(c: Channel, mode: NotifyMode | null): string {
   const level = notifyLevels(c).find((x) => x.mode === mode);
   return `${notifyTitle(c)} : ${level?.spoken ?? ""}`;
+}
+
+/**
+ * « Ignorer @room » dans un canal (#500) : libellés de la case du bureau et de
+ * l’interrupteur du téléphone (`short…`). Pas pour un message direct ni une
+ * conversation à plusieurs ; sans objet en sourdine.
+ */
+export const ROOM_MENTION = {
+  title: "Ignorer les mentions de tout le canal (@room)",
+  desc: "Un message adressé à tout le canal compte comme un message ordinaire. Les mentions de votre nom vous préviennent toujours.",
+  muted: "Sans objet : le canal est en sourdine.",
+  shortTitle: "Ignorer les mentions @room",
+  shortDesc: "Les mentions de votre nom restent",
+  shortMuted: "Sans objet : le canal est en sourdine",
+};
+
+/** Annonce d’un réglage de @room enregistré, pour `announce`. */
+export function roomMentionSaved(c: Channel, ignored: boolean): string {
+  return `${notifyTitle(c)} : mentions de tout le canal ${ignored ? "ignorées" : "rétablies"}`;
+}
+
+/**
+ * Ignore @room dans un canal, ou non (#500). Le choix vaut aussi dans Tchap web
+ * et sur le téléphone. Rend le refus de Tchap, que l’appelant montre, ou `null`.
+ */
+export async function setRoomMentionIgnored(roomId: string, ignored: boolean): Promise<string | null> {
+  const token = {};
+  pendingRoomMention.set(roomId, { ignored, token });
+  setState((s) => ({
+    channels: s.channels.map((c) => (c.id === roomId ? { ...c, ignoreRoomMention: ignored } : c)),
+  }));
+  const release = () => {
+    if (pendingRoomMention.get(roomId)?.token === token) pendingRoomMention.delete(roomId);
+  };
+  try {
+    await backend.setRoomMentionIgnored(roomId, ignored);
+    window.setTimeout(release, SETTLE_MS);
+    return null;
+  } catch (e) {
+    release();
+    await resyncRooms();
+    return `Réglage de @room impossible : ${errorText(e)}`;
+  }
 }
 
 async function changeLayout(sections: Section[], sectionOrder: string[], save: () => Promise<unknown>) {
