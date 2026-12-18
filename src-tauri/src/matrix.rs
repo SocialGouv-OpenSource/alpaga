@@ -115,6 +115,9 @@ mod notify_tests;
 mod photos;
 #[cfg(test)]
 mod reactions_tests;
+mod receipts;
+#[cfg(test)]
+mod receipts_tests;
 #[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;
@@ -290,6 +293,9 @@ pub struct MatrixService {
     /// Fils relevés dans les événements de chaque salon (racines) : le SDK
     /// compte leurs non-lus à part, sans savoir les lister.
     known_threads: StdMutex<HashMap<String, HashSet<OwnedEventId>>>,
+    /// Événements demandés au serveur pour ranger ce qui les vise, dans un fil
+    /// ou dans la conversation principale (voir `receipts`).
+    fetched_targets: receipts::Fetched,
     /// Fils où l'utilisateur a participé, dans tous les salons (« Mes fils »).
     participated: threads::Participated,
     /// Pièces jointes des messages affichés et verdicts de l'antivirus.
@@ -332,6 +338,7 @@ impl MatrixService {
             threads_due: StdMutex::new(HashSet::new()),
             emitting: StdMutex::new(()),
             known_threads: StdMutex::new(HashMap::new()),
+            fetched_targets: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
         }
@@ -1124,6 +1131,7 @@ impl MatrixService {
         self.thread_marks.lock().unwrap().clear();
         self.threads_due.lock().unwrap().clear();
         self.known_threads.lock().unwrap().clear();
+        self.fetched_targets.lock().unwrap().clear();
         self.participated.clear();
         self.antivirus.clear();
         *self.identity.lock().await = None;
@@ -1429,13 +1437,29 @@ impl MatrixService {
         let mut mentions = 0;
         for root in roots {
             let Ok((thread, _drop_handles)) = event_cache.thread(room_id, &root).await else { continue };
-            let thread_mentions = thread.num_unread_mentions().await.unwrap_or(0);
-            if thread.num_unread_messages().await.unwrap_or(0) > 0 {
+            // Le SDK compte aussi la racine et ce qui vise une réponse
+            // supprimée, qu'aucun accusé du fil n'atteint : on recompte (#505).
+            let thread_mentions = if thread.num_unread_mentions().await.unwrap_or(0) > 0 {
+                receipts::unread_thread_mentions(&thread, &root).await
+            } else {
+                0
+            };
+            // Une réponse déjà lue, modifiée pour mentionner l'utilisateur : le
+            // fil redevient non lu, sinon rien ne mènerait à cette mention.
+            if thread.num_unread_messages().await.unwrap_or(0) > 0 || thread_mentions > 0 {
                 unread.push((root, thread_mentions));
             }
             mentions += thread_mentions;
         }
         (unread, mentions)
+    }
+
+    /// Dans un canal en sourdine, une réponse non lue du fil mentionne
+    /// l'utilisateur (#378).
+    async fn muted_thread_mentions(&self, client: &Client, room: &Room, root: &EventId) -> bool {
+        let Some(event_cache) = client.event_cache() else { return false };
+        let Ok((thread, _drop_handles)) = event_cache.thread(room.room_id(), root).await else { return false };
+        receipts::unread_reply_mentions(&thread, root, room.own_user_id()).await
     }
 
     async fn build_rooms_update(
@@ -1543,17 +1567,21 @@ impl MatrixService {
             // cache ces mentions au SDK : elles se lisent dans les réponses.
             let mut unread_threads = Vec::new();
             for (root, mentions) in threads {
-                if !muted
-                    || mentions > 0
-                    || threads::unread_reply_mentions(client, room.room_id(), &root, room.own_user_id()).await
-                {
+                if !muted || mentions > 0 || self.muted_thread_mentions(client, room, &root).await {
                     unread_threads.push(root.to_string());
                 }
             }
             // Ses mentions : celles que l'on lit dans les messages non lus de la
-            // conversation principale, plus une par fil gardé (#378).
-            let muted_mentions =
-                if muted { threads::unread_main_mentions(client, room).await + unread_threads.len() as u64 } else { 0 };
+            // conversation principale, plus une par fil gardé (#378). Sinon,
+            // celles du SDK, sans ce qui se rattache à un fil (#505).
+            let main_mentions = if muted {
+                receipts::unread_main_mentions(client, room, &self.fetched_targets, true).await
+                    + unread_threads.len() as u64
+            } else if room.num_unread_mentions() > 0 {
+                receipts::unread_main_mentions(client, room, &self.fetched_targets, false).await
+            } else {
+                0
+            };
             channels.push(Channel {
                 section,
                 avatar,
@@ -1575,9 +1603,9 @@ impl MatrixService {
                 // un canal en sourdine (#24).
                 unread_count: if muted { 0 } else { room.num_unread_messages() },
                 mentions: if muted {
-                    muted_mentions
+                    main_mentions
                 } else {
-                    (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count)
+                    (main_mentions + thread_mentions).max(counts.highlight_count)
                 },
                 unread_threads,
                 favourite: room.is_favourite(),
@@ -2800,25 +2828,58 @@ impl MatrixService {
     /// chaque fil a le sien : lire le canal ne lit pas ses fils.
     pub async fn mark_read(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        let Some(root) = thread_root else {
-            timeline.mark_as_read(ReceiptType::Read).await.context("accusé de lecture")?;
-            return Ok(());
-        };
-        // Fil : l'accusé va à sa dernière réponse (#488). Le SDK le posait sur
-        // le dernier message de la timeline du fil, qui peut être la racine
-        // d'un fil encore sans réponse, ou une réponse supprimée, détachée du
-        // fil. Synapse refuse alors l'accusé (« is not related to thread »),
-        // et le fil, comme le salon, reste non lu sur le serveur.
-        let root = EventId::parse(&root)?;
-        let Some(latest) = timeline.items().await.iter().rev().find_map(|item| {
-            let event = item.as_event().filter(|event| !event.content().is_redacted())?;
-            let in_thread = matrix_sdk::serde_helpers::extract_thread_root(event.original_json()?)
-                .is_some_and(|thread| thread == root);
-            in_thread.then(|| event.event_id().map(ToOwned::to_owned)).flatten()
-        }) else {
-            return Ok(());
-        };
         let room = timeline.room();
+        let Some(root) = thread_root else {
+            // L'accusé va au dernier événement de la conversation principale.
+            // Le SDK prenait le dernier de sa timeline, qui peut se rattacher
+            // à un fil sans qu'il le sache (modification d'une réponse qu'il
+            // n'a pas chargée, ou qu'il n'a pas déchiffrée). Synapse refuse
+            // alors l'accusé (« is not related to thread main »), et le salon
+            // garde ses non-lus et ses mentions (#505).
+            let known = self.fetched_targets.lock().unwrap().len();
+            let latest = receipts::latest_main_event(room, &self.fetched_targets).await;
+            // Ce qui visait un événement inconnu vient d'être rangé : les
+            // mentions de la liste se recomptent.
+            if self.fetched_targets.lock().unwrap().len() != known {
+                self.rooms_refresh.notify_one();
+            }
+            match latest {
+                Some(latest) => timeline.send_single_receipt(ReceiptType::Read, latest).await,
+                // Rien d'un autre dans la conversation principale : au SDK de voir.
+                None => timeline.mark_as_read(ReceiptType::Read).await,
+            }
+            .context("accusé de lecture")?;
+            return Ok(());
+        };
+        // Fil : l'accusé va à son dernier événement, la modification de la
+        // dernière réponse comprise (#505), ou à défaut à sa dernière réponse
+        // (#488). Le SDK le posait sur le dernier message de la timeline du
+        // fil, qui peut être la racine d'un fil encore sans réponse, ou une
+        // réponse supprimée, détachée du fil. Synapse refuse alors l'accusé
+        // (« is not related to thread »), et le fil, comme le salon, reste
+        // non lu sur le serveur.
+        let root = EventId::parse(&root)?;
+        let client = room.client();
+        let from_cache = match client.event_cache() {
+            Some(event_cache) => match event_cache.thread(room.room_id(), &root).await {
+                Ok((thread, _drop_handles)) => receipts::latest_thread_event(&thread, &root).await,
+                Err(_) => None,
+            },
+            None => None,
+        };
+        let latest = match from_cache {
+            Some(latest) => latest,
+            None => {
+                let last_reply = timeline.items().await.iter().rev().find_map(|item| {
+                    let event = item.as_event().filter(|event| !event.content().is_redacted())?;
+                    let in_thread = matrix_sdk::serde_helpers::extract_thread_root(event.original_json()?)
+                        .is_some_and(|thread| thread == root);
+                    in_thread.then(|| event.event_id().map(ToOwned::to_owned)).flatten()
+                });
+                let Some(last_reply) = last_reply else { return Ok(()) };
+                last_reply
+            }
+        };
         let thread = matrix_sdk::ruma::events::receipt::ReceiptThread::Thread(root);
         let current = room
             .load_user_receipt(matrix_sdk::ruma::events::receipt::ReceiptType::Read, &thread, room.own_user_id())

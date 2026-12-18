@@ -26,7 +26,7 @@ use serde::Serialize;
 
 use super::{
     Arc, Client, Context, Duration, EventId, HashMap, HashSet, Instant, ListThreadsOptions, MatrixService, MessageType,
-    Ordering, Raw, Result, Room, RoomId, StdMutex, StreamExt, UserId, fallback_name,
+    Ordering, Raw, Result, Room, RoomId, StdMutex, StreamExt, UserId, fallback_name, receipts,
 };
 use crate::model::{Message, ThreadInfo};
 
@@ -365,8 +365,13 @@ async fn muted(room: &Room) -> bool {
 /// serveur joint à la racine, ou l'une de celles que le SDK a gardées.
 async fn mentions_me(room: &Room, root: &EventId, latest: Option<&TimelineEvent>) -> bool {
     let own = room.own_user_id();
-    latest.is_some_and(|latest| mentions_user(latest.raw(), own))
-        || unread_reply_mentions(&room.client(), room.room_id(), root, own).await
+    if latest.is_some_and(|latest| mentions_user(latest.raw(), own)) {
+        return true;
+    }
+    let client = room.client();
+    let Some(event_cache) = client.event_cache() else { return false };
+    let Ok((thread, _drop_handles)) = event_cache.thread(room.room_id(), root).await else { return false };
+    receipts::unread_reply_mentions(&thread, root, own).await
 }
 
 /// La réponse mentionne l'utilisateur de façon explicite (`m.mentions`, comme
@@ -379,38 +384,6 @@ pub(super) fn mentions_user(raw: &Raw<AnySyncTimelineEvent>, own: &UserId) -> bo
         .flatten()
         .and_then(|content| content.get("m.mentions")?.get("user_ids")?.as_array().cloned())
         .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(own.as_str())))
-}
-
-/// Messages non lus de la conversation principale, d'autres que
-/// l'utilisateur, qui le mentionnent de façon explicite : parmi ceux que le
-/// SDK a gardés, après le dernier accusé de lecture du salon (#378).
-pub(super) async fn unread_main_mentions(client: &Client, room: &Room) -> u64 {
-    let Some(event_cache) = client.event_cache() else { return 0 };
-    let Ok((cache, _drop_handles)) = event_cache.room(room.room_id()).await else { return 0 };
-    let Ok(events) = cache.events().await else { return 0 };
-    let own = room.own_user_id();
-    let read = room.read_receipts().latest_active.map(|receipt| receipt.event_id);
-    let start =
-        read.and_then(|read| events.iter().position(|event| event.event_id() == Some(&*read))).map_or(0, |at| at + 1);
-    let mentions = events[start..]
-        .iter()
-        .filter(|event| event.sender().as_deref() != Some(own))
-        .filter(|event| matrix_sdk::serde_helpers::extract_thread_root(event.raw()).is_none())
-        .filter(|event| mentions_user(event.raw(), own))
-        .count();
-    u64::try_from(mentions).unwrap_or(u64::MAX)
-}
-
-/// Une réponse d'un autre, après le dernier accusé de lecture du fil, parmi
-/// celles que le SDK a gardées, mentionne l'utilisateur (#378).
-pub(super) async fn unread_reply_mentions(client: &Client, room_id: &RoomId, root: &EventId, own: &UserId) -> bool {
-    let Some(event_cache) = client.event_cache() else { return false };
-    let Ok((thread, _drop_handles)) = event_cache.thread(room_id, root).await else { return false };
-    let Ok((events, _subscriber)) = thread.subscribe().await else { return false };
-    let read = thread.read_receipts().await.ok().and_then(|receipts| receipts.latest_active).map(|r| r.event_id);
-    let start =
-        read.and_then(|read| events.iter().position(|event| event.event_id() == Some(&*read))).map_or(0, |at| at + 1);
-    events[start..].iter().any(|event| event.sender().as_deref() != Some(own) && mentions_user(event.raw(), own))
 }
 
 /// Le fil a des réponses plus récentes que le dernier accusé de lecture connu,
