@@ -113,14 +113,22 @@ test("feuille d'un canal : ses choix sont des boutons radio d'un groupe nommé, 
   await ouvrirDemo(page, depart);
   const canal = await ouvrirGeneral(page);
   await canal.getByRole("button", { name: /^#général/ }).tap();
-  const feuille = page.getByRole("dialog", { name: "Options du canal" });
-  await feuille.getByRole("button", { name: /^Notifications/ }).tap();
+  await page
+    .getByRole("dialog", { name: "Options du canal" })
+    .getByRole("button", { name: /^Notifications/ })
+    .tap();
+  // La sous-feuille prend son titre pour nom (#500) ; le détail : `feuille-notifications.spec.ts`.
+  const feuille = page.getByRole("dialog", { name: "Notifications de #général", exact: true });
   // Une feuille est une fenêtre, pas un menu : VoiceOver et TalkBack disent l'état d'un radio.
   const groupe = feuille.getByRole("radiogroup", { name: /^Notifications de #général$/ });
   await expect(groupe.getByRole("radio")).toHaveCount(4);
   await expect(groupe.getByRole("radio", { checked: true })).toHaveCount(1);
-  await expect(groupe.getByRole("radio", { name: "Par défaut" })).toBeChecked();
+  await expect(groupe.getByRole("radio", { name: /^Par défaut/ })).toBeChecked();
   await expect(feuille.getByRole("menuitemradio")).toHaveCount(0);
+  // Sans clavier, VoiceOver et TalkBack ferment la feuille par un bouton : ici « Fermer »,
+  // car chaque choix est enregistré aussitôt et rien n'est annulé.
+  await expect(feuille.getByRole("button", { name: "Fermer", exact: true })).toBeVisible();
+  await expect(feuille.getByRole("button", { name: "Annuler" })).toHaveCount(0);
 });
 
 test("actions d'un message, à l'appui long : fenêtre nommée, focus dedans, Annuler", async ({ page, depart }) => {

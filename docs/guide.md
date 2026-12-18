@@ -173,7 +173,7 @@ Ouvrez le menu de votre compte, puis « Notifications ». Ces réglages valent p
 
 Les messages qui vous concernent suivent les règles de votre compte Tchap : messages privés, mentions, mots-clés, invitations.
 
-**Canal par canal**, ouvrez le menu du canal (son nom, en haut) et choisissez « Par défaut », « Tous les messages », « Mentions et mots-clés » ou « Aucune ». Sur iPhone, appuyez longuement sur le canal dans la liste, puis touchez « Notifications ». Ce choix vaut aussi dans Tchap web et sur votre téléphone. Un canal sans notification n’a plus de pastille, et une cloche barrée le signale dans la liste.
+**Canal par canal**, ouvrez le menu du canal (son nom, en haut) et choisissez « Par défaut », « Tous les messages », « Mentions et mots-clés » ou « Aucune ». Sur le téléphone, touchez le nom du canal, ou appuyez longuement sur le canal dans la liste, puis touchez « Notifications » : la feuille explique chaque choix et reste ouverte jusqu’à « Fermer » ; sa dernière ligne dit si les notifications sont activées ou coupées sur ce téléphone. Ce choix vaut aussi dans Tchap web et sur votre téléphone. Un canal sans notification n’a plus de pastille, et une cloche barrée le signale dans la liste.
 
 **Sur Mac et sur le téléphone**, le système vous demande une fois d’autoriser les notifications d’Alpaga. Toucher ou cliquer une notification ouvre Alpaga ; sur ordinateur, directement sur le canal du message.
 

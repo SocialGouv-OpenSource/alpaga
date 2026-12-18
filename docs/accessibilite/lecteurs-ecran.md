@@ -20,7 +20,7 @@ Copier les cases d’une plateforme dans le ticket de la version, puis cocher. U
   - l’ordre du focus, sans piège ;
   - un focus visible en clair et en sombre ;
   - dans les fenêtres, les menus et le panneau de droite, le focus entre, reste, puis revient au bouton qui les a ouverts ;
-- **le téléphone** : l’onglet courant est signalé, et les feuilles ont un nom et un bouton « Annuler » ;
+- **le téléphone** : l’onglet courant est signalé, et les feuilles ont un nom et un bouton « Annuler ». Deux feuilles disent « Fermer », car rien n’y est annulé : « Qui a réagi » et « Notifications » d’un canal (#500) ;
 - **les nouveautés revues dans #315** : dans le tiroir des équipes, le focus va sur l’équipe affichée, y reste, puis revient au bouton ; le sélecteur d’emoji se parcourt au clavier et annonce le nombre d’emojis trouvés ; « Réagir » rend le focus à son bouton.
 
 Ce que ces essais ne savent pas : ce que prononce le lecteur d’écran, ses gestes, l’annonce d’un vrai message qui arrive, et la vraie app (WKWebView, WebView2, Android WebView). C’est l’objet de ce protocole.
@@ -106,6 +106,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
    - Bureau : « Aller à ou rechercher » (⌘ K, Ctrl K sous Windows) s’annonce comme une fenêtre nommée, et le focus est dans son champ. Échap la ferme et rend le focus.
    - Bureau : « Plus d’actions » sur un message ouvre un menu nommé. Les flèches passent d’un choix à l’autre, et Échap rend le focus au bouton.
    - Téléphone : après le texte de chaque message vient « Plus d’actions » (#197). L’activer, comme l’appui long, ouvre la feuille « Actions du message », annoncée comme une fenêtre. Le curseur entre dans la feuille, et « Annuler » la ferme. Au clavier, Tab atteint le bouton, qui se montre alors.
+   - Téléphone, notifications d’un canal (#500) : le titre du canal ouvre la feuille « Options du canal » ; sa rangée « Notifications » ouvre la feuille « Notifications de #canal », annoncée sous ce nom. Le curseur va sur le niveau coché. Quatre boutons radio, lus avec leur explication : « Par défaut, Mentions et mots-clés » (« Par défaut, Tous les messages » dans un message direct), « Tous les messages », « Mentions et mots-clés », « Aucune (sourdine), Ni notification ni non-lu ». Un choix est enregistré aussitôt : la feuille reste ouverte, le curseur reste sur le choix, et « Notifications de #canal : tous les messages » est annoncé (« aucune, en sourdine » pour la sourdine). Si le serveur refuse, « Réglage des notifications impossible : … » est annoncé comme une alerte et s’affiche dans la feuille, et le niveau d’avant reste coché. La dernière rangée, « Notifications de ce téléphone, Activées » ou « Coupées », ouvre la fenêtre « Notifications ». « Fermer » ferme la feuille.
 
 ## VoiceOver sur Mac (app Mac)
 
@@ -171,6 +172,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
   - en balayant, on ne lit plus la liste ni les onglets du dessous ;
   - « Retour aux canaux » ramène le curseur sur la rangée du canal.
 - [ ] Actions d’un message : toucher deux fois et maintenir sur le message ouvre la feuille « Actions du message ». « Annuler » la ferme. Noter si le geste Échap la ferme aussi.
+- [ ] Notifications d’un canal (#500), étape 9 : la feuille est annoncée « Notifications de #canal », chaque niveau est lu avec son explication et son état (coché ou non). Après un choix, noter si « Notifications de #canal : … » est lu, et s’il l’est une seule fois. « Fermer » ferme la feuille.
 - [ ] Écrire : le clavier s’ouvre dans « Message dans #canal », et « Envoyer » envoie.
 - [ ] Taille du texte (Réglages > Accessibilité > Affichage et taille du texte > Police plus grande) : noter si le texte d’Alpaga grandit. S’il ne suit pas, ouvrir un ticket sous #30.
 
@@ -188,6 +190,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Onglets du bas et ouverture d’un canal : mêmes attentes que sur iPhone, avec #170.
 - [ ] Retour d’Android (geste ou bouton) : il ferme la couche du dessus, une à la fois. D’abord la feuille, puis la fenêtre, le fil et le canal ; enfin, il revient à l’onglet « Canaux ».
 - [ ] Actions d’un message : toucher deux fois et maintenir ouvre la feuille « Actions du message ».
+- [ ] Notifications d’un canal (#500), étape 9 : mêmes attentes que sur iPhone. Noter si TalkBack dit l’état coché de chaque niveau et lit l’annonce après un choix.
 - [ ] Taille de police (Paramètres > Affichage > Taille de police) : noter si le texte d’Alpaga grandit. S’il ne suit pas, ouvrir un ticket sous #30.
 
 ## Contrastes et focus dans WebKit (app Mac, iPhone)
