@@ -21,4 +21,23 @@ for (const { theme, nom } of THEMES) {
     await expect(canal.getByRole("textbox", { name: "Message dans #général" })).toBeVisible();
     await expect(page).toHaveScreenshot(`canal-${nom}.png`);
   });
+
+  // Feuille « Notifications » d'un canal (#500) : niveaux sur une et deux lignes, état du téléphone.
+  test(`feuille des notifications d'un canal, en ${nom}`, async ({ page, depart }) => {
+    await ouvrirPourCapture(page, depart, theme);
+    await page.getByRole("button", { name: "général", exact: true }).tap();
+    await attendreLaDemo(page);
+    await page
+      .getByRole("region", { name: "#général", exact: true })
+      .getByRole("button", { name: /^#général/ })
+      .tap();
+    await page
+      .getByRole("dialog", { name: "Options du canal" })
+      .getByRole("button", { name: /^Notifications/ })
+      .tap();
+    await attendreLaDemo(page);
+    const feuille = page.getByRole("dialog", { name: "Notifications de #général", exact: true });
+    await expect(feuille.getByRole("button", { name: /^Notifications de ce téléphone/ })).toContainText("Activées");
+    await expect(page).toHaveScreenshot(`feuille-notifications-${nom}.png`);
+  });
 }
