@@ -477,9 +477,11 @@ impl Alerts {
         self.send_badge(change);
     }
 
-    /// Envoie une pastille au fil principal, sans l'attendre. Téléphone :
-    /// aucune pastille par ce chemin.
-    #[cfg_attr(mobile, allow(unused_variables))]
+    /// Envoie une pastille au fil principal, sans l'attendre. iPhone : le
+    /// nombre sur l'icône de l'app, posé par iOS (#491). Android n'a pas de
+    /// nombre à poser : son lanceur tire sa pastille des notifications
+    /// affichées.
+    #[cfg_attr(target_os = "android", allow(unused_variables))]
     fn send_badge(&self, change: Option<(Badge, Option<Badge>)>) {
         #[cfg(desktop)]
         {
@@ -487,6 +489,10 @@ impl Alerts {
                 let app = self.app.clone();
                 let _ = self.app.run_on_main_thread(move || show_badge(&app, badge, previous));
             }
+        }
+        #[cfg(target_os = "ios")]
+        if let Some((badge, _)) = change {
+            ios::set_badge(badge.number());
         }
     }
 }
@@ -614,7 +620,8 @@ fn tray_icon(app: &AppHandle) -> tauri::image::Image<'static> {
 /// Non-lus d'après la liste des salons, pour la pastille de l'app (#358).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Unread {
-    /// Les mentions, plus les messages privés en attente ([`badge_count`]).
+    /// Les mentions, plus les messages des conversations privées en attente
+    /// ([`badge_count`]).
     pub mentions: u32,
     /// Messages non lus de tous les salons, hors fils : la somme des
     /// `unread_count` (#366).
@@ -636,9 +643,20 @@ pub enum Badge {
     Dot,
 }
 
+impl Badge {
+    /// iPhone : l'icône de l'app ne montre qu'un nombre, pas de point (#491).
+    #[cfg(any(target_os = "ios", test))]
+    fn number(self) -> u32 {
+        match self {
+            Badge::Count(count) => count,
+            Badge::Dot | Badge::Nothing => 0,
+        }
+    }
+}
+
 /// La pastille : le nombre des mentions et des messages privés ; sans eux,
 /// un point s'il reste d'autres messages non lus et que le réglage compte
-/// tous les non-lus.
+/// tous les non-lus. L'iPhone n'en garde que le nombre ([`Badge::number`]).
 pub fn badge(unread: Unread, counts: BadgeCount) -> Badge {
     match (unread.mentions, counts) {
         (0, BadgeCount::All) if unread.messages > 0 => Badge::Dot,
@@ -647,11 +665,17 @@ pub fn badge(unread: Unread, counts: BadgeCount) -> Badge {
     }
 }
 
-/// Nombre de la pastille : les mentions, plus les messages privés en attente,
-/// selon le réglage de chaque canal : un canal réglé sur « tous les messages »
-/// compte comme un message privé, une conversation réglée sur les mentions
-/// comme un canal. Un canal coupé ne compte pas (le moteur n'y voit ni non-lu
-/// ni mention).
+/// Nombre de la pastille : les mentions, plus les messages non lus des
+/// conversations privées, où chaque message compte comme une mention (#491).
+/// Le réglage de chaque canal passe avant : un canal réglé sur « tous les
+/// messages » compte comme une conversation privée, une conversation réglée
+/// sur les mentions comme un canal. Un canal coupé ne compte pas (le moteur
+/// n'y voit ni non-lu ni mention). Une conversation non lue compte au moins
+/// pour un : le SDK ne compte que les messages qu'il a reçus (#366), aucun
+/// pour une réponse de fil seule ou une conversation marquée non lue.
+///
+/// La liste des salons montre le même nombre, salon par salon
+/// (`mentionCount`, dans `src/lib/unread.ts`) : les deux règles vont ensemble.
 pub fn badge_count(update: &RoomsUpdate) -> u32 {
     let total: u64 = update
         .channels
@@ -663,7 +687,7 @@ pub fn badge_count(update: &RoomsUpdate) -> u32 {
                 None => channel.kind == "dm" || channel.kind == "group",
             };
             if every_message && (channel.unread || channel.mentions > 0) {
-                channel.mentions.max(1)
+                channel.mentions.max(channel.unread_count).max(1)
             } else {
                 channel.mentions
             }
@@ -868,7 +892,8 @@ mod tests {
 
     #[test]
     fn pastille_selon_le_reglage_de_chaque_canal() {
-        // Par défaut : un message privé non lu compte pour un, un canal pour ses mentions.
+        // Par défaut : une conversation privée compte pour ses messages non lus (un ici),
+        // un canal pour ses mentions.
         assert_eq!(badge(vec![channel("dm", true, 0, None), channel("team", true, 0, None)]), 1);
         assert_eq!(badge(vec![channel("group", true, 0, None), channel("team", true, 2, None)]), 3);
         // Tous les messages : le canal compte comme un message privé.
@@ -879,6 +904,48 @@ mod tests {
         assert_eq!(badge(vec![channel("dm", true, 1, Some(NotifyMode::Mentions))]), 1);
         // Coupé : le moteur n'y voit ni non-lu ni mention.
         assert_eq!(badge(vec![channel("dm", false, 0, Some(NotifyMode::Mute))]), 0);
+    }
+
+    /// Dans une conversation privée, chaque message compte comme une mention
+    /// (#491) : la pastille compte ses messages non lus, pas un par
+    /// conversation.
+    #[test]
+    fn pastille_des_messages_des_conversations_privees() {
+        let with = |kind, unread_count, mentions, notify| Channel {
+            unread_count,
+            ..channel(kind, unread_count > 0, mentions, notify)
+        };
+        assert_eq!(badge(vec![with("dm", 3, 0, None), with("group", 2, 0, None)]), 5);
+        // Jamais moins que ses mentions.
+        assert_eq!(badge(vec![with("dm", 1, 2, None)]), 2);
+        // Un canal : ses mentions seulement, quel que soit le nombre de ses non-lus.
+        assert_eq!(badge(vec![with("team", 7, 0, None), with("forum", 7, 1, None)]), 1);
+        // Le réglage du canal passe avant.
+        assert_eq!(badge(vec![with("team", 4, 0, Some(NotifyMode::All))]), 4);
+        assert_eq!(badge(vec![with("dm", 4, 0, Some(NotifyMode::Mentions))]), 0);
+        // Non lue sans message compté par le SDK (comptes du serveur seuls,
+        // réponse de fil, marquée non lue) : un.
+        assert_eq!(badge(vec![Channel { unread_count: 0, ..channel("dm", true, 0, None) }]), 1);
+    }
+
+    /// iPhone (#491) : l'icône de l'app ne montre qu'un nombre. Le point des
+    /// autres non-lus n'y est pas : l'icône reste sans pastille.
+    #[test]
+    fn iphone_le_nombre_sans_le_point() {
+        assert_eq!(Badge::Count(3).number(), 3);
+        assert_eq!(Badge::Dot.number(), 0);
+        assert_eq!(Badge::Nothing.number(), 0);
+    }
+
+    /// Le message envoyé à iOS pour poser ce nombre existe, avec les types
+    /// que le code lui passe : UserNotifications est le même sur Mac.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn iphone_le_message_de_la_pastille_existe() {
+        let class = ios::center_class().expect("classe UNUserNotificationCenter");
+        class
+            .verify_sel::<(isize, Option<&ios::Done>), ()>(objc2::sel!(setBadgeCount:withCompletionHandler:))
+            .expect("setBadgeCount:withCompletionHandler:");
     }
 
     /// La pastille (#358) : le nombre des mentions et des messages privés ;
@@ -1163,6 +1230,55 @@ mod android {
             )?;
             Ok(())
         })
+    }
+}
+
+/// iPhone : le nombre sur l'icône de l'app (#491), posé par
+/// UNUserNotificationCenter (iOS 16, la version minimale de l'app). iOS ne
+/// le montre que si la personne a accepté les notifications : l'accord
+/// demandé à l'ouverture de la session couvre la pastille. Il reste affiché
+/// quand l'app passe en arrière-plan ou se ferme, jusqu'au prochain compte.
+///
+/// Compilé aussi pour les essais sur Mac, où UserNotifications est le même :
+/// le code de l'iPhone ne se compile sinon que sur la branche principale
+/// (`checks.yml`).
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+mod ios {
+    use block2::DynBlock;
+    use objc2::{
+        msg_send,
+        rc::autoreleasepool,
+        runtime::{AnyClass, AnyObject},
+    };
+
+    /// Bloc de fin de `setBadgeCount:withCompletionHandler:`, qui reçoit une
+    /// NSError. On n'en passe pas : un refus (notifications non autorisées)
+    /// laisse seulement l'icône sans nombre.
+    pub(super) type Done = DynBlock<dyn Fn(*mut AnyObject)>;
+
+    pub(super) fn center_class() -> Option<&'static AnyClass> {
+        AnyClass::get(c"UNUserNotificationCenter")
+    }
+
+    /// Pose le nombre ; 0 l'enlève. Depuis n'importe quel fil.
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub fn set_badge(count: u32) {
+        let Some(class) = center_class() else {
+            return;
+        };
+        let count = isize::try_from(count).unwrap_or(isize::MAX);
+        let done: Option<&Done> = None;
+        autoreleasepool(|_| {
+            // SAFETY : `currentNotificationCenter` rend le centre de l'app, qui
+            // vit autant qu'elle ; `setBadgeCount:withCompletionHandler:`
+            // (iOS 16) prend un NSInteger et un bloc facultatif.
+            unsafe {
+                let center: *mut AnyObject = msg_send![class, currentNotificationCenter];
+                if !center.is_null() {
+                    let _: () = msg_send![center, setBadgeCount: count, withCompletionHandler: done];
+                }
+            }
+        });
     }
 }
 

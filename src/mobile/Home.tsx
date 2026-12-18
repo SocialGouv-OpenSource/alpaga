@@ -37,9 +37,10 @@ import {
   type RailTeam,
 } from "../lib/store";
 import type { Channel } from "../lib/types";
+import { mentionCount } from "../lib/unread";
 import { IconCompose, IconDown } from "./icons";
 import { closeTeams, getNav, openSheet, openTeams, useNav } from "./nav";
-import { rowState } from "./rows";
+import { rowState, spokenRow } from "./rows";
 
 export function TeamAvatar({ team, size = 40 }: { team: RailTeam; size?: number }) {
   // Salons hors espace : une maison, comme sur le bureau.
@@ -70,13 +71,13 @@ export function RoomIcon({ c, size = 34 }: { c: Channel; size?: number }) {
 
 function Row({ c }: { c: Channel }) {
   const external = useStore((s) => isExternal(s, c));
-  const { unread, count, mentions, dot } = rowState(c);
+  const { unread, count, dot } = rowState(c);
   const classes = ["m-row", unread ? "unread" : "read", c.lowPriority && "muted"].filter(Boolean).join(" ");
   return (
     <button
       type="button"
       className={classes}
-      aria-label={channelRowLabel(c, external)}
+      aria-label={channelRowLabel(spokenRow(c), external)}
       data-sheet-room={c.id}
       onClick={() => void openChannel(c.id, true)}
     >
@@ -95,23 +96,21 @@ function Row({ c }: { c: Channel }) {
           EXT
         </span>
       )}
-      {mentions > 0 ? (
-        <span className="badge">{mentions}</span>
-      ) : count > 0 ? (
-        // Non-lus sans mention : leur nombre, dans la pastille neutre du bureau.
-        <span className="badge neutral">{count > 99 ? "99+" : count}</span>
+      {count > 0 ? (
+        // Mentions, ou messages non lus d’une conversation privée (#491).
+        <span className="badge">{count > 99 ? "99+" : count}</span>
       ) : dot ? (
-        // Le nom de la rangée dit déjà « non lu ».
+        // Non-lus sans mention : un point, sans nombre. Le nom de la rangée dit déjà « non lu ».
         <span className="m-unread-dot" aria-hidden="true" />
       ) : null}
     </button>
   );
 }
 
-/** Mentions et non-lus d’une équipe, hors messages directs. */
+/** Mentions et non-lus d’une équipe, hors messages directs : le total des pastilles de ses canaux. */
 function teamState(channels: Channel[], teamId: string) {
   const own = channels.filter((c) => !isDirect(c) && inTeam(c, teamId));
-  return { mentions: own.reduce((n, c) => n + c.mentions, 0), unread: own.some((c) => c.unread) };
+  return { mentions: own.reduce((n, c) => n + mentionCount(c), 0), unread: own.some((c) => c.unread) };
 }
 
 /** Le clic qui suit un glissement (souris) n’ouvre pas, en plus, la rangée sous le pointeur. */

@@ -564,11 +564,13 @@ html.keyboard .m-tabbar {
   height: 100%;
   border-radius: 0;
 }
-/* Non lu sans nombre : un point de la couleur du texte, comme au bureau. */
+/* Non-lus sans mention (#491) : un point de la couleur du texte, sans nombre, centré sous
+   les pastilles des rangées voisines (20 px de large). */
 .m-unread-dot {
   flex: none;
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
+  margin: 0 5px;
   border-radius: 50%;
   background: currentColor;
 }

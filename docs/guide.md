@@ -182,6 +182,10 @@ Les messages qui vous concernent suivent les règles de votre compte Tchap : mes
 - son icône reste dans la barre des menus (Mac) ou près de l’horloge (Windows) ;
 - s’il n’y a que des messages ordinaires non lus, sans mention, la pastille montre un point (« • » dans le Dock, point sur le bouton de la barre des tâches, alpaga à point dans la barre des menus). Pour ne compter que les mentions et les messages privés, choisissez « Mentions et messages privés seulement » dans « Notifications ».
 
+**Sur iPhone**, l’icône d’Alpaga porte le nombre de messages qui vous attendent : ceux qui vous mentionnent, et les messages privés non lus. Ce nombre se met à jour quand Alpaga est ouvert, ou quand iOS le réveille en arrière-plan ; il demande d’avoir autorisé les notifications.
+
+**Sur Android**, la pastille de l’icône dépend du téléphone : elle signale les notifications d’Alpaga encore affichées.
+
 **Sur Android**, Alpaga reste connecté en arrière-plan tant que votre session est ouverte, même retiré des apps récentes. Il vous prévient des nouveaux messages sans passer par les services de Google. Une notification discrète, « Alpaga reste connecté », le signale : vous pouvez la masquer dans les réglages du téléphone.
 
 **Sur iPhone**, Alpaga vous prévient aussi quand il n’est pas ouvert, mais c’est iOS qui choisit quand le réveiller : de quelques minutes à plusieurs heures après le message. Si vous fermez Alpaga d’un balayage vers le haut, il n’est plus réveillé jusqu’à sa prochaine ouverture.
@@ -220,7 +224,8 @@ Dans un canal :
 L’app pour iPhone et Android reprend les mêmes canaux, fils et messages directs, dans une interface faite pour le téléphone. Elle est en test.
 
 - **En bas, cinq onglets :** Canaux, Fils, Mentions, Rechercher et Compte.
-- **Changer d’équipe.** Touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Une pastille sur cette image signale des messages non lus dans une autre équipe.
+- **Messages non lus.** Au téléphone, la pastille rouge d’un canal compte les messages qui vous mentionnent ; celle d’une conversation privée, à deux ou à plusieurs, tous ses messages non lus. Un canal qui n’a que d’autres messages non lus s’affiche en gras, avec un simple point.
+- **Changer d’équipe.** Touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Dans la liste des équipes, la pastille de chaque équipe donne le total des mentions de ses canaux, et un point signale d’autres messages non lus. Sur l’image de l’équipe, elle signale ce qui attend dans les autres équipes.
 - **Agir sur un message.** Faites un appui long sur le message : réagir, répondre dans le fil, copier le texte, enregistrer, et pour vos messages, modifier ou supprimer. Avec un lecteur d’écran ou un clavier, le bouton « Plus d’actions », après le texte du message, ouvre les mêmes choix.
 - **Sur Android,** le bouton Retour ferme la page ouverte, puis met Alpaga en arrière-plan sans le fermer.
 

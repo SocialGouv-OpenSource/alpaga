@@ -1,7 +1,8 @@
-// Liste des salons au téléphone (#410), comme au bureau (#384) : un salon non lu est en gras,
-// avec le nombre de ses non-lus dans une pastille grise, ou la pastille rouge de ses
-// mentions ; les salons lus passent en retrait. Tout reste lisible, en clair comme en
-// sombre. La démo simule le nombre que donne le moteur (#366).
+// Liste des salons au téléphone (#410, #491) : un salon non lu est en gras, avec la pastille
+// rouge de ses mentions, ou un point s'il n'a que d'autres messages non lus ; une
+// conversation privée compte ses messages non lus dans la pastille. Les salons lus passent
+// en retrait. Tout reste lisible, en clair comme en sombre. La démo simule le nombre que
+// donne le moteur (#366).
 import type { Locator, Page } from "@playwright/test";
 import { contrastesFaibles, expect, ouvrirDemo, test } from "../outils";
 
@@ -20,22 +21,32 @@ for (const theme of ["light", "dark"] as const) {
   test.describe(theme === "light" ? "clair" : "sombre", () => {
     test.use({ colorScheme: theme });
 
-    test("non lus en gras avec leur nombre ou leurs mentions, lus en retrait, tout lisible", async ({ page, depart }) => {
+    test("non lus en gras avec un point ou la pastille de leurs mentions, lus en retrait, tout lisible", async ({
+      page,
+      depart,
+    }) => {
       await ouvrirDemo(page, depart);
       const annonces = rangee(page, /^annonces, 1 non lu$/);
       const support = rangee(page, /^support-utilisateurs, 2 non lus$/);
       const produit = rangee(page, /^équipe-produit, .*2 mentions$/);
+      const prive = rangee(page, /^Marie Lefèvre, 1 non lu$/);
       const cafe = rangee(page, /^café$/);
-      // Non lus sans mention : gras, et leur nombre dans une pastille grise, sans point.
+      // Non lus sans mention (#491) : gras, et un point sans nombre, de la couleur du nom.
       const nonLu = await style(annonces);
       expect(nonLu.graisse).toBe("700");
-      await expect(annonces.locator(".badge.neutral")).toHaveText("1");
-      await expect(support.locator(".badge.neutral")).toHaveText("2");
-      await expect(annonces.locator(".m-unread-dot")).toHaveCount(0);
-      // Avec des mentions : la pastille rouge seule, d'une autre couleur que la grise.
+      for (const canal of [annonces, support]) {
+        await expect(canal.locator(".m-unread-dot")).toBeVisible();
+        await expect(canal.locator(".badge")).toHaveCount(0);
+        expect(await fond(canal.locator(".m-unread-dot"))).toBe(nonLu.couleur);
+      }
+      // Avec des mentions : leur nombre dans la pastille rouge, sans point.
       await expect(produit.locator(".badge")).toHaveText("2");
-      await expect(produit.locator(".badge.neutral, .m-unread-dot")).toHaveCount(0);
-      expect(await fond(produit.locator(".badge"))).not.toBe(await fond(annonces.locator(".badge")));
+      await expect(produit.locator(".m-unread-dot")).toHaveCount(0);
+      expect(await fond(produit.locator(".badge"))).not.toBe(nonLu.couleur);
+      // Conversation privée : ses messages non lus, dans la même pastille que les mentions.
+      await expect(prive.locator(".badge")).toHaveText("1");
+      await expect(prive.locator(".m-unread-dot")).toHaveCount(0);
+      expect(await fond(prive.locator(".badge"))).toBe(await fond(produit.locator(".badge")));
       // Lu : texte normal, en retrait, sans pastille.
       const lu = await style(cafe);
       expect(lu.graisse).toBe("400");
@@ -47,7 +58,7 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test("un salon ouvert, puis quitté, passe en retrait sans pastille", async ({ page, depart }) => {
+test("un salon ouvert, puis quitté, passe en retrait sans point ni pastille", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await rangee(page, /^annonces, 1 non lu$/).tap();
   await expect(page.getByRole("region", { name: "#annonces", exact: true })).toBeVisible();
@@ -57,7 +68,7 @@ test("un salon ouvert, puis quitté, passe en retrait sans pastille", async ({ p
   await expect(annonces.locator(".badge, .m-unread-dot")).toHaveCount(0);
 });
 
-test("non lu sans nouveau message dans la conversation (réponse de fil) : un point, sans nombre", async ({
+test("non lu sans nouveau message dans la conversation (réponse de fil) : un point aussi", async ({
   page,
   depart,
 }) => {
