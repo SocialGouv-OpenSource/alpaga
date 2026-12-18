@@ -1,7 +1,8 @@
 // Liste des salons au téléphone (#410), comme au bureau (#384) : un salon non lu est en gras,
 // avec le nombre de ses non-lus dans une pastille grise, ou la pastille rouge de ses
-// mentions ; les salons lus passent en retrait. Tout reste lisible, en clair comme en
-// sombre. La démo simule le nombre que donne le moteur (#366).
+// mentions, qui passe avant ; une conversation privée y compte ses messages non lus (#491).
+// Les salons lus passent en retrait. Tout reste lisible, en clair comme en sombre. La démo
+// simule le nombre que donne le moteur (#366).
 import type { Locator, Page } from "@playwright/test";
 import { contrastesFaibles, expect, ouvrirDemo, test } from "../outils";
 
@@ -25,6 +26,7 @@ for (const theme of ["light", "dark"] as const) {
       const annonces = rangee(page, /^annonces, 1 non lu$/);
       const support = rangee(page, /^support-utilisateurs, 2 non lus$/);
       const produit = rangee(page, /^équipe-produit, .*2 mentions$/);
+      const prive = rangee(page, /^Marie Lefèvre, 1 non lu$/);
       const cafe = rangee(page, /^café$/);
       // Non lus sans mention : gras, et leur nombre dans une pastille grise, sans point.
       const nonLu = await style(annonces);
@@ -36,6 +38,10 @@ for (const theme of ["light", "dark"] as const) {
       await expect(produit.locator(".badge")).toHaveText("2");
       await expect(produit.locator(".badge.neutral, .m-unread-dot")).toHaveCount(0);
       expect(await fond(produit.locator(".badge"))).not.toBe(await fond(annonces.locator(".badge")));
+      // Conversation privée (#491) : ses messages non lus, dans la pastille rouge des mentions.
+      await expect(prive.locator(".badge")).toHaveText("1");
+      await expect(prive.locator(".badge.neutral, .m-unread-dot")).toHaveCount(0);
+      expect(await fond(prive.locator(".badge"))).toBe(await fond(produit.locator(".badge")));
       // Lu : texte normal, en retrait, sans pastille.
       const lu = await style(cafe);
       expect(lu.graisse).toBe("400");
