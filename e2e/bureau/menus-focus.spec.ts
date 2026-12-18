@@ -25,7 +25,7 @@ test("« Ranger » un canal ailleurs : le focus suit son bouton « … » jusqu'
   const ranger = canaux.getByRole("button", { name: "Ranger café" });
   await ranger.focus();
   await page.keyboard.press("Enter");
-  const menu = page.getByRole("menu", { name: "Ranger café" });
+  const menu = page.getByRole("menu", { name: "Canal café" });
   await expect(menu).toBeVisible();
   await menu.getByRole("menuitemradio", { name: "Favoris" }).focus();
   await page.keyboard.press("Enter");

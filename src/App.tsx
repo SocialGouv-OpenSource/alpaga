@@ -42,10 +42,13 @@ function useShortcuts() {
 
 function Toast() {
   const toast = useStore((s) => s.toast);
+  const spoken = useStore((s) => s.spoken);
   // La région reste en place : un lecteur d’écran ne lit que ce qui s’y ajoute.
   return (
     <div className="live-region" role="status">
       {toast && <div className="toast">{toast}</div>}
+      {/* Dit sans être montré : un réglage enregistré que l’écran affiche déjà (#500). */}
+      {spoken && <div className="sr-only">{spoken}</div>}
     </div>
   );
 }

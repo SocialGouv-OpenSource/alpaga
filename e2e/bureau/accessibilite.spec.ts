@@ -346,6 +346,7 @@ test.describe("fenêtres ouvertes au clavier : focus dedans, gardé, rendu à la
     ["Apparence", (page) => page.getByRole("button", { name: "Mon compte", exact: true })],
     ["Inviter des personnes", (page) => page.getByRole("main").getByRole("button", { name: "#général", exact: true })],
   ];
+  // « Notifications de #canal » (#500) a ses essais : `notifications-canal.spec.ts`.
 
   for (const [nom, ouvreur] of PAR_UN_MENU) {
     test(`« ${nom} », depuis un menu`, async ({ page, depart, suivant, precedent }) => {
@@ -384,7 +385,7 @@ test.describe("menus ouverts au clavier", () => {
       ouvreur: (page) => page.getByRole("button", { name: "Options de la section Migration Mattermost" }),
     },
     {
-      nom: "Ranger général",
+      nom: "Canal général",
       ouvreur: (page) => page.getByRole("button", { name: "Ranger général", exact: true }),
     },
     { nom: "Canal #général", ouvreur: (page) => page.getByRole("main").getByRole("button", { name: "#général", exact: true }) },
