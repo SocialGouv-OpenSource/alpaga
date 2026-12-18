@@ -6,7 +6,6 @@ import { captionOf } from "../lib/attachments";
 import {
   formatDay,
   formatRelative,
-  formatTime,
   frenchList,
   needsIsolation,
   plural,
@@ -51,7 +50,7 @@ import {
 } from "./icons";
 import { QuickReactions, ReactButton, ReactionChip } from "./Reactions";
 import { LinkCards } from "./Suite";
-import { Avatar, isolated, sentence, useMenu } from "./ui";
+import { Avatar, isolated, MessageTime, sentence, useMenu } from "./ui";
 
 function SystemLine({ items }: { items: Message[] }) {
   const shown = items.slice(0, 3).map((m) => m.body);
@@ -360,7 +359,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
     >
       <div className="msg-gutter" style={{ width: avatarSize }}>
         {grouped ? (
-          <time id={`${id}-when`}>{formatTime(m.ts)}</time>
+          <MessageTime id={`${id}-when`} ts={m.ts} />
         ) : (
           <Avatar id={m.sender} name={m.senderName} size={avatarSize} avatar={m.senderAvatar} />
         )}
@@ -375,7 +374,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         {!grouped && (
           <div className="msg-meta" id={`${id}-meta`}>
             <span className="msg-name">{m.senderName}</span>
-            <span className="msg-time">{formatTime(m.ts)}</span>
+            <MessageTime className="msg-time" ts={m.ts} />
             {m.edited && <span className="msg-time">(modifié)</span>}
             {pinned && (
               <span className="msg-flag">

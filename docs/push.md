@@ -31,6 +31,20 @@ Serveur Tchap ──▶ moteur d’Alpaga, sur l’appareil ──▶ notificati
    - **Texte du message :** il n’apparaît que si « Montrer le texte des messages » est actif, ce qui est le réglage par défaut. Sinon, la bannière dit seulement « Nouveau message », « Nouveau message de … » ou « … vous mentionne ».
    - **Clé manquante :** un message dont la clé n’est pas encore là est signalé de la même façon, sans son texte.
 
+## Pastille de l’icône
+
+La pastille compte ce qui attend la personne (`badge_count`, #491) : les mentions, et les messages non lus des conversations privées, à deux ou à plusieurs, où chaque message compte comme une mention. Le réglage d’un canal passe avant : réglé sur « Tous les messages », il compte comme une conversation privée ; une conversation réglée sur « Mentions et mots-clés » compte comme un canal ; un canal coupé ne compte pas. La liste des salons montre le même nombre, salon par salon, dans sa pastille rouge (`src/lib/unread.ts`) ; la pastille grise des autres non-lus (#358) n’y compte pas.
+
+Le moteur refait ce compte à chaque changement de la liste des salons, donc seulement pendant qu’il se synchronise. Une déconnexion remet la pastille à zéro.
+
+| Appareil | Ce que montre l’icône | Alpaga fermé ou en arrière-plan |
+| --- | --- | --- |
+| Mac, Windows, Linux | Le nombre ; sans rien à compter, un point pour les autres non-lus, selon le réglage « Pastille de l’icône d’Alpaga » (#358). | Fenêtre fermée, Alpaga tourne encore : la pastille suit. Alpaga quitté : plus de pastille à jour. |
+| iPhone | Le nombre seul (`UNUserNotificationCenter.setBadgeCount`, iOS 16). iOS ne sait pas montrer de point : sans mention ni message privé, l’icône n’a pas de pastille. Il faut avoir accepté les notifications. | Le dernier nombre posé reste affiché. Il change à chaque réveil d’iOS en arrière-plan, puis à la réouverture. Une app fermée d’un balayage garde son nombre jusqu’à sa réouverture. |
+| Android | Rien de plus que les notifications : Android n’a pas de nombre à poser sur une icône. Le lanceur du téléphone tire sa pastille (un point, ou un nombre selon la marque) des notifications d’Alpaga encore affichées, donc des messages qui ont eu une bannière. | Le service d’arrière-plan garde Alpaga connecté : les notifications continuent d’arriver, et la pastille du lanceur avec elles. Elle disparaît quand les notifications sont ouvertes ou balayées, pas quand le message est lu ailleurs. |
+
+Sans passerelle de push, rien ne met la pastille à jour pendant qu’Alpaga ne se synchronise pas.
+
 ## Selon l’appareil
 
 ### Ordinateur (Mac, Windows)

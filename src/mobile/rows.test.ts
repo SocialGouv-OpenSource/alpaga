@@ -1,28 +1,55 @@
-// Rangée d'un salon dans la liste du téléphone (#410) : gras, nombre, point, sourdine.
+// Rangée d'un salon dans la liste du téléphone (#410, #491) : gras, pastilles, point, sourdine.
 
 import { describe, expect, it } from "vitest";
-import { rowState } from "./rows";
+import { rowState, spokenRow } from "./rows";
 
-const salon = (c: Partial<Parameters<typeof rowState>[0]> = {}) =>
-  rowState({ unread: false, invited: false, notify: null, unreadCount: 0, mentions: 0, ...c });
+type Row = Parameters<typeof rowState>[0];
+const row = (c: Partial<Row> = {}): Row => ({
+  kind: "team",
+  unread: false,
+  invited: false,
+  notify: null,
+  unreadCount: 0,
+  mentions: 0,
+  ...c,
+});
+const salon = (c: Partial<Row> = {}) => rowState(row(c));
 
 describe("rowState", () => {
   it("lu : ni gras, ni pastille, ni point", () => {
     expect(salon()).toEqual({ unread: false, count: 0, mentions: 0, dot: false });
+    expect(salon({ kind: "dm" })).toEqual({ unread: false, count: 0, mentions: 0, dot: false });
   });
 
-  it("non lu : gras, et le nombre de ses non-lus", () => {
+  it("canal non lu : gras, et le nombre de ses non-lus dans la pastille grise", () => {
     expect(salon({ unread: true, unreadCount: 3 })).toEqual({ unread: true, count: 3, mentions: 0, dot: false });
   });
 
-  it("des mentions : la pastille rouge seule", () => {
+  it("canal avec des mentions : la pastille rouge seule, qui passe avant la grise", () => {
     expect(salon({ unread: true, unreadCount: 3, mentions: 1 })).toEqual({ unread: true, count: 0, mentions: 1, dot: false });
   });
 
-  it("non lu sans nombre (réponses de fil seules) : un point", () => {
-    expect(salon({ unread: true, unreadCount: 0 })).toMatchObject({ unread: true, count: 0, dot: true });
+  it("canal non lu sans nombre (réponses de fil seules) : un point", () => {
+    expect(salon({ unread: true, unreadCount: 0 })).toMatchObject({ unread: true, count: 0, mentions: 0, dot: true });
     // Nombre encore inconnu du moteur : un point aussi.
-    expect(salon({ unread: true, unreadCount: undefined })).toMatchObject({ count: 0, dot: true });
+    expect(salon({ unread: true, unreadCount: undefined })).toMatchObject({ count: 0, mentions: 0, dot: true });
+  });
+
+  it("conversation privée, à deux ou à plusieurs : ses messages non lus dans la pastille rouge (#491)", () => {
+    for (const kind of ["dm", "group"] as const) {
+      expect(salon({ kind, unread: true, unreadCount: 3 })).toEqual({ unread: true, count: 0, mentions: 3, dot: false });
+      // Jamais moins que ses mentions.
+      expect(salon({ kind, unread: true, unreadCount: 1, mentions: 2 })).toMatchObject({ count: 0, mentions: 2 });
+      // Non lue sans message compté (réponse de fil seule, marquée non lue) : 1, comme sur l'icône de l'app.
+      expect(salon({ kind, unread: true, unreadCount: 0 })).toMatchObject({ count: 0, mentions: 1, dot: false });
+    }
+  });
+
+  it("réglage du salon : « Tous les messages » compte comme une conversation, « Mentions » comme un canal", () => {
+    expect(salon({ notify: "all", unread: true, unreadCount: 4 })).toMatchObject({ count: 0, mentions: 4 });
+    expect(salon({ kind: "dm", notify: "mentions", unread: true, unreadCount: 4 })).toMatchObject({ count: 4, mentions: 0 });
+    // « Mentions et mots-clés » ne fait pas taire la liste.
+    expect(salon({ notify: "mentions", unread: true, unreadCount: 5 })).toMatchObject({ unread: true, count: 5, mentions: 0 });
   });
 
   it("en sourdine : en retrait, sans nombre ni point, seules les mentions (#391)", () => {
@@ -33,11 +60,33 @@ describe("rowState", () => {
       mentions: 2,
       dot: false,
     });
-    // « Mentions et mots-clés » ne fait pas taire la liste.
-    expect(salon({ notify: "mentions", unread: true, unreadCount: 5 })).toMatchObject({ unread: true, count: 5 });
+    expect(salon({ kind: "dm", notify: "mute", unread: true, unreadCount: 5 })).toEqual({
+      unread: false,
+      count: 0,
+      mentions: 0,
+      dot: false,
+    });
   });
 
   it("invitation : en gras, sans nombre", () => {
-    expect(salon({ invited: true })).toMatchObject({ unread: true, count: 0 });
+    expect(salon({ invited: true })).toMatchObject({ unread: true, count: 0, mentions: 0 });
+    expect(salon({ kind: "dm", invited: true, unread: true })).toMatchObject({ unread: true, count: 0, mentions: 0 });
+  });
+});
+
+describe("spokenRow", () => {
+  it("un canal se dit tel quel : ses mentions, sinon ses non-lus", () => {
+    const canal = row({ unread: true, unreadCount: 3, mentions: 1 });
+    expect(spokenRow(canal)).toBe(canal);
+  });
+
+  it("une conversation privée dit le nombre de sa pastille en non-lus, pas en mentions", () => {
+    expect(spokenRow(row({ kind: "dm", unread: true, unreadCount: 3, mentions: 1 }))).toMatchObject({ mentions: 0, unreadCount: 3 });
+    expect(spokenRow(row({ kind: "group", unread: true, unreadCount: 0 }))).toMatchObject({ mentions: 0, unreadCount: 1 });
+  });
+
+  it("une invitation se dit telle quelle", () => {
+    const invitation = row({ kind: "dm", invited: true });
+    expect(spokenRow(invitation)).toBe(invitation);
   });
 });
