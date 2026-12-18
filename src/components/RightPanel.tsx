@@ -32,7 +32,7 @@ import { IndexNote, Marked, SearchFilterBar, openHit } from "./Search";
 import { DropTarget } from "./Uploads";
 import { IconClose, IconMore, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
-import { Avatar, channelName, EmptyState, isolated, sentence } from "./ui";
+import { Avatar, channelName, EmptyState, isolated, MessageTime, sentence } from "./ui";
 
 const TITLES = {
   thread: "Fil de discussion",
@@ -139,9 +139,9 @@ function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, bo
           <span style={{ display: "block", minWidth: 0 }}>
             <span style={{ display: "block" }}>
               <span style={{ fontWeight: 700 }}>{isolated(senderName)}</span>{" "}
-              <span className="msg-time">
+              <MessageTime className="msg-time" ts={ts}>
                 {new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} {formatTime(ts)}
-              </span>
+              </MessageTime>
             </span>
             <span className="result-text">
               <Marked text={quotePreview(body)} query={query} />

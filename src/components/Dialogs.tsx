@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDialogFocus } from "../lib/focus";
-import { errorText, fold, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
+import { errorText, fold, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   answerUncleaned,
@@ -70,7 +70,7 @@ import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
-import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, sentence } from "./ui";
+import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, sentence } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
 import { version } from "../../package.json";
 
@@ -1937,7 +1937,7 @@ export function DeleteMessageDialog() {
             <div className="confirm-quote-body">
               <div className="confirm-quote-meta">
                 <strong>{target.senderName}</strong>
-                <time>{formatTime(target.ts)}</time>
+                <MessageTime ts={target.ts} />
               </div>
               <div className="confirm-quote-text">{quotePreview(target.body)}</div>
             </div>
