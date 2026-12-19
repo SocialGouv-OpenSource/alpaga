@@ -134,7 +134,7 @@ export function WaitingBrowser({ homeserver, url }: { homeserver: string; url?: 
     if (!url) return;
     copyText(url).then(
       () => setCopied("Lien copié. Collez-le dans la barre d’adresse de votre navigateur."),
-      () => setCopied("Copie impossible : sélectionnez le lien et copiez-le."),
+      () => setCopied("Copie impossible : sélectionnez le lien et copiez-le."),
     );
   };
   return (
@@ -153,7 +153,7 @@ export function WaitingBrowser({ homeserver, url }: { homeserver: string; url?: 
           <>
             <div>
               <label htmlFor="login-url" className="label">
-                Le navigateur ne s’ouvre pas ? Ouvrez ce lien dans votre navigateur.
+                Le navigateur ne s’ouvre pas ? Ouvrez ce lien dans votre navigateur.
               </label>
               <input
                 id="login-url"
