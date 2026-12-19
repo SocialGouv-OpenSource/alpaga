@@ -1,7 +1,7 @@
 // Feuilles d’actions (bas de l’écran) : message (appui long), qui a réagi (appui long sur
 // une réaction), canal, équipe, lien.
 
-import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   IconBell,
   IconBellOff,
@@ -33,6 +33,7 @@ import {
   channelTitle,
   getState,
   isDirect,
+  loadNotificationPrefs,
   notify,
   NOTIFY_CHOICES,
   openMembers,
@@ -58,7 +59,8 @@ import {
   toggleReaction,
   useQuickReactions,
 } from "../lib/reactions";
-import type { Channel, Message, Section } from "../lib/types";
+import type { Channel, Message, NotificationPrefs, NotifyMode, Section } from "../lib/types";
+import { IconPhone } from "./icons";
 import { closeSheet, useNav, type Sheet } from "./nav";
 import { canSaveToDownloads, canShare, IconShare, saveToDownloads, shareAttachment } from "./keep";
 import { LinkSheet } from "./LinkSheet";
@@ -289,12 +291,131 @@ function placeChoices(c: Channel, sections: Section[], order: string[]) {
   return { current, choices: [{ id: "fav", label: "Favoris" }, ...middle, { id: "low", label: "Basse priorité" }] };
 }
 
-function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean }) {
+/** Ce qu’un niveau veut dire, en une ligne sous son nom (#500) ; rien quand le nom suffit. */
+function notifyHint(c: Channel, mode: NotifyMode | null): string | null {
+  if (mode === null) return isDirect(c) ? "Tous les messages" : "Mentions et mots-clés";
+  return mode === "mute" ? "Ni notification ni non-lu" : null;
+}
+
+/** Début du message du magasin quand le serveur refuse un niveau (`setNotifyMode`). */
+const NOTIFY_REFUSED = "Réglage des notifications impossible";
+
+/**
+ * Notifications d’un canal (#500) : les quatre niveaux, puis l’état des notifications du
+ * téléphone. La feuille reste ouverte après un choix, et « Fermer » la ferme : elle porte
+ * plusieurs réglages, et chacun est enregistré aussitôt.
+ */
+function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
+  const c = useStore((s) => s.channels.find((x) => x.id === roomId));
+  const group = useRef<HTMLDivElement>(null);
+  const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
+  /** Le choix enregistré, pour VoiceOver et TalkBack : à l’écran, la coche suffit. */
+  const [said, setSaid] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const open = useRef(true);
+  const lastChoice = useRef<object | null>(null);
+  // Le bouton « Notifications » touché a disparu : le focus va au niveau coché.
+  useLayoutEffect(() => {
+    group.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+  }, []);
+  useEffect(() => {
+    open.current = true;
+    // Sans réponse du moteur, la rangée du téléphone ne dit pas d’état : elle ouvre quand même sa fenêtre.
+    loadNotificationPrefs().then(
+      (loaded) => open.current && setPrefs(loaded),
+      () => {},
+    );
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  if (!c) return null;
+  const choose = async (mode: NotifyMode | null, spoken: string) => {
+    if (mode === c.notify) return;
+    const choice = {};
+    lastChoice.current = choice;
+    setSaid("");
+    setError(null);
+    await setNotifyMode(c.id, mode);
+    // La feuille est fermée, ou un autre choix est parti depuis : c’est lui qui répondra.
+    if (!open.current || lastChoice.current !== choice) return;
+    const s = getState();
+    // Refus du serveur : le magasin a remis le niveau d’avant, et son message bref passe
+    // sous la feuille. Elle le redit donc elle-même.
+    if (s.channels.find((x) => x.id === c.id)?.notify === mode) {
+      setSaid(`Notifications de ${channelTitle(c)} : ${spoken}`);
+    } else setError(s.toast?.startsWith(NOTIFY_REFUSED) ? s.toast : `${NOTIFY_REFUSED}.`);
+  };
+  const off = prefs !== null && !prefs.enabled;
+  return (
+    <>
+      <div className="m-sheet-title" id={titleId}>
+        Notifications de {channelTitle(c)}
+      </div>
+      <p className="m-sheet-topic">Sur tous vos appareils et dans Tchap web</p>
+      <div ref={group} role="radiogroup" aria-labelledby={titleId}>
+        {NOTIFY_CHOICES.map((choice) => {
+          const key = `${titleId}-${choice.mode ?? "default"}`;
+          const label = choice.mode === "mute" ? "Aucune (sourdine)" : choice.label;
+          // La fin de l’annonce d’un choix enregistré : les mots du bureau (#500).
+          const spoken = choice.mode === "mute" ? "aucune, en sourdine" : label.toLowerCase();
+          const hint = notifyHint(c, choice.mode);
+          return (
+            <button
+              key={key}
+              type="button"
+              className={`m-sheet-item${hint ? " two-lines" : ""}`}
+              role="radio"
+              aria-checked={choice.mode === c.notify}
+              // Le nom, puis sa ligne d’explication : un seul énoncé, le même partout.
+              aria-labelledby={hint ? `${key} ${key}-hint` : key}
+              onClick={() => void choose(choice.mode, spoken)}
+            >
+              <span className="m-sheet-check">{choice.mode === c.notify && <IconCheck size={18} />}</span>
+              <span className="m-sheet-grow">
+                <span id={key}>{label}</span>
+                {hint && (
+                  <span className="m-sheet-sub" id={`${key}-hint`}>
+                    {hint}
+                  </span>
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {error && (
+        <p className="m-sheet-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="sr-only" role="status">
+        {said}
+      </div>
+      {/* Ici viendra « Ignorer les mentions @room » (#500, lot 2), entre deux séparateurs. */}
+      <div className="m-sheet-sep" role="separator" />
+      <button
+        type="button"
+        className="m-sheet-item"
+        aria-haspopup="dialog"
+        onClick={() => {
+          closeSheet();
+          openModal("notifications");
+        }}
+      >
+        {off ? <IconBellOff size={20} /> : <IconPhone size={20} />}
+        <span className="m-sheet-grow">Notifications de ce téléphone</span>{" "}
+        {prefs && <span className={`m-sheet-value${off ? " warn" : ""}`}>{off ? "Coupées" : "Activées"}</span>}
+      </button>
+    </>
+  );
+}
+
+function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList?: boolean; onNotify: () => void }) {
   const c = useStore((s) => s.channels.find((x) => x.id === roomId));
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const [placing, setPlacing] = useState(false);
-  const [notifying, setNotifying] = useState(false);
   // Les choix d’une feuille sont des boutons radio, dans un groupe nommé par son titre
   // (#387) : une feuille est une fenêtre, pas un menu, et VoiceOver et TalkBack pouvaient
   // taire l’état coché d’un menuitemradio hors de son menu.
@@ -302,32 +423,6 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
   if (!c) return null;
   const { current, choices } = placeChoices(c, sections, order);
   const label = choices.find((x) => x.id === current)?.label ?? "";
-  if (notifying)
-    return (
-      <>
-        <div className="m-sheet-title" id={titleId}>
-          Notifications de {channelTitle(c)}
-        </div>
-        <div role="radiogroup" aria-labelledby={titleId}>
-          {NOTIFY_CHOICES.map((choice) => (
-            <button
-              key={choice.label}
-              type="button"
-              className="m-sheet-item"
-              role="radio"
-              aria-checked={choice.mode === c.notify}
-              onClick={() => {
-                closeSheet();
-                if (choice.mode !== c.notify) void setNotifyMode(c.id, choice.mode);
-              }}
-            >
-              <span className="m-sheet-check">{choice.mode === c.notify && <IconCheck size={18} />}</span>
-              {choice.label}
-            </button>
-          ))}
-        </div>
-      </>
-    );
   if (placing)
     return (
       <>
@@ -369,7 +464,7 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
         </button>
       )}
       {!c.invited && (
-        <button type="button" className="m-sheet-item" onClick={() => setNotifying(true)}>
+        <button type="button" className="m-sheet-item" onClick={onNotify}>
           {c.notify === "mute" ? <IconBellOff size={20} /> : <IconBell size={20} />}
           <span className="m-sheet-grow">Notifications</span>
           <span className="m-sheet-value">{NOTIFY_CHOICES.find((x) => x.mode === c.notify)?.label}</span>
@@ -424,6 +519,11 @@ const SHEET_LABEL: Record<Sheet["kind"], string> = {
 function SheetFrame({ sheet }: { sheet: Sheet }) {
   const frame = useRef<HTMLDivElement>(null);
   useDialogFocus(frame, closeSheet);
+  // « Notifications » d’un canal (#500) : la sous-feuille donne son titre pour nom à la
+  // fenêtre, et son bouton du bas dit « Fermer », car rien n’y est annulé.
+  const [notifying, setNotifying] = useState(false);
+  const titleId = useId();
+  const notifications = sheet.kind === "channel" && notifying;
   return (
     <div
       className="m-sheet-backdrop"
@@ -437,16 +537,22 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
         className="m-sheet"
         role="dialog"
         aria-modal="true"
-        aria-label={SHEET_LABEL[sheet.kind]}
+        aria-label={notifications ? undefined : SHEET_LABEL[sheet.kind]}
+        aria-labelledby={notifications ? titleId : undefined}
       >
         <div className="m-sheet-grip" aria-hidden="true" />
         {sheet.kind === "message" && <MessageSheet sheet={sheet} />}
         {sheet.kind === "reactions" && <ReactionsSheet sheet={sheet} />}
-        {sheet.kind === "channel" && <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} />}
+        {sheet.kind === "channel" &&
+          (notifying ? (
+            <NotifySheet roomId={sheet.roomId} titleId={titleId} />
+          ) : (
+            <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} onNotify={() => setNotifying(true)} />
+          ))}
         {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
         {sheet.kind === "link" && <LinkSheet href={sheet.href} text={sheet.text} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
-          {sheet.kind === "reactions" ? "Fermer" : "Annuler"}
+          {sheet.kind === "reactions" || notifications ? "Fermer" : "Annuler"}
         </button>
       </div>
     </div>

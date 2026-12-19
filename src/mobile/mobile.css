@@ -1264,6 +1264,37 @@ html.mobile .m-sheet-picker .emoji-picker {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Feuille « Notifications » d’un canal (#500) : un choix et son explication sur deux
+   lignes, un trait entre les réglages du canal et ceux du téléphone. */
+.m-sheet-item.two-lines {
+  height: auto;
+  min-height: 50px;
+  padding-block: 7px;
+}
+.m-sheet-sub {
+  display: block;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.3;
+}
+.m-sheet-sep {
+  height: 1px;
+  margin: 6px 12px;
+  background: var(--line);
+}
+/* Notifications coupées sur le téléphone : dit par le mot et la cloche barrée, pas par la couleur seule. */
+.m-sheet-value.warn {
+  color: var(--warn-chip-text);
+  font-weight: 600;
+}
+.m-sheet-error {
+  margin: 6px 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--error-bg);
+  color: var(--error-text);
+  font-size: 14px;
+}
 /* Feuille d’un lien (#245) : son texte, le site où il mène, en grand, puis son adresse complète. */
 .m-sheet-link-text {
   display: -webkit-box;
