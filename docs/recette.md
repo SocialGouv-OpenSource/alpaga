@@ -92,6 +92,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Fils
 
 - [ ] Une plateforme : « Mes fils » montre un fil où l’on a répondu, même dans un canal pas encore ouvert sur l’appareil.
+- [ ] Une plateforme, compteur de « Fils de discussion » (#515) : Alpaga fermé, le second compte répond dans un fil que vous avez lancé et jamais ouvert. À l’ouverture d’Alpaga, sans ouvrir ce canal, la pastille de « Fils de discussion » compte ce fil une fois la recherche finie ; elle ne monte pas quand on ouvre ensuite les canaux un à un, y compris avec « Tous les fils » affiché.
 - [ ] Une réponse du second compte dans ce fil met le canal en gras et le fil en tête, avec « Nouvelles réponses ».
 - [ ] Ouvrir le fil le marque comme lu, aussi dans Tchap web.
 - [ ] Bureau : le panneau de droite (fil, recherche, membres) s’ouvre plus large ; son bord gauche se glisse à la souris, et au clavier (Tab, puis ← et →) ; la largeur est gardée après une relance (#344).

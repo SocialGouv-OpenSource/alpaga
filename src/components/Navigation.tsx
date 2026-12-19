@@ -11,7 +11,6 @@ import {
   inTeam,
   isDirect,
   isExternal,
-  knownThreads,
   logout,
   moveSection,
   openChannel,
@@ -30,6 +29,7 @@ import {
   setState,
   showThreads,
   toggleSection,
+  unreadThreadCount,
   useStore,
 } from "../lib/store";
 import type { Channel, Section, Team } from "../lib/types";
@@ -755,7 +755,6 @@ export function Sidebar() {
   const timelines = useStore((st) => st.timelines);
   const participated = useStore((st) => st.participated);
   const threadsRead = useStore((st) => st.threadsRead);
-  const threadsFilter = useStore((st) => st.threadsFilter);
   const customSections = useStore((st) => st.sections);
   const sectionOrder = useStore(sectionOrderOf);
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
@@ -774,9 +773,9 @@ export function Sidebar() {
   const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);
   const allMentions = channels.reduce((n, c) => n + c.mentions, 0);
   const freshThreads = useMemo(
-    () => knownThreads(getState()).filter((t) => t.fresh).length,
+    () => unreadThreadCount(getState()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels, participated, threadsRead, threadsFilter],
+    [timelines, channels, participated, threadsRead],
   );
   const s = { channels, channelId, view, rhs, collapsed };
   const quick = [
