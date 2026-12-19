@@ -99,6 +99,8 @@ use crate::{
 #[cfg(test)]
 mod alerts_tests;
 pub(crate) mod antivirus;
+#[cfg(test)]
+mod channel_events_tests;
 pub(crate) mod compose;
 pub(crate) mod drafts;
 #[cfg(test)]
@@ -1374,7 +1376,12 @@ impl MatrixService {
                         for root in new_roots {
                             watched.extend(Self::watch_thread(&client, &update.room_id, &root).await);
                         }
-                        if has_threads {
+                        // Un salon que le serveur compte : ses événements, une fois
+                        // rangés ici, disent si ce compte rend le canal non lu (#500).
+                        let counted = client
+                            .get_room(&update.room_id)
+                            .is_some_and(|room| room.unread_notification_counts().notification_count > 0);
+                        if has_threads || counted {
                             self.rooms_refresh.notify_one();
                         }
                     }
@@ -1582,6 +1589,17 @@ impl MatrixService {
             } else {
                 0
             };
+            // Le compteur du serveur voit ce que le SDK n'a pas : les messages
+            // pas encore reçus, les réponses des fils (#366). Il compte aussi
+            // les événements du canal qu'une règle fait notifier, un nouveau
+            // nom en « Tous les messages » par exemple : ceux-là ne rendent
+            // jamais un canal non lu (#500).
+            let unread_messages = room.num_unread_messages();
+            let server_unread = !muted
+                && unread_messages == 0
+                && unread_threads.is_empty()
+                && counts.notification_count > 0
+                && counts.notification_count > receipts::unread_state_notifications(client, room).await;
             channels.push(Channel {
                 section,
                 avatar,
@@ -1594,14 +1612,12 @@ impl MatrixService {
                 topic: room.topic().unwrap_or_default(),
                 member_count: room.joined_members_count(),
                 unread: room.is_marked_unread()
-                    || !muted
-                        && (room.num_unread_messages() > 0
-                            || counts.notification_count > 0
-                            || !unread_threads.is_empty()),
+                    || !muted && (unread_messages > 0 || !unread_threads.is_empty())
+                    || server_unread,
                 // Le compteur du SDK seul : celui du serveur compte aussi les
                 // réponses des fils, qui ont leur propre vue (#366). Rien pour
                 // un canal en sourdine (#24).
-                unread_count: if muted { 0 } else { room.num_unread_messages() },
+                unread_count: if muted { 0 } else { unread_messages },
                 mentions: if muted {
                     main_mentions
                 } else {
