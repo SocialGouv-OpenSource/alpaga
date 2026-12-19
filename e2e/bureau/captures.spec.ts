@@ -1,4 +1,5 @@
-// Captures de référence du bureau (#119) : les vues principales, en clair et en sombre,
+// Captures de référence du bureau (#119) : les vues principales et la fenêtre « Notifications
+// de #canal » (#500), en clair et en sombre,
 // dans Chromium (Windows) et WebKit (Mac). Elles repèrent un changement de leur aspect.
 // Réglages et mise à jour des références : `e2e/captures.ts`.
 import { expect, test } from "../outils";
@@ -26,5 +27,19 @@ for (const { theme, nom } of THEMES) {
     await expect(vue.getByRole("button", { name: /^#atlas-dev · .*Nouvelles réponses/ })).toBeVisible();
     await expect(vue.getByText(/recherche en cours/)).toHaveCount(0);
     await expect(page).toHaveScreenshot(`fils-${nom}.png`);
+  });
+
+  test(`notifications du canal, en ${nom}`, async ({ page, depart }) => {
+    await ouvrirPourCapture(page, depart, theme);
+    // Au clavier : la souris resterait sur le menu, au survol.
+    await page.getByRole("main").getByRole("button", { name: "#général", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: "Préférences de notification…", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await attendreLaDemo(page);
+    const fenetre = page.getByRole("dialog", { name: "Notifications de #général", exact: true });
+    // La note dit l'état de l'ordinateur : ses réglages sont arrivés.
+    await expect(fenetre.getByText(/^Sur cet ordinateur/)).toBeVisible();
+    await expect(page).toHaveScreenshot(`notifications-canal-${nom}.png`);
   });
 }

@@ -5,6 +5,7 @@ import { useDialogFocus } from "../lib/focus";
 import { errorText, fold, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
+  announce,
   answerUncleaned,
   browseTeam,
   byRecency,
@@ -26,7 +27,12 @@ import {
   isDirect,
   messagePerson,
   NO_FILTERS,
+  notifyLevels,
+  notifySaved,
+  notifyScope,
+  notifyTitle,
   openChannel,
+  openModal,
   openPermalink,
   openSearch,
   openToExternals,
@@ -42,6 +48,7 @@ import {
   selectTeam,
   sendTestNotification,
   setEmoticons,
+  setNotifyMode,
   setPinned,
   shareLink,
   teamLabel,
@@ -53,16 +60,28 @@ import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../li
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
 import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
-import type { Account, BrowseItem, Channel, Members, NotificationPrefs, Person, RoomSettings, Team } from "../lib/types";
+import type {
+  Account,
+  BrowseItem,
+  Channel,
+  Members,
+  NotificationPrefs,
+  NotifyMode,
+  Person,
+  RoomSettings,
+  Team,
+} from "../lib/types";
 import { ImageViewer } from "./Attachments";
 import { AvatarCropper } from "./AvatarCropper";
 import {
   IconAlert,
+  IconBellOff,
   IconClose,
   IconCopy,
   IconExternal,
   IconGrid,
   IconHash,
+  IconInfo,
   IconLock,
   IconSearch,
 } from "./icons";
@@ -1329,6 +1348,144 @@ export function NotificationsDialog() {
   );
 }
 
+/** Délai avant d’envoyer un niveau choisi aux flèches : on ne règle pas le canal à chaque pas. */
+const NOTIFY_SETTLE_MS = 400;
+
+/**
+ * « Notifications de #canal » (#500) : le niveau du canal, expliqué. C’est un réglage du
+ * compte, qui vaut sur tous les appareils et dans Tchap web ; la note du bas rappelle ce que
+ * fait cet ordinateur, réglé pour tous les canaux dans la fenêtre « Notifications ». Chaque
+ * choix part aussitôt, comme dans le menu du canal.
+ */
+export function ChannelNotificationsDialog() {
+  const channel = useStore((s) => s.channels.find((c) => c.id === (s.modalRoom ?? s.channelId)));
+  const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // Niveau choisi aux flèches, pas encore envoyé.
+  const [waiting, setWaiting] = useState<{ mode: NotifyMode | null } | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const flush = useRef<(() => void) | null>(null);
+  const byKeyboard = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    // Sans réponse du moteur, la note garde son lien, sans dire l’état de l’ordinateur.
+    loadNotificationPrefs().then(
+      (loaded) => alive && setPrefs(loaded),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+      // Fenêtre fermée pendant le délai : le dernier choix part quand même.
+      flush.current?.();
+    };
+  }, []);
+
+  if (!channel) return null;
+  const direct = isDirect(channel);
+  const title = notifyTitle(channel);
+  const saved = channel.notify ?? null;
+  const shown = waiting ? waiting.mode : saved;
+
+  const send = (mode: NotifyMode | null) => {
+    window.clearTimeout(timer.current);
+    flush.current = null;
+    setWaiting(null);
+    if (mode === (getState().channels.find((c) => c.id === channel.id)?.notify ?? null)) return;
+    void setNotifyMode(channel.id, mode, true).then((refusal) => {
+      if (refusal) setError(`${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`);
+      else announce(notifySaved(channel, mode));
+    });
+  };
+  const pick = (mode: NotifyMode | null) => {
+    setError(null);
+    if (!byKeyboard.current) return send(mode);
+    // Aux flèches, chaque pas coche un niveau : seul celui où l’on s’arrête est envoyé.
+    window.clearTimeout(timer.current);
+    setWaiting({ mode });
+    flush.current = () => send(mode);
+    timer.current = window.setTimeout(() => send(mode), NOTIFY_SETTLE_MS);
+  };
+
+  const where = direct ? "cette conversation" : "ce canal";
+  return (
+    <Overlay label={title} top={56}>
+      <div className="dialog">
+        <DialogHead title={title} sub={notifyScope(channel)} />
+        <div className="dialog-body">
+          <fieldset
+            className="choice-group"
+            onKeyDown={() => {
+              byKeyboard.current = true;
+            }}
+            onPointerDown={() => {
+              byKeyboard.current = false;
+            }}
+          >
+            <legend className="label">Me prévenir</legend>
+            {notifyLevels(channel).map((level) => {
+              // Le nom du bouton radio est son libellé ; l’explication est sa description.
+              const id = `notify-${level.mode ?? "default"}`;
+              return (
+                <label key={id} className={`choice${shown === level.mode ? " on" : ""}`}>
+                  <input
+                    type="radio"
+                    name="channel-notify"
+                    checked={shown === level.mode}
+                    aria-labelledby={`${id}-title`}
+                    aria-describedby={`${id}-desc`}
+                    onChange={() => pick(level.mode)}
+                  />
+                  <span>
+                    <span className="choice-title" id={`${id}-title`}>
+                      {level.title}
+                    </span>
+                    <span className="choice-desc" id={`${id}-desc`}>
+                      {level.desc}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+          {error && (
+            <p className="row-error" role="alert" style={{ margin: 0 }}>
+              {error}
+            </p>
+          )}
+          {prefs && !prefs.enabled ? (
+            <div className="note warn">
+              <IconBellOff />
+              <span>
+                Les notifications sont coupées sur cet ordinateur : {where} ne vous y préviendra pas.{" "}
+                <button type="button" className="btn-link" onClick={() => openModal("notifications")}>
+                  Les rétablir…
+                </button>
+              </span>
+            </div>
+          ) : (
+            <div className="note">
+              <IconInfo />
+              <span>
+                {prefs && `Sur cet ordinateur : bannières activées, ${prefs.sound ? "avec le son" : "sans le son"}. `}
+                <button type="button" className="btn-link" onClick={() => openModal("notifications")}>
+                  Notifications de cet ordinateur…
+                </button>
+              </span>
+            </div>
+          )}
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <span className="grow">Chaque choix est enregistré aussitôt.</span>
+            <button type="button" className="btn btn-primary" onClick={closeModal}>
+              Terminé
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 // ---------------------------------------------------------------- Mon compte
 
 /** Pages de la page de compte Tchap qui s’ouvrent directement (MSC4191). */
@@ -1627,6 +1784,7 @@ export function Modals() {
   if (modal === "invite") return <InviteDialog />;
   if (modal === "settings") return <RoomSettingsDialog />;
   if (modal === "notifications") return <NotificationsDialog />;
+  if (modal === "channel-notifications") return <ChannelNotificationsDialog />;
   if (modal === "appearance") return <AppearanceDialog />;
   if (modal === "account") return <AccountDialog />;
   if (modal === "new-message") return <NewMessageDialog />;

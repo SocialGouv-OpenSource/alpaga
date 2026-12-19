@@ -105,6 +105,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 9. **Fenêtres et menus.**
    - Bureau : « Aller à ou rechercher » (⌘ K, Ctrl K sous Windows) s’annonce comme une fenêtre nommée, et le focus est dans son champ. Échap la ferme et rend le focus.
    - Bureau : « Plus d’actions » sur un message ouvre un menu nommé. Les flèches passent d’un choix à l’autre, et Échap rend le focus au bouton.
+   - Bureau : « Notifications de #canal » (#500), par « Préférences de notification… » du menu du canal, ou par « Notifications… » du menu d’une rangée de la liste (son bouton « Options de … », la touche Menu ou Maj F10). La fenêtre s’annonce avec son nom. « Me prévenir » est un groupe de quatre boutons radio, un seul arrêt de Tab : chacun est lu avec son libellé, sa position (« 2 sur 4 ») et son explication. ↑ et ↓ changent le choix, qui est enregistré quand on s’arrête : le lecteur d’écran dit alors « Notifications de #général : tous les messages », sans que rien ne s’affiche. Si Tchap refuse, l’erreur est lue aussitôt, le choix revient à sa valeur d’avant et le focus ne bouge pas. Échap ferme, et le focus revient au titre du canal ou au bouton de la rangée.
    - Téléphone : après le texte de chaque message vient « Plus d’actions » (#197). L’activer, comme l’appui long, ouvre la feuille « Actions du message », annoncée comme une fenêtre. Le curseur entre dans la feuille, et « Annuler » la ferme. Au clavier, Tab atteint le bouton, qui se montre alors.
 
 ## VoiceOver sur Mac (app Mac)
