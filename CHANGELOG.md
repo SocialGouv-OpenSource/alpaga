@@ -13,6 +13,18 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.0 — 19 décembre 2026
+
+Des pastilles qui comptent ce qui vous attend, les notifications de chaque canal expliquées, et des corrections dans « Fils de discussion ».
+
+- **Pastilles de la liste.** Sur ordinateur comme au téléphone, la pastille rouge d’une conversation privée, à deux ou à plusieurs, compte tous ses messages non lus, comme des mentions. Un canal réglé sur « Tous les messages » garde une pastille grise avec le nombre de ses messages non lus, et ne passe au rouge que si vous y êtes mentionné. Une conversation privée marquée non lue, sans nouveau message, montre un point au lieu de « 1 ».
+- **Canaux non lus.** Un changement de nom ou de sujet, une arrivée ou un départ ne font plus passer un canal en non lu. Une mention déjà lue ne reste plus affichée sur un salon.
+- **Icône d’Alpaga sur le téléphone.** Sur iPhone, l’icône affiche le nombre de mentions et de messages privés qui vous attendent ; il faut avoir autorisé les notifications, et le nombre se met à jour quand Alpaga est ouvert ou quand iOS le réveille. Sur Android, Alpaga retire ses notifications d’un salon quand ce salon est lu, sur le téléphone ou ailleurs. Alpaga n’y pose pas de nombre sur son icône : la pastille est celle que le téléphone tire des notifications encore affichées (un point, ou un nombre selon le téléphone), et elle suit donc les non-lus.
+- **Notifications par canal.** Sur ordinateur, « Préférences de notification… », dans le menu d’un canal, ouvre une fenêtre qui explique chaque niveau de notification. Au téléphone, la feuille « Notifications » d’un canal explique aussi chaque niveau, reste ouverte après un choix et se ferme par « Fermer » ; elle dit si les notifications sont activées ou coupées sur le téléphone. Quand Tchap refuse un réglage, elle le dit une seule fois, avec « Votre choix précédent est conservé. ».
+- **Ignorer @room.** Dans un canal, vous pouvez ignorer les mentions de tout le canal (@room) : sur ordinateur, depuis sa fenêtre de notifications ; au téléphone, avec l’interrupteur « Ignorer les mentions @room » de la feuille « Notifications ». Les mentions de votre nom vous préviennent toujours.
+- **Fils de discussion.** La pastille de « Fils de discussion » compte dès le démarrage vos fils qui ont de nouvelles réponses ; elle ne monte plus quand vous ouvrez vos canaux un à un. Un fil que vous venez d’ouvrir reste dans la liste quand vous y revenez.
+- **Date d’un message.** Au survol de l’heure d’un message, une infobulle donne sa date complète, avec le jour de la semaine.
+
 ## 0.3.1 — 15 décembre 2026
 
 Corrige les défauts trouvés à la recette de la 0.3.0.
