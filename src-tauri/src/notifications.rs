@@ -716,6 +716,14 @@ async fn chosen_by_user(room: &Room, event: &Raw<AnySyncTimelineEvent>) -> bool 
     rules.get_match(event, &context).await.is_some_and(|rule| !rule.is_server_default())
 }
 
+/// Cet événement peut-il avoir sa bannière ? Jamais un événement du canal
+/// (arrivée, départ, nom, sujet, droits…), même si une règle du compte le
+/// fait notifier (#500). Pour `matrix/channel_events_tests.rs`.
+#[cfg(test)]
+pub(crate) fn can_announce(event: &AnySyncTimelineEvent) -> bool {
+    describe(event).is_some()
+}
+
 fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
     let AnySyncTimelineEvent::MessageLike(event) = event else { return None };
     let what = match event {
