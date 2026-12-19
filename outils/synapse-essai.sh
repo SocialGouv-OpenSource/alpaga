@@ -32,13 +32,12 @@ chmod 777 "$DONNEES" # le conteneur écrit avec son propre utilisateur
 docker run --rm -e SYNAPSE_SERVER_NAME=localhost -e SYNAPSE_REPORT_STATS=no \
   -v "$DONNEES:/data" "$IMAGE" generate >/dev/null
 SECRET=$(openssl rand -hex 16)
-cat >> "$DONNEES/homeserver.yaml" <<YAML
-
-registration_shared_secret: "$SECRET"
+echo "registration_shared_secret: \"$SECRET\"" >> "$DONNEES/homeserver.yaml"
+cat >> "$DONNEES/homeserver.yaml" <<'YAML'
 enable_registration: false
 federation_domain_whitelist: []
 suppress_key_server_warning: true
-# Pas de limite : l'essai enchaîne les requêtes.
+# Pas de limite : l essai enchaîne les requêtes.
 rc_message: {per_second: 1000, burst_count: 1000}
 rc_login:
   address: {per_second: 1000, burst_count: 1000}
