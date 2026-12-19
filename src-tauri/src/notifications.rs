@@ -3,6 +3,8 @@
 //! attente ; icône près de l'horloge (Windows) ou dans la barre des menus (Mac)
 //! pour rouvrir ou quitter Alpaga, qui reste ouvert fenêtre fermée.
 
+#[cfg(target_os = "android")]
+use std::sync::atomic::AtomicI32;
 use std::{
     collections::{HashSet, VecDeque},
     path::PathBuf,
@@ -56,6 +58,14 @@ const MAX_AGE_MS: u64 = 10 * 60_000;
 const CATCH_UP_MAX_MS: u64 = 24 * 60 * 60_000;
 /// Les invitations reçues pendant la première synchronisation sont anciennes.
 const INVITE_GRACE: Duration = Duration::from_secs(15);
+/// Android : une notification n'est retirée que d'après une liste des salons
+/// calculée au moins ce temps après son affichage (#491). Une liste plus
+/// ancienne peut dater d'avant le message, et dire lu un salon qui ne l'est
+/// plus. Le moteur recalcule la liste une fois ce temps passé (`matrix.rs`).
+pub const SETTLE: Duration = Duration::from_secs(2);
+/// Android ne garde pas plus de notifications affichées par app.
+#[cfg(any(target_os = "android", test))]
+const MAX_DISPLAYED: usize = 50;
 
 #[cfg(target_os = "macos")]
 const SOUND: &str = "NSUserNotificationDefaultSoundName";
@@ -115,6 +125,90 @@ struct Saved {
     /// iPhone : heure (ms) jusqu'à laquelle les messages ont été vus ou signalés,
     /// pour ne rien signaler deux fois d'un réveil en arrière-plan à l'autre.
     seen_until: u64,
+    /// Android : notifications de messages encore affichées, pour les retirer
+    /// quand leur salon est lu, même après un redémarrage d'Alpaga (#491).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    displayed: Vec<Displayed>,
+}
+
+/// Android : une notification de message affichée. Son numéro chez Android et
+/// son salon ; ni texte ni auteur.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Displayed {
+    room: String,
+    id: i32,
+}
+
+/// Android : les notifications de messages encore affichées (#491). Le lanceur
+/// du téléphone tire sa pastille d'elles : elles sont retirées quand leur salon
+/// est lu, sur ce téléphone ou ailleurs.
+#[cfg(any(target_os = "android", test))]
+#[derive(Default)]
+struct Shown {
+    /// De la plus ancienne à la plus récente, avec le moment de l'affichage.
+    /// `None` : affichée avant ce lancement d'Alpaga.
+    list: VecDeque<(Displayed, Option<Instant>)>,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl Shown {
+    /// Celles qu'un lancement précédent a laissées affichées.
+    fn restore(saved: &[Displayed]) -> Self {
+        Self { list: saved.iter().map(|shown| (shown.clone(), None)).collect() }
+    }
+
+    fn add(&mut self, room: &str, id: i32, now: Instant) {
+        // Au-delà, Android a déjà retiré les plus anciennes.
+        while self.list.len() >= MAX_DISPLAYED {
+            self.list.pop_front();
+        }
+        self.list.push_back((Displayed { room: room.to_owned(), id }, Some(now)));
+    }
+
+    /// Les notifications à retirer : celles des salons que cette liste montre
+    /// lus (ni non-lu, ni mention, ni invitation en attente). Un salon absent
+    /// de la liste garde les siennes : la liste peut être encore incomplète.
+    /// `built` : le moment où le calcul de la liste a commencé ; elle ne dit
+    /// rien d'une notification affichée moins de [`SETTLE`] avant.
+    fn read(&mut self, update: &RoomsUpdate, built: Instant) -> Vec<i32> {
+        if self.list.is_empty() {
+            return Vec::new();
+        }
+        let read: HashSet<&str> = update
+            .channels
+            .iter()
+            .filter(|channel| !(channel.invited || channel.unread || channel.mentions > 0))
+            .map(|channel| channel.id.as_str())
+            .collect();
+        let mut removed = Vec::new();
+        self.list.retain(|(shown, posted)| {
+            let settled = posted.is_none_or(|posted| built >= posted + SETTLE);
+            let gone = settled && read.contains(shown.room.as_str());
+            if gone {
+                removed.push(shown.id);
+            }
+            !gone
+        });
+        removed
+    }
+
+    /// Fin de session : toutes.
+    fn clear(&mut self) -> Vec<i32> {
+        self.list.drain(..).map(|(shown, _)| shown.id).collect()
+    }
+
+    fn saved(&self) -> Vec<Displayed> {
+        self.list.iter().map(|(shown, _)| shown.clone()).collect()
+    }
+}
+
+/// Android : numéro de la première notification de ce lancement. Il suit
+/// l'heure, pour ne pas reprendre celui d'une notification qu'un lancement
+/// précédent a laissée affichée, et reste loin de celui du service
+/// (`SyncService.NOTIFICATION_ID`).
+#[cfg(any(target_os = "android", test))]
+fn first_id(now_ms: u64) -> i32 {
+    1_000_000 + i32::try_from(now_ms / 1000 % 1_000_000_000).unwrap_or(0)
 }
 
 struct Session {
@@ -188,12 +282,18 @@ pub struct Alerts {
     badge: Mutex<BadgeState>,
     /// iPhone : réveil en arrière-plan en cours (`refresh.rs`).
     catching_up: AtomicBool,
+    /// Android : notifications de messages encore affichées (#491).
+    #[cfg(target_os = "android")]
+    shown: Mutex<Shown>,
+    /// Android : numéro de la prochaine notification.
+    #[cfg(target_os = "android")]
+    next_id: AtomicI32,
 }
 
 impl Alerts {
     pub fn new(app: AppHandle) -> Self {
         let path = app.path().app_config_dir().ok().map(|dir| dir.join("preferences.json"));
-        let saved = path
+        let saved: Saved = path
             .as_ref()
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -201,6 +301,10 @@ impl Alerts {
         Self {
             app,
             path,
+            #[cfg(target_os = "android")]
+            shown: Mutex::new(Shown::restore(&saved.displayed)),
+            #[cfg(target_os = "android")]
+            next_id: AtomicI32::new(first_id(now_ms())),
             saved: Mutex::new(saved),
             session: Mutex::new(None),
             active_room: Mutex::new(None),
@@ -295,6 +399,53 @@ impl Alerts {
         let mut badge = self.badge.lock().unwrap();
         let change = badge.close();
         self.send_badge(change);
+        drop(badge);
+        // Android : les notifications de la session ne restent pas affichées,
+        // et la pastille du lanceur part avec elles (#491).
+        #[cfg(target_os = "android")]
+        {
+            let mut shown = self.shown.lock().unwrap();
+            let all = shown.clear();
+            self.forget(&shown, &all);
+        }
+    }
+
+    /// Android : la liste des salons vient d'être calculée. Les notifications
+    /// encore affichées des salons qu'elle montre lus sont retirées (#491) :
+    /// le lanceur du téléphone tire sa pastille d'elles. `built` : le moment où
+    /// le calcul a commencé.
+    #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+    pub fn rooms_listed(&self, update: &RoomsUpdate, built: Instant) {
+        #[cfg(target_os = "android")]
+        {
+            let mut shown = self.shown.lock().unwrap();
+            let read = shown.read(update, built);
+            self.forget(&shown, &read);
+        }
+    }
+
+    /// Android : cette notification est affichée pour ce salon.
+    #[cfg(target_os = "android")]
+    fn displayed(&self, room_id: Option<&str>, id: i32) {
+        let Some(room_id) = room_id else { return };
+        let mut shown = self.shown.lock().unwrap();
+        shown.add(room_id, id, Instant::now());
+        self.saved.lock().unwrap().displayed = shown.saved();
+        drop(shown);
+        self.save();
+    }
+
+    /// Android : retire ces notifications de l'écran, et de ce qui est gardé.
+    #[cfg(target_os = "android")]
+    fn forget(&self, shown: &Shown, ids: &[i32]) {
+        if ids.is_empty() {
+            return;
+        }
+        self.saved.lock().unwrap().displayed = shown.saved();
+        self.save();
+        if let Err(e) = android::cancel(ids) {
+            tracing::warn!("notifications lues non retirées : {e}");
+        }
     }
 
     /// Un clic sur une bannière ramène Alpaga et ouvre le canal concerné.
@@ -315,43 +466,44 @@ impl Alerts {
     }
 
     /// Notification calculée par le SDK selon les règles du compte (mentions,
-    /// mots-clés, salons en sourdine…) : bannière ou simple pastille.
-    pub async fn on_notification(&self, notification: Notification, room: Room) {
+    /// mots-clés, salons en sourdine…) : bannière ou simple pastille. Vrai si
+    /// une bannière a été demandée au système.
+    pub async fn on_notification(&self, notification: Notification, room: Room) -> bool {
         if !self.prefs().enabled {
-            return;
+            return false;
         }
         let room_id = room.room_id().to_string();
         let highlight = notification.actions.iter().any(Action::is_highlight);
         let targets = room.direct_targets().len();
         let (title, body) = match &notification.event {
             RawAnySyncOrStrippedTimelineEvent::Sync(raw) => {
-                let Ok(event) = raw.deserialize() else { return };
+                let Ok(event) = raw.deserialize() else { return false };
                 if event.sender() == room.own_user_id() || !self.fresh(event.origin_server_ts().0.into()) {
-                    return;
+                    return false;
                 }
-                let Some(what) = describe(&event) else { return };
+                let Some(what) = describe(&event) else { return false };
                 if !wants_banner(&notification.actions, &room, raw).await {
-                    return;
+                    return false;
                 }
                 if self.on_screen(&room_id) || !self.first_time(event.event_id().as_str()) {
-                    return;
+                    return false;
                 }
                 // Réveil en arrière-plan : rien pour un canal déjà lu ailleurs.
                 let read = room.unread_notification_counts().notification_count == 0;
                 if self.catching_up.load(Ordering::Relaxed) && read {
-                    return;
+                    return false;
                 }
                 let sender = member_name(&room, event.sender()).await;
                 compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
             }
             RawAnySyncOrStrippedTimelineEvent::Stripped(raw) => {
-                let Ok(AnyStrippedStateEvent::RoomMember(member)) = raw.deserialize() else { return };
+                let Ok(AnyStrippedStateEvent::RoomMember(member)) = raw.deserialize() else { return false };
                 if member.content.membership != MembershipState::Invite
                     || member.state_key.as_str() != room.own_user_id().as_str()
                     || !self.new_invite(&room_id)
                     || !self.first_time(&format!("invite {room_id}"))
                 {
-                    return;
+                    return false;
                 }
                 let inviter = member_name(&room, &member.sender).await;
                 let direct = member.content.is_direct == Some(true);
@@ -362,6 +514,7 @@ impl Alerts {
         };
         tracing::debug!(%room_id, highlight, direct = targets > 0, "bannière");
         self.show(&title, &body, Some(&room_id), self.prefs().sound);
+        true
     }
 
     fn fresh(&self, ts: u64) -> bool {
@@ -411,10 +564,13 @@ impl Alerts {
         let mut builder = self.app.notification().builder().title(title).body(body);
         // Android : la petite icône d'Alpaga (#389), dans res/drawable-*. Le greffon
         // ne se règle pas dans la configuration de Tauri ; sans elle, c'est le « i »
-        // d'Android.
+        // d'Android. Son numéro est choisi ici, pour la retirer quand son salon
+        // est lu (#491).
+        #[cfg(target_os = "android")]
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         #[cfg(target_os = "android")]
         {
-            builder = builder.icon("ic_stat_alpaga");
+            builder = builder.icon("ic_stat_alpaga").id(id);
         }
         if let Some(room_id) = room_id {
             builder = builder.extra("roomId", room_id);
@@ -422,14 +578,21 @@ impl Alerts {
         if sound {
             builder = builder.sound(SOUND);
         }
-        if let Err(e) = builder.show() {
-            // Android : sans activité, après un retrait des apps récentes
-            // (#205), le module ne peut rien afficher ; Kotlin prend le relais.
-            #[cfg(target_os = "android")]
-            if android::show(title, body).is_ok() {
-                return;
+        match builder.show() {
+            Ok(()) => {
+                #[cfg(target_os = "android")]
+                self.displayed(room_id, id);
             }
-            tracing::warn!("notification impossible : {e}");
+            Err(e) => {
+                // Android : sans activité, après un retrait des apps récentes
+                // (#205), le module ne peut rien afficher ; Kotlin prend le relais.
+                #[cfg(target_os = "android")]
+                if android::show(id, title, body).is_ok() {
+                    self.displayed(room_id, id);
+                    return;
+                }
+                tracing::warn!("notification impossible : {e}");
+            }
         }
         // Windows : le bouton de la barre des tâches clignote jusqu'au retour.
         #[cfg(windows)]
@@ -916,6 +1079,126 @@ mod tests {
         badge_count(&RoomsUpdate { channels, ..RoomsUpdate::default() })
     }
 
+    /// Un salon de la liste, lu ou non, sous cet identifiant.
+    fn room(id: &str, unread: bool, mentions: u64) -> Channel {
+        Channel { id: id.to_owned(), ..channel("team", unread, mentions, None) }
+    }
+
+    fn listed(channels: Vec<Channel>) -> RoomsUpdate {
+        RoomsUpdate { channels, ..RoomsUpdate::default() }
+    }
+
+    fn ids(shown: &Shown) -> Vec<i32> {
+        shown.saved().into_iter().map(|shown| shown.id).collect()
+    }
+
+    /// Android (#491) : les notifications d'un salon lu sont retirées, celles
+    /// d'un salon qui a encore du non-lu restent.
+    #[test]
+    fn notifications_retirees_quand_le_salon_est_lu() {
+        let posted = Instant::now();
+        let later = posted + SETTLE;
+        let mut shown = Shown::default();
+        shown.add("!lu:localhost", 1, posted);
+        shown.add("!non-lu:localhost", 2, posted);
+        shown.add("!lu:localhost", 3, posted);
+        shown.add("!mention:localhost", 4, posted);
+        shown.add("!invitation:localhost", 5, posted);
+        shown.add("!absent:localhost", 6, posted);
+        let update = listed(vec![
+            room("!lu:localhost", false, 0),
+            room("!non-lu:localhost", true, 0),
+            // Une mention sans non-lu : un canal en sourdine, par exemple.
+            room("!mention:localhost", false, 1),
+            Channel { invited: true, ..room("!invitation:localhost", false, 0) },
+            room("!autre:localhost", false, 0),
+        ]);
+        assert_eq!(shown.read(&update, later), [1, 3]);
+        // Le salon absent de la liste garde la sienne : la liste peut être incomplète.
+        assert_eq!(ids(&shown), [2, 4, 5, 6]);
+        // Rien de plus la fois suivante.
+        assert_eq!(shown.read(&update, later), [] as [i32; 0]);
+
+        // Lu à son tour, invitation acceptée, mention lue : tout part.
+        let update = listed(vec![
+            room("!non-lu:localhost", false, 0),
+            room("!mention:localhost", false, 0),
+            room("!invitation:localhost", false, 0),
+        ]);
+        assert_eq!(shown.read(&update, later), [2, 4, 5]);
+        assert_eq!(ids(&shown), [6]);
+    }
+
+    /// Une liste calculée avant le message, ou juste après, dit encore le salon
+    /// lu : elle ne retire pas la notification qui vient d'être affichée.
+    #[test]
+    fn notification_gardee_par_une_liste_trop_ancienne() {
+        let posted = Instant::now();
+        let mut shown = Shown::default();
+        shown.add("!salon:localhost", 1, posted);
+        let read = listed(vec![room("!salon:localhost", false, 0)]);
+        assert_eq!(shown.read(&read, posted - Duration::from_secs(1)), [] as [i32; 0]);
+        assert_eq!(shown.read(&read, posted + SETTLE - Duration::from_millis(1)), [] as [i32; 0]);
+        assert_eq!(ids(&shown), [1]);
+        // La liste recalculée ensuite (`matrix.rs`) : le salon est non lu, puis lu ailleurs.
+        let unread = listed(vec![room("!salon:localhost", true, 0)]);
+        assert_eq!(shown.read(&unread, posted + SETTLE), [] as [i32; 0]);
+        assert_eq!(shown.read(&read, posted + SETTLE), [1]);
+        assert!(ids(&shown).is_empty());
+    }
+
+    /// Alpaga redémarré : les notifications qu'il avait laissées affichées sont
+    /// retrouvées, et retirées dès la première liste si leur salon a été lu.
+    #[test]
+    fn notifications_d_avant_le_redemarrage() {
+        let posted = Instant::now();
+        let mut before = Shown::default();
+        before.add("!lu:localhost", 7, posted);
+        before.add("!non-lu:localhost", 8, posted);
+        let saved = Saved { displayed: before.saved(), ..Saved::default() };
+        let json = serde_json::to_string(&saved).unwrap();
+        assert!(json.contains(r#""displayed":[{"room":"!lu:localhost","id":7},{"room":"!non-lu:localhost","id":8}]"#));
+
+        let saved: Saved = serde_json::from_str(&json).unwrap();
+        let mut shown = Shown::restore(&saved.displayed);
+        let update = listed(vec![room("!lu:localhost", false, 0), room("!non-lu:localhost", true, 0)]);
+        // Sans attendre : aucun message n'est en route pour elles.
+        assert_eq!(shown.read(&update, posted), [7]);
+        assert_eq!(ids(&shown), [8]);
+
+        // Rien d'affiché : rien dans le fichier, et un fichier d'avant #491 se lit.
+        assert!(!serde_json::to_string(&Saved::default()).unwrap().contains("displayed"));
+        let old: Saved = serde_json::from_str(r#"{"seenUntil":12}"#).unwrap();
+        assert!(old.displayed.is_empty());
+    }
+
+    /// Fin de session : toutes les notifications partent. Au-delà de ce
+    /// qu'Android garde affiché, les plus anciennes sont oubliées.
+    #[test]
+    fn notifications_fin_de_session_et_plafond() {
+        let posted = Instant::now();
+        let mut shown = Shown::default();
+        for id in 0..i32::try_from(MAX_DISPLAYED).unwrap() + 2 {
+            shown.add("!salon:localhost", id, posted);
+        }
+        assert_eq!(ids(&shown).len(), MAX_DISPLAYED);
+        assert_eq!(ids(&shown)[0], 2);
+        assert_eq!(shown.clear().len(), MAX_DISPLAYED);
+        assert!(ids(&shown).is_empty());
+        assert!(shown.clear().is_empty());
+    }
+
+    /// Les numéros suivent l'heure, restent positifs et loin de celui du
+    /// service d'arrière-plan (205 000).
+    #[test]
+    fn numeros_des_notifications() {
+        assert_eq!(first_id(0), 1_000_000);
+        assert_eq!(first_id(1_797_700_000_999), 1_000_000 + 797_700_000);
+        assert!(first_id(1_797_700_001_000) > first_id(1_797_700_000_999));
+        assert!(first_id(u64::MAX) > 1_000_000);
+        assert!(first_id(u64::MAX).checked_add(1_000_000).is_some());
+    }
+
     #[test]
     fn pastille_selon_le_reglage_de_chaque_canal() {
         // Par défaut : une conversation privée compte pour ses messages non lus (un ici),
@@ -1223,7 +1506,7 @@ mod tests {
 /// Mac : bannières par UNUserNotificationCenter. Le greffon de Tauri passe par
 /// NSUserNotificationCenter, abandonné par Apple : macOS n'affiche plus ses
 /// bannières. Hors du paquet `.app` (`tauri dev`), le greffon reste utilisé.
-/// Android : notification postée par `SyncService.showMessage`, en Kotlin.
+/// Android : notifications postées et retirées par `SyncService`, en Kotlin.
 #[cfg(target_os = "android")]
 mod android {
     use jni::{
@@ -1231,7 +1514,25 @@ mod android {
         objects::{JClassLoader, JObject, JValue},
     };
 
-    pub fn show(title: &str, body: &str) -> jni::errors::Result<()> {
+    enum Call<'a> {
+        Show { id: i32, title: &'a str, body: &'a str },
+        Cancel(&'a [i32]),
+    }
+
+    /// Affiche une notification de message sous ce numéro
+    /// (`SyncService.showMessage`).
+    pub fn show(id: i32, title: &str, body: &str) -> jni::errors::Result<()> {
+        call(Call::Show { id, title, body })
+    }
+
+    /// Retire des notifications de messages encore affichées, d'après leurs
+    /// numéros (`SyncService.cancelMessage`) : celles du module de Tauri
+    /// comme celles de `show`. Sans effet pour une notification déjà partie.
+    pub fn cancel(ids: &[i32]) -> jni::errors::Result<()> {
+        call(Call::Cancel(ids))
+    }
+
+    fn call(what: Call<'_>) -> jni::errors::Result<()> {
         let ctx = ndk_context::android_context();
         // SAFETY : tao remplit ndk-context une fois pour toutes avec le
         // contexte de l'application, qui vit autant que le processus, même
@@ -1246,14 +1547,28 @@ mod android {
             let loader = env.cast_local::<JClassLoader>(loader)?;
             let name = env.new_string("fr.gouv.social.alpaga.SyncService")?;
             let class = loader.load_class(env, name)?;
-            let title = env.new_string(title)?;
-            let body = env.new_string(body)?;
-            env.call_static_method(
-                &class,
-                jni_str!("showMessage"),
-                jni_sig!((android.content.Context, java.lang.String, java.lang.String) -> void),
-                &[JValue::from(&context), JValue::from(&title), JValue::from(&body)],
-            )?;
+            match what {
+                Call::Show { id, title, body } => {
+                    let title = env.new_string(title)?;
+                    let body = env.new_string(body)?;
+                    env.call_static_method(
+                        &class,
+                        jni_str!("showMessage"),
+                        jni_sig!((android.content.Context, int, java.lang.String, java.lang.String) -> void),
+                        &[JValue::from(&context), JValue::Int(id), JValue::from(&title), JValue::from(&body)],
+                    )?;
+                }
+                Call::Cancel(ids) => {
+                    for &id in ids {
+                        env.call_static_method(
+                            &class,
+                            jni_str!("cancelMessage"),
+                            jni_sig!((android.content.Context, int) -> void),
+                            &[JValue::from(&context), JValue::Int(id)],
+                        )?;
+                    }
+                }
+            }
             Ok(())
         })
     }
