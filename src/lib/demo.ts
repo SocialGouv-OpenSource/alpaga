@@ -148,6 +148,12 @@ const ARRIVAL_EVERY = 4000;
 const NOTIFY_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-notifications");
 
+/**
+ * `?marque-non-lu` dans l'adresse (essais, maquettes) : la conversation avec Karim Benali est
+ * marquée non lue à la main, sans message à lire, pour voir son point (#491).
+ */
+const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
+
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
   { id: "!atlas:demo", name: "Projet Atlas", avatar: "mxc://demo/atlas", memberCount: 34, canAddChannels: true },
@@ -563,6 +569,7 @@ export function createDemoBackend(): Backend {
   let handlers: BackendEvents | null = null;
   let session: SessionState = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
   const channels = joinedChannels();
+  if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
   const browseOnly = browseOnlyChannels();
   const messages = withDemoReaders(seedMessages());
   const replies = seedReplies();

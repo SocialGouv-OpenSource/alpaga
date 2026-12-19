@@ -668,12 +668,14 @@ pub fn badge(unread: Unread, counts: BadgeCount) -> Badge {
 
 /// Nombre de la pastille : les mentions, plus les messages non lus des
 /// conversations privées, où chaque message compte comme une mention (#491).
-/// Le réglage de chaque canal passe avant : un canal réglé sur « tous les
-/// messages » compte comme une conversation privée, une conversation réglée
-/// sur les mentions comme un canal. Un canal coupé ne compte pas (le moteur
-/// n'y voit ni non-lu ni mention). Une conversation non lue compte au moins
-/// pour un : le SDK ne compte que les messages qu'il a reçus (#366), aucun
-/// pour une réponse de fil seule ou une conversation marquée non lue.
+/// C'est la somme de ce qui est rouge dans la liste des salons. Un canal
+/// réglé sur « tous les messages » reste un canal : il compte pour ses
+/// mentions. Une conversation réglée sur les mentions compte comme un canal.
+/// Un canal coupé ne compte pas (le moteur n'y voit ni non-lu ni mention).
+/// Une conversation où seule une réponse de fil est non lue compte pour un :
+/// un message attend, et le SDK ne compte pas les réponses des fils (#366).
+/// Une conversation seulement marquée non lue ne compte pas : la liste lui
+/// donne un point, sans nombre.
 ///
 /// La liste des salons montre le même nombre, salon par salon
 /// (`mentionCount`, dans `src/lib/unread.ts`) : les deux règles vont ensemble.
@@ -683,12 +685,12 @@ pub fn badge_count(update: &RoomsUpdate) -> u32 {
         .iter()
         .map(|channel| {
             let every_message = match channel.notify {
-                Some(NotifyMode::All) => true,
                 Some(NotifyMode::Mentions | NotifyMode::Mute) => false,
-                None => channel.kind == "dm" || channel.kind == "group",
+                Some(NotifyMode::All) | None => channel.kind == "dm" || channel.kind == "group",
             };
             if every_message && (channel.unread || channel.mentions > 0) {
-                channel.mentions.max(channel.unread_count).max(1)
+                let thread_reply = u64::from(!channel.unread_threads.is_empty());
+                channel.mentions.max(channel.unread_count).max(thread_reply)
             } else {
                 channel.mentions
             }
@@ -922,9 +924,12 @@ mod tests {
         // un canal pour ses mentions.
         assert_eq!(badge(vec![channel("dm", true, 0, None), channel("team", true, 0, None)]), 1);
         assert_eq!(badge(vec![channel("group", true, 0, None), channel("team", true, 2, None)]), 3);
-        // Tous les messages : le canal compte comme un message privé.
-        assert_eq!(badge(vec![channel("team", true, 0, Some(NotifyMode::All))]), 1);
+        // Tous les messages : un canal reste un canal, il compte pour ses
+        // mentions (le rouge est pour les mentions) ; une conversation privée
+        // reste une conversation privée.
+        assert_eq!(badge(vec![channel("team", true, 0, Some(NotifyMode::All))]), 0);
         assert_eq!(badge(vec![channel("forum", true, 3, Some(NotifyMode::All))]), 3);
+        assert_eq!(badge(vec![channel("dm", true, 0, Some(NotifyMode::All))]), 1);
         // Mentions et mots-clés : la conversation compte comme un canal.
         assert_eq!(badge(vec![channel("dm", true, 0, Some(NotifyMode::Mentions))]), 0);
         assert_eq!(badge(vec![channel("dm", true, 1, Some(NotifyMode::Mentions))]), 1);
@@ -946,12 +951,31 @@ mod tests {
         assert_eq!(badge(vec![with("dm", 1, 2, None)]), 2);
         // Un canal : ses mentions seulement, quel que soit le nombre de ses non-lus.
         assert_eq!(badge(vec![with("team", 7, 0, None), with("forum", 7, 1, None)]), 1);
-        // Le réglage du canal passe avant.
-        assert_eq!(badge(vec![with("team", 4, 0, Some(NotifyMode::All))]), 4);
+        // « Tous les messages » ne fait pas d'un canal une conversation privée.
+        assert_eq!(
+            badge(vec![with("team", 4, 0, Some(NotifyMode::All)), with("forum", 4, 1, Some(NotifyMode::All))]),
+            1
+        );
+        assert_eq!(badge(vec![with("group", 4, 0, Some(NotifyMode::All))]), 4);
+        // « Mentions et mots-clés » : la conversation compte comme un canal.
         assert_eq!(badge(vec![with("dm", 4, 0, Some(NotifyMode::Mentions))]), 0);
-        // Non lue sans message compté par le SDK (comptes du serveur seuls,
-        // réponse de fil, marquée non lue) : un.
-        assert_eq!(badge(vec![Channel { unread_count: 0, ..channel("dm", true, 0, None) }]), 1);
+    }
+
+    /// Conversation privée non lue sans message compté. Marquée non lue à la
+    /// main : la liste montre un point, sans nombre, et l'icône ne compte
+    /// rien. Une réponse de fil seule : un message attend, elle compte pour un.
+    #[test]
+    fn pastille_d_une_conversation_non_lue_sans_message_compte() {
+        let marked = Channel { unread_count: 0, ..channel("dm", true, 0, None) };
+        assert_eq!(badge(vec![marked.clone()]), 0);
+        let thread = Channel { unread_threads: vec!["$fil".to_owned()], ..marked.clone() };
+        assert_eq!(badge(vec![thread.clone()]), 1);
+        // Avec des messages comptés, leur nombre.
+        assert_eq!(badge(vec![Channel { unread_count: 3, ..thread.clone() }]), 3);
+        // Dans un canal, un fil non lu ne fait pas une mention.
+        assert_eq!(badge(vec![Channel { kind: "team", ..thread }]), 0);
+        // Marquée non lue, à côté d'une mention ailleurs : la mention seule.
+        assert_eq!(badge(vec![marked, channel("team", true, 2, None)]), 2);
     }
 
     /// iPhone (#491) : l'icône de l'app ne montre qu'un nombre. Le point des

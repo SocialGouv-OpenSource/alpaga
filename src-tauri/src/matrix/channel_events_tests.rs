@@ -192,7 +192,7 @@ async fn en_tous_les_messages_un_nouveau_nom_ou_sujet_ne_rend_pas_le_canal_non_l
     assert_eq!(badge_count(&bench.service.rooms_snapshot()), 0);
     assert_eq!(unread(&bench.service.rooms_snapshot()), Unread { mentions: 0, messages: 0 });
 
-    // Un message, lui, compte toujours : non lu, et un sur l'icône de l'app.
+    // Un message, lui, compte toujours : non lu, et le point sur l'icône de l'app.
     sync(
         &bench,
         &server,
@@ -205,7 +205,9 @@ async fn en_tous_les_messages_un_nouveau_nom_ou_sujet_ne_rend_pas_le_canal_non_l
     let rooms =
         rooms_when(&bench, "le message compté", |rooms| channel(rooms, ALL).unwrap()["unreadCount"] == json!(1)).await;
     assert_eq!(marks(&rooms, ALL), (json!(true), json!(1), json!(0)));
-    assert_eq!(badge_count(&bench.service.rooms_snapshot()), 1);
+    // Un canal réglé sur « Tous les messages » garde la pastille grise : sur
+    // l'icône de l'app, le point des autres non-lus, pas un nombre (#491).
+    assert_eq!(unread(&bench.service.rooms_snapshot()), Unread { mentions: 0, messages: 1 });
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
