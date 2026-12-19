@@ -1,25 +1,43 @@
 package fr.gouv.social.alpaga
 
+import android.content.ClipData
+import android.content.ContentValues
+import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.RequiresApi
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import kotlin.concurrent.thread
 
 class MainActivity : TauriActivity() {
   private val bridge = PageBridge()
+
+  /** La page, pour lui signaler la fin d'un enregistrement (`PageBridge.saveToDownloads`). */
+  @Volatile private var page: WebView? = null
+
+  /** Copie déchiffrée confiée à la feuille de partage (#336), effacée au retour dans Alpaga. */
+  @Volatile private var shared: File? = null
 
   // Retour géré ici : wry fermerait l'activité, et l'app avec, une fois
   // l'historique de la page épuisé.
@@ -32,6 +50,35 @@ class MainActivity : TauriActivity() {
     // (`PageBridge.systemBars`).
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
+    // Photos prises avant ce lancement : la page n'en a plus rien à faire (#383).
+    deletePhotos { true }
+  }
+
+  /**
+   * Retour dans Alpaga :
+   * - prise de vue annulée : l'appareil photo laisse le fichier vide que wry avait
+   *   préparé (#383). Une photo prise, elle, attend que la page l'ait lue ;
+   * - après la feuille de partage : l'app choisie a pris la copie (elle la lit
+   *   pendant que son écran est ouvert, ou garde le fichier ouvert), ou le partage
+   *   est annulé. La copie déchiffrée ne reste pas derrière (#336).
+   */
+  override fun onResume() {
+    super.onResume()
+    deletePhotos { it.length() == 0L }
+    shared?.let {
+      it.delete()
+      shared = null
+    }
+  }
+
+  /**
+   * Photos de l'appareil photo (#383). Quand un champ de fichier le propose
+   * (attribut `capture`), wry les fait écrire dans le dossier externe de l'app,
+   * `getExternalFilesDir(Pictures)` (`createImageFile`), et ne les efface jamais.
+   */
+  private fun deletePhotos(which: (File) -> Boolean) {
+    val photos = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: return
+    photos.listFiles()?.filter { it.isFile && which(it) }?.forEach { it.delete() }
   }
 
   /**
@@ -58,6 +105,7 @@ class MainActivity : TauriActivity() {
         if (webView.canGoBack()) webView.goBack() else moveTaskToBack(true)
       }
     })
+    page = webView
     webView.addJavascriptInterface(bridge, "AlpagaAndroid")
     val density = resources.displayMetrics.density
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, windowInsets ->
@@ -127,6 +175,14 @@ class MainActivity : TauriActivity() {
      * icônes des barres du système (heure, batterie, navigation) foncées sur
      * le thème clair, claires sur le sombre.
      */
+    /**
+     * La page a gardé en mémoire les photos prises qu'elle vient de recevoir
+     * (`takeCameraPhotos`, #383) : le téléphone n'en garde rien, envoyées,
+     * retirées ou abandonnées.
+     */
+    @JavascriptInterface
+    fun clearPhotos() = deletePhotos { true }
+
     @JavascriptInterface
     fun systemBars(dark: Boolean) {
       runOnUiThread {
@@ -136,5 +192,89 @@ class MainActivity : TauriActivity() {
         }
       }
     }
+
+    /**
+     * Feuille de partage d'Android pour une copie déchiffrée d'une pièce jointe
+     * (#336), écrite par le moteur (`media_export`). L'app choisie la lit par le
+     * FileProvider, en lecture seule ; la copie est effacée au retour dans Alpaga
+     * (`onResume`). `false` : rien à partager.
+     */
+    @JavascriptInterface
+    fun share(path: String): Boolean {
+      val file = exported(path) ?: return false
+      val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+      val send = Intent(Intent.ACTION_SEND).apply {
+        type = mimeOf(file)
+        putExtra(Intent.EXTRA_STREAM, uri)
+        // Aperçu du fichier dans la feuille, et droit de lecture transmis avec lui.
+        clipData = ClipData.newRawUri(file.name, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      shared = file
+      runOnUiThread { startActivity(Intent.createChooser(send, null)) }
+      return true
+    }
+
+    /** Android 10 et plus : Téléchargements s'écrit sans autorisation. */
+    @JavascriptInterface
+    fun canSaveToDownloads(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+    /**
+     * Enregistre dans Téléchargements une copie écrite par le moteur (#336), hors
+     * du fil de la page, puis l'efface. La page reçoit ensuite `alpaga-download`,
+     * avec `id` et le nom donné par Android (« nom (1).pdf » si le sien est
+     * pris), ou `null` en cas d'échec.
+     */
+    @JavascriptInterface
+    fun saveToDownloads(path: String, id: String) {
+      val file = exported(path)
+      thread(name = "alpaga-telechargements") {
+        val name = if (file != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) download(file) else null
+        file?.delete()
+        val detail = JSONObject().put("id", id).put("name", name ?: JSONObject.NULL)
+        runOnUiThread {
+          page?.evaluateJavascript("dispatchEvent(new CustomEvent('alpaga-download', { detail: $detail }))", null)
+        }
+      }
+    }
+
+    /** Copie dans Téléchargements, par MediaStore ; rend le nom gardé par Android. */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun download(file: File): String? {
+      val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+        put(MediaStore.MediaColumns.MIME_TYPE, mimeOf(file))
+        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        // Invisible des autres apps tant que la copie n'est pas finie.
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+      }
+      val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+      return try {
+        contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+          ?: throw IOException("Téléchargements inaccessible")
+        contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+          if (cursor.moveToFirst()) cursor.getString(0) else null
+        } ?: file.name
+      } catch (e: Exception) {
+        Log.w("alpaga", "copie dans Téléchargements impossible", e)
+        contentResolver.delete(uri, null, null)
+        null
+      }
+    }
+
+    /**
+     * Une copie du dossier des partages (`cache/partage`), et rien d'autre : la
+     * page ne peut désigner aucun autre fichier de l'app.
+     */
+    private fun exported(path: String): File? {
+      val exports = File(cacheDir, "partage").canonicalFile
+      val file = File(path).canonicalFile
+      return file.takeIf { it.isFile && it.parentFile == exports }
+    }
+
+    /** Type du fichier, d'après son extension. */
+    private fun mimeOf(file: File): String =
+      MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
   }
 }

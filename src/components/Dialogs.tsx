@@ -2,9 +2,11 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDialogFocus } from "../lib/focus";
-import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
+import { errorText, fold, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
+  announce,
+  answerUncleaned,
   browseTeam,
   byRecency,
   canCreateChannels,
@@ -25,7 +27,14 @@ import {
   isDirect,
   messagePerson,
   NO_FILTERS,
+  notifyLevels,
+  notifySaved,
+  notifyScope,
+  notifyTitle,
   openChannel,
+  openModal,
+  ROOM_MENTION,
+  roomMentionSaved,
   openPermalink,
   openSearch,
   openToExternals,
@@ -41,6 +50,8 @@ import {
   selectTeam,
   sendTestNotification,
   setEmoticons,
+  setNotifyMode,
+  setRoomMentionIgnored,
   setPinned,
   shareLink,
   teamLabel,
@@ -52,15 +63,28 @@ import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../li
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
 import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
-import type { Account, BrowseItem, Channel, Members, NotificationPrefs, Person, RoomSettings, Team } from "../lib/types";
+import type {
+  Account,
+  BrowseItem,
+  Channel,
+  Members,
+  NotificationPrefs,
+  NotifyMode,
+  Person,
+  RoomSettings,
+  Team,
+} from "../lib/types";
+import { ImageViewer } from "./Attachments";
 import { AvatarCropper } from "./AvatarCropper";
 import {
   IconAlert,
+  IconBellOff,
   IconClose,
   IconCopy,
   IconExternal,
   IconGrid,
   IconHash,
+  IconInfo,
   IconLock,
   IconSearch,
 } from "./icons";
@@ -68,7 +92,7 @@ import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
-import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, sentence } from "./ui";
+import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, sentence } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
 import { version } from "../../package.json";
 
@@ -659,6 +683,25 @@ export function BrowseDialog() {
   );
 }
 
+// ---------------------------------------------------------------- nom saisi (#437)
+
+/** Un nom saisi, mais sans caractère visible : refusé (#437). Vide, le champ obligatoire suffit. */
+const invisibleName = (name: string) => name !== "" && !hasVisibleText(name);
+
+/** Attributs du champ de nom : invalide, et relié au message qui dit pourquoi. */
+const nameFieldError = (name: string, errorId: string) =>
+  invisibleName(name) ? { "aria-invalid": true as const, "aria-describedby": errorId } : {};
+
+/** Le message sous le champ, annoncé dès qu’il paraît. */
+function InvisibleNameError({ id, name }: { id: string; name: string }) {
+  if (!invisibleName(name)) return null;
+  return (
+    <p id={id} className="row-error" role="alert">
+      Ce nom ne contient aucun caractère visible. Écrivez au moins une lettre, un chiffre ou un emoji.
+    </p>
+  );
+}
+
 // ---------------------------------------------------------------- nouveau canal
 
 export function CreateChannelDialog() {
@@ -674,7 +717,7 @@ export function CreateChannelDialog() {
   const [external, setExternal] = useState(false);
   const [busy, setBusy] = useState(false);
   const available = canCreateChannels();
-  const ready = name.trim().length > 0 && available && allowed && !busy;
+  const ready = hasVisibleText(name) && available && allowed && !busy;
 
   const submit = async () => {
     if (!ready) return;
@@ -723,7 +766,9 @@ export function CreateChannelDialog() {
               maxLength={100}
               placeholder="ex. : Projet Atlas"
               onChange={(e) => setName(e.target.value)}
+              {...nameFieldError(name, "cname-error")}
             />
+            <InvisibleNameError id="cname-error" name={name} />
           </div>
           <div>
             <label htmlFor="cpurpose" className="label">
@@ -1002,7 +1047,7 @@ export function RoomSettingsDialog() {
 
   const ofWhat = isTeam ? "de l’équipe" : "du canal";
   const changed = !!settings && (name.trim() !== settings.name || topic.trim() !== settings.topic);
-  const ready = changed && name.trim().length > 0 && !busy;
+  const ready = changed && hasVisibleText(name) && !busy;
   const readOnly = !!settings && !settings.canEditName && !settings.canEditTopic;
 
   const submit = async () => {
@@ -1045,7 +1090,10 @@ export function RoomSettingsDialog() {
               autoComplete="off"
               disabled={!settings?.canEditName}
               onChange={(e) => setName(e.target.value)}
+              {...nameFieldError(settings?.canEditName ? name : "", "sname-error")}
             />
+            {/* Nom venu d’un autre compte, qu’on ne peut pas changer : rien à demander. */}
+            <InvisibleNameError id="sname-error" name={settings?.canEditName ? name : ""} />
           </div>
           <div>
             <label htmlFor="stopic" className="label">
@@ -1293,6 +1341,179 @@ export function NotificationsDialog() {
               {tested ? "Notification envoyée ✓" : "Envoyer une notification d’essai"}
             </button>
             <span className="grow" />
+            <button type="button" className="btn btn-primary" onClick={closeModal}>
+              Terminé
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Délai avant d’envoyer un niveau choisi aux flèches : on ne règle pas le canal à chaque pas. */
+const NOTIFY_SETTLE_MS = 400;
+
+/** Le refus de Tchap, suivi de ce qu’il advient du choix. */
+const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`;
+
+/**
+ * « Notifications de #canal » (#500) : le niveau du canal, expliqué. C’est un réglage du
+ * compte, qui vaut sur tous les appareils et dans Tchap web ; la note du bas rappelle ce que
+ * fait cet ordinateur, réglé pour tous les canaux dans la fenêtre « Notifications ». Chaque
+ * choix part aussitôt, comme dans le menu du canal.
+ */
+export function ChannelNotificationsDialog() {
+  const channel = useStore((s) => s.channels.find((c) => c.id === (s.modalRoom ?? s.channelId)));
+  const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // Niveau choisi aux flèches, pas encore envoyé.
+  const [waiting, setWaiting] = useState<{ mode: NotifyMode | null } | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const flush = useRef<(() => void) | null>(null);
+  const byKeyboard = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    // Sans réponse du moteur, la note garde son lien, sans dire l’état de l’ordinateur.
+    loadNotificationPrefs().then(
+      (loaded) => alive && setPrefs(loaded),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+      // Fenêtre fermée pendant le délai : le dernier choix part quand même.
+      flush.current?.();
+    };
+  }, []);
+
+  if (!channel) return null;
+  const direct = isDirect(channel);
+  const title = notifyTitle(channel);
+  const saved = channel.notify ?? null;
+  const shown = waiting ? waiting.mode : saved;
+
+  const send = (mode: NotifyMode | null) => {
+    window.clearTimeout(timer.current);
+    flush.current = null;
+    setWaiting(null);
+    if (mode === (getState().channels.find((c) => c.id === channel.id)?.notify ?? null)) return;
+    void setNotifyMode(channel.id, mode, true).then((refusal) => {
+      if (refusal) setError(kept(refusal));
+      else announce(notifySaved(channel, mode));
+    });
+  };
+  // En sourdine, la case reste atteignable au clavier et dit pourquoi elle est sans objet.
+  const muted = shown === "mute";
+  const ignoreRoom = (ignored: boolean) => {
+    if (muted) return;
+    setError(null);
+    // Un niveau choisi aux flèches part d’abord : le moteur traite les deux dans l’ordre.
+    flush.current?.();
+    void setRoomMentionIgnored(channel.id, ignored).then((refusal) => {
+      if (refusal) setError(kept(refusal));
+      else announce(roomMentionSaved(channel, ignored));
+    });
+  };
+  const pick = (mode: NotifyMode | null) => {
+    setError(null);
+    if (!byKeyboard.current) return send(mode);
+    // Aux flèches, chaque pas coche un niveau : seul celui où l’on s’arrête est envoyé.
+    window.clearTimeout(timer.current);
+    setWaiting({ mode });
+    flush.current = () => send(mode);
+    timer.current = window.setTimeout(() => send(mode), NOTIFY_SETTLE_MS);
+  };
+
+  const where = direct ? "cette conversation" : "ce canal";
+  return (
+    <Overlay label={title} top={56}>
+      <div className="dialog">
+        <DialogHead title={title} sub={notifyScope(channel)} />
+        <div className="dialog-body">
+          <fieldset
+            className="choice-group"
+            onKeyDown={() => {
+              byKeyboard.current = true;
+            }}
+            onPointerDown={() => {
+              byKeyboard.current = false;
+            }}
+          >
+            <legend className="label">Me prévenir</legend>
+            {notifyLevels(channel).map((level) => {
+              // Le nom du bouton radio est son libellé ; l’explication est sa description.
+              const id = `notify-${level.mode ?? "default"}`;
+              return (
+                <label key={id} className={`choice${shown === level.mode ? " on" : ""}`}>
+                  <input
+                    type="radio"
+                    name="channel-notify"
+                    checked={shown === level.mode}
+                    aria-labelledby={`${id}-title`}
+                    aria-describedby={`${id}-desc`}
+                    onChange={() => pick(level.mode)}
+                  />
+                  <span>
+                    <span className="choice-title" id={`${id}-title`}>
+                      {level.title}
+                    </span>
+                    <span className="choice-desc" id={`${id}-desc`}>
+                      {level.desc}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+          {!direct && (
+            <label className={`choice plain${muted ? " off explained" : ""}`}>
+              <input
+                type="checkbox"
+                checked={!muted && !!channel.ignoreRoomMention}
+                aria-disabled={muted || undefined}
+                aria-labelledby="notify-room-title"
+                aria-describedby="notify-room-desc"
+                onChange={(e) => ignoreRoom(e.target.checked)}
+              />
+              <span>
+                <span className="choice-title" id="notify-room-title">
+                  {ROOM_MENTION.title}
+                </span>
+                <span className="choice-desc" id="notify-room-desc">
+                  {muted ? ROOM_MENTION.muted : ROOM_MENTION.desc}
+                </span>
+              </span>
+            </label>
+          )}
+          {error && (
+            <p className="row-error" role="alert" style={{ margin: 0 }}>
+              {error}
+            </p>
+          )}
+          {prefs && !prefs.enabled ? (
+            <div className="note warn">
+              <IconBellOff />
+              <span>
+                Les notifications sont coupées sur cet ordinateur : {where} ne vous y préviendra pas.{" "}
+                <button type="button" className="btn-link" onClick={() => openModal("notifications")}>
+                  Les rétablir…
+                </button>
+              </span>
+            </div>
+          ) : (
+            <div className="note">
+              <IconInfo />
+              <span>
+                {prefs && `Sur cet ordinateur : bannières activées, ${prefs.sound ? "avec le son" : "sans le son"}. `}
+                <button type="button" className="btn-link" onClick={() => openModal("notifications")}>
+                  Notifications de cet ordinateur…
+                </button>
+              </span>
+            </div>
+          )}
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <span className="grow">Chaque choix est enregistré aussitôt.</span>
             <button type="button" className="btn btn-primary" onClick={closeModal}>
               Terminé
             </button>
@@ -1601,15 +1822,18 @@ export function Modals() {
   if (modal === "invite") return <InviteDialog />;
   if (modal === "settings") return <RoomSettingsDialog />;
   if (modal === "notifications") return <NotificationsDialog />;
+  if (modal === "channel-notifications") return <ChannelNotificationsDialog />;
   if (modal === "appearance") return <AppearanceDialog />;
   if (modal === "account") return <AccountDialog />;
   if (modal === "new-message") return <NewMessageDialog />;
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "viewer") return <ImageViewer />;
   return null;
 }
 
@@ -1791,7 +2015,7 @@ export function SectionNameDialog() {
   const [busy, setBusy] = useState(false);
 
   const n = name.trim();
-  const ready = n.length > 0 && !busy && (!renaming || (!!section && n !== section.name));
+  const ready = hasVisibleText(n) && !busy && (!renaming || (!!section && n !== section.name));
   const title = renaming ? "Renommer la section" : "Nouvelle section";
 
   const submit = async () => {
@@ -1829,7 +2053,9 @@ export function SectionNameDialog() {
               autoFocus
               placeholder="Projets, Équipe, Veille…"
               onChange={(e) => setName(e.target.value)}
+              {...nameFieldError(name, "section-name-error")}
             />
+            <InvisibleNameError id="section-name-error" name={name} />
           </div>
           {channel && (
             <p className="field-hint" style={{ margin: 0 }}>
@@ -1928,7 +2154,7 @@ export function DeleteMessageDialog() {
             <div className="confirm-quote-body">
               <div className="confirm-quote-meta">
                 <strong>{target.senderName}</strong>
-                <time>{formatTime(target.ts)}</time>
+                <MessageTime ts={target.ts} />
               </div>
               <div className="confirm-quote-text">{quotePreview(target.body)}</div>
             </div>
@@ -1945,6 +2171,53 @@ export function DeleteMessageDialog() {
           </button>
           <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>
             {busy ? "Suppression…" : "Supprimer"}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * Photos et vidéos que le moteur n’a pas pu nettoyer de leur position (#450) : une
+ * seule question pour toutes, avant de les envoyer. « Ne pas l’envoyer » a le focus,
+ * et Échap ou un clic à côté valent ce choix : rien ne part, les fichiers restent
+ * joints, et le focus revient à la zone de saisie.
+ */
+export function UncleanedFilesDialog() {
+  const question = useStore((s) => s.uncleaned);
+  const id = useId();
+  if (!question) return null;
+  const { names } = question;
+  const one = names.length === 1;
+  return (
+    <Overlay label="Fichiers non nettoyés" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>
+              {one ? "Envoyer ce fichier quand même ?" : `Envoyer ces ${names.length} fichiers quand même ?`}
+            </h2>
+          </div>
+        </div>
+        <div className="dialog-body" id={`${id}-text`}>
+          <p>
+            {one
+              ? "Ce fichier n’a pas pu être nettoyé : il contient peut-être l’endroit où il a été pris."
+              : "Ces fichiers n’ont pas pu être nettoyés : ils contiennent peut-être l’endroit où ils ont été pris."}
+          </p>
+          <ul className="uncleaned-files">
+            {names.map((name, i) => (
+              <li key={i}>{isolated(name)}</li>
+            ))}
+          </ul>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={() => answerUncleaned(false)}>
+            {one ? "Ne pas l’envoyer" : "Ne pas les envoyer"}
+          </button>
+          <button type="button" className="btn btn-danger" onClick={() => answerUncleaned(true)}>
+            Envoyer quand même
           </button>
         </div>
       </div>

@@ -16,7 +16,7 @@ use matrix_sdk::{
         mocks::MatrixMockServer,
         wiremock::{
             Mock, MockGuard, ResponseTemplate,
-            matchers::{method, path, path_regex},
+            matchers::{method, path, path_regex, query_param, query_param_is_missing},
         },
     },
 };
@@ -214,6 +214,76 @@ async fn mes_fils_lus_non_lus_puis_rafraichis() {
     assert_eq!(update["items"][0]["root"]["eventId"], ROOT_UNREAD, "{update:#}");
     assert_eq!(update["items"][0]["root"]["thread"]["count"], 3);
     assert_eq!(update["items"][0]["unread"], json!(false));
+}
+
+/// Le salon de `sync_response`, avec pour seuls accusés de lecture `receipts`.
+fn sync_with_receipts(receipts: Value) -> Value {
+    let mut sync = sync_response();
+    sync["rooms"]["join"][ROOM]["ephemeral"]["events"][0]["content"] = receipts;
+    sync
+}
+
+/// Un fil que l'utilisateur n'a jamais lu : aucun accusé de lecture propre au
+/// fil, et sa dernière réponse est d'un autre. Il est à lire dès la liste du
+/// serveur, même si le canal a été lu depuis : Alpaga et Tchap web rangent
+/// l'accusé du canal dans le fil « main », qui ne dit rien des autres fils.
+/// Le SDK le compte ainsi dès qu'il a la réponse en mémoire, donc à
+/// l'ouverture du salon : « Mes fils » le disait lu jusque-là, et le compteur
+/// de « Fils de discussion » montait salon après salon (#515).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fil_jamais_lu_a_lire_des_la_liste_du_serveur() {
+    use super::unread_tests::{channel, message, reply, rooms_when, sync};
+
+    let server = MatrixMockServer::new().await;
+    let me = user_id();
+    let me = me.as_str();
+    let receipts = json!({ LATEST: { "m.read": { me: { "ts": 45, "thread_id": "main" } } } });
+    let bench = session_synced(&server, sync_with_receipts(receipts)).await;
+    let _listed =
+        threads_listed(&server, json!([thread_root(ROOT_UNREAD, "Ma question", 1, REPLY_UNREAD, OTHER, 30)])).await;
+
+    let update = participated(&bench).await;
+    assert_eq!(thread(&update, ROOT_UNREAD)["unread"], json!(true), "{update:#}");
+
+    // Le SDK dit la même chose une fois la réponse reçue : les deux sources
+    // de « Fils de discussion » sont d'accord avant comme après.
+    let events = vec![message(OTHER, ROOT_UNREAD, 1, "Ma question"), reply(REPLY_UNREAD, 30, ROOT_UNREAD)];
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s2", "rooms": { "join": { ROOM: { "timeline": { "events": events } } } } }),
+    )
+    .await;
+    rooms_when(&bench, "le fil compté par le SDK", |rooms| {
+        channel(rooms, ROOM).is_some_and(|c| c["unreadThreads"] == json!([ROOT_UNREAD]))
+    })
+    .await;
+}
+
+/// Ce qui fait toujours passer un fil sans accusé propre pour lu : sa dernière
+/// réponse est de l'utilisateur, ou un client qui ne connaît pas les fils a lu
+/// le salon depuis (accusé hors fil, plus récent que la réponse).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fil_sans_accuse_lu_par_sa_reponse_ou_par_un_accuse_hors_fil() {
+    let server = MatrixMockServer::new().await;
+    let me = user_id();
+    let bench =
+        session_synced(&server, sync_with_receipts(json!({ LATEST: { "m.read": { me.as_str(): { "ts": 45 } } } })))
+            .await;
+    let _listed = threads_listed(
+        &server,
+        json!([
+            thread_root(ROOT_READ, "Lu avec le salon", 1, REPLY_READ, OTHER, 30),
+            thread_root(ROOT_UNREAD, "Réponse arrivée depuis", 1, REPLY_UNREAD, OTHER, 60),
+            thread_root("$racine-repondue", "J'ai répondu en dernier", 2, "$ma-reponse", &me, 70),
+        ]),
+    )
+    .await;
+
+    let update = participated(&bench).await;
+    assert_eq!(thread(&update, ROOT_READ)["unread"], json!(false), "{update:#}");
+    assert_eq!(thread(&update, ROOT_UNREAD)["unread"], json!(true), "{update:#}");
+    assert_eq!(thread(&update, "$racine-repondue")["unread"], json!(false), "{update:#}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -427,4 +497,329 @@ async fn nombre_de_reponses_des_fils_d_un_canal() {
     bench.service.reemit(ROOM, None).await;
     assert_eq!(shown_counts(&bench).get(ROOT_DEAD), Some(&None), "la racine restée sans réponse n'a pas de fil");
     once(&events_asked(&server).await);
+}
+
+/// Un canal en sourdine se tait aussi dans « Mes fils » : un fil non lu n'y
+/// compte plus, sauf si une réponse mentionne l'utilisateur (`m.mentions`).
+/// La règle de sourdine passe avant celles des mentions : le SDK ne les voit
+/// pas, elles se lisent dans la réponse (#378).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mes_fils_d_un_canal_en_sourdine() {
+    const ROOT_MENTION: &str = "$racine-mention";
+    let me = user_id();
+    let mut sync = sync_response();
+    sync["account_data"] = json!({ "events": [{ "type": "m.push_rules", "content": { "global": {
+        "override": [{
+            "rule_id": ROOM, "default": false, "enabled": true, "actions": [],
+            "conditions": [{ "kind": "event_match", "key": "room_id", "pattern": ROOM }],
+        }],
+        "room": [], "content": [], "sender": [], "underride": [],
+    } } }] });
+    let server = MatrixMockServer::new().await;
+    let bench = session_synced(&server, sync).await;
+    let mut mention = thread_root(ROOT_MENTION, "Avis demandé", 1, "$reponse-mention", OTHER, 32);
+    mention["unsigned"]["m.relations"]["m.thread"]["latest_event"]["content"]["m.mentions"] =
+        json!({ "user_ids": [me.as_str()] });
+    let _listed = threads_listed(
+        &server,
+        json!([thread_root(ROOT_UNREAD, "Question ouverte ?", 2, REPLY_UNREAD, OTHER, 30), mention]),
+    )
+    .await;
+
+    let update = participated(&bench).await;
+    assert_eq!(thread(&update, ROOT_UNREAD)["unread"], json!(false), "sourdine : {update:#}");
+    assert_eq!(thread(&update, ROOT_MENTION)["unread"], json!(true), "mention : {update:#}");
+}
+
+/// Le serveur sert ce fil : sa racine (`GET /event`) et ses réponses, en une
+/// page (`GET /relations`, de la plus récente à la plus ancienne).
+async fn thread_served(server: &MatrixMockServer, root: &str, newest_first: Vec<Value>) {
+    Mock::given(method("GET"))
+        .and(path_regex(format!(r"/relations/(%24|\$){}$", &root[1..])))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": newest_first })))
+        .mount(server.server())
+        .await;
+    let mut event = thread_root(root, "Question", 0, "", OTHER, 0);
+    event.as_object_mut().unwrap().remove("unsigned");
+    Mock::given(method("GET"))
+        .and(path_regex(format!(r"/event/(%24|\$){}$", &root[1..])))
+        .respond_with(ResponseTemplate::new(200).set_body_json(event))
+        .mount(server.server())
+        .await;
+}
+
+/// Messages de la timeline d'un fil, une fois `count` messages affichés.
+async fn thread_shown(bench: &Bench, root: &str, count: usize) {
+    let timeline = bench.service.timeline(ROOM, Some(root)).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let shown = timeline.items().await.iter().filter(|item| item.as_event().is_some()).count();
+        if shown == count {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{shown} messages affichés dans {root}, {count} attendus");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Accusés de lecture reçus par le faux serveur : l'évènement visé et le fil.
+async fn receipts_sent(server: &MatrixMockServer) -> Vec<(String, Value)> {
+    server
+        .server()
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|request| request.method.as_str() == "POST" && request.url.path().contains("/receipt/m.read/"))
+        .map(|request| {
+            let event = request.url.path().rsplit('/').next().unwrap_or_default().replacen("%24", "$", 1);
+            (event, serde_json::from_slice::<Value>(&request.body).unwrap_or_default()["thread_id"].clone())
+        })
+        .collect()
+}
+
+/// L'accusé de lecture d'un fil va à sa dernière réponse, jamais à la racine
+/// d'un fil sans réponse, que Synapse refuse (« is not related to thread »,
+/// #488).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accuse_de_lecture_d_un_fil() {
+    const ROOT_NEW: &str = "$racine-sans-fil";
+    const ROOT_CUT: &str = "$racine-repondue";
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_room(&server).await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/receipt/m\.read/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server.server())
+        .await;
+    let reply = |id: &str, ts: u64| {
+        json!({
+            "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": ts, "room_id": ROOM,
+            "content": { "msgtype": "m.text", "body": "Réponse", "m.relates_to": { "rel_type": "m.thread", "event_id": ROOT_CUT } },
+        })
+    };
+    thread_served(&server, ROOT_NEW, vec![]).await;
+    thread_served(&server, ROOT_CUT, vec![reply("$reponse-derniere", 30), reply("$reponse-premiere", 20)]).await;
+
+    // Un fil que l'on ouvre sur un message sans réponse : rien à lire.
+    thread_shown(&bench, ROOT_NEW, 1).await;
+    bench.service.clone().mark_read(ROOM.to_owned(), Some(ROOT_NEW.to_owned())).await.unwrap();
+    assert_eq!(receipts_sent(&server).await, vec![]);
+
+    // Un fil avec deux réponses : la dernière, avec le fil pour `thread_id`.
+    thread_shown(&bench, ROOT_CUT, 3).await;
+    bench.service.clone().mark_read(ROOM.to_owned(), Some(ROOT_CUT.to_owned())).await.unwrap();
+    assert_eq!(receipts_sent(&server).await, vec![("$reponse-derniere".to_owned(), json!(ROOT_CUT))]);
+}
+
+/// Un fil plus long qu'une page du serveur s'affiche en entier, jusqu'à sa
+/// racine (#490, #392) : 120 réponses, servies 50 par 50.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fil_plus_long_qu_une_page() {
+    const ROOT_LONG: &str = "$racine-longue";
+    const REPLIES: usize = 120;
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_room(&server).await;
+    let reply = |i: usize| {
+        json!({
+            "type": "m.room.message", "sender": OTHER, "event_id": format!("$reponse-longue-{i}"),
+            "origin_server_ts": 100 + i, "room_id": ROOM,
+            "content": {
+                "msgtype": "m.text", "body": format!("Réponse {i}"),
+                "m.relates_to": { "rel_type": "m.thread", "event_id": ROOT_LONG },
+            },
+        })
+    };
+    // Du plus récent au plus ancien : 119 à 70, 69 à 20, puis 19 à 0.
+    let page = |from: usize, to: usize, next: Option<&str>| {
+        let chunk: Vec<Value> = (to..from).rev().map(reply).collect();
+        let mut body = json!({ "chunk": chunk });
+        if let Some(next) = next {
+            body["next_batch"] = json!(next);
+        }
+        ResponseTemplate::new(200).set_body_json(body)
+    };
+    let relations = r"/relations/";
+    Mock::given(method("GET"))
+        .and(path_regex(relations))
+        .and(query_param_is_missing("from"))
+        .respond_with(page(REPLIES, 70, Some("t1")))
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(relations))
+        .and(query_param("from", "t1"))
+        .respond_with(page(70, 20, Some("t2")))
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(relations))
+        .and(query_param("from", "t2"))
+        .respond_with(page(20, 0, None))
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(format!(r"/event/(%24|\$){}$", &ROOT_LONG[1..])))
+        .respond_with(ResponseTemplate::new(200).set_body_json(thread_root(
+            ROOT_LONG,
+            "Longue discussion",
+            REPLIES as u32,
+            "$reponse-longue-119",
+            OTHER,
+            219,
+        )))
+        .mount(server.server())
+        .await;
+
+    let timeline = bench.service.timeline(ROOM, Some(ROOT_LONG)).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let shown: Vec<String> =
+            timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
+        if shown.len() == REPLIES + 1 {
+            assert_eq!(shown[0], ROOT_LONG);
+            assert_eq!(shown[1], "$reponse-longue-0");
+            assert_eq!(shown[REPLIES], "$reponse-longue-119");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{} messages affichés sur {}", shown.len(), REPLIES + 1);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Un fil dont des réponses sont arrivées pendant que le salon n'était pas
+/// ouvert : la synchronisation n'en a livré que les dernières, après un trou.
+/// À l'ouverture, le fil les montre toutes, dans l'ordre (#490).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fil_troue_par_la_synchronisation() {
+    const ROOT_GAP: &str = "$racine-trouee";
+    let reply = |i: u64| {
+        json!({
+            "type": "m.room.message", "sender": OTHER, "event_id": format!("$reponse-trouee-{i}"),
+            "origin_server_ts": 100 + i, "room_id": ROOM,
+            "content": {
+                "msgtype": "m.text", "body": format!("Réponse {i}"),
+                "m.relates_to": { "rel_type": "m.thread", "event_id": ROOT_GAP },
+            },
+        })
+    };
+    // Première synchronisation : la racine et la première réponse.
+    let mut first = sync_response();
+    let mut root = thread_root(ROOT_GAP, "Question", 0, "", OTHER, 0);
+    root.as_object_mut().unwrap().remove("unsigned");
+    root["origin_server_ts"] = json!(50);
+    let events = first["rooms"]["join"][ROOM]["timeline"]["events"].as_array_mut().unwrap();
+    events.push(root);
+    events.push(reply(1));
+    let server = MatrixMockServer::new().await;
+    let bench = session_synced(&server, first).await;
+
+    // Le serveur : toutes les réponses depuis la fin, et celles d'avant le trou.
+    let newest_first = |to: u64| (1..=to).rev().map(reply).collect::<Vec<_>>();
+    Mock::given(method("GET"))
+        .and(path_regex(r"/relations/"))
+        .and(query_param_is_missing("from"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": newest_first(5) })))
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"/relations/"))
+        .and(query_param("from", "p-trou"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": newest_first(3) })))
+        .mount(server.server())
+        .await;
+
+    // Seconde synchronisation, limitée : les réponses 4 et 5, après un trou
+    // où sont passées les réponses 2 et 3.
+    let second = json!({
+        "next_batch": "s2",
+        "rooms": { "join": { ROOM: {
+            "timeline": { "events": [reply(4), reply(5)], "limited": true, "prev_batch": "p-trou" },
+        } } },
+    });
+    let client = bench.service.client().await.unwrap();
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(second))
+        .mount_as_scoped(server.server())
+        .await;
+    client.sync_once(SyncSettings::default()).await.unwrap();
+
+    let expected: Vec<String> =
+        std::iter::once(ROOT_GAP.to_owned()).chain((1..=5).map(|i| format!("$reponse-trouee-{i}"))).collect();
+    let timeline = bench.service.timeline(ROOM, Some(ROOT_GAP)).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let shown: Vec<String> =
+            timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
+        if shown == expected {
+            break;
+        }
+        assert!(Instant::now() < deadline, "messages affichés : {shown:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Le serveur liste ces fils pour le salon, et dit s'il en reste d'autres pages
+/// (`next_batch`).
+async fn threads_page(server: &MatrixMockServer, chunk: Value, more: bool) -> MockGuard {
+    let body = if more { json!({ "chunk": chunk, "next_batch": "suite" }) } else { json!({ "chunk": chunk }) };
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v1/rooms/[^/]+/threads$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount_as_scoped(server.server())
+        .await
+}
+
+/// Dans un salon riche en fils, le serveur ne donne que sa première page : les
+/// fils les plus récemment actifs, parmi lesquels il garde ceux où l'on a
+/// participé. Un fil de « Mes fils » qui n'y est plus, parce que d'autres fils
+/// du salon ont eu des réponses depuis, existe toujours : il reste dans la
+/// liste, au lieu d'en disparaître à la demande suivante (#517). Son état lu
+/// ou non lu suit les accusés de lecture. Une liste complète sans lui le
+/// retire.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mes_fils_gardes_quand_le_serveur_ne_donne_qu_une_page() {
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_room(&server).await;
+    let unread = || thread_root(ROOT_UNREAD, "Question ouverte ?", 2, REPLY_UNREAD, OTHER, 30);
+    let read = || thread_root(ROOT_READ, "Question réglée", 4, REPLY_READ, OTHER, 35);
+    let listed = threads_page(&server, json!([unread(), read()]), true).await;
+    let update = participated(&bench).await;
+    assert_eq!(update["items"].as_array().map(Vec::len), Some(2), "{update:#}");
+
+    // D'autres fils du salon ont eu des réponses : le fil non lu a quitté la
+    // première page. Il reste, toujours à lire.
+    drop(listed);
+    let listed = threads_page(&server, json!([read()]), true).await;
+    bench.service.clone().refresh_participated(ROOM.to_owned()).await.unwrap();
+    let update = participated(&bench).await;
+    assert_eq!(update["items"].as_array().map(Vec::len), Some(2), "{update:#}");
+    let kept = thread(&update, ROOT_UNREAD);
+    assert_eq!(kept["root"]["thread"], json!({ "count": 2, "latestTs": 30, "latestSender": "Autre Membre" }));
+    assert_eq!(kept["unread"], json!(true));
+
+    // Le fil est lu (accusé propre au fil, sur sa dernière réponse) : il
+    // reste dans la liste, sans rien à lire.
+    let me = user_id();
+    let receipt = json!({ "type": "m.receipt", "content": {
+        REPLY_UNREAD: { "m.read": { me.as_str(): { "ts": 60, "thread_id": ROOT_UNREAD } } },
+    } });
+    super::unread_tests::sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s2", "rooms": { "join": { ROOM: { "ephemeral": { "events": [receipt] } } } } }),
+    )
+    .await;
+    bench.service.clone().refresh_participated(ROOM.to_owned()).await.unwrap();
+    let update = participated(&bench).await;
+    assert_eq!(thread(&update, ROOT_UNREAD)["unread"], json!(false), "{update:#}");
+
+    // Liste complète, sans autre page, où le fil n'est plus : il sort.
+    drop(listed);
+    let _listed = threads_page(&server, json!([read()]), false).await;
+    bench.service.clone().refresh_participated(ROOM.to_owned()).await.unwrap();
+    let update = participated(&bench).await;
+    assert_eq!(update["items"].as_array().map(Vec::len), Some(1), "{update:#}");
+    assert_eq!(update["items"][0]["root"]["eventId"], ROOT_READ);
 }

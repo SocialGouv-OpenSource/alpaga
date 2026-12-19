@@ -1,13 +1,15 @@
 // Feuilles d’actions (bas de l’écran) : message (appui long), qui a réagi (appui long sur
 // une réaction), canal, équipe, lien.
 
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  IconAt,
   IconBell,
   IconBellOff,
   IconBookmark,
   IconCheck,
   IconCopy,
+  IconDownload,
   IconFolder,
   IconGrid,
   IconPen,
@@ -20,6 +22,7 @@ import {
   IconUsers,
 } from "../components/icons";
 import { Avatar, channelName } from "../components/ui";
+import { knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, plural, quotePreview } from "../lib/format";
@@ -31,16 +34,24 @@ import {
   channelTitle,
   getState,
   isDirect,
+  loadNotificationPrefs,
   notify,
   NOTIFY_CHOICES,
+  NOTIFY_SCOPE,
+  notifyLevels,
+  notifySaved,
+  notifyTitle,
   openMembers,
   openModal,
   openChannel,
   openThread,
   placeChannel,
+  ROOM_MENTION,
+  roomMentionSaved,
   savedKey,
   sectionOrderOf,
   setNotifyMode,
+  setRoomMentionIgnored,
   startEdit,
   toggleSaved,
   tlKey,
@@ -56,8 +67,10 @@ import {
   toggleReaction,
   useQuickReactions,
 } from "../lib/reactions";
-import type { Channel, Message, Section } from "../lib/types";
+import type { Channel, Message, NotificationPrefs, NotifyMode, Section } from "../lib/types";
+import { IconPhone } from "./icons";
 import { closeSheet, useNav, type Sheet } from "./nav";
+import { canSaveToDownloads, canShare, IconShare, saveToDownloads, shareAttachment } from "./keep";
 import { LinkSheet } from "./LinkSheet";
 import { SYSTEM_COPY_FEEDBACK } from "./platform";
 
@@ -105,6 +118,8 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   if (!found) return null;
   const { m, threadRoot } = found;
   const canAct = !!m.eventId && m.kind !== "redacted";
+  // Pièce jointe saine : la garder, par le système (#336).
+  const keep = canAct && !!m.attachment && knownVerdict(m.eventId as string) === "clean" && canShare();
   const preview = (
     <div className="m-sheet-preview">
       <strong>{m.senderName}</strong>
@@ -169,6 +184,20 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
       )}
       {canAct && !sheet.threadRoot && m.eventId && (
         <Action icon={<IconReply size={20} />} label="Répondre dans le fil" onClick={() => void openThread(sheet.roomId, m.eventId as string)} />
+      )}
+      {keep && canSaveToDownloads() && (
+        <Action
+          icon={<IconDownload size={20} />}
+          label="Enregistrer dans Téléchargements"
+          onClick={() => void saveToDownloads(m.eventId as string)}
+        />
+      )}
+      {keep && (
+        <Action
+          icon={<IconShare size={20} />}
+          label={m.kind === "image" ? "Partager l’image" : "Partager le fichier"}
+          onClick={() => void shareAttachment(m.eventId as string)}
+        />
       )}
       {m.body && (
         <Action
@@ -270,57 +299,192 @@ function placeChoices(c: Channel, sections: Section[], order: string[]) {
   return { current, choices: [{ id: "fav", label: "Favoris" }, ...middle, { id: "low", label: "Basse priorité" }] };
 }
 
-function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean }) {
+/** Le refus de Tchap, suivi de ce qu’il advient du choix : les mots de la fenêtre du bureau. */
+const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`;
+
+/**
+ * Notifications d’un canal (#500) : les quatre niveaux, « Ignorer les mentions @room » dans
+ * un canal, puis l’état des notifications du téléphone. La feuille reste ouverte après un
+ * choix, et « Fermer » la ferme : elle porte plusieurs réglages, et chacun est enregistré
+ * aussitôt. Libellés et annonces sont ceux du magasin, communs avec le bureau.
+ */
+function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
+  const c = useStore((s) => s.channels.find((x) => x.id === roomId));
+  const group = useRef<HTMLDivElement>(null);
+  const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
+  /** Le réglage enregistré, pour VoiceOver et TalkBack : à l’écran, la coche et l’interrupteur suffisent. */
+  const [said, setSaid] = useState("");
+  /** Le refus de chaque réglage : l’un ne fait pas taire l’autre, parti avant sa réponse. */
+  const [errors, setErrors] = useState<{ level?: string; room?: string }>({});
+  const open = useRef(true);
+  const lastChoice = useRef<{ level?: object; room?: object }>({});
+  // Le bouton « Notifications » touché a disparu : le focus va au niveau coché.
+  useLayoutEffect(() => {
+    group.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+  }, []);
+  useEffect(() => {
+    open.current = true;
+    // Sans réponse du moteur, la rangée du téléphone ne dit pas d’état : elle ouvre quand même sa fenêtre.
+    loadNotificationPrefs().then(
+      (loaded) => open.current && setPrefs(loaded),
+      () => {},
+    );
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  if (!c) return null;
+  /**
+   * Envoie un réglage, puis dit ce qu’il est devenu. Le magasin se tait (`quiet`) : son
+   * message bref passerait sous la feuille, et le refus serait lu deux fois. Au refus, il
+   * a déjà remis l’état d’avant.
+   */
+  const save = async (setting: "level" | "room", send: () => Promise<string | null>, saved: string) => {
+    const choice = {};
+    lastChoice.current[setting] = choice;
+    setSaid("");
+    // Les refus affichés ont été lus ; celui d’un réglage encore en route s’affichera à sa réponse.
+    setErrors({});
+    const refusal = await send();
+    // La feuille est fermée, ou ce même réglage est reparti depuis : c’est lui qui répondra.
+    if (!open.current || lastChoice.current[setting] !== choice) return;
+    if (refusal) setErrors((shown) => ({ ...shown, [setting]: kept(refusal) }));
+    else setSaid(saved);
+  };
+  const choose = (mode: NotifyMode | null) => {
+    if (mode !== c.notify) void save("level", () => setNotifyMode(c.id, mode, true), notifySaved(c, mode));
+  };
+  // En sourdine, @room est sans objet : l’interrupteur reste atteignable et dit pourquoi.
+  const muted = c.notify === "mute";
+  const ignored = !muted && !!c.ignoreRoomMention;
+  const toggleRoom = () => {
+    if (!muted) void save("room", () => setRoomMentionIgnored(c.id, !ignored), roomMentionSaved(c, !ignored));
+  };
+  const off = prefs !== null && !prefs.enabled;
+  return (
+    <>
+      <div className="m-sheet-title" id={titleId}>
+        {notifyTitle(c)}
+      </div>
+      <p className="m-sheet-topic">{NOTIFY_SCOPE}</p>
+      <div ref={group} role="radiogroup" aria-labelledby={titleId}>
+        {notifyLevels(c).map((level) => {
+          const key = `${titleId}-${level.mode ?? "default"}`;
+          return (
+            <button
+              key={key}
+              type="button"
+              className={`m-sheet-item${level.shortDesc ? " two-lines" : ""}`}
+              role="radio"
+              aria-checked={level.mode === c.notify}
+              // Le nom, puis sa ligne d’explication : un seul énoncé, le même partout.
+              aria-labelledby={level.shortDesc ? `${key} ${key}-hint` : key}
+              onClick={() => choose(level.mode)}
+            >
+              <span className="m-sheet-check">{level.mode === c.notify && <IconCheck size={18} />}</span>
+              <span className="m-sheet-grow">
+                <span id={key}>{level.shortTitle}</span>
+                {level.shortDesc && (
+                  <span className="m-sheet-sub" id={`${key}-hint`}>
+                    {level.shortDesc}
+                  </span>
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {!isDirect(c) && (
+        <>
+          <div className="m-sheet-sep" role="separator" />
+          <button
+            type="button"
+            className="m-sheet-item two-lines"
+            role="switch"
+            aria-checked={ignored}
+            // Inactif mais atteignable (#172) : VoiceOver et TalkBack lisent pourquoi.
+            aria-disabled={muted || undefined}
+            aria-labelledby={`${titleId}-room ${titleId}-room-hint`}
+            onClick={toggleRoom}
+          >
+            <IconAt size={20} />
+            <span className="m-sheet-grow">
+              <span className="m-sheet-label" id={`${titleId}-room`}>
+                {ROOM_MENTION.shortTitle}
+              </span>
+              <span className="m-sheet-sub" id={`${titleId}-room-hint`}>
+                {muted ? ROOM_MENTION.shortMuted : ROOM_MENTION.shortDesc}
+              </span>
+            </span>
+            <span className="m-switch" aria-hidden="true" />
+          </button>
+        </>
+      )}
+      {[errors.level, errors.room].map(
+        (error) =>
+          error && (
+            <p key={error} className="m-sheet-error" role="alert">
+              {error}
+            </p>
+          ),
+      )}
+      <div className="sr-only" role="status">
+        {said}
+      </div>
+      <div className="m-sheet-sep" role="separator" />
+      <button
+        type="button"
+        className="m-sheet-item"
+        aria-haspopup="dialog"
+        onClick={() => {
+          closeSheet();
+          openModal("notifications");
+        }}
+      >
+        {off ? <IconBellOff size={20} /> : <IconPhone size={20} />}
+        <span className="m-sheet-grow">Notifications de ce téléphone</span>{" "}
+        {prefs && <span className={`m-sheet-value${off ? " warn" : ""}`}>{off ? "Coupées" : "Activées"}</span>}
+      </button>
+    </>
+  );
+}
+
+function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList?: boolean; onNotify: () => void }) {
   const c = useStore((s) => s.channels.find((x) => x.id === roomId));
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const [placing, setPlacing] = useState(false);
-  const [notifying, setNotifying] = useState(false);
+  // Les choix d’une feuille sont des boutons radio, dans un groupe nommé par son titre
+  // (#387) : une feuille est une fenêtre, pas un menu, et VoiceOver et TalkBack pouvaient
+  // taire l’état coché d’un menuitemradio hors de son menu.
+  const titleId = useId();
   if (!c) return null;
   const { current, choices } = placeChoices(c, sections, order);
   const label = choices.find((x) => x.id === current)?.label ?? "";
-  if (notifying)
-    return (
-      <>
-        <div className="m-sheet-title">Notifications de {channelTitle(c)}</div>
-        {NOTIFY_CHOICES.map((choice) => (
-          <button
-            key={choice.label}
-            type="button"
-            className="m-sheet-item"
-            role="menuitemradio"
-            aria-checked={choice.mode === c.notify}
-            onClick={() => {
-              closeSheet();
-              if (choice.mode !== c.notify) void setNotifyMode(c.id, choice.mode);
-            }}
-          >
-            <span className="m-sheet-check">{choice.mode === c.notify && <IconCheck size={18} />}</span>
-            {choice.label}
-          </button>
-        ))}
-      </>
-    );
   if (placing)
     return (
       <>
-        <div className="m-sheet-title">Ranger {channelName(c)} dans</div>
-        {choices.map((choice) => (
-          <button
-            key={choice.id}
-            type="button"
-            className="m-sheet-item"
-            role="menuitemradio"
-            aria-checked={choice.id === current}
-            onClick={() => {
-              closeSheet();
-              if (choice.id !== current) void placeChannel(c.id, choice.id);
-            }}
-          >
-            <span className="m-sheet-check">{choice.id === current && <IconCheck size={18} />}</span>
-            {choice.label}
-          </button>
-        ))}
+        <div className="m-sheet-title" id={titleId}>
+          Ranger {channelName(c)} dans
+        </div>
+        <div role="radiogroup" aria-labelledby={titleId}>
+          {choices.map((choice) => (
+            <button
+              key={choice.id}
+              type="button"
+              className="m-sheet-item"
+              role="radio"
+              aria-checked={choice.id === current}
+              onClick={() => {
+                closeSheet();
+                if (choice.id !== current) void placeChannel(c.id, choice.id);
+              }}
+            >
+              <span className="m-sheet-check">{choice.id === current && <IconCheck size={18} />}</span>
+              {choice.label}
+            </button>
+          ))}
+        </div>
         <Action icon={<IconPlus size={20} />} label="Nouvelle section…" onClick={() => openModal("new-section", c.id)} />
       </>
     );
@@ -338,7 +502,7 @@ function ChannelSheet({ roomId, fromList }: { roomId: string; fromList?: boolean
         </button>
       )}
       {!c.invited && (
-        <button type="button" className="m-sheet-item" onClick={() => setNotifying(true)}>
+        <button type="button" className="m-sheet-item" onClick={onNotify}>
           {c.notify === "mute" ? <IconBellOff size={20} /> : <IconBell size={20} />}
           <span className="m-sheet-grow">Notifications</span>
           <span className="m-sheet-value">{NOTIFY_CHOICES.find((x) => x.mode === c.notify)?.label}</span>
@@ -393,6 +557,11 @@ const SHEET_LABEL: Record<Sheet["kind"], string> = {
 function SheetFrame({ sheet }: { sheet: Sheet }) {
   const frame = useRef<HTMLDivElement>(null);
   useDialogFocus(frame, closeSheet);
+  // « Notifications » d’un canal (#500) : la sous-feuille donne son titre pour nom à la
+  // fenêtre, et son bouton du bas dit « Fermer », car rien n’y est annulé.
+  const [notifying, setNotifying] = useState(false);
+  const titleId = useId();
+  const notifications = sheet.kind === "channel" && notifying;
   return (
     <div
       className="m-sheet-backdrop"
@@ -406,16 +575,22 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
         className="m-sheet"
         role="dialog"
         aria-modal="true"
-        aria-label={SHEET_LABEL[sheet.kind]}
+        aria-label={notifications ? undefined : SHEET_LABEL[sheet.kind]}
+        aria-labelledby={notifications ? titleId : undefined}
       >
         <div className="m-sheet-grip" aria-hidden="true" />
         {sheet.kind === "message" && <MessageSheet sheet={sheet} />}
         {sheet.kind === "reactions" && <ReactionsSheet sheet={sheet} />}
-        {sheet.kind === "channel" && <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} />}
+        {sheet.kind === "channel" &&
+          (notifying ? (
+            <NotifySheet roomId={sheet.roomId} titleId={titleId} />
+          ) : (
+            <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} onNotify={() => setNotifying(true)} />
+          ))}
         {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
         {sheet.kind === "link" && <LinkSheet href={sheet.href} text={sheet.text} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
-          {sheet.kind === "reactions" ? "Fermer" : "Annuler"}
+          {sheet.kind === "reactions" || notifications ? "Fermer" : "Annuler"}
         </button>
       </div>
     </div>

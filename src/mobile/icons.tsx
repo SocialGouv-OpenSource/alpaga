@@ -55,3 +55,11 @@ export const IconCompose = ({ size }: P) => (
     <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
   </Icon>
 );
+
+/** Un téléphone : les réglages propres à cet appareil (#500). */
+export const IconPhone = ({ size }: P) => (
+  <Icon size={size}>
+    <rect x="7" y="2" width="10" height="20" rx="2" />
+    <path d="M11 18h2" />
+  </Icon>
+);

@@ -1,16 +1,19 @@
 // État de l'application et actions. Un seul magasin, lu avec useStore().
 
 import { useSyncExternalStore } from "react";
-import { forgetVerdicts } from "./attachments";
+import { takeCameraPhotos } from "../mobile/camera";
+import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
-import { errorText, fold, stripReplyFallback } from "./format";
+import { errorText, fold, frenchList, needsIsolation, stripReplyFallback } from "./format";
 import { isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
 import { createTauriBackend } from "./tauri";
+import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploads";
 import type {
   Account,
+  Attachment,
   Backend,
   BrowseItem,
   Channel,
@@ -32,6 +35,7 @@ import type {
   SavedMessage,
   SearchIndex,
   Section,
+  SendOutcome,
   SessionState,
   Team,
   ThreadInfo,
@@ -76,6 +80,8 @@ export type Modal =
   | "invite"
   | "settings"
   | "notifications"
+  /** Notifications du canal `modalRoom` : son niveau, pour tout le compte (#500). */
+  | "channel-notifications"
   | "appearance"
   | "account"
   /** Nouveau message à une personne de l’annuaire. */
@@ -91,8 +97,12 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Photos ou vidéos que le moteur n’a pas pu nettoyer de leur position : les envoyer quand même ? (#450) */
+  | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
-  | "about";
+  | "about"
+  /** Image en grand : l’image du message `viewing`. */
+  | "viewer";
 
 /** Message en cours de modification dans une zone de saisie. */
 export interface Editing {
@@ -126,6 +136,12 @@ export interface Deleting {
   senderAvatar: string | null;
   ts: number;
   body: string;
+}
+
+/** Image ouverte en grand : le message et sa pièce jointe. */
+export interface Viewing {
+  message: Message;
+  attachment: Attachment;
 }
 
 export interface TimelineState {
@@ -181,6 +197,15 @@ export interface State {
   /** Modification en cours, par zone de saisie (clé de timeline). Hors des brouillons : elle ne survit pas à un redémarrage. */
   editing: Record<string, Editing>;
   deleting: Deleting | null;
+  viewing: Viewing | null;
+  /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
+  downloaded: Record<string, string>;
+  /** Fichiers joints de chaque zone de saisie, avant et pendant leur envoi. */
+  composerFiles: Record<string, ComposerFile[]>;
+  /** Question posée avant d’envoyer des photos ou des vidéos que le moteur n’a pas pu nettoyer de leur position (#450). */
+  uncleaned: UncleanedQuestion | null;
+  /** Plus grande pièce jointe que le serveur accepte, en octets ; lue une fois. */
+  uploadLimit: number | null;
   /** Droits de suppression par canal, lus à son ouverture. */
   rights: Record<string, RoomRights>;
   /** Mentions choisies dans la liste, par zone de saisie : liens et notifications à l’envoi. */
@@ -194,12 +219,20 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** Phrase dite aux lecteurs d’écran sans rien afficher : voir `announce`. */
+  spoken: string | null;
   /** Panneau de recherche du bureau, et onglet Rechercher du téléphone. */
   search: SearchFilters;
   /** Change à chaque recherche demandée d’ailleurs (« Aller à… ») : le champ reprend le focus. */
   searchAsked: number;
   /** Index local de l’historique : rien ne le remplit encore (#25). */
   searchIndex: SearchIndex;
+  /**
+   * Fils vus parmi les messages des canaux ouverts sur cet appareil (racine → salon et racine).
+   * Ils restent connus quand leur canal se rouvre sur une fenêtre de messages plus courte, où
+   * la racine n’est plus chargée (#517).
+   */
+  seenThreads: Record<string, Omit<ThreadEntry, "fresh">>;
   /** Fils où l’utilisateur a participé, dans tous les salons rejoints (liste du serveur). */
   participated: ParticipatedThread[];
   /** Recherche de ces fils en cours, salon par salon. */
@@ -268,12 +301,43 @@ let backend: Backend = isTauri() ? createTauriBackend() : createDemoBackend();
 export function avatarSrc(mxc: string | null | undefined): string | undefined {
   return (mxc && backend.avatarSrc(mxc)) || undefined;
 }
-/** Adresse de l’image d’un message, après le feu vert de l’antivirus. */
-export function mediaSrc(eventId: string): string | undefined {
-  return backend.mediaSrc(eventId) ?? undefined;
+/** Adresse de l’image d’un message (vignette, ou entière avec `full`), après le feu vert de l’antivirus. */
+export function mediaSrc(eventId: string, full = false): string | undefined {
+  return backend.mediaSrc(eventId, full) ?? undefined;
 }
 /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message. */
 export const mediaScan = (eventId: string) => backend.mediaScan(eventId);
+/** Image entière d’un message, pour la copier. */
+export const mediaImage = (eventId: string) => backend.mediaImage(eventId);
+/** Téléphone : copie à partager, et feuille de partage d’iOS (#336, `mobile/keep.tsx`). */
+export const mediaExport = (eventId: string) => backend.mediaExport(eventId);
+export const mediaShare = (eventId: string) => backend.mediaShare(eventId);
+
+/** Enregistre la pièce jointe d’un message dans Téléchargements ; le toast dit sous quel nom. */
+export async function saveAttachment(eventId: string): Promise<void> {
+  try {
+    const name = await backend.mediaSave(eventId);
+    setState({ downloaded: { ...state.downloaded, [eventId]: name } });
+    notify(`Enregistré dans Téléchargements : ${name}`);
+  } catch (e) {
+    notify(`Le téléchargement a échoué : ${errorText(e)}`);
+  }
+}
+
+/** Montre dans son dossier le fichier enregistré pour ce message. */
+export async function revealAttachment(eventId: string): Promise<void> {
+  try {
+    await backend.mediaReveal(eventId);
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+/** Ouvre en grand l’image d’un message. */
+export function openViewer(message: Message) {
+  if (!message.eventId || !message.attachment) return;
+  setState({ viewing: { message, attachment: message.attachment }, modal: "viewer", modalRoom: null });
+}
 let unbind: (() => void) | null = null;
 let pendingOpen: string | null = null;
 /** Bureau : un canal est toujours ouvert. Mobile : l’accueil est la liste des canaux. */
@@ -303,6 +367,11 @@ let state: State = {
   drafts: {},
   editing: {},
   deleting: null,
+  viewing: null,
+  downloaded: {},
+  composerFiles: {},
+  uncleaned: null,
+  uploadLimit: null,
   rights: {},
   mentionRefs: {},
   mentionable: {},
@@ -311,9 +380,11 @@ let state: State = {
   verification: null,
   membersVersion: 0,
   toast: null,
+  spoken: null,
   search: NO_FILTERS,
   searchAsked: 0,
   searchIndex: { kind: "none" },
+  seenThreads: {},
   participated: [],
   participatedLoading: false,
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
@@ -433,7 +504,8 @@ export interface ThreadEntry {
  * (« Mes fils », par défaut), ou tous ceux connus (`all`). Les fils des canaux
  * consultés sur cet appareil sont à jour en direct ; la liste du serveur
  * apporte ceux des autres salons. Nouvelles réponses en tête, puis du plus
- * récent au plus ancien.
+ * récent au plus ancien. Un fil déjà vu dans un canal reste dans la liste
+ * quand sa racine n’est plus parmi les messages chargés (#517).
  */
 export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
   // Réponses non lues d'après les accusés de lecture de chaque fil, comme dans Element.
@@ -441,6 +513,11 @@ export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter):
   const joined = new Set(s.channels.map((c) => c.id));
   const byRoot = new Map<string, ThreadEntry>();
   const mine = new Set<string>();
+  for (const [id, seen] of Object.entries(s.seenThreads)) {
+    if (!joined.has(seen.roomId)) continue;
+    byRoot.set(id, { ...seen, fresh: unread.has(id) });
+    if (seen.root.own) mine.add(id);
+  }
   for (const [key, timeline] of Object.entries(s.timelines)) {
     const [roomId, threadRoot] = key.split("|");
     if (threadRoot) {
@@ -471,6 +548,13 @@ export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter):
   const activity = (t: ThreadEntry) => t.root.thread?.latestTs ?? t.root.ts;
   return shown.sort((a, b) => Number(b.fresh) - Number(a.fresh) || activity(b) - activity(a));
 }
+
+/**
+ * Nombre de la pastille de « Fils de discussion » : les fils non lus parmi « Mes fils », quel
+ * que soit le filtre affiché. « Tous les fils » ajoute ceux des canaux déjà ouverts sur cet
+ * appareil : les compter ferait monter la pastille à chaque canal visité (#515).
+ */
+export const unreadThreadCount = (s: State) => knownThreads(s, "mine").filter((t) => t.fresh).length;
 
 /** Réponses non lues d’après la liste du serveur, sauf si le fil a été lu ici depuis. */
 function serverUnread(s: State, p: ParticipatedThread): boolean {
@@ -610,12 +694,18 @@ function emptyAccount(): Partial<State> {
     drafts: {},
     editing: {},
     deleting: null,
+    viewing: null,
+    downloaded: {},
+    composerFiles: {},
+    uncleaned: null,
+    uploadLimit: null,
     rights: {},
     mentionRefs: {},
     mentionable: {},
     saved: [],
     showRecovery: false,
     verification: null,
+    seenThreads: {},
     participated: [],
     participatedLoading: false,
     threadsRead: {},
@@ -627,6 +717,7 @@ function emptyAccount(): Partial<State> {
 /** Ce que le module tient de la session : listes à relire, demandes et minuteries en attente. */
 function forgetAccount() {
   forgetVerdicts();
+  forgetComposerFiles();
   resetSaved();
   resetDrafts();
   resetThreads();
@@ -688,6 +779,21 @@ export function markCurrentRead() {
   markOpenThreadRead();
 }
 
+/**
+ * Fils vus jusqu’ici, après l’arrivée des messages chargés d’un canal : chaque racine qui
+ * porte un fil est retenue avec son dernier résumé ; une racine revenue sans fil (message
+ * supprimé) est oubliée. Celles qui ne sont plus parmi les messages chargés restent.
+ */
+function seenThreadsAfter(seen: State["seenThreads"], roomId: string, items: Message[]): State["seenThreads"] {
+  const next = { ...seen };
+  for (const m of items) {
+    if (!m.eventId) continue;
+    if (m.thread) next[m.eventId] = { roomId, root: m };
+    else delete next[m.eventId];
+  }
+  return next;
+}
+
 function onTimeline(update: TimelineUpdate) {
   const key = tlKey(update.roomId, update.threadRoot);
   setState((s) => ({
@@ -695,6 +801,7 @@ function onTimeline(update: TimelineUpdate) {
       ...s.timelines,
       [key]: { items: update.items, atStart: update.atStart, loading: false, readMarker: update.readMarker ?? null },
     },
+    seenThreads: update.threadRoot ? s.seenThreads : seenThreadsAfter(s.seenThreads, update.roomId, update.items),
   }));
   if (!update.threadRoot && update.roomId === state.channelId && state.view === "channel" && document.hasFocus()) {
     markReadSoon(update.roomId);
@@ -742,6 +849,7 @@ async function bind() {
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
     notice: notify,
+    uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
   });
 }
 
@@ -754,10 +862,37 @@ function openFromNotification(roomId: string) {
 // ------------------------------------------------------------------ actions
 
 let toastTimer: number | undefined;
+/**
+ * Message bref, dans la région `status`. Le même texte une seconde fois, avant que le
+ * premier ne s’efface, ne changerait pas la région, et les lecteurs d’écran ne le reliraient
+ * pas : elle est vidée, puis réécrite un peu après (remarque de QUALITE sur #452).
+ */
 export function notify(message: string) {
-  setState({ toast: message });
   window.clearTimeout(toastTimer);
+  if (state.toast === message) {
+    setState({ toast: null });
+    toastTimer = window.setTimeout(() => notify(message), 100);
+    return;
+  }
+  setState({ toast: message });
   toastTimer = window.setTimeout(() => setState({ toast: null }), 6000);
+}
+
+let spokenTimer: number | undefined;
+/**
+ * Phrase pour les lecteurs d’écran seulement, dans la même région `status` que `notify` :
+ * un réglage enregistré que l’écran montre déjà par une coche, par exemple (#500). Même
+ * précaution pour une phrase répétée.
+ */
+export function announce(message: string) {
+  window.clearTimeout(spokenTimer);
+  if (state.spoken === message) {
+    setState({ spoken: null });
+    spokenTimer = window.setTimeout(() => announce(message), 100);
+    return;
+  }
+  setState({ spoken: message });
+  spokenTimer = window.setTimeout(() => setState({ spoken: null }), 6000);
 }
 
 export async function boot() {
@@ -970,7 +1105,11 @@ export function showThreads() {
   void refreshParticipated();
 }
 export const openModal = (modal: Modal, room: string | null = null) => setState({ modal, modalRoom: room });
-export const closeModal = () => setState({ modal: null, modalRoom: null });
+export const closeModal = () => {
+  setState({ modal: null, modalRoom: null });
+  // Fermer la question des fichiers non nettoyés (Échap, clic à côté), c’est ne pas les envoyer (#450).
+  settleUncleaned(false);
+};
 
 export function toggleSection(id: string) {
   const collapsed = { ...state.collapsed, [id]: !state.collapsed[id] };
@@ -1073,11 +1212,15 @@ const setMentionRefs = (key: string, refs: MentionRef[]) =>
 
 export async function send(roomId: string, threadRoot: string | null, body: string) {
   const text = body.trim();
-  if (!text) return;
   const key = tlKey(roomId, threadRoot);
+  const files = (state.composerFiles[key] ?? []).some((f) => f.state === "ready");
+  if (!text && !files) return;
   const refs = state.mentionRefs[key] ?? [];
   setDraft(key, "");
   setMentionRefs(key, []);
+  // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
+  if (files) await sendComposerFiles(key, roomId, threadRoot);
+  if (!text) return;
   const { markdown, mentions } = withMentions(text, refs);
   try {
     await backend.sendMessage(roomId, threadRoot, markdown, mentions);
@@ -1088,6 +1231,240 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     setMentionRefs(key, refs);
     notify(`Message non envoyé : ${errorText(e)}`);
   }
+}
+
+// ---------------------------------------------------------------- fichiers joints (#146)
+
+/** Fichier joint à une zone de saisie, en mémoire seulement. */
+export interface ComposerFile {
+  id: string;
+  file: File;
+  /** Aperçu d’une image (adresse blob:), rendu à la mémoire quand la carte part. */
+  preview: string | null;
+  width: number | null;
+  height: number | null;
+  /** Prêt, en cours d’envoi, ou refusé : trop volumineux, ou refusé à l’envoi. */
+  state: "ready" | "sending" | "error";
+  percent: number;
+  error: string | null;
+  /** Précision de l’erreur, en infobulle. */
+  errorTitle: string | null;
+}
+
+/** Question posée avant d’envoyer des photos ou des vidéos que le moteur n’a pas pu nettoyer de leur position (#450). */
+export interface UncleanedQuestion {
+  /** Noms des fichiers, tels que leurs cartes les montrent. */
+  names: string[];
+}
+
+let attachedCount = 0;
+/** Réponse attendue à la question des fichiers non nettoyés : envoyer quand même, ou non. */
+let uncleanedAnswer: ((send: boolean) => void) | null = null;
+
+/** Lit une fois la limite du serveur ; sans elle, le moteur refusera ce qui la dépasse. */
+export async function loadUploadLimit(): Promise<number | null> {
+  if (state.uploadLimit === null) {
+    try {
+      setState({ uploadLimit: await backend.uploadLimit() });
+    } catch {
+      // Le moteur compare de toute façon chaque fichier à la limite.
+    }
+  }
+  return state.uploadLimit;
+}
+
+/** La limite du serveur, relue si elle manque encore ; sans elle, le plafond de repli. */
+async function uploadLimitOrFallback(): Promise<number> {
+  return (await loadUploadLimit()) ?? FALLBACK_UPLOAD_LIMIT;
+}
+
+/** Fichier refusé avant d’être lu : sa taille dépasse la limite. */
+const tooBig = (size: number, limit: number): Pick<ComposerFile, "state" | "error" | "errorTitle"> => ({
+  state: "error",
+  error: `Trop volumineux : ${formatMib(size)}`,
+  errorTitle: `${formatMib(limit)} au plus par fichier`,
+});
+
+/** Un nom de fichier dans une annonce : tel que sa carte le montre, isolé s’il peut déranger l’ordre de la phrase (#379). */
+function announcedName(file: File): string {
+  const name = attachmentName(fileName(file));
+  return needsIsolation(name) ? `\u2068${name}\u2069` : name;
+}
+
+/**
+ * Annonce les fichiers refusés ou qui ne sont pas partis (RGAA 7.5, #452) : leur carte le
+ * dit, mais seulement à qui la voit. Une seule annonce pour tous : la région `status` n’en
+ * garde qu’une.
+ */
+function announceRefused(tooBigFiles: File[], limit: number, notSent: File[] = []) {
+  const parts: string[] = [];
+  if (tooBigFiles.length) {
+    const each = tooBigFiles.length > 1 ? " par fichier" : "";
+    parts.push(`${frenchList(tooBigFiles.map(announcedName))} : trop volumineux, ${formatMib(limit)} au plus${each}`);
+  }
+  if (notSent.length) {
+    const verb = notSent.length > 1 ? "n’ont pas pu être envoyés" : "n’a pas pu être envoyé";
+    parts.push(`${frenchList(notSent.map(announcedName))} ${verb}`);
+  }
+  if (parts.length) notify(parts.join(". "));
+}
+
+const setComposerFiles = (key: string, files: ComposerFile[]) =>
+  setState({ composerFiles: { ...state.composerFiles, [key]: files } });
+
+function updateComposerFile(id: string, change: Partial<ComposerFile>) {
+  for (const [key, files] of Object.entries(state.composerFiles)) {
+    if (files.some((f) => f.id === id)) setComposerFiles(key, files.map((f) => (f.id === id ? { ...f, ...change } : f)));
+  }
+}
+
+/** Dimensions d’une image, ou null si la WebView ne sait pas la lire. */
+async function imageSize(file: File): Promise<{ width: number; height: number } | null> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const size = { width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    return size;
+  } catch {
+    return null;
+  }
+}
+
+/** Joint des fichiers à une zone de saisie : trombone, glisser-déposer ou image collée. */
+export async function attachFiles(key: string, files: File[]) {
+  if (!files.length) return;
+  const limit = await uploadLimitOrFallback();
+  // Android : une photo prise passe en mémoire, et le téléphone n’en garde rien (#383).
+  const picked = await takeCameraPhotos(files, limit);
+  const added = await Promise.all(
+    picked.map(async (file): Promise<ComposerFile> => {
+      const refused = file.size > limit;
+      const size = !refused && PREVIEWABLE.has(file.type) ? await imageSize(file) : null;
+      return {
+        id: `fichier-${++attachedCount}`,
+        file,
+        preview: size ? URL.createObjectURL(file) : null,
+        width: size?.width ?? null,
+        height: size?.height ?? null,
+        percent: 0,
+        ...(refused ? tooBig(file.size, limit) : { state: "ready" as const, error: null, errorTitle: null }),
+      };
+    }),
+  );
+  setComposerFiles(key, [...(state.composerFiles[key] ?? []), ...added]);
+  announceRefused(picked.filter((file) => file.size > limit), limit);
+}
+
+export function removeComposerFile(key: string, id: string) {
+  const files = state.composerFiles[key] ?? [];
+  const gone = files.find((f) => f.id === id);
+  if (gone?.preview) URL.revokeObjectURL(gone.preview);
+  setComposerFiles(key, files.filter((f) => f.id !== id));
+}
+
+/** Déconnexion, changement de moteur : rien ne reste des fichiers joints. */
+function forgetComposerFiles() {
+  settleUncleaned(false);
+  for (const files of Object.values(state.composerFiles)) {
+    for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview);
+  }
+}
+
+/** Envoie les fichiers prêts, un par un. Un fichier envoyé quitte la zone de
+ * saisie ; un fichier refusé y reste, en rouge, et ne part pas. Une photo ou
+ * une vidéo que le moteur n’a pas pu nettoyer de sa position attend l’accord de
+ * l’agent : une seule question pour toutes, après les autres fichiers. Sans
+ * accord, elles restent jointes, et rien ne part (#450). */
+async function sendComposerFiles(key: string, roomId: string, threadRoot: string | null) {
+  const refused = noneRefused();
+  const held: ComposerFile[] = [];
+  for (const f of (state.composerFiles[key] ?? []).filter((f) => f.state === "ready")) {
+    if ((await sendComposerFile(key, f, roomId, threadRoot, false, refused)) === "uncleaned") held.push(f);
+  }
+  announceRefused(refused.tooBig, refused.limit, refused.notSent);
+  if (!held.length || !(await askUncleaned(held.map((f) => attachmentName(fileName(f.file)))))) return;
+  // Après « Envoyer quand même », les refus de ce second envoi ont leur annonce (#452).
+  const after = noneRefused();
+  for (const f of held) {
+    // Retiré de la zone de saisie pendant la question : il ne part pas.
+    if (!(state.composerFiles[key] ?? []).some((c) => c.id === f.id && c.state === "ready")) continue;
+    await sendComposerFile(key, f, roomId, threadRoot, true, after);
+  }
+  announceRefused(after.tooBig, after.limit, after.notSent);
+}
+
+/** Fichiers refusés pendant un envoi, pour une seule annonce (#452). */
+interface Refused {
+  tooBig: File[];
+  notSent: File[];
+  /** Limite du serveur, relue avant chaque fichier. */
+  limit: number;
+}
+
+const noneRefused = (): Refused => ({ tooBig: [], notSent: [], limit: 0 });
+
+/** Envoie un fichier joint. Retenu par le moteur (#450), il reste prêt dans la zone de saisie. */
+async function sendComposerFile(
+  key: string,
+  f: ComposerFile,
+  roomId: string,
+  threadRoot: string | null,
+  sendUncleaned: boolean,
+  refused: Refused,
+): Promise<SendOutcome | null> {
+  // Contrôlé avant de lire le fichier en mémoire : la limite a pu arriver depuis.
+  const limit = await uploadLimitOrFallback();
+  refused.limit = limit;
+  if (f.file.size > limit) {
+    updateComposerFile(f.id, tooBig(f.file.size, limit));
+    refused.tooBig.push(f.file);
+    return null;
+  }
+  updateComposerFile(f.id, { state: "sending", percent: 0 });
+  try {
+    const file = {
+      id: f.id,
+      roomId,
+      threadRoot,
+      name: fileName(f.file),
+      mimetype: f.file.type,
+      width: f.width,
+      height: f.height,
+      sendUncleaned,
+    };
+    const outcome = await backend.sendFile(file, await f.file.arrayBuffer());
+    if (outcome === "uncleaned") updateComposerFile(f.id, { state: "ready", percent: 0 });
+    else removeComposerFile(key, f.id);
+    return outcome;
+  } catch (e) {
+    updateComposerFile(f.id, { state: "error", error: "Refusé à l’envoi", errorTitle: errorText(e) });
+    refused.notSent.push(f.file);
+    return null;
+  }
+}
+
+/** Pose la question, une fois pour tous les fichiers retenus ; la réponse dit s’ils partent. */
+function askUncleaned(names: string[]): Promise<boolean> {
+  // Une question restée ouverte : sans réponse, ses fichiers ne partent pas.
+  settleUncleaned(false);
+  return new Promise((resolve) => {
+    uncleanedAnswer = resolve;
+    setState({ uncleaned: { names }, modal: "uncleaned-files", modalRoom: null });
+  });
+}
+
+/** Réponse de l’agent : envoyer quand même les fichiers non nettoyés, ou non (#450). */
+export function answerUncleaned(send: boolean) {
+  if (state.modal === "uncleaned-files") setState({ modal: null, modalRoom: null });
+  settleUncleaned(send);
+}
+
+/** Rend la réponse attendue, s’il y en a une, et oublie la question. */
+function settleUncleaned(send: boolean) {
+  const resolve = uncleanedAnswer;
+  uncleanedAnswer = null;
+  if (state.uncleaned) setState({ uncleaned: null });
+  resolve?.(send);
 }
 
 // ---------------------------------------------------------------- mentions
@@ -1540,9 +1917,14 @@ function placed(c: Channel, target: Placement): Channel {
   return { ...free, section: target };
 }
 
-/** Le canal une fois ses notifications réglées : coupé, il n’a plus ni non-lu ni mention. */
+/**
+ * Le canal une fois ses notifications réglées : coupé, il n’a plus ni non-lu ni
+ * mention, et @room n’y est plus ignoré (ce réglage ne survit pas à une sourdine, #500).
+ */
 function notified(c: Channel, mode: NotifyMode | null): Channel {
-  return mode === "mute" ? { ...c, notify: mode, unread: false, mentions: 0 } : { ...c, notify: mode };
+  return mode === "mute"
+    ? { ...c, notify: mode, unread: false, mentions: 0, ignoreRoomMention: false }
+    : { ...c, notify: mode };
 }
 
 /**
@@ -1551,17 +1933,20 @@ function notified(c: Channel, mode: NotifyMode | null): Channel {
  */
 const pendingPlaces = new Map<string, { target: Placement; token: object }>();
 const pendingNotify = new Map<string, { mode: NotifyMode | null; token: object }>();
+const pendingRoomMention = new Map<string, { ignored: boolean; token: object }>();
 let pendingLayout: { sections: Section[]; sectionOrder: string[]; token: object } | null = null;
 const SETTLE_MS = 1500;
 
 function withPending(update: RoomsUpdate): Partial<State> {
   const channels =
-    pendingPlaces.size || pendingNotify.size
+    pendingPlaces.size || pendingNotify.size || pendingRoomMention.size
       ? update.channels.map((c) => {
           const place = pendingPlaces.get(c.id);
           const chosen = pendingNotify.get(c.id);
+          const room = pendingRoomMention.get(c.id);
           const shown = place ? placed(c, place.target) : c;
-          return chosen ? notified(shown, chosen.mode) : shown;
+          const told = room ? { ...shown, ignoreRoomMention: room.ignored } : shown;
+          return chosen ? notified(told, chosen.mode) : told;
         })
       : update.channels;
   return {
@@ -1603,10 +1988,16 @@ export async function placeChannel(roomId: string, target: Placement) {
  * Notifications d’un canal : tous les messages, mentions et mots-clés, aucune,
  * ou le réglage par défaut du compte (`null`). Le choix vaut aussi dans Tchap
  * web et sur le téléphone.
+ *
+ * Rend le refus de Tchap, ou `null`. Depuis un menu, le refus s’affiche dans le message
+ * bref de l’app ; `quiet` : l’appelant le montre lui-même (fenêtre et feuille
+ * « Notifications de … », #500).
  */
-export async function setNotifyMode(roomId: string, mode: NotifyMode | null) {
+export async function setNotifyMode(roomId: string, mode: NotifyMode | null, quiet = false): Promise<string | null> {
   const token = {};
   pendingNotify.set(roomId, { mode, token });
+  // La sourdine efface le réglage de @room, même encore en attente de la synchronisation.
+  if (mode === "mute") pendingRoomMention.delete(roomId);
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? notified(c, mode) : c)) }));
   const release = () => {
     if (pendingNotify.get(roomId)?.token === token) pendingNotify.delete(roomId);
@@ -1614,10 +2005,13 @@ export async function setNotifyMode(roomId: string, mode: NotifyMode | null) {
   try {
     await backend.setNotifyMode(roomId, mode);
     window.setTimeout(release, SETTLE_MS);
+    return null;
   } catch (e) {
     release();
-    notify(`Réglage des notifications impossible : ${errorText(e)}`);
+    const refusal = `Réglage des notifications impossible : ${errorText(e)}`;
+    if (!quiet) notify(refusal);
     await resyncRooms();
+    return refusal;
   }
 }
 
@@ -1628,6 +2022,124 @@ export const NOTIFY_CHOICES: { mode: NotifyMode | null; label: string }[] = [
   { mode: "mentions", label: "Mentions et mots-clés" },
   { mode: "mute", label: "Aucune" },
 ];
+
+/** Un niveau de notification, tel que le disent la fenêtre du bureau et la feuille du téléphone (#500). */
+export interface NotifyLevel {
+  mode: NotifyMode | null;
+  /** Bureau : libellé du bouton radio. Les menus rapides gardent celui de `NOTIFY_CHOICES`. */
+  title: string;
+  /** Bureau : explication, sous le libellé. */
+  desc: string;
+  /** Téléphone : libellé de la rangée. */
+  shortTitle: string;
+  /** Téléphone : seconde ligne de la rangée, quand le libellé ne suffit pas. */
+  shortDesc?: string;
+  /** Fin de l’annonce d’un réglage enregistré : « Notifications de #général : tous les messages ». */
+  spoken: string;
+}
+
+/**
+ * Les quatre niveaux de la fenêtre et de la feuille « Notifications de … » (#500), dans
+ * l’ordre de `NOTIFY_CHOICES`. La sourdine est le quatrième niveau, pas une case à part.
+ * Dans une conversation privée, à deux ou à plusieurs, « Par défaut » vaut « Tous les
+ * messages », et on parle de conversation plutôt que de canal.
+ */
+export function notifyLevels(c: Pick<Channel, "kind">): NotifyLevel[] {
+  const direct = c.kind === "dm" || c.kind === "group";
+  return [
+    {
+      mode: null,
+      title: "Par défaut",
+      desc: direct ? "Dans un message direct : tous les messages." : "Dans un canal : les mentions et vos mots-clés.",
+      shortTitle: "Par défaut",
+      shortDesc: direct ? "Tous les messages" : "Mentions et mots-clés",
+      spoken: "par défaut",
+    },
+    {
+      mode: "all",
+      title: "Tous les messages",
+      desc: "Une notification à chaque nouveau message.",
+      shortTitle: "Tous les messages",
+      spoken: "tous les messages",
+    },
+    {
+      mode: "mentions",
+      title: "Mentions et mots-clés",
+      desc: "Seulement quand on vous mentionne ou qu’un de vos mots-clés apparaît. Les autres messages restent comptés comme non lus.",
+      shortTitle: "Mentions et mots-clés",
+      spoken: "mentions et mots-clés",
+    },
+    {
+      mode: "mute",
+      title: "Aucune : mettre en sourdine",
+      desc: direct
+        ? "Ni notification ni non-lu : la conversation passe en retrait dans la liste."
+        : "Ni notification ni non-lu : le canal passe en retrait dans la liste. Une mention de votre nom garde sa pastille rouge.",
+      shortTitle: "Aucune (sourdine)",
+      shortDesc: "Ni notification ni non-lu",
+      spoken: "aucune, en sourdine",
+    },
+  ];
+}
+
+/** Titre de la fenêtre et de la feuille : « Notifications de #général », « Notifications de Marie Lefèvre ». */
+export const notifyTitle = (c: Channel) => `Notifications de ${channelTitle(c)}`;
+
+/** Ce que le réglage d’un canal couvre : tout le compte. La feuille du téléphone le dit ainsi. */
+export const NOTIFY_SCOPE = "Sur tous vos appareils et dans Tchap web";
+
+/** Le même, en sous-titre de la fenêtre du bureau : « Pour ce canal, sur tous vos appareils et dans Tchap web ». */
+export const notifyScope = (c: Pick<Channel, "kind">) =>
+  `${c.kind === "dm" || c.kind === "group" ? "Pour cette conversation" : "Pour ce canal"}, sur tous vos appareils et dans Tchap web`;
+
+/** Annonce d’un niveau enregistré, pour `announce` : « Notifications de #général : tous les messages ». */
+export function notifySaved(c: Channel, mode: NotifyMode | null): string {
+  const level = notifyLevels(c).find((x) => x.mode === mode);
+  return `${notifyTitle(c)} : ${level?.spoken ?? ""}`;
+}
+
+/**
+ * « Ignorer @room » dans un canal (#500) : libellés de la case du bureau et de
+ * l’interrupteur du téléphone (`short…`). Pas pour un message direct ni une
+ * conversation à plusieurs ; sans objet en sourdine.
+ */
+export const ROOM_MENTION = {
+  title: "Ignorer les mentions de tout le canal (@room)",
+  desc: "Un message adressé à tout le canal compte comme un message ordinaire. Les mentions de votre nom vous préviennent toujours.",
+  muted: "Sans objet : le canal est en sourdine.",
+  shortTitle: "Ignorer les mentions @room",
+  shortDesc: "Les mentions de votre nom restent",
+  shortMuted: "Sans objet : le canal est en sourdine",
+};
+
+/** Annonce d’un réglage de @room enregistré, pour `announce`. */
+export function roomMentionSaved(c: Channel, ignored: boolean): string {
+  return `${notifyTitle(c)} : mentions de tout le canal ${ignored ? "ignorées" : "rétablies"}`;
+}
+
+/**
+ * Ignore @room dans un canal, ou non (#500). Le choix vaut aussi dans Tchap web
+ * et sur le téléphone. Rend le refus de Tchap, que l’appelant montre, ou `null`.
+ */
+export async function setRoomMentionIgnored(roomId: string, ignored: boolean): Promise<string | null> {
+  const token = {};
+  pendingRoomMention.set(roomId, { ignored, token });
+  setState((s) => ({
+    channels: s.channels.map((c) => (c.id === roomId ? { ...c, ignoreRoomMention: ignored } : c)),
+  }));
+  const release = () => {
+    if (pendingRoomMention.get(roomId)?.token === token) pendingRoomMention.delete(roomId);
+  };
+  try {
+    await backend.setRoomMentionIgnored(roomId, ignored);
+    window.setTimeout(release, SETTLE_MS);
+    return null;
+  } catch (e) {
+    release();
+    await resyncRooms();
+    return `Réglage de @room impossible : ${errorText(e)}`;
+  }
+}
 
 async function changeLayout(sections: Section[], sectionOrder: string[], save: () => Promise<unknown>) {
   const token = {};

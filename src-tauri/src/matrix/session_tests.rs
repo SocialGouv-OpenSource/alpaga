@@ -8,7 +8,7 @@
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -19,31 +19,44 @@ use std::{
 use anyhow::{Result, anyhow};
 use matrix_sdk::{
     authentication::matrix::MatrixSession,
+    ruma::{UInt, event_id, mxc_uri, room_id},
     test_utils::{
         client::{mock_session_meta, mock_session_tokens},
         mocks::MatrixMockServer,
         wiremock::{
             Mock, ResponseTemplate,
-            matchers::{any, method, path, path_regex},
+            matchers::{any, body_bytes, header, method, path, path_regex},
         },
     },
 };
 use serde_json::{Value, json};
-use tokio::sync::Notify;
+use tokio::{sync::Notify, task::JoinHandle};
 use url::Url;
 
-use super::{Host, MatrixService, URL_SCHEME, antivirus::Verdict};
+use super::{
+    Host, MatrixService, URL_SCHEME,
+    antivirus::Verdict,
+    uploads::{SendOutcome, Upload},
+};
 use crate::{
     model::SessionState,
     notifications::Unread,
     storage::{StoredSession, random_hex},
 };
 
+/// Garde-fou des attentes sur un événement : au-delà, l'essai échoue au lieu
+/// de rester bloqué. Ce n'est pas une durée attendue. Chaque attente finit
+/// sur l'événement qu'elle guette, en quelques millisecondes d'habitude, en
+/// quelques secondes sur une machine saturée (#405).
+pub(super) const PATIENCE: Duration = Duration::from_secs(120);
+
 /// Ce que le faux hôte a vu passer.
 #[derive(Default)]
 struct Seen {
     /// Événements envoyés à l'interface : nom et contenu.
     events: Mutex<Vec<(String, Value)>>,
+    /// Réveille ceux qui attendent un événement, à chaque envoi.
+    event_sent: Notify,
     /// Pages ouvertes dans le « navigateur ».
     pages: Mutex<Vec<String>>,
     page_opened: Notify,
@@ -51,6 +64,8 @@ struct Seen {
     session: Mutex<Option<StoredSession>>,
     /// Trousseau illisible (verrouillé, accès refusé).
     locked: AtomicBool,
+    /// Fichiers montrés dans leur dossier.
+    revealed: Mutex<Vec<PathBuf>>,
     /// Non-lus reçus par la pastille, dans l'ordre.
     badges: Mutex<Vec<Unread>>,
     /// Pastille bloquée, comme un fil principal occupé : elle attend qu'on la libère.
@@ -66,6 +81,7 @@ struct FakeHost {
 impl Host for FakeHost {
     fn emit_json(&self, event: &str, json: String) -> Result<()> {
         self.seen.events.lock().unwrap().push((event.to_owned(), serde_json::from_str(&json)?));
+        self.seen.event_sent.notify_waiters();
         Ok(())
     }
 
@@ -93,6 +109,15 @@ impl Host for FakeHost {
 
     fn clear_session(&self) {
         *self.seen.session.lock().unwrap() = None;
+    }
+
+    fn download_dir(&self) -> Result<PathBuf> {
+        Ok(self.root.join("Téléchargements"))
+    }
+
+    fn reveal(&self, path: &Path) -> Result<()> {
+        self.seen.revealed.lock().unwrap().push(path.to_owned());
+        Ok(())
     }
 
     fn set_badge(&self, unread: Unread) {
@@ -152,8 +177,14 @@ impl Bench {
         });
     }
 
-    /// Attend que la page de connexion soit ouverte, et la rend.
-    async fn login_page(&self) -> Url {
+    /// Attend que la connexion `login` ouvre sa page, et la rend.
+    ///
+    /// Sans délai (#405) : avant la page, la connexion crée une base locale
+    /// chiffrée, dont la clé est dérivée à grand prix. Sur une machine
+    /// saturée, cela prend plus de 10 s. L'attente s'arrête donc sur l'un des
+    /// deux seuls cas possibles : la page s'ouvre, ou la connexion se termine
+    /// sans l'avoir ouverte, en échec.
+    async fn login_page(&self, login: &mut JoinHandle<Result<()>>) -> Url {
         let opened = async {
             loop {
                 if let Some(page) = self.seen.pages.lock().unwrap().last() {
@@ -162,7 +193,10 @@ impl Bench {
                 self.seen.page_opened.notified().await;
             }
         };
-        tokio::time::timeout(Duration::from_secs(10), opened).await.expect("page de connexion jamais ouverte")
+        tokio::select! {
+            page = opened => page,
+            ended = login => panic!("connexion terminée sans ouvrir de page : {ended:?}"),
+        }
     }
 
     /// Bloque la pastille (`true`), comme un fil principal occupé, ou la libère.
@@ -187,6 +221,27 @@ impl Bench {
             }
             assert!(Instant::now() < deadline, "{what} : état toujours {state:?}, après {:?}", self.session_kinds());
             tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Attend que `check` réussisse, en le reposant à chaque événement envoyé à
+    /// l'interface. Au bout de [`PATIENCE`], l'essai échoue avec son dernier
+    /// constat.
+    pub(super) async fn until_emitted<T>(&self, mut check: impl FnMut() -> Result<T, String>) -> T {
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            // Inscrit avant le constat : un événement envoyé entre les deux
+            // réveille quand même l'attente.
+            let next = self.seen.event_sent.notified();
+            tokio::pin!(next);
+            next.as_mut().enable();
+            let last = match check() {
+                Ok(found) => return found,
+                Err(last) => last,
+            };
+            if tokio::time::timeout_at(deadline, next).await.is_err() {
+                panic!("rien de tel au bout de {PATIENCE:?} : {last}");
+            }
         }
     }
 
@@ -260,10 +315,10 @@ async fn connexion_par_le_lien_de_retour_puis_deconnexion() {
     server.mock_login().ok().expect(1).named("connexion").mount().await;
     server.mock_logout().ok().expect(1).named("déconnexion").mount().await;
     let bench = Bench::new();
-    let login = tokio::spawn(bench.service.clone().login(server.uri()));
+    let mut login = tokio::spawn(bench.service.clone().login(server.uri()));
 
     // La page de connexion du serveur, avec un lien de retour vers l'app.
-    let page = bench.login_page().await;
+    let page = bench.login_page(&mut login).await;
     assert!(page.as_str().starts_with(&server.uri()), "{page}");
     let state = sso_state(&page);
     assert_eq!(state.len(), 32, "state de 128 bits");
@@ -280,9 +335,16 @@ async fn connexion_par_le_lien_de_retour_puis_deconnexion() {
     ] {
         bench.service.open_url(link(&forged));
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(!login.is_finished(), "un lien forgé a fait avancer la connexion");
-    assert!(bench.service.sso_wait.lock().unwrap().is_some());
+    // Sans pause (#405) : `open_url` décide sur-le-champ. Un lien accepté
+    // retire l'attente pour envoyer son adresse à la connexion ; elle est
+    // donc toujours là, avec son state, et la connexion en tient l'autre bout.
+    {
+        let wait = bench.service.sso_wait.lock().unwrap();
+        let wait = wait.as_ref().expect("un lien forgé a fait avancer la connexion");
+        assert_eq!(wait.state, state);
+        assert!(!wait.callback.is_closed(), "la connexion n'attend plus son lien de retour");
+    }
+    assert!(!login.is_finished());
 
     // Le bon lien, qui ne sert qu'une fois.
     bench.service.open_url(link(&format!("{URL_SCHEME}://sso?state={state}&loginToken=jeton")));
@@ -315,8 +377,8 @@ async fn annulation_de_la_connexion() {
     server.mock_versions().ok().mount().await;
     server.mock_login().ok().never().named("connexion").mount().await;
     let bench = Bench::new();
-    let login = tokio::spawn(bench.service.clone().login(server.uri()));
-    let state = sso_state(&bench.login_page().await);
+    let mut login = tokio::spawn(bench.service.clone().login(server.uri()));
+    let state = sso_state(&bench.login_page(&mut login).await);
     assert_eq!(bench.stores().len(), 1, "base neuve");
 
     bench.service.cancel_login();
@@ -422,6 +484,11 @@ async fn jeton_refuse_par_le_serveur() {
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
+    // Téléphone (#336) : une copie à partager de cette session, en clair.
+    let exports = bench.root.join("cache").join("partage");
+    fs::create_dir_all(&exports).unwrap();
+    fs::write(exports.join("plan.png"), b"image").unwrap();
+    bench.service.antivirus.remember_exports(&exports);
 
     bench.service.clone().restore().await;
     let state = bench.wait_state("fin de session", |state| matches!(state, SessionState::LoggedOut { .. })).await;
@@ -433,11 +500,15 @@ async fn jeton_refuse_par_le_serveur() {
     }
     assert!(bench.stored().is_none(), "session gardée");
     assert!(bench.stores().is_empty(), "base gardée");
+    // Fermée par le serveur (téléphone perdu, session close depuis Tchap web) :
+    // la copie part aussi.
+    assert!(!exports.exists(), "copie à partager gardée");
 }
 
 /// Une pièce jointe passe par l'antivirus avant tout téléchargement : saine,
-/// elle est téléchargée une fois puis servie depuis le cache du SDK ;
-/// infectée, elle n'est jamais téléchargée. La déconnexion oublie tout.
+/// sa vignette et l'image entière sont téléchargées une fois, puis servies
+/// depuis le cache du SDK ; infectée, elle n'est jamais téléchargée. Un
+/// fichier n'est jamais servi comme image. La déconnexion oublie tout.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn piece_jointe_analysee_avant_tout_telechargement() {
     let server = MatrixMockServer::new().await;
@@ -464,6 +535,82 @@ async fn piece_jointe_analysee_avant_tout_telechargement() {
         .named("vignette téléchargée une fois")
         .mount(server.server())
         .await;
+    let full = b"\x89PNG\r\n\x1a\nimage entiere".to_vec();
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v1/media/download/example\.org/sain$"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(full.clone()))
+        .expect(1)
+        .named("image entière téléchargée une fois")
+        .mount(server.server())
+        .await;
+    Mock::given(path_regex(r"/media/.*/example\.org/virus"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"EICAR".to_vec()))
+        .expect(0)
+        .named("fichier infecté téléchargé")
+        .mount(server.server())
+        .await;
+    Mock::given(path_regex(r"example\.org/fichier"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"%PDF".to_vec()))
+        .expect(0)
+        .named("fichier demandé comme image")
+        .mount(server.server())
+        .await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    let antivirus = &bench.service.antivirus;
+    antivirus.remember_file("$sain:example.org", "mxc://example.org/sain", "sain.png", true);
+    antivirus.remember_file("$virus:example.org", "mxc://example.org/virus", "virus.png", true);
+    antivirus.remember_file("$fichier:example.org", "mxc://example.org/fichier", "fichier.pdf", false);
+    let service = &bench.service;
+
+    assert_eq!(service.media_scan("$sain:example.org".to_owned()).await.unwrap(), Verdict::Clean);
+    assert_eq!(service.message_image("$sain:example.org", false).await.unwrap(), image);
+    assert_eq!(service.message_image("$sain:example.org", false).await.unwrap(), image, "depuis le cache");
+    assert_eq!(service.message_image("$sain:example.org", true).await.unwrap(), full);
+    assert_eq!(service.message_image("$sain:example.org", true).await.unwrap(), full, "depuis le cache");
+    assert_eq!(service.media_scan("$virus:example.org".to_owned()).await.unwrap(), Verdict::Blocked);
+    assert!(service.message_image("$virus:example.org", false).await.is_err());
+    assert!(service.message_image("$virus:example.org", true).await.is_err());
+    assert!(service.message_image("$fichier:example.org", true).await.is_err(), "fichier servi comme image");
+    // Un message jamais affiché, ou un identifiant invalide : rien.
+    assert!(service.media_scan("$autre:example.org".to_owned()).await.is_err());
+    assert!(service.media_scan("pas-un-identifiant".to_owned()).await.is_err());
+
+    service.clone().logout().await.unwrap();
+    assert!(service.media_scan("$sain:example.org".to_owned()).await.is_err(), "pièce jointe oubliée");
+}
+
+/// Une pièce jointe saine s'enregistre dans Téléchargements, sans écraser un
+/// fichier existant ; une pièce jointe refusée, jamais. « Afficher dans le
+/// dossier » ne connaît que les fichiers enregistrés pendant la session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn piece_jointe_enregistree_dans_telechargements() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    server.mock_logout().ok().mount().await;
+    let scan = |media_id: &str| {
+        Mock::given(method("GET")).and(path(format!("/_matrix/media_proxy/unstable/scan/example.org/{media_id}")))
+    };
+    scan("rapport")
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "clean": true, "info": "File is clean" })))
+        .mount(server.server())
+        .await;
+    scan("virus")
+        .respond_with(
+            ResponseTemplate::new(403).set_body_json(json!({ "reason": "MCS_MEDIA_NOT_CLEAN", "info": "***VIRUS***" })),
+        )
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v1/media/download/example\.org/rapport$"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"%PDF-1.7 rapport".to_vec()))
+        .expect(1)
+        .named("fichier téléchargé une fois")
+        .mount(server.server())
+        .await;
     Mock::given(path_regex(r"/media/.*/example\.org/virus"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(b"EICAR".to_vec()))
         .expect(0)
@@ -474,21 +621,289 @@ async fn piece_jointe_analysee_avant_tout_telechargement() {
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
     bench.service.clone().restore().await;
-    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
-    let antivirus = &bench.service.antivirus;
-    antivirus.remember_file("$sain:example.org", "mxc://example.org/sain");
-    antivirus.remember_file("$virus:example.org", "mxc://example.org/virus");
     let service = &bench.service;
+    service.antivirus.remember_file(
+        "$rapport:example.org",
+        "mxc://example.org/rapport",
+        "../Rapport annuel.pdf",
+        false,
+    );
+    service.antivirus.remember_file("$virus:example.org", "mxc://example.org/virus", "facture.pdf", false);
+    let downloads = bench.root.join("Téléchargements");
 
-    assert_eq!(service.media_scan("$sain:example.org".to_owned()).await.unwrap(), Verdict::Clean);
-    assert_eq!(service.message_image("$sain:example.org").await.unwrap(), image);
-    assert_eq!(service.message_image("$sain:example.org").await.unwrap(), image, "depuis le cache");
-    assert_eq!(service.media_scan("$virus:example.org".to_owned()).await.unwrap(), Verdict::Blocked);
-    assert!(service.message_image("$virus:example.org").await.is_err());
-    // Un message jamais affiché, ou un identifiant invalide : rien.
-    assert!(service.media_scan("$autre:example.org".to_owned()).await.is_err());
-    assert!(service.media_scan("pas-un-identifiant".to_owned()).await.is_err());
+    // Le nom perd son chemin ; le second enregistrement n'écrase pas le premier
+    // (et le fichier vient alors du cache du SDK).
+    assert_eq!(service.media_save("$rapport:example.org".to_owned()).await.unwrap(), "Rapport annuel.pdf");
+    assert_eq!(service.media_save("$rapport:example.org".to_owned()).await.unwrap(), "Rapport annuel (1).pdf");
+    assert_eq!(fs::read(downloads.join("Rapport annuel.pdf")).unwrap(), b"%PDF-1.7 rapport");
+    assert_eq!(fs::read(downloads.join("Rapport annuel (1).pdf")).unwrap(), b"%PDF-1.7 rapport");
+    assert!(!bench.root.join("Rapport annuel.pdf").exists(), "écrit hors de Téléchargements");
+    // Refusé par l'antivirus : rien de téléchargé, rien d'écrit.
+    assert!(service.media_save("$virus:example.org".to_owned()).await.is_err());
+    assert!(!downloads.join("facture.pdf").exists());
+    // « Afficher dans le dossier » : le dernier fichier enregistré pour ce message.
+    service.media_reveal("$rapport:example.org".to_owned()).unwrap();
+    assert_eq!(*bench.seen.revealed.lock().unwrap(), vec![downloads.join("Rapport annuel (1).pdf")]);
+    assert!(service.media_reveal("$virus:example.org".to_owned()).is_err());
+
+    // Téléphone (#336) : la copie à partager perd son chemin, elle aussi, et
+    // remplace la précédente : une seule à la fois dans le dossier.
+    let exports = bench.root.join("cache").join("partage");
+    let copy = service.media_export("$rapport:example.org".to_owned(), &exports).await.unwrap();
+    assert_eq!(copy, exports.join("Rapport annuel.pdf"));
+    fs::write(exports.join("ancienne copie.pdf"), b"ancienne").unwrap();
+    let copy = service.media_export("$rapport:example.org".to_owned(), &exports).await.unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), b"%PDF-1.7 rapport");
+    assert_eq!(fs::read_dir(&exports).unwrap().count(), 1, "copie précédente gardée");
+    // Refusé par l'antivirus : aucune copie.
+    assert!(service.media_export("$virus:example.org".to_owned(), &exports).await.is_err());
+    assert!(!exports.join("facture.pdf").exists());
 
     service.clone().logout().await.unwrap();
-    assert!(service.media_scan("$sain:example.org".to_owned()).await.is_err(), "pièce jointe oubliée");
+    assert!(service.media_reveal("$rapport:example.org".to_owned()).is_err(), "chemin oublié");
+    // La copie à partager part avec la session (#336).
+    assert!(!exports.exists(), "copie à partager gardée après la déconnexion");
+}
+
+/// Un fichier joint part en événement à part, avec son nom (sans caractère de
+/// contrôle du sens d'écriture, #371), son type et sa taille, et une image
+/// avec ses dimensions ; l'avancée arrive à la page. Un
+/// fichier plus gros que la limite du serveur n'est même pas téléversé. Un
+/// SVG part en fichier quelconque, et une photo sans ses métadonnées (#365),
+/// même HEIC, envoyée en fichier (#370). Une photo brute (DNG), que le moteur
+/// ne sait pas nettoyer, ne part qu'avec l'accord de l'agent (#450).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fichier_joint_envoye_dans_le_salon() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    server.mock_logout().ok().mount().await;
+    server.mock_authenticated_media_config().ok(UInt::from(1000u32)).mount().await;
+    server.mock_media_config().ok(UInt::from(1000u32)).mount().await;
+    server.mock_room_state_encryption().plain().mount().await;
+    server
+        .mock_upload()
+        .expect_mime_type("application/pdf")
+        .ok(mxc_uri!("mxc://example.org/rapport"))
+        .mock_once()
+        .named("fichier téléversé une fois")
+        .mount()
+        .await;
+    server
+        .mock_upload()
+        .expect_mime_type("image/png")
+        .ok(mxc_uri!("mxc://example.org/plan"))
+        .mock_once()
+        .named("image téléversée une fois")
+        .mount()
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.file",
+            "body": "rapport_fdp.exe",
+            "url": "mxc://example.org/rapport",
+            "info": { "mimetype": "application/pdf", "size": 16 },
+        }))
+        .ok(event_id!("$rapport"))
+        .mock_once()
+        .named("événement du fichier")
+        .mount()
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.image",
+            "body": "plan.png",
+            "url": "mxc://example.org/plan",
+            "info": { "mimetype": "image/png", "size": 20, "w": 1200, "h": 540 },
+        }))
+        .ok(event_id!("$plan"))
+        .mock_once()
+        .named("événement de l'image")
+        .mount()
+        .await;
+    server
+        .mock_upload()
+        .expect_mime_type("application/octet-stream")
+        .ok(mxc_uri!("mxc://example.org/logo"))
+        .mock_once()
+        .named("SVG téléversé comme fichier")
+        .mount()
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.file",
+            "body": "logo.svg",
+            "url": "mxc://example.org/logo",
+            "info": { "mimetype": "application/octet-stream" },
+        }))
+        .ok(event_id!("$logo"))
+        .mock_once()
+        .named("événement du SVG, en fichier")
+        .mount()
+        .await;
+    // Une photo avec son EXIF, position comprise : elle part sans lui.
+    let segment = |marker: u8, payload: &[u8]| {
+        let len = u16::try_from(payload.len() + 2).unwrap();
+        [[0xFF, marker].as_slice(), &len.to_be_bytes(), payload].concat()
+    };
+    let photo = [
+        vec![0xFF, 0xD8],
+        segment(0xE1, b"Exif\0\0MM\0\x2a\0\0\0\x08\0\0\0\0\0\0 GPS48N"),
+        segment(0xDA, b"\0\x01\x01\0"),
+        b"image".to_vec(),
+        vec![0xFF, 0xD9],
+    ]
+    .concat();
+    let cleaned = super::photos::without_metadata("image/jpeg", photo.clone());
+    assert!(!cleaned.windows(6).any(|w| w == b"GPS48N") && cleaned.len() < photo.len());
+    Mock::given(method("POST"))
+        .and(path("/_matrix/media/v3/upload"))
+        .and(header("content-type", "image/jpeg"))
+        .and(body_bytes(cleaned.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "content_uri": "mxc://example.org/photo" })))
+        .expect(1)
+        .named("photo téléversée sans ses métadonnées")
+        .mount(server.server())
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.image",
+            "body": "photo.jpg",
+            "url": "mxc://example.org/photo",
+            "info": { "mimetype": "image/jpeg", "size": cleaned.len() },
+        }))
+        .ok(event_id!("$photo"))
+        .mock_once()
+        .named("événement de la photo")
+        .mount()
+        .await;
+    // Une photo HEIC, sans type annoncé (Windows) : reconnue à ses premiers
+    // octets, elle part en fichier, mais sans sa position (#370).
+    let heic = super::photos::tests::phone_heic(false);
+    let heic_sent = super::photos::without_metadata("image/heic", heic.clone());
+    assert!(!heic_sent.windows(6).any(|w| w == b"GPS48N") && heic_sent.len() == heic.len());
+    Mock::given(method("POST"))
+        .and(path("/_matrix/media/v3/upload"))
+        .and(header("content-type", "application/octet-stream"))
+        .and(body_bytes(heic_sent.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "content_uri": "mxc://example.org/heic" })))
+        .with_priority(1)
+        .expect(1)
+        .named("HEIC téléversé sans sa position")
+        .mount(server.server())
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.file",
+            "body": "IMG_0001.HEIC",
+            "url": "mxc://example.org/heic",
+            "info": { "mimetype": "application/octet-stream", "size": heic_sent.len() },
+        }))
+        .ok(event_id!("$heic"))
+        .mock_once()
+        .named("événement du HEIC, en fichier")
+        .mount()
+        .await;
+    let dng = b"II*\0\x08\0\0\0 GPS48N".to_vec();
+    Mock::given(method("POST"))
+        .and(path("/_matrix/media/v3/upload"))
+        .and(header("content-type", "application/octet-stream"))
+        .and(body_bytes(dng.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "content_uri": "mxc://example.org/dng" })))
+        .with_priority(1)
+        .expect(1)
+        .named("DNG téléversé une fois, avec l'accord de l'agent")
+        .mount(server.server())
+        .await;
+    server
+        .mock_room_send()
+        .body_matches_partial_json(json!({
+            "msgtype": "m.file",
+            "body": "photo.dng",
+            "url": "mxc://example.org/dng",
+            "info": { "mimetype": "application/octet-stream", "size": dng.len() },
+        }))
+        .ok(event_id!("$dng"))
+        .mock_once()
+        .named("événement du DNG, en fichier")
+        .mount()
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/_matrix/media/v3/upload"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .named("téléversement de trop")
+        .mount(server.server())
+        .await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.service.clone().restore().await;
+    let client = bench.service.client().await.unwrap();
+    let room_id = room_id!("!salon:example.org");
+    server.sync_joined_room(&client, room_id).await;
+    let upload = |id: &str, name: &str, mimetype: &str, size: Option<(u32, u32)>| Upload {
+        id: id.to_owned(),
+        room_id: room_id.to_string(),
+        thread_root: None,
+        name: name.to_owned(),
+        mimetype: mimetype.to_owned(),
+        width: size.map(|(width, _)| width),
+        height: size.map(|(_, height)| height),
+        send_uncleaned: false,
+    };
+    let service = &bench.service;
+
+    // Nom piégé : U+202E le ferait lire « rapportexe.pdf » aux destinataires.
+    service
+        .clone()
+        .send_file(upload("u1", "rapport\u{202E}fdp.exe", "application/pdf", None), b"%PDF-1.7 rapport".to_vec())
+        .await
+        .unwrap();
+    service
+        .clone()
+        .send_file(
+            upload("u2", "plan.png", "image/png", Some((1200, 540))),
+            b"\x89PNG\r\n\x1a\n\0\0\0\0IEND\xae\x42\x60\x82".to_vec(),
+        )
+        .await
+        .unwrap();
+    service
+        .clone()
+        .send_file(upload("u4", "logo.svg", "image/svg+xml", None), b"<svg><script/></svg>".to_vec())
+        .await
+        .unwrap();
+    service.clone().send_file(upload("u5", "photo.jpg", "image/jpeg", Some((4, 3))), photo).await.unwrap();
+    service.clone().send_file(upload("u6", "IMG_0001.HEIC", "", None), heic).await.unwrap();
+    // Une photo brute (DNG), que le moteur ne sait pas nettoyer : rien ne part
+    // sans l'accord de l'agent ; avec lui, elle part telle quelle (#450).
+    let held =
+        service.clone().send_file(upload("u7", "photo.dng", "image/x-adobe-dng", None), dng.clone()).await.unwrap();
+    assert_eq!(held, SendOutcome::Uncleaned);
+    let agreed = Upload { send_uncleaned: true, ..upload("u8", "photo.dng", "image/x-adobe-dng", None) };
+    assert_eq!(service.clone().send_file(agreed, dng).await.unwrap(), SendOutcome::Sent);
+    let error =
+        service.clone().send_file(upload("u3", "video.mp4", "video/mp4", None), vec![0; 1001]).await.unwrap_err();
+    assert!(error.to_string().contains("trop volumineux"), "{error:#}");
+
+    let progress: Vec<Value> = bench
+        .seen
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name == "upload-progress")
+        .map(|(_, json)| json.clone())
+        .collect();
+    // Chaque fichier parti a sa dernière avancée, à 100 %, même trop petit pour
+    // que le SDK en donne une en route ; un fichier refusé n'en a aucune.
+    for id in ["u1", "u2", "u4", "u5", "u6", "u8"] {
+        assert!(progress.iter().any(|p| p["id"] == id && p["percent"] == 100), "avancée de {id} : {progress:?}");
+    }
+    assert!(progress.iter().all(|p| p["id"] != "u3"), "avancée d'un fichier refusé : {progress:?}");
+    assert!(progress.iter().all(|p| p["id"] != "u7"), "avancée d'un fichier retenu : {progress:?}");
 }

@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 12 et plus : ni sauvegarde en ligne ni transfert vers un autre
-     téléphone. La session et les clés de chiffrement restent sur cet appareil. -->
+     téléphone. La session et les clés de chiffrement restent sur cet appareil.
+     Le dossier externe de l'app, où l'appareil photo écrit, non plus (#383). -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />
+        <exclude domain="external" path="." />
     </cloud-backup>
     <device-transfer>
         <exclude domain="root" path="." />
+        <exclude domain="external" path="." />
     </device-transfer>
 </data-extraction-rules>

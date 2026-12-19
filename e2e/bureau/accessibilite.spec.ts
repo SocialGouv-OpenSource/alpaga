@@ -135,6 +135,34 @@ test.describe("clavier", () => {
 // Liste des messages en un seul arrêt (#133) : ↑ ↓ Début Fin d'un message à l'autre, Tab
 // dans le message choisi, Échap vers la zone de saisie. Le fil suit la même règle.
 test.describe("liste des messages au clavier (#133)", () => {
+  // Les essais partent de la zone de saisie, qui reçoit le focus au démarrage : sous charge,
+  // un peu après l'arrivée de la page. Une touche pressée avant partirait de la page, et le
+  // dernier message ne serait jamais choisi. La barre d'actions d'un message se montre au
+  // survol comme au focus (lib/hoverbar.ts) : avant les touches, le pointeur quitte la
+  // liste, et la page finit de charger polices et images. Une image qui arrive tard déplace
+  // la liste sous un pointeur immobile, et survol et sortie montrent ou masquent la barre
+  // sans le clavier.
+  test.beforeEach(async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await expect(saisie(page)).toBeFocused();
+    await page.mouse.move(1, 1);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all(
+        [...document.images]
+          .filter((image) => !image.complete)
+          .map(
+            (image) =>
+              new Promise((fin) => {
+                image.addEventListener("load", fin, { once: true });
+                image.addEventListener("error", fin, { once: true });
+              }),
+          ),
+      );
+      await new Promise((fin) => requestAnimationFrame(() => requestAnimationFrame(fin)));
+    });
+  });
+
   const messages = (zone: Locator) => zone.locator(".msg[data-id]");
   /** Le focus est sur un contrôle de `message`, pas sur le message lui-même. */
   const surUnControle = (message: Locator) =>
@@ -142,11 +170,9 @@ test.describe("liste des messages au clavier (#133)", () => {
 
   test("un seul arrêt : le dernier message, ses contrôles, puis la zone de saisie", async ({
     page,
-    depart,
     suivant,
     precedent,
   }) => {
-    await ouvrirDemo(page, depart);
     const dernier = messages(page.getByRole("main", { name: "#général" })).last();
     await page.keyboard.press(precedent);
     await expect(dernier).toBeFocused();
@@ -172,10 +198,8 @@ test.describe("liste des messages au clavier (#133)", () => {
 
   test("↑ et ↓ d'un message à l'autre, Début et Fin aux bouts ; la liste garde le message choisi", async ({
     page,
-    depart,
     precedent,
   }) => {
-    await ouvrirDemo(page, depart);
     await canaux(page).getByRole("button", { name: /^migration-tchap(,|$)/ }).click();
     const canal = page.getByRole("main", { name: "#migration-tchap" });
     const zone = canal.getByRole("textbox", { name: "Message dans #migration-tchap" });
@@ -207,11 +231,9 @@ test.describe("liste des messages au clavier (#133)", () => {
 
   test("Échap masque d'abord la barre d'actions, puis rend le focus à la zone de saisie", async ({
     page,
-    depart,
     suivant,
     precedent,
   }) => {
-    await ouvrirDemo(page, depart);
     const dernier = messages(page.getByRole("main", { name: "#général" })).last();
     const barre = dernier.locator(".acts");
     await page.keyboard.press(precedent);
@@ -223,14 +245,16 @@ test.describe("liste des messages au clavier (#133)", () => {
     await expect(saisie(page)).toBeFocused();
     // Depuis un bouton de la barre, qui a le focus : la zone de saisie tout de suite.
     await page.keyboard.press(precedent);
+    await expect(dernier).toBeFocused();
     await page.keyboard.press(suivant);
-    expect(await barre.evaluate((b) => b.contains(document.activeElement)), await quiALeFocus(page)).toBe(true);
+    await expect
+      .poll(() => barre.evaluate((b) => b.contains(document.activeElement)), { message: "le focus doit être dans la barre" })
+      .toBe(true);
     await page.keyboard.press("Escape");
     await expect(saisie(page)).toBeFocused();
   });
 
-  test("message regroupé avec le précédent : son auteur est annoncé aussi", async ({ page, depart, precedent }) => {
-    await ouvrirDemo(page, depart);
+  test("message regroupé avec le précédent : son auteur est annoncé aussi", async ({ page, precedent }) => {
     for (const texte of ["Premier essai", "Second essai"]) {
       await saisie(page).fill(texte);
       await page.keyboard.press("Enter");
@@ -243,8 +267,7 @@ test.describe("liste des messages au clavier (#133)", () => {
     await expect(dernier).toHaveAccessibleName(/^Vous \d\d:\d\d Second essai$/);
   });
 
-  test("dans un fil : même règle, message racine compris ; Échap ne ferme pas le fil", async ({ page, depart, precedent }) => {
-    await ouvrirDemo(page, depart);
+  test("dans un fil : même règle, message racine compris ; Échap ne ferme pas le fil", async ({ page, precedent }) => {
     await canaux(page).getByRole("button", { name: /^équipe-produit(,|$)/ }).click();
     await page.getByRole("main").getByRole("button", { name: /^\d+ réponses?/ }).first().click();
     const fil = page.getByRole("complementary", { name: "Fil de discussion" });
@@ -323,6 +346,7 @@ test.describe("fenêtres ouvertes au clavier : focus dedans, gardé, rendu à la
     ["Apparence", (page) => page.getByRole("button", { name: "Mon compte", exact: true })],
     ["Inviter des personnes", (page) => page.getByRole("main").getByRole("button", { name: "#général", exact: true })],
   ];
+  // « Notifications de #canal » (#500) a ses essais : `notifications-canal.spec.ts`.
 
   for (const [nom, ouvreur] of PAR_UN_MENU) {
     test(`« ${nom} », depuis un menu`, async ({ page, depart, suivant, precedent }) => {
@@ -361,8 +385,8 @@ test.describe("menus ouverts au clavier", () => {
       ouvreur: (page) => page.getByRole("button", { name: "Options de la section Migration Mattermost" }),
     },
     {
-      nom: "Ranger général",
-      ouvreur: (page) => page.getByRole("button", { name: "Ranger général", exact: true }),
+      nom: "Canal général",
+      ouvreur: (page) => page.getByRole("button", { name: "Options de général", exact: true }),
     },
     { nom: "Canal #général", ouvreur: (page) => page.getByRole("main").getByRole("button", { name: "#général", exact: true }) },
     { nom: "Actions du message", ouvreur: (page) => page.getByRole("button", { name: "Plus d’actions" }).first() },
@@ -388,7 +412,7 @@ test.describe("menus ouverts au clavier", () => {
         await ouvrirDemo(page, depart);
         const { liste, bouton } = await ouvrirMenu(page, menu, suivant, precedent);
         expect(await sansNom(liste)).toEqual([]);
-        // Le choix coché d’un menu de choix (« Ranger »). Un menu d’actions garde le focus
+        // Le choix coché d’un menu de choix (« Ranger dans »). Un menu d’actions garde le focus
         // sur son premier choix, même s’il contient un groupe coché (« Notifications »
         // du canal) : comme le veut WAI-ARIA pour un menu.
         const coche = liste.locator(':scope > [aria-checked="true"]');

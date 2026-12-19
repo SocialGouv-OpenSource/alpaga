@@ -106,13 +106,37 @@ test("feuille « Options du canal » : fenêtre nommée, focus dedans, Annuler, 
   await expect(entete).toBeFocused();
 });
 
+test("feuille d'un canal : ses choix sont des boutons radio d'un groupe nommé, pas des éléments de menu (#387)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirGeneral(page);
+  await canal.getByRole("button", { name: /^#général/ }).tap();
+  await page
+    .getByRole("dialog", { name: "Options du canal" })
+    .getByRole("button", { name: /^Notifications/ })
+    .tap();
+  // La sous-feuille prend son titre pour nom (#500) ; le détail : `feuille-notifications.spec.ts`.
+  const feuille = page.getByRole("dialog", { name: "Notifications de #général", exact: true });
+  // Une feuille est une fenêtre, pas un menu : VoiceOver et TalkBack disent l'état d'un radio.
+  const groupe = feuille.getByRole("radiogroup", { name: /^Notifications de #général$/ });
+  await expect(groupe.getByRole("radio")).toHaveCount(4);
+  await expect(groupe.getByRole("radio", { checked: true })).toHaveCount(1);
+  await expect(groupe.getByRole("radio", { name: /^Par défaut/ })).toBeChecked();
+  await expect(feuille.getByRole("menuitemradio")).toHaveCount(0);
+  // Sans clavier, VoiceOver et TalkBack ferment la feuille par un bouton : ici « Fermer »,
+  // car chaque choix est enregistré aussitôt et rien n'est annulé.
+  await expect(feuille.getByRole("button", { name: "Fermer", exact: true })).toBeVisible();
+  await expect(feuille.getByRole("button", { name: "Annuler" })).toHaveCount(0);
+});
+
 test("actions d'un message, à l'appui long : fenêtre nommée, focus dedans, Annuler", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await ouvrirGeneral(page);
   const message = page.locator(".msg[data-id]").last();
-  const cadre = await message.boundingBox();
-  if (!cadre) throw new Error("message invisible");
-  await page.mouse.move(cadre.x + 30, cadre.y + 10);
+  // Le doigt se pose une fois le message immobile et sous lui (#446).
+  await message.hover({ position: { x: 30, y: 10 } });
   await page.mouse.down();
   const feuille = page.getByRole("dialog", { name: "Actions du message" });
   await expect(feuille).toBeVisible();

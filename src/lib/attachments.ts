@@ -18,6 +18,15 @@ export function formatSize(bytes: number): string {
   return `${new Intl.NumberFormat("fr-FR", { maximumFractionDigits: digits }).format(value)} ${UNITS[unit]}`;
 }
 
+/**
+ * Nom d’une pièce jointe tel que la page l’affiche : chaque caractère de contrôle,
+ * de mise en forme invisible (sens d’écriture compris) ou séparateur de ligne
+ * devient « _ », comme dans le nom du fichier enregistré par le moteur.
+ */
+export function attachmentName(name: string): string {
+  return name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "_");
+}
+
 /** Type affiché sur la carte d’un fichier : son extension, en capitales (PDF, CSV…). */
 export function fileType(name: string): string {
   return /\.([a-z0-9]{1,4})$/i.exec(name)?.[1].toUpperCase() ?? "";
@@ -26,12 +35,13 @@ export function fileType(name: string): string {
 /** « PDF · 1,2 Mo » : le type et la taille, ce qu’on en sait. */
 export function fileMeta(attachment: Attachment): string {
   const size = attachment.size != null ? formatSize(attachment.size) : "";
-  return [fileType(attachment.name), size].filter(Boolean).join(" · ") || "Fichier";
+  return [fileType(attachmentName(attachment.name)), size].filter(Boolean).join(" · ") || "Fichier";
 }
 
 /** « plan-de-bascule.png · 86 Ko » : sous une image. */
 export function imageMeta(attachment: Attachment): string {
-  return attachment.size != null ? `${attachment.name} · ${formatSize(attachment.size)}` : attachment.name;
+  const name = attachmentName(attachment.name);
+  return attachment.size != null ? `${name} · ${formatSize(attachment.size)}` : name;
 }
 
 /** Place d’une image dans le message : 360 × 240 au plus, proportions gardées. */
@@ -72,4 +82,35 @@ export function scanAttachment(eventId: string, scan: (eventId: string) => Promi
 export function forgetVerdicts() {
   verdicts.clear();
   pending.clear();
+}
+
+// ---------------------------------------------------------------- copier l’image (#144)
+
+/** L’image en PNG : le seul format d’image que tous les presse-papiers acceptent. */
+export async function toPng(bytes: ArrayBuffer): Promise<Blob> {
+  const head = new Uint8Array(bytes, 0, Math.min(4, bytes.byteLength));
+  if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) {
+    return new Blob([bytes], { type: "image/png" });
+  }
+  const bitmap = await createImageBitmap(new Blob([bytes]));
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!png) throw new Error("image illisible");
+  return png;
+}
+
+/**
+ * Copie une image dans le presse-papiers. L’écriture part dès le clic, avec
+ * l’image à venir : WebKit n’accepte la copie que pendant le geste de
+ * l’utilisateur, et l’image arrive du moteur un peu après.
+ */
+export function copyImage(load: () => Promise<ArrayBuffer>): Promise<void> {
+  const png = load().then(toPng);
+  // Un échec revient par write().
+  png.catch(() => undefined);
+  return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }

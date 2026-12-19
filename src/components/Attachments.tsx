@@ -1,11 +1,40 @@
 // Pièces jointes des messages (#143) : l’image, ou la carte du fichier. Rien
 // n’est téléchargé avant le feu vert de l’antivirus de Tchap ; un fichier
-// refusé garde sa carte, en rouge, sans aperçu.
-import { useEffect, useState } from "react";
-import { fileMeta, fileType, imageBox, imageMeta, knownVerdict, scanAttachment } from "../lib/attachments";
-import { mediaScan, mediaSrc } from "../lib/store";
+// refusé garde sa carte, en rouge, sans aperçu. L’image s’ouvre en grand et se
+// copie ; une pièce jointe saine s’enregistre dans Téléchargements (#144).
+import { useEffect, useRef, useState } from "react";
+import {
+  attachmentName,
+  copyImage,
+  fileMeta,
+  fileType,
+  formatSize,
+  imageBox,
+  imageMeta,
+  knownVerdict,
+  scanAttachment,
+} from "../lib/attachments";
+import { useDialogFocus } from "../lib/focus";
+import { formatTime } from "../lib/format";
+import {
+  closeModal,
+  mediaImage,
+  mediaScan,
+  mediaSrc,
+  notify,
+  openViewer,
+  revealAttachment,
+  saveAttachment,
+  useStore,
+  type Viewing,
+} from "../lib/store";
+import { setDarkScreen } from "../lib/theme";
 import type { Attachment, Message } from "../lib/types";
-import { IconAlert, IconFile } from "./icons";
+import { KeepButtons } from "../mobile/keep";
+import { IS_MOBILE } from "../mobile/platform";
+import { useViewerGestures } from "../mobile/zoom";
+import { IconAlert, IconClose, IconCopy, IconDownload, IconFile } from "./icons";
+import { Avatar } from "./ui";
 
 /** `local` : message pas encore parti, rien à analyser. */
 type Scan = "scanning" | "clean" | "blocked" | "error" | "local";
@@ -52,23 +81,74 @@ const Failed = ({ retry }: { retry: () => void }) => (
   </>
 );
 
+const Downloading = () => (
+  <>
+    <span className="spinner spinner-xs" aria-hidden="true" />
+    Téléchargement…
+  </>
+);
+
+/** « Enregistré · Afficher dans le dossier » ; le toast a dit sous quel nom. */
+const Downloaded = ({ eventId }: { eventId: string }) => (
+  <>
+    Enregistré ·{" "}
+    <button type="button" className="btn-link" onClick={() => void revealAttachment(eventId)}>
+      Afficher dans le dossier
+    </button>
+  </>
+);
+
+/** Enregistrer dans Téléchargements : en cours, puis le nom du fichier écrit. */
+function useDownload(eventId: string | null) {
+  const name = useStore((s) => (eventId ? s.downloaded[eventId] : undefined));
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!eventId || busy) return;
+    setBusy(true);
+    await saveAttachment(eventId);
+    setBusy(false);
+  };
+  return { name, busy, save };
+}
+
 export function MessageAttachment({ m, attachment }: { m: Message; attachment: Attachment }) {
   const [scan, retry] = useScan(m.eventId);
   // Image illisible (format inconnu du navigateur…) : la carte du fichier.
   const [broken, setBroken] = useState(false);
   if (m.kind === "image" && m.eventId && scan !== "blocked" && !broken) {
-    return <MessageImage eventId={m.eventId} attachment={attachment} scan={scan} retry={retry} onBroken={() => setBroken(true)} />;
+    return (
+      <MessageImage
+        m={m}
+        eventId={m.eventId}
+        attachment={attachment}
+        scan={scan}
+        retry={retry}
+        onBroken={() => setBroken(true)}
+      />
+    );
   }
-  return <FileCard attachment={attachment} scan={scan} retry={retry} />;
+  return <FileCard eventId={m.eventId} attachment={attachment} scan={scan} retry={retry} />;
+}
+
+/** Copie l’image entière d’un message ; le toast dit si c’est fait. */
+async function copyAttachment(eventId: string) {
+  try {
+    await copyImage(() => mediaImage(eventId));
+    notify("Image copiée");
+  } catch {
+    notify("La copie de l’image a échoué.");
+  }
 }
 
 function MessageImage({
+  m,
   eventId,
   attachment,
   scan,
   retry,
   onBroken,
 }: {
+  m: Message;
   eventId: string;
   attachment: Attachment;
   scan: Scan;
@@ -76,31 +156,174 @@ function MessageImage({
   onBroken: () => void;
 }) {
   const box = imageBox(attachment);
+  const name = attachmentName(attachment.name);
   const src = scan === "clean" ? mediaSrc(eventId) : undefined;
+  const download = useDownload(eventId);
+  // La place de l’image est gardée pendant l’analyse : rien ne saute à son arrivée.
+  const size = { width: box.width, aspectRatio: `${box.width} / ${box.height}` };
   return (
     <div className="msg-image">
-      {/* La place de l’image est gardée pendant l’analyse : rien ne saute à son arrivée. */}
-      <div className="msg-image-frame" style={{ width: box.width, aspectRatio: `${box.width} / ${box.height}` }}>
-        {src && <img src={src} alt={attachment.name} width={box.width} height={box.height} onError={onBroken} />}
-      </div>
+      {src ? (
+        <button
+          type="button"
+          className="msg-image-frame msg-image-open"
+          style={size}
+          aria-label={`Ouvrir ${name}`}
+          onClick={(e) => {
+            // WebKit ne donne pas le focus au bouton cliqué : il doit lui revenir à la fermeture.
+            e.currentTarget.focus();
+            openViewer(m);
+          }}
+        >
+          <img src={src} alt={name} width={box.width} height={box.height} onError={onBroken} />
+        </button>
+      ) : (
+        <div className="msg-image-frame" style={size} />
+      )}
       <span className="msg-image-meta">
-        {scan === "scanning" ? <Scanning /> : scan === "error" ? <Failed retry={retry} /> : imageMeta(attachment)}
+        {scan === "scanning" ? (
+          <Scanning />
+        ) : scan === "error" ? (
+          <Failed retry={retry} />
+        ) : download.busy ? (
+          <Downloading />
+        ) : download.name ? (
+          <Downloaded eventId={eventId} />
+        ) : (
+          imageMeta(attachment)
+        )}
       </span>
+      {src && (
+        <div className="attach-acts">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={`Télécharger ${name}`}
+            title="Télécharger"
+            disabled={download.busy}
+            onClick={() => void download.save()}
+          >
+            <IconDownload />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Copier l’image"
+            title="Copier l’image"
+            onClick={() => void copyAttachment(eventId)}
+          >
+            <IconCopy />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
-function FileCard({ attachment, scan, retry }: { attachment: Attachment; scan: Scan; retry: () => void }) {
+/**
+ * Image en grand (#144) : par-dessus le reste de l’app. Le focus va sur
+ * « Fermer » ; Échap, « Fermer » ou un clic sur le fond referment, et le focus
+ * revient sur la vignette. Au téléphone, les gestes du doigt (#336) : pincer ou
+ * toucher deux fois pour zoomer, glisser vers le bas pour fermer.
+ */
+export function ImageViewer() {
+  const viewing = useStore((s) => s.viewing);
+  const eventId = viewing?.message.eventId;
+  return viewing && eventId ? <Viewer key={eventId} viewing={viewing} eventId={eventId} /> : null;
+}
+
+function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Viewing; eventId: string }) {
+  const shell = useRef<HTMLDivElement>(null);
+  useDialogFocus(shell, closeModal);
+  useViewerGestures(shell, closeModal, IS_MOBILE);
+  // Téléphone : l’heure et les icônes des barres du système en clair sur le noir (#336).
+  useEffect(() => {
+    setDarkScreen(true);
+    return () => setDarkScreen(false);
+  }, []);
+  // La vignette, déjà dans le cache, en attendant l’image entière.
+  const [full, setFull] = useState(false);
+  const download = useDownload(eventId);
+  const name = attachmentName(attachment.name);
+  const meta = [m.senderName, formatTime(m.ts), attachment.size === null ? null : formatSize(attachment.size)]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div ref={shell} className="viewer" role="dialog" aria-modal="true" aria-label={name}>
+      <div className="viewer-bar">
+        <Avatar id={m.sender} name={m.senderName} size={32} avatar={m.senderAvatar} />
+        <div className="viewer-who">
+          <strong className="ellipsis">{name}</strong>
+          <span className="ellipsis">{meta}</span>
+        </div>
+        {/* Téléphone : enregistrer (Android) et partager, par le système (#336). */}
+        {IS_MOBILE ? (
+          <KeepButtons eventId={eventId} />
+        ) : (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Télécharger"
+            title="Télécharger"
+            disabled={download.busy}
+            onClick={() => void download.save()}
+          >
+            <IconDownload size={20} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon-btn viewer-copy"
+          aria-label="Copier l’image"
+          title="Copier l’image"
+          onClick={() => void copyAttachment(eventId)}
+        >
+          <IconCopy size={20} />
+        </button>
+        <button type="button" className="icon-btn" aria-label="Fermer" title="Fermer (Échap)" onClick={closeModal} autoFocus>
+          <IconClose size={20} />
+        </button>
+      </div>
+      <div
+        className="viewer-stage"
+        onMouseDown={(e) => {
+          // Au téléphone, toucher le fond ne ferme pas : il peut commencer un double toucher.
+          if (IS_MOBILE || e.target !== e.currentTarget) return;
+          // Sans quoi le navigateur déplacerait le focus après la fermeture, au lieu de le laisser sur la vignette.
+          e.preventDefault();
+          closeModal();
+        }}
+      >
+        {!full && <img src={mediaSrc(eventId)} alt={name} />}
+        <img src={mediaSrc(eventId, true)} alt={name} hidden={!full} onLoad={() => setFull(true)} />
+      </div>
+    </div>
+  );
+}
+
+function FileCard({
+  eventId,
+  attachment,
+  scan,
+  retry,
+}: {
+  eventId: string | null;
+  attachment: Attachment;
+  scan: Scan;
+  retry: () => void;
+}) {
   const blocked = scan === "blocked";
-  const type = fileType(attachment.name);
+  const download = useDownload(eventId);
+  const name = attachmentName(attachment.name);
+  const type = fileType(name);
   return (
     <div className={`attachment${blocked ? " blocked" : ""}`}>
       <span className="attachment-type" aria-hidden="true">
         {blocked ? <IconAlert size={20} /> : type || <IconFile size={18} />}
       </span>
       <span className="attachment-text">
-        <span className="attachment-name" title={attachment.name}>
-          {attachment.name}
+        <span className="attachment-name" title={name}>
+          {name}
         </span>
         <span className="attachment-meta">
           {scan === "scanning" ? (
@@ -109,11 +332,28 @@ function FileCard({ attachment, scan, retry }: { attachment: Attachment; scan: S
             <Failed retry={retry} />
           ) : blocked ? (
             "Bloqué par l’antivirus de Tchap"
+          ) : download.busy ? (
+            <Downloading />
+          ) : download.name && eventId ? (
+            <Downloaded eventId={eventId} />
           ) : (
             fileMeta(attachment)
           )}
         </span>
       </span>
+      {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} />}
+      {scan === "clean" && !IS_MOBILE && (
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={`Télécharger ${name}`}
+          title="Télécharger"
+          disabled={download.busy}
+          onClick={() => void download.save()}
+        >
+          <IconDownload />
+        </button>
+      )}
     </div>
   );
 }

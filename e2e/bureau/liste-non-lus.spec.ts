@@ -1,7 +1,8 @@
 // Liste des salons (#358) : un salon non lu se repère d'un coup d'œil. Il est en gras, avec
-// le nombre de ses non-lus dans une pastille grise, ou la pastille rouge de ses mentions ; les
-// salons lus passent en retrait. Tout reste lisible, en clair comme en sombre. La démo
-// simule le nombre que donne le moteur (#366).
+// le nombre de ses non-lus dans une pastille grise, ou la pastille rouge de ses mentions, qui
+// passe avant ; une conversation privée y compte ses messages non lus, et une équipe le total
+// de ses canaux (#491). Les salons lus passent en retrait. Tout reste lisible, en clair comme
+// en sombre. La démo simule le nombre que donne le moteur (#366).
 import type { Locator, Page } from "@playwright/test";
 import { contrastesFaibles, expect, ouvrirDemo, test } from "../outils";
 
@@ -38,6 +39,18 @@ for (const theme of ["light", "dark"] as const) {
       await expect(produit.locator(".badge")).toHaveText("2");
       await expect(produit.locator(".badge.neutral, .srow-dot")).toHaveCount(0);
       expect(await fond(produit.locator(".badge"))).not.toBe(await fond(annonces.locator(".badge")));
+      // Conversation privée (#491) : ses messages non lus, dans la pastille rouge des mentions.
+      const prive = rangee(page, /^Marie Lefèvre, 1 non lu$/);
+      await expect(prive.locator(".badge")).toHaveText("1");
+      await expect(prive.locator(".badge.neutral, .srow-dot")).toHaveCount(0);
+      expect(await fond(prive.locator(".badge"))).toBe(await fond(produit.locator(".badge")));
+      // Équipe (#491) : le total des pastilles rouges de ses canaux (2 et 1), sans les
+      // conversations privées, qui ne sont dans aucune équipe.
+      const equipe = page
+        .getByRole("navigation", { name: "Équipes" })
+        .getByRole("button", { name: /^Direction du numérique, 3 mentions$/ });
+      await expect(equipe.locator(".badge")).toHaveText("3");
+      expect(await fond(equipe.locator(".badge"))).toBe(await fond(produit.locator(".badge")));
       // Lu : texte normal, d'une autre couleur, sans pastille.
       const lu = await style(cafe);
       expect(lu.graisse).toBe("400");
@@ -75,4 +88,48 @@ test("non lu sans nouveau message dans la conversation (réponse de fil) : un po
   const atlas = rangee(page, /^atlas-dev, non lu$/);
   await expect(atlas.locator(".srow-dot")).toBeVisible();
   await expect(atlas.locator(".badge")).toHaveCount(0);
+});
+
+/** Règle un canal sur « Tous les messages » par le menu « … » de sa rangée. */
+async function tousLesMessages(page: Page, nom: string) {
+  await canaux(page).getByRole("button", { name: `Options de ${nom}`, exact: true }).click();
+  await page.getByRole("menu", { name: `Canal ${nom}`, exact: true }).getByRole("menuitem", { name: "Notifications…" }).click();
+  const fenetre = page.getByRole("dialog", { name: `Notifications de #${nom}`, exact: true });
+  await fenetre.getByRole("radio", { name: "Tous les messages", exact: true }).check();
+  await expect(page.locator('.live-region[role="status"]')).toHaveText(`Notifications de #${nom} : tous les messages`);
+  await page.keyboard.press("Escape");
+  await expect(fenetre).toBeHidden();
+}
+
+test("canal réglé sur « Tous les messages » : sa pastille reste grise, le rouge est pour ses mentions (#491)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const equipe = page.getByRole("navigation", { name: "Équipes" }).getByRole("button", { name: /^Direction du numérique/ });
+  await expect(equipe).toHaveAccessibleName("Direction du numérique, 3 mentions");
+  // Sans mention : le nombre de ses non-lus, dans la pastille grise, comme un canal ordinaire.
+  await tousLesMessages(page, "annonces");
+  const annonces = rangee(page, /^annonces, 1 non lu$/);
+  await expect(annonces.locator(".badge.neutral")).toHaveText("1");
+  await expect(annonces.locator(".badge:not(.neutral)")).toHaveCount(0);
+  // Avec des mentions : leur nombre, en rouge.
+  await tousLesMessages(page, "équipe-produit");
+  const produit = rangee(page, /^équipe-produit, .*2 mentions$/);
+  await expect(produit.locator(".badge:not(.neutral)")).toHaveText("2");
+  expect(await fond(produit.locator(".badge"))).not.toBe(await fond(annonces.locator(".badge")));
+  // Le total de l'équipe reste celui de ses pastilles rouges.
+  await expect(equipe).toHaveAccessibleName("Direction du numérique, 3 mentions");
+  await expect(equipe.locator(".badge")).toHaveText("3");
+});
+
+test("conversation privée marquée non lue, sans message : un point, sans nombre (#491)", async ({ page, depart }) => {
+  // `?marque-non-lu` : dans la démo, la conversation avec Karim Benali est marquée non lue.
+  await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}marque-non-lu`);
+  const karim = rangee(page, /^Karim Benali, non lu$/);
+  await expect(karim.locator(".srow-dot")).toBeVisible();
+  await expect(karim.locator(".badge")).toHaveCount(0);
+  expect((await style(karim)).graisse).toBe("700");
+  // Une conversation qui a un message non lu garde son nombre, en rouge.
+  await expect(rangee(page, /^Marie Lefèvre, 1 non lu$/).locator(".badge:not(.neutral)")).toHaveText("1");
 });

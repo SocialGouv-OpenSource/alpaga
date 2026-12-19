@@ -26,6 +26,15 @@ const timeFormat = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "
 
 export const formatTime = (ts: number) => timeFormat.format(ts);
 
+const fullDateFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+/**
+ * Date complète d’un message, pour l’infobulle de son heure (#506) : « vendredi 18 décembre
+ * 2026 à 14:32 ». Le jour et l’heure sont assemblés ici : d’un moteur à l’autre, `Intl` ne les
+ * relie pas de la même façon (« à », virgule ou rien).
+ */
+export const formatFullDate = (ts: number) => `${fullDateFormat.format(ts)} à ${formatTime(ts)}`;
+
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
 export function formatDay(ts: number): string {
@@ -79,6 +88,18 @@ export const needsIsolation = (text: string) => MAY_REORDER.test(text);
  * (#333). Les lettres arabes ou hébraïques restent.
  */
 export const stripBidiControls = (text: string) => text.replace(BIDI_CONTROLS, "");
+
+/**
+ * Caractères qui ne s’affichent pas, ou seulement comme un blanc : espaces, contrôles C0
+ * et C1 (#468, U+0085 compris, que `\s` oublie), caractères « Default_Ignorable_Code_Point »
+ * d’Unicode (contrôles du sens d’écriture, U+200B, U+2060, U+FEFF, U+3164…) et braille vide
+ * (U+2800). La règle `readable` du moteur (#381), sur la même liste
+ * (caracteres-invisibles.json, #448).
+ */
+const INVISIBLE = /[\s\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+
+/** Un nom qu’on peut lire : il lui reste un caractère visible (#381, #437). */
+export const hasVisibleText = (name: string) => name.replace(INVISIBLE, "").length > 0;
 
 /** « Julie, Karim et Sophie ». */
 export function frenchList(items: string[]): string {

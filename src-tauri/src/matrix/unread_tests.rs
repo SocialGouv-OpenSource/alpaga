@@ -20,12 +20,12 @@ use serde_json::{Value, json};
 
 use super::session_tests::{Bench, open_for, user_id};
 
-const OTHER: &str = "@autre:localhost";
+pub(super) const OTHER: &str = "@autre:localhost";
 /// Accusé `m.fully_read` : la dernière position lue qui avance.
 const FULLY_READ: &str = r"/receipt/m\.fully_read/";
 
 /// Une session ouverte sur le faux serveur, sans salon.
-async fn open_session(server: &MatrixMockServer) -> Bench {
+pub(super) async fn open_session(server: &MatrixMockServer) -> Bench {
     server.mock_versions().ok().mount().await;
     // Salons non chiffrés : la timeline le vérifie auprès du serveur.
     server.mock_room_state_encryption().plain().mount().await;
@@ -38,7 +38,7 @@ async fn open_session(server: &MatrixMockServer) -> Bench {
 }
 
 /// Une synchronisation classique : la base locale est la même à l'arrivée.
-async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) {
+pub(super) async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) {
     let client = bench.service.client().await.unwrap();
     let _sync = Mock::given(method("GET"))
         .and(path("/_matrix/client/v3/sync"))
@@ -48,11 +48,11 @@ async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) {
     client.sync_once(SyncSettings::default()).await.unwrap();
 }
 
-fn state(kind: &str, key: &str, sender: &str, id: &str, content: Value) -> Value {
+pub(super) fn state(kind: &str, key: &str, sender: &str, id: &str, content: Value) -> Value {
     json!({ "type": kind, "state_key": key, "sender": sender, "event_id": id, "origin_server_ts": 1, "content": content })
 }
 
-fn message(sender: &str, id: &str, ts: u64, body: &str) -> Value {
+pub(super) fn message(sender: &str, id: &str, ts: u64, body: &str) -> Value {
     json!({
         "type": "m.room.message", "sender": sender, "event_id": id, "origin_server_ts": ts,
         "content": { "msgtype": "m.text", "body": body },
@@ -60,7 +60,7 @@ fn message(sender: &str, id: &str, ts: u64, body: &str) -> Value {
 }
 
 /// Une réponse dans le fil de `root`.
-fn reply(id: &str, ts: u64, root: &str) -> Value {
+pub(super) fn reply(id: &str, ts: u64, root: &str) -> Value {
     json!({
         "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": ts,
         "content": {
@@ -71,7 +71,7 @@ fn reply(id: &str, ts: u64, root: &str) -> Value {
 }
 
 /// Votre accusé de lecture public, sur `event`.
-fn read_up_to(event: &str) -> Value {
+pub(super) fn read_up_to(event: &str) -> Value {
     json!({ "type": "m.receipt", "content": { event: { "m.read": { user_id(): { "ts": 1000 } } } } })
 }
 
@@ -82,7 +82,7 @@ fn fully_read(event: &str) -> Value {
 
 /// Un canal rejoint par vous et l'autre membre : ses messages, le compteur du
 /// serveur, vos accusés et ses données propres.
-fn room(messages: Vec<Value>, notifications: u64, receipts: Vec<Value>, account_data: Vec<Value>) -> Value {
+pub(super) fn room(messages: Vec<Value>, notifications: u64, receipts: Vec<Value>, account_data: Vec<Value>) -> Value {
     let me = user_id();
     json!({
         "state": { "events": [
@@ -98,7 +98,7 @@ fn room(messages: Vec<Value>, notifications: u64, receipts: Vec<Value>, account_
 }
 
 /// La liste telle que l'interface la reçoit, dès que `ready` la juge à jour.
-async fn rooms_when(bench: &Bench, what: &str, ready: impl Fn(&Value) -> bool) -> Value {
+pub(super) async fn rooms_when(bench: &Bench, what: &str, ready: impl Fn(&Value) -> bool) -> Value {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let rooms = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
@@ -110,13 +110,13 @@ async fn rooms_when(bench: &Bench, what: &str, ready: impl Fn(&Value) -> bool) -
     }
 }
 
-fn channel<'a>(rooms: &'a Value, id: &str) -> Option<&'a Value> {
+pub(super) fn channel<'a>(rooms: &'a Value, id: &str) -> Option<&'a Value> {
     rooms["channels"].as_array()?.iter().find(|room| room["id"] == id)
 }
 
 /// Messages d'une timeline envoyés à l'interface (identifiant, événement), et
 /// son repère de lecture.
-fn timeline_of(bench: &Bench, room: &str, thread: Option<&str>) -> Option<(Vec<(String, String)>, Value)> {
+pub(super) fn timeline_of(bench: &Bench, room: &str, thread: Option<&str>) -> Option<(Vec<(String, String)>, Value)> {
     let updates = bench.emitted("timeline");
     let last =
         updates.iter().rev().find(|update| update["roomId"] == room && update["threadRoot"].as_str() == thread)?;
@@ -129,7 +129,7 @@ fn timeline_of(bench: &Bench, room: &str, thread: Option<&str>) -> Option<(Vec<(
 }
 
 /// Attend une timeline de `count` messages, et la rend.
-async fn timeline_with(
+pub(super) async fn timeline_with(
     bench: &Bench,
     room: &str,
     thread: Option<&str>,
@@ -337,4 +337,54 @@ async fn un_fil_n_a_pas_de_repere_et_le_fermer_n_avance_rien() {
     bench.service.timeline_close(ROOM.to_owned(), Some("$racine".to_owned())).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(fully_read_sent(&server).await, Vec::<String>::new(), "fermer un fil a avancé la position lue");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn en_arriere_plan_la_position_lue_du_canal_ouvert_avance_pas_celle_de_ses_fils() {
+    const ROOM: &str = "!ouvert:localhost";
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s1",
+            "rooms": { "join": {
+                ROOM: room(
+                    vec![
+                        message(OTHER, "$racine", 2, "Racine"),
+                        message(OTHER, "$deuxieme", 3, "Nouveau"),
+                        reply("$reponse", 4, "$racine"),
+                    ],
+                    2,
+                    vec![],
+                    vec![fully_read("$racine")],
+                ),
+            } },
+        }),
+    )
+    .await;
+    accept_fully_read(&server).await;
+    server.mock_room_relations().ok(RoomRelationsResponseTemplate::default()).mount().await;
+
+    // Le canal et un de ses fils sont ouverts ; l'app passe en arrière-plan (#390).
+    bench.service.clone().timeline_open(ROOM.to_owned(), None).await.unwrap();
+    timeline_with(&bench, ROOM, None, 2).await;
+    bench.service.clone().timeline_open(ROOM.to_owned(), Some("$racine".to_owned())).await.unwrap();
+    bench.service.advance_read_markers().await;
+
+    // Une seule position lue envoyée : celle du canal, jusqu'à son dernier message.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let sent = fully_read_sent(&server).await;
+        if !sent.is_empty() {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let sent = fully_read_sent(&server).await;
+            assert_eq!(sent.len(), 1, "positions envoyées : {sent:?}");
+            assert!(sent[0].ends_with("deuxieme"), "position envoyée : {}", sent[0]);
+            return;
+        }
+        assert!(Instant::now() < deadline, "la dernière position lue n'a pas avancé");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

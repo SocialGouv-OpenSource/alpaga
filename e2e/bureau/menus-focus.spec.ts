@@ -22,16 +22,16 @@ test("« Ranger » un canal ailleurs : le focus suit son bouton « … » jusqu'
 }) => {
   await ouvrirDemo(page, depart);
   const canaux = page.getByRole("navigation", { name: "Canaux" });
-  const ranger = canaux.getByRole("button", { name: "Ranger café" });
+  const ranger = canaux.getByRole("button", { name: "Options de café" });
   await ranger.focus();
   await page.keyboard.press("Enter");
-  const menu = page.getByRole("menu", { name: "Ranger café" });
+  const menu = page.getByRole("menu", { name: "Canal café" });
   await expect(menu).toBeVisible();
   await menu.getByRole("menuitemradio", { name: "Favoris" }).focus();
   await page.keyboard.press("Enter");
   await expect(menu).toBeHidden();
   // Le canal est passé dans Favoris : sa rangée y est recréée, et reprend le focus.
-  const bouton = canaux.getByRole("button", { name: "Ranger café" });
+  const bouton = canaux.getByRole("button", { name: "Options de café" });
   await expect
     .poll(() => bouton.evaluate((b) => b.closest(".section")?.querySelector(".section-h")?.textContent?.trim()))
     .toBe("Favoris");

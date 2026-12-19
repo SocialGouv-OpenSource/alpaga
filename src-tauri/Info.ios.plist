@@ -23,6 +23,10 @@
 	<string>Alpaga utilise l'appareil photo pour prendre votre photo de profil.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Alpaga accède à vos photos pour choisir votre photo de profil.</string>
+	<!-- Feuille de partage (#336) : « Enregistrer l'image » ajoute une image reçue aux photos.
+	     Sans cette clé, iOS arrête l'app à ce choix. -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Alpaga enregistre dans vos photos les images reçues que vous choisissez de garder.</string>
 	<!-- Chiffrement exempté, comme Element X : App Store Connect ne pose plus la question
 	     de conformité à chaque build, qui part directement aux testeurs TestFlight. -->
 	<key>ITSAppUsesNonExemptEncryption</key>

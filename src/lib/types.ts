@@ -52,8 +52,8 @@ export interface Channel {
   /**
    * Messages non lus de la conversation principale, hors fils (#366), comptés par le SDK
    * parmi ceux qu’il a reçus. `unread` peut être vrai avec 0 : réponses de fil seules, salon
-   * marqué non lu, messages pas encore reçus. 0 pour un canal en sourdine (#24). Absent de la
-   * démo pour l’instant.
+   * marqué non lu, messages pas encore reçus. 0 pour un canal en sourdine (#24). La démo le
+   * simule (`DEMO_FIRST_NEW`, #358).
    */
   unreadCount?: number;
   mentions: number;
@@ -67,6 +67,12 @@ export interface Channel {
    * le réglage par défaut du compte. Coupé, le canal n’a ni non-lu ni mention.
    */
   notify: NotifyMode | null;
+  /**
+   * @room ne vaut plus une mention dans ce canal (#500) : rangé dans les règles
+   * du compte, comme le niveau, donc valable aussi dans Tchap web et sur le
+   * téléphone. Ne survit pas à une sourdine. Absent : non.
+   */
+  ignoreRoomMention?: boolean;
   invited: boolean;
   order: number;
   /** Section personnelle où le canal est rangé. */
@@ -377,6 +383,33 @@ export interface BackendEvents {
   savedMessages(list: SavedMessage[]): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
+  /** Avancée de l’envoi d’un fichier joint. */
+  uploadProgress(progress: UploadProgress): void;
+}
+
+/** Fichier joint à envoyer, décrit pour le moteur. */
+export interface OutgoingFile {
+  /** Identifiant donné par la page, repris dans l’avancée de l’envoi. */
+  id: string;
+  roomId: string;
+  threadRoot: string | null;
+  name: string;
+  /** Type donné par le navigateur ; vide quand il ne le connaît pas. */
+  mimetype: string;
+  /** Dimensions d’une image. */
+  width: number | null;
+  height: number | null;
+  /** L’agent a choisi de l’envoyer quand même : photo ou vidéo que le moteur n’a pas pu nettoyer de sa position (#450). */
+  sendUncleaned: boolean;
+}
+
+/** Issue d’un envoi : parti, ou retenu, sans rien envoyer, parce que le moteur n’a pas pu le nettoyer de sa position (#450). */
+export type SendOutcome = "sent" | "uncleaned";
+
+/** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
+export interface UploadProgress {
+  id: string;
+  percent: number;
 }
 
 /** Ce que l'interface attend d'un moteur : Tchap réel (Tauri) ou démo. */
@@ -384,10 +417,30 @@ export interface Backend {
   readonly mode: "tauri" | "demo";
   /** Adresse d’image d’un avatar `mxc://` (vignette servie par le moteur). */
   avatarSrc(mxc: string): string | null;
-  /** Adresse de l’image d’un message, à demander après le feu vert de l’antivirus. */
-  mediaSrc(eventId: string): string | null;
+  /**
+   * Adresse de l’image d’un message, à demander après le feu vert de
+   * l’antivirus : sa vignette, ou l’image entière (`full`, visionneuse).
+   */
+  mediaSrc(eventId: string, full?: boolean): string | null;
   /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message affiché. */
   mediaScan(eventId: string): Promise<MediaVerdict>;
+  /** Image entière d’un message, après le feu vert de l’antivirus (copie). */
+  mediaImage(eventId: string): Promise<ArrayBuffer>;
+  /** Enregistre la pièce jointe d’un message dans Téléchargements ; rend le nom du fichier écrit. */
+  mediaSave(eventId: string): Promise<string>;
+  /** Montre dans son dossier le fichier enregistré pour ce message. */
+  mediaReveal(eventId: string): Promise<void>;
+  /** Plus grande pièce jointe que le serveur accepte, en octets. */
+  uploadLimit(): Promise<number>;
+  /** Envoie un fichier joint dans le canal ou le fil ; l’avancée arrive par `uploadProgress`. */
+  sendFile(file: OutgoingFile, bytes: ArrayBuffer): Promise<SendOutcome>;
+  /**
+   * Téléphone : copie déchiffrée de la pièce jointe d’un message, que le système partage
+   * ou enregistre (#336) ; rend son chemin. Elle remplace la précédente.
+   */
+  mediaExport(eventId: string): Promise<string>;
+  /** iPhone : la feuille de partage d’iOS pour la pièce jointe d’un message (#336). */
+  mediaShare(eventId: string): Promise<void>;
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;
@@ -484,6 +537,8 @@ export interface Backend {
   setChannelSection(roomId: string, target: Placement): Promise<void>;
   /** Règle les notifications d’un canal (`null` : réglage par défaut du compte). */
   setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<void>;
+  /** Ignore @room dans un canal, ou non (#500). Refusé pour un canal en sourdine. */
+  setRoomMentionIgnored(roomId: string, ignored: boolean): Promise<void>;
   /**
    * Fils où l’utilisateur a participé, dans tous les salons rejoints : ce qui
    * est déjà connu, puis la suite par l’événement `participatedThreads`.

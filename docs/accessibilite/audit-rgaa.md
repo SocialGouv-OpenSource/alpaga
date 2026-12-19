@@ -6,7 +6,9 @@ Grille d’Alpaga au 13 décembre 2026, sur `main` (5418969). Cette version comp
 - les contrastes (#171) ;
 - les essais d’accessibilité (#175).
 
-Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nombre de résultats d’une recherche annoncé (#174), titre de la fenêtre, zone principale et listes (#194), barre d’actions au survol, étiquette de la saisie et champs obligatoires (#196), liens des messages, déjà soulignés : constat corrigé (#195), actions d’un message au clavier sur le téléphone (#197), colonne en tiroir dans une fenêtre très étroite (#173), puis la revue de #315 : tiroir des équipes (#277), barre du bas (#278), sélecteur d’emoji (#275) et réactions (#301).
+Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nombre de résultats d’une recherche annoncé (#174), titre de la fenêtre, zone principale et listes (#194), barre d’actions au survol, étiquette de la saisie et champs obligatoires (#196), liens des messages, déjà soulignés : constat corrigé (#195), actions d’un message au clavier sur le téléphone (#197), colonne en tiroir dans une fenêtre très étroite (#173), puis la revue de #315 : tiroir des équipes (#277), barre du bas (#278), sélecteur d’emoji (#275) et réactions (#301) ; image en grand au doigt (#336).
+
+**0.3.0** (14 décembre 2026, `main` à e76f469) : relecture des écrans arrivés depuis (#138). Elle porte sur les pièces jointes reçues et envoyées, l’image en grand, les nouveaux messages, « qui a réagi », les notifications par canal et la liste des salons. Les lignes changées sont 1.3, 3.2, 7.1, 7.5, 10.13 et 12.8. Puis #452 : l’erreur d’un fichier joint est annoncée, et 7.5 redevient conforme.
 
 C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle sert à suivre les corrections et à préparer la [déclaration d’accessibilité](declaration.md). Les passages avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)) la confirmeront ou la corrigeront.
 
@@ -14,23 +16,19 @@ C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle ser
 
 | | Critères |
 |---|---|
-| Conformes (C) | 63 |
-| Non conformes (NC) | 1 |
+| Conformes (C) | 64 |
+| Non conformes (NC) | 0 |
 | Non applicables (NA) | 41 |
 | À vérifier sur appareil (AV) | 1 |
 
-**Taux de conformité : 98 %** (63 critères conformes sur 64 évalués). Avec le critère à vérifier, il sera de 97 % ou de 98 %. Alpaga est donc **partiellement conforme** (de 50 % à 99 %).
+**Taux de conformité : 100 % des critères évalués** (64 sur 64). Le critère à vérifier sur téléphone (10.4) le laissera à 100 %, ou le ramènera à 98 %. Tant qu’il n’est pas vérifié, Alpaga reste **partiellement conforme**.
 
 Le taux suit la méthode du RGAA :
 - un critère est conforme s’il l’est sur tous les écrans de l’échantillon où il s’applique ;
 - un seul écran en échec suffit à le rendre non conforme ;
 - il n’est non applicable que s’il l’est partout.
 
-Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux approcherait 100 % ; il restera à le confirmer avec les lecteurs d’écran.
-
-| Non-conformité | Critères | Suite |
-|---|---|---|
-| Téléphone : le sélecteur d’emoji de la zone de saisie s’ouvre sans y mettre le focus | 12.8 | #320 |
+Aucune non-conformité n’est relevée ; une nouvelle aurait son ticket. Le résultat reste à confirmer avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)).
 
 ## Méthode
 
@@ -43,7 +41,8 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | Fil de discussion | Canal ouvert |
 | Recherche | Fil de discussion |
 | Paramètres : Notifications, Apparence, Mon compte | Recherche |
-| | Compte |
+| Pièces jointes : envoi, réception, image en grand | Compte |
+| | Pièces jointes : envoi, réception, image en grand |
 
 **Relevés** :
 - **Essais automatiques** de `e2e/`, sur le mode démo. Ils tournent dans Chromium, pour Windows et Android, et dans WebKit, pour le Mac et l’iPhone. Ils vérifient :
@@ -78,7 +77,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 |---|---|---|
 | 1.1 Alternative des images porteuses d’information | C | Les images d’information ont un nom, par exemple « Lu par … » pour les lecteurs d’un message. Aucune `img` sans `alt`, aucun `role="img"` sans nom. |
 | 1.2 Images de décoration ignorées | C | Avatars (`aria-hidden`), icônes SVG (`aria-hidden="true"`), images des salons (`alt=""`) : rien n’est exposé. |
-| 1.3 Alternative pertinente | C | Les noms donnent l’information de l’image : personnes qui ont lu, état du canal porté par la rangée. |
+| 1.3 Alternative pertinente | C | Les noms donnent l’information de l’image : personnes qui ont lu, état du canal porté par la rangée. Une image reçue a pour alternative son nom de fichier, seule information connue, et sa légende est écrite à côté (#210). C’est un contenu de tiers. |
 | 1.4, 1.5 CAPTCHA | NA | Aucun CAPTCHA. |
 | 1.6, 1.7 Description détaillée | NA | Aucune image complexe. |
 | 1.8 Images texte | NA | Aucune image de texte. |
@@ -95,7 +94,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | Critère | Résultat | Constat |
 |---|---|---|
 | 3.1 Information pas seulement par la couleur | C | Les liens du texte des messages sont soulignés, au repos comme au survol, en clair comme en sombre : la couleur n’est pas seule. C’était déjà le style par défaut du navigateur ; #195 l’écrit dans le style d’Alpaga. Une version précédente de cette grille les disait distingués par leur seule couleur : c’était une erreur de constat. Le reste est conforme : rangée ouverte (filet, #171), onglet actif du téléphone (trait, #171), non-lus (gras et pastille chiffrée). → #180 |
-| 3.2 Contraste du texte | C | Mesuré dans Chromium, en clair et en sombre, après corrections (#30, #171) : plus aucun texte sous 4,5:1. Les couleurs sont les mêmes dans WebKit ; restent à regarder à la recette les contrôles natifs de WebKit. Depuis #315, les essais mesurent aussi, en clair et en sombre, le tiroir des équipes, la barre du bas, le sélecteur d’emoji et les pastilles de réaction : rien sous 4,5:1. |
+| 3.2 Contraste du texte | C | Mesuré dans Chromium, en clair et en sombre, après corrections (#30, #171) : plus aucun texte sous 4,5:1. Les couleurs sont les mêmes dans WebKit ; restent à regarder à la recette les contrôles natifs de WebKit. Depuis #315, les essais mesurent aussi, en clair et en sombre, le tiroir des équipes, la barre du bas, le sélecteur d’emoji et les pastilles de réaction : rien sous 4,5:1. Depuis #433, aussi les pièces jointes et l’image en grand. Le type en pastille d’un fichier (« PDF ») sort de la mesure : il répète la ligne du dessous et il est caché aux lecteurs d’écran. Il reste pâle en sombre (#434). |
 | 3.3 Contraste des composants et éléments graphiques | C | Bords des champs à 3:1 au moins (#171), focus de 3,4 à 5,6:1, icônes au-dessus de 3:1. |
 
 ### 4. Multimédia
@@ -121,11 +120,11 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 
 | Critère | Résultat | Constat |
 |---|---|---|
-| 7.1 Compatibles avec les technologies d’assistance | C | Les fenêtres, menus, onglets, la liste « Aller à… » et le panneau de droite exposent rôle, nom et état. Depuis #344, la poignée du panneau de droite est un séparateur nommé (« Largeur du panneau »), relié au panneau qu’il règle (`aria-controls`), qui dit sa largeur et se règle aussi au clavier ; deux boutons, « Élargir le panneau » et « Rétrécir le panneau », la changent sans glisser (WCAG 2.2, critère 2.5.7) ; le menu « Mon compte » a un nom depuis #172. Sur le téléphone, depuis #197, chaque message a un bouton « Plus d’actions », lu après son texte par VoiceOver et TalkBack, qui ouvre la feuille « Actions du message » ; l’appui long reste le geste du doigt. Revus dans #315 : le tiroir des équipes est une fenêtre nommée, ouverte par un bouton qui dit son état ; le sélecteur d’emoji suit le modèle d’une liste de suggestions (`combobox` et `listbox`, emoji actif dit par `aria-activedescendant`, nombre trouvé annoncé) ; chaque pastille de réaction dit l’emoji, le nombre et « vous ». |
+| 7.1 Compatibles avec les technologies d’assistance | C | Les fenêtres, menus, onglets, la liste « Aller à… » et le panneau de droite exposent rôle, nom et état. Depuis #344, la poignée du panneau de droite est un séparateur nommé (« Largeur du panneau »), relié au panneau qu’il règle (`aria-controls`), qui dit sa largeur et se règle aussi au clavier ; deux boutons, « Élargir le panneau » et « Rétrécir le panneau », la changent sans glisser (WCAG 2.2, critère 2.5.7) ; le menu « Mon compte » a un nom depuis #172. Sur le téléphone, depuis #197, chaque message a un bouton « Plus d’actions », lu après son texte par VoiceOver et TalkBack, qui ouvre la feuille « Actions du message » ; l’appui long reste le geste du doigt. Revus dans #315 : le tiroir des équipes est une fenêtre nommée, ouverte par un bouton qui dit son état ; le sélecteur d’emoji suit le modèle d’une liste de suggestions (`combobox` et `listbox`, emoji actif dit par `aria-activedescendant`, nombre trouvé annoncé) ; chaque pastille de réaction dit l’emoji, le nombre et « vous ». Notifications d’un canal (#303) : des `menuitemradio` dans le menu, au bureau ; des boutons radio dans la feuille, au téléphone, depuis #435. L’image en grand est une fenêtre nommée par le nom du fichier (#238). |
 | 7.2 Alternative pertinente | NA | Aucun script n’a d’alternative. |
-| 7.3 Contrôlables au clavier et au pointeur | C | Tout se fait au clavier sur le bureau. Depuis #172, ↓ et ↑ atteignent aussi les choix indisponibles d’un menu, sans s’y bloquer, et Tab ferme le menu « Ranger ». Sur le téléphone, la barre d’actions est masquée, mais Tab atteint « Plus d’actions » sur chaque message : invisible jusque-là, le bouton se montre avec le focus et ouvre la même feuille que l’appui long (#197). Au clavier aussi, sur le bureau : le sélecteur d’emoji (flèches, Entrée, Échap) et « Réagir », qui rend le focus à son bouton (#315). Depuis #133, ↑ et ↓ passent d’un message à l’autre, dans le canal comme dans le fil. |
+| 7.3 Contrôlables au clavier et au pointeur | C | Tout se fait au clavier sur le bureau. Depuis #172, ↓ et ↑ atteignent aussi les choix indisponibles d’un menu, sans s’y bloquer, et Tab ferme le menu d’une rangée de canal. Sur le téléphone, la barre d’actions est masquée, mais Tab atteint « Plus d’actions » sur chaque message : invisible jusque-là, le bouton se montre avec le focus et ouvre la même feuille que l’appui long (#197). Au clavier aussi, sur le bureau : le sélecteur d’emoji (flèches, Entrée, Échap) et « Réagir », qui rend le focus à son bouton (#315). Depuis #133, ↑ et ↓ passent d’un message à l’autre, dans le canal comme dans le fil. |
 | 7.4 Changement de contexte | C | Aucun changement de contexte sans action de l’utilisateur : choisir un serveur ou un thème ne fait rien d’autre. |
-| 7.5 Messages de statut | C | Annoncés :<br>- les messages qui arrivent (#155) ;<br>- les bandeaux (`role="status"`) ;<br>- les erreurs (`role="alert"`) ;<br>- le nombre de résultats d’une recherche, une fois la frappe posée (#174). |
+| 7.5 Messages de statut | C | Annoncés :<br>- les messages qui arrivent (#155) ;<br>- les bandeaux (`role="status"`) ;<br>- les erreurs (`role="alert"`) ;<br>- le nombre de résultats d’une recherche, une fois la frappe posée (#174) ;<br>- les toasts (`role="status"`), dont l’enregistrement et la copie d’une pièce jointe (#238) ;<br>- depuis #452, les erreurs d’un fichier joint, trop volumineux à l’ajout ou refusé à l’envoi : une seule annonce par le toast, qui nomme les fichiers (essai `fichiers-refuses.spec.ts`). |
 
 ### 8. Éléments obligatoires
 
@@ -164,7 +163,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 10.9, 10.10 Forme, taille ou position | C | Aucune information portée par la seule forme, taille ou position : l’état d’une rangée est aussi dans son nom. |
 | 10.11 Pas de double défilement à 320 px | C | Depuis #173, la colonne des canaux passe en tiroir dans une fenêtre très étroite. À 320 px, plus aucun contrôle ne sort de l’écran, sans défilement horizontal, dans Chromium et WebKit (essai, #315). Le téléphone tient en 320 px. Sa barre de la zone de saisie aussi depuis #369 : avant, « Envoyer » y était écrasé, et sortait de l’écran dès qu’il manquait quelques pixels (essai, `e2e/telephone/barre-saisie.spec.ts`). |
 | 10.12 Espacement du texte | C | Avec l’espacement du critère, rien ne se chevauche. Seuls deux textes de la colonne de plus passent en points de suspension : le sous-titre de l’équipe et un nom de message direct. Leur contenu reste dans l’en-tête du canal et dans le nom de la rangée. |
-| 10.13 Contenus au survol ou au focus | C | La barre d’actions d’un message (164 × 36 px) recouvre la fin de sa première ligne. Depuis #196 :<br>- Échap la masque sans bouger le pointeur ni le focus ; elle revient quand le pointeur quitte le message ou que le focus bouge ;<br>- dans le fil ouvert, ou quand le focus est dans le message, Échap ne fait que ça : un second Échap ferme le fil ;<br>- une barre qui a le focus reste visible.<br>Elle reste affichée tant que le pointeur ou le focus est sur le message ou sur elle.<br>Depuis #245, l’adresse d’un lien qui prend le focus au clavier s’affiche dans une bulle en bas de la fenêtre. Échap la masque sans bouger le focus ; elle disparaît quand le focus quitte le lien. |
+| 10.13 Contenus au survol ou au focus | C | La barre d’actions d’un message (164 × 36 px) recouvre la fin de sa première ligne. Depuis #196 :<br>- Échap la masque sans bouger le pointeur ni le focus ; elle revient quand le pointeur quitte le message ou que le focus bouge ;<br>- dans le fil ouvert, ou quand le focus est dans le message, Échap ne fait que ça : un second Échap ferme le fil ;<br>- une barre qui a le focus reste visible.<br>Elle reste affichée tant que le pointeur ou le focus est sur le message ou sur elle.<br>Depuis #245, l’adresse d’un lien qui prend le focus au clavier s’affiche dans une bulle en bas de la fenêtre. Échap la masque sans bouger le focus ; elle disparaît quand le focus quitte le lien.<br>Depuis #375, « qui a réagi » s’ouvre au survol et au focus d’une pastille de réaction. La bulle reste tant que le pointeur ou le focus est sur la pastille ou sur elle, et Échap la masque. |
 | 10.14 Contenus en CSS atteignables | C | La barre d’actions apparaît aussi au focus (`:focus-within`), et chaque arrêt du focus est visible (essais). |
 
 ### 11. Formulaires
@@ -193,7 +192,7 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 12.5 Recherche atteignable de façon identique | C | Bouton de l’en-tête du canal sur le bureau, onglet « Rechercher » sur le téléphone. |
 | 12.6 Zones atteignables ou évitables | C | Repères nommés sur le bureau. Sur le téléphone : onglets en `nav`, écrans nommés, titres. |
 | 12.7 Lien d’évitement | C | Liens d’évitement sur le bureau. Sur le téléphone, le contenu vient en premier et les onglets à la fin : il n’y a rien à éviter. |
-| 12.8 Ordre de tabulation | **NC** | Ordre cohérent sur le bureau (essais). Depuis #133, la liste des messages est un seul arrêt : le message choisi (le dernier, au départ), puis ses actions, et pas celles des autres messages. Avant, chaque message gardait ses boutons, même invisibles. Dans une fenêtre, Tab fait le tour de ses contrôles sans en sortir, y compris sur Mac avec « Navigation au clavier » coupée (#172). Depuis #386, après un choix de menu qui n’ouvre pas de fenêtre (« Copier le lien du canal », « Ranger dans »), le focus revient au bouton du menu, au lieu de tomber sur la page. Sur le téléphone, le sélecteur d’emoji de la zone de saisie s’ouvre sans y mettre le focus : il se trouve avant son bouton, et Échap ne le ferme pas. → #320. Le tiroir des équipes, lui, prend le focus et le rend à son bouton (#315). |
+| 12.8 Ordre de tabulation | C | Ordre cohérent sur le bureau (essais). Depuis #133, la liste des messages est un seul arrêt : le message choisi (le dernier, au départ), puis ses actions, et pas celles des autres messages. Avant, chaque message gardait ses boutons, même invisibles. Dans une fenêtre, Tab fait le tour de ses contrôles sans en sortir, y compris sur Mac avec « Navigation au clavier » coupée (#172). Depuis #386, après un choix de menu qui n’ouvre pas de fenêtre (« Copier le lien du canal », « Ranger dans »), le focus revient au bouton du menu, au lieu de tomber sur la page. Sur le téléphone, depuis #324, le focus entre dans le sélecteur d’emoji de la zone de saisie, et Échap le ferme (#320). L’image en grand garde le focus, et le rend à la vignette en se fermant (#238, essai de #433). Le tiroir des équipes, lui, prend le focus et le rend à son bouton (#315). |
 | 12.9 Pas de piège au clavier | C | Aucun piège (essais). |
 | 12.10 Raccourcis d’une seule touche | C | Les seules touches seules (+, − et flèches) agissent dans le recadrage d’une photo, quand il a le focus. |
 | 12.11 Contenus additionnels atteignables au clavier | C | Menus, listes et panneaux s’ouvrent et se parcourent au clavier (essais). |
@@ -209,6 +208,6 @@ Chaque non-conformité a son ticket. Une fois ces tickets corrigés, le taux app
 | 13.7 Flashs | NA | Aucun flash. |
 | 13.8 Contenus en mouvement | C | Seul l’indicateur de chargement tourne. Les animations sont réduites quand le système le demande (#161). |
 | 13.9 Orientation | C | Portrait et paysage, sur l’iPhone comme sur Android. |
-| 13.10 Gestes complexes | C | Depuis #277, un glissement vers la droite ouvre le tiroir des équipes, et un glissement vers la gauche le ferme. Les deux ont leur équivalent d’un seul toucher : le bouton « Équipes » de l’en-tête l’ouvre ; un toucher à côté, le choix d’une équipe ou « Retour » le ferment. Aucun geste à plusieurs doigts. Le retour par glissement est un geste du système, doublé par « Retour ». |
-| 13.11 Actions au pointeur annulables | C | Les boutons agissent au relâchement. L’appui long ouvre une feuille, que « Annuler » ferme. |
+| 13.10 Gestes complexes | C | Depuis #277, un glissement vers la droite ouvre le tiroir des équipes, et un glissement vers la gauche le ferme. Les deux ont leur équivalent d’un seul toucher : le bouton « Équipes » de l’en-tête l’ouvre ; un toucher à côté, le choix d’une équipe ou « Retour » le ferment. Dans l’image en grand (#336), pincer zoome ; toucher deux fois fait de même, d’un seul doigt. Zoomée, l’image se déplace du doigt ; toucher deux fois pour revenir à l’image entière, puis deux fois sur un autre point, y mène aussi. La glisser vers le bas la ferme, comme « Fermer » et « Retour ». Le retour par glissement est un geste du système, doublé par « Retour ». |
+| 13.11 Actions au pointeur annulables | C | Les boutons agissent au relâchement. L’appui long ouvre une feuille, que « Annuler » ferme. L’image en grand glissée vers le bas ne se ferme qu’au relâchement : ramenée avant, elle reste ouverte. |
 | 13.12 Mouvement de l’appareil | NA | Aucune fonction par mouvement. |

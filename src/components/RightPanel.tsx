@@ -29,9 +29,10 @@ import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
 import { IndexNote, Marked, SearchFilterBar, openHit } from "./Search";
+import { DropTarget } from "./Uploads";
 import { IconClose, IconMore, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
-import { Avatar, channelName, EmptyState, isolated, sentence } from "./ui";
+import { Avatar, channelName, EmptyState, isolated, MessageTime, sentence } from "./ui";
 
 const TITLES = {
   thread: "Fil de discussion",
@@ -138,9 +139,9 @@ function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, bo
           <span style={{ display: "block", minWidth: 0 }}>
             <span style={{ display: "block" }}>
               <span style={{ fontWeight: 700 }}>{isolated(senderName)}</span>{" "}
-              <span className="msg-time">
+              <MessageTime className="msg-time" ts={ts}>
                 {new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} {formatTime(ts)}
-              </span>
+              </MessageTime>
             </span>
             <span className="result-text">
               <Marked text={quotePreview(body)} query={query} />
@@ -176,32 +177,34 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
 
   return (
     <Panel title={TITLES.thread} sub={channel ? sentence`dans ${channelName(channel)}` : ""}>
-      <FollowScroller dep={items.length} onBottom={below.onBottom} scrollerRef={scroller}>
-        {root ? (
-          <MessageItem
-            m={root}
-            grouped={false}
-            roomId={roomId}
-            threadRoot={rootInThread ? rootId : null}
-            avatarSize={32}
-          />
-        ) : (
-          <div className="history-status">Chargement du fil…</div>
-        )}
-        <div className="thread-divider">{plural(count, "réponse", "réponses")}</div>
-        {thread?.error && <p className="empty">Impossible de charger le fil : {thread.error}</p>}
-        <MessageRows roomId={roomId} threadRoot={rootId} items={replies} avatarSize={32} after={root?.ts} />
-      </FollowScroller>
-      <NewBelow count={below.count} onJump={jump} />
-      <Composer
-        draftKey={tlKey(roomId, rootId)}
-        focusKey={rootId}
-        roomId={roomId}
-        threadRoot={rootId}
-        label="Répondre dans le fil"
-        placeholder="Répondre dans le fil…"
-        onSend={(body) => void send(roomId, rootId, body)}
-      />
+      <DropTarget draftKey={tlKey(roomId, rootId)} place="le fil">
+        <FollowScroller dep={items.length} onBottom={below.onBottom} scrollerRef={scroller}>
+          {root ? (
+            <MessageItem
+              m={root}
+              grouped={false}
+              roomId={roomId}
+              threadRoot={rootInThread ? rootId : null}
+              avatarSize={32}
+            />
+          ) : (
+            <div className="history-status">Chargement du fil…</div>
+          )}
+          <div className="thread-divider">{plural(count, "réponse", "réponses")}</div>
+          {thread?.error && <p className="empty">Impossible de charger le fil : {thread.error}</p>}
+          <MessageRows roomId={roomId} threadRoot={rootId} items={replies} avatarSize={32} after={root?.ts} />
+        </FollowScroller>
+        <NewBelow count={below.count} onJump={jump} />
+        <Composer
+          draftKey={tlKey(roomId, rootId)}
+          focusKey={rootId}
+          roomId={roomId}
+          threadRoot={rootId}
+          label="Répondre dans le fil"
+          placeholder="Répondre dans le fil…"
+          onSend={(body) => void send(roomId, rootId, body)}
+        />
+      </DropTarget>
     </Panel>
   );
 }

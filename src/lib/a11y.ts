@@ -1,13 +1,18 @@
 // Textes pour les lecteurs d’écran : ce que les pastilles, les icônes et les
 // messages qui arrivent disent à l’œil (RGAA 1.1, 7.5 et 11).
 
+import { attachmentName } from "./attachments";
 import { plainPreview, plural } from "./format";
 import type { Channel, Message } from "./types";
+import { everyMessageCounts, mentionCount } from "./unread";
 
 /**
  * Nom d’une rangée de canal : son nom, puis ce que montrent l’icône (sur
  * invitation, forum public), l’étiquette EXT et la pastille. Même ordre que
  * pour les équipes du rail : « équipe-produit, 2 mentions », « annonces, 3 non lus ».
+ * Une conversation privée dit ses messages non lus, que compte sa pastille rouge (#491) :
+ * « Marie Lefèvre, 3 non lus ». Seulement marquée non lue, elle n'annonce pas de message :
+ * « Marie Lefèvre, non lu », comme son point.
  */
 export function channelRowLabel(c: Channel, external: boolean | null): string {
   const parts = [c.name];
@@ -16,7 +21,12 @@ export function channelRowLabel(c: Channel, external: boolean | null): string {
   if (external) parts.push("externes autorisés");
   if (c.notify === "mute") parts.push("notifications coupées");
   if (c.invited) parts.push("invitation à rejoindre");
+  // Dans une conversation privée, où chaque message compte comme une mention, la pastille
+  // rouge compte les messages non lus (#491).
+  else if (everyMessageCounts(c) && mentionCount(c) > 0) parts.push(plural(mentionCount(c), "non lu", "non lus"));
   else if (c.mentions > 0) parts.push(plural(c.mentions, "mention", "mentions"));
+  // En sourdine (#391) : la rangée ne dit ni nombre ni « non lu », comme elle ne les montre pas.
+  else if (c.notify === "mute") return parts.join(", ");
   else if (c.unreadCount) parts.push(plural(c.unreadCount, "non lu", "non lus"));
   else if (c.unread) parts.push("non lu");
   return parts.join(", ");
@@ -119,7 +129,7 @@ export function arrivalText(m: Message, place: string): string {
     case "audio":
       return `${intro} : un message audio`;
     case "file":
-      return `${intro} : fichier ${m.attachment?.name ?? m.body}`;
+      return `${intro} : fichier ${attachmentName(m.attachment?.name ?? m.body)}`;
     case "utd":
       return `${intro} : message chiffré, illisible pour l’instant`;
     case "emote":

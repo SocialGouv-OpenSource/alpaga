@@ -158,6 +158,13 @@ describe("noms des rangées", () => {
       "migration-tchap, forum public, externes autorisés, invitation à rejoindre",
     );
     expect(channelRowLabel(channel({ notify: "mute" }), false)).toBe("migration-tchap, notifications coupées");
+    // En sourdine (#391) : ni nombre ni « non lu », seulement les mentions.
+    expect(channelRowLabel(channel({ notify: "mute", unread: true, unreadCount: 3 }), false)).toBe(
+      "migration-tchap, notifications coupées",
+    );
+    expect(channelRowLabel(channel({ notify: "mute", unread: true, mentions: 2 }), false)).toBe(
+      "migration-tchap, notifications coupées, 2 mentions",
+    );
   });
 
   it("le nombre de non-lus, quand le moteur le donne ; les mentions d’abord (#358)", () => {
@@ -168,6 +175,33 @@ describe("noms des rangées", () => {
     );
     // Réponses de fil seules, ou salon marqué non lu : pas de nombre.
     expect(channelRowLabel(channel({ unread: true, unreadCount: 0 }), false)).toBe("migration-tchap, non lu");
+  });
+
+  it("conversation privée : ses messages non lus, que compte la pastille rouge (#491)", () => {
+    const dm = (extra: Partial<Channel>) => channelRowLabel(channel({ name: "Marie Lefèvre", kind: "dm", ...extra }), false);
+    expect(dm({})).toBe("Marie Lefèvre");
+    expect(dm({ unread: true, unreadCount: 3 })).toBe("Marie Lefèvre, 3 non lus");
+    expect(dm({ kind: "group", unread: true, unreadCount: 1 })).toBe("Marie Lefèvre, 1 non lu");
+    // Jamais moins que ses mentions.
+    expect(dm({ unread: true, unreadCount: 1, mentions: 2 })).toBe("Marie Lefèvre, 2 non lus");
+    // Marquée non lue, sans message compté : « non lu », sans annoncer de message (un point).
+    expect(dm({ unread: true, unreadCount: 0 })).toBe("Marie Lefèvre, non lu");
+    // Seule une réponse de fil est non lue : un message attend.
+    expect(dm({ unread: true, unreadCount: 0, unreadThreads: ["$fil"] })).toBe("Marie Lefèvre, 1 non lu");
+    // Un canal réglé sur « Tous les messages » se dit comme un canal : ses mentions, sinon
+    // ses non-lus. Une conversation réglée sur les mentions aussi.
+    expect(channelRowLabel(channel({ notify: "all", unread: true, unreadCount: 4 }), false)).toBe(
+      "migration-tchap, 4 non lus",
+    );
+    expect(channelRowLabel(channel({ notify: "all", unread: true, unreadCount: 4, mentions: 1 }), false)).toBe(
+      "migration-tchap, 1 mention",
+    );
+    expect(dm({ notify: "mentions", unread: true, unreadCount: 3, mentions: 1 })).toBe("Marie Lefèvre, 1 mention");
+    expect(dm({ notify: "mentions", unread: true, unreadCount: 3 })).toBe("Marie Lefèvre, 3 non lus");
+    // En sourdine : les mentions seules.
+    expect(dm({ notify: "mute", unread: true, unreadCount: 3 })).toBe("Marie Lefèvre, notifications coupées");
+    // Une invitation n’a pas de messages à compter.
+    expect(dm({ invited: true, unread: true })).toBe("Marie Lefèvre, invitation à rejoindre");
   });
 
   it("équipes du rail", () => {

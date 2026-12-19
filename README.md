@@ -1,6 +1,6 @@
 # Alpaga
 
-Client de bureau pour **Tchap**, pour Mac et Windows. Il reprend l’organisation de Mattermost : des équipes, des canaux et des fils de discussion.
+Client pour **Tchap**, sur Mac, Windows et Linux, avec une version de test pour iPhone et Android. Il reprend l’organisation de Mattermost : des équipes, des canaux et des fils de discussion.
 
 > **Nom.** « Alpaga » (identifiant `fr.gouv.social.alpaga`) remplace « Causerie », le nom de travail. Avant toute diffusion publique, dans les magasins d’applications par exemple, le nom doit être validé par le service juridique.
 >
@@ -23,11 +23,13 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Fonction | État |
 | --- | --- |
 | Connexion Tchap : page du serveur ouverte dans le navigateur, jamais de mot de passe dans l’app | ✅ |
-| Session gardée dans le trousseau (macOS), le gestionnaire d’identifiants (Windows) ou le trousseau du bureau par Secret Service (Linux) | ✅ |
+| Session gardée dans le trousseau (macOS, iPhone), le gestionnaire d’identifiants (Windows), le trousseau du bureau par Secret Service (Linux) ou un fichier chiffré par une clé du Keystore (Android) | ✅ |
 | Vérification de la session depuis un autre appareil (comparaison d’emojis) ou avec la clé de récupération | ✅ |
 | Équipes (espaces), canaux, messages directs, invitations, favoris, basse priorité | ✅ |
 | Sections personnelles de la barre latérale (créer, renommer, monter ou descendre, supprimer ; ranger un canal par son bouton « … » ou un clic droit), au format d’Element : les mêmes que dans Tchap web | ✅ |
-| Lecture, envoi en Markdown, réactions, accusés de lecture, non-lus et mentions, réponses des fils comprises (comme dans Element) | ✅ |
+| Lecture, envoi en Markdown, réactions avec n’importe quel emoji, accusés de lecture, non-lus et mentions, réponses des fils comprises (comme dans Element) | ✅ |
+| Mentions à la saisie : « @ » propose les membres du canal, les plus actifs d’abord, et « @room » | ✅ |
+| Images et fichiers reçus, montrés après l’analyse de l’antivirus de Tchap ; un fichier refusé n’est jamais téléchargé | ✅ |
 | Sélecteur d’emoji dans la zone de saisie, comme dans Mattermost : recherche en français (« cœur », « pouce ») ou par code (`:+1:`), catégories, récents, nom et code en aperçu ; au clavier, flèches, Entrée et Échap ; liste chargée à la première ouverture | ✅ |
 | Nouveau message : chercher une personne dans l’annuaire Tchap (« Aller à… », ou « Nouveau message » dans le menu du crayon et le « + » de Messages directs) ; comme dans Element, la conversation à deux qui existe déjà s’ouvre, sinon elle n’est créée qu’au premier message | ✅ |
 | Fils de discussion : lecture et réponse | ✅ |
@@ -39,8 +41,8 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
 | Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
-| Notifications système (Mac, Windows et Linux) : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal | ✅ |
-| Notifications réglables par canal (tous les messages, mentions et mots-clés, aucune), rangées dans les règles du compte comme avec Tchap web : un canal coupé n’a plus de pastille | ✅ |
+| Notifications système, sur ordinateur (Mac, Windows et Linux) et sur téléphone : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal. Sur le téléphone, aussi en arrière-plan, sans passerelle de push ([docs/push.md](docs/push.md)) | ✅ |
+| Notifications réglables par canal (par défaut, tous les messages, mentions et mots-clés, aucune : sourdine), d’un clic dans le menu du canal ou dans la fenêtre « Notifications de #canal », qui explique chaque niveau et permet d’ignorer les mentions de tout le canal (@room) ; rangées dans les règles du compte comme avec Tchap web : un canal coupé n’a plus de pastille | ✅ |
 | Fenêtre fermée, Alpaga reste ouvert : pastille sur l’icône (Dock, barre des tâches, lanceur Linux selon le bureau) et icône dans la barre des menus (Mac), près de l’horloge (Windows) ou dans la zone de notification (Linux, avec un point quand un message attend) | ✅ |
 | Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
 | Thème clair, sombre ou celui du système (menu du compte, Apparence) ; sur Mac, barre de titre aux couleurs de l’application | ✅ |
@@ -48,9 +50,9 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Codes d’emoji comme dans Mattermost : `:pou` propose 👍 et les autres, choisis aux flèches et à Entrée ou au doigt ; `:+1:` tapé en entier devient 👍 ; jamais dans du code, une heure ni une adresse | ✅ |
 | La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio du canal et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
 | Liens Tchap (`tchap.gouv.fr`, `matrix.to`) vers un canal ou une personne : ouverts dans Alpaga, aussi collés dans « Aller à… » ; « Copier le lien du canal » | ✅ |
-| Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android pas encore distribué |
-| Pièces jointes et images (passage par l’antivirus de Tchap) | 🔜 |
-| Mentions avec autocomplétion | 🔜 |
+| Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android par l’APK joint aux versions |
+| Envoi d’images et de fichiers, jusqu’à 20 Mio : trombone, glisser-déposer ou image collée ; photos envoyées sans leur position ni leurs autres métadonnées | ✅ |
+| Image reçue ouverte en grand et copiée ; pièce jointe enregistrée dans Téléchargements, après le feu vert de l’antivirus | ✅ |
 | Index de recherche complet, salons chiffrés compris | 🔜 |
 
 Un **mode démo** (bouton sur l’écran de connexion) montre l’interface avec des données fictives, sans réseau.
@@ -111,7 +113,7 @@ Une nouvelle version demande les mêmes étapes.
 
 La session Tchap est gardée dans le trousseau du bureau, par Secret Service (GNOME Keyring, par exemple).
 
-**Android** (8.0 ou plus, téléphones 64 bits) : depuis le téléphone, télécharger `Alpaga-Android.apk`, puis l’ouvrir.
+**Android** (8.0 ou plus, téléphones 64 bits) : depuis le téléphone, télécharger `Alpaga-Android.apk`, joint à chaque version depuis la 0.3.0 et signé, puis l’ouvrir.
 
 1. Android demande d’autoriser le navigateur à installer des applications : ouvrir les paramètres proposés, activer l’autorisation, puis revenir.
 2. Toucher « Installer ». Si Play Protect signale une application inconnue, choisir « Plus de détails », puis « Installer quand même ».
@@ -147,36 +149,68 @@ cargo clean -p alpaga --manifest-path src-tauri/Cargo.toml
 
 ## Contribuer
 
-Le travail se suit dans les tickets du dépôt et sur le board du projet. Chaque tâche a son ticket, découpé en sous-tickets quand elle est grosse. Une branche part de `main` pour un seul ticket, et sa PR le ferme (« Closes #N »).
+Le travail se suit dans les tickets du dépôt et sur le board du projet. Chaque tâche a son ticket, découpé en sous-tickets quand elle est grosse. Une branche courte part de `main` pour un seul ticket, et sa PR le ferme (« Closes #N »). L’auteur de la PR active sa fusion automatique : elle se fusionne seule dès qu’elle est verte (voir « Fusionner une PR », plus bas).
 
-Avant d’ouvrir une PR, lancer les vérifications en local ; RELEASE les relance avant de fusionner :
+Les essais et les builds tournent sur GitHub, pas en local : le dépôt est public, et ses runners sont gratuits. En local, seulement les contrôles instantanés, avant de pousser :
 
 ```bash
-npm run verifier
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+npx tsc --noEmit
 ```
 
-Le script (`outils/verifier.sh`) s’arrête à la première erreur. Il vérifie :
+Pour itérer, pousser sa branche dans une PR en brouillon : la vérification sous Linux y tourne à chaque poussée. Quand la PR est prête, la sortir du brouillon (`gh pr ready <N>`). Les jobs macOS, dont les runners sont rares, ne tournent pas sur les PR : pour les lancer sur une branche avant la fusion, `gh workflow run checks.yml --ref <branche>`. Pour essayer l’app sur un appareil, la construire sur GitHub depuis sa branche (`gh workflow run build.yml`, voir « Construire les installateurs »).
+
+La CI lance sous Linux le script des vérifications, `npm run verifier` (`outils/verifier.sh`). Il s’arrête à la première erreur. Il vérifie :
 
 - le formatage du moteur (`cargo fmt --check`, selon `src-tauri/rustfmt.toml` : lignes de 120 caractères au plus ; `cargo fmt --manifest-path src-tauri/Cargo.toml` le corrige) ;
 - l’interface : types (`tsc`) et build (Vite), puis ses tests (`npm test`) ;
-- les essais dans Chromium et WebKit, sur ce build en mode démo (`npx playwright test`, essais dans `e2e/`) : l’accessibilité (rôles et noms accessibles, ordre et visibilité du focus, fenêtres et menus au clavier), le parcours du bureau (canal, message, fil, « Mes fils », recherche, « Aller à… », thèmes), celui du téléphone (équipe, canal, message, fil, onglets Fils, Mentions et Rechercher, thèmes, bouton Retour et retour du système) et la non-régression des bugs corrigés, sur le bureau et le téléphone (un essai par bug visible dans la démo, liste en tête de `e2e/commun/non-regression.spec.ts`). Ils demandent une fois par machine les navigateurs de Playwright :
-
-  ```bash
-  npx playwright install --only-shell chromium webkit
-  ```
-
-  `npm run test:navigateurs` les lance seuls, build compris. Dans la CI, sous macOS, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) faites sur la même image. Après un changement voulu de l’aspect, la CI joint au lancement les captures refaites : on committe celles qui sont voulues, avec DESIGN (voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
+- les essais dans Chromium et WebKit, sur ce build en mode démo (`npx playwright test`, essais dans `e2e/`) : l’accessibilité (rôles et noms accessibles, ordre et visibilité du focus, fenêtres et menus au clavier), le parcours du bureau (canal, message, fil, « Mes fils », recherche, « Aller à… », thèmes), celui du téléphone (équipe, canal, message, fil, onglets Fils, Mentions et Rechercher, thèmes, bouton Retour et retour du système) et la non-régression des bugs corrigés, sur le bureau et le téléphone (un essai par bug visible dans la démo, liste en tête de `e2e/commun/non-regression.spec.ts`). Dans la CI, sous macOS, ils comparent aussi les vues principales du bureau et du téléphone, en clair et en sombre, à des captures de référence (`e2e/captures/`) faites sur la même image. Les captures de référence n’ont qu’un rédacteur, DESIGN : ce sont des PNG, et un conflit sur ces fichiers ne se fusionne pas. Une PR qui change l’aspect ne committe pas de captures : son auteur prévient DESIGN, qui les refait après la fusion, dans une PR à lui, depuis l’artefact `captures-macos` du dernier lancement de `main` (voir `e2e/captures.ts`). Le protocole des essais à la main avec les lecteurs d’écran est dans [docs/accessibilite](docs/accessibilite/lecteurs-ecran.md), avec l’[auto-évaluation RGAA](docs/accessibilite/audit-rgaa.md) et le brouillon de la déclaration d’accessibilité ;
 - le moteur : `cargo clippy --all-targets -- -D warnings`, puis `cargo test --lib` (tous les essais du moteur sont dans la bibliothèque).
 
-Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance `npm run verifier` sous Linux. Il tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, sur un runner macOS Intel (`macos-26-intel`) : clippy pour la cible de l’iPhone, sans signature ni build de l’app. L’après-midi, GitHub manque de Mac arm64, et les Mac Intel sont un autre réservoir. Aucun ordinateur ne le compile avec `npm run verifier`. Un troisième job, « Navigateurs sur macOS », lance sous macOS tous les essais des navigateurs, captures de référence et essais propres au Mac compris. Les runners macOS sont rares : sur une PR, ces deux jobs ne tournent que hors brouillon, et seulement si elle touche ce qu’ils vérifient, le moteur pour le premier, l’interface et ses essais pour le second. Une PR qui sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours. Sur main, un commit plus récent annule ceux du précédent, en file ou en cours : seul le dernier commit de main passe sur macOS. La vérification Linux, elle, tourne pour chaque commit. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
+Le workflow « Vérifications » (`.github/workflows/checks.yml`) lance ces vérifications sous Linux, en parties parallèles : « Moteur (Linux) », « Interface et Chromium (Linux) » et « WebKit (Linux) ». Sur une PR, brouillon compris, seules tournent celles que concerne ce qu’elle touche. Le job « npm run verifier » en fait la synthèse : c’est la seule vérification que `main` exige. Elle attend aussi deux jobs sous Linux, qui tournent quand une PR, brouillon compris, ou un commit de `main` touche leurs fichiers, et toujours à la demande : « Android (Kotlin) » construit un APK de débogage, et compile ainsi le code natif d’Android (`src-tauri/gen/android/`, `src-tauri/tauri.android.conf.json`, `.cargo/`) ; « iPhone (réglages) » vérifie sans Mac la syntaxe des réglages du projet de l’iPhone (`src-tauri/gen/apple/`, `src-tauri/Info.ios.plist`, `src-tauri/tauri.ios.conf.json`), par `outils/verifier-iphone.py`. Deux PR fusionnées sans conflit peuvent casser ce code ensemble : sur `main` aussi, ces jobs le voient. « Moteur (Linux) » installe les bibliothèques système de Tauri par `outils/bibliotheques-tauri.sh`, comme le build `linux`, la couverture et l’essai répété : un téléchargement apt trop lent y est coupé, puis relancé, deux fois au plus (#479). En local, `outils/verifier.sh` lance une seule partie (`moteur`, `interface`, `navigateurs`, `chromium` ou `webkit`). Le workflow tourne à chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow »). Le dépôt est public : les runners standard de GitHub sont gratuits. clippy ne compile que le code du système où il tourne : une alerte propre à Linux n’apparaît que là. Un autre job compile le code réservé à l’iPhone, que `npm run verifier` ne compile sur aucun ordinateur : clippy pour la cible de l’iPhone, sans signature ni build de l’app, sur un runner macOS Intel (`macos-26-intel`). L’après-midi, GitHub manque de Mac arm64, et les Mac Intel sont un autre réservoir. « Code de Windows (clippy) » fait de même, sur un runner Windows, pour le code propre à Windows : notifications, et dépendances du bureau comme le gestionnaire d’identifiants. Un dernier job, « Navigateurs sur macOS », lance sur le même Mac Intel tous les essais des navigateurs, captures de référence et essais propres au Mac compris : les captures de référence sont faites sur cette image. Les deux jobs macOS, « Code de l’iPhone (clippy) » et « Navigateurs sur macOS », ne tournent pas sur les PR : seulement sur main et à la demande (« Run workflow », sur n’importe quelle branche : `gh workflow run checks.yml --ref <branche>`). « Code de Windows (clippy) » tourne sur une PR hors brouillon qui touche le moteur, et une PR qui sort du brouillon relance ses vérifications. Sur main et à la demande, les trois tournent toujours. Sur main, un commit plus récent annule les jobs macOS du précédent, en file ou en cours : seul le dernier commit de main passe sur macOS. Les vérifications sous Linux et sous Windows, elles, tournent pour chaque commit. Chaque lundi, le workflow cherche aussi les dépendances connues comme vulnérables (`npm audit`, `cargo audit`).
 
 Le workflow « Couverture du moteur » (`.github/workflows/couverture.yml`) mesure, avec cargo-llvm-cov, la part du code du moteur (`src-tauri/src`, hors fichiers d’essais `*_tests.rs`) qu’exerce `cargo test`. Il se lance à la main (onglet Actions, « Couverture du moteur », « Run workflow ») et tourne aussi dans une PR qui modifie son workflow. Le chiffre (lignes, fonctions, régions) et le détail fichier par fichier sont dans le résumé du lancement ; le rapport HTML, ligne par ligne, est dans l’artefact `couverture-html`.
 
-Dependabot (`.github/dependabot.yml`) propose le 1er de chaque mois, tôt le matin, une PR qui met à jour les actions des workflows, toutes ensemble, chaque version 7 jours après sa sortie (#186). Elle est en anglais et sans « Closes » : RELEASE la renomme en français à la fusion. Quand elle touche `build.yml`, un build d’essai `toutes` la vérifie, le matin. Les dépendances npm et cargo ne passent pas par lui : l’audit du lundi et les alertes Dependabot signalent leurs failles.
+Le workflow « Essai répété » (`.github/workflows/repeter.yml`) départage un essai instable : il le lance N fois sur GitHub (20 par défaut, 200 au plus), à la main, et le résumé du lancement donne le nombre d’échecs. Un essai du moteur se nomme en entier (`module::essai`) ; un essai des navigateurs, par son fichier ou `fichier:ligne`, dans Chromium ou WebKit :
 
-Une PR qui change ce que voient les agents le décrit pour eux, en une phrase simple, dans sa description. RELEASE la reprend dans le commit de fusion (ligne « Pour les agents : … »), puis rassemble ces lignes dans les [notes de version](CHANGELOG.md) à chaque version. Aucune PR ne modifie `CHANGELOG.md` : chaque fusion mettrait les suivantes en conflit.
+```bash
+gh workflow run repeter.yml --ref <branche> -f partie=moteur -f essai=<module::essai> -f fois=50
+```
+
+```bash
+gh workflow run repeter.yml --ref <branche> -f partie=navigateurs -f essai=<fichier:ligne> -f navigateur=webkit
+```
+
+Il tourne sous Linux. `-f systeme=mac-intel` le lance sur un Mac Intel, rare : l’organisation n’en a que 5 à la fois.
+
+Dependabot (`.github/dependabot.yml`) propose le 1er de chaque mois, tôt le matin, une PR qui met à jour les actions des workflows, toutes ensemble, chaque version 7 jours après sa sortie (#186). Elle est en anglais et sans « Closes » : DEVOPS la renomme en français et la fusionne. Quand elle touche `build.yml`, un build d’essai `toutes` la vérifie, le matin. Les dépendances npm et cargo ne passent pas par lui : l’audit du lundi et les alertes Dependabot signalent leurs failles.
 
 Ni nom de collègue, ni identifiant Matrix, ni nom de salon, ni secret dans le dépôt, les tickets ou les captures d’écran : le mode démo n’a que des données fictives.
+
+### Fusionner une PR
+
+Une PR se fusionne quand :
+
+- `cargo fmt` et `tsc` sont propres en local ;
+- « npm run verifier » (Linux) est vert sur la PR : c’est la seule vérification qui bloque. « Code de Windows (clippy) » ne fait qu’informer, comme les jobs macOS quand on les lance sur une branche : GitHub n’a que peu de Mac à la fois, et les attendre bloquait toutes les PR ;
+- elle n’est plus en conflit avec `main` ;
+- la relecture est faite, quand elle est requise : une dépendance nouvelle, du code qui traite des entrées venues d’ailleurs (liens, fichiers, HTML ou Markdown, contenu des notifications), les secrets, la signature ou les droits de la CI.
+
+La fusion passe par la fusion automatique de GitHub. Quand la PR est prête, son auteur l’active, en squash, avec pour titre « <titre de la PR> (#<N>) ». `main` exige « npm run verifier » vert : la PR se fusionne seule dès qu’il l’est.
+
+```bash
+gh pr merge <N> --auto --squash --subject "<titre de la PR> (#<N>)" --body "Closes #<ticket>…"
+```
+
+On ne surveille pas la CI : ni `gh pr checks --watch`, ni boucle. Le corps du commit de fusion porte :
+
+- « Closes #<ticket> » ;
+- « Pour les agents : … », une phrase simple et au vouvoiement, si les agents voient le changement. RELEASE rassemble ces lignes dans les [notes de version](CHANGELOG.md) à chaque version ;
+- « Pour le README : … », si le README doit changer : installation, plateformes, CI, façon de travailler.
+
+RELEASE ne relance pas les vérifications : il prépare les versions. Si un job de « Vérifications » échoue sur `main`, l’auteur de la fusion en cause le répare tout de suite, par un correctif ou un retour arrière, en PR.
+
+Le README n’a qu’un rédacteur, RELEASE. Les autres PR n’y touchent pas : elles disent ce qui doit y changer par la ligne « Pour le README », que RELEASE reprend au moins une fois par jour et avant chaque version. Seul RELEASE modifie aussi `CHANGELOG.md` et les numéros de version : chaque fusion mettrait les suivantes en conflit.
 
 ## Version mobile (iOS et Android)
 
@@ -224,6 +258,8 @@ npm run tauri ios build -- --debug --target aarch64-sim
 xcrun simctl install booted src-tauri/gen/apple/build/arm64-sim/Alpaga.app && xcrun simctl launch booted fr.gouv.social.alpaga
 ```
 
+GitHub fait aussi ces deux builds d’essai, depuis n’importe quelle branche, sans rien compiler en local : voir « [Construire les installateurs](#construire-les-installateurs) ».
+
 Les journaux Rust d’Android vont dans logcat : `adb logcat -s alpaga`.
 
 Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.json` et `src-tauri/tauri.android.conf.json` ; les ajouts à l’`Info.plist` d’iOS (langue française, pour que les menus et sélecteurs du système le soient aussi ; barre d’état qui suit l’apparence du téléphone ; autorisations appareil photo et photos pour la photo de profil), dans `src-tauri/Info.ios.plist` ; les projets Xcode et Android Studio générés, dans `src-tauri/gen/`. Le projet Android a été retouché à la main après `tauri android init` ; ne pas relancer `init` sans reporter ces retouches :
@@ -233,21 +269,61 @@ Les réglages propres à chaque plateforme sont dans `src-tauri/tauri.ios.conf.j
 - `SyncService.kt` : service de premier plan, démarré quand l’app quitte l’écran avec une session ouverte (#205) : la synchronisation continue en arrière-plan, même après un retrait des apps récentes, et signale les nouveaux messages, sans Firebase ; il affiche la notification permanente « Alpaga reste connecté » et poste les notifications de messages quand l’app n’a plus d’activité ;
 - `AndroidManifest.xml` et `res/xml/` : exclusion des sauvegardes et des transferts entre téléphones ; déclaration de `SyncService` (type `specialUse`) ;
 - `res/mipmap-*` et `res/drawable/` : icône adaptative (l’alpaga sur violet uni), avec sa couche monochrome pour les icônes à thème d’Android 13 et plus (#380) ;
+- `res/drawable-*dpi/ic_stat_alpaga.png` : petite icône des notifications, blanche sur transparent, tirée du logo monochrome du site ; `SyncService.kt` la prend pour ses deux notifications, et le moteur la donne à chaque notification du greffon (#389) ;
 - `res/values*/colors.xml` et `themes.xml` : fond de lancement blanc, ou `#161b24` en sombre, comme l’écran d’attente de la page.
 
 Le projet Xcode (`src-tauri/gen/apple/`) n’a que deux retouches après `tauri ios init` : l’icône pleine (`Assets.xcassets/AppIcon.appiconset`, l’alpaga sur violet uni, sans les marges de l’icône du bureau, enregistrée sans couche de transparence comme l’exige l’App Store) et l’écran de lancement : l’icône d’Alpaga au centre, sur fond blanc ou `#161b24` en sombre, comme l’écran d’attente de la page (`LaunchScreen.storyboard`, avec `LaunchIcon` et `LaunchBackground` dans `Assets.xcassets`).
 
 ### TestFlight
 
+Chaque build de TestFlight part aujourd’hui du Mac de l’utilisateur, envoyé par Xcode avec la signature automatique : ni `.p12` ni secret, seulement le compte Apple connecté dans Xcode. La voie de la CI existe, mais elle n’est pas en service (voir plus bas).
+
 Une fois pour toutes :
 
-- dans Xcode, Réglages, Comptes : se connecter avec un identifiant Apple membre de l’équipe « Fabrique numerique des ministeres sociaux » (76GBKHVK25). Le premier build crée alors l’identifiant `fr.gouv.social.alpaga`, le certificat « Apple Distribution » et le profil de l’app ;
+- dans Xcode, Réglages, Comptes : se connecter avec un identifiant Apple membre de l’équipe « Fabrique numerique des ministeres sociaux » (76GBKHVK25). Le premier envoi crée alors l’identifiant `fr.gouv.social.alpaga` et le profil de l’app. Xcode signe avec le certificat de distribution que garde Apple (« Cloud Managed Apple Distribution ») : aucune clé à exporter ;
 - dans App Store Connect, Apps, « + », Nouvelle app : iOS, identifiant de lot `fr.gouv.social.alpaga`. Créer l’app demande le rôle Admin ou Gestionnaire d’apps ;
-- les secrets de signature de la CI : voir « Une fois pour toutes : les secrets de signature », dans « Publier une version ».
+- l’identifiant `fr.gouv.social.alpaga` porte le groupe d’apps `group.fr.gouv.social.alpaga`, que déclare `alpaga_iOS.entitlements` : l’app y range sa base locale, pour l’extension de notification (#124).
 
-À chaque version, augmenter `bundleVersion` dans `src-tauri/tauri.ios.conf.json` : l’App Store refuse deux builds de même numéro. Le tag `v*` lance alors le job `ios` de `build.yml`, qui construit l’archive signée et l’envoie sur TestFlight. Rien ne se construit sur un Mac.
+Ces trois réglages sont faits. Reste, sur le Mac qui envoie, le fichier des options d’envoi, hors du dépôt :
 
-Le build apparaît dans App Store Connect, onglet TestFlight, après quelques minutes de traitement. Il faut alors répondre à la question sur le chiffrement : l’app chiffre les messages (Olm et Megolm, algorithmes standard).
+```bash
+mkdir -p ~/.alpaga && cat > ~/.alpaga/envoi-testflight.plist <<'FIN'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>destination</key>
+	<string>upload</string>
+	<key>teamID</key>
+	<string>76GBKHVK25</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+</dict>
+</plist>
+FIN
+```
+
+À chaque version, une fois le tag posé (voir « Publier une version », où monte aussi le numéro de build, `bundleVersion` dans `src-tauri/tauri.ios.conf.json` : l’App Store refuse deux builds de même numéro), construire l’archive depuis le commit du tag, en tête détachée (`git switch --detach v0.3.0`, par exemple). Il faut environ 7 minutes :
+
+```bash
+npm run tauri ios build -- --export-method app-store-connect
+```
+
+L’archive est dans `src-tauri/gen/apple/build/alpaga_iOS.xcarchive`, et l’app signée pour l’App Store dans `src-tauri/gen/apple/build/arm64/`. Avant l’envoi, `plutil -p src-tauri/gen/apple/build/DistributionSummary.plist` montre ce que porte cette app : la version (`versionNumber`), le numéro de build (`buildNumber`) et le groupe d’apps (`com.apple.security.application-groups`). Puis envoyer l’archive, en 2 minutes environ :
+
+```bash
+xcodebuild -exportArchive -archivePath src-tauri/gen/apple/build/alpaga_iOS.xcarchive -exportOptionsPlist ~/.alpaga/envoi-testflight.plist -exportPath src-tauri/gen/apple/build/envoi -allowProvisioningUpdates
+```
+
+L’envoi se termine par « Upload succeeded » puis « ** EXPORT SUCCEEDED ** ». « No Accounts » veut dire qu’aucun compte n’est connecté dans Xcode : s’y reconnecter (Réglages, Comptes), puis relancer l’envoi. Le build réécrit `src-tauri/gen/apple/alpaga_iOS/alpaga_iOS.entitlements` sans en changer le contenu, mais sans son commentaire : `git checkout src-tauri/gen/apple/alpaga_iOS/alpaga_iOS.entitlements` le rend.
+
+Le build apparaît dans App Store Connect, onglet TestFlight, après quelques minutes de traitement. Aucune question sur le chiffrement : depuis le build 2, `src-tauri/Info.ios.plist` déclare `ITSAppUsesNonExemptEncryption` à `false`, comme Element X ; l’app chiffre les messages avec des algorithmes standard (Olm et Megolm). Les notes du build (« What to Test ») sont écrites dans le ticket de l’envoi : les coller dans App Store Connect, sur le build.
+
+La voie de la CI n’est pas en service. Le tag `v*` lance le job `ios` de `build.yml`, qui signerait l’archive sans compte Xcode, avec un certificat `.p12` et un profil (signature manuelle), puis l’enverrait sur TestFlight avec une clé d’API App Store Connect. Ses six secrets ne sont pas posés (voir « Une fois pour toutes : les secrets de signature », dans « Publier une version ») : sur un tag, le job échoue dès le début, en nommant les secrets absents, sans retenir le brouillon des autres plateformes. Une fois les secrets posés, il enverra le build du tag suivant. Le relancer pour un tag dont le build est déjà parti du Mac échouerait : même numéro de build.
 
 Limites actuelles :
 
@@ -270,11 +346,28 @@ keytool demande le mot de passe de la clé. Le ranger ensuite dans le trousseau 
 security add-generic-password -s "Alpaga Android" -a signature -w
 ```
 
-À chaque version, le tag `v*` lance le job `android` de `build.yml`. Il construit l’APK des téléphones 64 bits (arm64-v8a), signé par cette clé, puis vérifie sa signature, sa version et son architecture (`outils/verifier-apk.sh`). Il donne l’empreinte SHA-256 du certificat (la même à chaque version) et celle du fichier. Le job `publication` joint l’APK à la version, sous le nom `Alpaga-Android.apk`, avec les installateurs Windows et Mac. Sans les secrets Android, ou si le job `android` échoue, la version part sans l’APK, avec un avertissement : un APK non signé n’est jamais publié.
+À chaque version, le tag `v*` lance le job `android` de `build.yml`. Il construit l’APK des téléphones 64 bits (arm64-v8a), signé par cette clé, puis vérifie sa signature, sa version et son architecture (`outils/verifier-apk.sh`). Il donne l’empreinte SHA-256 du certificat (la même à chaque version) et celle du fichier. Le job `publication` joint l’APK à la version, sous le nom `Alpaga-Android.apk`, avec les installateurs Windows et Mac. Sans les secrets Android, ou si le job `android` échoue, la version part sans l’APK, avec un avertissement : un APK non signé n’est jamais publié. Un build d’essai, lancé à la demande, est un APK de débogage : `outils/verifier-apk.sh --debogage` exige qu’il ne porte que la clé de débogage de Gradle, et il ne peut pas passer pour une version.
 
 ## Construire les installateurs
 
-Sur Mac :
+Les installateurs se construisent sur GitHub, par le workflow `build.yml` décrit plus bas. Pour essayer l’app depuis une branche, même une branche d’essai qu’on ne fusionne pas, lancer sa construction, puis télécharger l’artefact du lancement (`alpaga-windows`, `alpaga-macos`, `alpaga-linux`, `alpaga-android-debug` ou `alpaga-ios-simulateur`) :
+
+```bash
+gh workflow run build.yml --ref <branche> -f plateforme=<windows|macos|linux|android|ios|toutes>
+gh run download <id du lancement>
+```
+
+Pour les téléphones, ce sont des builds d’essai, gardés 7 jours : un APK de débogage pour l’émulateur Android, et l’app du simulateur de l’iPhone. Pour les installer :
+
+```bash
+gh run download <id du lancement> -n alpaga-android-debug && adb install -r Alpaga-Android-debug.apk
+```
+
+```bash
+gh run download <id du lancement> -n alpaga-ios-simulateur && unzip Alpaga-simulateur.zip && xcrun simctl install booted Alpaga.app && xcrun simctl launch booted fr.gouv.social.alpaga
+```
+
+Une construction sur un Mac ne sert qu’à ce que GitHub ne fait pas, comme une app signée par son propre certificat Apple Development :
 
 ```bash
 npm run tauri build -- --bundles app,dmg
@@ -290,7 +383,7 @@ APPLE_SIGNING_IDENTITY="Apple Development: Prénom Nom (ÉQUIPE)" npm run tauri 
 
 Un certificat « Apple Development » s’obtient avec un identifiant Apple, depuis Xcode (Réglages, Comptes, Gérer les certificats). Il ne sert qu’au développement : pour distribuer l’app, il faut un Developer ID et la notarisation.
 
-Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows, le `.dmg` universel pour Mac (Apple Silicon et Intel), le `.deb` et l’AppImage pour Linux (x86-64), ainsi que l’APK Android et l’app iPhone (voir « Version mobile »). Pour une version (tag `v*`), il construit tout. Sur demande, depuis l’onglet Actions (« Run workflow »), il construit `windows`, `macos`, `linux`, `android`, `ios` ou `toutes` ; Android et iPhone s’y construisent alors sans signature. Ni les PR ni les push sur `main` ne le lancent. Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Un build d’essai ne se lance que pour une PR qui change le job concerné. Pour `macos`, `ios` et `toutes`, il se lance le matin, avant 14 h UTC : l’après-midi, GitHub manque de Mac arm64, et un build `macos` en occupe un 45 à 54 minutes (#367). Les installateurs sont joints à l’exécution, onglet « Artifacts ». Le job `macos` vérifie le `.dmg` (`outils/verifier-dmg.sh`) : signature, deux architectures, version, macOS 11 au minimum. Le job `linux` construit sous Ubuntu 22.04, dont la glibc laisse l’AppImage tourner sur les distributions plus récentes, puis vérifie les paquets (`outils/verifier-linux.sh`) : version, architecture, lien de retour de la connexion déclaré dans le `.desktop`. Pour une version, le job `publication` dépose aussi les installateurs dans une version en brouillon de ce dépôt.
+Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS) pour Windows, le `.dmg` universel pour Mac (Apple Silicon et Intel), le `.deb` et l’AppImage pour Linux (x86-64), ainsi que l’APK Android et l’app iPhone (voir « Version mobile »). Pour une version (tag `v*`), il construit tout. Sur demande, depuis l’onglet Actions (« Run workflow »), il construit `windows`, `macos`, `linux`, `android`, `ios` ou `toutes` ; pour Android et l’iPhone, ce sont alors des builds d’essai : un APK de débogage, signé par la clé de débogage de Gradle, et l’app du simulateur (voir plus haut). Ni les PR ni les push sur `main` ne le lancent. Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Un build d’essai ne se lance que pour une PR qui change le job concerné. Pour `macos`, `ios` et `toutes`, il se lance le matin, avant 14 h UTC : l’après-midi, GitHub manque de Mac arm64, et un build `macos` en occupe un 45 à 54 minutes (#367). Les installateurs sont joints à l’exécution, onglet « Artifacts ». Le job `macos` vérifie le `.dmg` (`outils/verifier-dmg.sh`) : signature, deux architectures, version, macOS 11 au minimum. Le job `linux` construit sous Ubuntu 22.04, dont la glibc laisse l’AppImage tourner sur les distributions plus récentes, puis vérifie les paquets (`outils/verifier-linux.sh`) : version, architecture, lien de retour de la connexion déclaré dans le `.desktop`. Pour une version, le job `publication` dépose aussi les installateurs dans une version en brouillon de ce dépôt.
 
 Sur un tag, le job `macos` signe l’app Mac avec le certificat « Developer ID Application » de l’équipe 76GBKHVK25, puis Apple notarise l’app et le `.dmg`. macOS les ouvre alors sans avertissement, et le trousseau reconnaît chaque nouvelle version : il ne redemande plus l’accès à la session. Il faut pour cela les secrets `APPLE_CERTIFICATE` et `APPLE_CERTIFICATE_PASSWORD`, et la clé d’API App Store Connect de l’iPhone pour la notarisation (voir « Une fois pour toutes : les secrets de signature »). Le nom de l’identité de signature contient celui du titulaire du compte Apple : il est lu dans le certificat pendant le build, et masqué dans les journaux, qui sont publics.
 
@@ -336,7 +429,7 @@ base64 -i ~/.alpaga/signature-android.p12 | gh secret set ANDROID_KEYSTORE --env
 security find-generic-password -s "Alpaga Android" -a signature -w | gh secret set ANDROID_KEYSTORE_PASSWORD --env versions -R SocialGouv-OpenSource/alpaga
 ```
 
-Le certificat « Apple Distribution » et le profil durent un an, le certificat Developer ID cinq ans. Il faut les refaire à l’échéance, ou quand l’app gagne une capacité, par exemple les notifications push. Sans ces secrets, les jobs `ios` et `android` d’un tag échouent avec un message qui le dit. Le job `macos`, lui, continue avec un avertissement : l’app est signée ad hoc sans le certificat Developer ID, et n’est pas notarisée sans la clé d’API. La publication de Windows et de Mac ne dépend d’aucun de ces secrets.
+Le certificat « Apple Distribution » et le profil durent un an, le certificat Developer ID cinq ans. Il faut les refaire à l’échéance, ou quand l’app gagne une capacité, par exemple les notifications push. Sans ces secrets, les jobs `ios` et `android` d’un tag échouent avec un message qui le dit. Le job `macos`, lui, continue avec un avertissement : l’app est signée ad hoc sans le certificat Developer ID, et n’est pas notarisée sans la clé d’API. La publication de Windows et de Mac ne dépend d’aucun de ces secrets. Aujourd’hui, seuls les deux secrets Android sont posés : l’app Mac est signée ad hoc, sans notarisation, et le build de TestFlight part du Mac (voir [TestFlight](#testflight)).
 
 ### À chaque version
 
@@ -357,24 +450,30 @@ Par exemple, pour la version 0.2.0 :
    git log v0.1.1..HEAD --format=%b | grep '^Pour les agents'
    ```
 
-2. Committer et pousser sur `main`. Sur ce commit, passer la partie automatique de la [recette](docs/recette.md) :
+2. Committer et pousser sur `main`, par une PR (« Version X.Y.Z »), fusionnée comme les autres. Sur `main`, chaque fusion annule le job macOS en cours : sans pause des fusions, il n’irait pas au bout. La version se vérifie donc sur une branche `release/X.Y.Z`, posée sur le commit de cette PR, où rien ne l’annule :
 
    ```bash
-   npm run verifier
+   git push origin <commit>:refs/heads/release/0.2.0
+   gh workflow run checks.yml --ref release/0.2.0
+   ```
+
+   Ce lancement de « Vérifications » doit être vert, jobs macOS compris. Ce qui fusionne sur `main` entre-temps ira dans la version suivante. Reste la partie automatique de la [recette](docs/recette.md) : les audits des dépendances, qui ne compilent rien :
+
+   ```bash
    npm audit
    cargo audit --file src-tauri/Cargo.lock
    ```
 
-   Tout doit passer avant le tag, qui lance les builds de toutes les plateformes (de 45 à 60 minutes). `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag et le pousser :
+   Tout doit passer avant le tag, qui lance les builds de toutes les plateformes (de 45 à 60 minutes). `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag sur ce même commit, celui de `release/0.2.0`, et le pousser :
 
    ```bash
-   git tag v0.2.0
+   git tag v0.2.0 <commit>
    git push origin v0.2.0
    ```
 
    Le workflow vérifie d’abord que le tag correspond à la version de `src-tauri/tauri.conf.json` ; sinon, il s’arrête avant de construire.
 
-3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows`, `macos` et `linux` construisent les installateurs, `macos` et `linux` les vérifient, puis `publication` les dépose dans le brouillon. Le job `ios` envoie l’app sur TestFlight, où elle apparaît après quelques minutes de traitement. Le job `android` construit l’APK signé, que `publication` dépose aussi dans le brouillon. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent : un APK manquant, par exemple faute de secrets, s’ajoute ainsi au brouillon une fois les secrets créés.
+3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows`, `macos` et `linux` construisent les installateurs, `macos` et `linux` les vérifient, puis `publication` les dépose dans le brouillon. Le job `ios` échoue tant que ses secrets ne sont pas posés : le build de TestFlight part alors du Mac (voir [TestFlight](#testflight)). Le job `android` construit l’APK signé, que `publication` dépose aussi dans le brouillon. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent : un APK manquant, par exemple faute de secrets, s’ajoute ainsi au brouillon une fois les secrets créés.
 
 4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs et l’APK du brouillon, et le build de TestFlight : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
 
@@ -391,7 +490,10 @@ Détail du moteur, de l’interface et de la version mobile : [docs/architecture
 ```
 src/                      Interface (React + TypeScript)
   App.tsx                 Écrans selon l’état de session
-  components/             Barres, canal, fil, panneaux, fenêtres
+  App.css                 Règles des fenêtres étroites
+  styles.css              Variables (couleurs, thèmes) et styles communs
+  components/             Barres, canal, fil, panneaux, fenêtres, chacun avec sa feuille de style
+  components/index.css    Feuilles des composants, dans l’ordre de la cascade
   lib/store.ts            État de l’application et actions
   lib/tauri.ts            Pont vers le moteur Rust
   lib/demo.ts             Moteur de démonstration
@@ -408,7 +510,7 @@ src-tauri/src/            Moteur (Rust)
 - **Données locales.** La base locale (messages, clés de chiffrement, messages enregistrés) est chiffrée. Sa phrase de passe est aléatoire et rangée dans le trousseau du système, avec le jeton de session.
 - **Déconnexion.** Elle ferme la session sur le serveur et efface la base locale, le trousseau et ce que l’interface gardait du compte (sections repliées). Restent les réglages du poste : thème, dernier serveur choisi, filtre des fils. La liste des messages enregistrés reste dans les données du compte, avec les seuls identifiants des salons et des messages : elle revient à la connexion suivante, sur cet appareil ou un autre.
 - **Liens.** Les liens web s’ouvrent dans le navigateur du système, jamais dans l’application. Seuls les liens Tchap vers un canal ou une personne restent dans Alpaga, qui ouvre la conversation.
-- **Pièces jointes.** L’antivirus de Tchap analyse chaque image et chaque fichier reçus avant qu’Alpaga ne les télécharge, comme le client web : un fichier refusé n’est jamais téléchargé. Les images déchiffrées ne sont pas gardées en clair sur le disque.
+- **Pièces jointes.** L’antivirus de Tchap analyse chaque image et chaque fichier reçus avant qu’Alpaga ne les télécharge, comme le client web : un fichier refusé n’est jamais téléchargé. Les images déchiffrées ne sont pas gardées en clair sur le disque. Un fichier téléchargé va dans le dossier Téléchargements, sans jamais en écraser un autre. Un fichier envoyé reste en mémoire, jamais écrit sur le disque, et part chiffré dans un salon chiffré.
 - **Images.** L’interface n’affiche que les images servies par l’application elle-même (avatars et images des messages passés par le moteur, photos choisies sur l’ordinateur), plus le logo publié par Tchap dans l’aperçu de la signature mail. Une nouvelle photo de profil est recadrée et réduite sur l’ordinateur : seule l’image recadrée part vers Tchap.
 
 Pour signaler une faille, en privé : [SECURITY.md](SECURITY.md). Ce qu’Alpaga protège, contre qui, et comment : [docs/modele-de-menaces.md](docs/modele-de-menaces.md). Constats détaillés des revues de sécurité : [docs/securite.md](docs/securite.md). Données personnelles traitées, et où : [docs/donnees-personnelles.md](docs/donnees-personnelles.md).

@@ -3,12 +3,13 @@
 // Les références sont faites dans la CI, sur l'image macOS du job « Navigateurs sur
 // macOS » (#260) : ailleurs, même sur un autre Mac, les polices se rendent autrement et
 // toutes les captures différeraient. Hors de ce job, elles sont donc sautées.
-// L'horloge de la page est celle de Playwright.
-// Elle part de midi et s'arrête une fois la page chargée, dans la même minute :
-// « il y a 2 h » reste juste. Ensuite, les minuteries de la démo (la liste des fils
-// arrive 700 ms après l'avoir demandée) ne partent que quand l'essai fait passer le
-// temps. Il le fait passer largement, par petits pas : la démo a toujours tout fini
-// avant la capture, quelle que soit la vitesse de la machine. Les animations sont
+// L'horloge de la page est celle de Playwright. Elle part de midi et s'arrête aussitôt
+// à midi 10 s, avant même le chargement de la page : « il y a 2 h » reste juste, et
+// l'heure ne dépend pas de la durée du chargement, qui dépasse 10 s sur un Mac lent.
+// Les minuteries de la page et de la démo (la liste des fils arrive 700 ms après
+// l'avoir demandée) ne partent donc que quand l'essai fait passer le temps. Il le fait
+// passer largement, par petits pas : la démo a toujours tout fini avant la capture,
+// quelle que soit la vitesse de la machine. Les animations sont
 // arrêtées et le curseur de saisie caché, comme le fait toHaveScreenshot par défaut.
 //
 // Le chemin d'une capture ne garde que le projet et son nom (`playwright.config.ts`) :
@@ -24,8 +25,9 @@ import { expect, test } from "./outils";
 /** Midi, après le dernier message de la démo (11 h 32). */
 const MIDI = new Date("2026-12-14T12:00:00+01:00");
 /**
- * L'horloge s'arrête là, puis chaque `attendreLaDemo` l'avance de 5 s : les durées
- * affichées (« il y a 40 min ») ne changent pas tant qu'elle reste dans la minute.
+ * L'horloge s'arrête là dès son installation, puis chaque `attendreLaDemo` l'avance de
+ * 5 s : les durées affichées (« il y a 40 min ») ne changent pas tant qu'elle reste dans
+ * la minute.
  */
 const ARRET = new Date(MIDI.getTime() + 10_000);
 
@@ -55,9 +57,12 @@ export async function attendreLaDemo(page: Page) {
 /** Ouvre la démo à midi, dans le thème donné, réglé comme sur le système. */
 export async function ouvrirPourCapture(page: Page, depart: string, theme: "light" | "dark") {
   await page.clock.install({ time: MIDI });
+  // Avant le chargement : après, sur un Mac lent, l'horloge aurait déjà passé l'arrêt
+  // (« Cannot fast-forward to the past »). Playwright garde l'arrêt pour la page ouverte
+  // ensuite, et attendreLaDemo fait partir les minuteries du chargement.
+  await page.clock.pauseAt(ARRET);
   await page.emulateMedia({ colorScheme: theme });
   await page.goto(depart);
-  await page.clock.pauseAt(ARRET);
   await attendreLaDemo(page);
   await expect(page.getByRole("log", { name: "Messages qui arrivent" })).toBeAttached();
 }

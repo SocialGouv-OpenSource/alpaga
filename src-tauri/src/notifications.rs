@@ -3,6 +3,8 @@
 //! attente ; icône près de l'horloge (Windows) ou dans la barre des menus (Mac)
 //! pour rouvrir ou quitter Alpaga, qui reste ouvert fenêtre fermée.
 
+#[cfg(target_os = "android")]
+use std::sync::atomic::AtomicI32;
 use std::{
     collections::{HashSet, VecDeque},
     path::PathBuf,
@@ -25,7 +27,7 @@ use matrix_sdk::{
                 message::{MessageType, Relation},
             },
         },
-        push::Action,
+        push::{Action, PredefinedOverrideRuleId, RuleKind},
         serde::Raw,
     },
     sync::Notification,
@@ -41,7 +43,10 @@ use tauri_plugin_notification::NotificationExt;
 
 #[cfg(desktop)]
 use crate::icons;
+use crate::matrix::room_mentions;
 use crate::model::{NotifyMode, RoomsUpdate};
+// Caractères invisibles et contrôles du sens d'écriture : une seule liste (#448).
+use crate::texte::{invisible, is_direction_control};
 
 #[cfg(desktop)]
 const TRAY: &str = "main";
@@ -53,6 +58,14 @@ const MAX_AGE_MS: u64 = 10 * 60_000;
 const CATCH_UP_MAX_MS: u64 = 24 * 60 * 60_000;
 /// Les invitations reçues pendant la première synchronisation sont anciennes.
 const INVITE_GRACE: Duration = Duration::from_secs(15);
+/// Android : une notification n'est retirée que d'après une liste des salons
+/// calculée au moins ce temps après son affichage (#491). Une liste plus
+/// ancienne peut dater d'avant le message, et dire lu un salon qui ne l'est
+/// plus. Le moteur recalcule la liste une fois ce temps passé (`matrix.rs`).
+pub const SETTLE: Duration = Duration::from_secs(2);
+/// Android ne garde pas plus de notifications affichées par app.
+#[cfg(any(target_os = "android", test))]
+const MAX_DISPLAYED: usize = 50;
 
 #[cfg(target_os = "macos")]
 const SOUND: &str = "NSUserNotificationDefaultSoundName";
@@ -112,6 +125,90 @@ struct Saved {
     /// iPhone : heure (ms) jusqu'à laquelle les messages ont été vus ou signalés,
     /// pour ne rien signaler deux fois d'un réveil en arrière-plan à l'autre.
     seen_until: u64,
+    /// Android : notifications de messages encore affichées, pour les retirer
+    /// quand leur salon est lu, même après un redémarrage d'Alpaga (#491).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    displayed: Vec<Displayed>,
+}
+
+/// Android : une notification de message affichée. Son numéro chez Android et
+/// son salon ; ni texte ni auteur.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Displayed {
+    room: String,
+    id: i32,
+}
+
+/// Android : les notifications de messages encore affichées (#491). Le lanceur
+/// du téléphone tire sa pastille d'elles : elles sont retirées quand leur salon
+/// est lu, sur ce téléphone ou ailleurs.
+#[cfg(any(target_os = "android", test))]
+#[derive(Default)]
+struct Shown {
+    /// De la plus ancienne à la plus récente, avec le moment de l'affichage.
+    /// `None` : affichée avant ce lancement d'Alpaga.
+    list: VecDeque<(Displayed, Option<Instant>)>,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl Shown {
+    /// Celles qu'un lancement précédent a laissées affichées.
+    fn restore(saved: &[Displayed]) -> Self {
+        Self { list: saved.iter().map(|shown| (shown.clone(), None)).collect() }
+    }
+
+    fn add(&mut self, room: &str, id: i32, now: Instant) {
+        // Au-delà, Android a déjà retiré les plus anciennes.
+        while self.list.len() >= MAX_DISPLAYED {
+            self.list.pop_front();
+        }
+        self.list.push_back((Displayed { room: room.to_owned(), id }, Some(now)));
+    }
+
+    /// Les notifications à retirer : celles des salons que cette liste montre
+    /// lus (ni non-lu, ni mention, ni invitation en attente). Un salon absent
+    /// de la liste garde les siennes : la liste peut être encore incomplète.
+    /// `built` : le moment où le calcul de la liste a commencé ; elle ne dit
+    /// rien d'une notification affichée moins de [`SETTLE`] avant.
+    fn read(&mut self, update: &RoomsUpdate, built: Instant) -> Vec<i32> {
+        if self.list.is_empty() {
+            return Vec::new();
+        }
+        let read: HashSet<&str> = update
+            .channels
+            .iter()
+            .filter(|channel| !(channel.invited || channel.unread || channel.mentions > 0))
+            .map(|channel| channel.id.as_str())
+            .collect();
+        let mut removed = Vec::new();
+        self.list.retain(|(shown, posted)| {
+            let settled = posted.is_none_or(|posted| built >= posted + SETTLE);
+            let gone = settled && read.contains(shown.room.as_str());
+            if gone {
+                removed.push(shown.id);
+            }
+            !gone
+        });
+        removed
+    }
+
+    /// Fin de session : toutes.
+    fn clear(&mut self) -> Vec<i32> {
+        self.list.drain(..).map(|(shown, _)| shown.id).collect()
+    }
+
+    fn saved(&self) -> Vec<Displayed> {
+        self.list.iter().map(|(shown, _)| shown.clone()).collect()
+    }
+}
+
+/// Android : numéro de la première notification de ce lancement. Il suit
+/// l'heure, pour ne pas reprendre celui d'une notification qu'un lancement
+/// précédent a laissée affichée, et reste loin de celui du service
+/// (`SyncService.NOTIFICATION_ID`).
+#[cfg(any(target_os = "android", test))]
+fn first_id(now_ms: u64) -> i32 {
+    1_000_000 + i32::try_from(now_ms / 1000 % 1_000_000_000).unwrap_or(0)
 }
 
 struct Session {
@@ -119,6 +216,47 @@ struct Session {
     started_ms: u64,
     /// Salons connus au lancement : leurs invitations ne sont pas nouvelles.
     known: HashSet<String>,
+}
+
+/// Pastille de l'app : les derniers non-lus de la liste des salons (#358), ce
+/// qui a été envoyé au fil principal, et si une session peut encore la
+/// changer (#372).
+#[derive(Default)]
+struct BadgeState {
+    unread: Unread,
+    shown: Option<Badge>,
+    /// Hors session, un compte en retard, parti avant la fin de la session,
+    /// ne réaffiche pas la pastille remise à zéro.
+    open: bool,
+}
+
+impl BadgeState {
+    /// La pastille à montrer pour ces non-lus, avec la précédente : aucune si
+    /// rien ne change, ou si les non-lus arrivent hors session.
+    fn set(&mut self, unread: Unread, counts: BadgeCount) -> Option<(Badge, Option<Badge>)> {
+        if !self.open {
+            return None;
+        }
+        self.unread = unread;
+        self.show(badge(unread, counts))
+    }
+
+    /// Le réglage a changé : la pastille des mêmes non-lus.
+    fn refresh(&mut self, counts: BadgeCount) -> Option<(Badge, Option<Badge>)> {
+        self.show(badge(self.unread, counts))
+    }
+
+    /// Fin de session : plus rien, fermée aux non-lus en retard.
+    fn close(&mut self) -> Option<(Badge, Option<Badge>)> {
+        self.open = false;
+        self.unread = Unread::default();
+        self.show(Badge::Nothing)
+    }
+
+    fn show(&mut self, badge: Badge) -> Option<(Badge, Option<Badge>)> {
+        let previous = self.shown.replace(badge);
+        (previous != Some(badge)).then_some((badge, previous))
+    }
 }
 
 /// Ce que dit un message, pour sa bannière.
@@ -139,17 +277,23 @@ pub struct Alerts {
     active_room: Mutex<Option<String>>,
     /// Derniers événements signalés : le SDK peut revoir un même événement.
     seen: Mutex<VecDeque<String>>,
-    /// Non-lus d'après la dernière liste des salons, et ce que la pastille montre.
-    unread: Mutex<Unread>,
-    badge: Mutex<Option<Badge>>,
+    /// Non-lus d'après la dernière liste des salons, pastille montrée et
+    /// session ouverte, sous un seul verrou (#358, #372).
+    badge: Mutex<BadgeState>,
     /// iPhone : réveil en arrière-plan en cours (`refresh.rs`).
     catching_up: AtomicBool,
+    /// Android : notifications de messages encore affichées (#491).
+    #[cfg(target_os = "android")]
+    shown: Mutex<Shown>,
+    /// Android : numéro de la prochaine notification.
+    #[cfg(target_os = "android")]
+    next_id: AtomicI32,
 }
 
 impl Alerts {
     pub fn new(app: AppHandle) -> Self {
         let path = app.path().app_config_dir().ok().map(|dir| dir.join("preferences.json"));
-        let saved = path
+        let saved: Saved = path
             .as_ref()
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -157,12 +301,15 @@ impl Alerts {
         Self {
             app,
             path,
+            #[cfg(target_os = "android")]
+            shown: Mutex::new(Shown::restore(&saved.displayed)),
+            #[cfg(target_os = "android")]
+            next_id: AtomicI32::new(first_id(now_ms())),
             saved: Mutex::new(saved),
             session: Mutex::new(None),
             active_room: Mutex::new(None),
             seen: Mutex::new(VecDeque::new()),
-            unread: Mutex::new(Unread::default()),
-            badge: Mutex::new(None),
+            badge: Mutex::new(BadgeState::default()),
             catching_up: AtomicBool::new(false),
         }
     }
@@ -174,9 +321,11 @@ impl Alerts {
     pub fn set_prefs(&self, prefs: NotificationPrefs) {
         self.saved.lock().unwrap().notifications = prefs;
         self.save();
-        // La pastille suit aussitôt ce qu'elle doit compter.
-        let unread = *self.unread.lock().unwrap();
-        self.apply_badge(unread);
+        // La pastille suit aussitôt ce qu'elle doit compter, sous le même
+        // verrou que les comptes de la liste.
+        let mut badge = self.badge.lock().unwrap();
+        let change = badge.refresh(prefs.badge);
+        self.send_badge(change);
     }
 
     fn save(&self) {
@@ -201,6 +350,7 @@ impl Alerts {
     /// Début d'une synchronisation : ce qui la précède n'est pas signalé.
     pub fn session_started(&self, known: HashSet<String>) {
         *self.session.lock().unwrap() = Some(Session { started: Instant::now(), started_ms: now_ms(), known });
+        self.badge.lock().unwrap().open = true;
         // Téléphone : les bannières demandent l'accord de la personne, une fois.
         // L'appel attend sa réponse : posé à part, il ne retarde pas la
         // synchronisation, qui démarre juste après.
@@ -243,7 +393,59 @@ impl Alerts {
         *self.session.lock().unwrap() = None;
         *self.active_room.lock().unwrap() = None;
         self.seen.lock().unwrap().clear();
-        self.set_badge(Unread::default());
+        // Verrou tenu jusqu'à l'envoi, comme dans `set_badge` : la remise à
+        // zéro part la dernière, et un compte encore en route n'y change plus
+        // rien (#372).
+        let mut badge = self.badge.lock().unwrap();
+        let change = badge.close();
+        self.send_badge(change);
+        drop(badge);
+        // Android : les notifications de la session ne restent pas affichées,
+        // et la pastille du lanceur part avec elles (#491).
+        #[cfg(target_os = "android")]
+        {
+            let mut shown = self.shown.lock().unwrap();
+            let all = shown.clear();
+            self.forget(&shown, &all);
+        }
+    }
+
+    /// Android : la liste des salons vient d'être calculée. Les notifications
+    /// encore affichées des salons qu'elle montre lus sont retirées (#491) :
+    /// le lanceur du téléphone tire sa pastille d'elles. `built` : le moment où
+    /// le calcul a commencé.
+    #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+    pub fn rooms_listed(&self, update: &RoomsUpdate, built: Instant) {
+        #[cfg(target_os = "android")]
+        {
+            let mut shown = self.shown.lock().unwrap();
+            let read = shown.read(update, built);
+            self.forget(&shown, &read);
+        }
+    }
+
+    /// Android : cette notification est affichée pour ce salon.
+    #[cfg(target_os = "android")]
+    fn displayed(&self, room_id: Option<&str>, id: i32) {
+        let Some(room_id) = room_id else { return };
+        let mut shown = self.shown.lock().unwrap();
+        shown.add(room_id, id, Instant::now());
+        self.saved.lock().unwrap().displayed = shown.saved();
+        drop(shown);
+        self.save();
+    }
+
+    /// Android : retire ces notifications de l'écran, et de ce qui est gardé.
+    #[cfg(target_os = "android")]
+    fn forget(&self, shown: &Shown, ids: &[i32]) {
+        if ids.is_empty() {
+            return;
+        }
+        self.saved.lock().unwrap().displayed = shown.saved();
+        self.save();
+        if let Err(e) = android::cancel(ids) {
+            tracing::warn!("notifications lues non retirées : {e}");
+        }
     }
 
     /// Un clic sur une bannière ramène Alpaga et ouvre le canal concerné.
@@ -264,43 +466,44 @@ impl Alerts {
     }
 
     /// Notification calculée par le SDK selon les règles du compte (mentions,
-    /// mots-clés, salons en sourdine…) : bannière ou simple pastille.
-    pub async fn on_notification(&self, notification: Notification, room: Room) {
+    /// mots-clés, salons en sourdine…) : bannière ou simple pastille. Vrai si
+    /// une bannière a été demandée au système.
+    pub async fn on_notification(&self, notification: Notification, room: Room) -> bool {
         if !self.prefs().enabled {
-            return;
+            return false;
         }
         let room_id = room.room_id().to_string();
         let highlight = notification.actions.iter().any(Action::is_highlight);
         let targets = room.direct_targets().len();
         let (title, body) = match &notification.event {
             RawAnySyncOrStrippedTimelineEvent::Sync(raw) => {
-                let Ok(event) = raw.deserialize() else { return };
+                let Ok(event) = raw.deserialize() else { return false };
                 if event.sender() == room.own_user_id() || !self.fresh(event.origin_server_ts().0.into()) {
-                    return;
+                    return false;
                 }
-                let Some(what) = describe(&event) else { return };
+                let Some(what) = describe(&event) else { return false };
                 if !wants_banner(&notification.actions, &room, raw).await {
-                    return;
+                    return false;
                 }
                 if self.on_screen(&room_id) || !self.first_time(event.event_id().as_str()) {
-                    return;
+                    return false;
                 }
                 // Réveil en arrière-plan : rien pour un canal déjà lu ailleurs.
                 let read = room.unread_notification_counts().notification_count == 0;
                 if self.catching_up.load(Ordering::Relaxed) && read {
-                    return;
+                    return false;
                 }
                 let sender = member_name(&room, event.sender()).await;
                 compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
             }
             RawAnySyncOrStrippedTimelineEvent::Stripped(raw) => {
-                let Ok(AnyStrippedStateEvent::RoomMember(member)) = raw.deserialize() else { return };
+                let Ok(AnyStrippedStateEvent::RoomMember(member)) = raw.deserialize() else { return false };
                 if member.content.membership != MembershipState::Invite
                     || member.state_key.as_str() != room.own_user_id().as_str()
                     || !self.new_invite(&room_id)
                     || !self.first_time(&format!("invite {room_id}"))
                 {
-                    return;
+                    return false;
                 }
                 let inviter = member_name(&room, &member.sender).await;
                 let direct = member.content.is_direct == Some(true);
@@ -311,6 +514,7 @@ impl Alerts {
         };
         tracing::debug!(%room_id, highlight, direct = targets > 0, "bannière");
         self.show(&title, &body, Some(&room_id), self.prefs().sound);
+        true
     }
 
     fn fresh(&self, ts: u64) -> bool {
@@ -358,20 +562,37 @@ impl Alerts {
             return;
         }
         let mut builder = self.app.notification().builder().title(title).body(body);
+        // Android : la petite icône d'Alpaga (#389), dans res/drawable-*. Le greffon
+        // ne se règle pas dans la configuration de Tauri ; sans elle, c'est le « i »
+        // d'Android. Son numéro est choisi ici, pour la retirer quand son salon
+        // est lu (#491).
+        #[cfg(target_os = "android")]
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        #[cfg(target_os = "android")]
+        {
+            builder = builder.icon("ic_stat_alpaga").id(id);
+        }
         if let Some(room_id) = room_id {
             builder = builder.extra("roomId", room_id);
         }
         if sound {
             builder = builder.sound(SOUND);
         }
-        if let Err(e) = builder.show() {
-            // Android : sans activité, après un retrait des apps récentes
-            // (#205), le module ne peut rien afficher ; Kotlin prend le relais.
-            #[cfg(target_os = "android")]
-            if android::show(title, body).is_ok() {
-                return;
+        match builder.show() {
+            Ok(()) => {
+                #[cfg(target_os = "android")]
+                self.displayed(room_id, id);
             }
-            tracing::warn!("notification impossible : {e}");
+            Err(e) => {
+                // Android : sans activité, après un retrait des apps récentes
+                // (#205), le module ne peut rien afficher ; Kotlin prend le relais.
+                #[cfg(target_os = "android")]
+                if android::show(id, title, body).is_ok() {
+                    self.displayed(room_id, id);
+                    return;
+                }
+                tracing::warn!("notification impossible : {e}");
+            }
         }
         // Windows : le bouton de la barre des tâches clignote jusqu'au retour.
         #[cfg(windows)]
@@ -412,22 +633,30 @@ impl Alerts {
     /// notification (Linux) y attend sinon sa réponse, et l'appelant restait
     /// bloqué tant que le fil principal était occupé.
     pub fn set_badge(&self, unread: Unread) {
-        *self.unread.lock().unwrap() = unread;
-        self.apply_badge(unread);
+        // Verrou tenu jusqu'à l'envoi : les pastilles partent vers le fil
+        // principal dans l'ordre où elles sont décidées (#372).
+        let counts = self.prefs().badge;
+        let mut badge = self.badge.lock().unwrap();
+        let change = badge.set(unread, counts);
+        self.send_badge(change);
     }
 
-    // Téléphone : aucune pastille après le `return`.
-    #[cfg_attr(mobile, allow(clippy::needless_return))]
-    fn apply_badge(&self, unread: Unread) {
-        let badge = badge(unread, self.prefs().badge);
-        let previous = self.badge.lock().unwrap().replace(badge);
-        if previous == Some(badge) {
-            return;
-        }
+    /// Envoie une pastille au fil principal, sans l'attendre. iPhone : le
+    /// nombre sur l'icône de l'app, posé par iOS (#491). Android n'a pas de
+    /// nombre à poser : son lanceur tire sa pastille des notifications
+    /// affichées.
+    #[cfg_attr(target_os = "android", allow(unused_variables))]
+    fn send_badge(&self, change: Option<(Badge, Option<Badge>)>) {
         #[cfg(desktop)]
         {
-            let app = self.app.clone();
-            let _ = self.app.run_on_main_thread(move || show_badge(&app, badge, previous));
+            if let Some((badge, previous)) = change {
+                let app = self.app.clone();
+                let _ = self.app.run_on_main_thread(move || show_badge(&app, badge, previous));
+            }
+        }
+        #[cfg(target_os = "ios")]
+        if let Some((badge, _)) = change {
+            ios::set_badge(badge.number());
         }
     }
 }
@@ -555,7 +784,8 @@ fn tray_icon(app: &AppHandle) -> tauri::image::Image<'static> {
 /// Non-lus d'après la liste des salons, pour la pastille de l'app (#358).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Unread {
-    /// Les mentions, plus les messages privés en attente ([`badge_count`]).
+    /// Les mentions, plus les messages des conversations privées en attente
+    /// ([`badge_count`]).
     pub mentions: u32,
     /// Messages non lus de tous les salons, hors fils : la somme des
     /// `unread_count` (#366).
@@ -577,9 +807,20 @@ pub enum Badge {
     Dot,
 }
 
+impl Badge {
+    /// iPhone : l'icône de l'app ne montre qu'un nombre, pas de point (#491).
+    #[cfg(any(target_os = "ios", test))]
+    fn number(self) -> u32 {
+        match self {
+            Badge::Count(count) => count,
+            Badge::Dot | Badge::Nothing => 0,
+        }
+    }
+}
+
 /// La pastille : le nombre des mentions et des messages privés ; sans eux,
 /// un point s'il reste d'autres messages non lus et que le réglage compte
-/// tous les non-lus.
+/// tous les non-lus. L'iPhone n'en garde que le nombre ([`Badge::number`]).
 pub fn badge(unread: Unread, counts: BadgeCount) -> Badge {
     match (unread.mentions, counts) {
         (0, BadgeCount::All) if unread.messages > 0 => Badge::Dot,
@@ -588,23 +829,31 @@ pub fn badge(unread: Unread, counts: BadgeCount) -> Badge {
     }
 }
 
-/// Nombre de la pastille : les mentions, plus les messages privés en attente,
-/// selon le réglage de chaque canal : un canal réglé sur « tous les messages »
-/// compte comme un message privé, une conversation réglée sur les mentions
-/// comme un canal. Un canal coupé ne compte pas (le moteur n'y voit ni non-lu
-/// ni mention).
+/// Nombre de la pastille : les mentions, plus les messages non lus des
+/// conversations privées, où chaque message compte comme une mention (#491).
+/// C'est la somme de ce qui est rouge dans la liste des salons. Un canal
+/// réglé sur « tous les messages » reste un canal : il compte pour ses
+/// mentions. Une conversation réglée sur les mentions compte comme un canal.
+/// Un canal coupé ne compte pas (le moteur n'y voit ni non-lu ni mention).
+/// Une conversation où seule une réponse de fil est non lue compte pour un :
+/// un message attend, et le SDK ne compte pas les réponses des fils (#366).
+/// Une conversation seulement marquée non lue ne compte pas : la liste lui
+/// donne un point, sans nombre.
+///
+/// La liste des salons montre le même nombre, salon par salon
+/// (`mentionCount`, dans `src/lib/unread.ts`) : les deux règles vont ensemble.
 pub fn badge_count(update: &RoomsUpdate) -> u32 {
     let total: u64 = update
         .channels
         .iter()
         .map(|channel| {
             let every_message = match channel.notify {
-                Some(NotifyMode::All) => true,
                 Some(NotifyMode::Mentions | NotifyMode::Mute) => false,
-                None => channel.kind == "dm" || channel.kind == "group",
+                Some(NotifyMode::All) | None => channel.kind == "dm" || channel.kind == "group",
             };
             if every_message && (channel.unread || channel.mentions > 0) {
-                channel.mentions.max(1)
+                let thread_reply = u64::from(!channel.unread_threads.is_empty());
+                channel.mentions.max(channel.unread_count).max(thread_reply)
             } else {
                 channel.mentions
             }
@@ -627,10 +876,34 @@ pub(crate) async fn wants_banner(actions: &[Action], room: &Room, event: &Raw<An
 /// La règle qui a déclenché la notification a-t-elle été posée par la
 /// personne (mot-clé, canal réglé sur « tous les messages ») plutôt que par
 /// les réglages par défaut de Tchap ?
+///
+/// Un @room ignoré dans ce canal (#500) est pris par une règle d'Alpaga, que
+/// la personne n'a pas posée pour être prévenue : le message vaut alors ce
+/// qu'il vaudrait sans @room.
 async fn chosen_by_user(room: &Room, event: &Raw<AnySyncTimelineEvent>) -> bool {
     let Ok(Some(context)) = room.push_condition_room_ctx().await else { return false };
-    let Ok(rules) = room.client().account().push_rules().await else { return false };
-    rules.get_match(event, &context).await.is_some_and(|rule| !rule.is_server_default())
+    let Ok(mut rules) = room.client().account().push_rules().await else { return false };
+    let Some(rule) = rules.get_match(event, &context).await else { return false };
+    if !room_mentions::is_quiet_rule(rule.rule_id()) {
+        return !rule.is_server_default();
+    }
+    let quiet = rule.rule_id().to_owned();
+    for id in [quiet.as_str(), PredefinedOverrideRuleId::IsRoomMention.as_str()] {
+        let _ = rules.set_enabled(RuleKind::Override, id, false);
+    }
+    rules.get_match(event, &context).await.is_some_and(|rule| {
+        rule.triggers_notification()
+            && (!rule.is_server_default()
+                || rule.actions().iter().any(|action| action.is_highlight() || action.sound().is_some()))
+    })
+}
+
+/// Cet événement peut-il avoir sa bannière ? Jamais un événement du canal
+/// (arrivée, départ, nom, sujet, droits…), même si une règle du compte le
+/// fait notifier (#500). Pour `matrix/channel_events_tests.rs`.
+#[cfg(test)]
+pub(crate) fn can_announce(event: &AnySyncTimelineEvent) -> bool {
+    describe(event).is_some()
 }
 
 fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
@@ -673,12 +946,6 @@ fn clean(body: &str) -> String {
     if text.chars().count() > 200 { format!("{}…", text.chars().take(199).collect::<String>()) } else { text }
 }
 
-/// Caractère qui marque, force ou isole le sens d'écriture : U+061C, U+200E,
-/// U+200F, U+202A à U+202E et U+2066 à U+2069 (#334).
-fn is_direction_control(c: char) -> bool {
-    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-}
-
 /// Le texte sans ses caractères de contrôle du sens d'écriture. Une
 /// notification du système ne sait pas isoler un morceau de son texte : venus
 /// d'un nom, d'un salon ou d'un message, ces caractères y mettraient le reste
@@ -713,11 +980,39 @@ fn compose_invite(inviter: &str, room: &str, direct: bool, space: bool) -> (Stri
     (without_direction_controls(title), without_direction_controls(&body))
 }
 
-/// Un nom qu'on peut lire : il lui reste un caractère visible, une fois ôtés
-/// les contrôles du sens d'écriture et les espaces. Fait seulement de ces
-/// caractères, un nom laisserait la bannière sans dire qui écrit, ni où.
+/// Un nom qu'on peut lire : il lui reste un caractère visible (#342, #381).
+/// Fait seulement de caractères invisibles, un nom laisserait une rangée, un
+/// en-tête ou une bannière sans dire qui écrit, ni où, et un autre compte
+/// pourrait s'en servir pour se cacher.
 pub(crate) fn readable(name: &str) -> bool {
-    !without_direction_controls(name).trim().is_empty()
+    name.chars().any(|c| !invisible(c))
+}
+
+/// Libellés neutres d'un lieu sans nom lisible (#381).
+pub(crate) const UNNAMED_CHANNEL: &str = "Canal sans nom";
+pub(crate) const UNNAMED_DIRECT: &str = "Conversation sans nom";
+pub(crate) const UNNAMED_TEAM: &str = "Équipe sans nom";
+
+/// Le nom, s'il a un caractère visible ; sinon le libellé neutre donné.
+pub(crate) fn named(name: String, unnamed: &str) -> String {
+    if readable(&name) { name } else { unnamed.to_owned() }
+}
+
+/// Le nom d'un salon, s'il a un caractère visible. Sinon : pour un message
+/// direct à deux (`direct`, les personnes visées), le nom de l'autre personne,
+/// tiré de son identifiant (#436) ; pour une conversation de groupe, une équipe
+/// ou un canal, un libellé neutre (#381). La liste des salons, l'en-tête et les
+/// bannières disent ainsi la même chose.
+pub(crate) fn room_label(name: String, space: bool, direct: &[String]) -> String {
+    if readable(&name) {
+        return name;
+    }
+    match direct {
+        [peer] => crate::matrix::person_name(None, peer),
+        [] if space => UNNAMED_TEAM.to_owned(),
+        [] => UNNAMED_CHANNEL.to_owned(),
+        _ => UNNAMED_DIRECT.to_owned(),
+    }
 }
 
 /// Nom de l'auteur dans la bannière : son nom dans le salon, sinon celui tiré
@@ -727,19 +1022,11 @@ async fn member_name(room: &Room, user_id: &UserId) -> String {
     crate::matrix::person_name(member.as_ref().and_then(|member| member.display_name()), user_id.as_str())
 }
 
-/// Nom du salon dans la bannière.
+/// Nom du salon dans la bannière, comme dans la liste des salons.
 async fn room_name(room: &Room) -> String {
     let name = room.display_name().await.map(|name| name.to_string()).unwrap_or_else(|_| "Alpaga".to_owned());
-    place_name(name, room.is_space())
-}
-
-/// Le nom d'un canal ou d'une équipe ; sans rien de lisible, un libellé neutre.
-fn place_name(name: String, space: bool) -> String {
-    match (readable(&name), space) {
-        (true, _) => name,
-        (false, true) => "Équipe sans nom".to_owned(),
-        (false, false) => "Canal sans nom".to_owned(),
-    }
+    let direct: Vec<String> = room.direct_targets().iter().map(|target| target.as_str().to_owned()).collect();
+    room_label(name, room.is_space(), &direct)
 }
 
 fn now_ms() -> u64 {
@@ -782,6 +1069,7 @@ mod tests {
             favourite: false,
             low_priority: false,
             notify,
+            ignore_room_mention: false,
             invited: false,
             order: 0,
             section: None,
@@ -793,19 +1081,204 @@ mod tests {
         badge_count(&RoomsUpdate { channels, ..RoomsUpdate::default() })
     }
 
+    /// Un salon de la liste, lu ou non, sous cet identifiant.
+    fn room(id: &str, unread: bool, mentions: u64) -> Channel {
+        Channel { id: id.to_owned(), ..channel("team", unread, mentions, None) }
+    }
+
+    fn listed(channels: Vec<Channel>) -> RoomsUpdate {
+        RoomsUpdate { channels, ..RoomsUpdate::default() }
+    }
+
+    fn ids(shown: &Shown) -> Vec<i32> {
+        shown.saved().into_iter().map(|shown| shown.id).collect()
+    }
+
+    /// Android (#491) : les notifications d'un salon lu sont retirées, celles
+    /// d'un salon qui a encore du non-lu restent.
+    #[test]
+    fn notifications_retirees_quand_le_salon_est_lu() {
+        let posted = Instant::now();
+        let later = posted + SETTLE;
+        let mut shown = Shown::default();
+        shown.add("!lu:localhost", 1, posted);
+        shown.add("!non-lu:localhost", 2, posted);
+        shown.add("!lu:localhost", 3, posted);
+        shown.add("!mention:localhost", 4, posted);
+        shown.add("!invitation:localhost", 5, posted);
+        shown.add("!absent:localhost", 6, posted);
+        let update = listed(vec![
+            room("!lu:localhost", false, 0),
+            room("!non-lu:localhost", true, 0),
+            // Une mention sans non-lu : un canal en sourdine, par exemple.
+            room("!mention:localhost", false, 1),
+            Channel { invited: true, ..room("!invitation:localhost", false, 0) },
+            room("!autre:localhost", false, 0),
+        ]);
+        assert_eq!(shown.read(&update, later), [1, 3]);
+        // Le salon absent de la liste garde la sienne : la liste peut être incomplète.
+        assert_eq!(ids(&shown), [2, 4, 5, 6]);
+        // Rien de plus la fois suivante.
+        assert_eq!(shown.read(&update, later), [] as [i32; 0]);
+
+        // Lu à son tour, invitation acceptée, mention lue : tout part.
+        let update = listed(vec![
+            room("!non-lu:localhost", false, 0),
+            room("!mention:localhost", false, 0),
+            room("!invitation:localhost", false, 0),
+        ]);
+        assert_eq!(shown.read(&update, later), [2, 4, 5]);
+        assert_eq!(ids(&shown), [6]);
+    }
+
+    /// Une liste calculée avant le message, ou juste après, dit encore le salon
+    /// lu : elle ne retire pas la notification qui vient d'être affichée.
+    #[test]
+    fn notification_gardee_par_une_liste_trop_ancienne() {
+        let posted = Instant::now();
+        let mut shown = Shown::default();
+        shown.add("!salon:localhost", 1, posted);
+        let read = listed(vec![room("!salon:localhost", false, 0)]);
+        assert_eq!(shown.read(&read, posted - Duration::from_secs(1)), [] as [i32; 0]);
+        assert_eq!(shown.read(&read, posted + SETTLE - Duration::from_millis(1)), [] as [i32; 0]);
+        assert_eq!(ids(&shown), [1]);
+        // La liste recalculée ensuite (`matrix.rs`) : le salon est non lu, puis lu ailleurs.
+        let unread = listed(vec![room("!salon:localhost", true, 0)]);
+        assert_eq!(shown.read(&unread, posted + SETTLE), [] as [i32; 0]);
+        assert_eq!(shown.read(&read, posted + SETTLE), [1]);
+        assert!(ids(&shown).is_empty());
+    }
+
+    /// Alpaga redémarré : les notifications qu'il avait laissées affichées sont
+    /// retrouvées, et retirées dès la première liste si leur salon a été lu.
+    #[test]
+    fn notifications_d_avant_le_redemarrage() {
+        let posted = Instant::now();
+        let mut before = Shown::default();
+        before.add("!lu:localhost", 7, posted);
+        before.add("!non-lu:localhost", 8, posted);
+        let saved = Saved { displayed: before.saved(), ..Saved::default() };
+        let json = serde_json::to_string(&saved).unwrap();
+        assert!(json.contains(r#""displayed":[{"room":"!lu:localhost","id":7},{"room":"!non-lu:localhost","id":8}]"#));
+
+        let saved: Saved = serde_json::from_str(&json).unwrap();
+        let mut shown = Shown::restore(&saved.displayed);
+        let update = listed(vec![room("!lu:localhost", false, 0), room("!non-lu:localhost", true, 0)]);
+        // Sans attendre : aucun message n'est en route pour elles.
+        assert_eq!(shown.read(&update, posted), [7]);
+        assert_eq!(ids(&shown), [8]);
+
+        // Rien d'affiché : rien dans le fichier, et un fichier d'avant #491 se lit.
+        assert!(!serde_json::to_string(&Saved::default()).unwrap().contains("displayed"));
+        let old: Saved = serde_json::from_str(r#"{"seenUntil":12}"#).unwrap();
+        assert!(old.displayed.is_empty());
+    }
+
+    /// Fin de session : toutes les notifications partent. Au-delà de ce
+    /// qu'Android garde affiché, les plus anciennes sont oubliées.
+    #[test]
+    fn notifications_fin_de_session_et_plafond() {
+        let posted = Instant::now();
+        let mut shown = Shown::default();
+        for id in 0..i32::try_from(MAX_DISPLAYED).unwrap() + 2 {
+            shown.add("!salon:localhost", id, posted);
+        }
+        assert_eq!(ids(&shown).len(), MAX_DISPLAYED);
+        assert_eq!(ids(&shown)[0], 2);
+        assert_eq!(shown.clear().len(), MAX_DISPLAYED);
+        assert!(ids(&shown).is_empty());
+        assert!(shown.clear().is_empty());
+    }
+
+    /// Les numéros suivent l'heure, restent positifs et loin de celui du
+    /// service d'arrière-plan (205 000).
+    #[test]
+    fn numeros_des_notifications() {
+        assert_eq!(first_id(0), 1_000_000);
+        assert_eq!(first_id(1_797_700_000_999), 1_000_000 + 797_700_000);
+        assert!(first_id(1_797_700_001_000) > first_id(1_797_700_000_999));
+        assert!(first_id(u64::MAX) > 1_000_000);
+        assert!(first_id(u64::MAX).checked_add(1_000_000).is_some());
+    }
+
     #[test]
     fn pastille_selon_le_reglage_de_chaque_canal() {
-        // Par défaut : un message privé non lu compte pour un, un canal pour ses mentions.
+        // Par défaut : une conversation privée compte pour ses messages non lus (un ici),
+        // un canal pour ses mentions.
         assert_eq!(badge(vec![channel("dm", true, 0, None), channel("team", true, 0, None)]), 1);
         assert_eq!(badge(vec![channel("group", true, 0, None), channel("team", true, 2, None)]), 3);
-        // Tous les messages : le canal compte comme un message privé.
-        assert_eq!(badge(vec![channel("team", true, 0, Some(NotifyMode::All))]), 1);
+        // Tous les messages : un canal reste un canal, il compte pour ses
+        // mentions (le rouge est pour les mentions) ; une conversation privée
+        // reste une conversation privée.
+        assert_eq!(badge(vec![channel("team", true, 0, Some(NotifyMode::All))]), 0);
         assert_eq!(badge(vec![channel("forum", true, 3, Some(NotifyMode::All))]), 3);
+        assert_eq!(badge(vec![channel("dm", true, 0, Some(NotifyMode::All))]), 1);
         // Mentions et mots-clés : la conversation compte comme un canal.
         assert_eq!(badge(vec![channel("dm", true, 0, Some(NotifyMode::Mentions))]), 0);
         assert_eq!(badge(vec![channel("dm", true, 1, Some(NotifyMode::Mentions))]), 1);
         // Coupé : le moteur n'y voit ni non-lu ni mention.
         assert_eq!(badge(vec![channel("dm", false, 0, Some(NotifyMode::Mute))]), 0);
+    }
+
+    /// Dans une conversation privée, chaque message compte comme une mention
+    /// (#491) : la pastille compte ses messages non lus, pas un par
+    /// conversation.
+    #[test]
+    fn pastille_des_messages_des_conversations_privees() {
+        let with = |kind, unread_count, mentions, notify| Channel {
+            unread_count,
+            ..channel(kind, unread_count > 0, mentions, notify)
+        };
+        assert_eq!(badge(vec![with("dm", 3, 0, None), with("group", 2, 0, None)]), 5);
+        // Jamais moins que ses mentions.
+        assert_eq!(badge(vec![with("dm", 1, 2, None)]), 2);
+        // Un canal : ses mentions seulement, quel que soit le nombre de ses non-lus.
+        assert_eq!(badge(vec![with("team", 7, 0, None), with("forum", 7, 1, None)]), 1);
+        // « Tous les messages » ne fait pas d'un canal une conversation privée.
+        assert_eq!(
+            badge(vec![with("team", 4, 0, Some(NotifyMode::All)), with("forum", 4, 1, Some(NotifyMode::All))]),
+            1
+        );
+        assert_eq!(badge(vec![with("group", 4, 0, Some(NotifyMode::All))]), 4);
+        // « Mentions et mots-clés » : la conversation compte comme un canal.
+        assert_eq!(badge(vec![with("dm", 4, 0, Some(NotifyMode::Mentions))]), 0);
+    }
+
+    /// Conversation privée non lue sans message compté. Marquée non lue à la
+    /// main : la liste montre un point, sans nombre, et l'icône ne compte
+    /// rien. Une réponse de fil seule : un message attend, elle compte pour un.
+    #[test]
+    fn pastille_d_une_conversation_non_lue_sans_message_compte() {
+        let marked = Channel { unread_count: 0, ..channel("dm", true, 0, None) };
+        assert_eq!(badge(vec![marked.clone()]), 0);
+        let thread = Channel { unread_threads: vec!["$fil".to_owned()], ..marked.clone() };
+        assert_eq!(badge(vec![thread.clone()]), 1);
+        // Avec des messages comptés, leur nombre.
+        assert_eq!(badge(vec![Channel { unread_count: 3, ..thread.clone() }]), 3);
+        // Dans un canal, un fil non lu ne fait pas une mention.
+        assert_eq!(badge(vec![Channel { kind: "team", ..thread }]), 0);
+        // Marquée non lue, à côté d'une mention ailleurs : la mention seule.
+        assert_eq!(badge(vec![marked, channel("team", true, 2, None)]), 2);
+    }
+
+    /// iPhone (#491) : l'icône de l'app ne montre qu'un nombre. Le point des
+    /// autres non-lus n'y est pas : l'icône reste sans pastille.
+    #[test]
+    fn iphone_le_nombre_sans_le_point() {
+        assert_eq!(Badge::Count(3).number(), 3);
+        assert_eq!(Badge::Dot.number(), 0);
+        assert_eq!(Badge::Nothing.number(), 0);
+    }
+
+    /// Le message envoyé à iOS pour poser ce nombre existe, avec les types
+    /// que le code lui passe : UserNotifications est le même sur Mac.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn iphone_le_message_de_la_pastille_existe() {
+        let class = ios::center_class().expect("classe UNUserNotificationCenter");
+        class
+            .verify_sel::<(isize, Option<&ios::Done>), ()>(objc2::sel!(setBadgeCount:withCompletionHandler:))
+            .expect("setBadgeCount:withCompletionHandler:");
     }
 
     /// La pastille (#358) : le nombre des mentions et des messages privés ;
@@ -844,6 +1317,30 @@ mod tests {
             assert_eq!(serde_json::from_str::<NotificationPrefs>(json).unwrap().badge, counts);
         }
         assert_eq!(serde_json::to_value(NotificationPrefs::default()).unwrap()["badge"], "all");
+    }
+
+    /// La pastille ne change que pendant une session : un compte parti avant
+    /// la déconnexion, et arrivé après, ne réaffiche pas la pastille remise à
+    /// zéro (#372).
+    #[test]
+    fn badge_after_session_end() {
+        let unread = |mentions, messages| Unread { mentions, messages };
+        let mut badge = BadgeState::default();
+        assert_eq!(badge.set(unread(2, 0), BadgeCount::All), None, "avant la session");
+        badge.open = true;
+        assert_eq!(badge.set(unread(3, 0), BadgeCount::All), Some((Badge::Count(3), None)));
+        assert_eq!(badge.set(unread(3, 5), BadgeCount::All), None, "rien de changé");
+        assert_eq!(badge.close(), Some((Badge::Nothing, Some(Badge::Count(3)))));
+        // Les non-lus en retard : sans effet, et le réglage n'y change rien.
+        assert_eq!(badge.set(unread(3, 0), BadgeCount::All), None);
+        assert_eq!(badge.refresh(BadgeCount::Mentions), None);
+        assert_eq!(badge.shown, Some(Badge::Nothing));
+        // Session suivante : le point, puis rien selon le réglage.
+        badge.open = true;
+        assert_eq!(badge.set(unread(0, 4), BadgeCount::All), Some((Badge::Dot, Some(Badge::Nothing))));
+        assert_eq!(badge.refresh(BadgeCount::Mentions), Some((Badge::Nothing, Some(Badge::Dot))));
+        // Fin de session sans pastille : aucun envoi.
+        assert_eq!(badge.close(), None);
     }
 
     #[test]
@@ -954,7 +1451,7 @@ mod tests {
         );
         // Message de canal, canal « U+2066 U+2069 ».
         assert_eq!(
-            compose(says(), "Julie", &place_name("\u{2066}\u{2069}".into(), false), false, false, true),
+            compose(says(), "Julie", &room_label("\u{2066}\u{2069}".into(), false, &[]), false, false, true),
             ("Canal sans nom".into(), "Julie\u{a0}: bonjour".into())
         );
         // Mention, auteur « U+200F ».
@@ -964,18 +1461,18 @@ mod tests {
         );
         // Invitation, auteur « U+202E », canal « U+2068 U+2069 ».
         assert_eq!(
-            compose_invite(&person("\u{202E}"), &place_name("\u{2068}\u{2069}".into(), false), false, false),
+            compose_invite(&person("\u{202E}"), &room_label("\u{2068}\u{2069}".into(), false, &[]), false, false),
             ("Canal sans nom".into(), "Julie Martin vous invite à rejoindre ce canal".into())
         );
 
         // Invitation à une conversation privée, équipe sans nom lisible, nom
         // fait d'espaces.
         assert_eq!(compose_invite(&person("\u{202E}"), "", true, false).0, "Julie Martin");
-        assert_eq!(place_name(" \u{200E}\u{a0}".into(), true), "Équipe sans nom");
+        assert_eq!(room_label(" \u{200E}\u{a0}".into(), true, &[]), "Équipe sans nom");
         assert_eq!(person(" \u{a0} "), "Julie Martin");
         // Un nom lisible reste, ses contrôles retirés ensuite par la bannière.
         assert_eq!(person("\u{2067}سلمى\u{2069}"), "\u{2067}سلمى\u{2069}");
-        assert_eq!(place_name("DNU".into(), false), "DNU");
+        assert_eq!(room_label("DNU".into(), false, &[]), "DNU");
         // Sans nom : celui de l'identifiant. S'il n'a lui-même rien de
         // lisible, l'identifiant entier, dont le serveur reste visible.
         assert_eq!(crate::matrix::person_name(None, id), "Julie Martin");
@@ -986,12 +1483,54 @@ mod tests {
             "@:serveur.exemple"
         );
     }
+
+    /// Une famille de caractères invisibles par essai (#381) : fait seulement
+    /// d'eux, un nom est tenu pour absent ; avec une lettre, il reste.
+    #[test]
+    fn noms_sans_caractere_visible_par_famille() {
+        let familles = [
+            ("espaces", " \u{a0}\u{2003}\u{3000}\t"),
+            ("contrôles du sens d'écriture", "\u{202E}\u{2066}\u{200F}\u{061C}"),
+            ("largeur nulle et joints", "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}"),
+            ("autres Default_Ignorable", "\u{00AD}\u{034F}\u{180E}\u{FE0F}\u{E0041}\u{1D173}"),
+            ("blancs dessinés", "\u{3164}\u{115F}\u{1160}\u{FFA0}\u{2800}"),
+            ("contrôles C0 et C1 (#468)", "\u{1}\u{1B}\u{7F}\u{90}\u{9F}"),
+        ];
+        for (famille, nom) in familles {
+            assert!(!readable(nom), "{famille} : {nom:?} tenu pour lisible");
+            assert_eq!(named(nom.to_owned(), UNNAMED_CHANNEL), "Canal sans nom", "{famille}");
+            assert!(readable(&format!("{nom}a{nom}")), "{famille} : une lettre ne suffit plus");
+        }
+        // Un emoji avec son sélecteur de variante reste lisible.
+        assert!(readable("❤\u{FE0F}"));
+        assert_eq!(named("\u{200B}".to_owned(), UNNAMED_DIRECT), "Conversation sans nom");
+        assert_eq!(room_label("\u{3164}".into(), true, &[]), "Équipe sans nom");
+        // Une personne : le nom tiré de son identifiant.
+        assert_eq!(
+            crate::matrix::person_name(Some("\u{2800}\u{200B}"), "@julie.martin-dnu.fr:serveur"),
+            "Julie Martin"
+        );
+    }
+
+    /// Un salon sans nom lisible (#436) : pour un message direct à deux, le nom
+    /// de l'autre personne ; pour un groupe, un canal ou une équipe, un libellé
+    /// neutre. Un nom lisible reste tel quel.
+    #[test]
+    fn salon_sans_nom_selon_les_personnes_visees() {
+        let julie = "@julie.martin-dnu.fr:serveur".to_owned();
+        let karim = "@karim.benali-dnu.fr:serveur".to_owned();
+        assert_eq!(room_label("\u{202E}\u{200B}".into(), false, std::slice::from_ref(&julie)), "Julie Martin");
+        assert_eq!(room_label("\u{200B}".into(), false, &[julie.clone(), karim]), "Conversation sans nom");
+        assert_eq!(room_label("\u{2800}".into(), false, &[]), "Canal sans nom");
+        assert_eq!(room_label("\u{3164}".into(), true, &[]), "Équipe sans nom");
+        assert_eq!(room_label("Julie M.".into(), false, &[julie]), "Julie M.");
+    }
 }
 
 /// Mac : bannières par UNUserNotificationCenter. Le greffon de Tauri passe par
 /// NSUserNotificationCenter, abandonné par Apple : macOS n'affiche plus ses
 /// bannières. Hors du paquet `.app` (`tauri dev`), le greffon reste utilisé.
-/// Android : notification postée par `SyncService.showMessage`, en Kotlin.
+/// Android : notifications postées et retirées par `SyncService`, en Kotlin.
 #[cfg(target_os = "android")]
 mod android {
     use jni::{
@@ -999,7 +1538,25 @@ mod android {
         objects::{JClassLoader, JObject, JValue},
     };
 
-    pub fn show(title: &str, body: &str) -> jni::errors::Result<()> {
+    enum Call<'a> {
+        Show { id: i32, title: &'a str, body: &'a str },
+        Cancel(&'a [i32]),
+    }
+
+    /// Affiche une notification de message sous ce numéro
+    /// (`SyncService.showMessage`).
+    pub fn show(id: i32, title: &str, body: &str) -> jni::errors::Result<()> {
+        call(Call::Show { id, title, body })
+    }
+
+    /// Retire des notifications de messages encore affichées, d'après leurs
+    /// numéros (`SyncService.cancelMessage`) : celles du module de Tauri
+    /// comme celles de `show`. Sans effet pour une notification déjà partie.
+    pub fn cancel(ids: &[i32]) -> jni::errors::Result<()> {
+        call(Call::Cancel(ids))
+    }
+
+    fn call(what: Call<'_>) -> jni::errors::Result<()> {
         let ctx = ndk_context::android_context();
         // SAFETY : tao remplit ndk-context une fois pour toutes avec le
         // contexte de l'application, qui vit autant que le processus, même
@@ -1014,16 +1571,79 @@ mod android {
             let loader = env.cast_local::<JClassLoader>(loader)?;
             let name = env.new_string("fr.gouv.social.alpaga.SyncService")?;
             let class = loader.load_class(env, name)?;
-            let title = env.new_string(title)?;
-            let body = env.new_string(body)?;
-            env.call_static_method(
-                &class,
-                jni_str!("showMessage"),
-                jni_sig!((android.content.Context, java.lang.String, java.lang.String) -> void),
-                &[JValue::from(&context), JValue::from(&title), JValue::from(&body)],
-            )?;
+            match what {
+                Call::Show { id, title, body } => {
+                    let title = env.new_string(title)?;
+                    let body = env.new_string(body)?;
+                    env.call_static_method(
+                        &class,
+                        jni_str!("showMessage"),
+                        jni_sig!((android.content.Context, int, java.lang.String, java.lang.String) -> void),
+                        &[JValue::from(&context), JValue::Int(id), JValue::from(&title), JValue::from(&body)],
+                    )?;
+                }
+                Call::Cancel(ids) => {
+                    for &id in ids {
+                        env.call_static_method(
+                            &class,
+                            jni_str!("cancelMessage"),
+                            jni_sig!((android.content.Context, int) -> void),
+                            &[JValue::from(&context), JValue::Int(id)],
+                        )?;
+                    }
+                }
+            }
             Ok(())
         })
+    }
+}
+
+/// iPhone : le nombre sur l'icône de l'app (#491), posé par
+/// UNUserNotificationCenter (iOS 16, la version minimale de l'app). iOS ne
+/// le montre que si la personne a accepté les notifications : l'accord
+/// demandé à l'ouverture de la session couvre la pastille. Il reste affiché
+/// quand l'app passe en arrière-plan ou se ferme, jusqu'au prochain compte.
+///
+/// Compilé aussi pour les essais sur Mac, où UserNotifications est le même :
+/// le code de l'iPhone ne se compile sinon que sur la branche principale
+/// (`checks.yml`).
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+mod ios {
+    use block2::DynBlock;
+    use objc2::{
+        msg_send,
+        rc::autoreleasepool,
+        runtime::{AnyClass, AnyObject},
+    };
+
+    /// Bloc de fin de `setBadgeCount:withCompletionHandler:`, qui reçoit une
+    /// NSError. On n'en passe pas : un refus (notifications non autorisées)
+    /// laisse seulement l'icône sans nombre.
+    pub(super) type Done = DynBlock<dyn Fn(*mut AnyObject)>;
+
+    pub(super) fn center_class() -> Option<&'static AnyClass> {
+        AnyClass::get(c"UNUserNotificationCenter")
+    }
+
+    /// Pose le nombre ; 0 l'enlève. Depuis n'importe quel fil.
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub fn set_badge(count: u32) {
+        let Some(class) = center_class() else {
+            return;
+        };
+        let count = isize::try_from(count).unwrap_or(isize::MAX);
+        let done: Option<&Done> = None;
+        autoreleasepool(|_| {
+            // SAFETY : `currentNotificationCenter` rend le centre de l'app, qui
+            // vit autant qu'elle ; `setBadgeCount:withCompletionHandler:`
+            // (iOS 16) prend un NSInteger et un bloc facultatif.
+            unsafe {
+                let center: *mut AnyObject = msg_send![class, currentNotificationCenter];
+                if !center.is_null() {
+                    let _: () = msg_send![center, setBadgeCount: count, withCompletionHandler: done];
+                }
+            }
+        });
     }
 }
 

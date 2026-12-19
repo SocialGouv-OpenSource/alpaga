@@ -13,7 +13,6 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Garde Alpaga actif en arrière-plan tant qu'une session est ouverte : la
@@ -36,7 +35,8 @@ class SyncService : Service() {
       this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
     )
     val notification = NotificationCompat.Builder(this, CHANNEL)
-      .setSmallIcon(applicationInfo.icon)
+      // Petite icône d'Alpaga, blanche sur transparent (#389) : Android n'en garde que la forme.
+      .setSmallIcon(R.drawable.ic_stat_alpaga)
       .setContentTitle("Alpaga reste connecté")
       .setContentText("Pour vous prévenir des nouveaux messages.")
       .setContentIntent(open)
@@ -62,28 +62,39 @@ class SyncService : Service() {
     /** Canal des messages : celui du module de notification de Tauri, créé à
      *  chaque lancement de l'app, donc avant tout message. */
     private const val MESSAGES = "default"
-    private val nextId = AtomicInteger(NOTIFICATION_ID)
 
     /**
      * Notifie un message quand Alpaga n'a plus d'activité, après un retrait des
      * apps récentes : le module de notification de Tauri passe par l'activité.
      * Même canal et même icône que lui ; un toucher ouvre l'app. Appelé par
-     * `notifications.rs`.
+     * `notifications.rs`, qui choisit son numéro pour pouvoir la retirer.
      */
     @JvmStatic
-    fun showMessage(context: Context, title: String, body: String) {
+    fun showMessage(context: Context, id: Int, title: String, body: String) {
       val manager = context.getSystemService(NotificationManager::class.java)
       if (manager == null || !manager.areNotificationsEnabled()) return
       val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
       val open = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE)
       val notification = NotificationCompat.Builder(context, MESSAGES)
-        .setSmallIcon(android.R.drawable.ic_dialog_info)
+        .setSmallIcon(R.drawable.ic_stat_alpaga)
         .setContentTitle(title)
         .setContentText(body)
         .setContentIntent(open)
         .setAutoCancel(true)
         .build()
-      manager.notify(nextId.incrementAndGet(), notification)
+      manager.notify(id, notification)
+    }
+
+    /**
+     * Retire une notification de message encore affichée, celle du module de
+     * Tauri comme celle de `showMessage` : son salon vient d'être lu, ici ou
+     * ailleurs (#491). Le lanceur du téléphone tire sa pastille des
+     * notifications affichées : sans elles, elle disparaît. Sans effet si la
+     * notification est déjà partie. Appelé par `notifications.rs`.
+     */
+    @JvmStatic
+    fun cancelMessage(context: Context, id: Int) {
+      context.getSystemService(NotificationManager::class.java)?.cancel(id)
     }
 
     /** Démarre ou arrête le service, selon qu'une session est ouverte. */

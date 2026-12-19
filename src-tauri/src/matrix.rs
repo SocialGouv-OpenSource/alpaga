@@ -99,6 +99,8 @@ use crate::{
 #[cfg(test)]
 mod alerts_tests;
 pub(crate) mod antivirus;
+#[cfg(test)]
+mod channel_events_tests;
 pub(crate) mod compose;
 pub(crate) mod drafts;
 #[cfg(test)]
@@ -112,8 +114,15 @@ mod key_recovery_tests;
 mod messages_tests;
 #[cfg(test)]
 mod notify_tests;
+mod photos;
 #[cfg(test)]
 mod reactions_tests;
+mod receipts;
+#[cfg(test)]
+mod receipts_tests;
+#[cfg(test)]
+mod room_mention_tests;
+pub(crate) mod room_mentions;
 #[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;
@@ -128,6 +137,8 @@ pub(crate) mod threads;
 mod threads_tests;
 #[cfg(test)]
 mod unread_tests;
+pub(crate) mod uploads;
+mod videos;
 
 use host::Host;
 
@@ -164,6 +175,9 @@ const REACTION_SENDERS_SHOWN: usize = 50;
 /// Fils dont on demande le nombre de réponses au serveur à l'ouverture d'un
 /// canal (les plus actifs d'abord).
 const THREADS_FETCHED: u32 = 50;
+/// Pages de 50 messages chargées au plus à l'ouverture d'un fil : 2000
+/// réponses, bien au-delà des fils de Tchap.
+const THREAD_PAGES: usize = 40;
 
 /// Serveur d'identité de Tchap, celui du client web officiel (`config.json`) :
 /// il relie une adresse e-mail à un compte et envoie les invitations par e-mail.
@@ -238,6 +252,9 @@ pub struct MatrixService {
     /// Demande de recalcul de la liste des salons sans changement de la liste
     /// elle-même (sections modifiées dans les réglages du compte).
     rooms_refresh: Arc<Notify>,
+    /// Un changement des règles de notification d'un canal à la fois : le
+    /// niveau et « ignorer @room » se lisent l'un l'autre (#500).
+    rule_changes: AsyncMutex<()>,
     /// Une modification des sections à la fois : chacune relit les réglages
     /// que la précédente a écrits.
     section_writes: AsyncMutex<()>,
@@ -277,9 +294,16 @@ pub struct MatrixService {
     thread_marks: StdMutex<HashMap<String, u64>>,
     /// Canaux dont la mise à jour des fils est déjà programmée.
     threads_due: StdMutex<HashSet<String>>,
+    /// Envois des timelines à la page, un à la fois, du calcul à l'envoi : un
+    /// envoi calculé avant une mise à jour (nombre de réponses d'un fil, noms)
+    /// ne part jamais après celui qui en tient compte.
+    emitting: StdMutex<()>,
     /// Fils relevés dans les événements de chaque salon (racines) : le SDK
     /// compte leurs non-lus à part, sans savoir les lister.
     known_threads: StdMutex<HashMap<String, HashSet<OwnedEventId>>>,
+    /// Événements demandés au serveur pour ranger ce qui les vise, dans un fil
+    /// ou dans la conversation principale (voir `receipts`).
+    fetched_targets: receipts::Fetched,
     /// Fils où l'utilisateur a participé, dans tous les salons (« Mes fils »).
     participated: threads::Participated,
     /// Pièces jointes des messages affichés et verdicts de l'antivirus.
@@ -304,6 +328,7 @@ impl MatrixService {
             rooms: StdMutex::new(RoomsUpdate::default()),
             badge: watch::Sender::new(notifications::Unread::default()),
             rooms_refresh: Arc::new(Notify::new()),
+            rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
@@ -320,7 +345,9 @@ impl MatrixService {
             thread_roots_asked: StdMutex::new(HashSet::new()),
             thread_marks: StdMutex::new(HashMap::new()),
             threads_due: StdMutex::new(HashSet::new()),
+            emitting: StdMutex::new(()),
             known_threads: StdMutex::new(HashMap::new()),
+            fetched_targets: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
         }
@@ -565,12 +592,23 @@ impl MatrixService {
         // notification du compte (mentions, mots-clés, salons en sourdine).
         if let Some(alerts) = self.alerts.clone() {
             alerts.session_started(client.rooms().iter().map(|room| room.room_id().to_string()).collect());
+            let refresh = self.rooms_refresh.clone();
             client
                 .register_notification_handler(move |notification, room, _| {
                     let alerts = alerts.clone();
+                    let refresh = refresh.clone();
                     async move {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
-                        tauri::async_runtime::spawn(async move { alerts.on_notification(notification, room).await });
+                        tauri::async_runtime::spawn(async move {
+                            let shown = alerts.on_notification(notification, room).await;
+                            // Android : la notification sera retirée quand son salon sera lu
+                            // (#491). La liste est recalculée une fois les compteurs du salon
+                            // à jour : s'il est déjà lu ailleurs, rien d'autre ne la recalculerait.
+                            if shown && cfg!(target_os = "android") {
+                                tokio::time::sleep(notifications::SETTLE).await;
+                                refresh.notify_one();
+                            }
+                        });
                     }
                 })
                 .await;
@@ -606,8 +644,7 @@ impl MatrixService {
             }
         });
         sync.start().await;
-        let display_name =
-            client.account().get_display_name().await.ok().flatten().unwrap_or_else(|| localpart(&user_id));
+        let display_name = person_name(client.account().get_display_name().await.ok().flatten().as_deref(), &user_id);
         let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
         *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
         // Réglages des notifications par canal : Tchap web et Element les
@@ -1114,6 +1151,7 @@ impl MatrixService {
         self.thread_marks.lock().unwrap().clear();
         self.threads_due.lock().unwrap().clear();
         self.known_threads.lock().unwrap().clear();
+        self.fetched_targets.lock().unwrap().clear();
         self.participated.clear();
         self.antivirus.clear();
         *self.identity.lock().await = None;
@@ -1283,6 +1321,9 @@ impl MatrixService {
                         for diff in diffs {
                             diff.apply(&mut rooms);
                         }
+                        if !listed {
+                            tauri::async_runtime::spawn(self.clone().fetch_access_rules(client.clone()));
+                        }
                         listed = true;
                     }
                     None => break,
@@ -1302,9 +1343,14 @@ impl MatrixService {
                     _ = refresh.notified() => {}
                 }
             }
+            let built = Instant::now();
             let update = self.build_rooms_update(&client, &spaces, &notification_settings, &rooms).await;
             // La pastille peut attendre le fil principal : la liste ne l'attend pas (#253).
             self.badge.send_replace(notifications::unread(&update));
+            // Android : les notifications des salons lus quittent l'écran (#491).
+            if let Some(alerts) = &self.alerts {
+                alerts.rooms_listed(&update, built);
+            }
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
         }
@@ -1319,7 +1365,11 @@ impl MatrixService {
         while counts.changed().await.is_ok() {
             let unread = *counts.borrow_and_update();
             let this = self.clone();
-            if tauri::async_runtime::spawn_blocking(move || this.app.set_badge(unread)).await.is_err() {
+            if let Err(error) = tauri::async_runtime::spawn_blocking(move || this.app.set_badge(unread)).await {
+                // Une panique dans `set_badge`, hors de l'app livrée, où elle
+                // ferme l'app (`panic = "abort"`) : la pastille ne bouge plus
+                // jusqu'à la session suivante (#372).
+                tracing::warn!("pastille figée jusqu'à la session suivante : {error}");
                 return;
             }
         }
@@ -1349,7 +1399,12 @@ impl MatrixService {
                         for root in new_roots {
                             watched.extend(Self::watch_thread(&client, &update.room_id, &root).await);
                         }
-                        if has_threads {
+                        // Un salon que le serveur compte : ses événements, une fois
+                        // rangés ici, disent si ce compte rend le canal non lu (#500).
+                        let counted = client
+                            .get_room(&update.room_id)
+                            .is_some_and(|room| room.unread_notification_counts().notification_count > 0);
+                        if has_threads || counted {
                             self.rooms_refresh.notify_one();
                         }
                     }
@@ -1397,9 +1452,9 @@ impl MatrixService {
         )
     }
 
-    /// Fils du salon qui ont des réponses non lues, et les mentions qu'elles
-    /// contiennent.
-    async fn thread_unreads(&self, client: &Client, room_id: &RoomId) -> (Vec<String>, u64) {
+    /// Fils du salon qui ont des réponses non lues, chacun avec les mentions
+    /// qu'elles contiennent ; et le total de ces mentions.
+    async fn thread_unreads(&self, client: &Client, room_id: &RoomId) -> (Vec<(OwnedEventId, u64)>, u64) {
         let roots: Vec<OwnedEventId> = self
             .known_threads
             .lock()
@@ -1412,12 +1467,29 @@ impl MatrixService {
         let mut mentions = 0;
         for root in roots {
             let Ok((thread, _drop_handles)) = event_cache.thread(room_id, &root).await else { continue };
-            if thread.num_unread_messages().await.unwrap_or(0) > 0 {
-                unread.push(root.to_string());
+            // Le SDK compte aussi la racine et ce qui vise une réponse
+            // supprimée, qu'aucun accusé du fil n'atteint : on recompte (#505).
+            let thread_mentions = if thread.num_unread_mentions().await.unwrap_or(0) > 0 {
+                receipts::unread_thread_mentions(&thread, &root).await
+            } else {
+                0
+            };
+            // Une réponse déjà lue, modifiée pour mentionner l'utilisateur : le
+            // fil redevient non lu, sinon rien ne mènerait à cette mention.
+            if thread.num_unread_messages().await.unwrap_or(0) > 0 || thread_mentions > 0 {
+                unread.push((root, thread_mentions));
             }
-            mentions += thread.num_unread_mentions().await.unwrap_or(0);
+            mentions += thread_mentions;
         }
         (unread, mentions)
+    }
+
+    /// Dans un canal en sourdine, une réponse non lue du fil mentionne
+    /// l'utilisateur (#378).
+    async fn muted_thread_mentions(&self, client: &Client, room: &Room, root: &EventId) -> bool {
+        let Some(event_cache) = client.event_cache() else { return false };
+        let Ok((thread, _drop_handles)) = event_cache.thread(room.room_id(), root).await else { return false };
+        receipts::unread_reply_mentions(&thread, root, room.own_user_id()).await
     }
 
     async fn build_rooms_update(
@@ -1439,7 +1511,7 @@ impl MatrixService {
                 let space_id = filter.space_room.room_id.to_string();
                 teams.push(Team {
                     id: space_id.clone(),
-                    name: filter.space_room.display_name.clone(),
+                    name: notifications::named(filter.space_room.display_name.clone(), notifications::UNNAMED_TEAM),
                     avatar: filter.space_room.avatar_url.as_ref().map(|url| url.to_string()),
                     member_count: filter.space_room.num_joined_members,
                     can_add_channels: can_add_channels(client, &filter.space_room.room_id).await,
@@ -1464,6 +1536,8 @@ impl MatrixService {
             _ => Layout::read(&sections::Settings::new()),
         };
         let mut channels = Vec::new();
+        // Les règles du compte, pour les canaux où @room est ignoré (#500).
+        let ruleset = notification_settings.ruleset().await;
         for (order, item) in rooms.iter().enumerate() {
             let room: &Room = item;
             if room.is_space() {
@@ -1483,6 +1557,11 @@ impl MatrixService {
             let counts = room.unread_notification_counts();
             let name =
                 room.cached_display_name().map(|n| n.to_string()).or_else(|| room.name()).unwrap_or_else(|| id.clone());
+            // Sans caractère visible : le nom de l'autre personne pour un message
+            // direct à deux (#436), un libellé neutre sinon (#381). La rangée,
+            // l'en-tête et le titre de la fenêtre disent quelque chose.
+            let direct: Vec<String> = targets.iter().map(|target| target.as_str().to_owned()).collect();
+            let name = notifications::room_label(name, false, &direct);
             let peer = if targets.len() == 1 { targets.iter().next().map(|t| t.as_str().to_owned()) } else { None };
             // Message direct sans avatar propre : celui de l'autre personne.
             let mut avatar = room.avatar_url().map(|url| url.to_string());
@@ -1508,42 +1587,73 @@ impl MatrixService {
                 }
             };
             // Réponses dans les fils : comptées à part, comme dans Element.
-            let (unread_threads, thread_mentions) = self.thread_unreads(client, room.room_id()).await;
+            let (threads, thread_mentions) = self.thread_unreads(client, room.room_id()).await;
             let notify =
                 notification_settings.get_user_defined_room_notification_mode(room.room_id()).await.map(notify_mode);
+            let ignore_room_mention = room_mentions::is_ignored(&ruleset, room.room_id());
             // Canal coupé : ni gras ni pastille, comme dans Element, sauf s'il
             // a été marqué non lu à la main. Les compteurs du serveur peuvent
             // dater d'avant le réglage.
             let muted = notify == Some(NotifyMode::Mute);
+            // Ses fils non lus ne comptent plus dans « Fils de discussion »,
+            // sauf ceux où l'utilisateur est mentionné (#378). La sourdine
+            // cache ces mentions au SDK : elles se lisent dans les réponses.
+            let mut unread_threads = Vec::new();
+            for (root, mentions) in threads {
+                if !muted || mentions > 0 || self.muted_thread_mentions(client, room, &root).await {
+                    unread_threads.push(root.to_string());
+                }
+            }
+            // Ses mentions : celles que l'on lit dans les messages non lus de la
+            // conversation principale, plus une par fil gardé (#378). Sinon,
+            // celles du SDK, sans ce qui se rattache à un fil (#505).
+            let main_mentions = if muted {
+                receipts::unread_main_mentions(client, room, &self.fetched_targets, true).await
+                    + unread_threads.len() as u64
+            } else if room.num_unread_mentions() > 0 {
+                receipts::unread_main_mentions(client, room, &self.fetched_targets, false).await
+            } else {
+                0
+            };
+            // Le compteur du serveur voit ce que le SDK n'a pas : les messages
+            // pas encore reçus, les réponses des fils (#366). Il compte aussi
+            // les événements du canal qu'une règle fait notifier, un nouveau
+            // nom en « Tous les messages » par exemple : ceux-là ne rendent
+            // jamais un canal non lu (#500).
+            let unread_messages = room.num_unread_messages();
+            let server_unread = !muted
+                && unread_messages == 0
+                && unread_threads.is_empty()
+                && counts.notification_count > 0
+                && counts.notification_count > receipts::unread_state_notifications(client, room).await;
             channels.push(Channel {
                 section,
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
-                external: access.get(&id).copied().flatten(),
+                external: local_access_rule(room).await.or_else(|| access.get(&id).copied()).flatten(),
                 name,
                 kind,
                 encrypted: room.encryption_state().is_encrypted(),
                 topic: room.topic().unwrap_or_default(),
                 member_count: room.joined_members_count(),
                 unread: room.is_marked_unread()
-                    || !muted
-                        && (room.num_unread_messages() > 0
-                            || counts.notification_count > 0
-                            || !unread_threads.is_empty()),
+                    || !muted && (unread_messages > 0 || !unread_threads.is_empty())
+                    || server_unread,
                 // Le compteur du SDK seul : celui du serveur compte aussi les
                 // réponses des fils, qui ont leur propre vue (#366). Rien pour
                 // un canal en sourdine (#24).
-                unread_count: if muted { 0 } else { room.num_unread_messages() },
+                unread_count: if muted { 0 } else { unread_messages },
                 mentions: if muted {
-                    0
+                    main_mentions
                 } else {
-                    (room.num_unread_mentions() + thread_mentions).max(counts.highlight_count)
+                    (main_mentions + thread_mentions).max(counts.highlight_count)
                 },
                 unread_threads,
                 favourite: room.is_favourite(),
                 low_priority: room.is_low_priority(),
                 notify,
+                ignore_room_mention,
                 invited: room.state() == RoomState::Invited,
                 order: order as u32,
                 aliases: room
@@ -1659,15 +1769,51 @@ impl MatrixService {
     pub async fn set_notify_mode(&self, room_id: String, mode: Option<NotifyMode>) -> Result<()> {
         let settings = self.active.lock().await.as_ref().context("non connecté")?.notification_settings.clone();
         let room_id = RoomId::parse(&room_id).context("canal inconnu")?;
+        let _one_at_a_time = self.rule_changes.lock().await;
+        // Le SDK efface toutes les règles sur mesure du salon, celles d'un
+        // @room ignoré comprises (#500) : elles sont reposées ensuite, sauf en
+        // sourdine, où plus rien ne notifie.
+        let ignored = mode != Some(NotifyMode::Mute) && room_mentions::is_ignored(&settings.ruleset().await, &room_id);
         match mode {
             Some(mode) => settings.set_room_notification_mode(&room_id, room_notification_mode(mode)).await,
             None => settings.delete_user_defined_room_rules(&room_id).await,
         }
         .context("Tchap a refusé le réglage")?;
+        if ignored && !room_mentions::is_ignored(&settings.ruleset().await, &room_id) {
+            let own = self.client().await?.user_id().context("non connecté")?.to_owned();
+            // Le niveau, lui, est enregistré : un échec ici n'est pas un refus du
+            // réglage demandé. Après un second essai, la case revient décochée.
+            let mut kept = room_mentions::ignore(&settings, &own, &room_id).await;
+            if kept.is_err() {
+                kept = room_mentions::ignore(&settings, &own, &room_id).await;
+            }
+            if let Err(e) = kept {
+                tracing::warn!("@room n'est plus ignoré dans {room_id} après le changement de niveau : {e:#}");
+            }
+        }
         // Les règles gardées ici sont déjà à jour : la liste suit sans attendre
         // que la synchronisation les rapporte.
         self.rooms_refresh.notify_one();
         Ok(())
+    }
+
+    /// Ignorer @room dans ce canal, ou non (#500) : `room_mentions`.
+    pub async fn set_room_mention_ignored(&self, room_id: String, ignored: bool) -> Result<()> {
+        let settings = self.active.lock().await.as_ref().context("non connecté")?.notification_settings.clone();
+        let room_id = RoomId::parse(&room_id).context("canal inconnu")?;
+        let _one_at_a_time = self.rule_changes.lock().await;
+        let result = if !ignored {
+            room_mentions::notice(&settings, &room_id).await
+        } else if settings.get_user_defined_room_notification_mode(&room_id).await == Some(RoomNotificationMode::Mute) {
+            // Leurs règles passeraient avant celle de la sourdine.
+            Err(anyhow!("ce canal est en sourdine"))
+        } else {
+            let own = self.client().await?.user_id().context("non connecté")?.to_owned();
+            room_mentions::ignore(&settings, &own, &room_id).await
+        };
+        // Même après un refus : une des deux règles a pu passer.
+        self.rooms_refresh.notify_one();
+        result.context("Tchap a refusé le réglage")
     }
 
     /// Comme avec Element, un salon n'est qu'à une place : Favoris, Basse
@@ -1702,6 +1848,26 @@ impl MatrixService {
         }
         self.rooms_refresh.notify_one();
         Ok(())
+    }
+
+    /// Règle d'accès de chaque salon rejoint, demandée dès la première liste
+    /// (#485) : l'étiquette EXT s'affiche sans ouvrir le salon. La liste du
+    /// SDK ne laisse pas ajouter cet état à la synchronisation.
+    async fn fetch_access_rules(self: Arc<Self>, client: Client) {
+        let rooms: Vec<Room> = {
+            let known = self.access_rules.lock().unwrap();
+            client.joined_rooms().into_iter().filter(|room| !known.contains_key(room.room_id().as_str())).collect()
+        };
+        futures_util::stream::iter(rooms)
+            .for_each_concurrent(4, |room| {
+                let this = self.clone();
+                async move {
+                    if local_access_rule(&room).await.is_none() {
+                        this.fetch_access_rule(room).await;
+                    }
+                }
+            })
+            .await;
     }
 
     /// Lit la règle d'accès Tchap d'un salon (externes autorisés ou non).
@@ -1740,7 +1906,7 @@ impl MatrixService {
                     }
                 },
                 id: r.room_id.to_string(),
-                name: r.display_name.clone(),
+                name: notifications::named(r.display_name.clone(), notifications::UNNAMED_CHANNEL),
                 avatar: r.avatar_url.as_ref().map(|url| url.to_string()),
                 topic: r.topic.clone().unwrap_or_default(),
                 member_count: r.num_joined_members,
@@ -1908,7 +2074,7 @@ impl MatrixService {
                 let external = is_external_server(target.server_name().as_str());
                 Member {
                     user_id: target.to_string(),
-                    name: m.name().to_owned(),
+                    name: person_name(m.display_name(), target.as_str()),
                     avatar: m.avatar_url().map(|url| url.to_string()),
                     role: role_of(m.power_level()),
                     invited: *m.membership() == MembershipState::Invite,
@@ -2027,7 +2193,7 @@ impl MatrixService {
             .filter(|u| u.user_id != me)
             .map(|u| Person {
                 external: is_external_server(u.user_id.server_name().as_str()),
-                name: u.display_name.clone().unwrap_or_else(|| u.user_id.localpart().to_owned()),
+                name: person_name(u.display_name.as_deref(), u.user_id.as_str()),
                 avatar: u.avatar_url.as_ref().map(|url| url.to_string()),
                 user_id: Some(u.user_id.to_string()),
                 email: None,
@@ -2236,11 +2402,33 @@ impl MatrixService {
             active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
             tauri::async_runtime::spawn(self.clone().refresh_threads(room.clone()));
             tauri::async_runtime::spawn(self.clone().open_pins(room.clone()));
-            if !self.access_rules.lock().unwrap().contains_key(&room_id) {
+            if !self.access_rules.lock().unwrap().contains_key(&room_id) && local_access_rule(&room).await.is_none() {
                 tauri::async_runtime::spawn(self.clone().fetch_access_rule(room));
             }
         }
         Ok(())
+    }
+
+    /// La dernière position lue des canaux ouverts (pas de leurs fils) avance
+    /// jusqu'à leur dernier message (#390) : quand l'app passe en arrière-plan,
+    /// que sa fenêtre se ferme ou qu'elle quitte, comme en quittant le canal.
+    /// Sinon, au retour, le repère « Nouveaux messages » s'afficherait
+    /// au-dessus de messages déjà vus.
+    pub async fn advance_read_markers(&self) {
+        let timelines: Vec<Arc<Timeline>> = match self.active.lock().await.as_ref() {
+            // Clés des canaux : l'identifiant seul. Celles des fils portent « | »,
+            // celles des messages épinglés finissent par « #pins ».
+            Some(active) => active
+                .timelines
+                .iter()
+                .filter(|(key, _)| !key.contains('|') && !key.ends_with("#pins"))
+                .map(|(_, handle)| handle.timeline.clone())
+                .collect(),
+            None => return,
+        };
+        for timeline in timelines {
+            advance_read_marker(&timeline).await;
+        }
     }
 
     pub async fn timeline_close(&self, room_id: String, thread_root: Option<String>) {
@@ -2256,11 +2444,7 @@ impl MatrixService {
                 && let Some(handle) = &main
             {
                 let timeline = handle.timeline.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
-                        tracing::warn!("dernière position lue non enregistrée : {e:#}");
-                    }
-                });
+                tauri::async_runtime::spawn(async move { advance_read_marker(&timeline).await });
             }
             for handle in [main, pins].into_iter().flatten() {
                 handle.task.abort();
@@ -2403,7 +2587,21 @@ impl MatrixService {
         let (mut items, stream) = timeline.subscribe().await;
         pin_mut!(stream);
         self.emit_timeline(&timeline, thread.as_deref(), &items);
-        if items.len() < 30 {
+        if thread.is_some() {
+            // Un fil se charge jusqu'à sa racine (#490, #392). Le SDK n'en
+            // donne qu'un morceau par appel : une page du serveur, ou un bloc
+            // de son cache, parfois limité aux réponses vues par la
+            // synchronisation. Et le panneau du fil ne demande pas la suite
+            // quand on remonte.
+            let timeline = timeline.clone();
+            tauri::async_runtime::spawn(async move {
+                for _ in 0..THREAD_PAGES {
+                    if !matches!(timeline.paginate_backwards(50).await, Ok(false)) {
+                        break;
+                    }
+                }
+            });
+        } else if items.len() < 30 {
             let timeline = timeline.clone();
             tauri::async_runtime::spawn(async move {
                 let _ = timeline.paginate_backwards(50).await;
@@ -2422,6 +2620,10 @@ impl MatrixService {
     }
 
     fn emit_timeline(self: &Arc<Self>, timeline: &Timeline, thread: Option<&str>, items: &Vector<Arc<TimelineItem>>) {
+        // Deux envois calculés en même temps, sur deux fils d'exécution, pouvaient
+        // partir dans le désordre : le dernier reçu par la page restait alors sans
+        // le nombre de réponses que le serveur venait de donner.
+        let _emitting = self.emitting.lock().unwrap();
         let room = timeline.room();
         let room_id = room.room_id().as_str();
         let own = room.own_user_id();
@@ -2433,7 +2635,7 @@ impl MatrixService {
             for event in items.iter().filter_map(|item| item.as_event()) {
                 let TimelineDetails::Ready(profile) = event.sender_profile() else { continue };
                 let user = event.sender().as_str();
-                if let Some(name) = profile.display_name.as_deref().filter(|name| !name.is_empty())
+                if let Some(name) = profile.display_name.as_deref().filter(|name| notifications::readable(name))
                     && names.get(user).map(String::as_str) != Some(name)
                 {
                     names.insert(user.to_owned(), name.to_owned());
@@ -2581,7 +2783,7 @@ impl MatrixService {
             let mut names = self.names.lock().unwrap();
             let mut avatars = self.avatars.lock().unwrap();
             for member in &members {
-                if let Some(name) = member.display_name().filter(|name| !name.is_empty()) {
+                if let Some(name) = member.display_name().filter(|name| notifications::readable(name)) {
                     names.insert(member.user_id().to_string(), name.to_owned());
                 }
                 if let Some(url) = member.avatar_url() {
@@ -2601,7 +2803,8 @@ impl MatrixService {
             match account.fetch_user_profile_of(&user).await {
                 Ok(profile) => {
                     let field = |name: &str| profile.get(name).and_then(|v| v.as_str()).filter(|v| !v.is_empty());
-                    if let Some(name) = field("displayname") {
+                    // Un nom sans caractère visible n'entre pas dans le cache (#381).
+                    if let Some(name) = field("displayname").filter(|name| notifications::readable(name)) {
                         self.names.lock().unwrap().insert(user.to_string(), name.to_owned());
                         found = true;
                     }
@@ -2704,8 +2907,76 @@ impl MatrixService {
     /// chaque fil a le sien : lire le canal ne lit pas ses fils.
     pub async fn mark_read(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        timeline.mark_as_read(ReceiptType::Read).await.context("accusé de lecture")?;
+        let room = timeline.room();
+        let Some(root) = thread_root else {
+            // L'accusé va au dernier événement de la conversation principale.
+            // Le SDK prenait le dernier de sa timeline, qui peut se rattacher
+            // à un fil sans qu'il le sache (modification d'une réponse qu'il
+            // n'a pas chargée, ou qu'il n'a pas déchiffrée). Synapse refuse
+            // alors l'accusé (« is not related to thread main »), et le salon
+            // garde ses non-lus et ses mentions (#505).
+            let known = self.fetched_targets.lock().unwrap().len();
+            let latest = receipts::latest_main_event(room, &self.fetched_targets).await;
+            // Ce qui visait un événement inconnu vient d'être rangé : les
+            // mentions de la liste se recomptent.
+            if self.fetched_targets.lock().unwrap().len() != known {
+                self.rooms_refresh.notify_one();
+            }
+            match latest {
+                Some(latest) => timeline.send_single_receipt(ReceiptType::Read, latest).await,
+                // Rien d'un autre dans la conversation principale : au SDK de voir.
+                None => timeline.mark_as_read(ReceiptType::Read).await,
+            }
+            .context("accusé de lecture")?;
+            return Ok(());
+        };
+        // Fil : l'accusé va à son dernier événement, la modification de la
+        // dernière réponse comprise (#505), ou à défaut à sa dernière réponse
+        // (#488). Le SDK le posait sur le dernier message de la timeline du
+        // fil, qui peut être la racine d'un fil encore sans réponse, ou une
+        // réponse supprimée, détachée du fil. Synapse refuse alors l'accusé
+        // (« is not related to thread »), et le fil, comme le salon, reste
+        // non lu sur le serveur.
+        let root = EventId::parse(&root)?;
+        let client = room.client();
+        let from_cache = match client.event_cache() {
+            Some(event_cache) => match event_cache.thread(room.room_id(), &root).await {
+                Ok((thread, _drop_handles)) => receipts::latest_thread_event(&thread, &root).await,
+                Err(_) => None,
+            },
+            None => None,
+        };
+        let latest = match from_cache {
+            Some(latest) => latest,
+            None => {
+                let last_reply = timeline.items().await.iter().rev().find_map(|item| {
+                    let event = item.as_event().filter(|event| !event.content().is_redacted())?;
+                    let in_thread = matrix_sdk::serde_helpers::extract_thread_root(event.original_json()?)
+                        .is_some_and(|thread| thread == root);
+                    in_thread.then(|| event.event_id().map(ToOwned::to_owned)).flatten()
+                });
+                let Some(last_reply) = last_reply else { return Ok(()) };
+                last_reply
+            }
+        };
+        let thread = matrix_sdk::ruma::events::receipt::ReceiptThread::Thread(root);
+        let current = room
+            .load_user_receipt(matrix_sdk::ruma::events::receipt::ReceiptType::Read, &thread, room.own_user_id())
+            .await
+            .ok()
+            .flatten();
+        if current.is_some_and(|(event_id, _)| event_id == latest) {
+            return Ok(());
+        }
+        room.send_single_receipt(ReceiptType::Read, thread, latest).await.context("accusé de lecture")?;
         Ok(())
+    }
+}
+
+/// La dernière position lue (m.fully_read) avance jusqu'au dernier message.
+async fn advance_read_marker(timeline: &Timeline) {
+    if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
+        tracing::warn!("dernière position lue non enregistrée : {e:#}");
     }
 }
 
@@ -2809,6 +3080,19 @@ fn find_direct(client: &Client, user: &UserId) -> Option<Room> {
         .get_dm_rooms(user)
         .filter(|room| matches!(room.active_members_count(), 0 | 2))
         .max_by_key(|room| room.recency_stamp())
+}
+
+/// Règle d'accès Tchap d'un salon d'après sa copie locale, que la
+/// synchronisation tient à jour : `Some(true)` si les externes sont admis,
+/// `None` si le SDK ne l'a pas encore reçue.
+async fn local_access_rule(room: &Room) -> Option<Option<bool>> {
+    use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
+    let content = match room.get_state_event(StateEventType::from(ACCESS_RULES_EVENT), "").await.ok()?? {
+        RawAnySyncOrStrippedState::Sync(raw) => raw.get_field::<serde_json::Value>("content"),
+        RawAnySyncOrStrippedState::Stripped(raw) => raw.get_field::<serde_json::Value>("content"),
+    }
+    .ok()??;
+    Some(content.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"))
 }
 
 /// Contenu de la règle d'accès Tchap d'un salon (`im.vector.room.access_rules`).
@@ -3012,7 +3296,7 @@ fn profile_name(profile: &TimelineDetails<Profile>, user: &UserId, names: &HashM
         TimelineDetails::Ready(p) => p.display_name.clone(),
         _ => None,
     }
-    .filter(|name| !name.is_empty())
+    .filter(|name| notifications::readable(name))
     .or_else(|| names.get(user.as_str()).cloned())
     .unwrap_or_else(|| fallback_name(user.as_str()))
 }

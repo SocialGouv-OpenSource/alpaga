@@ -1,16 +1,25 @@
 # Vérifications du dépôt, sous Linux et sous macOS. Le dépôt est public : les runners
 # standard de GitHub Actions sont gratuits.
 # - À chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow ») :
-#   `npm run verifier`, le même script qu'en local (outils/verifier.sh). Sous Linux, clippy
-#   compile aussi le code propre à Linux, qu'il ne voit ni sur Mac ni sous Windows. Les
-#   captures de référence (#119) y sont sautées : le job « Navigateurs sur macOS » les
-#   compare, avec tous les essais des navigateurs (#260).
-# - Les jobs macOS attendent longtemps un runner (#357). Sur une PR, ils ne tournent donc que
-#   hors brouillon, et seulement si elle touche ce qu'ils vérifient : le moteur pour
-#   « Code de l'iPhone », l'interface et ses essais pour « Navigateurs sur macOS ». Une PR qui
-#   sort du brouillon relance ses vérifications. Sur main et à la demande, ils tournent toujours ;
-#   sur main, un commit plus récent annule ceux du précédent (#367). L'après-midi, GitHub manque
-#   de Mac arm64 : « Code de l'iPhone » tourne donc sur un Mac Intel, un autre réservoir.
+#   `npm run verifier`, le même script qu'en local (outils/verifier.sh), coupé en parties
+#   parallèles : « Moteur », puis l'interface et les navigateurs, un job par navigateur. Le job
+#   « npm run verifier » en fait la synthèse. Sur une PR, une partie ne tourne que si la PR
+#   touche ce qu'elle vérifie. Sous Linux, clippy compile aussi le code propre à Linux, qu'il
+#   ne voit ni sur Mac ni sous Windows. Les captures de référence (#119) y sont sautées : le
+#   job « Navigateurs sur macOS » les compare, avec tous les essais des navigateurs (#260).
+# - Les jobs macOS, « Code de l'iPhone » et « Navigateurs sur macOS », ne tournent pas sur les
+#   PR : ils ne bloquent aucune fusion, et l'organisation n'a que 5 places sur Mac (décision du
+#   14/12). Ils tournent sur main, où un commit plus récent annule ceux du précédent (#367), et
+#   à la demande, branches comprises (« Run workflow »). L'après-midi, GitHub manque de Mac
+#   arm64 : tous deux tournent donc sur un Mac Intel, un autre réservoir (#367, #417).
+# - « Code de Windows » : clippy pour le code propre à Windows, sur un runner Windows (#374).
+#   Sur une PR, seulement hors brouillon, et si elle touche le moteur.
+# - « Android (Kotlin) » : le Kotlin d'Android, compilé dans un APK de débogage (#455). Sur une
+#   PR, brouillons compris, et sur main, seulement si le projet Android change ; à la demande,
+#   toujours. Il compte dans la synthèse « npm run verifier ».
+# - « iPhone (réglages) » : la syntaxe des réglages du projet de l'iPhone (Info.plist, droits,
+#   project.yml, catalogues d'images), lue sous Linux, sans Mac (#455), dans les mêmes conditions
+#   qu'Android. Il compte aussi dans la synthèse. Le build reste sur Mac, sur main et à la demande.
 # - Chaque lundi, et à la demande : les dépendances connues comme vulnérables (npm audit,
 #   cargo audit). Pas sur les PR : une alerte publiée le jour même ferait échouer une PR qui
 #   n'y est pour rien.
@@ -70,14 +79,18 @@ jobs:
       - name: cargo audit
         run: cargo audit --file src-tauri/Cargo.lock
 
-  # Ce que touche la PR, pour les jobs macOS (#357). La copie d'une PR est le commit de fusion
-  # que prépare GitHub : son premier parent est main, et leur différence est ce que la PR
-  # apporterait. Ce workflow compte pour les deux jobs : une PR qui le change s'essaie
-  # entière. Si la différence ne se lit pas, tout est lancé.
+  # Ce que touche la PR, pour les parties de npm run verifier, « Code de Windows » et « Android
+  # (Kotlin) » (#357, #424, #455). La copie d'une PR est le commit de fusion que prépare GitHub :
+  # son premier parent est main, et leur différence est ce que la PR apporterait. Ce workflow et
+  # outils/verifier.sh comptent pour tous les jobs : une PR qui les change s'essaie entière. Si
+  # la différence ne se lit pas, tout est lancé.
   changements:
     name: Fichiers changés
-    # Sur un brouillon, les jobs macOS ne tournent pas : rien à lire.
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    # Aussi sur un brouillon, où l'équipe itère : seules les parties utiles de npm run verifier
+    # y tournent. « Code de Windows » saute les brouillons par sa propre condition, et les jobs
+    # macOS ne tournent pas sur les PR. Sur main aussi, pour « Android (Kotlin) » seulement : le
+    # commit de fusion d'une PR a main pour premier parent, et leur différence est la PR.
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -85,6 +98,8 @@ jobs:
     outputs:
       moteur: ${{ steps.liste.outputs.moteur }}
       interface: ${{ steps.liste.outputs.interface }}
+      android: ${{ steps.liste.outputs.android }}
+      iphone: ${{ steps.liste.outputs.iphone }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,33 +111,31 @@ jobs:
         id: liste
         run: |
           if ! fichiers=$(git diff --name-only HEAD^1 HEAD); then
-            echo "::warning::Fichiers changés illisibles : les jobs macOS sont tous lancés."
-            printf 'moteur=true\ninterface=true\n' >> "$GITHUB_OUTPUT"
+            echo "::warning::Fichiers changés illisibles : tous les jobs sont lancés."
+            printf 'moteur=true\ninterface=true\nandroid=true\niphone=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           printf '%s\n' "$fichiers"
-          lui='^\.github/workflows/checks\.yml$'
+          lui='^\.github/workflows/checks\.yml$|^outils/verifier\.sh$'
           touche() { if grep -Eq "$1|$lui" <<< "$fichiers"; then echo true; else echo false; fi; }
           {
-            echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$')"
+            echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/bibliotheques-tauri\.sh$')"
             echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$')"
+            # .cargo/config.toml greffe du Kotlin au client de la WebView que génère wry (#297).
+            echo "android=$(touche '^src-tauri/gen/android/|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
+            echo "iphone=$(touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
           } | tee -a "$GITHUB_OUTPUT"
 
   # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
   # Mac : clippy le vérifie ici pour la cible de l'iPhone, sur un runner macOS, dont Xcode
   # compile aussi le code Swift des greffons de Tauri. Rien n'est signé ni construit.
-  # Sur une PR, seulement hors brouillon, et si elle touche le moteur (#357). `!cancelled()` :
-  # le job part aussi quand « Fichiers changés », réservé aux PR, est sauté ; et si ce dernier
-  # échoue, sa sortie vide ne vaut pas « false » : le job tourne.
+  # Pas sur les PR : sur main et à la demande seulement (voir en tête).
   # Mac Intel (#367) : l'après-midi, GitHub manque de Mac arm64 et abandonne des jobs au bout
   # d'environ 40 minutes. clippy vise l'iPhone de la même façon depuis un Mac Intel. Son cache
   # de Rust lui est propre.
   iphone:
     name: Code de l'iPhone (clippy)
-    needs: changements
-    if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
-      (!github.event.pull_request.draft && needs.changements.outputs.moteur != 'false')) }}
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     # Sur main, seul le dernier commit compte : un commit plus récent annule ce job, en file ou
     # en cours. Ailleurs, un groupe par lancement : rien n'est annulé ici.
     concurrency:
@@ -162,14 +175,153 @@ jobs:
       - name: clippy pour l'iPhone, avertissements refusés
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --all-targets --locked -- -D warnings
 
-  verifier:
-    name: npm run verifier
-    if: github.event_name != 'schedule'
+  # Le code réservé à Windows (`cfg(windows)` : notifications, et les dépendances du bureau sous
+  # Windows, comme le gestionnaire d'identifiants du trousseau) ne se compile ni sous Linux ni
+  # sur Mac : clippy le vérifie ici, sur un runner Windows (#374). Rien n'est construit ni signé.
+  # Sur une PR, seulement hors brouillon, et si elle touche le moteur. Les runners Windows ne
+  # manquent pas l'après-midi : du 12 au 14/12, chaque job Windows a eu le sien en 2 à 5 s.
+  windows:
+    name: Code de Windows (clippy)
+    needs: changements
+    if: >-
+      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
+      (!github.event.pull_request.draft && needs.changements.outputs.moteur != 'false')) }}
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    env:
+      # Sans informations de débogage : compilation plus rapide, cache plus petit.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      # aws-lc (TLS) : objets NASM précompilés fournis par la bibliothèque, comme dans build.yml.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          components: clippy
+
+      # Seul un lancement sur main enregistre le cache ; les autres le relisent.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sans la CLI de Tauri, l'app se compile en mode développement : l'interface n'est pas
+      # embarquée, ni npm ni le build de Vite ne sont nécessaires.
+      - name: clippy pour Windows, avertissements refusés
+        shell: bash
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
+  # `npm run verifier`, coupé en parties parallèles (outils/verifier.sh <partie>) : le moteur
+  # n'a pas besoin de Node, ni les navigateurs de Rust. Sur une PR, chaque partie ne tourne que
+  # si la PR touche ce qu'elle vérifie, d'après « Fichiers changés » ; ailleurs, toujours.
+  # `!cancelled()` : elles partent aussi quand « Fichiers changés », réservé aux PR, est sauté.
+  moteur:
+    name: Moteur (Linux)
+    needs: changements
+    if: >-
+      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
+      needs.changements.outputs.moteur != 'false') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 60
     env:
+      # Sans informations de débogage : compilation plus rapide, cache plus petit.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+
+      # La liste est dans le script, qui coupe et relance un téléchargement apt trop lent (#479).
+      - name: Bibliothèques système de Tauri
+        run: outils/bibliotheques-tauri.sh
+
+      # Seul un lancement sur main enregistre le cache ; les autres le relisent.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sans la CLI de Tauri, l'app se compile en mode développement : l'interface n'est pas
+      # embarquée, ni npm ni le build de Vite ne sont nécessaires.
+      - name: Moteur
+        run: outils/verifier.sh moteur
+
+  # Un job par navigateur, en parallèle : chacun n'installe que le sien. Celui de Chromium, le
+  # plus court, fait aussi la partie « interface » (types, Vitest) : un job de moins, sans
+  # allonger la vérification, que WebKit borne.
+  navigateurs:
+    name: ${{ matrix.nom }}
+    needs: changements
+    if: >-
+      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
+      needs.changements.outputs.interface != 'false') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - navigateur: chromium
+            parties: interface chromium
+            nom: Interface et Chromium (Linux)
+          - navigateur: webkit
+            parties: webkit
+            nom: WebKit (Linux)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Le navigateur, avec ses bibliothèques système. Les mêmes options que dans
+      # outils/verifier.sh, qui vérifie sa présence.
+      - name: Navigateur de Playwright
+        run: npx playwright install --with-deps --only-shell ${{ matrix.navigateur }}
+
+      - name: Interface et navigateur
+        run: outils/verifier.sh ${{ matrix.parties }}
+
+  # Le Kotlin d'Android (src-tauri/gen/android : activité, service de synchronisation,
+  # chiffrement de la session) ne se compile pas seul : le build de la bibliothèque Rust génère
+  # d'abord, avec les variables que pose la CLI de Tauri, le Kotlin de wry (client et activité
+  # de la WebView) et les fichiers Gradle des greffons, que Git ne garde pas. Le job construit
+  # donc, comme le job « android » de build.yml, un APK de débogage pour les téléphones 64 bits,
+  # sans signature, que rien ne garde (#455). Deux PR qui ajoutent chacune la même méthode à
+  # MainActivity.kt se fusionnent sans conflit, mais cassent le Kotlin : ce job le voit, sur la
+  # PR comme sur main. Ni secret, ni environnement « versions ».
+  android:
+    name: Android (Kotlin)
+    needs: changements
+    if: >-
+      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' ||
+      needs.changements.outputs.android != 'false') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    env:
+      NDK_VERSION: 29.0.14206865
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
@@ -185,13 +337,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: stable
-          components: clippy, rustfmt
-
-      - name: Bibliothèques système de Tauri
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+          targets: aarch64-linux-android
 
       # Seul un lancement sur main enregistre le cache ; les autres le relisent.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -199,32 +345,93 @@ jobs:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # Le JDK 17 et le SDK Android sont déjà sur le runner ; le NDK de la version voulue s'y
+      # ajoute, comme dans build.yml.
+      - name: JDK 17 et NDK Android
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
       - run: npm ci
 
-      # Les navigateurs des essais, avec leurs bibliothèques système. Les mêmes options que
-      # dans outils/verifier.sh, qui vérifie leur présence.
-      - name: Navigateurs de Playwright
-        run: npx playwright install --with-deps --only-shell chromium webkit
+      - name: APK de débogage (bibliothèque Rust, puis Kotlin)
+        run: |
+          # Maven Central refuse parfois les téléchargements de Gradle depuis les runners de
+          # GitHub (« 429 Too Many Requests ») : deux nouveaux essais, une minute plus tard,
+          # comme dans build.yml. Les dépendances déjà compilées ne le sont pas une seconde fois.
+          set -o pipefail
+          journal="$RUNNER_TEMP/build-android.log"
+          for essai in 1 2 3; do
+            if npm run tauri android build -- --debug --apk --target aarch64 2>&1 | tee "$journal"; then break; fi
+            if [ "$essai" -eq 3 ] || ! grep -q 'status code 429' "$journal"; then exit 1; fi
+            echo "::warning::Maven Central a refusé des téléchargements (429) : essai $((essai + 1)) sur 3 dans une minute."
+            sleep 60
+          done
 
-      - name: npm run verifier
-        run: npm run verifier
+  # La syntaxe des réglages du projet de l'iPhone se vérifie sous Linux, sans Mac (#455) :
+  # Info.plist et droits, options d'export, project.yml de XcodeGen, catalogues d'images, écran
+  # de lancement (outils/verifier-iphone.py). Une fusion sans conflit peut y casser une balise,
+  # que seul le build sur Mac aurait vue. Sur une PR, brouillons compris, et sur main, seulement
+  # si ces réglages changent ; à la demande, toujours.
+  iphone-reglages:
+    name: iPhone (réglages)
+    needs: changements
+    if: >-
+      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' ||
+      needs.changements.outputs.iphone != 'false') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Réglages de l'iPhone
+        run: python3 outils/verifier-iphone.py
+
+  # Synthèse, sous le nom du job d'avant (règles de fusion, vérifications obligatoires) :
+  # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
+  verifier:
+    name: npm run verifier
+    needs: [moteur, navigateurs, android, iphone-reglages]
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Résultat des parties
+        env:
+          MOTEUR: ${{ needs.moteur.result }}
+          NAVIGATEURS: ${{ needs.navigateurs.result }}
+          ANDROID: ${{ needs.android.result }}
+          IPHONE: ${{ needs.iphone-reglages.result }}
+        run: |
+          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE"
+          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE"; do
+            case "$resultat" in
+              success | skipped) ;;
+              *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;
+            esac
+          done
 
   # Tous les essais des navigateurs, sous macOS (#260) : les captures de référence (#119) et
   # les essais du réglage clavier du Mac, que Linux saute, y tournent aussi. L'image est
   # épinglée : les captures sont faites sur elle, et une autre version de macOS rendrait les
-  # polices autrement. En changer, c'est refaire toutes les captures.
-  # Sur une PR, seulement hors brouillon, et si elle touche l'interface ou ses essais (#357).
+  # polices autrement. En changer, c'est refaire toutes les captures. macOS 26 sur un Mac Intel
+  # (#417) : l'après-midi, GitHub manque de Mac arm64. Playwright fournit Chromium et WebKit pour
+  # lui, et les captures faites sur Mac arm64 y passent telles quelles (essai du 14/12).
+  # Pas sur les PR : sur main et à la demande seulement (voir en tête).
   navigateurs-mac:
     name: Navigateurs sur macOS
-    needs: changements
-    if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
-      (!github.event.pull_request.draft && needs.changements.outputs.interface != 'false')) }}
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     # Sur main, seul le dernier commit compte, comme pour « Code de l'iPhone » (#367).
     concurrency:
       group: ${{ github.workflow }}-navigateurs-${{ github.event_name == 'push' && github.ref || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 30

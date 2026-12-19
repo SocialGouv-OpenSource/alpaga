@@ -1,0 +1,138 @@
+/* Disposition de la fenêtre (App.tsx) et fenêtres étroites. Après les composants,
+   qu'elle adapte. Ordre dans la cascade : src/components/index.css. */
+/* ------------------------------------------------------------ disposition */
+
+.app {
+  position: relative;
+  display: flex;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+/* Petites fenêtres : le panneau de droite passe par-dessus le canal. */
+@media (max-width: 1180px) {
+  .rhs {
+    position: absolute;
+    top: var(--topbar, 0px);
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    width: 440px;
+    box-shadow: -12px 0 32px rgba(15, 22, 36, 0.16);
+  }
+}
+@media (max-width: 960px) {
+  .side {
+    width: 232px;
+  }
+  .head-members {
+    display: none;
+  }
+}
+/* Fenêtre étroite ou interface zoomée (200 % sur 1280 px : 640 px) : le badge
+   d’accès ne garde que son icône (texte lu par les lecteurs d’écran, et en
+   bulle au survol), pour laisser le nom du canal entier. */
+@media (max-width: 720px) {
+  .head {
+    gap: 10px;
+    padding: 0 12px 0 16px;
+  }
+  .head .chip {
+    flex: none;
+    width: 22px;
+    padding: 0;
+    justify-content: center;
+  }
+  .head .chip-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+/* Fenêtre très étroite ou zoomée (#160) : sous 600 px, soit la plus petite
+   fenêtre (960 px) à 200 %, la colonne des canaux devient un tiroir. Le bouton
+   ☰, en haut du contenu, l’ouvre par-dessus le canal ; la barre des équipes
+   reste à sa place (drawer.ts). */
+.side-toggle {
+  display: none;
+}
+.side-scrim {
+  position: absolute;
+  top: var(--topbar, 0px);
+  right: 0;
+  bottom: 0;
+  left: 64px;
+  z-index: 11;
+  background: var(--overlay);
+  animation: scrim-in 0.18s ease-out;
+}
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes side-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+}
+@media (max-width: 600px) {
+  html:not(.mobile) .side {
+    display: none;
+  }
+  html:not(.mobile) .app.drawer-open .side {
+    position: absolute;
+    top: var(--topbar, 0px);
+    bottom: 0;
+    left: 64px;
+    z-index: 12;
+    width: min(264px, calc(100% - 80px));
+    display: flex;
+    box-shadow: 12px 0 32px rgba(15, 22, 36, 0.24);
+    animation: side-in 0.18s ease-out;
+  }
+  html:not(.mobile) .main {
+    position: relative;
+  }
+  html:not(.mobile) .side-toggle {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    z-index: 1;
+    display: inline-flex;
+  }
+  /* En-tête sur une ligne, à droite du bouton ☰ : l’objet du canal se lit
+     aussi en haut du fil (« Début de… »). */
+  html:not(.mobile) .head {
+    height: 48px;
+    padding-left: 52px;
+  }
+  html:not(.mobile) .head-topic {
+    display: none;
+  }
+  /* Fils de discussion : « Mes fils / Tous les fils » passe sous le titre au
+     lieu de l’écraser. */
+  html:not(.mobile) .head:has(.segmented) {
+    display: grid;
+    justify-items: start;
+    row-gap: 6px;
+    height: auto;
+    min-height: 48px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  html:not(.mobile) .head:has(.segmented) > div:first-child {
+    min-height: 32px;
+    display: flex;
+    align-items: center;
+  }
+  /* Le panneau de droite laisse voir la barre des équipes, jusqu’à 320 px. */
+  html:not(.mobile) .rhs {
+    max-width: calc(100% - 64px);
+  }
+}

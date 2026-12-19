@@ -369,6 +369,40 @@ export const IconPin = ({ size }: P) => (
     <path d="M12 13v8" />
   </Icon>
 );
+/** Télécharger : une flèche vers un plateau. */
+export const IconDownload = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M12 4v11" />
+    <path d="m7 10 5 5 5-5" />
+    <path d="M5 20h14" />
+  </Icon>
+);
+/** Partager, comme sur iPhone : la boîte et la flèche vers le haut (#336). */
+export const IconShareIos = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+    <path d="m16 6-4-4-4 4" />
+    <path d="M12 2v13" />
+  </Icon>
+);
+/** Partager, comme sous Android : trois points reliés (#336). */
+export const IconShareAndroid = ({ size }: P) => (
+  <Icon size={size}>
+    <circle cx="18" cy="5" r="3" />
+    <circle cx="6" cy="12" r="3" />
+    <circle cx="18" cy="19" r="3" />
+    <path d="m8.59 13.51 6.83 3.98" />
+    <path d="m15.41 6.51-6.82 3.98" />
+  </Icon>
+);
+/** Déposer des fichiers : un nuage et une flèche. */
+export const IconUpload = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M12 20v-9" />
+    <path d="m8 14 4-4 4 4" />
+    <path d="M20 16.6A4.5 4.5 0 0 0 17.5 8h-1.3A7 7 0 1 0 4 14.9" />
+  </Icon>
+);
 /** « Gaufre » : le menu des services de La Suite numérique. */
 export const IconWaffle = ({ size = 20 }: P) => (
   <Icon size={size} width={0}>

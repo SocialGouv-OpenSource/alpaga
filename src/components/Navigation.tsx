@@ -11,7 +11,6 @@ import {
   inTeam,
   isDirect,
   isExternal,
-  knownThreads,
   logout,
   moveSection,
   openChannel,
@@ -30,9 +29,11 @@ import {
   setState,
   showThreads,
   toggleSection,
+  unreadThreadCount,
   useStore,
 } from "../lib/store";
 import type { Channel, Section, Team } from "../lib/types";
+import { mentionCount } from "../lib/unread";
 import {
   IconArrowDown,
   IconArrowUp,
@@ -65,6 +66,9 @@ import {
 import { SuiteMenu } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon, useMenu } from "./ui";
 
+/** Nombre d'une pastille : « 99+ » au-delà, pour qu'elle garde sa taille. */
+const capped = (count: number) => (count > 99 ? "99+" : count);
+
 export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 // ---------------------------------------------------------------- équipes
@@ -81,7 +85,8 @@ export function TeamRail() {
       <div className="flex-list" role="list">
         {rail.map((t) => {
           const inside = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
-          const mentions = inside.reduce((n, c) => n + c.mentions, 0);
+          // Total des pastilles rouges de ses canaux (#491).
+          const mentions = inside.reduce((n, c) => n + mentionCount(c), 0);
           const unread = inside.some((c) => c.unread || c.invited);
           return (
             <div key={t.id} role="listitem">
@@ -97,7 +102,7 @@ export function TeamRail() {
                 {t.id === OTHER_TEAM ? <IconHome size={26} /> : initials(t.name)}
                 <AvatarImage avatar={t.avatar} />
                 {mentions > 0 ? (
-                  <span className="badge rail-badge">{mentions}</span>
+                  <span className="badge rail-badge">{capped(mentions)}</span>
                 ) : (
                   unread && <span className="rail-dot" aria-hidden="true" />
                 )}
@@ -342,7 +347,7 @@ interface RowProps {
 const focusLost = () => !document.activeElement || document.activeElement === document.body;
 
 /**
- * Rangée dont le bouton « … » doit reprendre le focus après un choix du menu « Ranger »
+ * Rangée dont le bouton « … » doit reprendre le focus après un choix de son menu
  * (#386). Si le canal change de section, sa rangée est recréée ailleurs dans la liste :
  * c'est la nouvelle qui le reprend, en s'affichant. Le vœu ne vaut que quelques secondes.
  */
@@ -357,8 +362,15 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
     refocusRow = null;
     more.current?.focus();
   }, [c.id]);
-  const unread = c.unread || c.invited;
-  const count = c.invited ? 0 : (c.unreadCount ?? 0);
+  // Canal en sourdine (#391), comme dans Mattermost : en retrait, sans gras, sans nombre ni
+  // point, même non lu. Seule la pastille rouge de ses mentions se montre.
+  const quiet = c.notify === "mute" && !c.invited;
+  const unread = !quiet && (c.unread || c.invited);
+  // Pastille rouge (#491) : les mentions ; dans une conversation privée, où chaque message
+  // compte comme une mention, les messages non lus. Elle passe avant la pastille neutre, qui
+  // reste celle d'un canal réglé sur « Tous les messages ».
+  const mentions = c.invited ? c.mentions : mentionCount(c);
+  const count = quiet || c.invited ? 0 : (c.unreadCount ?? 0);
   // Salon lu : en retrait, pour que les non-lus ressortent d'un coup d'œil (#358).
   const classes = [
     "srow",
@@ -405,14 +417,14 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
             EXT
           </span>
         )}
-        {c.mentions > 0 ? (
-          <span className="badge">{c.mentions}</span>
+        {mentions > 0 ? (
+          <span className="badge">{capped(mentions)}</span>
         ) : count > 0 ? (
           // Non-lus sans mention : leur nombre, dans une pastille neutre (#358).
-          <span className="badge neutral">{count > 99 ? "99+" : count}</span>
+          <span className="badge neutral">{capped(count)}</span>
         ) : (
-          // Non lu sans nombre (réponses de fil seules, salon marqué non lu) : un point.
-          // Le nom de la rangée dit déjà « non lu ».
+          // Non lu sans nombre (réponses de fil seules d'un canal, salon ou conversation
+          // privée marqués non lus) : un point. Le nom de la rangée dit déjà « non lu ».
           unread && <span className="srow-dot" aria-hidden="true" />
         )}
       </button>
@@ -423,8 +435,8 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
           className="srow-more"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          aria-label={`Ranger ${c.name}`}
-          title="Ranger…"
+          aria-label={`Options de ${c.name}`}
+          title="Options"
           data-row-menu={c.id}
           onClick={(e) => {
             const box = e.currentTarget.getBoundingClientRect();
@@ -551,7 +563,7 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
       ref={ref}
       className="menu menu-pop"
       role="menu"
-      aria-label={`Ranger ${c.name}`}
+      aria-label={`Canal ${c.name}`}
       style={{ left: pos.left, top: pos.top }}
     >
       <div className="menu-label">Ranger dans</div>
@@ -582,6 +594,22 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
           <IconPlus />
         </span>
         Nouvelle section…
+      </button>
+      {/* Régler un canal sans l’ouvrir (#500). */}
+      <div className="menu-sep" />
+      <button
+        type="button"
+        role="menuitem"
+        className="menu-item"
+        onClick={() => {
+          onClose();
+          openModal("channel-notifications", c.id);
+        }}
+      >
+        <span className="menu-check">
+          <IconBell />
+        </span>
+        Notifications…
       </button>
     </div>
   );
@@ -727,7 +755,6 @@ export function Sidebar() {
   const timelines = useStore((st) => st.timelines);
   const participated = useStore((st) => st.participated);
   const threadsRead = useStore((st) => st.threadsRead);
-  const threadsFilter = useStore((st) => st.threadsFilter);
   const customSections = useStore((st) => st.sections);
   const sectionOrder = useStore(sectionOrderOf);
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
@@ -744,11 +771,11 @@ export function Sidebar() {
   );
   // Sections déplaçables affichées ici, dans l’ordre : « Monter » et « Descendre » s’y repèrent.
   const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);
-  const mentionCount = channels.reduce((n, c) => n + c.mentions, 0);
+  const allMentions = channels.reduce((n, c) => n + c.mentions, 0);
   const freshThreads = useMemo(
-    () => knownThreads(getState()).filter((t) => t.fresh).length,
+    () => unreadThreadCount(getState()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels, participated, threadsRead, threadsFilter],
+    [timelines, channels, participated, threadsRead],
   );
   const s = { channels, channelId, view, rhs, collapsed };
   const quick = [
@@ -765,8 +792,8 @@ export function Sidebar() {
       key: "mentions",
       label: "Mentions",
       icon: <IconAt />,
-      count: mentionCount,
-      unread: plural(mentionCount, "non lue", "non lues"),
+      count: allMentions,
+      unread: plural(allMentions, "non lue", "non lues"),
       active: mentionsOpen,
       onClick: openMentions,
     },
