@@ -56,6 +56,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Après une relance, la session reprend sans nouvelle connexion.
 - [ ] Une plateforme : l’écran « Vérifiez cette session » ouvert, fermer la session d’Alpaga depuis Tchap web (liste des appareils connectés). Alpaga revient à l’écran de connexion et y reste ; à la connexion suivante, la clé de récupération est de nouveau demandée (#338).
 - [ ] Linux, avec l’AppImage : la connexion ouvre la page de Tchap dans le navigateur par défaut (#501).
+- [ ] Bureau, une plateforme : sur l’écran « Connexion en cours », « Copier le lien », puis le lien collé dans un navigateur mène à la page de Tchap, et la connexion revient dans l’app (#501).
 - [ ] Linux : la session est dans le trousseau du bureau (« Mots de passe et clés » sous GNOME) ; le lien de retour rouvre l’app installée par le `.deb` comme l’AppImage déjà lancée une fois.
 
 ### Messages

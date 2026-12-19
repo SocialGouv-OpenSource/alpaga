@@ -1,6 +1,7 @@
 // Écrans d'accueil : connexion, attente du navigateur, synchronisation, clé de récupération.
 
 import { useRef, useState, type ReactNode } from "react";
+import { copyText } from "../lib/clipboard";
 import { useDialogFocus } from "../lib/focus";
 import { isTauri } from "../lib/links";
 import { IS_MOBILE } from "../mobile/platform";
@@ -121,8 +122,21 @@ export function LoginScreen({ error }: { error?: string | null }) {
   );
 }
 
-export function WaitingBrowser({ homeserver }: { homeserver: string }) {
+/**
+ * `url` : la page de connexion. Au bureau, l’écran la montre avec « Copier le lien » :
+ * si le navigateur ne s’ouvre pas (#501), on la colle dans un navigateur, et le retour
+ * vers Alpaga passe par le même lien. Pas au téléphone, où le navigateur s’ouvre toujours.
+ */
+export function WaitingBrowser({ homeserver, url }: { homeserver: string; url?: string | null }) {
   const name = TCHAP_SERVERS.find((s) => s.url === homeserver)?.name ?? homeserver;
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = () => {
+    if (!url) return;
+    copyText(url).then(
+      () => setCopied("Lien copié. Collez-le dans la barre d’adresse de votre navigateur."),
+      () => setCopied("Copie impossible : sélectionnez le lien et copiez-le."),
+    );
+  };
   return (
     <Card>
       <h1>Connexion en cours</h1>
@@ -135,6 +149,29 @@ export function WaitingBrowser({ homeserver }: { homeserver: string }) {
         <span>En attente du navigateur…</span>
       </div>
       <div className="welcome-form">
+        {url && !IS_MOBILE && (
+          <>
+            <div>
+              <label htmlFor="login-url" className="label">
+                Le navigateur ne s’ouvre pas ? Ouvrez ce lien dans votre navigateur.
+              </label>
+              <input
+                id="login-url"
+                className="field"
+                readOnly
+                value={url}
+                spellCheck={false}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            </div>
+            <button type="button" className="btn btn-secondary" onClick={copy}>
+              Copier le lien
+            </button>
+            <p className="field-hint" role="status">
+              {copied}
+            </p>
+          </>
+        )}
         <button type="button" className="btn btn-secondary" onClick={cancelLogin}>
           Annuler
         </button>

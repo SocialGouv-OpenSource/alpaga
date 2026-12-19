@@ -14,7 +14,8 @@ export type SessionState =
    * l’interface garde pour elle n’est effacé.
    */
   | { kind: "loggedOut"; error?: string | null; kept?: boolean }
-  | { kind: "loggingIn"; homeserver: string }
+  /** `url` : la page de connexion, dès qu’elle est connue, à copier si le navigateur ne s’ouvre pas (#501). */
+  | { kind: "loggingIn"; homeserver: string; url?: string | null }
   | { kind: "syncing"; userId: string }
   | { kind: "needsRecovery"; userId: string; error?: string | null }
   | { kind: "ready"; userId: string; displayName: string; avatar: string | null; verified: boolean };

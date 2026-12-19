@@ -489,7 +489,7 @@ impl MatrixService {
         if self.active.lock().await.is_some() {
             return Err(anyhow!("Une session est déjà ouverte."));
         }
-        self.set_state(SessionState::LoggingIn { homeserver: homeserver.clone() });
+        self.set_state(SessionState::LoggingIn { homeserver: homeserver.clone(), url: None });
         let cancel = Arc::new(Notify::new());
         *self.login_cancel.lock().unwrap() = Some(cancel.clone());
         let result = self.clone().login_inner(homeserver, cancel).await;
@@ -506,7 +506,7 @@ impl MatrixService {
         let passphrase = storage::random_hex(32)?;
         let dir = self.stores_root()?.join(&store_id);
         let client = Self::build_client(&homeserver, &dir, &passphrase).await?;
-        let outcome = self.sso_login(&client, &cancel).await;
+        let outcome = self.sso_login(&client, &homeserver, &cancel).await;
         *self.sso_wait.lock().unwrap() = None;
         if let Err(e) = outcome {
             drop(client);
@@ -521,14 +521,19 @@ impl MatrixService {
         self.start(client, dir, passphrase).await
     }
 
-    async fn sso_login(&self, client: &Client, cancel: &Notify) -> Result<()> {
+    async fn sso_login(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<()> {
         let state = storage::random_hex(16)?;
         let redirect = format!("{URL_SCHEME}://sso?state={state}");
         let url =
             client.matrix_auth().get_sso_login_url(&redirect, None).await.context("adresse de la page de connexion")?;
         let (callback, received) = oneshot::channel();
         *self.sso_wait.lock().unwrap() = Some(SsoWait { state, callback });
-        self.app.open_browser(&url)?;
+        self.set_state(SessionState::LoggingIn { homeserver: homeserver.to_owned(), url: Some(url.clone()) });
+        // Sans navigateur, la connexion attend quand même : l'écran d'attente
+        // donne le lien à copier, et le retour arrive par le même lien (#501).
+        if let Err(e) = self.app.open_browser(&url) {
+            tracing::warn!("navigateur non ouvert, le lien de connexion reste à copier : {e:#}");
+        }
         let callback = tokio::select! {
             res = received => res.map_err(|_| anyhow!("Connexion interrompue."))?,
             _ = cancel.notified() => return Err(anyhow!("Connexion annulée.")),
