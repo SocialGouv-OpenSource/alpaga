@@ -67,6 +67,12 @@ export interface Channel {
    * le réglage par défaut du compte. Coupé, le canal n’a ni non-lu ni mention.
    */
   notify: NotifyMode | null;
+  /**
+   * @room ne vaut plus une mention dans ce canal (#500) : rangé dans les règles
+   * du compte, comme le niveau, donc valable aussi dans Tchap web et sur le
+   * téléphone. Ne survit pas à une sourdine. Absent : non.
+   */
+  ignoreRoomMention?: boolean;
   invited: boolean;
   order: number;
   /** Section personnelle où le canal est rangé. */
@@ -531,6 +537,8 @@ export interface Backend {
   setChannelSection(roomId: string, target: Placement): Promise<void>;
   /** Règle les notifications d’un canal (`null` : réglage par défaut du compte). */
   setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<void>;
+  /** Ignore @room dans un canal, ou non (#500). Refusé pour un canal en sourdine. */
+  setRoomMentionIgnored(roomId: string, ignored: boolean): Promise<void>;
   /**
    * Fils où l’utilisateur a participé, dans tous les salons rejoints : ce qui
    * est déjà connu, puis la suite par l’événement `participatedThreads`.

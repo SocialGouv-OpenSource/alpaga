@@ -88,6 +88,7 @@ export function createTauriBackend(): Backend {
     setSectionOrder: (order) => invoke("set_section_order", { order }),
     setChannelSection: (roomId, target) => invoke("set_channel_section", { roomId, target }),
     setNotifyMode: (roomId, mode) => invoke("set_notify_mode", { roomId, mode }),
+    setRoomMentionIgnored: (roomId, ignored) => invoke("set_room_mention_ignored", { roomId, ignored }),
     members: (roomId) => invoke<Members>("members", { roomId }),
     searchPeople: (term) => invoke<Person[]>("search_people", { term }),
     invite: (roomId, person) =>

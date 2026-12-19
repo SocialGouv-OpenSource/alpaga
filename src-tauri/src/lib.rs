@@ -317,6 +317,11 @@ async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<Not
 }
 
 #[tauri::command]
+async fn set_room_mention_ignored(service: Service<'_>, room_id: String, ignored: bool) -> Result<(), String> {
+    service.set_room_mention_ignored(room_id, ignored).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn members(service: Service<'_>, room_id: String) -> Result<Members, String> {
     service.members(room_id).await.map_err(fail)
 }
@@ -643,6 +648,7 @@ pub fn run() {
             set_section_order,
             set_channel_section,
             set_notify_mode,
+            set_room_mention_ignored,
             members,
             search_people,
             invite,

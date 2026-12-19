@@ -249,6 +249,15 @@
   opacity: 0.55;
   cursor: default;
 }
+/* Inactive, avec une explication qui dit pourquoi : la case et son libellé
+   s'estompent, l'explication garde sa couleur (#500). */
+.choice.off.explained {
+  opacity: 1;
+}
+.choice.off.explained > input,
+.choice.off.explained .choice-title {
+  opacity: 0.55;
+}
 .choice-title {
   display: block;
   font-weight: 600;

@@ -25,7 +25,7 @@ use matrix_sdk::{
                 message::{MessageType, Relation},
             },
         },
-        push::Action,
+        push::{Action, PredefinedOverrideRuleId, RuleKind},
         serde::Raw,
     },
     sync::Notification,
@@ -41,6 +41,7 @@ use tauri_plugin_notification::NotificationExt;
 
 #[cfg(desktop)]
 use crate::icons;
+use crate::matrix::room_mentions;
 use crate::model::{NotifyMode, RoomsUpdate};
 // Caractères invisibles et contrôles du sens d'écriture : une seule liste (#448).
 use crate::texte::{invisible, is_direction_control};
@@ -710,10 +711,26 @@ pub(crate) async fn wants_banner(actions: &[Action], room: &Room, event: &Raw<An
 /// La règle qui a déclenché la notification a-t-elle été posée par la
 /// personne (mot-clé, canal réglé sur « tous les messages ») plutôt que par
 /// les réglages par défaut de Tchap ?
+///
+/// Un @room ignoré dans ce canal (#500) est pris par une règle d'Alpaga, que
+/// la personne n'a pas posée pour être prévenue : le message vaut alors ce
+/// qu'il vaudrait sans @room.
 async fn chosen_by_user(room: &Room, event: &Raw<AnySyncTimelineEvent>) -> bool {
     let Ok(Some(context)) = room.push_condition_room_ctx().await else { return false };
-    let Ok(rules) = room.client().account().push_rules().await else { return false };
-    rules.get_match(event, &context).await.is_some_and(|rule| !rule.is_server_default())
+    let Ok(mut rules) = room.client().account().push_rules().await else { return false };
+    let Some(rule) = rules.get_match(event, &context).await else { return false };
+    if !room_mentions::is_quiet_rule(rule.rule_id()) {
+        return !rule.is_server_default();
+    }
+    let quiet = rule.rule_id().to_owned();
+    for id in [quiet.as_str(), PredefinedOverrideRuleId::IsRoomMention.as_str()] {
+        let _ = rules.set_enabled(RuleKind::Override, id, false);
+    }
+    rules.get_match(event, &context).await.is_some_and(|rule| {
+        rule.triggers_notification()
+            && (!rule.is_server_default()
+                || rule.actions().iter().any(|action| action.is_highlight() || action.sound().is_some()))
+    })
 }
 
 /// Cet événement peut-il avoir sa bannière ? Jamais un événement du canal
@@ -887,6 +904,7 @@ mod tests {
             favourite: false,
             low_priority: false,
             notify,
+            ignore_room_mention: false,
             invited: false,
             order: 0,
             section: None,
