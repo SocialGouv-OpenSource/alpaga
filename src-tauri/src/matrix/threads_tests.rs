@@ -216,6 +216,76 @@ async fn mes_fils_lus_non_lus_puis_rafraichis() {
     assert_eq!(update["items"][0]["unread"], json!(false));
 }
 
+/// Le salon de `sync_response`, avec pour seuls accusés de lecture `receipts`.
+fn sync_with_receipts(receipts: Value) -> Value {
+    let mut sync = sync_response();
+    sync["rooms"]["join"][ROOM]["ephemeral"]["events"][0]["content"] = receipts;
+    sync
+}
+
+/// Un fil que l'utilisateur n'a jamais lu : aucun accusé de lecture propre au
+/// fil, et sa dernière réponse est d'un autre. Il est à lire dès la liste du
+/// serveur, même si le canal a été lu depuis : Alpaga et Tchap web rangent
+/// l'accusé du canal dans le fil « main », qui ne dit rien des autres fils.
+/// Le SDK le compte ainsi dès qu'il a la réponse en mémoire, donc à
+/// l'ouverture du salon : « Mes fils » le disait lu jusque-là, et le compteur
+/// de « Fils de discussion » montait salon après salon (#515).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fil_jamais_lu_a_lire_des_la_liste_du_serveur() {
+    use super::unread_tests::{channel, message, reply, rooms_when, sync};
+
+    let server = MatrixMockServer::new().await;
+    let me = user_id();
+    let me = me.as_str();
+    let receipts = json!({ LATEST: { "m.read": { me: { "ts": 45, "thread_id": "main" } } } });
+    let bench = session_synced(&server, sync_with_receipts(receipts)).await;
+    let _listed =
+        threads_listed(&server, json!([thread_root(ROOT_UNREAD, "Ma question", 1, REPLY_UNREAD, OTHER, 30)])).await;
+
+    let update = participated(&bench).await;
+    assert_eq!(thread(&update, ROOT_UNREAD)["unread"], json!(true), "{update:#}");
+
+    // Le SDK dit la même chose une fois la réponse reçue : les deux sources
+    // de « Fils de discussion » sont d'accord avant comme après.
+    let events = vec![message(OTHER, ROOT_UNREAD, 1, "Ma question"), reply(REPLY_UNREAD, 30, ROOT_UNREAD)];
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s2", "rooms": { "join": { ROOM: { "timeline": { "events": events } } } } }),
+    )
+    .await;
+    rooms_when(&bench, "le fil compté par le SDK", |rooms| {
+        channel(rooms, ROOM).is_some_and(|c| c["unreadThreads"] == json!([ROOT_UNREAD]))
+    })
+    .await;
+}
+
+/// Ce qui fait toujours passer un fil sans accusé propre pour lu : sa dernière
+/// réponse est de l'utilisateur, ou un client qui ne connaît pas les fils a lu
+/// le salon depuis (accusé hors fil, plus récent que la réponse).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fil_sans_accuse_lu_par_sa_reponse_ou_par_un_accuse_hors_fil() {
+    let server = MatrixMockServer::new().await;
+    let me = user_id();
+    let bench =
+        session_synced(&server, sync_with_receipts(json!({ LATEST: { "m.read": { me.as_str(): { "ts": 45 } } } })))
+            .await;
+    let _listed = threads_listed(
+        &server,
+        json!([
+            thread_root(ROOT_READ, "Lu avec le salon", 1, REPLY_READ, OTHER, 30),
+            thread_root(ROOT_UNREAD, "Réponse arrivée depuis", 1, REPLY_UNREAD, OTHER, 60),
+            thread_root("$racine-repondue", "J'ai répondu en dernier", 2, "$ma-reponse", &me, 70),
+        ]),
+    )
+    .await;
+
+    let update = participated(&bench).await;
+    assert_eq!(thread(&update, ROOT_READ)["unread"], json!(false), "{update:#}");
+    assert_eq!(thread(&update, ROOT_UNREAD)["unread"], json!(true), "{update:#}");
+    assert_eq!(thread(&update, "$racine-repondue")["unread"], json!(false), "{update:#}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn accuse_de_lecture_du_canal() {
     let server = MatrixMockServer::new().await;

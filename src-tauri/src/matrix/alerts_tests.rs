@@ -189,12 +189,14 @@ async fn non_lus_mentions_et_pastille() {
     rooms_when(&bench, |rooms| expected.iter().all(|(id, counts)| unread_counts(rooms, id).as_ref() == Some(counts)))
         .await;
 
-    // La pastille : les mentions, plus un par message direct en attente.
-    assert_eq!(badge_count(&bench.service.rooms_snapshot()), 2);
+    // La pastille : la mention. Le message direct n'a pas encore de message
+    // compté, le SDK n'en a reçu aucun : non lu sans nombre, comme une
+    // conversation marquée non lue, il ne compte pas (#491).
+    assert_eq!(badge_count(&bench.service.rooms_snapshot()), 1);
     // Pour le point de la pastille (#358) : les messages non lus hors fils,
     // que le SDK compte parmi ceux qu'il a reçus (#366). Aucun encore ici :
     // seulement les comptes du serveur.
-    assert_eq!(unread(&bench.service.rooms_snapshot()), Unread { mentions: 2, messages: 0 });
+    assert_eq!(unread(&bench.service.rooms_snapshot()), Unread { mentions: 1, messages: 0 });
 
     // Un message ordinaire arrive dans le canal : il compte pour le point.
     let message = json!({
@@ -214,5 +216,5 @@ async fn non_lus_mentions_et_pastille() {
         .await;
     bench.service.client().await.unwrap().sync_once(SyncSettings::default()).await.unwrap();
     rooms_when(&bench, |rooms| channel(rooms, CHANNEL).is_some_and(|c| c["unreadCount"] == 1)).await;
-    assert_eq!(unread(&bench.service.rooms_snapshot()), Unread { mentions: 2, messages: 1 });
+    assert_eq!(unread(&bench.service.rooms_snapshot()), Unread { mentions: 1, messages: 1 });
 }

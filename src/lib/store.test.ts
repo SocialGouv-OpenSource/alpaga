@@ -18,6 +18,7 @@ import {
   getState,
   inTeam,
   knownThreads,
+  unreadThreadCount,
   loadedMessages,
   notifyLevels,
   notifySaved,
@@ -176,6 +177,15 @@ describe("fils et « Mes fils »", () => {
     expect(knownThreads(unread, "mine").find((t) => t.root.eventId === "$r1")?.fresh).toBe(true);
     const readHere = state({ ...unread, threadsRead: { $r1: 6_000 } });
     expect(knownThreads(readHere, "mine").find((t) => t.root.eventId === "$r1")?.fresh).toBe(false);
+  });
+
+  it("le compteur de « Fils de discussion » compte « Mes fils », quel que soit le filtre affiché (#515)", () => {
+    // $r5, fil d'un autre sans participation, a aussi des réponses non lues : on ne le connaît
+    // que par les canaux déjà ouverts, il ne doit pas faire monter le compteur à chaque visite.
+    const others = state({ ...base, channels: [channel({ id: room, unreadThreads: ["$r3", "$r5"] })] });
+    expect(knownThreads(others, "all").filter((t) => t.fresh).map((t) => t.root.eventId)).toEqual(["$r5", "$r3"]);
+    expect(unreadThreadCount(state({ ...others, threadsFilter: "mine" }))).toBe(1);
+    expect(unreadThreadCount(state({ ...others, threadsFilter: "all" }))).toBe(1);
   });
 });
 

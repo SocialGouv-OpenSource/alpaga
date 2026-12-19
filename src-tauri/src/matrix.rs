@@ -592,12 +592,23 @@ impl MatrixService {
         // notification du compte (mentions, mots-clés, salons en sourdine).
         if let Some(alerts) = self.alerts.clone() {
             alerts.session_started(client.rooms().iter().map(|room| room.room_id().to_string()).collect());
+            let refresh = self.rooms_refresh.clone();
             client
                 .register_notification_handler(move |notification, room, _| {
                     let alerts = alerts.clone();
+                    let refresh = refresh.clone();
                     async move {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
-                        tauri::async_runtime::spawn(async move { alerts.on_notification(notification, room).await });
+                        tauri::async_runtime::spawn(async move {
+                            let shown = alerts.on_notification(notification, room).await;
+                            // Android : la notification sera retirée quand son salon sera lu
+                            // (#491). La liste est recalculée une fois les compteurs du salon
+                            // à jour : s'il est déjà lu ailleurs, rien d'autre ne la recalculerait.
+                            if shown && cfg!(target_os = "android") {
+                                tokio::time::sleep(notifications::SETTLE).await;
+                                refresh.notify_one();
+                            }
+                        });
                     }
                 })
                 .await;
@@ -1332,9 +1343,14 @@ impl MatrixService {
                     _ = refresh.notified() => {}
                 }
             }
+            let built = Instant::now();
             let update = self.build_rooms_update(&client, &spaces, &notification_settings, &rooms).await;
             // La pastille peut attendre le fil principal : la liste ne l'attend pas (#253).
             self.badge.send_replace(notifications::unread(&update));
+            // Android : les notifications des salons lus quittent l'écran (#491).
+            if let Some(alerts) = &self.alerts {
+                alerts.rooms_listed(&update, built);
+            }
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
         }

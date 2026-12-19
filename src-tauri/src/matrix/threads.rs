@@ -431,9 +431,12 @@ pub(super) fn mentions_user(raw: &Raw<AnySyncTimelineEvent>, own: &UserId) -> bo
 }
 
 /// Le fil a des réponses plus récentes que le dernier accusé de lecture connu,
-/// propre au fil ou commun au salon. Sans accusé connu, ou si la dernière
-/// réponse est de soi, le fil passe pour lu : mieux vaut une pastille de moins
-/// qu'une pluie de pastilles sur de vieux fils.
+/// propre au fil ou hors fil (client qui ne connaît pas les fils). Si la
+/// dernière réponse est de soi, le fil est lu. Sans accusé connu, il est à
+/// lire, comme pour le SDK dès qu'il a ses réponses en mémoire : sinon le
+/// compteur de « Fils de discussion » dépendrait des salons déjà ouverts
+/// (#515). L'accusé du canal, rangé dans le fil « main », ne dit rien des
+/// autres fils.
 async fn unread_by_receipts(room: &Room, own: &UserId, root: &EventId, latest: Option<&TimelineEvent>) -> bool {
     let Some(latest) = latest else { return false };
     if latest.sender().is_some_and(|sender| sender.as_str() == own.as_str()) {
@@ -450,7 +453,7 @@ async fn unread_by_receipts(room: &Room, own: &UserId, root: &EventId, latest: O
             newest = newest.max(receipt.ts);
         }
     }
-    newest.is_some_and(|ts| ts < latest_ts)
+    newest.is_none_or(|ts| ts < latest_ts)
 }
 
 #[cfg(test)]

@@ -11,7 +11,6 @@ import {
   inTeam,
   isDirect,
   isExternal,
-  knownThreads,
   logout,
   moveSection,
   openChannel,
@@ -30,6 +29,7 @@ import {
   setState,
   showThreads,
   toggleSection,
+  unreadThreadCount,
   useStore,
 } from "../lib/store";
 import type { Channel, Section, Team } from "../lib/types";
@@ -367,7 +367,8 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   const quiet = c.notify === "mute" && !c.invited;
   const unread = !quiet && (c.unread || c.invited);
   // Pastille rouge (#491) : les mentions ; dans une conversation privée, où chaque message
-  // compte comme une mention, les messages non lus. Elle passe avant la pastille neutre.
+  // compte comme une mention, les messages non lus. Elle passe avant la pastille neutre, qui
+  // reste celle d'un canal réglé sur « Tous les messages ».
   const mentions = c.invited ? c.mentions : mentionCount(c);
   const count = quiet || c.invited ? 0 : (c.unreadCount ?? 0);
   // Salon lu : en retrait, pour que les non-lus ressortent d'un coup d'œil (#358).
@@ -422,8 +423,8 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
           // Non-lus sans mention : leur nombre, dans une pastille neutre (#358).
           <span className="badge neutral">{capped(count)}</span>
         ) : (
-          // Non lu sans nombre (réponses de fil seules, salon marqué non lu) : un point.
-          // Le nom de la rangée dit déjà « non lu ».
+          // Non lu sans nombre (réponses de fil seules d'un canal, salon ou conversation
+          // privée marqués non lus) : un point. Le nom de la rangée dit déjà « non lu ».
           unread && <span className="srow-dot" aria-hidden="true" />
         )}
       </button>
@@ -754,7 +755,6 @@ export function Sidebar() {
   const timelines = useStore((st) => st.timelines);
   const participated = useStore((st) => st.participated);
   const threadsRead = useStore((st) => st.threadsRead);
-  const threadsFilter = useStore((st) => st.threadsFilter);
   const customSections = useStore((st) => st.sections);
   const sectionOrder = useStore(sectionOrderOf);
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
@@ -773,9 +773,9 @@ export function Sidebar() {
   const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);
   const allMentions = channels.reduce((n, c) => n + c.mentions, 0);
   const freshThreads = useMemo(
-    () => knownThreads(getState()).filter((t) => t.fresh).length,
+    () => unreadThreadCount(getState()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels, participated, threadsRead, threadsFilter],
+    [timelines, channels, participated, threadsRead],
   );
   const s = { channels, channelId, view, rhs, collapsed };
   const quick = [
