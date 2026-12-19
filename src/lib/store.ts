@@ -227,6 +227,12 @@ export interface State {
   searchAsked: number;
   /** Index local de l’historique : rien ne le remplit encore (#25). */
   searchIndex: SearchIndex;
+  /**
+   * Fils vus parmi les messages des canaux ouverts sur cet appareil (racine → salon et racine).
+   * Ils restent connus quand leur canal se rouvre sur une fenêtre de messages plus courte, où
+   * la racine n’est plus chargée (#517).
+   */
+  seenThreads: Record<string, Omit<ThreadEntry, "fresh">>;
   /** Fils où l’utilisateur a participé, dans tous les salons rejoints (liste du serveur). */
   participated: ParticipatedThread[];
   /** Recherche de ces fils en cours, salon par salon. */
@@ -378,6 +384,7 @@ let state: State = {
   search: NO_FILTERS,
   searchAsked: 0,
   searchIndex: { kind: "none" },
+  seenThreads: {},
   participated: [],
   participatedLoading: false,
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
@@ -497,7 +504,8 @@ export interface ThreadEntry {
  * (« Mes fils », par défaut), ou tous ceux connus (`all`). Les fils des canaux
  * consultés sur cet appareil sont à jour en direct ; la liste du serveur
  * apporte ceux des autres salons. Nouvelles réponses en tête, puis du plus
- * récent au plus ancien.
+ * récent au plus ancien. Un fil déjà vu dans un canal reste dans la liste
+ * quand sa racine n’est plus parmi les messages chargés (#517).
  */
 export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
   // Réponses non lues d'après les accusés de lecture de chaque fil, comme dans Element.
@@ -505,6 +513,11 @@ export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter):
   const joined = new Set(s.channels.map((c) => c.id));
   const byRoot = new Map<string, ThreadEntry>();
   const mine = new Set<string>();
+  for (const [id, seen] of Object.entries(s.seenThreads)) {
+    if (!joined.has(seen.roomId)) continue;
+    byRoot.set(id, { ...seen, fresh: unread.has(id) });
+    if (seen.root.own) mine.add(id);
+  }
   for (const [key, timeline] of Object.entries(s.timelines)) {
     const [roomId, threadRoot] = key.split("|");
     if (threadRoot) {
@@ -685,6 +698,7 @@ function emptyAccount(): Partial<State> {
     saved: [],
     showRecovery: false,
     verification: null,
+    seenThreads: {},
     participated: [],
     participatedLoading: false,
     threadsRead: {},
@@ -758,6 +772,21 @@ export function markCurrentRead() {
   markOpenThreadRead();
 }
 
+/**
+ * Fils vus jusqu’ici, après l’arrivée des messages chargés d’un canal : chaque racine qui
+ * porte un fil est retenue avec son dernier résumé ; une racine revenue sans fil (message
+ * supprimé) est oubliée. Celles qui ne sont plus parmi les messages chargés restent.
+ */
+function seenThreadsAfter(seen: State["seenThreads"], roomId: string, items: Message[]): State["seenThreads"] {
+  const next = { ...seen };
+  for (const m of items) {
+    if (!m.eventId) continue;
+    if (m.thread) next[m.eventId] = { roomId, root: m };
+    else delete next[m.eventId];
+  }
+  return next;
+}
+
 function onTimeline(update: TimelineUpdate) {
   const key = tlKey(update.roomId, update.threadRoot);
   setState((s) => ({
@@ -765,6 +794,7 @@ function onTimeline(update: TimelineUpdate) {
       ...s.timelines,
       [key]: { items: update.items, atStart: update.atStart, loading: false, readMarker: update.readMarker ?? null },
     },
+    seenThreads: update.threadRoot ? s.seenThreads : seenThreadsAfter(s.seenThreads, update.roomId, update.items),
   }));
   if (!update.threadRoot && update.roomId === state.channelId && state.view === "channel" && document.hasFocus()) {
     markReadSoon(update.roomId);

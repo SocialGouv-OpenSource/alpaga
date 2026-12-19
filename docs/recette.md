@@ -91,6 +91,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 ### Fils
 
+- [ ] Une plateforme, « Fils de discussion » (#517) : ouvrir un canal, remonter jusqu’à un fil ancien où l’on a répondu, puis aller dans un autre canal. Dans « Fils de discussion », cliquer ce fil : il s’ouvre. Revenir à « Fils de discussion » : le fil est toujours dans la liste, sans « Nouvelles réponses » s’il vient d’être lu. Même essai avec « Tous les fils » et un fil où l’on n’a pas participé.
 - [ ] Une plateforme : « Mes fils » montre un fil où l’on a répondu, même dans un canal pas encore ouvert sur l’appareil.
 - [ ] Une réponse du second compte dans ce fil met le canal en gras et le fil en tête, avec « Nouvelles réponses ».
 - [ ] Ouvrir le fil le marque comme lu, aussi dans Tchap web.
