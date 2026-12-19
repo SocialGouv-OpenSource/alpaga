@@ -2,8 +2,9 @@
 // lu ressort en gras, avec le nombre de ses non-lus dans la pastille grise ; un salon lu
 // passe en retrait. La pastille rouge passe avant la grise (#491) : elle compte les mentions
 // et, dans une conversation privée, où chaque message compte comme une mention, les messages
-// non lus. Un canal en sourdine se tait : en retrait, sans gras ni nombre, seule la pastille
-// rouge des mentions reste (#391).
+// non lus. Un canal réglé sur « Tous les messages » garde la pastille grise : le rouge est
+// pour les mentions. Un canal en sourdine se tait : en retrait, sans gras ni nombre, seule la
+// pastille rouge des mentions reste (#391).
 
 import type { Channel } from "../lib/types";
 import { everyMessageCounts, mentionCount } from "../lib/unread";
@@ -20,7 +21,10 @@ export interface RowState {
    * lus d'une conversation privée.
    */
   mentions: number;
-  /** Non lu sans nombre (réponses de fil seules, salon marqué non lu) : un point. */
+  /**
+   * Non lu sans nombre (réponses de fil seules d'un canal, salon ou conversation privée
+   * marqués non lus) : un point.
+   */
   dot: boolean;
 }
 
