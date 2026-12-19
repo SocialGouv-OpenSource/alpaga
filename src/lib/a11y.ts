@@ -11,7 +11,8 @@ import { everyMessageCounts, mentionCount } from "./unread";
  * invitation, forum public), l’étiquette EXT et la pastille. Même ordre que
  * pour les équipes du rail : « équipe-produit, 2 mentions », « annonces, 3 non lus ».
  * Une conversation privée dit ses messages non lus, que compte sa pastille rouge (#491) :
- * « Marie Lefèvre, 3 non lus ».
+ * « Marie Lefèvre, 3 non lus ». Seulement marquée non lue, elle n'annonce pas de message :
+ * « Marie Lefèvre, non lu », comme son point.
  */
 export function channelRowLabel(c: Channel, external: boolean | null): string {
   const parts = [c.name];
@@ -20,8 +21,8 @@ export function channelRowLabel(c: Channel, external: boolean | null): string {
   if (external) parts.push("externes autorisés");
   if (c.notify === "mute") parts.push("notifications coupées");
   if (c.invited) parts.push("invitation à rejoindre");
-  // Là où chaque message compte comme une mention (conversation privée, canal réglé sur
-  // « Tous les messages »), la pastille rouge compte les messages non lus (#491).
+  // Dans une conversation privée, où chaque message compte comme une mention, la pastille
+  // rouge compte les messages non lus (#491).
   else if (everyMessageCounts(c) && mentionCount(c) > 0) parts.push(plural(mentionCount(c), "non lu", "non lus"));
   else if (c.mentions > 0) parts.push(plural(c.mentions, "mention", "mentions"));
   // En sourdine (#391) : la rangée ne dit ni nombre ni « non lu », comme elle ne les montre pas.

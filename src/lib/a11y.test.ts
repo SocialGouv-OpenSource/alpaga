@@ -182,13 +182,19 @@ describe("noms des rangées", () => {
     expect(dm({})).toBe("Marie Lefèvre");
     expect(dm({ unread: true, unreadCount: 3 })).toBe("Marie Lefèvre, 3 non lus");
     expect(dm({ kind: "group", unread: true, unreadCount: 1 })).toBe("Marie Lefèvre, 1 non lu");
-    // Jamais moins que ses mentions, et au moins un tant qu’elle est non lue.
+    // Jamais moins que ses mentions.
     expect(dm({ unread: true, unreadCount: 1, mentions: 2 })).toBe("Marie Lefèvre, 2 non lus");
-    expect(dm({ unread: true, unreadCount: 0 })).toBe("Marie Lefèvre, 1 non lu");
-    // Le réglage du salon passe avant : un canal réglé sur « Tous les messages » fait de même,
-    // une conversation réglée sur les mentions compte comme un canal.
+    // Marquée non lue, sans message compté : « non lu », sans annoncer de message (un point).
+    expect(dm({ unread: true, unreadCount: 0 })).toBe("Marie Lefèvre, non lu");
+    // Seule une réponse de fil est non lue : un message attend.
+    expect(dm({ unread: true, unreadCount: 0, unreadThreads: ["$fil"] })).toBe("Marie Lefèvre, 1 non lu");
+    // Un canal réglé sur « Tous les messages » se dit comme un canal : ses mentions, sinon
+    // ses non-lus. Une conversation réglée sur les mentions aussi.
     expect(channelRowLabel(channel({ notify: "all", unread: true, unreadCount: 4 }), false)).toBe(
       "migration-tchap, 4 non lus",
+    );
+    expect(channelRowLabel(channel({ notify: "all", unread: true, unreadCount: 4, mentions: 1 }), false)).toBe(
+      "migration-tchap, 1 mention",
     );
     expect(dm({ notify: "mentions", unread: true, unreadCount: 3, mentions: 1 })).toBe("Marie Lefèvre, 1 mention");
     expect(dm({ notify: "mentions", unread: true, unreadCount: 3 })).toBe("Marie Lefèvre, 3 non lus");
