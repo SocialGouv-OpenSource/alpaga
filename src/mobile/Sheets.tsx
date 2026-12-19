@@ -314,9 +314,10 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   /** Le réglage enregistré, pour VoiceOver et TalkBack : à l’écran, la coche et l’interrupteur suffisent. */
   const [said, setSaid] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  /** Le refus de chaque réglage : l’un ne fait pas taire l’autre, parti avant sa réponse. */
+  const [errors, setErrors] = useState<{ level?: string; room?: string }>({});
   const open = useRef(true);
-  const lastChoice = useRef<object | null>(null);
+  const lastChoice = useRef<{ level?: object; room?: object }>({});
   // Le bouton « Notifications » touché a disparu : le focus va au niveau coché.
   useLayoutEffect(() => {
     group.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
@@ -338,25 +339,26 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
    * message bref passerait sous la feuille, et le refus serait lu deux fois. Au refus, il
    * a déjà remis l’état d’avant.
    */
-  const save = async (send: () => Promise<string | null>, saved: string) => {
+  const save = async (setting: "level" | "room", send: () => Promise<string | null>, saved: string) => {
     const choice = {};
-    lastChoice.current = choice;
+    lastChoice.current[setting] = choice;
     setSaid("");
-    setError(null);
+    // Les refus affichés ont été lus ; celui d’un réglage encore en route s’affichera à sa réponse.
+    setErrors({});
     const refusal = await send();
-    // La feuille est fermée, ou un autre réglage est parti depuis : c’est lui qui répondra.
-    if (!open.current || lastChoice.current !== choice) return;
-    if (refusal) setError(kept(refusal));
+    // La feuille est fermée, ou ce même réglage est reparti depuis : c’est lui qui répondra.
+    if (!open.current || lastChoice.current[setting] !== choice) return;
+    if (refusal) setErrors((shown) => ({ ...shown, [setting]: kept(refusal) }));
     else setSaid(saved);
   };
   const choose = (mode: NotifyMode | null) => {
-    if (mode !== c.notify) void save(() => setNotifyMode(c.id, mode, true), notifySaved(c, mode));
+    if (mode !== c.notify) void save("level", () => setNotifyMode(c.id, mode, true), notifySaved(c, mode));
   };
   // En sourdine, @room est sans objet : l’interrupteur reste atteignable et dit pourquoi.
   const muted = c.notify === "mute";
   const ignored = !muted && !!c.ignoreRoomMention;
   const toggleRoom = () => {
-    if (!muted) void save(() => setRoomMentionIgnored(c.id, !ignored), roomMentionSaved(c, !ignored));
+    if (!muted) void save("room", () => setRoomMentionIgnored(c.id, !ignored), roomMentionSaved(c, !ignored));
   };
   const off = prefs !== null && !prefs.enabled;
   return (
@@ -418,10 +420,13 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
           </button>
         </>
       )}
-      {error && (
-        <p className="m-sheet-error" role="alert">
-          {error}
-        </p>
+      {[errors.level, errors.room].map(
+        (error) =>
+          error && (
+            <p key={error} className="m-sheet-error" role="alert">
+              {error}
+            </p>
+          ),
       )}
       <div className="sr-only" role="status">
         {said}

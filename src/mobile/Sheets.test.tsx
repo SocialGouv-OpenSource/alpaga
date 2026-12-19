@@ -48,6 +48,7 @@ describe("feuille « Notifications » d'un canal", () => {
   const coche = () => container.querySelector('[role="radio"][aria-checked="true"]')?.textContent;
   const annonce = () => container.querySelector('[role="status"]')?.textContent;
   const alerte = () => container.querySelector('[role="alert"]')?.textContent ?? null;
+  const alertes = () => [...container.querySelectorAll('[role="alert"]')].map((a) => a.textContent);
   const canal = () => getState().channels.find((c) => c.id === "general");
   const niveau = () => canal()?.notify;
   const interrupteur = () => bouton("Ignorer les mentions @room");
@@ -169,6 +170,57 @@ describe("feuille « Notifications » d'un canal", () => {
     await toucher("Tous les messages");
     await attendre();
     expect(interrupteur().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  // Deux réglages différents se suivent avant la réponse de Tchap : chacun garde son refus.
+  const REFUS_NIVEAU =
+    "Réglage des notifications impossible : le serveur ne répond pas. Votre choix précédent est conservé.";
+  const REFUS_ROOM = "Réglage de @room impossible : le serveur ne répond pas. Votre choix précédent est conservé.";
+
+  it("niveau refusé, @room touché avant la réponse : le refus du niveau s'affiche quand même", async () => {
+    serveur.refuse = true;
+    await toucher("Tous les messages");
+    // Tchap n'a pas encore répondu ; l'interrupteur, lui, sera accepté.
+    serveur.refuse = false;
+    await toucher("Ignorer les mentions @room");
+    await attendre();
+    expect(niveau()).toBeNull();
+    expect(coche()).toBe("Par défautMentions et mots-clés");
+    expect(canal()?.ignoreRoomMention).toBe(true);
+    expect(alertes()).toEqual([REFUS_NIVEAU]);
+    expect(annonce()).toBe("Notifications de #général : mentions de tout le canal ignorées");
+    expect(getState().toast).toBeNull();
+  });
+
+  it("@room refusé, niveau choisi avant la réponse : le refus de @room s'affiche quand même", async () => {
+    serveur.refuse = true;
+    await toucher("Ignorer les mentions @room");
+    serveur.refuse = false;
+    await toucher("Tous les messages");
+    await attendre();
+    expect(canal()?.ignoreRoomMention ?? false).toBe(false);
+    expect(interrupteur().getAttribute("aria-checked")).toBe("false");
+    expect(niveau()).toBe("all");
+    expect(alertes()).toEqual([REFUS_ROOM]);
+    expect(annonce()).toBe("Notifications de #général : tous les messages");
+  });
+
+  it("niveau et @room refusés l'un après l'autre : les deux refus s'affichent", async () => {
+    serveur.refuse = true;
+    await toucher("Tous les messages");
+    await toucher("Ignorer les mentions @room");
+    await attendre();
+    expect(niveau()).toBeNull();
+    expect(canal()?.ignoreRoomMention ?? false).toBe(false);
+    expect(alertes()).toEqual([REFUS_NIVEAU, REFUS_ROOM]);
+    expect(annonce()).toBe("");
+    // Un réglage de plus : les refus déjà lus s'en vont.
+    serveur.refuse = false;
+    await toucher("Mentions et mots-clés");
+    expect(alertes()).toEqual([]);
+    await attendre();
+    expect(niveau()).toBe("mentions");
+    expect(alertes()).toEqual([]);
   });
 
   it("la rangée du téléphone dit « Activées », et le niveau déjà coché ne renvoie rien", async () => {
