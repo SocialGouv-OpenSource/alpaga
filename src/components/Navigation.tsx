@@ -347,7 +347,7 @@ interface RowProps {
 const focusLost = () => !document.activeElement || document.activeElement === document.body;
 
 /**
- * Rangée dont le bouton « … » doit reprendre le focus après un choix du menu « Ranger »
+ * Rangée dont le bouton « … » doit reprendre le focus après un choix de son menu
  * (#386). Si le canal change de section, sa rangée est recréée ailleurs dans la liste :
  * c'est la nouvelle qui le reprend, en s'affichant. Le vœu ne vaut que quelques secondes.
  */
@@ -434,8 +434,8 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
           className="srow-more"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          aria-label={`Ranger ${c.name}`}
-          title="Ranger…"
+          aria-label={`Options de ${c.name}`}
+          title="Options"
           data-row-menu={c.id}
           onClick={(e) => {
             const box = e.currentTarget.getBoundingClientRect();

@@ -25,7 +25,7 @@ async function parLeTitre(page: Page, canal: string) {
 
 /** Ouvre la fenêtre par le menu « … » d'une rangée de la colonne de gauche, au clavier. */
 async function parLaRangee(page: Page, nom: string, suivant: string, precedent: string) {
-  const bouton = canaux(page).getByRole("button", { name: `Ranger ${nom}`, exact: true });
+  const bouton = canaux(page).getByRole("button", { name: `Options de ${nom}`, exact: true });
   await focusAuClavier(page, bouton, suivant, precedent);
   await page.keyboard.press("Enter");
   const menu = page.getByRole("menu", { name: `Canal ${nom}`, exact: true });

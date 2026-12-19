@@ -386,7 +386,7 @@ test.describe("menus ouverts au clavier", () => {
     },
     {
       nom: "Canal général",
-      ouvreur: (page) => page.getByRole("button", { name: "Ranger général", exact: true }),
+      ouvreur: (page) => page.getByRole("button", { name: "Options de général", exact: true }),
     },
     { nom: "Canal #général", ouvreur: (page) => page.getByRole("main").getByRole("button", { name: "#général", exact: true }) },
     { nom: "Actions du message", ouvreur: (page) => page.getByRole("button", { name: "Plus d’actions" }).first() },
@@ -412,7 +412,7 @@ test.describe("menus ouverts au clavier", () => {
         await ouvrirDemo(page, depart);
         const { liste, bouton } = await ouvrirMenu(page, menu, suivant, precedent);
         expect(await sansNom(liste)).toEqual([]);
-        // Le choix coché d’un menu de choix (« Ranger »). Un menu d’actions garde le focus
+        // Le choix coché d’un menu de choix (« Ranger dans »). Un menu d’actions garde le focus
         // sur son premier choix, même s’il contient un groupe coché (« Notifications »
         // du canal) : comme le veut WAI-ARIA pour un menu.
         const coche = liste.locator(':scope > [aria-checked="true"]');
