@@ -500,6 +500,8 @@ export interface Backend {
   members(roomId: string): Promise<Members>;
   /** Annuaire Tchap (par nom) ou recherche par adresse e-mail. */
   searchPeople(term: string): Promise<Person[]>;
+  /** Adresse e-mail d'une personne, vérifiée par le serveur d'identité de Tchap ; null si inconnue (#503). */
+  personEmail(userId: string): Promise<string | null>;
   invite(roomId: string, person: Person): Promise<void>;
   /** Ouvre le canal aux externes : définitif. */
   openToExternals(roomId: string): Promise<void>;
