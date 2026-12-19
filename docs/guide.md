@@ -188,7 +188,7 @@ Dans cette fenêtre, « Ignorer les mentions de tout le canal (@room) » fait d�
 
 **Sur iPhone**, l’icône d’Alpaga porte le nombre de messages qui vous attendent : ceux qui vous mentionnent, et les messages privés non lus. Ce nombre se met à jour quand Alpaga est ouvert, ou quand iOS le réveille en arrière-plan ; il demande d’avoir autorisé les notifications.
 
-**Sur Android**, la pastille de l’icône dépend du téléphone : elle signale les notifications d’Alpaga encore affichées.
+**Sur Android**, la pastille de l’icône dépend du téléphone : elle signale les notifications d’Alpaga encore affichées. Alpaga retire les notifications d’une conversation ou d’un canal quand vous l’avez lu, sur le téléphone ou ailleurs : la pastille disparaît avec la dernière.
 
 **Sur Android**, Alpaga reste connecté en arrière-plan tant que votre session est ouverte, même retiré des apps récentes. Il vous prévient des nouveaux messages sans passer par les services de Google. Une notification discrète, « Alpaga reste connecté », le signale : vous pouvez la masquer dans les réglages du téléphone.
 

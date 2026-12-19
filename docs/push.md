@@ -41,7 +41,7 @@ Le moteur refait ce compte à chaque changement de la liste des salons, donc seu
 | --- | --- | --- |
 | Mac, Windows, Linux | Le nombre ; sans rien à compter, un point pour les autres non-lus, selon le réglage « Pastille de l’icône d’Alpaga » (#358). | Fenêtre fermée, Alpaga tourne encore : la pastille suit. Alpaga quitté : plus de pastille à jour. |
 | iPhone | Le nombre seul (`UNUserNotificationCenter.setBadgeCount`, iOS 16). iOS ne sait pas montrer de point : sans mention ni message privé, l’icône n’a pas de pastille. Il faut avoir accepté les notifications. | Le dernier nombre posé reste affiché. Il change à chaque réveil d’iOS en arrière-plan, puis à la réouverture. Une app fermée d’un balayage garde son nombre jusqu’à sa réouverture. |
-| Android | Rien de plus que les notifications : Android n’a pas de nombre à poser sur une icône. Le lanceur du téléphone tire sa pastille (un point, ou un nombre selon la marque) des notifications d’Alpaga encore affichées, donc des messages qui ont eu une bannière. | Le service d’arrière-plan garde Alpaga connecté : les notifications continuent d’arriver, et la pastille du lanceur avec elles. Elle disparaît quand les notifications sont ouvertes ou balayées, pas quand le message est lu ailleurs. |
+| Android | Rien de plus que les notifications : Android n’a pas de nombre à poser sur une icône. Le lanceur du téléphone tire sa pastille (un point, ou un nombre selon la marque) des notifications d’Alpaga encore affichées, donc des messages qui ont eu une bannière. Alpaga retire les notifications d’un salon quand il est lu, sur ce téléphone ou ailleurs : la pastille suit alors les non-lus (voir « Android » plus bas). | Le service d’arrière-plan garde Alpaga connecté : les notifications continuent d’arriver et d’être retirées, et la pastille du lanceur avec elles. Si Android arrête Alpaga, elles restent affichées jusqu’à sa réouverture. |
 
 Sans passerelle de push, rien ne met la pastille à jour pendant qu’Alpaga ne se synchronise pas.
 
@@ -78,6 +78,13 @@ Sans passerelle de push, rien ne met la pastille à jour pendant qu’Alpaga ne 
 - **Toujours connecté.** La synchronisation continue même après un retrait d’Alpaga des apps récentes. Elle continue aussi pendant la mise en veille d’Android (Doze), car le service garde le réseau.
 - **Notification permanente.** Android l’exige en échange : « Alpaga reste connecté », sur un canal « Connexion » d’importance minimale. On peut la masquer dans les réglages du téléphone.
 - **Sans écran.** Quand Alpaga n’a plus d’écran, le module de notification de Tauri ne peut plus rien afficher. `SyncService.showMessage` prend alors le relais, appelé par JNI depuis `notifications.rs`, avec le même canal et la même icône.
+- **Salon lu, notifications retirées (#491).** Quand un salon est lu, dans Alpaga sur ce téléphone, sur un autre appareil ou dans Tchap web, ses notifications encore affichées sont retirées. S’il n’en reste aucune, la pastille du lanceur disparaît.
+  - **Comment.** Le moteur choisit le numéro de chaque notification de message et retient son salon (`Shown`, dans `notifications.rs`). À chaque nouvelle liste des salons, il fait retirer par Android (`SyncService.cancelMessage`) celles des salons que la liste montre lus : ni non-lu, ni mention, ni invitation en attente. Une déconnexion les retire toutes.
+  - **Salon par salon, pas message par message.** Tant qu’un salon garde du non-lu, toutes ses notifications restent, même celles de messages déjà lus.
+  - **Pas trop tôt.** Une liste calculée moins de deux secondes après l’affichage d’une notification ne la retire pas : elle peut dater d’avant le message. Le moteur recalcule la liste une fois ce délai passé.
+  - **Seulement pendant la synchronisation.** L’accusé de lecture d’un autre appareil arrive par la synchronisation, comme les messages. App au premier plan, en arrière-plan ou retirée des apps récentes : le service garde Alpaga connecté, les notifications sont retirées en quelques secondes.
+  - **Alpaga arrêté par Android.** Rien ne synchronise plus : les notifications restent affichées. À la réouverture, celles des salons lus entre-temps sont retirées dès la première liste des salons : `preferences.json` garde leur numéro et leur salon. Les retirer pendant l’arrêt demanderait un push (Firebase ou UnifiedPush, avec une passerelle que le serveur Tchap appelle quand les non-lus changent), qu’Alpaga n’a pas sur Android.
+  - **Ce qui reste affiché.** L’invitation refusée, le salon quitté, et l’invitation à un espace : ils ne sont plus dans la liste des canaux, ou n’y sont jamais. Ces notifications partent quand on les touche ou qu’on les balaie.
 - **Limite.** Si Android arrête le processus, les notifications s’arrêtent jusqu’à la prochaine ouverture d’Alpaga (`START_NOT_STICKY`).
 
 ## Ce qui sort de l’appareil
@@ -88,7 +95,7 @@ Sans passerelle de push, rien ne met la pastille à jour pendant qu’Alpaga ne 
   - Le système garde les notifications affichées et peut les montrer sur l’écran verrouillé.
   - Sur ordinateur, « Montrer le texte des messages » retire le texte des messages des bannières.
   - Sur téléphone, les réglages du système peuvent masquer le contenu des notifications sur l’écran verrouillé.
-- **Dans `preferences.json` (iPhone) :** l’heure du dernier message vu ou signalé. Aucun contenu de message n’y est écrit.
+- **Dans `preferences.json` :** sur iPhone, l’heure du dernier message vu ou signalé ; sur Android, pour chaque notification de message encore affichée, son numéro et l’identifiant de son salon (#491), effacés quand elle est retirée et à la déconnexion. Aucun contenu de message n’y est écrit, ni son auteur.
 
 ## Clés et secrets
 
