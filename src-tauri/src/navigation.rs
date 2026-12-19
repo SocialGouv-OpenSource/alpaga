@@ -12,7 +12,9 @@
 //! - **Tout le reste** (fichier local, `data:`, `blob:`, adresse locale, autre
 //!   schéma) : refusé.
 
+use std::net::Ipv4Addr;
 use tauri::{AppHandle, WebviewWindowBuilder, Wry};
+
 use url::{Host, Url};
 
 /// Ce que devient une navigation demandée par la fenêtre.
@@ -50,12 +52,20 @@ pub fn decide(url: &Url, dev: Option<&Url>) -> Navigation {
     }
 }
 
-/// Adresse de l'appareil lui-même : rien à ouvrir dans le navigateur.
+/// Adresse de l'appareil lui-même : rien à ouvrir dans le navigateur. Le
+/// crate url met le nom en minuscules et lit les IPv4 écrites autrement
+/// (`2130706433`, `0x7f.1`) ; on retire le point final d'un nom complet
+/// (`localhost.`), et une IPv4 glissée dans une IPv6 (`::ffff:127.0.0.1`)
+/// est jugée comme une IPv4.
 fn local(url: &Url) -> bool {
+    let ipv4 = |ip: Ipv4Addr| ip.is_loopback() || ip.is_unspecified();
     match url.host() {
-        Some(Host::Domain(domain)) => domain == "localhost" || domain.ends_with(".localhost"),
-        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(Host::Domain(domain)) => {
+            let domain = domain.strip_suffix('.').unwrap_or(domain);
+            domain == "localhost" || domain.ends_with(".localhost")
+        }
+        Some(Host::Ipv4(ip)) => ipv4(ip),
+        Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(ipv4),
         None => true,
     }
 }
@@ -160,6 +170,14 @@ mod tests {
             "http://alpaga-media.localhost/image",
             "http://127.0.0.1:8080/",
             "http://[::1]/",
+            // Écritures détournées de l'appareil lui-même (#528).
+            "http://localhost./",
+            "http://x.localhost./",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[::ffff:0.0.0.0]/",
+            "http://LOCALHOST/",
+            "http://2130706433/",
+            "http://0x7f.1/",
             "ftp://exemple.fr/fichier",
             "about:config",
         ] {
