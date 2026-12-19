@@ -1282,6 +1282,50 @@ html.mobile .m-sheet-picker .emoji-picker {
   margin: 6px 12px;
   background: var(--line);
 }
+/* Interrupteur d’une rangée (« Ignorer les mentions @room ») : la rangée entière est la
+   cible. La piste tranche à 3:1 sur la feuille dans ses deux états (RGAA 3.3) ; allumée en
+   sombre, le violet n’y suffit pas, d’où le liseré, de la même couleur en clair. */
+.m-switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background: var(--field-edge);
+}
+.m-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s;
+}
+[aria-checked="true"] > .m-switch {
+  background: var(--primary);
+  box-shadow: inset 0 0 0 1.5px var(--link);
+}
+[aria-checked="true"] > .m-switch::after {
+  transform: translateX(18px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .m-switch::after {
+    transition: none;
+  }
+}
+/* Sans objet (canal en sourdine) : l’interrupteur et son titre s’estompent ; la raison,
+   dessous, garde la couleur des explications. */
+.m-sheet-item[aria-disabled="true"] > .icon,
+.m-sheet-item[aria-disabled="true"] .m-sheet-label,
+.m-sheet-item[aria-disabled="true"] > .m-switch {
+  opacity: 0.5;
+}
+.m-sheet-item[aria-disabled="true"]:active {
+  background: none;
+}
 /* Notifications coupées sur le téléphone : dit par le mot et la cloche barrée, pas par la couleur seule. */
 .m-sheet-value.warn {
   color: var(--warn-chip-text);

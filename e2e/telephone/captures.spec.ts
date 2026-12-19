@@ -41,3 +41,28 @@ for (const { theme, nom } of THEMES) {
     await expect(page).toHaveScreenshot(`feuille-notifications-${nom}.png`);
   });
 }
+
+// Même feuille, « Ignorer les mentions @room » allumé, en sombre : le violet de la piste
+// allumée ne tranche pas assez sur la feuille sombre, son liseré clair la détache (#500).
+test("feuille des notifications d'un canal, @room ignoré, en sombre", async ({ page, depart }) => {
+  await ouvrirPourCapture(page, depart, "dark");
+  await page.getByRole("button", { name: "général", exact: true }).tap();
+  await attendreLaDemo(page);
+  await page
+    .getByRole("region", { name: "#général", exact: true })
+    .getByRole("button", { name: /^#général/ })
+    .tap();
+  await page
+    .getByRole("dialog", { name: "Options du canal" })
+    .getByRole("button", { name: /^Notifications/ })
+    .tap();
+  await attendreLaDemo(page);
+  const feuille = page.getByRole("dialog", { name: "Notifications de #général", exact: true });
+  await expect(feuille.getByRole("button", { name: /^Notifications de ce téléphone/ })).toContainText("Activées");
+  await feuille.getByRole("switch").tap();
+  // Le réglage est parti et enregistré : l'interrupteur ne reviendra pas en arrière.
+  await attendreLaDemo(page);
+  await expect(feuille.getByRole("switch")).toBeChecked();
+  await expect(feuille.getByRole("status")).toContainText("mentions de tout le canal ignorées");
+  await expect(page).toHaveScreenshot("feuille-notifications-room-ignore-sombre.png");
+});

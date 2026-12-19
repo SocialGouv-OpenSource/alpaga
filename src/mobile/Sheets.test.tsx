@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 //
 // Feuille « Notifications » d'un canal, au téléphone (#500) : ce que la démo des essais
-// dans les navigateurs ne sait pas produire. Le serveur refuse un niveau, deux choix se
-// suivent de près. Le moteur est celui de la démo ; seul son réglage des notifications
-// peut refuser. Données fictives uniquement.
+// dans les navigateurs ne sait pas produire d'un essai à l'autre : le serveur refuse un
+// réglage puis accepte le suivant, deux choix se suivent de près. Le moteur est celui de la
+// démo ; seuls ses réglages des notifications peuvent refuser. Données fictives uniquement.
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -22,10 +22,11 @@ vi.mock("../lib/demo", async (original) => {
       const backend = demo.createDemoBackend();
       const accepte = backend.setNotifyMode;
       // Le refus arrive après un délai, comme une réponse du serveur.
-      backend.setNotifyMode = (roomId, mode) =>
-        serveur.refuse
-          ? new Promise((_, refuser) => window.setTimeout(() => refuser(new Error("le serveur ne répond pas")), 300))
-          : accepte(roomId, mode);
+      const refus = () =>
+        new Promise<never>((_, refuser) => window.setTimeout(() => refuser(new Error("le serveur ne répond pas.")), 300));
+      backend.setNotifyMode = (roomId, mode) => (serveur.refuse ? refus() : accepte(roomId, mode));
+      const accepteRoom = backend.setRoomMentionIgnored;
+      backend.setRoomMentionIgnored = (roomId, ignored) => (serveur.refuse ? refus() : accepteRoom(roomId, ignored));
       return backend;
     },
   };
@@ -47,7 +48,10 @@ describe("feuille « Notifications » d'un canal", () => {
   const coche = () => container.querySelector('[role="radio"][aria-checked="true"]')?.textContent;
   const annonce = () => container.querySelector('[role="status"]')?.textContent;
   const alerte = () => container.querySelector('[role="alert"]')?.textContent ?? null;
-  const niveau = () => getState().channels.find((c) => c.id === "general")?.notify;
+  const alertes = () => [...container.querySelectorAll('[role="alert"]')].map((a) => a.textContent);
+  const canal = () => getState().channels.find((c) => c.id === "general");
+  const niveau = () => canal()?.notify;
+  const interrupteur = () => bouton("Ignorer les mentions @room");
 
   beforeEach(async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -87,7 +91,11 @@ describe("feuille « Notifications » d'un canal", () => {
     await attendre();
     expect(niveau()).toBeNull();
     expect(coche()).toBe("Par défautMentions et mots-clés");
-    expect(alerte()).toBe("Réglage des notifications impossible : le serveur ne répond pas");
+    // Les mots du bureau, et un seul énoncé : le magasin n'envoie pas son message bref.
+    expect(alerte()).toBe(
+      "Réglage des notifications impossible : le serveur ne répond pas. Votre choix précédent est conservé.",
+    );
+    expect(getState().toast).toBeNull();
     expect(annonce()).toBe("");
     expect(feuille()).not.toBeNull();
     expect(bouton("Fermer")).toBeTruthy();
@@ -110,6 +118,109 @@ describe("feuille « Notifications » d'un canal", () => {
     expect(coche()).toBe("Aucune (sourdine)Ni notification ni non-lu");
     expect(alerte()).toBeNull();
     expect(annonce()).toBe("Notifications de #général : aucune, en sourdine");
+  });
+
+  it("ignorer @room : l'interrupteur s'allume, c'est annoncé, puis il s'éteint", async () => {
+    expect(interrupteur().getAttribute("role")).toBe("switch");
+    expect(interrupteur().getAttribute("aria-checked")).toBe("false");
+    expect(interrupteur().textContent).toBe("Ignorer les mentions @roomLes mentions de votre nom restent");
+    await toucher("Ignorer les mentions @room");
+    expect(interrupteur().getAttribute("aria-checked")).toBe("true");
+    await attendre();
+    expect(canal()?.ignoreRoomMention).toBe(true);
+    expect(annonce()).toBe("Notifications de #général : mentions de tout le canal ignorées");
+    await toucher("Ignorer les mentions @room");
+    await attendre();
+    expect(canal()?.ignoreRoomMention).toBe(false);
+    expect(interrupteur().getAttribute("aria-checked")).toBe("false");
+    expect(annonce()).toBe("Notifications de #général : mentions de tout le canal rétablies");
+    expect(alerte()).toBeNull();
+  });
+
+  it("ignorer @room, refus du serveur : l'interrupteur revient et la feuille le dit", async () => {
+    serveur.refuse = true;
+    await toucher("Ignorer les mentions @room");
+    expect(interrupteur().getAttribute("aria-checked")).toBe("true");
+    await attendre();
+    expect(canal()?.ignoreRoomMention ?? false).toBe(false);
+    expect(interrupteur().getAttribute("aria-checked")).toBe("false");
+    expect(alerte()).toBe("Réglage de @room impossible : le serveur ne répond pas. Votre choix précédent est conservé.");
+    expect(getState().toast).toBeNull();
+    expect(annonce()).toBe("");
+  });
+
+  it("en sourdine : l'interrupteur est sans objet, le dit, et ne règle rien", async () => {
+    await toucher("Ignorer les mentions @room");
+    await attendre();
+    expect(canal()?.ignoreRoomMention).toBe(true);
+    await toucher("Aucune (sourdine)");
+    await attendre();
+    // Le réglage de @room ne survit pas à une sourdine.
+    expect(canal()).toMatchObject({ notify: "mute", ignoreRoomMention: false });
+    expect(interrupteur().getAttribute("aria-disabled")).toBe("true");
+    expect(interrupteur().getAttribute("aria-checked")).toBe("false");
+    expect(interrupteur().disabled).toBe(false);
+    expect(interrupteur().textContent).toBe("Ignorer les mentions @roomSans objet : le canal est en sourdine");
+    await toucher("Ignorer les mentions @room");
+    await attendre();
+    expect(canal()?.ignoreRoomMention).toBe(false);
+    expect(alerte()).toBeNull();
+    expect(annonce()).toBe("Notifications de #général : aucune, en sourdine");
+    // De retour à un niveau qui prévient, il se règle de nouveau.
+    await toucher("Tous les messages");
+    await attendre();
+    expect(interrupteur().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  // Deux réglages différents se suivent avant la réponse de Tchap : chacun garde son refus.
+  const REFUS_NIVEAU =
+    "Réglage des notifications impossible : le serveur ne répond pas. Votre choix précédent est conservé.";
+  const REFUS_ROOM = "Réglage de @room impossible : le serveur ne répond pas. Votre choix précédent est conservé.";
+
+  it("niveau refusé, @room touché avant la réponse : le refus du niveau s'affiche quand même", async () => {
+    serveur.refuse = true;
+    await toucher("Tous les messages");
+    // Tchap n'a pas encore répondu ; l'interrupteur, lui, sera accepté.
+    serveur.refuse = false;
+    await toucher("Ignorer les mentions @room");
+    await attendre();
+    expect(niveau()).toBeNull();
+    expect(coche()).toBe("Par défautMentions et mots-clés");
+    expect(canal()?.ignoreRoomMention).toBe(true);
+    expect(alertes()).toEqual([REFUS_NIVEAU]);
+    expect(annonce()).toBe("Notifications de #général : mentions de tout le canal ignorées");
+    expect(getState().toast).toBeNull();
+  });
+
+  it("@room refusé, niveau choisi avant la réponse : le refus de @room s'affiche quand même", async () => {
+    serveur.refuse = true;
+    await toucher("Ignorer les mentions @room");
+    serveur.refuse = false;
+    await toucher("Tous les messages");
+    await attendre();
+    expect(canal()?.ignoreRoomMention ?? false).toBe(false);
+    expect(interrupteur().getAttribute("aria-checked")).toBe("false");
+    expect(niveau()).toBe("all");
+    expect(alertes()).toEqual([REFUS_ROOM]);
+    expect(annonce()).toBe("Notifications de #général : tous les messages");
+  });
+
+  it("niveau et @room refusés l'un après l'autre : les deux refus s'affichent", async () => {
+    serveur.refuse = true;
+    await toucher("Tous les messages");
+    await toucher("Ignorer les mentions @room");
+    await attendre();
+    expect(niveau()).toBeNull();
+    expect(canal()?.ignoreRoomMention ?? false).toBe(false);
+    expect(alertes()).toEqual([REFUS_NIVEAU, REFUS_ROOM]);
+    expect(annonce()).toBe("");
+    // Un réglage de plus : les refus déjà lus s'en vont.
+    serveur.refuse = false;
+    await toucher("Mentions et mots-clés");
+    expect(alertes()).toEqual([]);
+    await attendre();
+    expect(niveau()).toBe("mentions");
+    expect(alertes()).toEqual([]);
   });
 
   it("la rangée du téléphone dit « Activées », et le niveau déjà coché ne renvoie rien", async () => {

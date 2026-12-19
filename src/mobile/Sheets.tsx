@@ -3,6 +3,7 @@
 
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  IconAt,
   IconBell,
   IconBellOff,
   IconBookmark,
@@ -36,14 +37,21 @@ import {
   loadNotificationPrefs,
   notify,
   NOTIFY_CHOICES,
+  NOTIFY_SCOPE,
+  notifyLevels,
+  notifySaved,
+  notifyTitle,
   openMembers,
   openModal,
   openChannel,
   openThread,
   placeChannel,
+  ROOM_MENTION,
+  roomMentionSaved,
   savedKey,
   sectionOrderOf,
   setNotifyMode,
+  setRoomMentionIgnored,
   startEdit,
   toggleSaved,
   tlKey,
@@ -291,29 +299,25 @@ function placeChoices(c: Channel, sections: Section[], order: string[]) {
   return { current, choices: [{ id: "fav", label: "Favoris" }, ...middle, { id: "low", label: "Basse priorité" }] };
 }
 
-/** Ce qu’un niveau veut dire, en une ligne sous son nom (#500) ; rien quand le nom suffit. */
-function notifyHint(c: Channel, mode: NotifyMode | null): string | null {
-  if (mode === null) return isDirect(c) ? "Tous les messages" : "Mentions et mots-clés";
-  return mode === "mute" ? "Ni notification ni non-lu" : null;
-}
-
-/** Début du message du magasin quand le serveur refuse un niveau (`setNotifyMode`). */
-const NOTIFY_REFUSED = "Réglage des notifications impossible";
+/** Le refus de Tchap, suivi de ce qu’il advient du choix : les mots de la fenêtre du bureau. */
+const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`;
 
 /**
- * Notifications d’un canal (#500) : les quatre niveaux, puis l’état des notifications du
- * téléphone. La feuille reste ouverte après un choix, et « Fermer » la ferme : elle porte
- * plusieurs réglages, et chacun est enregistré aussitôt.
+ * Notifications d’un canal (#500) : les quatre niveaux, « Ignorer les mentions @room » dans
+ * un canal, puis l’état des notifications du téléphone. La feuille reste ouverte après un
+ * choix, et « Fermer » la ferme : elle porte plusieurs réglages, et chacun est enregistré
+ * aussitôt. Libellés et annonces sont ceux du magasin, communs avec le bureau.
  */
 function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
   const c = useStore((s) => s.channels.find((x) => x.id === roomId));
   const group = useRef<HTMLDivElement>(null);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
-  /** Le choix enregistré, pour VoiceOver et TalkBack : à l’écran, la coche suffit. */
+  /** Le réglage enregistré, pour VoiceOver et TalkBack : à l’écran, la coche et l’interrupteur suffisent. */
   const [said, setSaid] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  /** Le refus de chaque réglage : l’un ne fait pas taire l’autre, parti avant sa réponse. */
+  const [errors, setErrors] = useState<{ level?: string; room?: string }>({});
   const open = useRef(true);
-  const lastChoice = useRef<object | null>(null);
+  const lastChoice = useRef<{ level?: object; room?: object }>({});
   // Le bouton « Notifications » touché a disparu : le focus va au niveau coché.
   useLayoutEffect(() => {
     group.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
@@ -330,53 +334,59 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
     };
   }, []);
   if (!c) return null;
-  const choose = async (mode: NotifyMode | null, spoken: string) => {
-    if (mode === c.notify) return;
+  /**
+   * Envoie un réglage, puis dit ce qu’il est devenu. Le magasin se tait (`quiet`) : son
+   * message bref passerait sous la feuille, et le refus serait lu deux fois. Au refus, il
+   * a déjà remis l’état d’avant.
+   */
+  const save = async (setting: "level" | "room", send: () => Promise<string | null>, saved: string) => {
     const choice = {};
-    lastChoice.current = choice;
+    lastChoice.current[setting] = choice;
     setSaid("");
-    setError(null);
-    await setNotifyMode(c.id, mode);
-    // La feuille est fermée, ou un autre choix est parti depuis : c’est lui qui répondra.
-    if (!open.current || lastChoice.current !== choice) return;
-    const s = getState();
-    // Refus du serveur : le magasin a remis le niveau d’avant, et son message bref passe
-    // sous la feuille. Elle le redit donc elle-même.
-    if (s.channels.find((x) => x.id === c.id)?.notify === mode) {
-      setSaid(`Notifications de ${channelTitle(c)} : ${spoken}`);
-    } else setError(s.toast?.startsWith(NOTIFY_REFUSED) ? s.toast : `${NOTIFY_REFUSED}.`);
+    // Les refus affichés ont été lus ; celui d’un réglage encore en route s’affichera à sa réponse.
+    setErrors({});
+    const refusal = await send();
+    // La feuille est fermée, ou ce même réglage est reparti depuis : c’est lui qui répondra.
+    if (!open.current || lastChoice.current[setting] !== choice) return;
+    if (refusal) setErrors((shown) => ({ ...shown, [setting]: kept(refusal) }));
+    else setSaid(saved);
+  };
+  const choose = (mode: NotifyMode | null) => {
+    if (mode !== c.notify) void save("level", () => setNotifyMode(c.id, mode, true), notifySaved(c, mode));
+  };
+  // En sourdine, @room est sans objet : l’interrupteur reste atteignable et dit pourquoi.
+  const muted = c.notify === "mute";
+  const ignored = !muted && !!c.ignoreRoomMention;
+  const toggleRoom = () => {
+    if (!muted) void save("room", () => setRoomMentionIgnored(c.id, !ignored), roomMentionSaved(c, !ignored));
   };
   const off = prefs !== null && !prefs.enabled;
   return (
     <>
       <div className="m-sheet-title" id={titleId}>
-        Notifications de {channelTitle(c)}
+        {notifyTitle(c)}
       </div>
-      <p className="m-sheet-topic">Sur tous vos appareils et dans Tchap web</p>
+      <p className="m-sheet-topic">{NOTIFY_SCOPE}</p>
       <div ref={group} role="radiogroup" aria-labelledby={titleId}>
-        {NOTIFY_CHOICES.map((choice) => {
-          const key = `${titleId}-${choice.mode ?? "default"}`;
-          const label = choice.mode === "mute" ? "Aucune (sourdine)" : choice.label;
-          // La fin de l’annonce d’un choix enregistré : les mots du bureau (#500).
-          const spoken = choice.mode === "mute" ? "aucune, en sourdine" : label.toLowerCase();
-          const hint = notifyHint(c, choice.mode);
+        {notifyLevels(c).map((level) => {
+          const key = `${titleId}-${level.mode ?? "default"}`;
           return (
             <button
               key={key}
               type="button"
-              className={`m-sheet-item${hint ? " two-lines" : ""}`}
+              className={`m-sheet-item${level.shortDesc ? " two-lines" : ""}`}
               role="radio"
-              aria-checked={choice.mode === c.notify}
+              aria-checked={level.mode === c.notify}
               // Le nom, puis sa ligne d’explication : un seul énoncé, le même partout.
-              aria-labelledby={hint ? `${key} ${key}-hint` : key}
-              onClick={() => void choose(choice.mode, spoken)}
+              aria-labelledby={level.shortDesc ? `${key} ${key}-hint` : key}
+              onClick={() => choose(level.mode)}
             >
-              <span className="m-sheet-check">{choice.mode === c.notify && <IconCheck size={18} />}</span>
+              <span className="m-sheet-check">{level.mode === c.notify && <IconCheck size={18} />}</span>
               <span className="m-sheet-grow">
-                <span id={key}>{label}</span>
-                {hint && (
+                <span id={key}>{level.shortTitle}</span>
+                {level.shortDesc && (
                   <span className="m-sheet-sub" id={`${key}-hint`}>
-                    {hint}
+                    {level.shortDesc}
                   </span>
                 )}
               </span>
@@ -384,15 +394,43 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
           );
         })}
       </div>
-      {error && (
-        <p className="m-sheet-error" role="alert">
-          {error}
-        </p>
+      {!isDirect(c) && (
+        <>
+          <div className="m-sheet-sep" role="separator" />
+          <button
+            type="button"
+            className="m-sheet-item two-lines"
+            role="switch"
+            aria-checked={ignored}
+            // Inactif mais atteignable (#172) : VoiceOver et TalkBack lisent pourquoi.
+            aria-disabled={muted || undefined}
+            aria-labelledby={`${titleId}-room ${titleId}-room-hint`}
+            onClick={toggleRoom}
+          >
+            <IconAt size={20} />
+            <span className="m-sheet-grow">
+              <span className="m-sheet-label" id={`${titleId}-room`}>
+                {ROOM_MENTION.shortTitle}
+              </span>
+              <span className="m-sheet-sub" id={`${titleId}-room-hint`}>
+                {muted ? ROOM_MENTION.shortMuted : ROOM_MENTION.shortDesc}
+              </span>
+            </span>
+            <span className="m-switch" aria-hidden="true" />
+          </button>
+        </>
+      )}
+      {[errors.level, errors.room].map(
+        (error) =>
+          error && (
+            <p key={error} className="m-sheet-error" role="alert">
+              {error}
+            </p>
+          ),
       )}
       <div className="sr-only" role="status">
         {said}
       </div>
-      {/* Ici viendra « Ignorer les mentions @room » (#500, lot 2), entre deux séparateurs. */}
       <div className="m-sheet-sep" role="separator" />
       <button
         type="button"
