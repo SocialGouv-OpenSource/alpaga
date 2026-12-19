@@ -88,6 +88,24 @@ pub fn guard<'a>(
     })
 }
 
+/// Lien d'un message, de la Suite numérique ou d'une fenêtre de l'app, ouvert
+/// par la page (`src/lib/links.ts`). Il passe par [`crate::browser`], comme la
+/// connexion : dans une AppImage, l'ouverture d'opener côté page échouait sans
+/// rien dire (#501). Mêmes règles que le garde-fou : seul un lien web
+/// (pas une adresse locale) ou une adresse e-mail s'ouvre.
+#[tauri::command]
+pub async fn open_link(app: AppHandle, url: String) -> Result<(), String> {
+    let url = Url::parse(&url).map_err(|_| "adresse invalide".to_owned())?;
+    if decide(&url, None) != Navigation::Outside {
+        tracing::warn!("lien refusé : adresse {}:", url.scheme());
+        return Err("adresse refusée".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || crate::browser::open(&app, url.as_str()))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -668,6 +668,7 @@ pub fn run() {
             test_notification,
             set_active_room,
             set_window_theme,
+            navigation::open_link,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
             matrix::drafts::draft_load,
