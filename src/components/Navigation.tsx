@@ -367,7 +367,8 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   const quiet = c.notify === "mute" && !c.invited;
   const unread = !quiet && (c.unread || c.invited);
   // Pastille rouge (#491) : les mentions ; dans une conversation privée, où chaque message
-  // compte comme une mention, les messages non lus. Elle passe avant la pastille neutre.
+  // compte comme une mention, les messages non lus. Elle passe avant la pastille neutre, qui
+  // reste celle d'un canal réglé sur « Tous les messages ».
   const mentions = c.invited ? c.mentions : mentionCount(c);
   const count = quiet || c.invited ? 0 : (c.unreadCount ?? 0);
   // Salon lu : en retrait, pour que les non-lus ressortent d'un coup d'œil (#358).
@@ -422,8 +423,8 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
           // Non-lus sans mention : leur nombre, dans une pastille neutre (#358).
           <span className="badge neutral">{capped(count)}</span>
         ) : (
-          // Non lu sans nombre (réponses de fil seules, salon marqué non lu) : un point.
-          // Le nom de la rangée dit déjà « non lu ».
+          // Non lu sans nombre (réponses de fil seules d'un canal, salon ou conversation
+          // privée marqués non lus) : un point. Le nom de la rangée dit déjà « non lu ».
           unread && <span className="srow-dot" aria-hidden="true" />
         )}
       </button>
