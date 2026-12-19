@@ -536,6 +536,13 @@ export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter):
   return shown.sort((a, b) => Number(b.fresh) - Number(a.fresh) || activity(b) - activity(a));
 }
 
+/**
+ * Nombre de la pastille de « Fils de discussion » : les fils non lus parmi « Mes fils », quel
+ * que soit le filtre affiché. « Tous les fils » ajoute ceux des canaux déjà ouverts sur cet
+ * appareil : les compter ferait monter la pastille à chaque canal visité (#515).
+ */
+export const unreadThreadCount = (s: State) => knownThreads(s, "mine").filter((t) => t.fresh).length;
+
 /** Réponses non lues d’après la liste du serveur, sauf si le fil a été lu ici depuis. */
 function serverUnread(s: State, p: ParticipatedThread): boolean {
   if (!p.unread || !p.root.eventId) return false;
