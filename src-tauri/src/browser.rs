@@ -120,7 +120,7 @@ mod linux {
             });
             return Ok(());
         }
-        Err(anyhow!("ni xdg-open ni gio : impossible d'ouvrir le navigateur"))
+        Err(anyhow!("ni xdg-open ni gio\u{a0}: impossible d'ouvrir le navigateur"))
     }
 }
 
