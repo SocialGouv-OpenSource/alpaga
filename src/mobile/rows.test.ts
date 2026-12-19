@@ -3,7 +3,8 @@
 import { describe, expect, it } from "vitest";
 import { rowState, spokenRow } from "./rows";
 
-type Row = Parameters<typeof rowState>[0];
+// `Home.tsx` passe le canal entier : ses fils non lus sont là, et la règle commune les lit.
+type Row = Parameters<typeof rowState>[0] & { unreadThreads?: string[] };
 const row = (c: Partial<Row> = {}): Row => ({
   kind: "team",
   unread: false,
@@ -40,13 +41,22 @@ describe("rowState", () => {
       expect(salon({ kind, unread: true, unreadCount: 3 })).toEqual({ unread: true, count: 0, mentions: 3, dot: false });
       // Jamais moins que ses mentions.
       expect(salon({ kind, unread: true, unreadCount: 1, mentions: 2 })).toMatchObject({ count: 0, mentions: 2 });
-      // Non lue sans message compté (réponse de fil seule, marquée non lue) : 1, comme sur l'icône de l'app.
-      expect(salon({ kind, unread: true, unreadCount: 0 })).toMatchObject({ count: 0, mentions: 1, dot: false });
+      // Seule une réponse de fil est non lue : 1, un message attend, comme sur l'icône de l'app.
+      expect(salon({ kind, unread: true, unreadCount: 0, unreadThreads: ["$fil"] })).toMatchObject({
+        count: 0,
+        mentions: 1,
+        dot: false,
+      });
+      // Marquée non lue, sans message compté : un point, sans nombre.
+      expect(salon({ kind, unread: true, unreadCount: 0 })).toMatchObject({ count: 0, mentions: 0, dot: true });
     }
   });
 
-  it("réglage du salon : « Tous les messages » compte comme une conversation, « Mentions » comme un canal", () => {
-    expect(salon({ notify: "all", unread: true, unreadCount: 4 })).toMatchObject({ count: 0, mentions: 4 });
+  it("réglage du salon : en « Tous les messages » un canal reste un canal, en « Mentions » une conversation compte comme un canal", () => {
+    // Pastille grise avec ses non-lus ; rouge pour ses mentions seulement (#491).
+    expect(salon({ notify: "all", unread: true, unreadCount: 4 })).toMatchObject({ count: 4, mentions: 0 });
+    expect(salon({ notify: "all", unread: true, unreadCount: 4, mentions: 1 })).toMatchObject({ count: 0, mentions: 1 });
+    expect(salon({ kind: "dm", notify: "all", unread: true, unreadCount: 4 })).toMatchObject({ count: 0, mentions: 4 });
     expect(salon({ kind: "dm", notify: "mentions", unread: true, unreadCount: 4 })).toMatchObject({ count: 4, mentions: 0 });
     // « Mentions et mots-clés » ne fait pas taire la liste.
     expect(salon({ notify: "mentions", unread: true, unreadCount: 5 })).toMatchObject({ unread: true, count: 5, mentions: 0 });
@@ -82,7 +92,12 @@ describe("spokenRow", () => {
 
   it("une conversation privée dit le nombre de sa pastille en non-lus, pas en mentions", () => {
     expect(spokenRow(row({ kind: "dm", unread: true, unreadCount: 3, mentions: 1 }))).toMatchObject({ mentions: 0, unreadCount: 3 });
-    expect(spokenRow(row({ kind: "group", unread: true, unreadCount: 0 }))).toMatchObject({ mentions: 0, unreadCount: 1 });
+    // Seule une réponse de fil est non lue : « 1 non lu ». Marquée non lue : « non lu », sans nombre.
+    expect(spokenRow(row({ kind: "group", unread: true, unreadCount: 0, unreadThreads: ["$fil"] }))).toMatchObject({
+      mentions: 0,
+      unreadCount: 1,
+    });
+    expect(spokenRow(row({ kind: "group", unread: true, unreadCount: 0 }))).toMatchObject({ mentions: 0, unreadCount: 0 });
   });
 
   it("une invitation se dit telle quelle", () => {
