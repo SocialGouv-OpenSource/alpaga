@@ -13,7 +13,6 @@
 //!   schéma) : refusé.
 
 use tauri::{AppHandle, WebviewWindowBuilder, Wry};
-use tauri_plugin_opener::OpenerExt;
 use url::{Host, Url};
 
 /// Ce que devient une navigation demandée par la fenêtre.
@@ -75,7 +74,7 @@ pub fn guard<'a>(
             // Hors du fil de la fenêtre : l'ouverture attend le système.
             let (app, url) = (app.clone(), url.to_string());
             tauri::async_runtime::spawn_blocking(move || {
-                if let Err(e) = app.opener().open_url(url, None::<&str>) {
+                if let Err(e) = crate::browser::open(&app, &url) {
                     tracing::warn!("lien non ouvert dans le navigateur : {e}");
                 }
             });

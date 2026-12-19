@@ -55,6 +55,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Vérification de la session : par comparaison d’emojis avec un autre appareil, ou avec la clé de récupération. Dans Tchap web, la liste des appareils connectés montre alors la session d’Alpaga vérifiée (#325).
 - [ ] Après une relance, la session reprend sans nouvelle connexion.
 - [ ] Une plateforme : l’écran « Vérifiez cette session » ouvert, fermer la session d’Alpaga depuis Tchap web (liste des appareils connectés). Alpaga revient à l’écran de connexion et y reste ; à la connexion suivante, la clé de récupération est de nouveau demandée (#338).
+- [ ] Linux, avec l’AppImage : la connexion ouvre la page de Tchap dans le navigateur par défaut (#501).
 - [ ] Linux : la session est dans le trousseau du bureau (« Mots de passe et clés » sous GNOME) ; le lien de retour rouvre l’app installée par le `.deb` comme l’AppImage déjà lancée une fois.
 
 ### Messages
