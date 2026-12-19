@@ -79,6 +79,7 @@
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+  -webkit-user-select: all;
   user-select: all;
 }
 .person-card-muted {
@@ -86,4 +87,22 @@
 }
 .person-card-write {
   width: 100%;
+}
+
+/* Téléphone (#531) : la fiche est le contenu d'une feuille du bas, sans cadre propre. */
+.person-card.m-person {
+  position: static;
+  width: auto;
+  padding: 8px 8px 16px;
+  border: none;
+  box-shadow: none;
+  background: none;
+}
+/* Cible de 44 px au doigt, comme les autres boutons des feuilles. */
+.m-person .icon-btn {
+  width: 44px;
+  height: 44px;
+}
+.m-person .person-card-write {
+  height: 44px;
 }

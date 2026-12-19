@@ -86,6 +86,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
 - [ ] « Nouveau message » trouve le second compte dans l’annuaire et ouvre la conversation.
 - [ ] Bureau, fiche d’une personne (#503) : un clic sur le nom ou l’avatar du second compte, dans un message, ouvre sa fiche : photo, nom et adresse e-mail. Le bouton de copie met l’adresse dans le presse-papiers ; « Envoyer un message » ouvre la conversation avec lui. Échap ferme la fiche et rend le focus au nom.
+- [ ] Téléphone, fiche d’une personne (#531) : toucher le nom ou l’avatar du second compte, dans un message, ouvre une feuille avec sa photo, son nom et son adresse e-mail. Le bouton de copie met l’adresse dans le presse-papiers ; « Envoyer un message » ferme la feuille et ouvre la conversation ; « Fermer » la ferme. Un appui long sur le nom ouvre toujours les actions du message. VoiceOver et TalkBack annoncent le nom comme un bouton.
 - [ ] Bureau : un canal de test au nom écrit en arabe, où le second compte écrit. La ligne « Début de #… », le titre de la fenêtre et la bannière restent dans l’ordre, et la date d’un résultat de recherche reste à droite du nom (#333, #334, #360).
 - [ ] Une plateforme : un message enregistré sur l’ordinateur apparaît dans « Enregistrés » sur le téléphone, et inversement (#26).
 - [ ] Qui a réagi : au survol d’une réaction (bureau) ou à l’appui long (téléphone), le second compte est nommé, et « vous » quand on a réagi aussi.
