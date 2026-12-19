@@ -7,6 +7,10 @@
 //! fois. Le résultat reste en mémoire, jamais sur le disque, car il contient
 //! le début des messages, déchiffrés. Un salon n'est redemandé que si son
 //! activité a changé depuis, ou au bout d'une demi-heure.
+//!
+//! Le serveur ne donne qu'une page par salon : les fils les plus récemment
+//! actifs, parmi lesquels il garde ensuite ceux où l'on a participé. Un fil
+//! déjà connu qui n'est plus dans cette page reste dans « Mes fils » (#517).
 
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
@@ -69,6 +73,9 @@ struct RoomThreads {
     stamp: Option<u64>,
     fetched: Instant,
     threads: Vec<ParticipatedThread>,
+    /// Dernière réponse de chaque fil (racine → réponse), telle que le serveur
+    /// l'a jointe à la racine : de quoi redire si le fil est lu.
+    latest: HashMap<String, TimelineEvent>,
 }
 
 /// Fils où l'utilisateur a participé, salon par salon (champ de `MatrixService`).
@@ -218,16 +225,43 @@ impl MatrixService {
             limit: Some(PER_ROOM.into()),
             ..Default::default()
         };
-        let roots = match room.list_threads(options).await {
-            Ok(roots) => roots.chunk,
+        let (roots, more) = match room.list_threads(options).await {
+            Ok(roots) => (roots.chunk, roots.prev_batch_token.is_some()),
             Err(error) => {
                 tracing::debug!(%error, room_id = %room.room_id(), "fils où l'on a participé");
                 return false;
             }
         };
         let mut threads = Vec::with_capacity(roots.len());
+        let mut latest = HashMap::new();
         for event in &roots {
-            if let Some(thread) = self.participated_thread(room, event).await {
+            if let Some((thread, reply)) = self.participated_thread(room, event).await {
+                if let Some(reply) = reply {
+                    latest.insert(thread.root.id.clone(), reply);
+                }
+                threads.push(thread);
+            }
+        }
+        // Il reste d'autres pages : un fil connu, absent de celle-ci, n'a pas
+        // disparu, d'autres fils du salon ont seulement eu des réponses plus
+        // récentes. Il reste, avec son résumé (inchangé : une réponse de plus
+        // l'aurait ramené dans cette page) ; seul son état lu se redit.
+        if more {
+            let kept: Vec<(ParticipatedThread, Option<TimelineEvent>)> = {
+                let rooms = self.participated.rooms.lock().unwrap();
+                rooms.get(room.room_id().as_str()).map_or_else(Vec::new, |known| {
+                    let listed = |id: &str| threads.iter().any(|thread| thread.root.id == id);
+                    let absent = known.threads.iter().filter(|thread| !listed(&thread.root.id));
+                    absent.map(|thread| (thread.clone(), known.latest.get(&thread.root.id).cloned())).collect()
+                })
+            };
+            for (mut thread, reply) in kept {
+                if let Ok(root) = EventId::parse(&thread.root.id) {
+                    thread.unread = unread_thread(room, &root, reply.as_ref()).await;
+                }
+                if let Some(reply) = reply {
+                    latest.insert(thread.root.id.clone(), reply);
+                }
                 threads.push(thread);
             }
         }
@@ -237,13 +271,18 @@ impl MatrixService {
         let mut rooms = self.participated.rooms.lock().unwrap();
         let changed =
             rooms.get(room.room_id().as_str()).is_none_or(|known| fingerprint(&known.threads) != fingerprint(&threads));
-        rooms.insert(room.room_id().to_string(), RoomThreads { stamp, fetched: Instant::now(), threads });
+        rooms.insert(room.room_id().to_string(), RoomThreads { stamp, fetched: Instant::now(), threads, latest });
         changed
     }
 
     /// Racine d'un fil telle que la liste du serveur la donne (déchiffrée par
-    /// le SDK quand il a la clé), avec le résumé du fil.
-    async fn participated_thread(&self, room: &Room, event: &TimelineEvent) -> Option<ParticipatedThread> {
+    /// le SDK quand il a la clé), avec le résumé du fil ; et la dernière
+    /// réponse du fil, jointe à la racine.
+    async fn participated_thread(
+        &self,
+        room: &Room,
+        event: &TimelineEvent,
+    ) -> Option<(ParticipatedThread, Option<TimelineEvent>)> {
         let event_id = event.event_id()?.to_owned();
         let sender = event.sender()?;
         let summary = event.thread_summary()?;
@@ -256,11 +295,8 @@ impl MatrixService {
             None => None,
         };
         let latest_ts = latest.as_ref().and_then(reply_ts).map(|ts| u64::from(ts.0));
-        // Canal en sourdine : un fil non lu ne compte plus, sauf s'il
-        // mentionne l'utilisateur (#378).
-        let unread = unread_by_receipts(room, own, &event_id, latest.as_ref()).await
-            && (!muted(room).await || mentions_me(room, &event_id, latest.as_ref()).await);
-        Some(ParticipatedThread {
+        let unread = unread_thread(room, &event_id, latest.as_ref()).await;
+        let thread = ParticipatedThread {
             room_id: room.room_id().to_string(),
             unread,
             root: Message {
@@ -283,7 +319,8 @@ impl MatrixService {
                 readers: Vec::new(),
                 readers_count: 0,
             },
-        })
+        };
+        Some((thread, latest))
     }
 
     /// Nom et avatar d'une personne : déjà connus, sinon sa fiche de membre
@@ -359,6 +396,13 @@ fn reply_ts(latest: &TimelineEvent) -> Option<MilliSecondsSinceUnixEpoch> {
 /// comme lui (#378).
 async fn muted(room: &Room) -> bool {
     room.user_defined_notification_mode().await == Some(RoomNotificationMode::Mute)
+}
+
+/// Le fil est à lire, d'après les accusés de lecture. Canal en sourdine : un
+/// fil non lu ne compte plus, sauf s'il mentionne l'utilisateur (#378).
+async fn unread_thread(room: &Room, root: &EventId, latest: Option<&TimelineEvent>) -> bool {
+    unread_by_receipts(room, room.own_user_id(), root, latest).await
+        && (!muted(room).await || mentions_me(room, root, latest).await)
 }
 
 /// Une réponse non lue du fil mentionne l'utilisateur : la dernière, que le
@@ -472,6 +516,7 @@ mod tests {
                 stamp: None,
                 fetched: Instant::now(),
                 threads: vec![thread("$old", Some(10), 1), thread("$new", Some(30), 2), thread("$root", None, 20)],
+                latest: HashMap::new(),
             },
         );
         let order: Vec<_> = cache.items().into_iter().map(|t| t.root.id).collect();

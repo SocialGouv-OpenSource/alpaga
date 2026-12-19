@@ -759,3 +759,67 @@ async fn fil_troue_par_la_synchronisation() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
+
+/// Le serveur liste ces fils pour le salon, et dit s'il en reste d'autres pages
+/// (`next_batch`).
+async fn threads_page(server: &MatrixMockServer, chunk: Value, more: bool) -> MockGuard {
+    let body = if more { json!({ "chunk": chunk, "next_batch": "suite" }) } else { json!({ "chunk": chunk }) };
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v1/rooms/[^/]+/threads$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount_as_scoped(server.server())
+        .await
+}
+
+/// Dans un salon riche en fils, le serveur ne donne que sa première page : les
+/// fils les plus récemment actifs, parmi lesquels il garde ceux où l'on a
+/// participé. Un fil de « Mes fils » qui n'y est plus, parce que d'autres fils
+/// du salon ont eu des réponses depuis, existe toujours : il reste dans la
+/// liste, au lieu d'en disparaître à la demande suivante (#517). Son état lu
+/// ou non lu suit les accusés de lecture. Une liste complète sans lui le
+/// retire.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mes_fils_gardes_quand_le_serveur_ne_donne_qu_une_page() {
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_room(&server).await;
+    let unread = || thread_root(ROOT_UNREAD, "Question ouverte ?", 2, REPLY_UNREAD, OTHER, 30);
+    let read = || thread_root(ROOT_READ, "Question réglée", 4, REPLY_READ, OTHER, 35);
+    let listed = threads_page(&server, json!([unread(), read()]), true).await;
+    let update = participated(&bench).await;
+    assert_eq!(update["items"].as_array().map(Vec::len), Some(2), "{update:#}");
+
+    // D'autres fils du salon ont eu des réponses : le fil non lu a quitté la
+    // première page. Il reste, toujours à lire.
+    drop(listed);
+    let listed = threads_page(&server, json!([read()]), true).await;
+    bench.service.clone().refresh_participated(ROOM.to_owned()).await.unwrap();
+    let update = participated(&bench).await;
+    assert_eq!(update["items"].as_array().map(Vec::len), Some(2), "{update:#}");
+    let kept = thread(&update, ROOT_UNREAD);
+    assert_eq!(kept["root"]["thread"], json!({ "count": 2, "latestTs": 30, "latestSender": "Autre Membre" }));
+    assert_eq!(kept["unread"], json!(true));
+
+    // Le fil est lu (accusé propre au fil, sur sa dernière réponse) : il
+    // reste dans la liste, sans rien à lire.
+    let me = user_id();
+    let receipt = json!({ "type": "m.receipt", "content": {
+        REPLY_UNREAD: { "m.read": { me.as_str(): { "ts": 60, "thread_id": ROOT_UNREAD } } },
+    } });
+    super::unread_tests::sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s2", "rooms": { "join": { ROOM: { "ephemeral": { "events": [receipt] } } } } }),
+    )
+    .await;
+    bench.service.clone().refresh_participated(ROOM.to_owned()).await.unwrap();
+    let update = participated(&bench).await;
+    assert_eq!(thread(&update, ROOT_UNREAD)["unread"], json!(false), "{update:#}");
+
+    // Liste complète, sans autre page, où le fil n'est plus : il sort.
+    drop(listed);
+    let _listed = threads_page(&server, json!([read()]), false).await;
+    bench.service.clone().refresh_participated(ROOM.to_owned()).await.unwrap();
+    let update = participated(&bench).await;
+    assert_eq!(update["items"].as_array().map(Vec::len), Some(1), "{update:#}");
+    assert_eq!(update["items"][0]["root"]["eventId"], ROOT_READ);
+}
