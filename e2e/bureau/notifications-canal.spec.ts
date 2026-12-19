@@ -18,6 +18,14 @@ const sansRoom = (fenetre: Locator) =>
 const SANS_ROOM =
   "Un message adressé à tout le canal compte comme un message ordinaire. Les mentions de votre nom vous préviennent toujours.";
 
+/** Opacité vue à l'écran : celle de l'élément, multipliée par celles de ses ancêtres. */
+const opacite = (element: Locator) =>
+  element.evaluate((el) => {
+    let vue = 1;
+    for (let e: Element | null = el; e; e = e.parentElement) vue *= Number(getComputedStyle(e).opacity);
+    return vue;
+  });
+
 const NIVEAUX = ["Par défaut", "Tous les messages", "Mentions et mots-clés", "Aucune : mettre en sourdine"];
 
 /** Ouvre la fenêtre par le menu du titre du canal ouvert, à la souris. */
@@ -239,6 +247,12 @@ test("ignorer @room : enregistré aussitôt, gardé d'un niveau à l'autre, sans
   await expect(sansRoom(fenetre)).toHaveAttribute("aria-disabled", "true");
   await expect(sansRoom(fenetre)).toHaveJSProperty("disabled", false);
   await expect(sansRoom(fenetre)).toHaveAccessibleDescription("Sans objet : le canal est en sourdine.");
+  // La case et son libellé s'estompent ; la phrase qui dit pourquoi garde sa couleur.
+  const raison = fenetre.getByText("Sans objet : le canal est en sourdine.");
+  expect(await opacite(raison)).toBe(1);
+  expect(await opacite(sansRoom(fenetre))).toBeLessThan(1);
+  expect(await opacite(fenetre.getByText("Ignorer les mentions de tout le canal (@room)"))).toBeLessThan(1);
+  expect(await contrastesFaibles(page, "#notify-room-desc")).toEqual([]);
   await sansRoom(fenetre).focus();
   await page.keyboard.press("Space");
   await expect(sansRoom(fenetre)).not.toBeChecked();

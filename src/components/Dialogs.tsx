@@ -1467,7 +1467,7 @@ export function ChannelNotificationsDialog() {
             })}
           </fieldset>
           {!direct && (
-            <label className={`choice plain${muted ? " off" : ""}`}>
+            <label className={`choice plain${muted ? " off explained" : ""}`}>
               <input
                 type="checkbox"
                 checked={!muted && !!channel.ignoreRoomMention}
