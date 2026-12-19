@@ -24,7 +24,7 @@ case "${1:-}" in
   demarrer) ;;
   *) echo "Usage : $0 demarrer <fichier d'environnement> | arreter" >&2; exit 2 ;;
 esac
-SORTIE=${2:?il faut un fichier d'environnement}
+SORTIE=${2:?il faut un fichier denvironnement}
 
 arreter
 DONNEES=$(mktemp -d)
