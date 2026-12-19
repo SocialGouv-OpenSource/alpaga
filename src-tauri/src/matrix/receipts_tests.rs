@@ -150,7 +150,8 @@ async fn mention_d_une_reponse_modifiee_lue_avec_son_fil() {
     // pas comptée une seconde fois dans la conversation principale.
     next_sync(&bench, &server, ROOM, vec![edit("$modif", 4, "$reponse")], vec![]).await;
     let rooms = counts_when(&bench, ROOM, "mention de la modification", 1, &["$racine"]).await;
-    assert_eq!(channel(&rooms, ROOM).unwrap()["unread"], json!(true));
+    // La mention garde sa pastille, mais le canal n'est pas non lu pour un fil (#502).
+    assert_eq!(channel(&rooms, ROOM).unwrap()["unread"], json!(false));
 
     // Le fil est lu : son accusé va à la modification, son dernier événement.
     accept_receipts(&server).await;

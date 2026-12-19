@@ -7,8 +7,7 @@
 
 import type { Channel } from "./types";
 
-type Counted = Pick<Channel, "kind" | "notify" | "unread" | "unreadCount" | "mentions"> &
-  Partial<Pick<Channel, "unreadThreads">>;
+type Counted = Pick<Channel, "kind" | "notify" | "unread" | "unreadCount" | "mentions">;
 
 /**
  * Salon où chaque message compte comme une mention : une conversation privée, à deux ou à
@@ -23,11 +22,11 @@ export function everyMessageCounts(c: Pick<Channel, "kind" | "notify">): boolean
 
 /**
  * Nombre de la pastille rouge d'un salon : ses mentions ; dans une conversation privée, ses
- * messages non lus. Une réponse de fil seule y compte pour 1 : un message attend, même si le
- * moteur ne compte pas les réponses des fils. Une conversation seulement marquée non lue n'a
- * pas de message à compter : 0, la rangée montre un point.
+ * messages non lus. Les réponses des fils n'y comptent pas : ouvrir la conversation la marque
+ * comme lue, ses fils non lus restent dans « Fils de discussion » (#502). Une conversation
+ * seulement marquée non lue n'a pas de message à compter : 0, la rangée montre un point.
  */
 export function mentionCount(c: Counted): number {
   if (!everyMessageCounts(c) || !(c.unread || c.mentions > 0)) return c.mentions;
-  return Math.max(c.mentions, c.unreadCount ?? 0, c.unreadThreads?.length ? 1 : 0);
+  return Math.max(c.mentions, c.unreadCount ?? 0);
 }
