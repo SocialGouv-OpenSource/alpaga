@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  announce,
   askDelete,
   byName,
   channelTitle,
@@ -18,6 +19,10 @@ import {
   inTeam,
   knownThreads,
   loadedMessages,
+  notifyLevels,
+  notifySaved,
+  notifyScope,
+  notifyTitle,
   openChannel,
   OTHER_TEAM,
   railTeams,
@@ -203,6 +208,61 @@ describe("sections", () => {
   });
 });
 
+describe("niveaux de notification d’un canal (#500)", () => {
+  const canal = channel({ name: "général" });
+  const direct = channel({ name: "Marie Lefèvre", kind: "dm" });
+  const groupe = channel({ name: "Sophie Martin, Luc Petit", kind: "group" });
+
+  it("quatre niveaux, dans l’ordre des menus ; la sourdine est le quatrième", () => {
+    for (const c of [canal, direct, groupe]) {
+      expect(notifyLevels(c).map((x) => x.mode)).toEqual([null, "all", "mentions", "mute"]);
+    }
+    expect(notifyLevels(canal).map((x) => x.title)).toEqual([
+      "Par défaut",
+      "Tous les messages",
+      "Mentions et mots-clés",
+      "Aucune : mettre en sourdine",
+    ]);
+    expect(notifyLevels(canal).map((x) => x.shortTitle)).toEqual([
+      "Par défaut",
+      "Tous les messages",
+      "Mentions et mots-clés",
+      "Aucune (sourdine)",
+    ]);
+  });
+
+  it("« Par défaut » dit ce qu’il vaut : les mentions dans un canal, tous les messages dans une conversation privée", () => {
+    expect(notifyLevels(canal)[0]).toMatchObject({
+      desc: "Dans un canal : les mentions et vos mots-clés.",
+      shortDesc: "Mentions et mots-clés",
+    });
+    for (const c of [direct, groupe]) {
+      expect(notifyLevels(c)[0]).toMatchObject({
+        desc: "Dans un message direct : tous les messages.",
+        shortDesc: "Tous les messages",
+      });
+    }
+  });
+
+  it("la sourdine parle de canal ou de conversation, et de la pastille rouge des mentions dans un canal seulement", () => {
+    expect(notifyLevels(canal)[3].desc).toBe(
+      "Ni notification ni non-lu : le canal passe en retrait dans la liste. Une mention de votre nom garde sa pastille rouge.",
+    );
+    expect(notifyLevels(direct)[3].desc).toBe("Ni notification ni non-lu : la conversation passe en retrait dans la liste.");
+    expect(notifyLevels(direct)[3].shortDesc).toBe("Ni notification ni non-lu");
+  });
+
+  it("titre, portée et annonce", () => {
+    expect(notifyTitle(canal)).toBe("Notifications de #général");
+    expect(notifyTitle(direct)).toBe("Notifications de Marie Lefèvre");
+    expect(notifyScope(canal)).toBe("Pour ce canal, sur tous vos appareils et dans Tchap web");
+    expect(notifyScope(groupe)).toBe("Pour cette conversation, sur tous vos appareils et dans Tchap web");
+    expect(notifySaved(canal, null)).toBe("Notifications de #général : par défaut");
+    expect(notifySaved(canal, "all")).toBe("Notifications de #général : tous les messages");
+    expect(notifySaved(direct, "mute")).toBe("Notifications de Marie Lefèvre : aucune, en sourdine");
+  });
+});
+
 describe("mode démo", () => {
   // La démo répond par des minuteries (`window.setTimeout`) et le store
   // regarde le focus de la page : minuteries simulées, `window` et `document`
@@ -262,6 +322,27 @@ describe("mode démo", () => {
     expect(incidents()).toMatchObject({ notify: "all", unread: true, mentions: 1 });
     await settle(setNotifyMode("incidents", null));
     expect(incidents()).toMatchObject({ notify: null, unread: true, mentions: 1 });
+  });
+
+  it("fenêtre et feuille « Notifications de … » (#500) : le réglage rend son refus, ou rien ; l’annonce se dit sans s’afficher", async () => {
+    await settle(enterDemo());
+    // Réussi : rien à montrer, et pas de message bref.
+    expect(await settle(setNotifyMode("incidents", "mentions", true))).toBeNull();
+    expect(getState().toast).toBeNull();
+    const incidents = getState().channels.find((c) => c.id === "incidents");
+    if (!incidents) throw new Error("canal de démo introuvable");
+    expect(incidents.notify).toBe("mentions");
+
+    announce(notifySaved(incidents, "mentions"));
+    expect(getState().spoken).toBe("Notifications de #incidents-prod : mentions et mots-clés");
+    expect(getState().toast).toBeNull();
+    // La même phrase une seconde fois : la région est vidée, puis réécrite, pour être relue.
+    announce(notifySaved(incidents, "mentions"));
+    expect(getState().spoken).toBeNull();
+    vi.advanceTimersByTime(100);
+    expect(getState().spoken).toBe("Notifications de #incidents-prod : mentions et mots-clés");
+    vi.advanceTimersByTime(6000);
+    expect(getState().spoken).toBeNull();
   });
 
   it("supprime un message seulement après la confirmation", async () => {

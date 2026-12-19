@@ -80,6 +80,8 @@ export type Modal =
   | "invite"
   | "settings"
   | "notifications"
+  /** Notifications du canal `modalRoom` : son niveau, pour tout le compte (#500). */
+  | "channel-notifications"
   | "appearance"
   | "account"
   /** Nouveau message à une personne de l’annuaire. */
@@ -217,6 +219,8 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** Phrase dite aux lecteurs d’écran sans rien afficher : voir `announce`. */
+  spoken: string | null;
   /** Panneau de recherche du bureau, et onglet Rechercher du téléphone. */
   search: SearchFilters;
   /** Change à chaque recherche demandée d’ailleurs (« Aller à… ») : le champ reprend le focus. */
@@ -370,6 +374,7 @@ let state: State = {
   verification: null,
   membersVersion: 0,
   toast: null,
+  spoken: null,
   search: NO_FILTERS,
   searchAsked: 0,
   searchIndex: { kind: "none" },
@@ -834,6 +839,23 @@ export function notify(message: string) {
   }
   setState({ toast: message });
   toastTimer = window.setTimeout(() => setState({ toast: null }), 6000);
+}
+
+let spokenTimer: number | undefined;
+/**
+ * Phrase pour les lecteurs d’écran seulement, dans la même région `status` que `notify` :
+ * un réglage enregistré que l’écran montre déjà par une coche, par exemple (#500). Même
+ * précaution pour une phrase répétée.
+ */
+export function announce(message: string) {
+  window.clearTimeout(spokenTimer);
+  if (state.spoken === message) {
+    setState({ spoken: null });
+    spokenTimer = window.setTimeout(() => announce(message), 100);
+    return;
+  }
+  setState({ spoken: message });
+  spokenTimer = window.setTimeout(() => setState({ spoken: null }), 6000);
 }
 
 export async function boot() {
@@ -1921,8 +1943,12 @@ export async function placeChannel(roomId: string, target: Placement) {
  * Notifications d’un canal : tous les messages, mentions et mots-clés, aucune,
  * ou le réglage par défaut du compte (`null`). Le choix vaut aussi dans Tchap
  * web et sur le téléphone.
+ *
+ * Rend le refus de Tchap, ou `null`. Depuis un menu, le refus s’affiche dans le message
+ * bref de l’app ; `quiet` : l’appelant le montre lui-même (fenêtre et feuille
+ * « Notifications de … », #500).
  */
-export async function setNotifyMode(roomId: string, mode: NotifyMode | null) {
+export async function setNotifyMode(roomId: string, mode: NotifyMode | null, quiet = false): Promise<string | null> {
   const token = {};
   pendingNotify.set(roomId, { mode, token });
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? notified(c, mode) : c)) }));
@@ -1932,10 +1958,13 @@ export async function setNotifyMode(roomId: string, mode: NotifyMode | null) {
   try {
     await backend.setNotifyMode(roomId, mode);
     window.setTimeout(release, SETTLE_MS);
+    return null;
   } catch (e) {
     release();
-    notify(`Réglage des notifications impossible : ${errorText(e)}`);
+    const refusal = `Réglage des notifications impossible : ${errorText(e)}`;
+    if (!quiet) notify(refusal);
     await resyncRooms();
+    return refusal;
   }
 }
 
@@ -1946,6 +1975,81 @@ export const NOTIFY_CHOICES: { mode: NotifyMode | null; label: string }[] = [
   { mode: "mentions", label: "Mentions et mots-clés" },
   { mode: "mute", label: "Aucune" },
 ];
+
+/** Un niveau de notification, tel que le disent la fenêtre du bureau et la feuille du téléphone (#500). */
+export interface NotifyLevel {
+  mode: NotifyMode | null;
+  /** Bureau : libellé du bouton radio. Les menus rapides gardent celui de `NOTIFY_CHOICES`. */
+  title: string;
+  /** Bureau : explication, sous le libellé. */
+  desc: string;
+  /** Téléphone : libellé de la rangée. */
+  shortTitle: string;
+  /** Téléphone : seconde ligne de la rangée, quand le libellé ne suffit pas. */
+  shortDesc?: string;
+  /** Fin de l’annonce d’un réglage enregistré : « Notifications de #général : tous les messages ». */
+  spoken: string;
+}
+
+/**
+ * Les quatre niveaux de la fenêtre et de la feuille « Notifications de … » (#500), dans
+ * l’ordre de `NOTIFY_CHOICES`. La sourdine est le quatrième niveau, pas une case à part.
+ * Dans une conversation privée, à deux ou à plusieurs, « Par défaut » vaut « Tous les
+ * messages », et on parle de conversation plutôt que de canal.
+ */
+export function notifyLevels(c: Pick<Channel, "kind">): NotifyLevel[] {
+  const direct = c.kind === "dm" || c.kind === "group";
+  return [
+    {
+      mode: null,
+      title: "Par défaut",
+      desc: direct ? "Dans un message direct : tous les messages." : "Dans un canal : les mentions et vos mots-clés.",
+      shortTitle: "Par défaut",
+      shortDesc: direct ? "Tous les messages" : "Mentions et mots-clés",
+      spoken: "par défaut",
+    },
+    {
+      mode: "all",
+      title: "Tous les messages",
+      desc: "Une notification à chaque nouveau message.",
+      shortTitle: "Tous les messages",
+      spoken: "tous les messages",
+    },
+    {
+      mode: "mentions",
+      title: "Mentions et mots-clés",
+      desc: "Seulement quand on vous mentionne ou qu’un de vos mots-clés apparaît. Les autres messages restent comptés comme non lus.",
+      shortTitle: "Mentions et mots-clés",
+      spoken: "mentions et mots-clés",
+    },
+    {
+      mode: "mute",
+      title: "Aucune : mettre en sourdine",
+      desc: direct
+        ? "Ni notification ni non-lu : la conversation passe en retrait dans la liste."
+        : "Ni notification ni non-lu : le canal passe en retrait dans la liste. Une mention de votre nom garde sa pastille rouge.",
+      shortTitle: "Aucune (sourdine)",
+      shortDesc: "Ni notification ni non-lu",
+      spoken: "aucune, en sourdine",
+    },
+  ];
+}
+
+/** Titre de la fenêtre et de la feuille : « Notifications de #général », « Notifications de Marie Lefèvre ». */
+export const notifyTitle = (c: Channel) => `Notifications de ${channelTitle(c)}`;
+
+/** Ce que le réglage d’un canal couvre : tout le compte. La feuille du téléphone le dit ainsi. */
+export const NOTIFY_SCOPE = "Sur tous vos appareils et dans Tchap web";
+
+/** Le même, en sous-titre de la fenêtre du bureau : « Pour ce canal, sur tous vos appareils et dans Tchap web ». */
+export const notifyScope = (c: Pick<Channel, "kind">) =>
+  `${c.kind === "dm" || c.kind === "group" ? "Pour cette conversation" : "Pour ce canal"}, sur tous vos appareils et dans Tchap web`;
+
+/** Annonce d’un niveau enregistré, pour `announce` : « Notifications de #général : tous les messages ». */
+export function notifySaved(c: Channel, mode: NotifyMode | null): string {
+  const level = notifyLevels(c).find((x) => x.mode === mode);
+  return `${notifyTitle(c)} : ${level?.spoken ?? ""}`;
+}
 
 async function changeLayout(sections: Section[], sectionOrder: string[], save: () => Promise<unknown>) {
   const token = {};

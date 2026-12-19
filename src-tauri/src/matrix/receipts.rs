@@ -119,6 +119,32 @@ pub(super) async fn unread_main_mentions(client: &Client, room: &Room, fetched: 
     mentions
 }
 
+/// Événements du canal (arrivée, départ, nom, sujet, droits, épinglés…) reçus
+/// depuis le dernier accusé de lecture, et que les règles du compte font
+/// notifier : ceux que le serveur a comptés dans `notification_count`. Ils
+/// restent affichés, mais ne rendent jamais un canal non lu (#500). Le
+/// remplacement du salon (`m.room.tombstone`) n'en est pas : il garde sa
+/// pastille.
+pub(super) async fn unread_state_notifications(client: &Client, room: &Room) -> u64 {
+    let Some(event_cache) = client.event_cache() else { return 0 };
+    let Ok((cache, _drop_handles)) = event_cache.room(room.room_id()).await else { return 0 };
+    let Ok(events) = cache.events().await else { return 0 };
+    let own = room.own_user_id();
+    let read = room.read_receipts().latest_active.map(|receipt| receipt.event_id);
+    let counted = |event: &&TimelineEvent| {
+        event.sender().as_deref() != Some(own)
+            && is_channel_event(event.raw())
+            && event.push_actions().is_some_and(|actions| actions.iter().any(Action::should_notify))
+    };
+    after(&events, read.as_deref()).iter().filter(counted).count() as u64
+}
+
+/// Un événement d'état du salon, hors son remplacement.
+fn is_channel_event(raw: &Raw<AnySyncTimelineEvent>) -> bool {
+    raw.get_field::<String>("state_key").ok().flatten().is_some()
+        && raw.get_field::<String>("type").ok().flatten().as_deref() != Some("m.room.tombstone")
+}
+
 /// Le dernier événement de la conversation principale venu d'un autre que
 /// l'utilisateur : celui de l'accusé de lecture du salon. Une modification ou
 /// une réaction qui vise un événement inconnu ici le fait demander au serveur,
