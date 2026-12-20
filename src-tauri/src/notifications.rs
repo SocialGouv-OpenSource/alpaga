@@ -604,6 +604,22 @@ impl Alerts {
     }
 
     fn show(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool) {
+        // Windows : une bannière qui porte le lien de son salon (#683, `toast.rs`), pour
+        // qu'un clic ouvre la conversation, même depuis le centre de notifications.
+        // L'app installée seulement : son identifiant n'est déclaré que par l'installateur.
+        #[cfg(windows)]
+        if let Some(room_id) = room_id
+            && !tauri::is_dev()
+        {
+            let link = crate::matrix::room_link(room_id);
+            match crate::toast::show(&self.app.config().identifier, title, body, &link, sound) {
+                Ok(()) => {
+                    self.flash();
+                    return;
+                }
+                Err(e) => tracing::warn!("bannière à lien impossible, bannière simple : {e}"),
+            }
+        }
         #[cfg(target_os = "macos")]
         if mac::available() {
             mac::show(title, body, room_id, sound);
@@ -642,8 +658,13 @@ impl Alerts {
                 tracing::warn!("notification impossible : {e}");
             }
         }
-        // Windows : le bouton de la barre des tâches clignote jusqu'au retour.
         #[cfg(windows)]
+        self.flash();
+    }
+
+    /// Windows : le bouton de la barre des tâches clignote jusqu'au retour.
+    #[cfg(windows)]
+    fn flash(&self) {
         if let Some(window) = self.app.get_webview_window("main")
             && !window.is_focused().unwrap_or(true)
         {

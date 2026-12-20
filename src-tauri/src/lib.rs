@@ -24,6 +24,7 @@ mod sections;
 mod share;
 mod storage;
 mod texte;
+mod toast;
 #[cfg(test)]
 mod typographie_tests;
 mod updates;
