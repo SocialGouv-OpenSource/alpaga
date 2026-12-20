@@ -57,27 +57,35 @@ function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
   const syncDown = useStore((s) => s.syncDown);
   // Synchronisation en panne (#563) : sans bandeau, rien ne disait que les messages n’arrivaient plus.
-  if (syncDown) {
-    return (
-      <div className="banner" role="status">
-        <IconAlert />
-        <span style={{ flex: 1 }}>
-          Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.
-        </span>
-      </div>
-    );
-  }
-  if (!unverified) return null;
-  return (
-    <div className="banner" role="status">
-      <IconAlert />
-      <span style={{ flex: 1 }}>
-        Session non vérifiée : l’historique chiffré peut rester illisible sur cet appareil.
-      </span>
-      <button type="button" className="btn-link" onClick={() => setState({ showRecovery: true })}>
-        Saisir la clé de récupération
-      </button>
+  // La zone d’annonce reste en place, vide quand tout va bien : une zone insérée déjà remplie
+  // n’est pas toujours lue par les lecteurs d’écran.
+  const sync = (
+    <div role="status">
+      {syncDown && (
+        <div className="banner">
+          <IconAlert />
+          <span style={{ flex: 1 }}>
+            Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.
+          </span>
+        </div>
+      )}
     </div>
+  );
+  return (
+    <>
+      {sync}
+      {unverified && !syncDown && (
+        <div className="banner" role="status">
+          <IconAlert />
+          <span style={{ flex: 1 }}>
+            Session non vérifiée : l’historique chiffré peut rester illisible sur cet appareil.
+          </span>
+          <button type="button" className="btn-link" onClick={() => setState({ showRecovery: true })}>
+            Saisir la clé de récupération
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 
