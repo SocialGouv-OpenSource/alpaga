@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { takeCameraPhotos } from "../mobile/camera";
+import { IS_MOBILE } from "../mobile/platform";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
@@ -99,6 +100,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Accueil du premier lancement (#676), qu’on retrouve dans le menu du compte. */
+  | "welcome"
   /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
   | "forward-message"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
@@ -681,6 +684,9 @@ export function setThreadsFilter(threadsFilter: ThreadsFilter) {
   persist(THREADS_FILTER_KEY, threadsFilter);
 }
 
+/** Diagnostic des notifications push (#681) : les abonnements du compte. */
+export const loadPushers = () => backend.pushers();
+
 export function setEmoticons(emoticons: boolean) {
   setState({ emoticons });
   persist(EMOTICONS_KEY, emoticons);
@@ -897,6 +903,7 @@ export function onSession(session: SessionState) {
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "ready") loadDoNotDisturb();
+  if (session.kind === "ready") maybeWelcome();
   if (session.kind === "loggedOut") {
     forgetAccount();
     // Ce que l'interface garde sur le disque pour le compte : sections repliées,
@@ -908,6 +915,22 @@ export function onSession(session: SessionState) {
     }
     setState(emptyAccount());
   }
+}
+
+/** L’accueil du premier lancement a été montré (#676) : il ne revient pas. */
+const WELCOME_KEY = "alpaga.welcomeSeen";
+
+/**
+ * Premier lancement (#676) : l’accueil, une fois, dans l’app (jamais dans la démo, ni sur le
+ * téléphone pour l’instant), une fois la session vérifiée et rien d’autre à l’écran. Il est
+ * noté vu dès qu’il s’ouvre : Échap ou un clic à côté ne le font pas revenir.
+ */
+function maybeWelcome() {
+  const s = state;
+  if (backend.mode !== "tauri" || IS_MOBILE || load(WELCOME_KEY, false)) return;
+  if (s.session.kind !== "ready" || !s.session.verified || s.session.keysMissing || s.showRecovery || s.modal) return;
+  persist(WELCOME_KEY, true);
+  openModal("welcome");
 }
 
 /**
