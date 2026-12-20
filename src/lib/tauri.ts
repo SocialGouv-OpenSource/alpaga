@@ -144,6 +144,7 @@ export function createTauriBackend(): Backend {
         listen<string>("notice", (e) => handlers.notice(e.payload)),
         listen<UploadProgress>("upload-progress", (e) => handlers.uploadProgress(e.payload)),
         listen<boolean>("sync-status", (e) => handlers.syncStatus(e.payload)),
+        listen<string>("menu", (e) => handlers.menu(e.payload)),
         listen<TypingUpdate>("typing", (e) => handlers.typing(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());

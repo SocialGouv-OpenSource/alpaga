@@ -1084,6 +1084,7 @@ async function bind() {
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
+    menu: onMenu,
     typing: ({ roomId, names }) => setState((s) => ({ typing: { ...s.typing, [roomId]: names } })),
   });
 }
@@ -1119,6 +1120,28 @@ export function stopTyping(roomId: string) {
   window.clearTimeout(typingStop);
   if (!typingSent.delete(roomId)) return;
   void backend.typing(roomId, false).catch(() => {});
+}
+
+/** Dernier raccourci ⌘K ou ⌘F traité par la page : le menu du Mac ne le refait pas. */
+let shortcutAt = 0;
+export const noteShortcut = () => {
+  shortcutAt = Date.now();
+};
+
+/**
+ * Mac : un choix de la barre des menus (#636). « Aller à… » et « Rechercher » font comme
+ * leur raccourci ; si la page a déjà traité la touche, le menu ne recommence pas.
+ */
+export function onMenu(action: string) {
+  const s = state;
+  if (s.session.kind !== "ready") return;
+  if ((action === "switcher" || action === "find") && Date.now() - shortcutAt < 500) return;
+  if (action === "about") openModal("about");
+  else if (action === "settings") openModal("appearance");
+  else if (action === "switcher") {
+    if (s.modal === "switcher") closeModal();
+    else openModal("switcher");
+  } else if (action === "find") openModal("switcher", s.view === "channel" ? s.channelId : null);
 }
 
 /** Une coupure plus courte ne fait pas de bandeau : la synchronisation repart seule. */
