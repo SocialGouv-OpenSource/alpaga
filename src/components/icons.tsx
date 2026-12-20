@@ -110,6 +110,13 @@ export const IconReply = ({ size }: P) => (
     <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
   </Icon>
 );
+/** Transférer un message (#616) : la flèche de la réponse, dans l’autre sens. */
+export const IconForward = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="m15 14 5-5-5-5" />
+    <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+  </Icon>
+);
 /** Sondage (#627) : trois barres de résultats. */
 export const IconPoll = ({ size }: P) => (
   <Icon size={size}>

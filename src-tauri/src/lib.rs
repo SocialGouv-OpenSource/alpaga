@@ -143,6 +143,17 @@ async fn timeline_paginate(service: Service<'_>, room_id: String, thread_root: O
 }
 
 #[tauri::command]
+async fn forward_message(
+    service: Service<'_>,
+    room_id: String,
+    thread_root: Option<String>,
+    event_id: String,
+    to_room_id: String,
+) -> Result<(), String> {
+    service.inner().clone().forward_message(room_id, thread_root, event_id, to_room_id).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn poll_vote(
     service: Service<'_>,
     room_id: String,
@@ -709,6 +720,7 @@ pub fn run() {
             timeline_focus,
             timeline_paginate_forward,
             send_message,
+            forward_message,
             poll_vote,
             toggle_reaction,
             media_scan,
@@ -767,6 +779,7 @@ pub fn run() {
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
+            matrix::pushers::pushers_list,
             matrix::saved::saved_list,
             matrix::saved::saved_add,
             matrix::saved::saved_remove,
