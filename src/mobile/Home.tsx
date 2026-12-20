@@ -324,7 +324,7 @@ export function SyncBanner() {
       {down && (
         <div className="m-banner">
           <IconAlert />
-          <span>Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.</span>
+          <span>Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.</span>
         </div>
       )}
     </div>
