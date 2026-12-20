@@ -3,7 +3,25 @@
 /* Zone de saisie : la même pour le canal et pour le fil */
 .composer-wrap {
   flex: none;
+  position: relative;
   padding: 0 20px 16px;
+}
+/* Qui écrit (#605) : dans la marge sous la zone de saisie, sans rien déplacer. */
+.typing-line {
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  bottom: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.typing-line strong {
+  font-weight: 600;
+  color: var(--text-2);
 }
 .rhs .composer-wrap {
   padding: 0 16px 16px;

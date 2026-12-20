@@ -93,6 +93,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Bureau : un canal de test au nom écrit en arabe, où le second compte écrit. La ligne « Début de #… », le titre de la fenêtre et la bannière restent dans l’ordre, et la date d’un résultat de recherche reste à droite du nom (#333, #334, #360).
 - [ ] Une plateforme : un message enregistré sur l’ordinateur apparaît dans « Enregistrés » sur le téléphone, et inversement (#26).
 - [ ] Qui a réagi : au survol d’une réaction (bureau) ou à l’appui long (téléphone), le second compte est nommé, et « vous » quand on a réagi aussi.
+- [ ] Qui écrit (#605) : le second compte, dans Tchap web, écrit sans envoyer dans un canal ouvert dans Alpaga : « … écrit… » s’affiche sous la zone de saisie (au téléphone, juste au-dessus), puis disparaît quand il envoie ou efface. Dans l’autre sens, Tchap web montre qu’Alpaga écrit, et plus rien après l’envoi.
 
 ### Fils
 

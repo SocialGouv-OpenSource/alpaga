@@ -24,6 +24,7 @@ import type {
   SendOutcome,
   SessionState,
   TimelineUpdate,
+  TypingUpdate,
   UpdateProgress,
   UploadProgress,
   VerificationUpdate,
@@ -95,6 +96,7 @@ export function createTauriBackend(): Backend {
     join: (roomId, via) => invoke("join", { roomId, via }),
     setMarkedUnread: (roomId, unread) => invoke("set_marked_unread", { roomId, unread }),
     leave: (roomId) => invoke("leave", { roomId }),
+    typing: (roomId, typing) => invoke("typing", { roomId, typing }),
     createChannel: (input) => invoke<string>("create_channel", { input }),
     directRoom: (userId) => invoke<string | null>("direct_room", { userId }),
     startDirect: (userId, body) => invoke<string>("start_direct", { userId, body }),
@@ -142,6 +144,7 @@ export function createTauriBackend(): Backend {
         listen<string>("notice", (e) => handlers.notice(e.payload)),
         listen<UploadProgress>("upload-progress", (e) => handlers.uploadProgress(e.payload)),
         listen<boolean>("sync-status", (e) => handlers.syncStatus(e.payload)),
+        listen<TypingUpdate>("typing", (e) => handlers.typing(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());
     },

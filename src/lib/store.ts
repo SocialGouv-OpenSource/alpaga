@@ -179,6 +179,8 @@ export interface State {
   timelines: Record<string, TimelineState>;
   /** Messages épinglés des canaux ouverts (visio du canal, signets). */
   pins: Record<string, PinsState>;
+  /** Qui écrit dans les canaux ouverts (#605) : noms des autres. */
+  typing: Record<string, string[]>;
   teamId: string;
   teamChosen: boolean;
   channelId: string | null;
@@ -390,6 +392,7 @@ let state: State = {
   external: {},
   timelines: {},
   pins: {},
+  typing: {},
   teamId: "",
   teamChosen: false,
   channelId: null,
@@ -844,6 +847,7 @@ function emptyAccount(): Partial<State> {
     sectionOrder: [],
     timelines: {},
     pins: {},
+    typing: {},
     external: {},
     teamId: "",
     teamChosen: false,
@@ -1035,7 +1039,34 @@ async function bind() {
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
+    typing: ({ roomId, names }) => setState((s) => ({ typing: { ...s.typing, [roomId]: names } })),
   });
+}
+
+/** Dernier « j’écris » envoyé, par canal (#605) : un seul toutes les 3 s, comme le SDK. */
+const typingSent = new Map<string, number>();
+let typingStop: number | undefined;
+
+/**
+ * La zone de saisie d’un canal a changé sous les doigts de l’utilisateur (#605) : les
+ * autres voient qu’il écrit. Un texte vidé, ou 5 s sans frappe, y mettent fin.
+ */
+export function noteTyping(roomId: string, text: string) {
+  window.clearTimeout(typingStop);
+  if (!text.trim()) return stopTyping(roomId);
+  const now = Date.now();
+  if (now - (typingSent.get(roomId) ?? 0) > 3000) {
+    typingSent.set(roomId, now);
+    void backend.typing(roomId, true).catch(() => {});
+  }
+  typingStop = window.setTimeout(() => stopTyping(roomId), 5000);
+}
+
+/** Fin de la saisie (#605) : message envoyé, texte vidé, canal quitté. Rien si rien n’a été signalé. */
+export function stopTyping(roomId: string) {
+  window.clearTimeout(typingStop);
+  if (!typingSent.delete(roomId)) return;
+  void backend.typing(roomId, false).catch(() => {});
 }
 
 /** Une coupure plus courte ne fait pas de bandeau : la synchronisation repart seule. */
