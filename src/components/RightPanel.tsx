@@ -15,7 +15,10 @@ import {
   removeMember,
   setMemberRole,
   openThread,
+  removeReminder,
   removeSaved,
+  openReminder,
+  reminderWhen,
   send,
   setSearch,
   teamLabel,
@@ -38,6 +41,7 @@ const TITLES = {
   thread: "Fil de discussion",
   search: "Recherche",
   saved: "Messages enregistrés",
+  reminders: "Rappels",
 } as const;
 
 /** Titre d'un panneau : son titre à l'écran, et celui de la fenêtre sur le téléphone. */
@@ -118,11 +122,25 @@ interface ResultProps {
   body: string;
   query?: string;
   extra?: ReactNode;
+  /** Précision après le canal : l’heure d’un rappel (#661). */
+  note?: string;
   /** Autre ouverture que le canal ou le fil (un résultat de recherche : jusqu’au message). */
   onOpen?: () => void;
 }
 
-function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, body, query = "", extra, onOpen }: ResultProps) {
+function Result({
+  roomId,
+  threadRoot,
+  senderId,
+  senderName,
+  senderAvatar,
+  ts,
+  body,
+  query = "",
+  extra,
+  note,
+  onOpen,
+}: ResultProps) {
   const channel = useStore((s) => s.channels.find((x) => x.id === roomId));
   const team = useStore((s) => (channel ? teamLabel(s, channel) : ""));
   const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true)));
@@ -133,6 +151,7 @@ function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, bo
         <span className="result-where">
           {channel ? sentence`${channelName(channel)} · ${team}` : "Canal quitté"}
           {threadRoot ? " · dans un fil" : ""}
+          {note ? ` · ${note}` : ""}
         </span>
         <span className="result-row">
           <Avatar id={senderId} name={senderName} size={28} avatar={senderAvatar} />
@@ -394,6 +413,52 @@ function SavedPanel() {
   );
 }
 
+/** Rappels à venir (#661) : leur heure, et de quoi les annuler. */
+function RemindersPanel() {
+  const reminders = useStore((s) => s.reminders);
+  return (
+    <Panel title={TITLES.reminders} sub={IS_MOBILE ? "Sur ce téléphone" : "Sur cet ordinateur"}>
+      <div className="rhs-list">
+        {reminders.length > 0 && (
+          <div role="list">
+            {reminders.map((r) => (
+              <Result
+                key={r.key}
+                roomId={r.roomId}
+                threadRoot={r.threadRoot}
+                senderId={r.sender}
+                senderName={r.senderName}
+                senderAvatar={r.senderAvatar}
+                ts={r.ts}
+                body={r.body}
+                note={`Rappel ${reminderWhen(r.at)}`}
+                onOpen={() => void openReminder(r)}
+                extra={
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ position: "absolute", top: 8, right: 8 }}
+                    aria-label={`Annuler le rappel ${reminderWhen(r.at)}`}
+                    title="Annuler le rappel"
+                    onClick={() => void removeReminder(r.key)}
+                  >
+                    <IconClose size={14} />
+                  </button>
+                }
+              />
+            ))}
+          </div>
+        )}
+        {reminders.length === 0 && (
+          <EmptyState pose="cafe">
+            Aucun rappel. Dans le menu d’un message, « Me le rappeler… » vous préviendra à l’heure choisie.
+          </EmptyState>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
 const ROLE_LABEL: Record<MemberRole, string> = { admin: "Admin", moderator: "Modérateur", member: "" };
 const ROLE_ACTION: Record<MemberRole, string> = {
   admin: "Nommer administrateur",
@@ -645,6 +710,8 @@ export function RightPanel() {
       return <DesktopSearch />;
     case "saved":
       return <SavedPanel />;
+    case "reminders":
+      return <RemindersPanel />;
     case "members":
       return <MembersPanel key={rhs.scope} scope={rhs.scope} />;
   }

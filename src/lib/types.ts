@@ -454,6 +454,10 @@ export interface BackendEvents {
   savedMessages(list: SavedMessage[]): void;
   /** Mentions récentes (#629) : le journal de l’appareil a changé. */
   recentMentions(list: SavedMessage[]): void;
+  /** Rappels (#661) : la liste a changé (un rappel ajouté, annulé ou échu). */
+  reminders(list: Reminder[]): void;
+  /** Un rappel vient d’échoir : sa bannière est montrée ; un clic ouvrira son salon. */
+  reminderDue(reminder: Reminder): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
   /** Avancée de l’envoi d’un fichier joint. */
@@ -505,6 +509,20 @@ export interface UpdateProgress {
 /** « Ne pas déranger » (#645) : ni bannière ni son jusqu’à `until` (ms) ; null : sans fin. */
 export interface DoNotDisturb {
   until: number | null;
+}
+
+/** « Me le rappeler » (#661) : le message, et l’heure du rappel (ms). */
+export interface Reminder {
+  key: string;
+  roomId: string;
+  roomName: string;
+  threadRoot: string | null;
+  sender: string;
+  senderName: string;
+  senderAvatar?: string | null;
+  body: string;
+  ts: number;
+  at: number;
 }
 
 /** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
@@ -598,6 +616,11 @@ export interface Backend {
    * chiffrés sur l’appareil depuis cette version, des plus récents aux plus anciens.
    */
   mentionsList(): Promise<SavedMessage[]>;
+  /** Rappels à venir (#661), du plus proche au plus lointain, gardés chiffrés sur l’appareil. */
+  remindersList(): Promise<Reminder[]>;
+  /** Ajoute un rappel (un par message, le dernier choisi) ; rend la liste. */
+  reminderAdd(reminder: Reminder): Promise<Reminder[]>;
+  reminderRemove(key: string): Promise<Reminder[]>;
   /** Enregistre un message envoyé, en tête de liste ; rend la liste. */
   savedAdd(message: SavedMessage): Promise<SavedMessage[]>;
   /** Retire un message de la liste, sur tous les appareils ; rend la liste. */

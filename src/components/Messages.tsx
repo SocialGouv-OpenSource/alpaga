@@ -16,6 +16,7 @@ import { RichBody, type MessageLink } from "../lib/markdown";
 import { onMessageListKey, useMessageList } from "../lib/messagelist";
 import {
   askDelete,
+  askReminder,
   canDelete,
   canEdit,
   canReply,
@@ -41,6 +42,7 @@ import { PollCard } from "./Polls";
 import {
   IconArrowDown,
   IconBookmark,
+  IconClock,
   IconCopy,
   IconFile,
   IconLink,
@@ -299,6 +301,12 @@ function MessageMenu({
             >
               <IconLink />
               Copier le lien
+            </button>
+          )}
+          {eventId && (
+            <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askReminder(roomId, threadRoot, m))}>
+              <IconClock />
+              Me le rappeler…
             </button>
           )}
           {deletable && (

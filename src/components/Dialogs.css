@@ -76,6 +76,16 @@
   padding-bottom: 20px;
 }
 
+/* « Me le rappeler » (#661) : une heure choisie, et son bouton. */
+.remind-custom {
+  display: flex;
+  gap: 8px;
+  padding-bottom: 20px;
+}
+.remind-custom .field {
+  flex: 1;
+}
+
 /* Fenêtres modales */
 .overlay {
   position: fixed;

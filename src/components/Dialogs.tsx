@@ -56,6 +56,7 @@ import {
   selectTeam,
   sendTestNotification,
   setEmoticons,
+  addReminder,
   setLinkPreviews,
   startDoNotDisturb,
   setSendTyping,
@@ -1868,6 +1869,7 @@ export function Modals() {
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "remind") return <RemindDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
@@ -1911,6 +1913,74 @@ function DoNotDisturbDialog() {
                 {choice.label}
               </button>
             ))}
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+// ---------------------------------------------------------------- rappels (#661)
+
+/** Heures proposées pour un rappel, comme dans Mattermost. */
+const REMIND_CHOICES: { label: string; at: () => number }[] = [
+  { label: "Dans 30 minutes", at: () => Date.now() + 30 * 60_000 },
+  { label: "Dans 1 heure", at: () => Date.now() + 60 * 60_000 },
+  { label: "Dans 2 heures", at: () => Date.now() + 120 * 60_000 },
+  { label: "Demain à 9 h", at: () => tomorrowAtNine() },
+];
+
+/** Valeur d’un champ `datetime-local` : l’heure de l’appareil, à la minute. */
+function localInput(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** « Me le rappeler » : l’heure, d’un clic, ou une heure choisie. */
+function RemindDialog() {
+  const target = useStore((s) => s.remindTarget);
+  const [custom, setCustom] = useState(() => localInput(Date.now() + 60 * 60_000));
+  const id = useId();
+  if (!target) return null;
+  const chosen = new Date(custom).getTime();
+  const valid = Number.isFinite(chosen) && chosen > Date.now();
+  return (
+    <Overlay label="Me le rappeler" top={56}>
+      <div className="dialog">
+        <DialogHead
+          title="Me le rappeler"
+          sub={sentence`Une bannière vous ramènera au message de ${target.m.senderName}.`}
+        />
+        <div className="dialog-body">
+          <div className="quiet-choices" role="group" aria-label="Quand">
+            {REMIND_CHOICES.map((choice, i) => (
+              <button
+                key={choice.label}
+                type="button"
+                className="btn btn-secondary"
+                autoFocus={i === 0}
+                onClick={() => void addReminder(choice.at())}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </div>
+          <label className="label" htmlFor={`${id}-at`}>
+            Une autre heure
+          </label>
+          <div className="remind-custom">
+            <input
+              id={`${id}-at`}
+              className="field"
+              type="datetime-local"
+              value={custom}
+              min={localInput(Date.now())}
+              onChange={(e) => setCustom(e.target.value)}
+            />
+            <button type="button" className="btn btn-primary" disabled={!valid} onClick={() => void addReminder(chosen)}>
+              Programmer
+            </button>
           </div>
         </div>
       </div>
