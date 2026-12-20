@@ -86,6 +86,7 @@ export function createTauriBackend(): Backend {
     redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
     forwardMessage: (roomId, threadRoot, eventId, toRoomId) =>
       invoke("forward_message", { roomId, threadRoot, eventId, toRoomId }),
+    pollVote: (roomId, threadRoot, pollId, answers) => invoke("poll_vote", { roomId, threadRoot, pollId, answers }),
     roomRights: (roomId) => invoke<RoomRights>("room_rights", { roomId }),
     savedList: () => invoke<SavedMessage[]>("saved_list"),
     savedAdd: (message) => invoke<SavedMessage[]>("saved_add", { message }),

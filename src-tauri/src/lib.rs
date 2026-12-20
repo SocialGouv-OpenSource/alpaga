@@ -154,6 +154,17 @@ async fn forward_message(
 }
 
 #[tauri::command]
+async fn poll_vote(
+    service: Service<'_>,
+    room_id: String,
+    thread_root: Option<String>,
+    poll_id: String,
+    answers: Vec<String>,
+) -> Result<(), String> {
+    service.inner().clone().poll_vote(room_id, thread_root, poll_id, answers).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn send_message(
     service: Service<'_>,
     room_id: String,
@@ -695,6 +706,7 @@ pub fn run() {
             timeline_paginate_forward,
             send_message,
             forward_message,
+            poll_vote,
             toggle_reaction,
             media_scan,
             media_image,
