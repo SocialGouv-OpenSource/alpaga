@@ -16,6 +16,8 @@ import { RichBody, type MessageLink } from "../lib/markdown";
 import { onMessageListKey, useMessageList } from "../lib/messagelist";
 import {
   askDelete,
+  askForward,
+  canForward,
   canDelete,
   canEdit,
   canReply,
@@ -44,6 +46,7 @@ import {
   IconBookmark,
   IconCopy,
   IconFile,
+  IconForward,
   IconLink,
   IconLock,
   IconMore,
@@ -250,7 +253,8 @@ function MessageMenu({
   const button = useRef<HTMLButtonElement>(null);
   /** Ouvert au clavier : le focus va sur la première entrée. */
   const byKeyboard = useRef(false);
-  const items = (editable ? 1 : 0) + (m.body ? 1 : 0) + (m.eventId ? 1 : 0) + (deletable ? 1 : 0);
+  const forwardable = canForward(m);
+  const items = (editable ? 1 : 0) + (m.body ? 1 : 0) + (m.eventId ? 1 : 0) + (forwardable ? 1 : 0) + (deletable ? 1 : 0);
   const height = items * 36 + (deletable ? 9 : 0) + 14;
 
   useEffect(() => {
@@ -319,6 +323,12 @@ function MessageMenu({
             >
               <IconLink />
               Copier le lien
+            </button>
+          )}
+          {forwardable && (
+            <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askForward(roomId, threadRoot, m))}>
+              <IconForward />
+              Transférer…
             </button>
           )}
           {deletable && (

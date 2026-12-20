@@ -71,6 +71,7 @@ Les nouveautés de chaque version sont décrites dans les [notes de version](../
    - **Vérifier avec un autre appareil.** Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur, et acceptez la demande de vérification. Les deux appareils affichent alors une suite d’emojis : s’ils sont les mêmes, dans le même ordre, confirmez.
    - **Saisir ma clé de récupération.** Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par « Es ».
    - **Plus tard.** Vous pourrez vérifier la session ensuite, depuis le menu de votre compte : « Vérifier cette session ».
+4. Sur ordinateur, à la première connexion, un court accueil en trois écrans vous montre où trouver vos canaux, les raccourcis utiles et les réglages de notification. Passez-le si vous voulez : il ne revient pas, et vous le retrouvez dans le menu de votre compte, sous « Découvrir Alpaga ».
 
 ### Essayer sans compte
 
@@ -124,6 +125,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - Si le serveur refuse la modification ou la suppression, Alpaga vous le dit, et le message reste tel qu’il était.
 - **Aperçu d’un lien.** Quand vous écrivez un lien, Alpaga propose au-dessus de la zone de saisie une carte avec le titre et la description de la page : elle part avec le message. Le × la retire ; « Remettre l’aperçu », qui prend sa place tant que le lien est dans le texte, la fait revenir. Pour ne plus en avoir, décochez « Aperçus de liens », dans « Apparence ».
 - **Partager un message.** Le menu « Plus d’actions » propose aussi « Copier le texte » et « Copier le lien ». Le lien se colle dans un document.
+- **Transférer un message.** « Transférer… », dans le même menu (au téléphone, dans les actions du message), ouvre la liste de vos canaux et conversations : tapez quelques lettres, puis choisissez la destination. Le message y part de votre part, tel quel, avec sa mise en forme ou son fichier, sans prévenir de nouveau les personnes qu’il mentionnait. Un fichier d’un canal chiffré ne se transfère que vers un canal ou une conversation chiffrés.
 - **Répondre à un sondage.** Un sondage créé dans Tchap s’affiche avec sa question et ses réponses. Cochez votre réponse : votre vote part aussitôt, et vous pouvez en changer jusqu’à la clôture. Selon le sondage, les votes se voient tout de suite, ou seulement une fois clos ; « Sondage clos » met la réponse gagnante en gras. Pour créer un sondage, passez encore par Tchap.
 - **Savoir qui a lu.** Les avatars des personnes qui ont lu un message s’affichent à droite de sa dernière ligne.
 - **Savoir qui écrit.** Sous la zone de saisie d’un canal, « Marie écrit… » signale qu’une personne est en train d’écrire. Les autres voient de même quand vous écrivez, mais pas ce que vous écrivez. Pour ne plus le signaler, décochez « Signaler quand j’écris », dans « Apparence ».

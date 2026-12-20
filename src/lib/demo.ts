@@ -936,6 +936,17 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
+    forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
+      const source = findMessage(roomId, eventId);
+      if (!source) throw new Error("message introuvable");
+      const copy = message(`me${++counter}`, "me", "00:00", source.body);
+      const sent: Message = { ...copy, html: source.html, kind: source.kind, attachment: source.attachment, ts: Date.now(), highlighted: false };
+      if (copy.eventId && DEMO_FILES[eventId]) DEMO_FILES[copy.eventId] = DEMO_FILES[eventId];
+      if (copy.eventId && demoSent[eventId]) demoSent[copy.eventId] = demoSent[eventId];
+      (messages[toRoomId] ??= []).push(sent);
+      later(() => emitTimeline(toRoomId, null));
+    },
     pollVote: async (roomId, threadRoot, pollId, answers) => {
       const target = findMessage(roomId, pollId);
       if (!target?.poll || target.poll.ended) throw new Error("sondage clos");
@@ -1260,6 +1271,8 @@ export function createDemoBackend(): Backend {
       later(emitRooms);
     },
     notificationPrefs: async () => ({ ...notificationPrefs }),
+    // La démo n’a pas de serveur : aucun abonnement push.
+    pushers: async () => [],
     doNotDisturb: async () => (quiet && (quiet.until === null || quiet.until > Date.now()) ? quiet : null),
     setDoNotDisturb: async (next) => {
       quiet = next;
