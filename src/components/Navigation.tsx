@@ -21,11 +21,13 @@ import {
   firstTeam,
   OTHER_TEAM,
   placeChannel,
+  quitApp,
   railTeams,
   sectionHome,
   sectionOrderOf,
   selectTeam,
   getState,
+  setChannelUnread,
   setState,
   showThreads,
   toggleSection,
@@ -44,6 +46,7 @@ import {
   IconBookmark,
   IconCheck,
   IconChevron,
+  IconClose,
   IconFolder,
   IconGrid,
   IconHash,
@@ -220,6 +223,21 @@ function UserMenu() {
             <IconLogout />
             {mode === "demo" ? "Quitter la démo" : "Se déconnecter"}
           </button>
+          {/* Fermer la fenêtre laisse Alpaga ouvert pour prévenir : on le quitte ici (#557). */}
+          {mode === "tauri" && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                quitApp();
+              }}
+            >
+              <IconClose />
+              Quitter Alpaga
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -595,6 +613,24 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
         </span>
         Nouvelle section…
       </button>
+      {/* Comme dans Element : le canal entier, un accusé de lecture ne pouvant pas reculer (#498). */}
+      {!c.invited && (
+        <>
+          <div className="menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              onClose();
+              void setChannelUnread(c.id, !(c.unread || c.mentions > 0));
+            }}
+          >
+            <span className="menu-check" />
+            {c.unread || c.mentions > 0 ? "Marquer comme lu" : "Marquer comme non lu"}
+          </button>
+        </>
+      )}
       {/* Régler un canal sans l’ouvrir (#500). */}
       <div className="menu-sep" />
       <button
@@ -819,7 +855,7 @@ export function Sidebar() {
             sub={`Espace Tchap · ${plural(team.memberCount, "membre", "membres")}`}
           />
         ) : (
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="grow">
             <h2 className="side-title ellipsis">{team?.name ?? "Alpaga"}</h2>
             <div className="side-sub">Salons rangés dans aucun espace</div>
           </div>

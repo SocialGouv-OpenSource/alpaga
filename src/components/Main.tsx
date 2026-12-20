@@ -55,17 +55,37 @@ import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, s
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
-  if (!unverified) return null;
-  return (
-    <div className="banner" role="status">
-      <IconAlert />
-      <span style={{ flex: 1 }}>
-        Session non vérifiée : l’historique chiffré peut rester illisible sur cet appareil.
-      </span>
-      <button type="button" className="btn-link" onClick={() => setState({ showRecovery: true })}>
-        Saisir la clé de récupération
-      </button>
+  const syncDown = useStore((s) => s.syncDown);
+  // Synchronisation en panne (#563) : sans bandeau, rien ne disait que les messages n’arrivaient plus.
+  // La zone d’annonce reste en place, vide quand tout va bien : une zone insérée déjà remplie
+  // n’est pas toujours lue par les lecteurs d’écran.
+  const sync = (
+    <div role="status">
+      {syncDown && (
+        <div className="banner">
+          <IconAlert />
+          <span style={{ flex: 1 }}>
+            Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.
+          </span>
+        </div>
+      )}
     </div>
+  );
+  return (
+    <>
+      {sync}
+      {unverified && !syncDown && (
+        <div className="banner" role="status">
+          <IconAlert />
+          <span style={{ flex: 1 }}>
+            Session non vérifiée : l’historique chiffré peut rester illisible sur cet appareil.
+          </span>
+          <button type="button" className="btn-link" onClick={() => setState({ showRecovery: true })}>
+            Saisir la clé de récupération
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -74,7 +94,7 @@ function ChannelHeader({ c }: { c: Channel }) {
   const direct = isDirect(c);
   return (
     <header className="head">
-      <div style={{ flex: 1, minWidth: 0 }}>
+      <div className="grow">
         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
           {direct ? <h1 className="ellipsis">{channelTitle(c)}</h1> : <ChannelMenu c={c} />}
           <span className={`chip${c.encrypted ? "" : " warn"}`} title={accessLabel(c, external)}>
@@ -251,7 +271,7 @@ function ThreadsView() {
   return (
     <>
       <header className="head">
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="grow">
           <h1>Fils de discussion</h1>
           <div className="head-topic">
             {mine
@@ -443,7 +463,7 @@ function DirectDraftView({ person }: { person: Person }) {
   return (
     <>
       <header className="head">
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="grow">
           <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
             <h1 className="ellipsis">{person.name}</h1>
             {person.external && (

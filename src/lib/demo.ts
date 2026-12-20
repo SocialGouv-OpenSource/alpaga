@@ -773,6 +773,8 @@ export function createDemoBackend(): Backend {
       });
     },
     verificationCancel: async () => stopVerify(),
+    // Un onglet de navigateur ne se ferme pas d'ici.
+    quit: async () => {},
     logout: async () => {
       session = { kind: "loggedOut", error: null };
       later(() => handlers?.session(session));
@@ -986,6 +988,13 @@ export function createDemoBackend(): Backend {
         later(emitRooms);
       }
     },
+    setMarkedUnread: async (roomId, unread) => {
+      const target = channels.find((c) => c.id === roomId);
+      if (target) {
+        target.unread = unread;
+        later(emitRooms);
+      }
+    },
     leave: async (roomId) => {
       const index = channels.findIndex((c) => c.id === roomId);
       if (index >= 0) {
@@ -1029,6 +1038,12 @@ export function createDemoBackend(): Backend {
       }
       const q = fold(t);
       return DIRECTORY.filter((p) => fold(p.name).includes(q));
+    },
+    personEmail: async (userId) => {
+      await pause(200);
+      // Comptes de la démo : une adresse fictive ; les externes n'en ont pas.
+      const [local, server] = userId.replace(/^@/, "").split(":");
+      return server === "demo" ? `${local}@example.org` : null;
     },
     invite: async (roomId, person) => {
       const { channel, seats } = place(roomId);

@@ -225,8 +225,9 @@
   border-color: var(--primary);
   background: var(--selected);
 }
+/* Case de 16 px centrée sur la première ligne du libellé (20 px de haut). */
 .choice input {
-  margin: 3px 0 0;
+  margin: 2px 0 0;
 }
 /* Groupe de choix avec sa légende : « Me prévenir » (#500). */
 .choice-group {

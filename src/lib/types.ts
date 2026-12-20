@@ -14,10 +14,22 @@ export type SessionState =
    * l’interface garde pour elle n’est effacé.
    */
   | { kind: "loggedOut"; error?: string | null; kept?: boolean }
-  | { kind: "loggingIn"; homeserver: string }
+  /** `url` : la page de connexion, dès qu’elle est connue, à copier si le navigateur ne s’ouvre pas (#501). */
+  | { kind: "loggingIn"; homeserver: string; url?: string | null }
   | { kind: "syncing"; userId: string }
   | { kind: "needsRecovery"; userId: string; error?: string | null }
-  | { kind: "ready"; userId: string; displayName: string; avatar: string | null; verified: boolean };
+  /**
+   * `keysMissing` : le compte a une sauvegarde des clés que cet appareil ne sait pas ouvrir (#551) ;
+   * même vérifié, il ne déchiffre pas l’ancien historique sans la clé de récupération.
+   */
+  | {
+      kind: "ready";
+      userId: string;
+      displayName: string;
+      avatar: string | null;
+      verified: boolean;
+      keysMissing?: boolean;
+    };
 
 export interface Team {
   id: string;
@@ -106,6 +118,8 @@ export interface RoomsUpdate {
 export interface ReactionSender {
   userId: string;
   name: string;
+  /** Avatar de la personne, s’il est connu (#377). */
+  avatar?: string | null;
 }
 
 export interface Reaction {
@@ -385,6 +399,8 @@ export interface BackendEvents {
   notice(message: string): void;
   /** Avancée de l’envoi d’un fichier joint. */
   uploadProgress(progress: UploadProgress): void;
+  /** La synchronisation marche (`true`) ou est en panne (#563). */
+  syncStatus(online: boolean): void;
 }
 
 /** Fichier joint à envoyer, décrit pour le moteur. */
@@ -453,6 +469,8 @@ export interface Backend {
   verificationMismatch(): Promise<void>;
   verificationCancel(): Promise<void>;
   logout(): Promise<void>;
+  /** Quitte l’application (#557) ; sans effet dans un navigateur. */
+  quit(): Promise<void>;
   timelineOpen(roomId: string, threadRoot: string | null): Promise<void>;
   timelineClose(roomId: string, threadRoot: string | null): Promise<void>;
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
@@ -494,12 +512,16 @@ export interface Backend {
   setPinned(roomId: string, eventId: string, pinned: boolean): Promise<void>;
   /** Accusé de lecture du canal, ou d'un de ses fils (`threadRoot`). */
   markRead(roomId: string, threadRoot?: string | null): Promise<void>;
+  /** Marque le canal comme non lu à la main (#498), ou retire cette marque. */
+  setMarkedUnread(roomId: string, unread: boolean): Promise<void>;
   browse(spaceId: string): Promise<BrowseItem[]>;
   join(roomId: string, via: string[]): Promise<void>;
   leave(roomId: string): Promise<void>;
   members(roomId: string): Promise<Members>;
   /** Annuaire Tchap (par nom) ou recherche par adresse e-mail. */
   searchPeople(term: string): Promise<Person[]>;
+  /** Adresse e-mail d'une personne, vérifiée par le serveur d'identité de Tchap ; null si inconnue (#503). */
+  personEmail(userId: string): Promise<string | null>;
   invite(roomId: string, person: Person): Promise<void>;
   /** Ouvre le canal aux externes : définitif. */
   openToExternals(roomId: string): Promise<void>;

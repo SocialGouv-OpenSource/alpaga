@@ -12,8 +12,9 @@
 //! - **Tout le reste** (fichier local, `data:`, `blob:`, adresse locale, autre
 //!   schéma) : refusé.
 
+use std::net::Ipv4Addr;
 use tauri::{AppHandle, WebviewWindowBuilder, Wry};
-use tauri_plugin_opener::OpenerExt;
+
 use url::{Host, Url};
 
 /// Ce que devient une navigation demandée par la fenêtre.
@@ -51,12 +52,20 @@ pub fn decide(url: &Url, dev: Option<&Url>) -> Navigation {
     }
 }
 
-/// Adresse de l'appareil lui-même : rien à ouvrir dans le navigateur.
+/// Adresse de l'appareil lui-même : rien à ouvrir dans le navigateur. Le
+/// crate url met le nom en minuscules et lit les IPv4 écrites autrement
+/// (`2130706433`, `0x7f.1`) ; on retire le point final d'un nom complet
+/// (`localhost.`), et une IPv4 glissée dans une IPv6 (`::ffff:127.0.0.1`)
+/// est jugée comme une IPv4.
 fn local(url: &Url) -> bool {
+    let ipv4 = |ip: Ipv4Addr| ip.is_loopback() || ip.is_unspecified();
     match url.host() {
-        Some(Host::Domain(domain)) => domain == "localhost" || domain.ends_with(".localhost"),
-        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(Host::Domain(domain)) => {
+            let domain = domain.strip_suffix('.').unwrap_or(domain);
+            domain == "localhost" || domain.ends_with(".localhost")
+        }
+        Some(Host::Ipv4(ip)) => ipv4(ip),
+        Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(ipv4),
         None => true,
     }
 }
@@ -75,7 +84,7 @@ pub fn guard<'a>(
             // Hors du fil de la fenêtre : l'ouverture attend le système.
             let (app, url) = (app.clone(), url.to_string());
             tauri::async_runtime::spawn_blocking(move || {
-                if let Err(e) = app.opener().open_url(url, None::<&str>) {
+                if let Err(e) = crate::browser::open(&app, &url) {
                     tracing::warn!("lien non ouvert dans le navigateur : {e}");
                 }
             });
@@ -87,6 +96,24 @@ pub fn guard<'a>(
             false
         }
     })
+}
+
+/// Lien d'un message, de la Suite numérique ou d'une fenêtre de l'app, ouvert
+/// par la page (`src/lib/links.ts`). Il passe par [`crate::browser`], comme la
+/// connexion : dans une AppImage, l'ouverture d'opener côté page échouait sans
+/// rien dire (#501). Mêmes règles que le garde-fou : seul un lien web
+/// (pas une adresse locale) ou une adresse e-mail s'ouvre.
+#[tauri::command]
+pub async fn open_link(app: AppHandle, url: String) -> Result<(), String> {
+    let url = Url::parse(&url).map_err(|_| "adresse invalide".to_owned())?;
+    if decide(&url, None) != Navigation::Outside {
+        tracing::warn!("lien refusé : adresse {}:", url.scheme());
+        return Err("adresse refusée".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || crate::browser::open(&app, url.as_str()))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[cfg(test)]
@@ -143,6 +170,14 @@ mod tests {
             "http://alpaga-media.localhost/image",
             "http://127.0.0.1:8080/",
             "http://[::1]/",
+            // Écritures détournées de l'appareil lui-même (#528).
+            "http://localhost./",
+            "http://x.localhost./",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[::ffff:0.0.0.0]/",
+            "http://LOCALHOST/",
+            "http://2130706433/",
+            "http://0x7f.1/",
             "ftp://exemple.fr/fichier",
             "about:config",
         ] {

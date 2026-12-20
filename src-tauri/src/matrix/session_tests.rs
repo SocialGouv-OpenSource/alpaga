@@ -322,7 +322,11 @@ async fn connexion_par_le_lien_de_retour_puis_deconnexion() {
     assert!(page.as_str().starts_with(&server.uri()), "{page}");
     let state = sso_state(&page);
     assert_eq!(state.len(), 32, "state de 128 bits");
-    assert!(matches!(bench.service.session_state(), SessionState::LoggingIn { .. }));
+    // L'écran d'attente a le lien, à copier si le navigateur ne s'ouvre pas (#501).
+    let opened = bench.seen.pages.lock().unwrap().last().cloned();
+    assert!(
+        matches!(bench.service.session_state(), SessionState::LoggingIn { url: Some(url), .. } if Some(&url) == opened.as_ref())
+    );
     assert_eq!(bench.stores().len(), 1, "base neuve");
 
     // Liens forgés : ignorés, la connexion attend toujours le sien.

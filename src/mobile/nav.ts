@@ -13,7 +13,9 @@ export type Sheet =
   | { kind: "channel"; roomId: string; fromList?: boolean }
   | { kind: "team"; teamId: string }
   /** Lien d’un message : où il mène, avant de l’ouvrir (#245). `text` : son texte affiché. */
-  | { kind: "link"; href: string; text: string };
+  | { kind: "link"; href: string; text: string }
+  /** Fiche d’une personne (#531) : l’auteur d’un message, touché à son nom ou à son avatar. */
+  | { kind: "person"; userId: string; name: string; avatar: string | null };
 
 interface MobileState {
   tab: Tab;

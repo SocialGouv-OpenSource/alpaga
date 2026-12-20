@@ -7,6 +7,7 @@ mod appearance;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
+mod browser;
 #[cfg(desktop)]
 mod icons;
 #[cfg(desktop)]
@@ -90,6 +91,14 @@ async fn verification_mismatch(service: Service<'_>) -> Result<(), String> {
 async fn verification_cancel(service: Service<'_>) -> Result<(), String> {
     service.verification_cancel().await;
     Ok(())
+}
+
+/// « Quitter Alpaga », depuis le menu du compte ou Ctrl+Q (#557) : comme
+/// l'icône de la zone de notification. Le canal ouvert est lu en sortant
+/// (`RunEvent::Exit`).
+#[tauri::command]
+fn quit(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -332,6 +341,11 @@ async fn search_people(service: Service<'_>, term: String) -> Result<Vec<Person>
 }
 
 #[tauri::command]
+async fn person_email(service: Service<'_>, user_id: String) -> Result<Option<String>, String> {
+    service.person_email(user_id).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn invite(
     service: Service<'_>,
     room_id: String,
@@ -390,6 +404,12 @@ async fn remove_avatar(service: Service<'_>) -> Result<(), String> {
 #[tauri::command]
 async fn set_red_list(service: Service<'_>, hidden: bool) -> Result<(), String> {
     service.set_red_list(hidden).await.map_err(fail)
+}
+
+/// Salon marqué non lu, ou rendu lu, à la main (#498).
+#[tauri::command]
+async fn set_marked_unread(service: Service<'_>, room_id: String, unread: bool) -> Result<(), String> {
+    service.set_marked_unread(room_id, unread).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -621,6 +641,7 @@ pub fn run() {
             verification_mismatch,
             verification_cancel,
             logout,
+            quit,
             timeline_open,
             timeline_close,
             timeline_paginate,
@@ -635,6 +656,7 @@ pub fn run() {
             media_upload_limit,
             media_send,
             mark_read,
+            set_marked_unread,
             pin_link,
             set_pinned,
             browse,
@@ -651,6 +673,7 @@ pub fn run() {
             set_room_mention_ignored,
             members,
             search_people,
+            person_email,
             invite,
             open_to_externals,
             set_role,
@@ -667,6 +690,7 @@ pub fn run() {
             test_notification,
             set_active_room,
             set_window_theme,
+            navigation::open_link,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
             matrix::drafts::draft_load,

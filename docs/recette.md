@@ -55,6 +55,8 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Vérification de la session : par comparaison d’emojis avec un autre appareil, ou avec la clé de récupération. Dans Tchap web, la liste des appareils connectés montre alors la session d’Alpaga vérifiée (#325).
 - [ ] Après une relance, la session reprend sans nouvelle connexion.
 - [ ] Une plateforme : l’écran « Vérifiez cette session » ouvert, fermer la session d’Alpaga depuis Tchap web (liste des appareils connectés). Alpaga revient à l’écran de connexion et y reste ; à la connexion suivante, la clé de récupération est de nouveau demandée (#338).
+- [ ] Linux, avec l’AppImage : la connexion ouvre la page de Tchap dans le navigateur par défaut (#501).
+- [ ] Bureau, une plateforme : sur l’écran « Connexion en cours », « Copier le lien », puis le lien collé dans un navigateur mène à la page de Tchap, et la connexion revient dans l’app (#501).
 - [ ] Linux : la session est dans le trousseau du bureau (« Mots de passe et clés » sous GNOME) ; le lien de retour rouvre l’app installée par le `.deb` comme l’AppImage déjà lancée une fois.
 
 ### Messages
@@ -85,6 +87,9 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Téléphone : un lien dont le texte ne montre pas le site (« cliquez ici ») affiche le site et l’adresse complète avant de s’ouvrir ; un appui long sur un lien montre son adresse sans l’ouvrir (#245).
 - [ ] Un lien Tchap vers un canal dont on est membre s’ouvre dans l’app.
 - [ ] « Nouveau message » trouve le second compte dans l’annuaire et ouvre la conversation.
+- [ ] Mention dans la zone de saisie (#552) : choisir le second compte dans la liste des mentions. Son nom apparaît dans une étiquette violette, qui suit le texte quand on écrit avant, qu’on passe à la ligne ou que la zone défile. Effacer une lettre du nom : l’étiquette disparaît. Même chose en modifiant un message, et au téléphone.
+- [ ] Bureau, fiche d’une personne (#503) : un clic sur le nom ou l’avatar du second compte, dans un message, ouvre sa fiche : photo, nom et adresse e-mail. Le bouton de copie met l’adresse dans le presse-papiers ; « Envoyer un message » ouvre la conversation avec lui. Échap ferme la fiche et rend le focus au nom.
+- [ ] Téléphone, fiche d’une personne (#531) : toucher le nom ou l’avatar du second compte, dans un message, ouvre une feuille avec sa photo, son nom et son adresse e-mail. Le bouton de copie met l’adresse dans le presse-papiers ; « Envoyer un message » ferme la feuille et ouvre la conversation ; « Fermer » la ferme. Un appui long sur le nom ouvre toujours les actions du message. VoiceOver et TalkBack annoncent le nom comme un bouton.
 - [ ] Bureau : un canal de test au nom écrit en arabe, où le second compte écrit. La ligne « Début de #… », le titre de la fenêtre et la bannière restent dans l’ordre, et la date d’un résultat de recherche reste à droite du nom (#333, #334, #360).
 - [ ] Une plateforme : un message enregistré sur l’ordinateur apparaît dans « Enregistrés » sur le téléphone, et inversement (#26).
 - [ ] Qui a réagi : au survol d’une réaction (bureau) ou à l’appui long (téléphone), le second compte est nommé, et « vous » quand on a réagi aussi.
@@ -104,6 +109,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Bureau : un canal lu sur Tchap web jusqu’à un message, puis trois messages du second compte. En ouvrant le canal, une ligne « Nouveaux messages » précède le premier des trois ; elle reste jusqu’à ce qu’on quitte le canal, et n’est plus là à la visite suivante (#358).
 - [ ] Un canal ouvert, puis Alpaga mis en arrière-plan (téléphone), sa fenêtre fermée ou Alpaga quitté (bureau) : sur Tchap web, la position lue du compte est au dernier message, et à la réouverture, la ligne « Nouveaux messages » ne revient pas au-dessus de messages déjà vus (#390).
 - [ ] Bureau : en lisant plus haut dans un canal, un message du second compte fait apparaître « ↓ 1 nouveau message » au-dessus de la zone de saisie ; le bouton ramène en bas (#358).
+- [ ] Bureau : clic droit sur un canal, « Marquer comme non lu ». Il passe en gras et le reste tant qu’on y est, même si un message arrive. En sortir puis y revenir le rend lu, comme « Marquer comme lu » ; Tchap web montre la même marque (#498).
 - [ ] Liste des salons : un canal non lu montre son nombre de messages non lus dans une pastille grise, et une mention garde la pastille rouge. Une réponse de fil seule ne compte pas dans ce nombre (#358) et ne met pas le canal en gras, même dans une conversation privée : ouvrir le canal le marque comme lu, le fil reste dans « Fils de discussion » (#502). Les canaux lus passent en retrait, au téléphone comme au bureau (#410).
 - [ ] Téléphone : un canal mis en sourdine (Notifications : Aucune) reste en retrait, sans gras ni nombre, même avec des messages non lus ; seules ses mentions gardent la pastille rouge (#410).
 - [ ] Téléphone, liste des salons (#491) : une mention du second compte dans un canal non lu remplace la pastille grise par la rouge, avec le nombre des mentions. Trois messages du second compte dans une conversation privée, puis dans une conversation à plusieurs : la pastille rouge dit 3, sans mention.

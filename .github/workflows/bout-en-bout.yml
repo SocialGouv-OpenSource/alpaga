@@ -1,0 +1,61 @@
+# Essai de bout en bout contre un vrai serveur Matrix (#489) : un Synapse jetable, deux comptes
+# créés à chaque lancement (outils/synapse-essai.sh), puis les essais du moteur marqués
+# `#[ignore]` dont le nom commence par `reel_`. Ils lisent le serveur et les comptes dans
+# ALPAGA_ESSAI_SERVEUR, ALPAGA_ESSAI_UTILISATEUR_A et _B, ALPAGA_ESSAI_MOT_DE_PASSE.
+# Il tourne sur un tag v* (exigé avant chaque version) et à la demande (onglet Actions, « Run
+# workflow »). Pas sur les PR : il ne bloque aucune fusion.
+# L'image de Synapse est épinglée par son condensat dans outils/synapse-essai.sh.
+name: Bout en bout
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: bout-en-bout-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  synapse:
+    name: Moteur contre un vrai Synapse
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+
+      - name: Bibliothèques système de Tauri
+        run: outils/bibliotheques-tauri.sh
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Synapse jetable et deux comptes
+        run: outils/synapse-essai.sh demarrer "$RUNNER_TEMP/essai.env"
+
+      - name: Essais du moteur contre Synapse
+        run: |
+          source "$RUNNER_TEMP/essai.env"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored reel_ --test-threads=1
+
+      - name: Journal de Synapse
+        if: failure()
+        run: docker logs alpaga-synapse-essai 2>&1 | tail -n 100
+
+      - name: Arrêter Synapse
+        if: always()
+        run: outils/synapse-essai.sh arreter

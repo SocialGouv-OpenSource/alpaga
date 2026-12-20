@@ -19,6 +19,8 @@
 @import "../App.css";
 @import "./Suite.css";
 @import "./Mentions.css";
+@import "./PersonCard.css";
+@import "./MentionMirror.css";
 @import "./EmojiPicker.css";
 @import "./Attachments.css";
 @import "./EmojiSuggestions.css";
