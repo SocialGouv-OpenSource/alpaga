@@ -36,7 +36,7 @@ echec() { echo "ÉCHEC : $*"; capture echec; echo "--- fin du journal de l'app";
 # FUSE n'existe pas sur les runners : l'AppImage s'extrait seule. Pas de GPU : rendu logiciel.
 HOME="$HOME_ESSAI" PATH="$SORTIE/bin:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 \
   WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 \
-  RUST_LOG=info NO_AT_BRIDGE=1 dbus-run-session -- "$APPIMAGE" >"$SORTIE/app.log" 2>&1 &
+  RUST_LOG=info NO_AT_BRIDGE=1 dbus-run-session "$APPIMAGE" >"$SORTIE/app.log" 2>&1 &
 APP=$!
 
 echo "1. L'app ouvre une fenêtre"
