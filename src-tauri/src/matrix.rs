@@ -111,6 +111,7 @@ use crate::{
     storage::{self, StoredSession},
 };
 
+mod access_rules;
 #[cfg(test)]
 mod alerts_tests;
 pub(crate) mod antivirus;
@@ -2133,36 +2134,6 @@ impl MatrixService {
         }
         self.rooms_refresh.notify_one();
         Ok(())
-    }
-
-    /// Règle d'accès de chaque salon rejoint, demandée dès la première liste
-    /// (#485) : l'étiquette EXT s'affiche sans ouvrir le salon. La liste du
-    /// SDK ne laisse pas ajouter cet état à la synchronisation.
-    async fn fetch_access_rules(self: Arc<Self>, client: Client) {
-        let rooms: Vec<Room> = {
-            let known = self.access_rules.lock().unwrap();
-            client.joined_rooms().into_iter().filter(|room| !known.contains_key(room.room_id().as_str())).collect()
-        };
-        futures_util::stream::iter(rooms)
-            .for_each_concurrent(4, |room| {
-                let this = self.clone();
-                async move {
-                    if local_access_rule(&room).await.is_none() {
-                        this.fetch_access_rule(room).await;
-                    }
-                }
-            })
-            .await;
-    }
-
-    /// Lit la règle d'accès Tchap d'un salon (externes autorisés ou non).
-    async fn fetch_access_rule(self: Arc<Self>, room: Room) {
-        let room_id = room.room_id().to_string();
-        let external = access_rules_content(&room.client(), room.room_id())
-            .await
-            .and_then(|v| v.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"));
-        self.access_rules.lock().unwrap().insert(room_id.clone(), external);
-        let _ = self.app.emit("room-meta", RoomMeta { room_id, external });
     }
 
     pub async fn browse(&self, space_id: String) -> Result<Vec<BrowseItem>> {
