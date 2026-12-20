@@ -19,6 +19,12 @@
   gap: 6px;
   margin-top: 6px;
 }
+/* Aperçu retiré (#628) : de quoi se raviser, à la place de la carte, sans la place d’une carte. */
+.link-removed {
+  margin-top: 4px;
+  padding: 0 12px;
+  font-size: 12px;
+}
 .link-card {
   display: flex;
   align-items: center;
