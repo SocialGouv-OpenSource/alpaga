@@ -18,7 +18,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, open_for, user_id};
+use super::session_tests::{Bench, PATIENCE, open_for, user_id};
 
 /// L'équipe : un espace, et le canal qu'il contient.
 const TEAM: &str = "!equipe:localhost";
@@ -677,11 +677,23 @@ async fn la_regle_d_acces_lue_est_gardee_pour_la_relance() {
     ];
     sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: joined(events, vec![]) } } })).await;
 
-    // Lue sur le serveur, puis gardée dans la base.
-    let deadline = Instant::now() + Duration::from_secs(20);
+    // Lue sur le serveur : l'interface en est prévenue. Au rythme des événements, avec la
+    // patience des essais : une machine de CI chargée met parfois des secondes (#405).
+    bench
+        .until_emitted(|| {
+            let metas = bench.emitted("room-meta");
+            if metas.iter().any(|meta| meta["roomId"] == ROOM && meta["external"] == true) {
+                Ok(())
+            } else {
+                Err(format!("règle jamais lue : {metas:?}"))
+            }
+        })
+        .await;
+    // Puis gardée dans la base, juste après.
+    let deadline = Instant::now() + PATIENCE;
     while !bench.service.kept_access_rules().await.contains_key(ROOM) {
-        assert!(Instant::now() < deadline, "règle jamais gardée : {:?}", bench.emitted("room-meta"));
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(Instant::now() < deadline, "règle lue mais jamais gardée dans la base");
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
     // Relance : la règle s'affiche dans la liste, sans requête au serveur.
@@ -689,11 +701,21 @@ async fn la_regle_d_acces_lue_est_gardee_pour_la_relance() {
     server_quiet(&server).await;
     bench.reopen_app();
     let asked_before = requests_seen(&server).await;
+    let listed_before = bench.emitted("rooms").len();
     bench.service.clone().restore().await;
-    rooms_when(&bench, "règle gardée affichée", |rooms| {
-        channel(rooms, ROOM).is_some_and(|room| room["external"] == json!(true))
-    })
-    .await;
+    bench
+        .until_emitted(|| {
+            let rooms = bench.emitted("rooms");
+            let shown = rooms[listed_before..]
+                .iter()
+                .any(|update| channel(update, ROOM).is_some_and(|room| room["external"] == json!(true)));
+            if shown {
+                Ok(())
+            } else {
+                Err(format!("listes reçues après la relance : {}", rooms.len() - listed_before))
+            }
+        })
+        .await;
     let requests = server.server().received_requests().await.unwrap_or_default();
     let asked = requests.iter().skip(asked_before).filter(|request| request.url.path().contains(RULES)).count();
     assert_eq!(asked, 0, "règle d'accès redemandée à la relance");
