@@ -261,6 +261,18 @@ function UserMenu() {
             className="menu-item"
             onClick={() => {
               setOpen(false);
+              openModal("welcome");
+            }}
+          >
+            <IconHome />
+            Découvrir Alpaga
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false);
               void logout();
             }}
           >

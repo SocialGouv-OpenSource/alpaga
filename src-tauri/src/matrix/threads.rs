@@ -134,11 +134,13 @@ fn fingerprint(threads: &[ParticipatedThread]) -> Vec<(Option<&str>, u32, Option
         .collect()
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn threads_participated(service: tauri::State<'_, Arc<MatrixService>>) -> Result<ParticipatedUpdate, String> {
     service.inner().clone().participated_threads().await.map_err(crate::fail)
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn threads_refresh(service: tauri::State<'_, Arc<MatrixService>>, room_id: String) -> Result<(), String> {
     service.inner().clone().refresh_participated(room_id).await.map_err(crate::fail)
