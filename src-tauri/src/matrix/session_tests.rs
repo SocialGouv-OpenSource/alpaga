@@ -371,7 +371,10 @@ async fn connexion_par_le_lien_de_retour_puis_deconnexion() {
 
     // Déconnexion : le serveur en est prévenu, la base et la session sont effacées.
     bench.service.clone().logout().await.unwrap();
-    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None, kept: false }));
+    assert!(matches!(
+        bench.service.session_state(),
+        SessionState::LoggedOut { error: None, kept: false, notice: None }
+    ));
     assert!(bench.stored().is_none());
     assert!(bench.stores().is_empty());
     let kinds = bench.session_kinds();
@@ -396,7 +399,7 @@ async fn annulation_de_la_connexion() {
     assert!(bench.stores().is_empty(), "la base neuve reste");
     assert!(bench.stored().is_none());
     assert!(
-        matches!(bench.service.session_state(), SessionState::LoggedOut { error: Some(ref e), kept: false } if e == "Connexion annulée."),
+        matches!(bench.service.session_state(), SessionState::LoggedOut { error: Some(ref e), kept: false, notice: None } if e == "Connexion annulée."),
         "{:?}",
         bench.service.session_state()
     );
@@ -422,7 +425,10 @@ async fn reprise_de_la_session_puis_deconnexion() {
     assert!(bench.stored().is_some());
 
     bench.service.clone().logout().await.unwrap();
-    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None, kept: false }));
+    assert!(matches!(
+        bench.service.session_state(),
+        SessionState::LoggedOut { error: None, kept: false, notice: None }
+    ));
     assert!(bench.stored().is_none());
     assert!(bench.stores().is_empty());
 }
@@ -434,7 +440,10 @@ async fn sans_session_enregistree() {
     bench.add_store("autre-base");
 
     bench.service.clone().restore().await;
-    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None, kept: false }));
+    assert!(matches!(
+        bench.service.session_state(),
+        SessionState::LoggedOut { error: None, kept: false, notice: None }
+    ));
     assert!(bench.stores().is_empty(), "bases orphelines gardées");
 }
 
@@ -447,7 +456,7 @@ async fn trousseau_illisible() {
 
     bench.service.clone().restore().await;
     match bench.service.session_state() {
-        SessionState::LoggedOut { error: Some(error), kept: true } => {
+        SessionState::LoggedOut { error: Some(error), kept: true, notice: None } => {
             assert!(error.starts_with("Impossible de lire le trousseau"), "{error}")
         }
         state => panic!("{state:?}"),
@@ -485,7 +494,7 @@ async fn reprise_impossible_base_illisible() {
 
     bench.service.clone().restore().await;
     match bench.service.session_state() {
-        SessionState::LoggedOut { error: Some(error), kept: false } => {
+        SessionState::LoggedOut { error: Some(error), kept: false, notice: None } => {
             assert_eq!(error, "Votre session a expiré. Reconnectez-vous.")
         }
         state => panic!("{state:?}"),
@@ -519,7 +528,7 @@ async fn jeton_refuse_par_le_serveur() {
     bench.service.clone().restore().await;
     let state = bench.wait_state("fin de session", |state| matches!(state, SessionState::LoggedOut { .. })).await;
     match state {
-        SessionState::LoggedOut { error: Some(error), kept: false } => {
+        SessionState::LoggedOut { error: Some(error), kept: false, notice: None } => {
             assert!(error.starts_with("Votre session a été fermée"), "{error}")
         }
         state => panic!("{state:?}"),
