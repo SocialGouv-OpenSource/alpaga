@@ -48,6 +48,10 @@ test("répondre en citant un message, comme dans Tchap (#603)", async ({ page, d
 
   await message.getByRole("button", { name: "Répondre en citant" }).focus();
   await page.keyboard.press("Enter");
+  // La zone de saisie prend le focus juste après le rendu : ce qui serait tapé avant
+  // irait au message, et le début de la réponse se perdrait.
+  await expect(saisie).toBeFocused();
+  await expect(contexte).toContainText("En réponse à");
   const auteur = ((await contexte.locator("strong").textContent()) ?? "").replace("En réponse à", "").trim();
   await page.keyboard.type("Oui, je m’en occupe.");
   await page.keyboard.press("Enter");
