@@ -57,6 +57,7 @@ import {
   sendTestNotification,
   setEmoticons,
   setLinkPreviews,
+  setUnreadFirst,
   setSendTyping,
   setTestVersions,
   setNotifyMode,
@@ -1146,6 +1147,7 @@ export function AppearanceDialog() {
   const emoticons = useStore((s) => s.emoticons);
   const linkPreviews = useStore((s) => s.linkPreviews);
   const sendTyping = useStore((s) => s.sendTyping);
+  const unreadFirst = useStore((s) => s.unreadFirst);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1196,6 +1198,16 @@ export function AppearanceDialog() {
               <span className="choice-desc">
                 Quand vous écrivez un lien, Alpaga lit la page pour joindre son titre et sa description au message.
                 Les destinataires voient l’aperçu sans contacter le site. Coupés, Alpaga ne lit aucune page.
+              </span>
+            </span>
+          </label>
+          <label className={`choice${unreadFirst ? " on" : ""}`}>
+            <input type="checkbox" checked={unreadFirst} onChange={(e) => setUnreadFirst(e.target.checked)} />
+            <span>
+              <span className="choice-title">Regrouper les non-lus en tête</span>
+              <span className="choice-desc">
+                Les canaux et conversations non lus de l’équipe passent dans une section « Non lus », sous les
+                Favoris, mentions en premier. Lus, ils retrouvent leur section. Les sections de Tchap ne changent pas.
               </span>
             </span>
           </label>
