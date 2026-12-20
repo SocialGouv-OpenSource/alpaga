@@ -829,6 +829,9 @@ export function createDemoBackend(): Backend {
       if (!threadRoot) delete firstNew[roomId];
     },
     timelinePaginate: async () => true,
+    // Tout l’historique de la démo est chargé : le message visé y est déjà (#614).
+    timelineFocus: async () => {},
+    timelinePaginateForward: async () => true,
     uploadLimit: async () => 20 * 1024 * 1024,
     sendFile: (file, bytes) =>
       new Promise<SendOutcome>((resolve, reject) => {
@@ -959,6 +962,17 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    // Fichiers d’un canal (#671) : la démo a tout son historique en mémoire.
+    roomFiles: async (roomId) => {
+      const withFiles = (list: Message[]) => list.filter((m) => m.attachment);
+      const root = withFiles(messages[roomId] ?? []).map((message) => ({ message, threadRoot: null }));
+      const inThreads = (messages[roomId] ?? []).flatMap((r) =>
+        r.eventId ? withFiles(replies[r.eventId] ?? []).map((message) => ({ message, threadRoot: r.eventId })) : [],
+      );
+      const files = [...root, ...inThreads].sort((x, y) => y.message.ts - x.message.ts);
+      const oldest = Math.min(...(messages[roomId] ?? []).map((m) => m.ts));
+      return { roomId, files, atStart: true, searchedSince: Number.isFinite(oldest) ? oldest : null };
+    },
     redactMessage: async (roomId, threadRoot, eventId) => {
       const target = findMessage(roomId, eventId);
       if (!target) throw new Error("message introuvable");
@@ -979,6 +993,8 @@ export function createDemoBackend(): Backend {
       return { canRedactOwn: true, canRedactOthers: admin };
     },
     savedList: async () => saved,
+    // La démo garde tout son historique chargé : ses mentions s’y trouvent déjà.
+    mentionsList: async () => [],
     savedAdd: async (entry) => {
       saved = [entry, ...saved.filter((x) => x.key !== entry.key)];
       return saved;

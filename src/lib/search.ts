@@ -3,7 +3,7 @@
 
 import { fold, plural } from "./format";
 import { channelTitle, loadedMessages, teamLabel, type SearchDate, type SearchFilters, type State } from "./store";
-import type { Message, SearchIndex } from "./types";
+import type { Message, SavedMessage, SearchIndex } from "./types";
 
 export interface Hit {
   roomId: string;
@@ -188,12 +188,46 @@ export const DATES: { value: SearchDate; label: string }[] = [
   { value: "year", label: "12 derniers mois" },
 ];
 
-/** Les messages qui répondent aux filtres, du plus récent au plus ancien. */
+/** Une mention du journal de l’appareil (#629), comme un message chargé. */
+function fromJournal(x: SavedMessage): Hit {
+  return {
+    roomId: x.roomId,
+    threadRoot: x.threadRoot,
+    m: {
+      id: x.key,
+      eventId: x.key,
+      sender: x.sender,
+      senderName: x.senderName,
+      senderAvatar: x.senderAvatar ?? null,
+      ts: x.ts,
+      body: x.body,
+      html: null,
+      kind: "text",
+      attachment: null,
+      own: false,
+      highlighted: true,
+      edited: false,
+      reactions: [],
+      thread: null,
+      sendState: null,
+      readers: [],
+      readersCount: 0,
+    },
+  };
+}
+
+/**
+ * Les messages qui répondent aux filtres, du plus récent au plus ancien. « Mentions de moi »
+ * ajoute aux messages chargés le journal des mentions de l’appareil (#629), tous canaux confondus.
+ */
 export function searchHits(s: State, f: SearchFilters, limit = HIT_LIMIT, now = Date.now()): Hit[] {
   if (!hasQuery(f)) return [];
   // Chaque mot et chaque expression entre guillemets doit y être ; les filtres tapés s’ajoutent à ceux du panneau (#670).
   const c = criteria(s, f, now);
-  return loadedMessages(s)
+  const loaded = loadedMessages(s);
+  const known = new Set(loaded.map(({ m }) => m.eventId ?? m.id));
+  const journal = f.mentions ? (s.mentionLog ?? []).filter((x) => !known.has(x.key)).map(fromJournal) : [];
+  return [...loaded, ...journal]
     .filter(({ roomId, m }) => {
       if (!searchable(m) || (f.mentions && !(m.highlighted && !m.own))) return false;
       if (m.ts < c.from || m.ts >= c.until) return false;

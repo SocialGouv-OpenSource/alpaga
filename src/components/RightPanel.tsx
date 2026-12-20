@@ -339,7 +339,10 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
           hits.length === 0 &&
           unreadRooms.length === 0 &&
           (pure ? (
-            <EmptyState pose="lunettes">Personne ne vous a mentionné récemment.</EmptyState>
+            <EmptyState pose="lunettes">
+              Personne ne vous a mentionné récemment. Les mentions s’ajoutent ici à mesure qu’elles arrivent, dans
+              tous vos canaux.
+            </EmptyState>
           ) : (
             <EmptyState pose="perplexe">Aucun message ne correspond.</EmptyState>
           ))}
