@@ -33,7 +33,14 @@ export default defineConfig<Options>({
   // voit un fond éclairci de 6 niveaux. Celui de Playwright, 0,2, laisserait passer
   // un gris éclairci de 50 niveaux.
   expect: {
-    toHaveScreenshot: { pathTemplate: "{testDir}/captures/{projectName}/{arg}{ext}", scale: "css", threshold: 0.02 },
+    // Sous Linux, d'un runner à l'autre, un pixel isolé peut différer (#418) : jusqu'à 30
+    // pixels (0,003 % d'une capture de bureau) sont tolérés, très en dessous d'un vrai changement.
+    toHaveScreenshot: {
+      pathTemplate: "{testDir}/captures/{projectName}/{arg}{ext}",
+      scale: "css",
+      threshold: 0.02,
+      maxDiffPixels: 30,
+    },
   },
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
