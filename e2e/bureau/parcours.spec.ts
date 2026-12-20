@@ -324,3 +324,18 @@ test("fichiers joints : joindre, retirer, envoyer avant le texte, refuser", asyn
     await expect(fichiers.getByRole("listitem").last()).toContainText("capture.png");
   }
 });
+
+test("un crayon sur le canal où l'on a laissé un brouillon (#652)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const saisie = page.getByRole("textbox", { name: /^Message dans / });
+  await saisie.click();
+  await page.keyboard.type("À finir plus tard");
+  // Le canal ouvert d'abord : sa ligne dans la liste, avant d'en partir.
+  const ligne = page.getByRole("navigation", { name: "Canaux" }).locator(".srow[aria-current='page']");
+  const nom = (await ligne.getAttribute("aria-label"))!.split(",")[0];
+  await expect(ligne).not.toHaveAccessibleName(/brouillon/);
+  await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: "café", exact: true }).click();
+  const quittee = page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: new RegExp(`^${nom}, brouillon`) });
+  await expect(quittee).toBeVisible();
+  await expect(quittee.locator("[title='Brouillon']")).toBeVisible();
+});

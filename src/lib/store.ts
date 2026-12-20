@@ -503,6 +503,9 @@ export const isGeneral = (c: Channel) => /^#?\s*general\b/.test(fold(c.name));
 export const byName = (a: Channel, b: Channel) =>
   Number(isGeneral(b)) - Number(isGeneral(a)) || collator.compare(a.name, b.name);
 export const byRecency = (a: Channel, b: Channel) => a.order - b.order;
+
+/** Le canal a un message commencé et pas envoyé (#652). */
+export const hasDraft = (s: State, roomId: string) => Boolean(s.drafts[tlKey(roomId, null)]?.trim());
 export const isDirect = (c: Channel) => c.kind === "dm" || c.kind === "group";
 
 /** Colonne des équipes : l’espace par défaut (salons rangés dans aucun espace) en tête. */
@@ -933,6 +936,8 @@ function forgetAccount() {
 
 function onRooms(update: RoomsUpdate) {
   setState(withPending(update));
+  // Brouillons des canaux (#652) : lus une fois, pour marquer leur ligne d’un crayon.
+  for (const c of update.channels) if (!c.invited) restoreDraft(c.id, null);
   followThreads(update);
   markOpenThreadRead();
   if (pendingOpen && update.channels.some((c) => c.id === pendingOpen && !c.invited)) {
