@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
-import { colorFor, initials, plural } from "../lib/format";
+import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
 import {
   byName,
   byRecency,
@@ -16,6 +16,7 @@ import {
   openChannel,
   openMembers,
   openModal,
+  stopDoNotDisturb,
   openMentions,
   openPanel,
   firstTeam,
@@ -125,21 +126,36 @@ export function TeamRail() {
 function UserMenu() {
   const session = useStore((s) => s.session);
   const mode = useStore((s) => s.mode);
+  const quiet = useStore((s) => s.doNotDisturb);
   const { open, setOpen, ref } = useMenu();
 
   if (session.kind !== "ready") return null;
+  // « Ne pas déranger » (#645) : une marque sur l’avatar, et l’heure de fin.
+  const quietLabel = quiet ? `Ne pas déranger ${doNotDisturbEnd(quiet.until)}` : null;
+  const label = [
+    "Mon compte",
+    !session.verified && mode === "tauri" ? "session non vérifiée" : null,
+    quietLabel?.toLowerCase(),
+  ]
+    .filter(Boolean)
+    .join(", ");
   return (
     <div ref={ref}>
       <button
         type="button"
         className="rail-me"
-        aria-label={!session.verified && mode === "tauri" ? "Mon compte, session non vérifiée" : "Mon compte"}
+        aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={session.displayName}
+        title={quietLabel ? `${session.displayName} · ${quietLabel}` : session.displayName}
         onClick={() => setOpen(!open)}
       >
         <Avatar id={session.userId} name={session.displayName} size={36} avatar={session.avatar} />
+        {quiet && (
+          <span className="rail-me-quiet" aria-hidden="true">
+            <IconBellOff size={11} />
+          </span>
+        )}
       </button>
       {open && (
         <div className="menu" role="menu" aria-label="Mon compte">
@@ -148,6 +164,7 @@ function UserMenu() {
             <div className="ellipsis" style={{ fontSize: 12, color: "var(--muted)" }}>
               {mode === "demo" ? "Mode démo : données fictives" : session.userId}
             </div>
+            {quietLabel && <div className="menu-head-quiet">{quietLabel}</div>}
           </div>
           <button
             type="button"
@@ -187,6 +204,33 @@ function UserMenu() {
             <IconBell />
             Notifications
           </button>
+          {quiet ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                void stopDoNotDisturb();
+              }}
+            >
+              <IconBell />
+              Arrêter «{"\u00a0"}Ne pas déranger{"\u00a0"}»
+            </button>
+          ) : (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                openModal("do-not-disturb");
+              }}
+            >
+              <IconBellOff />
+              Ne pas déranger…
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
