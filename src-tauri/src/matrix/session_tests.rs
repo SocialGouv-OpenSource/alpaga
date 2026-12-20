@@ -64,6 +64,8 @@ struct Seen {
     session: Mutex<Option<StoredSession>>,
     /// Trousseau illisible (verrouillé, accès refusé).
     locked: AtomicBool,
+    /// Pas de trousseau du tout (#540) : Linux sans Secret Service.
+    no_keyring: AtomicBool,
     /// Fichiers montrés dans leur dossier.
     revealed: Mutex<Vec<PathBuf>>,
     /// Non-lus reçus par la pastille, dans l'ordre.
@@ -96,6 +98,9 @@ impl Host for FakeHost {
     }
 
     fn load_session(&self) -> Result<Option<StoredSession>> {
+        if self.seen.no_keyring.load(Ordering::Relaxed) {
+            return Err(keyring::Error::PlatformFailure("DBus error: service not provided".into()).into());
+        }
         if self.seen.locked.load(Ordering::Relaxed) {
             return Err(anyhow!("accès refusé"));
         }
@@ -449,6 +454,23 @@ async fn trousseau_illisible() {
     }
     assert_eq!(bench.stores(), ["base-actuelle"], "rien n'est effacé");
     assert!(bench.stored().is_some(), "la session reste dans le trousseau");
+}
+
+/// Sans trousseau (#547) : au lancement, les bases des sessions qui n'ont pas
+/// pu y être rangées partent ; les autres restent, pour un trousseau qui
+/// démarrerait en retard. Linux seulement : ailleurs, le trousseau est là.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn sans_trousseau_les_bases_non_rangees_partent() {
+    let bench = Bench::new();
+    bench.add_store("rangee-ailleurs");
+    bench.add_store("non-rangee");
+    fs::write(bench.stores_dir().join("non-rangee").join(super::UNSAVED_MARK), b"").unwrap();
+    bench.seen.no_keyring.store(true, Ordering::Relaxed);
+
+    bench.service.clone().restore().await;
+    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: Some(_), .. }));
+    assert_eq!(bench.stores(), ["rangee-ailleurs"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
