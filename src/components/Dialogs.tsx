@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDialogFocus } from "../lib/focus";
-import { errorText, fold, hasVisibleText, plural, quotePreview } from "../lib/format";
+import { errorText, fold, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   announce,
@@ -57,6 +57,7 @@ import {
   sendTestNotification,
   setEmoticons,
   setLinkPreviews,
+  startDoNotDisturb,
   setSendTyping,
   setTestVersions,
   setNotifyMode,
@@ -1867,8 +1868,54 @@ export function Modals() {
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
+}
+
+// ---------------------------------------------------------------- ne pas déranger (#645)
+
+const MINUTE = 60_000;
+
+/** Durées de « Ne pas déranger », comme dans Mattermost ; null : jusqu’à ce qu’on l’arrête. */
+const QUIET_CHOICES: { label: string; until: () => number | null }[] = [
+  { label: "30 minutes", until: () => Date.now() + 30 * MINUTE },
+  { label: "1 heure", until: () => Date.now() + 60 * MINUTE },
+  { label: "2 heures", until: () => Date.now() + 120 * MINUTE },
+  { label: "Jusqu’à demain 9 h", until: () => tomorrowAtNine() },
+  { label: "Jusqu’à ce que je l’arrête", until: () => null },
+];
+
+/** « Ne pas déranger » : la durée, d’un clic. */
+function DoNotDisturbDialog() {
+  return (
+    <Overlay label="Ne pas déranger" top={56}>
+      <div className="dialog">
+        <DialogHead
+          title="Ne pas déranger"
+          sub={`${IS_MOBILE ? "Sur ce téléphone" : "Sur cet ordinateur"}\u00a0: ni bannière ni son. Les pastilles et la liste des canaux restent à jour.`}
+        />
+        <div className="dialog-body">
+          <div className="quiet-choices" role="group" aria-label="Pendant">
+            {QUIET_CHOICES.map((choice, i) => (
+              <button
+                key={choice.label}
+                type="button"
+                className="btn btn-secondary"
+                autoFocus={i === 0}
+                onClick={() => {
+                  void startDoNotDisturb(choice.until());
+                  closeModal();
+                }}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
 }
 
 // ---------------------------------------------------------------- à propos
