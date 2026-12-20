@@ -178,6 +178,8 @@ const THREADS_FETCHED: u32 = 50;
 /// Pages de 50 messages chargées au plus à l'ouverture d'un fil : 2000
 /// réponses, bien au-delà des fils de Tchap.
 const THREAD_PAGES: usize = 40;
+/// Nouveaux essais d'une page de fil refusée, sur tout le chargement (#549).
+const THREAD_PAGE_RETRIES: usize = 3;
 
 /// Serveur d'identité de Tchap, celui du client web officiel (`config.json`) :
 /// il relie une adresse e-mail à un compte et envoie les invitations par e-mail.
@@ -2655,12 +2657,16 @@ impl MatrixService {
             // de son cache, parfois limité aux réponses vues par la
             // synchronisation. Et le panneau du fil ne demande pas la suite
             // quand on remonte.
-            // Une page refusée laissait le panneau vide sans rien dire (#549) :
-            // elle est écrite au journal, et le bandeau le dit.
+            // Une page refusée laissait le panneau vide sans rien dire (#549).
+            // Le cache d'événements repris d'une ancienne version peut échouer
+            // une fois (« FOREIGN KEY constraint failed ») ; le SDK vide alors
+            // le morceau du fil, et une nouvelle demande passe. On réessaie un
+            // peu plus tard ; au-delà, l'erreur va au journal et au bandeau.
             let timeline = timeline.clone();
             let this = self.clone();
             tauri::async_runtime::spawn(async move {
                 let mut pages = 0;
+                let mut failures = 0;
                 let outcome = loop {
                     if pages == THREAD_PAGES {
                         break "pages épuisées".to_owned();
@@ -2668,8 +2674,13 @@ impl MatrixService {
                     match timeline.paginate_backwards(50).await {
                         Ok(false) => pages += 1,
                         Ok(true) => break "racine atteinte".to_owned(),
+                        Err(e) if failures < THREAD_PAGE_RETRIES => {
+                            failures += 1;
+                            tracing::warn!("fil : page {} refusée, nouvel essai ({failures}) : {e:#}", pages + 1);
+                            tokio::time::sleep(Duration::from_millis(500 * failures as u64)).await;
+                        }
                         Err(e) => {
-                            tracing::warn!("fil\u{a0}: page {} refusée : {e:#}", pages + 1);
+                            tracing::warn!("fil : page {} refusée : {e:#}", pages + 1);
                             this.notice(&format!("Les réponses de ce fil n’ont pas pu être chargées\u{a0}: {e}"));
                             break format!("erreur à la page {}", pages + 1);
                         }
