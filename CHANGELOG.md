@@ -13,7 +13,7 @@ de description à la version publiée.
 
 ## À venir
 
-## 0.4.10 — 21 décembre 2026
+## 0.4.10 — 20 décembre 2026
 
 - **Recherche.** Sur ordinateur, la recherche trouve aussi les messages anciens, environ trois mois d’historique, salons chiffrés compris, même dans les canaux pas ouverts depuis le lancement. Le premier lancement indexe l’historique en tâche de fond pendant quelques minutes. Après avoir choisi une personne, un canal ou un jour dans les suggestions, on continue d’écrire sans recliquer dans le champ.
 - **Recherche sous Windows.** Alpaga ne recrée plus son index de recherche en boucle. En attendant une correction de la bibliothèque Matrix, la recherche y porte sur les messages de la séance, et le panneau de recherche l’indique.
