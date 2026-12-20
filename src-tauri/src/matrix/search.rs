@@ -197,8 +197,12 @@ mod desktop {
     /// dans les essais (`start`).
     #[cfg_attr(test, allow(dead_code))]
     pub async fn backfill(client: Client) {
+        let Some(event_cache) = client.event_cache() else {
+            tracing::warn!("recherche : pas de cache d'événements, pas de remontée de l'historique");
+            return;
+        };
         tracing::info!("recherche : remontée de l'historique commencée");
-        client.event_cache().run_search_backfill(SearchBackfillStrategy::Foreground).await;
+        event_cache.run_search_backfill(SearchBackfillStrategy::Foreground).await;
         tracing::info!("recherche : remontée de l'historique finie");
     }
 
