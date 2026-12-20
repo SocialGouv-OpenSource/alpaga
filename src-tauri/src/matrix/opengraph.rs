@@ -152,6 +152,12 @@ fn image_kind(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// En-tête des lectures de page (#622) : il dit honnêtement qui lit, sans se
+/// faire passer pour un navigateur. service-public.gouv.fr refusait
+/// « Mozilla/5.0 (compatible; link-preview) » (réponse 499) et accepte celui-ci.
+const USER_AGENT: &str =
+    concat!("Alpaga/", env!("CARGO_PKG_VERSION"), " (link preview; +https://github.com/SocialGouv-OpenSource/alpaga)");
+
 fn client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .dns_resolver(Arc::new(PublicOnly))
@@ -167,7 +173,7 @@ fn client() -> Result<reqwest::Client> {
         .no_proxy()
         .referer(false)
         // Sans l'option `cookies` de reqwest, aucun cookie n'est gardé ni envoyé.
-        .user_agent("Mozilla/5.0 (compatible; link-preview)")
+        .user_agent(USER_AGENT)
         .timeout(TIMEOUT)
         .connect_timeout(TIMEOUT)
         .build()
@@ -434,6 +440,15 @@ fn clean(text: &str, max: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// L'en-tête dit qui lit la page, sans se faire passer pour un navigateur (#622).
+    #[test]
+    fn en_tete_honnete() {
+        assert!(USER_AGENT.starts_with(&format!("Alpaga/{} ", env!("CARGO_PKG_VERSION"))), "{USER_AGENT}");
+        assert!(USER_AGENT.contains("+https://github.com/SocialGouv-OpenSource/alpaga"), "{USER_AGENT}");
+        assert!(!USER_AGENT.contains("Mozilla"), "{USER_AGENT}");
+        assert!(USER_AGENT.is_ascii(), "un en-tête HTTP reste en ASCII");
+    }
 
     fn base() -> Url {
         Url::parse("https://docs.exemple.fr/cr/jeudi").unwrap()

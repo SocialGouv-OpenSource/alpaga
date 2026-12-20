@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDialogFocus } from "../lib/focus";
-import { errorText, fold, hasVisibleText, plural, quotePreview } from "../lib/format";
+import { errorText, fold, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   announce,
@@ -17,6 +17,7 @@ import {
   confirmDelete,
   createChannel,
   createSection,
+  forwardTo,
   deleteSection,
   getState,
   installUpdate,
@@ -26,6 +27,7 @@ import {
   loadAccount,
   loadMembers,
   loadNotificationPrefs,
+  loadPushers,
   loadRoomSettings,
   markAllRead,
   soleAdmin,
@@ -57,6 +59,7 @@ import {
   sendTestNotification,
   setEmoticons,
   setLinkPreviews,
+  startDoNotDisturb,
   setSendTyping,
   setTestVersions,
   setNotifyMode,
@@ -81,6 +84,7 @@ import type {
   NotificationPrefs,
   NotifyMode,
   Person,
+  PusherInfo,
   RoomSettings,
   Team,
 } from "../lib/types";
@@ -1861,14 +1865,178 @@ export function Modals() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "welcome") return <WelcomeDialog />;
+  if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
   if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
+}
+
+// ---------------------------------------------------------------- ne pas déranger (#645)
+
+const MINUTE = 60_000;
+
+/** Durées de « Ne pas déranger », comme dans Mattermost ; null : jusqu’à ce qu’on l’arrête. */
+const QUIET_CHOICES: { label: string; until: () => number | null }[] = [
+  { label: "30 minutes", until: () => Date.now() + 30 * MINUTE },
+  { label: "1 heure", until: () => Date.now() + 60 * MINUTE },
+  { label: "2 heures", until: () => Date.now() + 120 * MINUTE },
+  { label: "Jusqu’à demain 9 h", until: () => tomorrowAtNine() },
+  { label: "Jusqu’à ce que je l’arrête", until: () => null },
+];
+
+/** « Ne pas déranger » : la durée, d’un clic. */
+function DoNotDisturbDialog() {
+  return (
+    <Overlay label="Ne pas déranger" top={56}>
+      <div className="dialog">
+        <DialogHead
+          title="Ne pas déranger"
+          sub={`${IS_MOBILE ? "Sur ce téléphone" : "Sur cet ordinateur"}\u00a0: ni bannière ni son. Les pastilles et la liste des canaux restent à jour.`}
+        />
+        <div className="dialog-body">
+          <div className="quiet-choices" role="group" aria-label="Pendant">
+            {QUIET_CHOICES.map((choice, i) => (
+              <button
+                key={choice.label}
+                type="button"
+                className="btn btn-secondary"
+                autoFocus={i === 0}
+                onClick={() => {
+                  void startDoNotDisturb(choice.until());
+                  closeModal();
+                }}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+// ---------------------------------------------------------------- accueil
+
+/** Une touche, pour le Mac ou pour Windows et Linux. */
+const keyOf = (mac: string, other: string) => (IS_MAC ? mac : other);
+
+/** Les trois écrans de l’accueil (#676) : se repérer, le clavier, rester tranquille. */
+const WELCOME_STEPS: { title: string; body: ReactNode }[] = [
+  {
+    title: "Bienvenue dans Alpaga",
+    body: (
+      <ul className="welcome-tour-list">
+        <li>
+          <strong>À gauche, vos équipes</strong> : ce sont les espaces de Tchap.
+        </li>
+        <li>
+          <strong>Puis vos canaux et vos conversations</strong>, rangés dans les mêmes sections que dans Tchap : Favoris,
+          Canaux, Messages directs, et les vôtres.
+        </li>
+        <li>
+          <strong>En haut de la liste</strong>, « Fils de discussion » rassemble vos fils, et « Mentions » les messages qui
+          vous citent.
+        </li>
+        <li>
+          <strong>À droite</strong>, le fil d’un message s’ouvre sans quitter le canal.
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: "Le clavier, pour aller vite",
+    body: (
+      <ul className="welcome-tour-list">
+        <li>
+          <kbd>{keyOf("⌘ K", "Ctrl K")}</kbd> va à un canal, une personne ou un message.
+        </li>
+        <li>
+          <kbd>{keyOf("⌥ ↓", "Alt ↓")}</kbd> et <kbd>{keyOf("⌥ ↑", "Alt ↑")}</kbd> passent au canal suivant ou précédent ;
+          avec Maj, au prochain non lu.
+        </li>
+        <li>
+          <kbd>{keyOf("⌘ /", "Ctrl /")}</kbd> donne tous les raccourcis.
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: "Être prévenu, ou pas",
+    body: (
+      <ul className="welcome-tour-list">
+        <li>
+          <strong>Canal par canal</strong>, le menu du canal (son nom, en haut) règle ses notifications : tous les messages,
+          les mentions, ou rien.
+        </li>
+        <li>
+          <strong>« Ne pas déranger »</strong>, dans le menu de votre compte (en bas à gauche), coupe les bannières et les
+          sons pendant une réunion.
+        </li>
+        <li>
+          Cet accueil reste dans le même menu, sous « Découvrir Alpaga ».
+        </li>
+      </ul>
+    ),
+  },
+];
+
+/** Accueil du premier lancement (#676) : trois écrans, qu’on peut passer. */
+function WelcomeDialog() {
+  const [step, setStep] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Le focus va au titre de l’écran : le lecteur d’écran lit le nouvel écran.
+  useEffect(() => {
+    if (step > 0) heading.current?.focus();
+  }, [step]);
+  const last = step === WELCOME_STEPS.length - 1;
+  const current = WELCOME_STEPS[step];
+  return (
+    <Overlay label="Bienvenue dans Alpaga" top={72}>
+      <div className="dialog welcome-tour">
+        <div className="dialog-body">
+          <p className="welcome-tour-count">
+            Étape {step + 1} sur {WELCOME_STEPS.length}
+          </p>
+          <h2 ref={heading} tabIndex={-1}>
+            {current.title}
+          </h2>
+          {current.body}
+          <div className="welcome-tour-dots" aria-hidden="true">
+            {WELCOME_STEPS.map((_, i) => (
+              <span key={i} className={i === step ? "on" : undefined} />
+            ))}
+          </div>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" onClick={closeModal}>
+            {last ? "Fermer" : "Passer"}
+          </button>
+          <span className="grow" />
+          {step > 0 && (
+            <button type="button" className="btn btn-secondary" onClick={() => setStep(step - 1)}>
+              Précédent
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            autoFocus={step === 0}
+            onClick={() => (last ? closeModal() : setStep(step + 1))}
+          >
+            {last ? "C’est parti" : "Suivant"}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
 }
 
 // ---------------------------------------------------------------- à propos
@@ -1909,8 +2077,60 @@ function AboutDialog() {
           </button>
         </div>
         {!IS_MOBILE && isTauri() && <AboutUpdates />}
+        {isTauri() && <AboutPushers />}
       </div>
     </Overlay>
+  );
+}
+
+/**
+ * Diagnostic des notifications push (#681, pour #203) : les abonnements que le compte a
+ * déclarés au serveur Tchap, en lecture seule. Le jeton de l’appareil n’est jamais montré
+ * en entier.
+ */
+function AboutPushers() {
+  const [pushers, setPushers] = useState<PusherInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadPushers().then(
+      (list) => live && setPushers(list),
+      (e) => live && setError(errorText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return (
+    <details className="about-pushers">
+      <summary>Notifications push : diagnostic</summary>
+      {error ? (
+        <p className="about-update-status">Abonnements illisibles : {error}</p>
+      ) : pushers === null ? (
+        <p className="about-update-status">Lecture des abonnements…</p>
+      ) : pushers.length === 0 ? (
+        <p className="about-update-status">Aucun abonnement push sur ce compte : le serveur Tchap n’en préviendra aucun appareil.</p>
+      ) : (
+        <ul>
+          {pushers.map((p, i) => (
+            <li key={`${p.appId}-${p.pushkeyEnd}-${i}`}>
+              <strong>{p.deviceName || "Appareil sans nom"}</strong> · {p.appName} ({p.appId})
+              <br />
+              {p.kind === "http" ? (
+                <>
+                  Passerelle : <code>{p.url}</code>
+                  {p.format ? ` · format ${p.format}` : ""}
+                </>
+              ) : (
+                `Genre : ${p.kind}`
+              )}
+              <br />
+              Jeton de l’appareil : {p.pushkeyEnd}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }
 
@@ -2402,6 +2622,136 @@ function MarkAllReadDialog() {
             </button>
           )}
         </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * Transférer un message (#616) : le choix du canal ou de la conversation, comme dans
+ * « Aller à… » (flèches, Entrée). Le message repart tel quel, sans mention « Transféré »,
+ * comme dans Tchap et Element. Une pièce jointe chiffrée ne va que vers un canal chiffré.
+ */
+function ForwardDialog() {
+  const target = useStore((s) => s.forwarding);
+  const channels = useStore((s) => s.channels);
+  const teams = useStore((s) => s.teams);
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const options = useMemo(() => {
+    const words = fold(query.trim());
+    return channels
+      .filter((c) => !c.invited && (!words || fold(c.name).includes(words)))
+      .sort(byRecency)
+      .slice(0, 50);
+  }, [channels, query]);
+  useEffect(() => setIndex(0), [query]);
+  useEffect(() => {
+    list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [index]);
+  if (!target) return null;
+  const blocked = (c: Channel) => target.encryptedFile && !c.encrypted;
+  const where = (c: Channel) => (isDirect(c) ? (c.kind === "dm" ? "Message direct" : "Groupe") : (teams.find((t) => c.teamIds.includes(t.id))?.name ?? "Hors équipe"));
+
+  const send = async (c: Channel | undefined) => {
+    if (!c || busy || blocked(c)) return;
+    setBusy(true);
+    setError(null);
+    const failure = await forwardTo(c.id);
+    setBusy(false);
+    if (failure) setError(failure);
+  };
+
+  return (
+    <Overlay label="Transférer le message" top={96}>
+      <div className="dialog">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>Transférer le message</h2>
+          </div>
+          <button type="button" className="icon-btn icon-btn-lg" onClick={closeModal} aria-label="Fermer" title="Fermer">
+            <IconClose />
+          </button>
+        </div>
+        <div className="dialog-body forward-body">
+          <blockquote className="confirm-quote">
+            <Avatar id={target.sender} name={target.senderName} size={24} avatar={target.senderAvatar} />
+            <div className="confirm-quote-body">
+              <div className="confirm-quote-meta">
+                <strong>{target.senderName}</strong>
+                <MessageTime ts={target.ts} />
+              </div>
+              <div className="confirm-quote-text">{quotePreview(target.body)}</div>
+            </div>
+          </blockquote>
+          {target.encryptedFile && (
+            <p className="field-hint" style={{ margin: 0 }}>
+              Ce fichier est chiffré : il ne peut aller que vers un canal ou une conversation chiffrés.
+            </p>
+          )}
+        </div>
+        <div className="switch-input">
+          <IconSearch size={18} />
+          <label htmlFor={`${id}-search`} className="sr-only">
+            Transférer vers
+          </label>
+          <input
+            id={`${id}-search`}
+            value={query}
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Transférer vers un canal ou une personne…"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={`${id}-list`}
+            aria-activedescendant={options[index] ? `${id}-${index}` : undefined}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setIndex((i) => Math.min(i + 1, options.length - 1));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setIndex((i) => Math.max(i - 1, 0));
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                void send(options[index]);
+              }
+            }}
+          />
+        </div>
+        <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list}>
+          {options.length === 0 && <p className="forward-empty">Aucun canal ni conversation ne correspond.</p>}
+          {options.map((c, i) => (
+            <button
+              key={c.id}
+              id={`${id}-${i}`}
+              data-index={i}
+              type="button"
+              role="option"
+              tabIndex={-1}
+              aria-selected={i === index}
+              aria-disabled={blocked(c) || undefined}
+              className="switch-item"
+              onMouseMove={() => setIndex(i)}
+              onClick={() => void send(c)}
+            >
+              <ChannelIcon channel={c} />
+              <span className="ellipsis grow">{channelName(c)}</span>
+              <span className="switch-team">{blocked(c) ? "Non chiffré" : where(c)}</span>
+            </button>
+          ))}
+        </div>
+        {(busy || error) && (
+          <div className="switch-foot" role="status">
+            {busy ? "Transfert…" : <span className="row-error">{error}</span>}
+          </div>
+        )}
       </div>
     </Overlay>
   );

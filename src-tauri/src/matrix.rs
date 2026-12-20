@@ -32,7 +32,10 @@ use matrix_sdk::{
     },
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     notification_settings::{NotificationSettings, RoomNotificationMode},
-    room::ListThreadsOptions,
+    room::{
+        ListThreadsOptions,
+        reply::{EnforceThread, Reply},
+    },
     ruma::{
         EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedServerName, OwnedUserId, RoomId,
         RoomOrAliasId, RoomVersionId, ServerName, UserId,
@@ -51,13 +54,16 @@ use matrix_sdk::{
         events::{
             AnyGlobalAccountDataEvent, AnyRoomAccountDataEvent, InitialStateEvent, StateEventType,
             key::verification::{VerificationMethod, cancel::CancelCode},
+            poll::{start::PollKind, unstable_response::UnstablePollResponseEventContent},
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
                 history_visibility::{HistoryVisibility, RoomHistoryVisibilityEventContent},
                 join_rules::{AllowRule, JoinRule, RoomJoinRulesEventContent},
                 member::MembershipState,
-                message::{FormattedBody, MessageFormat, MessageType, RoomMessageEventContent},
+                message::{
+                    AddMentions, FormattedBody, MessageFormat, MessageType, ReplyWithinThread, RoomMessageEventContent,
+                },
                 pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, UserPowerLevel},
             },
@@ -79,12 +85,13 @@ use matrix_sdk_ui::{
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
     sync_service::SyncService,
     timeline::{
-        EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange, MsgLikeKind, Profile, ReactionInfo,
-        RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus,
-        TimelineItem, TimelineItemContent, TimelineReadReceiptTracking, VirtualTimelineItem,
+        EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange, MsgLikeKind, PollState, Profile,
+        ReactionInfo, RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode, TimelineEventItemId,
+        TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking, VirtualTimelineItem,
     },
 };
 use sha2::{Digest, Sha256};
+#[cfg(not(sans_tauri))]
 use tauri::AppHandle;
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot, watch};
 use url::Url;
@@ -116,7 +123,10 @@ mod messages_tests;
 mod notify_tests;
 pub(crate) mod opengraph;
 mod photos;
+#[cfg(test)]
+mod polls_tests;
 pub(crate) mod previews;
+pub(crate) mod pushers;
 #[cfg(test)]
 mod reactions_tests;
 mod receipts;
@@ -145,7 +155,7 @@ mod unread_tests;
 pub(crate) mod uploads;
 mod videos;
 
-use host::Host;
+pub use host::Host;
 
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
 /// renvoie vers `fr.gouv.social.alpaga://sso?…`, comme l'appli Tchap de
@@ -351,12 +361,14 @@ pub struct MatrixService {
 }
 
 impl MatrixService {
+    #[cfg(not(sans_tauri))]
     pub fn new(app: AppHandle, alerts: Arc<Alerts>) -> Self {
         Self::with_host(Box::new(app), Some(alerts))
     }
 
-    /// Le service avec un autre hôte que Tauri : un faux, dans les tests.
-    fn with_host(app: Box<dyn Host>, alerts: Option<Arc<Alerts>>) -> Self {
+    /// Le service avec un autre hôte que Tauri : un faux dans les tests, la
+    /// TUI dans le terminal.
+    pub fn with_host(app: Box<dyn Host>, alerts: Option<Arc<Alerts>>) -> Self {
         Self {
             app,
             alerts,
@@ -2156,7 +2168,7 @@ impl MatrixService {
             }
         };
         let room_id = room.room_id().to_string();
-        self.send_message(room_id.clone(), None, body, None, Vec::new()).await?;
+        self.send_message(room_id.clone(), None, body, None, Vec::new(), None).await?;
         Ok(room_id)
     }
 
@@ -3192,6 +3204,7 @@ impl MatrixService {
     }
 
     /// Envoie un message tapé en Markdown, avec ses mentions (voir `compose`).
+    /// `reply_to` : message cité (#603), comme une réponse de Tchap.
     pub async fn send_message(
         self: Arc<Self>,
         room_id: String,
@@ -3199,6 +3212,7 @@ impl MatrixService {
         body: String,
         mentions: Option<compose::OutgoingMentions>,
         link_previews: Vec<previews::OutgoingPreview>,
+        reply_to: Option<String>,
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
@@ -3208,9 +3222,67 @@ impl MatrixService {
             previews::attach_images(&room.client(), room.encryption_state().is_encrypted(), extra, &link_previews)
                 .await;
         }
-        let content = compose::message_content(body, mentions)?.with_relation(None);
+        let content = compose::message_content(body, mentions)?;
+        let content = match reply_to {
+            // Le SDK pose `m.in_reply_to` et mentionne l'auteur cité, comme
+            // Element. Dans un fil, la réponse y reste.
+            Some(event_id) => {
+                let enforce_thread = match thread_root {
+                    Some(_) => EnforceThread::Threaded(ReplyWithinThread::Yes),
+                    None => EnforceThread::MaybeThreaded,
+                };
+                let reply =
+                    Reply { event_id: EventId::parse(&event_id)?, enforce_thread, add_mentions: AddMentions::Yes };
+                timeline.room().make_reply_event(content, reply).await.context("réponse au message cité")?
+            }
+            None => content.with_relation(None),
+        };
         sending::wake(timeline.room());
         timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
+        Ok(())
+    }
+
+    /// Transfère un message vers un autre salon (#616), comme Element : son
+    /// contenu repart tel quel (texte, mise en forme, ou fichier sans nouvel
+    /// envoi, mêmes informations de fichier). Sans relation ni `m.mentions` :
+    /// ni fil, ni réponse, et personne n'est prévenu à nouveau. Un fichier
+    /// chiffré porte sa clé : il ne part que vers un salon chiffré.
+    pub async fn forward_message(
+        self: Arc<Self>,
+        room_id: String,
+        thread_root: Option<String>,
+        event_id: String,
+        to_room_id: String,
+    ) -> Result<()> {
+        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
+        let item = timeline.item_by_event_id(&EventId::parse(&event_id)?).await.context("message introuvable")?;
+        let message = item.content().as_message().context("ce message ne peut pas être transféré")?;
+        let msgtype = message.msgtype().clone();
+        let client = self.client().await?;
+        let target = client.get_room(&RoomId::parse(&to_room_id)?).context("canal introuvable")?;
+        if encrypted_media(&msgtype) && !target.encryption_state().is_encrypted() {
+            return Err(anyhow!(
+                "Ce fichier est chiffré\u{a0}: il ne peut être transféré que vers un canal chiffré, pour ne pas y laisser sa clé en clair."
+            ));
+        }
+        sending::wake(&target);
+        target.send_queue().send(RoomMessageEventContent::new(msgtype).into()).await.context("transfert du message")?;
+        Ok(())
+    }
+
+    /// Vote à un sondage (#627), ou change son vote : la réponse remplace la
+    /// précédente, comme dans Tchap. Au format MSC3381, celui de Tchap et d'Element.
+    pub async fn poll_vote(
+        self: Arc<Self>,
+        room_id: String,
+        thread_root: Option<String>,
+        poll_id: String,
+        answers: Vec<String>,
+    ) -> Result<()> {
+        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
+        let content = UnstablePollResponseEventContent::new(answers, EventId::parse(&poll_id)?);
+        sending::wake(timeline.room());
+        timeline.send(content.into()).await.context("vote au sondage")?;
         Ok(())
     }
 
@@ -3648,6 +3720,18 @@ fn isolated(name: &str) -> String {
     format!("\u{2068}{}\u{2069}", notifications::without_direction_controls(name))
 }
 
+/// Fichier chiffré de bout en bout : son contenu porte la clé pour le lire (#616).
+fn encrypted_media(msgtype: &MessageType) -> bool {
+    let source = match msgtype {
+        MessageType::Image(content) => &content.source,
+        MessageType::File(content) => &content.source,
+        MessageType::Video(content) => &content.source,
+        MessageType::Audio(content) => &content.source,
+        _ => return false,
+    };
+    matches!(source, MediaSource::Encrypted(_))
+}
+
 /// Nom lisible tiré d'un identifiant Tchap, en attendant le vrai nom :
 /// `@prenom.nom-domaine.gouv.fr:serveur` donne « Prenom Nom ». L'identifiant
 /// Tchap reprend l'adresse e-mail, `@` remplacé par `-`.
@@ -3784,6 +3868,7 @@ fn map_event(
     let mut attachment = None;
     let mut link_previews = Vec::new();
     let mut reply_to = None;
+    let mut poll = None;
     let (kind, body): (&'static str, String) = match event.content() {
         TimelineItemContent::MsgLike(msg) => {
             reply_to = msg.in_reply_to.as_ref().map(|reply| quoted(reply, names));
@@ -3844,7 +3929,12 @@ fn map_event(
                     ("utd", "Message chiffré\u{a0}: la clé n’est pas encore disponible sur cet appareil.".to_owned())
                 }
                 MsgLikeKind::Sticker(_) => ("other", "Autocollant".to_owned()),
-                MsgLikeKind::Poll(_) => ("other", "Sondage (bientôt pris en charge)".to_owned()),
+                MsgLikeKind::Poll(state) => {
+                    let found = poll_of(state, own);
+                    let question = found.question.clone();
+                    poll = Some(found);
+                    ("poll", question)
+                }
                 _ => return None,
             }
         }
@@ -3932,7 +4022,39 @@ fn map_event(
         readers,
         readers_count,
         reply_to,
+        poll,
     })
+}
+
+/// Un sondage et ses votes (#627) : ceux que le SDK a vus passer, un par
+/// personne, comme les compte Element.
+fn poll_of(state: &PollState, own: &UserId) -> Poll {
+    let results = state.results();
+    let mut voters = std::collections::HashSet::new();
+    for users in results.votes.values() {
+        voters.extend(users.iter().map(|user| user.as_str()));
+    }
+    let answers = results
+        .answers
+        .iter()
+        .map(|answer| {
+            let users = results.votes.get(&answer.id);
+            PollAnswer {
+                id: answer.id.clone(),
+                text: answer.text.clone(),
+                votes: users.map_or(0, Vec::len),
+                mine: users.is_some_and(|users| users.iter().any(|user| user.as_str() == own.as_str())),
+            }
+        })
+        .collect();
+    Poll {
+        question: results.question.clone(),
+        disclosed: results.kind == PollKind::Disclosed,
+        max_selections: results.max_selections,
+        answers,
+        voters: voters.len(),
+        ended: results.end_time.is_some(),
+    }
 }
 
 /// Le message cité par une réponse (#602), tel que le SDK le connaît.
