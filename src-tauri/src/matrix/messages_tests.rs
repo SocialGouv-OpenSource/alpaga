@@ -220,10 +220,10 @@ async fn envoi_avec_et_sans_mention() {
     server.mock_room_send().ok(event_id!("$envoi")).mount().await;
     let bench = session_with_room(&server).await;
 
-    bench.service.clone().send_message(ROOM.into(), None, "**Réunion** à 10 h".into(), None).await.unwrap();
+    bench.service.clone().send_message(ROOM.into(), None, "**Réunion** à 10 h".into(), None, Vec::new()).await.unwrap();
     let markdown = format!("{} tu peux relire ?", mention_link());
     let mentions = Some(mention("@Autre Membre tu peux relire ?"));
-    bench.service.clone().send_message(ROOM.into(), None, markdown, mentions).await.unwrap();
+    bench.service.clone().send_message(ROOM.into(), None, markdown, mentions, Vec::new()).await.unwrap();
     let sent = received(&server, "/send/m.room.message/", 2).await;
     assert_eq!(sent.len(), 2, "{sent:?}");
 
@@ -273,7 +273,7 @@ async fn envoi_apres_une_coupure() {
     server.mock_room_send().ok(event_id!("$envoi")).mount().await;
     let bench = session_with_room(&server).await;
 
-    bench.service.clone().send_message(ROOM.into(), None, "Pendant la coupure".into(), None).await.unwrap();
+    bench.service.clone().send_message(ROOM.into(), None, "Pendant la coupure".into(), None, Vec::new()).await.unwrap();
     let timeline = bench.service.timeline(ROOM, None).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -290,7 +290,7 @@ async fn envoi_apres_une_coupure() {
     }
 
     // Le serveur répond de nouveau : le message suivant doit partir.
-    bench.service.clone().send_message(ROOM.into(), None, "Après la coupure".into(), None).await.unwrap();
+    bench.service.clone().send_message(ROOM.into(), None, "Après la coupure".into(), None, Vec::new()).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let sent = received(&server, "/send/m.room.message/", 0).await;

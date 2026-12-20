@@ -10,6 +10,12 @@ export function openExternal(url: string) {
   else window.open(url, "_blank", "noopener,noreferrer");
 }
 
+/** Le premier lien web d’un texte, sans la ponctuation qui le suit : celui de l’aperçu (#16). */
+export function firstLink(text: string): string | null {
+  const found = /https?:\/\/[^\s<>"]+/i.exec(text)?.[0];
+  return found ? found.replace(/[.,;:!?)\]}»”’'"]+$/, "") : null;
+}
+
 function parse(href: string): URL | null {
   try {
     return new URL(href);

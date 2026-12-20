@@ -11,19 +11,20 @@ import type {
   MediaVerdict,
   Members,
   NotificationPrefs,
+  PagePreview,
   ParticipatedUpdate,
   Person,
-  RoomRights,
   PinsUpdate,
   RoomMeta,
+  RoomRights,
   RoomSettings,
   RoomsUpdate,
   SavedMessage,
   SendOutcome,
   SessionState,
   TimelineUpdate,
-  VerificationUpdate,
   UploadProgress,
+  VerificationUpdate,
 } from "./types";
 
 export function createTauriBackend(): Backend {
@@ -64,8 +65,9 @@ export function createTauriBackend(): Backend {
     timelineOpen: (roomId, threadRoot) => invoke("timeline_open", { roomId, threadRoot }),
     timelineClose: (roomId, threadRoot) => invoke("timeline_close", { roomId, threadRoot }),
     timelinePaginate: (roomId, threadRoot) => invoke<boolean>("timeline_paginate", { roomId, threadRoot }),
-    sendMessage: (roomId, threadRoot, body, mentions) =>
-      invoke("send_message", { roomId, threadRoot, body, mentions: mentions ?? null }),
+    sendMessage: (roomId, threadRoot, body, mentions, linkPreviews) =>
+      invoke("send_message", { roomId, threadRoot, body, mentions: mentions ?? null, linkPreviews: linkPreviews ?? null }),
+    linkPreview: (url) => invoke<PagePreview | null>("link_preview", { url }),
     toggleReaction: (roomId, threadRoot, eventId, key) =>
       invoke("toggle_reaction", { roomId, threadRoot, eventId, key }),
     editMessage: (roomId, threadRoot, eventId, body, mentions) =>

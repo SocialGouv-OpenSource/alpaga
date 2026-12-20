@@ -116,7 +116,7 @@ mod messages_tests;
 mod notify_tests;
 pub(crate) mod opengraph;
 mod photos;
-mod previews;
+pub(crate) mod previews;
 #[cfg(test)]
 mod reactions_tests;
 mod receipts;
@@ -2124,7 +2124,7 @@ impl MatrixService {
             }
         };
         let room_id = room.room_id().to_string();
-        self.send_message(room_id.clone(), None, body, None).await?;
+        self.send_message(room_id.clone(), None, body, None, Vec::new()).await?;
         Ok(room_id)
     }
 
@@ -3025,11 +3025,14 @@ impl MatrixService {
         thread_root: Option<String>,
         body: String,
         mentions: Option<compose::OutgoingMentions>,
+        link_previews: Vec<previews::OutgoingPreview>,
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
+        // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
+        let extra = previews::outgoing(&link_previews, &body);
         let content = compose::message_content(body, mentions)?.with_relation(None);
         sending::wake(timeline.room());
-        timeline.send(content.into()).await.context("envoi du message")?;
+        timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
         Ok(())
     }
 

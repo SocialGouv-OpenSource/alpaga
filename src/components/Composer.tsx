@@ -38,6 +38,7 @@ import {
 import { EmojiSuggestions, useEmojiOptions } from "./EmojiSuggestions";
 import { MentionMirror } from "./MentionMirror";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
+import { ComposerPreview } from "./LinkPreviews";
 import { ComposerFiles } from "./Uploads";
 import { IS_MAC } from "./Navigation";
 
@@ -642,6 +643,7 @@ export function Composer({
           </Suspense>
         )}
         {canAttach && <ComposerFiles draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
+        {!editing && <ComposerPreview draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
         {editing && !inPlace && (
           <div className="composer-context">
             <IconPen size={16} />
