@@ -50,6 +50,7 @@ import type {
   TimelineUpdate,
   VerificationUpdate,
 } from "./types";
+import { trimTimelines, visitedFirst } from "./timelines";
 
 /** Équipe virtuelle pour les salons rangés dans aucun espace. */
 export const OTHER_TEAM = "__autres__";
@@ -1600,6 +1601,24 @@ export function selectTeam(teamId: string) {
 
 const EMPTY_TIMELINE: TimelineState = { items: [], atStart: false, loading: false };
 
+/** Fils ouverts dans la page, du plus récent au plus ancien (#703). */
+let visited: string[] = [];
+
+/**
+ * Un fil s’ouvre : il passe en tête des visites, et les fils quittés depuis longtemps sont
+ * raccourcis à leurs derniers messages (#703).
+ */
+function visitTimeline(key: string) {
+  visited = visitedFirst(visited, key);
+  const { channelId, rhs } = state;
+  const open = [
+    ...(channelId ? [tlKey(channelId, null)] : []),
+    ...(rhs?.kind === "thread" ? [tlKey(rhs.roomId, rhs.rootId)] : []),
+  ];
+  const trimmed = trimTimelines(state.timelines, [...open, ...visited]);
+  if (trimmed) setState({ timelines: trimmed });
+}
+
 function setTimeline(key: string, patch: Partial<TimelineState>) {
   setState((s) => {
     const current: TimelineState | undefined = s.timelines[key];
@@ -1636,6 +1655,7 @@ export async function openChannel(roomId: string, byUser = false) {
   if (!channel || channel.invited) return;
   const key = tlKey(roomId, null);
   restoreDraft(roomId, null);
+  visitTimeline(key);
   if (!state.timelines[key]) setTimeline(key, { loading: true });
   try {
     await backend.timelineOpen(roomId, null);
@@ -1655,6 +1675,7 @@ export async function openThread(roomId: string, rootId: string) {
   setState({ rhs: { kind: "thread", roomId, rootId } });
   restoreDraft(roomId, rootId);
   const key = tlKey(roomId, rootId);
+  visitTimeline(key);
   if (!state.timelines[key]) setTimeline(key, { loading: true });
   try {
     await backend.timelineOpen(roomId, rootId);
