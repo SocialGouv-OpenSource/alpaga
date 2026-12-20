@@ -11,7 +11,9 @@
 //! Bureau seulement pour l'instant (décision ALPAGA du 2026-12-20) : la
 //! compression de tantivy (`zstd-sys`) n'est pas vérifiée pour iOS et
 //! Android. Ailleurs, et dans la TUI, la recherche ne rend rien et
-//! l'interface garde la recherche dans les messages chargés.
+//! l'interface garde la recherche dans les messages chargés. La TUI compile ce
+//! fichier sans l'option du SDK (`sans_tauri`) : l'index y est retiré tant
+//! qu'elle ne l'active pas.
 //!
 //! Les accents : l'index garde les mots en minuscules, avec leurs accents.
 //! La requête envoyée cherche donc chaque mot sous sa forme tapée, sans
@@ -20,7 +22,7 @@
 //! elle le fait pour les messages chargés, sans accents ni majuscules.
 
 // Hors du bureau, seules la commande et la requête servent.
-#![cfg_attr(not(desktop), allow(dead_code))]
+#![cfg_attr(not(all(desktop, not(sans_tauri))), allow(dead_code))]
 
 use super::{Arc, MatrixService, Result, saved::SavedMessage};
 
@@ -43,9 +45,9 @@ pub async fn search_messages(
 impl MatrixService {
     pub async fn search_messages(self: Arc<Self>, text: String, room_id: Option<String>) -> Result<Vec<SavedMessage>> {
         let Some(query) = tantivy_query(&text) else { return Ok(Vec::new()) };
-        #[cfg(desktop)]
+        #[cfg(all(desktop, not(sans_tauri)))]
         let found = desktop::search(&self, &query, room_id.as_deref()).await;
-        #[cfg(not(desktop))]
+        #[cfg(not(all(desktop, not(sans_tauri))))]
         let found: Result<Vec<SavedMessage>> = {
             let _ = (&self, &query, room_id);
             Ok(Vec::new())
@@ -162,7 +164,7 @@ pub(super) fn accent_variants(word: &str) -> Vec<String> {
     forms
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(sans_tauri)))]
 mod desktop {
     use std::path::Path;
 
@@ -268,7 +270,7 @@ mod desktop {
     }
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(sans_tauri)))]
 #[cfg_attr(test, allow(unused_imports))]
 pub(super) use desktop::{backfill, index_store};
 

@@ -147,7 +147,7 @@ pub(crate) mod room_mentions;
 mod rooms_tests;
 pub(crate) mod saved;
 pub(crate) mod search;
-#[cfg(all(test, desktop))]
+#[cfg(all(test, desktop, not(sans_tauri)))]
 mod search_tests;
 mod sending;
 #[cfg(test)]
@@ -494,7 +494,7 @@ impl MatrixService {
         // Bureau : l'index chiffré de tout l'historique (#672), et la remontée
         // automatique de l'historique qui le remplit. Pas de remontée dans les
         // essais : les faux serveurs ne répondent qu'à ce que chaque essai attend.
-        #[cfg(desktop)]
+        #[cfg(all(desktop, not(sans_tauri)))]
         let builder = builder
             .search_index_store(search::index_store(dir, passphrase))
             .with_enable_automatic_back_pagination(cfg!(not(test)));
@@ -832,7 +832,7 @@ impl MatrixService {
         // Mentions récentes (#629) : l'historique notifié par le serveur, une fois.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().backfill_mentions()));
         // Recherche (#672) : la remontée de l'historique pour l'index, au bureau.
-        #[cfg(all(desktop, not(test)))]
+        #[cfg(all(desktop, not(test), not(sans_tauri)))]
         active.tasks.push(tauri::async_runtime::spawn(search::backfill(active.client.clone())));
         Ok(())
     }
