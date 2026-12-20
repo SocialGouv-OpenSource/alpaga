@@ -66,7 +66,7 @@ Les nouveautés de chaque version sont décrites dans les [notes de version](../
 ## Se connecter
 
 1. Dans « Votre serveur Tchap », choisissez le serveur de votre administration, puis cliquez sur « Se connecter ».
-2. La page de connexion de Tchap s’ouvre dans votre navigateur. Connectez-vous comme d’habitude. À la fin, acceptez d’ouvrir Alpaga. Alpaga ne voit jamais votre mot de passe.
+2. La page de connexion de Tchap s’ouvre dans votre navigateur. Connectez-vous comme d’habitude. À la fin, acceptez d’ouvrir Alpaga. Alpaga ne voit jamais votre mot de passe. Si le navigateur ne s’ouvre pas, l’écran « Connexion en cours » d’Alpaga donne le lien : « Copier le lien », puis collez-le dans votre navigateur.
 3. Alpaga vous demande de vérifier cette session. Sans cette vérification, vous ne pourriez pas lire vos messages chiffrés. Vous avez trois choix :
    - **Vérifier avec un autre appareil.** Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur, et acceptez la demande de vérification. Les deux appareils affichent alors une suite d’emojis : s’ils sont les mêmes, dans le même ordre, confirmez.
    - **Saisir ma clé de récupération.** Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par « Es ».
