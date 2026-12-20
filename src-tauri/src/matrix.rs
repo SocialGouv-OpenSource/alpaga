@@ -123,6 +123,9 @@ mod receipts;
 #[cfg(test)]
 mod receipts_tests;
 // Contre un vrai Synapse (#489) : `#[ignore]`, lancés par bout-en-bout.yml.
+pub(crate) mod mentions;
+#[cfg(test)]
+mod mentions_tests;
 #[cfg(test)]
 mod reel_tests;
 #[cfg(test)]
@@ -695,6 +698,19 @@ impl MatrixService {
                 })
                 .await;
         }
+        // Mentions récentes (#629) : chaque message que le SDK juge « highlight »
+        // (mention, mot-clé, @room), déchiffré, rejoint le journal de l'appareil.
+        let journal = Arc::downgrade(&self);
+        client
+            .register_notification_handler(move |notification, room, _| {
+                let journal = journal.clone();
+                async move {
+                    if let Some(service) = journal.upgrade() {
+                        tauri::async_runtime::spawn(service.record_mention(notification, room));
+                    }
+                }
+            })
+            .await;
         // Sections de la barre latérale : Tchap web les change dans les réglages
         // du compte et dans les étiquettes des salons. Messages enregistrés : un
         // autre appareil en ajoute ou en retire dans les données du compte (#26).

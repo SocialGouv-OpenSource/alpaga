@@ -270,7 +270,7 @@ impl MatrixService {
     /// Ouvre la liste du compte connecté pour une opération. La clé est lue dans
     /// la base, ou créée au premier usage, puis gardée en mémoire jusqu'à la fin
     /// de la session.
-    async fn saved_store(&self) -> Result<SavedStore<'_>> {
+    pub(super) async fn saved_store(&self) -> Result<SavedStore<'_>> {
         let (client, store_dir, passphrase) = {
             let active = self.active.lock().await;
             let active = active.as_ref().context("non connecté")?;
@@ -299,7 +299,7 @@ impl MatrixService {
 /// La liste du compte connecté, ouverte pour une opération. Le verrou tenu
 /// jusqu'à la fin fait passer les opérations une à une : une reprise ne perd pas
 /// une écriture faite pendant qu'elle lit.
-struct SavedStore<'a> {
+pub(super) struct SavedStore<'a> {
     service: &'a MatrixService,
     client: Client,
     cipher: Arc<StoreCipher>,
@@ -314,6 +314,20 @@ impl SavedStore<'_> {
 
     async fn write(&self, list: &[SavedMessage]) -> Result<()> {
         write_list(&self.client, &self.cipher, list).await
+    }
+
+    /// Une autre liste gardée sur l'appareil, chiffrée avec la même clé : le
+    /// journal des mentions (#629). Rien d'écrit : la valeur par défaut.
+    pub(super) async fn read_value<T: serde::de::DeserializeOwned + Default>(&self, key: &[u8]) -> Result<T> {
+        match self.client.state_store().get_custom_value(key).await.context("lecture de la base")? {
+            Some(data) => self.cipher.decrypt_value(&data).context("déchiffrement"),
+            None => Ok(T::default()),
+        }
+    }
+
+    pub(super) async fn write_value<T: Serialize>(&self, key: &[u8], value: &T) -> Result<()> {
+        let data = self.cipher.encrypt_value(value).context("chiffrement")?;
+        self.client.state_store().set_custom_value_no_read(key, data).await.context("écriture dans la base")
     }
 
     /// La liste du compte. La première fois sur l'appareil, celle qu'il

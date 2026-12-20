@@ -920,6 +920,8 @@ export function createDemoBackend(): Backend {
       return { canRedactOwn: true, canRedactOthers: admin };
     },
     savedList: async () => saved,
+    // La démo garde tout son historique chargé : ses mentions s’y trouvent déjà.
+    mentionsList: async () => [],
     savedAdd: async (entry) => {
       saved = [entry, ...saved.filter((x) => x.key !== entry.key)];
       return saved;

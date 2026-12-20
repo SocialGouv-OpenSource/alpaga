@@ -220,6 +220,8 @@ export interface State {
   /** Membres mentionnables par canal, lus à la première « @ ». */
   mentionable: Record<string, Mentionable>;
   saved: SavedMessage[];
+  /** Mentions récentes (#629) : le journal de l’appareil, avec ce qui n’est pas chargé. */
+  mentionLog: SavedMessage[];
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
   verification: VerificationUpdate | null;
@@ -426,6 +428,7 @@ let state: State = {
   mentionRefs: {},
   mentionable: {},
   saved: [],
+  mentionLog: [],
   showRecovery: false,
   verification: null,
   membersVersion: 0,
@@ -833,6 +836,7 @@ export function onSession(session: SessionState) {
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
+  if (session.kind === "ready") loadMentionLog();
   if (session.kind === "loggedOut") {
     forgetAccount();
     // Ce que l'interface garde sur le disque pour le compte : sections repliées,
@@ -883,6 +887,7 @@ function emptyAccount(): Partial<State> {
     mentionRefs: {},
     mentionable: {},
     saved: [],
+    mentionLog: [],
     showRecovery: false,
     verification: null,
     seenThreads: {},
@@ -1067,6 +1072,7 @@ async function bind() {
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
+    recentMentions: (mentionLog) => setState({ mentionLog }),
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
@@ -1941,6 +1947,19 @@ export function removeSaved(key: string) {
 }
 
 /** Lit la liste de la session ouverte, une fois ; après un échec, nouvel essai au prochain changement d’état. */
+/** Le journal des mentions de l’appareil (#629), lu à l’ouverture de la session. */
+function loadMentionLog() {
+  const target = backend;
+  Promise.resolve()
+    .then(() => target.mentionsList())
+    .then(
+      (mentionLog) => {
+        if (target === backend) setState({ mentionLog });
+      },
+      (e) => console.warn("mentions récentes indisponibles :", errorText(e)),
+    );
+}
+
 function loadSaved() {
   if (savedLoad !== "idle") return;
   savedLoad = "loading";
