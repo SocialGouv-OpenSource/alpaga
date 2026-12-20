@@ -79,6 +79,7 @@ export function createTauriBackend(): Backend {
     markRead: (roomId, threadRoot) => invoke("mark_read", { roomId, threadRoot: threadRoot ?? null }),
     browse: (spaceId) => invoke<BrowseItem[]>("browse", { spaceId }),
     join: (roomId, via) => invoke("join", { roomId, via }),
+    setMarkedUnread: (roomId, unread) => invoke("set_marked_unread", { roomId, unread }),
     leave: (roomId) => invoke("leave", { roomId }),
     createChannel: (input) => invoke<string>("create_channel", { input }),
     directRoom: (userId) => invoke<string | null>("direct_room", { userId }),
