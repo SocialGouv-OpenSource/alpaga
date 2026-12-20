@@ -146,6 +146,28 @@ async fn timeline_paginate(service: Service<'_>, room_id: String, thread_root: O
 }
 
 #[tauri::command]
+async fn poll_create(
+    service: Service<'_>,
+    room_id: String,
+    question: String,
+    answers: Vec<String>,
+    disclosed: bool,
+    max_selections: u64,
+) -> Result<(), String> {
+    service.inner().clone().poll_create(room_id, question, answers, disclosed, max_selections).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn poll_end(
+    service: Service<'_>,
+    room_id: String,
+    thread_root: Option<String>,
+    poll_id: String,
+) -> Result<(), String> {
+    service.inner().clone().poll_end(room_id, thread_root, poll_id).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn forward_message(
     service: Service<'_>,
     room_id: String,
@@ -743,6 +765,8 @@ pub fn run() {
             room_files,
             forward_message,
             poll_vote,
+            poll_create,
+            poll_end,
             toggle_reaction,
             media_scan,
             media_image,

@@ -38,7 +38,7 @@ use matrix_sdk::{
     },
     ruma::{
         EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedServerName, OwnedUserId, RoomId,
-        RoomOrAliasId, RoomVersionId, ServerName, UserId,
+        RoomOrAliasId, RoomVersionId, ServerName, UInt, UserId,
         api::client::{
             account::request_openid_token,
             discovery::get_capabilities,
@@ -54,7 +54,15 @@ use matrix_sdk::{
         events::{
             AnyGlobalAccountDataEvent, AnyRoomAccountDataEvent, InitialStateEvent, StateEventType,
             key::verification::{VerificationMethod, cancel::CancelCode},
-            poll::{start::PollKind, unstable_response::UnstablePollResponseEventContent},
+            poll::{
+                start::PollKind,
+                unstable_end::UnstablePollEndEventContent,
+                unstable_response::UnstablePollResponseEventContent,
+                unstable_start::{
+                    NewUnstablePollStartEventContent, UnstablePollAnswer, UnstablePollAnswers,
+                    UnstablePollStartContentBlock, UnstablePollStartEventContent,
+                },
+            },
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
@@ -3440,6 +3448,61 @@ impl MatrixService {
         let content = UnstablePollResponseEventContent::new(answers, EventId::parse(&poll_id)?);
         sending::wake(timeline.room());
         timeline.send(content.into()).await.context("vote au sondage")?;
+        Ok(())
+    }
+
+    /// Crée un sondage (#637), au format MSC3381 de Tchap et d'Element : une
+    /// question, de 2 à 20 réponses, votes visibles tout de suite ou à la
+    /// clôture, une ou plusieurs réponses possibles. Le texte de repli liste
+    /// les réponses, pour les clients sans sondages.
+    pub async fn poll_create(
+        self: Arc<Self>,
+        room_id: String,
+        question: String,
+        answers: Vec<String>,
+        disclosed: bool,
+        max_selections: u64,
+    ) -> Result<()> {
+        let question = question.trim().to_owned();
+        let answers: Vec<String> = answers.iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect();
+        if question.is_empty() {
+            return Err(anyhow!("Le sondage n'a pas de question."));
+        }
+        // ruma accepte une seule réponse ; Tchap et Element en demandent deux.
+        if answers.len() < 2 {
+            return Err(anyhow!("Un sondage a de 2 à 20 réponses."));
+        }
+        let choices: Vec<UnstablePollAnswer> = answers
+            .iter()
+            .enumerate()
+            .map(|(i, text)| UnstablePollAnswer::new(format!("reponse-{}", i + 1), text))
+            .collect();
+        let choices =
+            UnstablePollAnswers::try_from(choices).map_err(|_| anyhow!("Un sondage a de 2 à 20 réponses."))?;
+        let mut block = UnstablePollStartContentBlock::new(question.clone(), choices);
+        block.kind = if disclosed { PollKind::Disclosed } else { PollKind::Undisclosed };
+        // Déjà de 2 à 20 réponses : la borne haute ne passe pas sous la basse.
+        block.max_selections = UInt::from(max_selections.clamp(1, answers.len() as u64) as u32);
+        let listed: Vec<String> = answers.iter().enumerate().map(|(i, text)| format!("{}. {text}", i + 1)).collect();
+        let content = NewUnstablePollStartEventContent::plain_text(format!("{question}\n{}", listed.join("\n")), block);
+        let timeline = self.timeline(&room_id, None).await?;
+        sending::wake(timeline.room());
+        timeline.send(UnstablePollStartEventContent::New(content).into()).await.context("envoi du sondage")?;
+        Ok(())
+    }
+
+    /// Clôt son sondage (#637) : plus de vote, et les résultats deviennent
+    /// visibles à tous, comme dans Tchap.
+    pub async fn poll_end(
+        self: Arc<Self>,
+        room_id: String,
+        thread_root: Option<String>,
+        poll_id: String,
+    ) -> Result<()> {
+        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
+        let content = UnstablePollEndEventContent::new("Le sondage est terminé.", EventId::parse(&poll_id)?);
+        sending::wake(timeline.room());
+        timeline.send(content.into()).await.context("clôture du sondage")?;
         Ok(())
     }
 

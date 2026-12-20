@@ -181,6 +181,14 @@ export interface Poll {
   ended: boolean;
 }
 
+/** Sondage à créer (#637) : de 2 à 20 réponses. */
+export interface NewPoll {
+  question: string;
+  answers: string[];
+  disclosed: boolean;
+  maxSelections: number;
+}
+
 /** Fichiers d’un canal (#671). */
 export interface RoomFiles {
   roomId: string;
@@ -646,6 +654,10 @@ export interface Backend {
   forwardMessage(roomId: string, threadRoot: string | null, eventId: string, toRoomId: string): Promise<void>;
   /** Vote à un sondage (#627), ou change son vote : `answers` remplace le vote précédent. */
   pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
+  /** Crée un sondage dans le canal (#637), au format de Tchap. */
+  pollCreate(roomId: string, poll: NewPoll): Promise<void>;
+  /** Clôt son sondage (#637). */
+  pollEnd(roomId: string, threadRoot: string | null, pollId: string): Promise<void>;
   roomRights(roomId: string): Promise<RoomRights>;
   /**
    * Fichiers du canal (#671), les plus récents d’abord, trouvés en remontant son historique sur

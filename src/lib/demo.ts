@@ -938,6 +938,34 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    pollCreate: async (roomId, poll) => {
+      const answers = poll.answers.map((a) => a.trim()).filter(Boolean);
+      const sent: Message = {
+        ...message(`me${++counter}`, "me", "00:00", poll.question.trim()),
+        kind: "poll",
+        ts: Date.now(),
+        highlighted: false,
+        poll: {
+          question: poll.question.trim(),
+          disclosed: poll.disclosed,
+          maxSelections: Math.min(Math.max(1, poll.maxSelections), answers.length),
+          answers: answers.map((text, i) => ({ id: `reponse-${i + 1}`, text, votes: 0, mine: false })),
+          voters: 0,
+          ended: false,
+        },
+      };
+      (messages[roomId] ??= []).push(sent);
+      later(() => emitTimeline(roomId, null));
+    },
+    pollEnd: async (roomId, threadRoot, pollId) => {
+      const target = findMessage(roomId, pollId);
+      if (!target?.poll) throw new Error("sondage introuvable");
+      target.poll = { ...target.poll, ended: true };
+      later(() => {
+        emitTimeline(roomId, null);
+        if (threadRoot) emitTimeline(roomId, threadRoot);
+      });
+    },
     // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
     forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
       const source = findMessage(roomId, eventId);

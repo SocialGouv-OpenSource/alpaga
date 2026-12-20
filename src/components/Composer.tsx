@@ -16,6 +16,7 @@ import {
   loadMentionable,
   loadUploadLimit,
   noteTyping,
+  openModal,
   saveEdit,
   setDraft,
   setEditText,
@@ -28,6 +29,7 @@ import {
   IconAt,
   IconCheck,
   IconClip,
+  IconPoll,
   IconClose,
   IconCode,
   IconLink,
@@ -816,6 +818,19 @@ export function Composer({
                   onClick={() => fileInput.current?.click()}
                 >
                   <IconClip />
+                </button>
+              )}
+              {/* Sondage (#637) : dans le canal, au bureau ; ni dans un fil ni au téléphone pour l’instant. */}
+              {canAttach && !threadRoot && !IS_MOBILE && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Créer un sondage"
+                  title="Créer un sondage"
+                  aria-haspopup="dialog"
+                  onClick={() => roomId && openModal("poll-create", roomId)}
+                >
+                  <IconPoll />
                 </button>
               )}
               <button

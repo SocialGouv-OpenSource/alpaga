@@ -75,3 +75,40 @@
 html.mobile .poll-answer {
   min-height: 44px;
 }
+
+/* Créer un sondage (#637) : les réponses numérotées, chacune avec son bouton pour la retirer. */
+.poll-form-answers,
+.poll-form-kind {
+  margin: 0;
+  padding: 0;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.poll-form-answers ol {
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.poll-form-answers li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.poll-form-answers .field {
+  flex: 1;
+  min-width: 0;
+}
+.poll-form-kind .choice {
+  align-self: stretch;
+}
+.poll-end {
+  margin-left: 8px;
+  font-size: 12px;
+}
