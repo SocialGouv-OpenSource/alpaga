@@ -316,7 +316,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
             }
           }}
         />
-        <FilterSuggestions filters={filters} onChange={onChange} />
+        <FilterSuggestions filters={filters} onChange={onChange} field={input} />
         <SearchFilterBar filters={filters} onChange={onChange} />
         <IndexNote />
       </div>

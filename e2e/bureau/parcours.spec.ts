@@ -434,9 +434,10 @@ test("filtres de recherche tapés : de:, avec suggestions et pastille (#670)", a
   // Le filtre quitte le champ et devient la pastille « De ».
   await expect(champ).toHaveValue("migration");
   await expect(panneau.getByRole("group", { name: "Filtres de la recherche" })).toContainText(personne);
+  // Le champ reprend le focus, curseur à la fin : on continue d'écrire sans recliquer.
+  await expect(champ).toBeFocused();
 
   // avant: un jour, Entrée : une pastille qu'un clic retire.
-  await champ.press("End");
   await page.keyboard.type(" avant:2099-01-01");
   await page.keyboard.press("Enter");
   const pastille = panneau.getByRole("button", { name: /^Avant le .*, retirer ce filtre$/ });
