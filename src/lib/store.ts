@@ -674,6 +674,9 @@ export function setThreadsFilter(threadsFilter: ThreadsFilter) {
   persist(THREADS_FILTER_KEY, threadsFilter);
 }
 
+/** Diagnostic des notifications push (#681) : les abonnements du compte. */
+export const loadPushers = () => backend.pushers();
+
 export function setEmoticons(emoticons: boolean) {
   setState({ emoticons });
   persist(EMOTICONS_KEY, emoticons);
