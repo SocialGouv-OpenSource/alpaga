@@ -12,6 +12,7 @@ import {
   IconDownload,
   IconFolder,
   IconGrid,
+  IconMessage,
   IconPen,
   IconPlus,
   IconReply,
@@ -51,6 +52,7 @@ import {
   roomMentionSaved,
   savedKey,
   sectionOrderOf,
+  setChannelUnread,
   setNotifyMode,
   setRoomMentionIgnored,
   startEdit,
@@ -509,6 +511,13 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
           <span className="m-sheet-value">{NOTIFY_CHOICES.find((x) => x.mode === c.notify)?.label}</span>
         </button>
       )}
+      {/* Comme au bureau (#498, #537) : le canal entier, comme dans Element et Tchap web. */}
+      {!c.invited &&
+        (c.unread || c.mentions > 0 ? (
+          <Action icon={<IconCheck size={20} />} label="Marquer comme lu" onClick={() => void setChannelUnread(c.id, false)} />
+        ) : (
+          <Action icon={<IconMessage size={20} />} label="Marquer comme non lu" onClick={() => void setChannelUnread(c.id, true)} />
+        ))}
       {!c.invited && (
         <Action icon={<IconUsers size={20} />} label={isDirect(c) ? "Participants" : "Membres du canal"} onClick={members} />
       )}

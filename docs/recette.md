@@ -149,6 +149,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 ### Téléphone
 
+- [ ] Marquer comme non lu (#537) : appui long sur un canal lu de la liste, puis « Marquer comme non lu » : il passe en gras avec un point, ici et dans Tchap web. Sur un canal non lu, l’entrée dit « Marquer comme lu », et le canal perd sa pastille. Même chose depuis le titre d’un canal ouvert ; il ne se relit qu’en le quittant puis en y revenant.
 - [ ] Le bouton de l’équipe, à gauche de l’en-tête, ou un glissement du doigt vers la droite sur la liste des canaux, ouvre le tiroir des équipes ; choisir une équipe le referme (#269).
 - [ ] Android : le bouton Retour ferme la page du dessus, puis met Alpaga en arrière-plan sans le quitter.
 - [ ] Les boutons de la zone de saisie, répartis sur sa largeur, et les catégories du sélecteur d’emoji se touchent sans erreur (#321).
