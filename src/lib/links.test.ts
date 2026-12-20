@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkDestination, textShowsDestination } from "./links";
+import { firstLink, linkDestination, textShowsDestination } from "./links";
 
 describe("linkDestination", () => {
   it("donne le site d'une adresse web, l'adresse d'un lien mailto", () => {
@@ -43,5 +43,18 @@ describe("textShowsDestination", () => {
     const piege = "https://impots.gouv.fr@exemple.com/";
     expect(textShowsDestination(piege, piege)).toBe(false);
     expect(textShowsDestination("p\u0430ypal.com", "https://p\u0430ypal.com/")).toBe(false);
+  });
+});
+
+describe("firstLink (#16)", () => {
+  it("le premier lien web, sans la ponctuation qui le suit", () => {
+    expect(firstLink("Le compte rendu : https://docs.exemple.fr/cr-jeudi.")).toBe("https://docs.exemple.fr/cr-jeudi");
+    expect(firstLink("(voir https://exemple.fr/a?b=1) et https://autre.fr")).toBe("https://exemple.fr/a?b=1");
+    expect(firstLink("« https://exemple.fr/page »")).toBe("https://exemple.fr/page");
+  });
+
+  it("rien sans lien web", () => {
+    expect(firstLink("Rien ici, ni ftp://serveur ni mailto:a@b.fr")).toBeNull();
+    expect(firstLink("")).toBeNull();
   });
 });

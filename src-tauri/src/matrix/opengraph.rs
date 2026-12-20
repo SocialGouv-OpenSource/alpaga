@@ -159,7 +159,20 @@ fn public_v4(ip: Ipv4Addr) -> bool {
 }
 
 fn public_v6(ip: Ipv6Addr) -> bool {
-    let first = ip.segments()[0];
+    let segments = ip.segments();
+    let first = segments[0];
+    // NAT64 (64:ff9b::/96) et 6to4 (2002::/16) portent une IPv4 : elle est
+    // jugée comme telle.
+    if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        let [a, b] = segments[6].to_be_bytes();
+        let [c, d] = segments[7].to_be_bytes();
+        return public_v4(Ipv4Addr::new(a, b, c, d));
+    }
+    if first == 0x2002 {
+        let [a, b] = segments[1].to_be_bytes();
+        let [c, d] = segments[2].to_be_bytes();
+        return public_v4(Ipv4Addr::new(a, b, c, d));
+    }
     !(ip.is_unspecified()
         || ip.is_loopback()
         || ip.is_multicast()
@@ -452,6 +465,10 @@ mod tests {
             "http://[fe80::1]/",
             "http://[fd00::1]/",
             "http://[::ffff:127.0.0.1]/",
+            "http://[64:ff9b::7f00:1]/",
+            "http://[64:ff9b::a00:1]/",
+            "http://[2002:c0a8:101::1]/",
+            "http://[2002:7f00:1::1]/",
             "http://2130706433/",
             "http://utilisateur:secret@docs.exemple.fr/",
             "ftp://docs.exemple.fr/",
@@ -459,7 +476,13 @@ mod tests {
         ] {
             assert!(!allowed(&Url::parse(url).unwrap()), "{url}");
         }
-        for url in ["https://docs.exemple.fr/cr", "http://93.184.215.14/", "https://[2a00:1450:4007::1]/"] {
+        for url in [
+            "https://docs.exemple.fr/cr",
+            "http://93.184.215.14/",
+            "https://[2a00:1450:4007::1]/",
+            "http://[64:ff9b::5db8:d70e]/",
+            "http://[2002:5db8:d70e::1]/",
+        ] {
             assert!(allowed(&Url::parse(url).unwrap()), "{url}");
         }
     }

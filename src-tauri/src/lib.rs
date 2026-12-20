@@ -136,8 +136,14 @@ async fn send_message(
     thread_root: Option<String>,
     body: String,
     mentions: Option<OutgoingMentions>,
+    link_previews: Option<Vec<matrix::previews::OutgoingPreview>>,
 ) -> Result<(), String> {
-    service.inner().clone().send_message(room_id, thread_root, body, mentions).await.map_err(fail)
+    service
+        .inner()
+        .clone()
+        .send_message(room_id, thread_root, body, mentions, link_previews.unwrap_or_default())
+        .await
+        .map_err(fail)
 }
 
 #[tauri::command]

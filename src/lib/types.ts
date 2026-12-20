@@ -115,6 +115,14 @@ export interface RoomsUpdate {
 }
 
 /** Une personne qui a réagi à un message. */
+/** Aperçu d’un lien écrit dans la zone de saisie, lu par le moteur (#16, lot 4). */
+export interface PagePreview {
+  url: string;
+  title: string | null;
+  description: string | null;
+  image: string | null;
+}
+
 /** Aperçu d’un lien du message, préparé par l’expéditeur (#16, MSC4095). */
 export interface LinkPreview {
   url: string;
@@ -488,7 +496,15 @@ export interface Backend {
   timelineClose(roomId: string, threadRoot: string | null): Promise<void>;
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
   /** `body` est du Markdown ; avec des mentions, il porte leurs liens et `mentions` le texte brut. */
-  sendMessage(roomId: string, threadRoot: string | null, body: string, mentions?: OutgoingMentions | null): Promise<void>;
+  sendMessage(
+    roomId: string,
+    threadRoot: string | null,
+    body: string,
+    mentions?: OutgoingMentions | null,
+    linkPreviews?: PagePreview[] | null,
+  ): Promise<void>;
+  /** Aperçu d’un lien écrit dans la zone de saisie (#16) : la page lue par le moteur. */
+  linkPreview(url: string): Promise<PagePreview | null>;
   toggleReaction(roomId: string, threadRoot: string | null, eventId: string, key: string): Promise<void>;
   /** Remplace le texte d’un de ses messages (Markdown), cherché dans le canal ou le fil `threadRoot`. */
   editMessage(

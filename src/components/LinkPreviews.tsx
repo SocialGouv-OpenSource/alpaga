@@ -5,10 +5,10 @@
 
 import { useState } from "react";
 import { linkDestination, openExternal } from "../lib/links";
-import { previewSrc } from "../lib/store";
+import { previewSrc, removeComposerPreview, useStore } from "../lib/store";
 import { suiteLink } from "../lib/suite";
 import type { LinkPreview } from "../lib/types";
-import { IconExternal } from "./icons";
+import { IconClose, IconExternal } from "./icons";
 
 export function LinkPreviews({ eventId, previews }: { eventId: string | null; previews?: LinkPreview[] }) {
   // Le rang de chaque aperçu dans le message : celui que le moteur connaît.
@@ -65,5 +65,46 @@ function PreviewImage({ src }: { src?: string }) {
       style={{ width: 36, height: 36, objectFit: "cover", borderRadius: 6, flexShrink: 0 }}
       onError={() => setBroken(true)}
     />
+  );
+}
+
+/**
+ * L’aperçu que la zone de saisie joindra au message (#16, lot 4) : la page du premier lien
+ * écrit, lue par le moteur. « Retirer l’aperçu » l’enlève, et ce lien n’en aura plus dans
+ * cette zone de saisie. Le réglage « Aperçus de liens » (Apparence) coupe tout.
+ */
+export function ComposerPreview({ draftKey, onRemoved }: { draftKey: string; onRemoved: () => void }) {
+  const preview = useStore((s) => s.composerPreviews[draftKey]);
+  if (!preview) return null;
+  const site = linkDestination(preview.url) ?? preview.url;
+  const title = preview.title ?? site;
+  return (
+    <div className="link-cards" aria-label="Aperçu joint au message">
+      <div className="link-card">
+        <div className="link-card-text">
+          <div className="link-card-title ellipsis">
+            <bdi>{title}</bdi>
+          </div>
+          {preview.description && (
+            <div className="link-card-sub ellipsis">
+              <bdi>{preview.description}</bdi>
+            </div>
+          )}
+          <div className="link-card-sub ellipsis">{site}</div>
+        </div>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={`Retirer l’aperçu de ${site}`}
+          title="Retirer l’aperçu"
+          onClick={() => {
+            removeComposerPreview(draftKey);
+            onRemoved();
+          }}
+        >
+          <IconClose size={16} />
+        </button>
+      </div>
+    </div>
   );
 }

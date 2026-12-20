@@ -47,6 +47,49 @@ fn image(item: &Value) -> Option<MediaSource> {
     uri.validate().is_ok().then_some(MediaSource::Plain(uri))
 }
 
+/// Aperçu préparé par la zone de saisie (#16, lot 4), à joindre au message.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingPreview {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+}
+
+/// Le champ MSC4095 du contenu à envoyer : seuls les aperçus d'un lien web
+/// écrit dans le message, aux textes bornés comme à la réception ; rien s'il
+/// n'en reste aucun.
+pub(super) fn outgoing(previews: &[OutgoingPreview], body: &str) -> Option<serde_json::Map<String, Value>> {
+    let list: Vec<Value> = previews
+        .iter()
+        .filter(|p| (p.url.starts_with("https://") || p.url.starts_with("http://")) && p.url.len() <= MAX_URL)
+        .filter(|p| body.contains(p.url.as_str()))
+        .filter_map(|p| {
+            let title = p.title.as_deref().and_then(|t| line(t, MAX_TITLE));
+            let description = p.description.as_deref().and_then(|d| line(d, MAX_DESCRIPTION));
+            if title.is_none() && description.is_none() {
+                return None;
+            }
+            let mut item = serde_json::Map::new();
+            item.insert("matched_url".into(), Value::from(p.url.clone()));
+            if let Some(title) = title {
+                item.insert("og:title".into(), Value::from(title));
+            }
+            if let Some(description) = description {
+                item.insert("og:description".into(), Value::from(description));
+            }
+            Some(Value::Object(item))
+        })
+        .take(MAX_PREVIEWS)
+        .collect();
+    if list.is_empty() {
+        return None;
+    }
+    let mut extra = serde_json::Map::new();
+    extra.insert(FIELD.into(), Value::Array(list));
+    Some(extra)
+}
+
 fn found(content: &Value, body: &str) -> Vec<(LinkPreview, Option<MediaSource>)> {
     let Some(list) = content.get(FIELD).and_then(Value::as_array) else { return Vec::new() };
     let mut previews: Vec<(LinkPreview, Option<MediaSource>)> = Vec::new();
@@ -73,7 +116,12 @@ fn found(content: &Value, body: &str) -> Vec<(LinkPreview, Option<MediaSource>)>
 /// Un texte de l'aperçu : une seule ligne, sans caractères de contrôle, coupé
 /// à `max` caractères ; rien s'il est vide.
 fn text(item: &Value, key: &str, max: usize) -> Option<String> {
-    let raw = item.get(key)?.as_str()?;
+    line(item.get(key)?.as_str()?, max)
+}
+
+/// Une seule ligne, sans caractères de contrôle, coupée à `max` caractères ;
+/// rien si elle est vide.
+fn line(raw: &str, max: usize) -> Option<String> {
     let clean: String = raw
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -158,6 +206,33 @@ mod tests {
         let title = link_previews(&content, BODY).remove(0).title.unwrap();
         assert!(title.starts_with("Titre sur deux lignes x"), "{title}");
         assert_eq!(title.chars().count(), MAX_TITLE + 1, "coupé, avec « … »");
+    }
+
+    #[test]
+    fn apercus_envoyes_relus_comme_a_la_reception() {
+        let previews = [
+            OutgoingPreview {
+                url: "https://docs.exemple.fr/cr-jeudi".into(),
+                title: Some("Compte rendu\nde jeudi".into()),
+                description: None,
+            },
+            OutgoingPreview {
+                url: "https://ailleurs.exemple/".into(),
+                title: Some("Absent du message".into()),
+                description: None,
+            },
+        ];
+        let content = Value::Object(outgoing(&previews, BODY).expect("un aperçu"));
+        assert_eq!(
+            link_previews(&content, BODY),
+            vec![LinkPreview {
+                url: "https://docs.exemple.fr/cr-jeudi".into(),
+                title: Some("Compte rendu de jeudi".into()),
+                description: None,
+                image: false,
+            }]
+        );
+        assert!(outgoing(&previews[1..], BODY).is_none());
     }
 
     #[test]

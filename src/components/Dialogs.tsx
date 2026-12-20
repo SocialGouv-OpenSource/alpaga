@@ -50,6 +50,7 @@ import {
   selectTeam,
   sendTestNotification,
   setEmoticons,
+  setLinkPreviews,
   setNotifyMode,
   setRoomMentionIgnored,
   setPinned,
@@ -1134,6 +1135,7 @@ const THEMES: { id: ThemeChoice; name: string }[] = [
 export function AppearanceDialog() {
   const [choice, setChoice] = useState(themeChoice);
   const emoticons = useStore((s) => s.emoticons);
+  const linkPreviews = useStore((s) => s.linkPreviews);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1174,6 +1176,16 @@ export function AppearanceDialog() {
                 <kbd>:)</kbd> devient 🙂 dès l’espace qui suit. De même <kbd>:(</kbd> <kbd>;)</kbd> <kbd>:D</kbd>{" "}
                 <kbd>:P</kbd> <kbd>8)</kbd> <kbd>{"<3"}</kbd> et <kbd>:'(</kbd>. Pour garder le texte tapé, effacez juste
                 après.
+              </span>
+            </span>
+          </label>
+          <label className={`choice${linkPreviews ? " on" : ""}`}>
+            <input type="checkbox" checked={linkPreviews} onChange={(e) => setLinkPreviews(e.target.checked)} />
+            <span>
+              <span className="choice-title">Aperçus de liens</span>
+              <span className="choice-desc">
+                Quand vous écrivez un lien, Alpaga lit la page pour joindre son titre et sa description au message.
+                Les destinataires voient l’aperçu sans contacter le site. Coupés, Alpaga ne lit aucune page.
               </span>
             </span>
           </label>

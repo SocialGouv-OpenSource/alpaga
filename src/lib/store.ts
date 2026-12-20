@@ -6,7 +6,7 @@ import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
 import { errorText, fold, frenchList, needsIsolation, stripReplyFallback } from "./format";
-import { isTauri, openExternal } from "./links";
+import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
 import { createTauriBackend } from "./tauri";
@@ -22,11 +22,12 @@ import type {
   Members,
   Message,
   NewChannel,
-  Person,
   NotificationPrefs,
   NotifyMode,
+  PagePreview,
   ParticipatedThread,
   ParticipatedUpdate,
+  Person,
   PinsUpdate,
   Placement,
   RoomRights,
@@ -243,6 +244,13 @@ export interface State {
   threadsFilter: ThreadsFilter;
   /** Raccourcis comme « :) » transformés en emoji pendant la saisie (#258). */
   emoticons: boolean;
+  /**
+   * « Aperçus de liens » (#16) : la zone de saisie fait lire au moteur la page d’un lien écrit,
+   * pour joindre son titre et sa description au message. Coupé, Alpaga ne contacte aucun site.
+   */
+  linkPreviews: boolean;
+  /** Aperçu proposé dans chaque zone de saisie (clé du brouillon), avant l’envoi. */
+  composerPreviews: Record<string, PagePreview>;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
 }
@@ -255,6 +263,7 @@ const LEGACY_SAVED_KEY = "alpaga.saved";
 const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 const EMOTICONS_KEY = "alpaga.emoticons";
+const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -396,6 +405,8 @@ let state: State = {
   participatedLoading: false,
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
   emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
+  linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
+  composerPreviews: {},
   threadsRead: {},
 };
 
@@ -585,6 +596,57 @@ export function setThreadsFilter(threadsFilter: ThreadsFilter) {
 export function setEmoticons(emoticons: boolean) {
   setState({ emoticons });
   persist(EMOTICONS_KEY, emoticons);
+}
+
+/** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */
+export function setLinkPreviews(linkPreviews: boolean) {
+  setState(linkPreviews ? { linkPreviews } : { linkPreviews, composerPreviews: {} });
+  persist(LINK_PREVIEWS_KEY, linkPreviews);
+}
+
+// ------------------------------------------------------- aperçus de liens (#16)
+
+/** Délai après la dernière frappe avant de lire la page d’un lien. */
+const PREVIEW_DELAY = 800;
+const previewTimers = new Map<string, number>();
+/** Lien dont l’aperçu a été retiré, par zone de saisie : il n’est pas reproposé. */
+const previewsRemoved = new Map<string, string>();
+
+/** Après une frappe : propose l’aperçu du premier lien, s’il a changé. */
+function schedulePreview(key: string, text: string) {
+  window.clearTimeout(previewTimers.get(key));
+  const url = state.linkPreviews ? firstLink(text) : null;
+  const current = state.composerPreviews[key];
+  if (current && current.url !== url) dropPreview(key);
+  if (!url || current?.url === url || previewsRemoved.get(key) === url) return;
+  previewTimers.set(
+    key,
+    window.setTimeout(() => {
+      previewTimers.delete(key);
+      backend.linkPreview(url).then(
+        (preview) => {
+          // Le texte a pu changer pendant la lecture de la page.
+          if (!preview || !state.linkPreviews || firstLink(state.drafts[key] ?? "") !== url) return;
+          setState((s) => ({ composerPreviews: { ...s.composerPreviews, [key]: preview } }));
+        },
+        () => {},
+      );
+    }, PREVIEW_DELAY),
+  );
+}
+
+function dropPreview(key: string) {
+  setState((s) => {
+    const { [key]: _gone, ...rest } = s.composerPreviews;
+    return { composerPreviews: rest };
+  });
+}
+
+/** « Retirer l’aperçu » : ce lien n’en aura plus dans cette zone de saisie. */
+export function removeComposerPreview(key: string) {
+  const preview = state.composerPreviews[key];
+  if (preview) previewsRemoved.set(key, preview.url);
+  dropPreview(key);
 }
 
 /**
@@ -1167,6 +1229,7 @@ export function toggleSection(id: string) {
 export function setDraft(key: string, value: string) {
   setState((s) => ({ drafts: { ...s.drafts, [key]: value } }));
   keepDraft(key);
+  schedulePreview(key, value);
 }
 
 // -------------------------------------------------------------- brouillons
@@ -1262,6 +1325,10 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   const files = (state.composerFiles[key] ?? []).some((f) => f.state === "ready");
   if (!text && !files) return;
   const refs = state.mentionRefs[key] ?? [];
+  // L’aperçu proposé part avec le message, si son lien y est encore (#16).
+  const preview = state.composerPreviews[key];
+  const previews = preview && text.includes(preview.url) ? [preview] : null;
+  previewsRemoved.delete(key);
   setDraft(key, "");
   setMentionRefs(key, []);
   // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
@@ -1269,7 +1336,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   if (!text) return;
   const { markdown, mentions } = withMentions(text, refs);
   try {
-    await backend.sendMessage(roomId, threadRoot, markdown, mentions);
+    await backend.sendMessage(roomId, threadRoot, markdown, mentions, previews);
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
