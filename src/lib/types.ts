@@ -479,6 +479,8 @@ export interface BackendEvents {
   uploadProgress(progress: UploadProgress): void;
   /** La synchronisation marche (`true`) ou est en panne (#563). */
   syncStatus(online: boolean): void;
+  /** Bureau (#700) : la synchronisation repart après la veille ou un changement de réseau ; `null` une fois à jour. */
+  syncResuming(reason: SyncResuming | null): void;
   /** Qui écrit dans un canal ouvert (#605), sans l’utilisateur. */
   typing(update: TypingUpdate): void;
 }
@@ -738,3 +740,6 @@ export interface Draft {
   /** Le même en HTML, où chaque mention choisie est un lien matrix.to ; null sans mention. */
   html: string | null;
 }
+
+/** Pourquoi la synchronisation repart, au bureau (#700). */
+export type SyncResuming = "veille" | "reseau";

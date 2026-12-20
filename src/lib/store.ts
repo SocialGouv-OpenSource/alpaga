@@ -40,6 +40,7 @@ import type {
   Section,
   SendOutcome,
   SessionState,
+  SyncResuming,
   Team,
   ThreadInfo,
   TimelineFocus,
@@ -269,6 +270,8 @@ export interface State {
   doNotDisturb: DoNotDisturb | null;
   /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563) : un bandeau le dit. */
   syncDown: boolean;
+  /** Bureau (#700) : mise à jour après la veille ou un changement de réseau, jusqu’à la réponse du serveur. */
+  syncResuming: SyncResuming | null;
   /** Phrase dite aux lecteurs d’écran sans rien afficher : voir `announce`. */
   spoken: string | null;
   /** Panneau de recherche du bureau, et onglet Rechercher du téléphone. */
@@ -485,6 +488,7 @@ let state: State = {
   membersVersion: 0,
   toast: null,
   syncDown: false,
+  syncResuming: null,
   doNotDisturb: null,
   spoken: null,
   search: NO_FILTERS,
@@ -1177,6 +1181,7 @@ async function bind() {
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
+    syncResuming: (syncResuming) => setState({ syncResuming }),
     typing: ({ roomId, names }) => setState((s) => ({ typing: { ...s.typing, [roomId]: names } })),
   });
 }

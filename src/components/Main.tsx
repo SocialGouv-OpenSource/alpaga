@@ -62,6 +62,7 @@ import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, s
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
   const syncDown = useStore((s) => s.syncDown);
+  const resuming = useStore((s) => s.syncResuming);
   // Synchronisation en panne (#563) : sans bandeau, rien ne disait que les messages n’arrivaient plus.
   // La zone d’annonce reste en place, vide quand tout va bien : une zone insérée déjà remplie
   // n’est pas toujours lue par les lecteurs d’écran.
@@ -72,6 +73,14 @@ function SessionBanner() {
           <IconAlert />
           <span style={{ flex: 1 }}>
             Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.
+          </span>
+        </div>
+      )}
+      {/* Sortie de veille, nouveau réseau (#700) : sans ce bandeau, la liste figée avait l’air à jour. */}
+      {resuming && !syncDown && (
+        <div className="banner">
+          <span style={{ flex: 1 }}>
+            {resuming === "veille" ? "Sortie de veille" : "Nouveau réseau"} : mise à jour des messages…
           </span>
         </div>
       )}

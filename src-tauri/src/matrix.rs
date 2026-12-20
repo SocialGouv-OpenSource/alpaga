@@ -159,6 +159,8 @@ mod threads_tests;
 mod unread_tests;
 pub(crate) mod uploads;
 mod videos;
+#[cfg(desktop)]
+mod wake;
 
 pub use host::Host;
 #[cfg(windows)]
@@ -785,7 +787,8 @@ impl MatrixService {
         let refresh = self.rooms_refresh.clone();
         // Abonnée avant la liste des salons : aucun compte de la pastille ne se perd.
         let badge_counts = self.badge.subscribe();
-        let tasks = vec![
+        #[cfg_attr(not(all(desktop, not(test))), allow(unused_mut))]
+        let mut tasks = vec![
             tauri::async_runtime::spawn(self.clone().badge_task(badge_counts)),
             tauri::async_runtime::spawn(self.clone().rooms_task(
                 client.clone(),
@@ -802,6 +805,10 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
         ];
+        // Bureau : sortie de veille et changement de réseau (#700). Pas dans les
+        // essais, où l'horloge et le réseau sont ceux de la machine.
+        #[cfg(all(desktop, not(test)))]
+        tasks.push(tauri::async_runtime::spawn(self.clone().wake_task(sync.clone())));
         // La surveillance du jeton part une fois la session rangée, verrou tenu :
         // un refus déjà reçu lance aussitôt `teardown`, qui doit trouver la
         // session à fermer. Sinon elle continuerait en arrière-plan.
