@@ -195,6 +195,17 @@ async fn room_files(service: Service<'_>, room_id: String, more: bool) -> Result
     service.inner().clone().room_files(room_id, more).await.map_err(fail)
 }
 
+/// « /me » (#742) : une action, à la troisième personne.
+#[tauri::command]
+async fn send_emote(
+    service: Service<'_>,
+    room_id: String,
+    thread_root: Option<String>,
+    body: String,
+) -> Result<(), String> {
+    service.inner().clone().send_emote(room_id, thread_root, body).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn send_message(
     service: Service<'_>,
@@ -762,6 +773,7 @@ pub fn run() {
             timeline_focus,
             timeline_paginate_forward,
             send_message,
+            send_emote,
             room_files,
             forward_message,
             poll_vote,
