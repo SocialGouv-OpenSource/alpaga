@@ -12,6 +12,36 @@ use url::Url;
 
 use super::URL_SCHEME;
 
+/// Le lien qui ouvre un salon, porté par une bannière sous Windows (#683,
+/// `toast.rs`) : `fr.gouv.social.alpaga://salon?id=%21abc%3Aserveur`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn room_link(room_id: &str) -> String {
+    let mut url = Url::parse(&format!("{URL_SCHEME}://salon")).expect("adresse d'Alpaga valide");
+    url.query_pairs_mut().append_pair("id", room_id);
+    url.to_string()
+}
+
+/// Le lien qui ramène seulement Alpaga au premier plan : la bannière d'essai
+/// sous Windows (#683). Le greffon deep-link montre la fenêtre à chaque lien.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn app_link() -> String {
+    format!("{URL_SCHEME}://ouvrir")
+}
+
+/// Un lien de [`app_link`] : rien d'autre à faire que montrer la fenêtre.
+pub(crate) fn is_app_link(url: &Url) -> bool {
+    url.scheme() == URL_SCHEME && url.host_str() == Some("ouvrir")
+}
+
+/// Le salon d'un lien de [`room_link`], s'il en est un. N'importe quelle page
+/// peut ouvrir ce lien : il ne fait qu'ouvrir un salon déjà connu.
+pub(crate) fn room_of_link(url: &Url) -> Option<String> {
+    if url.scheme() != URL_SCHEME || url.host_str() != Some("salon") {
+        return None;
+    }
+    url.query_pairs().find(|(key, _)| key == "id").map(|(_, value)| value.into_owned())
+}
+
 /// Ce que vaut un lien ouvert par le système.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Link {
@@ -43,6 +73,20 @@ pub(super) fn check(url: &Url, pending: Option<&str>) -> Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Le lien d'un salon (#683) se relit ; le retour de connexion n'en est pas un.
+    #[test]
+    fn le_lien_d_un_salon_se_relit() {
+        let link = room_link("!abc:agent.tchap.gouv.fr");
+        assert_eq!(link, "fr.gouv.social.alpaga://salon?id=%21abc%3Aagent.tchap.gouv.fr");
+        assert_eq!(room_of_link(&Url::parse(&link).unwrap()).as_deref(), Some("!abc:agent.tchap.gouv.fr"));
+        assert_eq!(room_of_link(&Url::parse("fr.gouv.social.alpaga://sso?state=x").unwrap()), None);
+        assert_eq!(room_of_link(&Url::parse("https://salon?id=!abc:x").unwrap()), None);
+        assert_eq!(check(&Url::parse(&link).unwrap(), None), Link::OtherHost);
+        // La bannière d'essai ramène seulement Alpaga.
+        assert!(is_app_link(&Url::parse(&app_link()).unwrap()));
+        assert!(!is_app_link(&Url::parse(&link).unwrap()));
+    }
 
     /// Un code comme ceux de `storage::random_hex(16)`.
     const CODE: &str = "0123456789abcdef0123456789abcdef";

@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { takeCameraPhotos } from "../mobile/camera";
+import { IS_MOBILE } from "../mobile/platform";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
@@ -41,6 +42,7 @@ import type {
   SessionState,
   Team,
   ThreadInfo,
+  TimelineFocus,
   TimelineUpdate,
   VerificationUpdate,
 } from "./types";
@@ -99,6 +101,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Accueil du premier lancement (#676), qu’on retrouve dans le menu du compte. */
+  | "welcome"
   /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
   | "forward-message"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
@@ -184,6 +188,8 @@ export interface TimelineState {
   error?: string;
   /** Canal : premier message après la dernière position lue, s'il est chargé (#358, #366). */
   readMarker?: string | null;
+  /** Canal ouvert sur un message (#614) : les nouveaux messages n’y arrivent pas. */
+  focus?: TimelineFocus | null;
 }
 
 /** Messages épinglés d’un canal et droit d’en épingler. */
@@ -251,6 +257,8 @@ export interface State {
   /** Membres mentionnables par canal, lus à la première « @ ». */
   mentionable: Record<string, Mentionable>;
   saved: SavedMessage[];
+  /** Mentions récentes (#629) : le journal de l’appareil, avec ce qui n’est pas chargé. */
+  mentionLog: SavedMessage[];
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
   verification: VerificationUpdate | null;
@@ -288,6 +296,13 @@ export interface State {
    * pour joindre son titre et sa description au message. Coupé, Alpaga ne contacte aucun site.
    */
   linkPreviews: boolean;
+  /** « Regrouper les non-lus en tête » (#649) : une section « Non lus » sous les Favoris. */
+  unreadFirst: boolean;
+  /**
+   * Canal ouvert alors qu’il était non lu (#649) : il reste dans « Non lus » jusqu’à ce qu’on en
+   * ouvre un autre, pour que sa ligne ne saute pas pendant qu’on le lit.
+   */
+  unreadKept: string | null;
   /**
    * « Signaler quand j’écris » (#605) : la zone de saisie envoie `m.typing`, comme Tchap.
    * Coupé, rien ne part ; qui écrit chez les autres s’affiche toujours.
@@ -331,6 +346,7 @@ const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
+const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
 const TEST_VERSIONS_KEY = "alpaga.testVersions";
 
@@ -463,6 +479,7 @@ let state: State = {
   mentionRefs: {},
   mentionable: {},
   saved: [],
+  mentionLog: [],
   showRecovery: false,
   verification: null,
   membersVersion: 0,
@@ -479,6 +496,8 @@ let state: State = {
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
   emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
+  unreadFirst: load<boolean>(UNREAD_FIRST_KEY, false) === true,
+  unreadKept: null,
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
   removedPreviews: {},
@@ -671,9 +690,18 @@ export function setThreadsFilter(threadsFilter: ThreadsFilter) {
   persist(THREADS_FILTER_KEY, threadsFilter);
 }
 
+/** Diagnostic des notifications push (#681) : les abonnements du compte. */
+export const loadPushers = () => backend.pushers();
+
 export function setEmoticons(emoticons: boolean) {
   setState({ emoticons });
   persist(EMOTICONS_KEY, emoticons);
+}
+
+/** « Regrouper les non-lus en tête » (#649), propre à l’appareil. */
+export function setUnreadFirst(unreadFirst: boolean) {
+  setState({ unreadFirst });
+  persist(UNREAD_FIRST_KEY, unreadFirst);
 }
 
 /** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */
@@ -880,7 +908,9 @@ export function onSession(session: SessionState) {
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
+  if (session.kind === "ready") loadMentionLog();
   if (session.kind === "ready") loadDoNotDisturb();
+  if (session.kind === "ready") maybeWelcome();
   if (session.kind === "loggedOut") {
     forgetAccount();
     // Ce que l'interface garde sur le disque pour le compte : sections repliées,
@@ -892,6 +922,22 @@ export function onSession(session: SessionState) {
     }
     setState(emptyAccount());
   }
+}
+
+/** L’accueil du premier lancement a été montré (#676) : il ne revient pas. */
+const WELCOME_KEY = "alpaga.welcomeSeen";
+
+/**
+ * Premier lancement (#676) : l’accueil, une fois, dans l’app (jamais dans la démo, ni sur le
+ * téléphone pour l’instant), une fois la session vérifiée et rien d’autre à l’écran. Il est
+ * noté vu dès qu’il s’ouvre : Échap ou un clic à côté ne le font pas revenir.
+ */
+function maybeWelcome() {
+  const s = state;
+  if (backend.mode !== "tauri" || IS_MOBILE || load(WELCOME_KEY, false)) return;
+  if (s.session.kind !== "ready" || !s.session.verified || s.session.keysMissing || s.showRecovery || s.modal) return;
+  persist(WELCOME_KEY, true);
+  openModal("welcome");
 }
 
 /**
@@ -933,6 +979,7 @@ function emptyAccount(): Partial<State> {
     mentionRefs: {},
     mentionable: {},
     saved: [],
+    mentionLog: [],
     showRecovery: false,
     verification: null,
     seenThreads: {},
@@ -1071,7 +1118,13 @@ function onTimeline(update: TimelineUpdate) {
   setState((s) => ({
     timelines: {
       ...s.timelines,
-      [key]: { items: update.items, atStart: update.atStart, loading: false, readMarker: update.readMarker ?? null },
+      [key]: {
+        items: update.items,
+        atStart: update.atStart,
+        loading: false,
+        readMarker: update.readMarker ?? null,
+        focus: update.focus ?? null,
+      },
     },
     seenThreads: update.threadRoot ? s.seenThreads : seenThreadsAfter(s.seenThreads, update.roomId, update.items),
   }));
@@ -1120,6 +1173,7 @@ async function bind() {
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
+    recentMentions: (mentionLog) => setState({ mentionLog }),
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
@@ -1351,6 +1405,8 @@ export async function openChannel(roomId: string, byUser = false) {
     modal: null,
     lastChannel: { ...st.lastChannel, [teamId]: roomId },
     rhs: staleThread ? null : st.rhs,
+    // « Non lus » (#649) : le canal ouvert y reste le temps de la lecture ; le précédent rejoint sa section.
+    unreadKept: channel && (channel.unread || channel.mentions > 0) ? roomId : st.unreadKept === roomId ? roomId : null,
   }));
   // Quitter un canal : le moteur avance sa position lue (#366). La démo fait de même.
   if (previous && previous !== roomId) {
@@ -1542,6 +1598,8 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   const key = tlKey(roomId, threadRoot);
   const files = (state.composerFiles[key] ?? []).some((f) => f.state === "ready");
   if (!text && !files) return;
+  // Canal ouvert sur un ancien message (#614) : le message envoyé se verra au direct.
+  if (!threadRoot && state.timelines[key]?.focus) void backToLive(roomId);
   const refs = state.mentionRefs[key] ?? [];
   // L’aperçu proposé part avec le message, si son lien y est encore (#16).
   const preview = state.composerPreviews[key];
@@ -2020,6 +2078,72 @@ export async function confirmDelete(): Promise<string | null> {
 
 /** Chargements d'historique en cours : un second appel attend la fin du premier. */
 const paginating = new Map<string, Promise<void>>();
+// ---------------------------------------------------------------- aller au message (#614)
+
+/**
+ * Ouvre le canal (ou le fil) sur un message : résultat de recherche, lien, citation d’une
+ * réponse. Déjà chargé, il est montré tout de suite ; sinon, au bureau, le moteur ouvre le canal
+ * centré sur lui, et « Aller aux messages récents » ramène au direct.
+ */
+export async function goToMessage(roomId: string, eventId: string, threadRoot: string | null = null) {
+  if (threadRoot) await openThread(roomId, threadRoot);
+  else if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true);
+  const key = tlKey(roomId, threadRoot);
+  const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
+  // Le téléphone n’a pas encore de quoi revenir au direct : il garde le canal tel quel.
+  if (!loaded && !threadRoot && !IS_MOBILE) {
+    try {
+      await backend.timelineFocus(roomId, eventId);
+    } catch (e) {
+      notify(`Message introuvable : ${errorText(e)}`);
+      return;
+    }
+  }
+  showMessage(eventId);
+}
+
+/** Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à venir. */
+function showMessage(eventId: string) {
+  let tries = 0;
+  const look = () => {
+    const el = document.querySelector<HTMLElement>(`.msg[data-event-id="${CSS.escape(eventId)}"]`);
+    if (el) {
+      el.scrollIntoView({ block: "center" });
+      // Le focus va au message (RGAA 12.8) : la liste au clavier en fait le message choisi
+      // (tabindex 0, `messagelist.ts`), et ↑/↓ repartent de lui.
+      el.focus({ preventScroll: true });
+      el.classList.add("found");
+      window.setTimeout(() => el.classList.remove("found"), 2000);
+    } else if (++tries < 100) window.setTimeout(look, 50);
+  };
+  window.setTimeout(look, 50);
+}
+
+/** « Aller aux messages récents » : le canal ouvert sur un message revient au direct (#614). */
+export async function backToLive(roomId: string) {
+  const key = tlKey(roomId, null);
+  if (!state.timelines[key]?.focus) return;
+  setTimeline(key, { focus: null, loading: true });
+  try {
+    await backend.timelineClose(roomId, null);
+    await backend.timelineOpen(roomId, null);
+  } catch (e) {
+    setTimeline(key, { loading: false, error: errorText(e) });
+  }
+}
+
+/** Canal ouvert sur un message : les messages suivants, vers le dernier (#614). */
+export async function loadNewer(roomId: string) {
+  const key = tlKey(roomId, null);
+  const focus = state.timelines[key]?.focus;
+  if (!focus || focus.atEnd) return;
+  try {
+    await backend.timelinePaginateForward(roomId);
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
 export function loadOlder(roomId: string, threadRoot: string | null): Promise<void> {
   const key = tlKey(roomId, threadRoot);
   const running = paginating.get(key);
@@ -2081,7 +2205,19 @@ export function removeSaved(key: string) {
   writeSaved((target) => target.savedRemove(key));
 }
 
-/** Lit la liste de la session ouverte, une fois ; après un échec, nouvel essai au prochain changement d’état. */
+/** Le journal des mentions de l’appareil (#629), lu à l’ouverture de la session. */
+function loadMentionLog() {
+  const target = backend;
+  Promise.resolve()
+    .then(() => target.mentionsList())
+    .then(
+      (mentionLog) => {
+        if (target === backend) setState({ mentionLog });
+      },
+      (e) => console.warn("mentions récentes indisponibles\u00a0:", errorText(e)),
+    );
+}
+
 // ---------------------------------------------------------------- ne pas déranger (#645)
 
 let doNotDisturbEnd: number | undefined;
@@ -2127,6 +2263,7 @@ export async function stopDoNotDisturb() {
   }
 }
 
+/** Lit la liste de la session ouverte, une fois ; après un échec, nouvel essai au prochain changement d’état. */
 function loadSaved() {
   if (savedLoad !== "idle") return;
   savedLoad = "loading";
@@ -2899,7 +3036,9 @@ export function openPermalink(target: Permalink, href: string) {
   }
   const known = state.channels.find((c) => isPermalinkTo(c, target));
   if (known) {
-    void openChannel(known.id, true);
+    // Lien vers un message : le canal s'ouvre sur lui (#614).
+    if (target.eventId) void goToMessage(known.id, target.eventId);
+    else void openChannel(known.id, true);
     return;
   }
   // Un lien matrix.to vers un salon Tchap s’ouvre dans Tchap web, pas sur matrix.to.

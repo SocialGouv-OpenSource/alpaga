@@ -1,22 +1,30 @@
 # Vérifications du dépôt, sous Linux et sous macOS. Le dépôt est public : les runners
 # standard de GitHub Actions sont gratuits.
-# - À chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow ») :
+# - À chaque PR, dans la file de fusion, à chaque commit sur main et à la demande (onglet Actions, « Run workflow ») :
 #   `npm run verifier`, le même script qu'en local (outils/verifier.sh), coupé en parties
 #   parallèles : « Moteur », puis l'interface et les navigateurs, un job par navigateur. Le job
 #   « npm run verifier » en fait la synthèse. Sur une PR, une partie ne tourne que si la PR
 #   touche ce qu'elle vérifie. Sous Linux, clippy compile aussi le code propre à Linux, qu'il
 #   ne voit ni sur Mac ni sous Windows. Les captures de référence (#119) y sont comparées, sur
 #   une image épinglée (ubuntu-24.04, #418) ; le job « Navigateurs sur macOS » les saute.
+# - Partage des vérifications (#693) : la PR a le contrôle rapide pour son auteur (le moteur, et
+#   Chromium si l'interface change : sans WebKit ni clippy Windows) ; la file de fusion a le
+#   complet (WebKit, clippy Windows, Mac), qui seul protège main ; le push sur main ne refait pas
+#   le Linux déjà validé dans la file (même arbre) et ne garde que les jobs Mac. Le contrôle
+#   exigé s'appelle « npm run verifier » dans les trois cas.
 # - Les jobs macOS, « Code de l'iPhone » et « Navigateurs sur macOS », ne tournent pas sur les
 #   PR : ils ne bloquent aucune fusion, et l'organisation n'a que 5 places sur Mac (décision du
 #   14/12). Ils tournent sur main, où un commit plus récent annule ceux du précédent (#367), et
 #   à la demande, branches comprises (« Run workflow »). L'après-midi, GitHub manque de Mac
 #   arm64 : tous deux tournent donc sur un Mac Intel, un autre réservoir (#367, #417).
+# - « Code du Mac (clippy) » (#647) : le code propre au Mac. Pas sur les PR (les 5 places Mac) :
+#   dans la file de fusion, si l'entrée touche le moteur, sur main et à la demande. Il compte
+#   dans la synthèse « npm run verifier » : une erreur arrête la fusion dans la file.
 # - « Code de Windows » : clippy pour le code propre à Windows, sur un runner Windows (#374).
-#   Sur une PR, seulement hors brouillon, et si elle touche le moteur.
+#   Dans la file de fusion, si l'entrée touche le moteur, et à la demande. Il compte dans la
+#   synthèse « npm run verifier ».
 # - « Android (Kotlin) » : le Kotlin d'Android, compilé dans un APK de débogage (#455). Sur une
-#   PR, brouillons compris, et sur main, seulement si le projet Android change ; à la demande,
-#   toujours. Il compte dans la synthèse « npm run verifier ».
+#   PR et dans la file, seulement si le projet Android change ; à la demande, toujours. Il compte dans la synthèse « npm run verifier ».
 # - « iPhone (réglages) » : la syntaxe des réglages du projet de l'iPhone (Info.plist, droits,
 #   project.yml, catalogues d'images), lue sous Linux, sans Mac (#455), dans les mêmes conditions
 #   qu'Android. Il compte aussi dans la synthèse. Le build reste sur Mac, sur main et à la demande.
@@ -38,6 +46,11 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # La file de fusion (#634) : GitHub y refait les vérifications sur main plus la PR (et les PR
+  # devant elle dans la file) avant de fusionner, pour arrêter deux PR vertes chacune de son
+  # côté mais cassées ensemble. Le job « npm run verifier » est exigé là aussi.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
   schedule:
     # Lundi à 6 h 23 UTC (7 h 23 à Paris l'hiver), hors de l'affluence des heures rondes.
@@ -89,8 +102,10 @@ jobs:
     # Aussi sur un brouillon, où l'équipe itère : seules les parties utiles de npm run verifier
     # y tournent. « Code de Windows » saute les brouillons par sa propre condition, et les jobs
     # macOS ne tournent pas sur les PR. Sur main aussi, pour « Android (Kotlin) » seulement : le
-    # commit de fusion d'une PR a main pour premier parent, et leur différence est la PR.
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    # commit de fusion d'une PR a main pour premier parent, et leur différence est la PR. Il en va
+    # de même dans la file de fusion : le commit de chaque entrée a pour premier parent celui de
+    # l'entrée précédente, ou main.
+    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -175,6 +190,50 @@ jobs:
       - name: clippy pour l'iPhone, avertissements refusés
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --all-targets --locked -- -D warnings
 
+  # Le code réservé au Mac (`cfg(target_os = "macos")` : le menu, les réglages du bureau Mac) ne
+  # se compile ni sous Linux, ni sous Windows, ni pour l'iPhone : clippy le vérifie ici, sur un
+  # runner macOS (#647). Pas sur les PR, pour ne pas prendre les 5 places Mac de l'organisation
+  # (décision du 14/12) : dans la file de fusion (#634), si l'entrée touche le moteur, donc avant
+  # tout passage sur main, sur main et à la demande. Il compte dans « npm run verifier » : une
+  # erreur arrête la fusion dans la file. Mac Intel et cache de Rust relu seulement (comme
+  # « Code de l'iPhone »), pour la même raison (#367).
+  mac:
+    name: Code du Mac (clippy)
+    needs: changements
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
+      (github.event_name == 'merge_group' && needs.changements.outputs.moteur != 'false')) }}
+    concurrency:
+      group: ${{ github.workflow }}-mac-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    runs-on: macos-26-intel
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 45
+    env:
+      # Sans informations de débogage : compilation plus rapide, cache plus petit.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          components: clippy
+
+      # Seul un lancement sur main enregistre le cache ; les autres le relisent.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sans la CLI de Tauri, l'app se compile en mode développement : ni npm ni le build de
+      # Vite ne sont nécessaires.
+      - name: clippy pour le Mac, avertissements refusés
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
   # Le code réservé à Windows (`cfg(windows)` : notifications, et les dépendances du bureau sous
   # Windows, comme le gestionnaire d'identifiants du trousseau) ne se compile ni sous Linux ni
   # sur Mac : clippy le vérifie ici, sur un runner Windows (#374). Rien n'est construit ni signé.
@@ -184,8 +243,8 @@ jobs:
     name: Code de Windows (clippy)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
-      (!github.event.pull_request.draft && needs.changements.outputs.moteur != 'false')) }}
+      ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'merge_group' && needs.changements.outputs.moteur != 'false')) }}
     runs-on: windows-latest
     permissions:
       contents: read # la copie du dépôt
@@ -225,8 +284,8 @@ jobs:
     name: Moteur (Linux)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
-      needs.changements.outputs.moteur != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
+      (github.event_name != 'pull_request' || needs.changements.outputs.moteur != 'false') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -266,18 +325,13 @@ jobs:
     name: ${{ matrix.nom }}
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
-      needs.changements.outputs.interface != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
+      (github.event_name != 'pull_request' || needs.changements.outputs.interface != 'false') }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - navigateur: chromium
-            parties: interface chromium
-            nom: Interface et Chromium (Linux)
-          - navigateur: webkit
-            parties: webkit
-            nom: WebKit (Linux)
+        # Sur une PR, Chromium seul : WebKit passe dans la file de fusion, avant main (#693).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"navigateur":"chromium","parties":"interface chromium","nom":"Interface et Chromium (Linux)"}]' || '[{"navigateur":"chromium","parties":"interface chromium","nom":"Interface et Chromium (Linux)"},{"navigateur":"webkit","parties":"webkit","nom":"WebKit (Linux)"}]') }}
     # Image épinglée : les captures de référence dépendent de ses polices (#418).
     runs-on: ubuntu-24.04
     permissions:
@@ -331,8 +385,8 @@ jobs:
     name: Android (Kotlin)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' ||
-      needs.changements.outputs.android != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
+      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.android != 'false') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -395,8 +449,8 @@ jobs:
     name: iPhone (réglages)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' ||
-      needs.changements.outputs.iphone != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
+      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.iphone != 'false') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -413,7 +467,7 @@ jobs:
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
   verifier:
     name: npm run verifier
-    needs: [moteur, navigateurs, android, iphone-reglages]
+    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -425,9 +479,11 @@ jobs:
           NAVIGATEURS: ${{ needs.navigateurs.result }}
           ANDROID: ${{ needs.android.result }}
           IPHONE: ${{ needs.iphone-reglages.result }}
+          MAC: ${{ needs.mac.result }}
+          WINDOWS: ${{ needs.windows.result }}
         run: |
-          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE"
-          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE"; do
+          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS"
+          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS"; do
             case "$resultat" in
               success | skipped) ;;
               *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;

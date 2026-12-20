@@ -4,7 +4,7 @@
 import { useMemo, type ReactNode } from "react";
 import { fold } from "../lib/format";
 import { DATES, indexLabel, roomGroups, senders, type Hit } from "../lib/search";
-import { getState, openChannel, openThread, useStore, type SearchFilters } from "../lib/store";
+import { getState, goToMessage, openChannel, openThread, useStore, type SearchFilters } from "../lib/store";
 import { IconAt, IconChevron, IconLock } from "./icons";
 import { channelName, isolated } from "./ui";
 
@@ -27,6 +27,11 @@ export function Marked({ text, query }: { text: string; query: string }) {
 
 /** Ouvre le canal ou le fil du résultat, puis fait défiler jusqu’au message et le surligne. */
 export function openHit({ roomId, threadRoot, m }: Hit) {
+  // Au bureau, le canal s'ouvre sur le message, même hors de ce qui est chargé (#614).
+  if (m.eventId) {
+    void goToMessage(roomId, m.eventId, threadRoot);
+    return;
+  }
   if (threadRoot) void openThread(roomId, threadRoot);
   else void openChannel(roomId, true);
   let tries = 0;

@@ -75,6 +75,33 @@ describe("searchHits", () => {
   });
 });
 
+describe("Mentions récentes (#629)", () => {
+  const journal = (key: string, ts: number, roomId = "!c:exemple.fr") => ({
+    key,
+    roomId,
+    threadRoot: null,
+    sender: "@lea:exemple.fr",
+    senderName: "Léa",
+    senderAvatar: null,
+    body: `@moi ${key}`,
+    ts,
+  });
+  const withLog = { ...state, mentionLog: [journal("$6", NOW - 3 * DAY), journal("$2", NOW - DAY, "!a:exemple.fr")] } as State;
+  const found = (f: Partial<typeof NO_FILTERS>) =>
+    searchHits(withLog, { ...NO_FILTERS, ...f }, 100, NOW).map((h) => h.m.eventId);
+
+  it("le journal de l'appareil complète les messages chargés, sans doublon", () => {
+    expect(found({ mentions: true })).toEqual(["$2", "$6", "$5"]);
+  });
+
+  it("les filtres valent aussi pour le journal, et il ne sert qu'aux mentions", () => {
+    expect(found({ mentions: true, room: "!c:exemple.fr" })).toEqual(["$6"]);
+    expect(found({ mentions: true, text: "migration" })).toEqual(["$2"]);
+    // Sans « Mentions de moi », seuls les messages chargés : pas « @moi $6 » du journal.
+    expect(found({ text: "moi" })).toEqual(["$3"]);
+  });
+});
+
 describe("libellés", () => {
   it("compte les messages trouvés, ou dit quoi taper", () => {
     expect(countLabel(NO_FILTERS, 0)).toBe("Tapez au moins deux caractères");
