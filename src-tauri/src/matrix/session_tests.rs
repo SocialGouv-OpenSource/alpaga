@@ -149,6 +149,18 @@ impl Bench {
         Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root }
     }
 
+    /// Fermeture de l'app (#703) : le moteur s'arrête sans se déconnecter.
+    pub(super) async fn close_app(&self) {
+        self.service.close_for_relaunch().await;
+    }
+
+    /// Relance de l'app (#703) : un nouveau moteur sur les mêmes données et la
+    /// même session du trousseau. Il reste à la reprendre (`restore`).
+    pub(super) fn reopen_app(&mut self) {
+        let host = FakeHost { root: self.root.clone(), seen: self.seen.clone() };
+        self.service = Arc::new(MatrixService::with_host(Box::new(host), None));
+    }
+
     /// Dossier des bases locales, comme dans l'app.
     fn stores_dir(&self) -> PathBuf {
         self.root.join("stores")
