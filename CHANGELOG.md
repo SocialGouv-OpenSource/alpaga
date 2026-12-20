@@ -13,6 +13,14 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.9 — 20 décembre 2026
+
+Testeurs Windows : à partir de cette version, les mises à jour automatiques s’installent sans échec. Jusqu’à la 0.4.8, l’installateur pouvait renoncer pendant qu’Alpaga se fermait encore, et vous laisser sans Alpaga.
+
+- **Mises à jour sous Windows.** L’installateur attend la fin d’Alpaga avant de s’installer, et relance l’ancienne version si l’installation échoue malgré tout.
+- **Raccourcis clavier.** Sur Mac, « Raccourcis clavier » (⌘/) est dans le menu Aide.
+- **Alpaga dans le terminal (aperçu).** `alpaga-tui`, pour Mac et Linux : connexion, canaux, lecture et envoi, vérification de l’appareil.
+
 ## 0.4.8 — 20 décembre 2026
 
 À essayer sur Mac : fermez le capot puis rouvrez-le, et passez du Wi-Fi au partage de connexion. Alpaga doit reprendre sa synchronisation tout de suite, sans attendre.
