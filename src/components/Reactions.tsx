@@ -309,7 +309,7 @@ function ReactionTip({
       onPointerLeave={onPointerLeave}
     >
       {faces.length > 0 && (
-        <span aria-hidden="true" style={{ display: "flex", flexWrap: "wrap", gap: 2, marginBottom: 4 }}>
+        <span className="reaction-tip-avatars" aria-hidden="true">
           {faces.map((f) => (
             <Avatar key={f.id} id={f.id} name={f.name} size={20} avatar={f.avatar} />
           ))}
