@@ -1199,6 +1199,7 @@ export function onMenu(action: string) {
   if (s.session.kind !== "ready") return;
   if ((action === "switcher" || action === "find") && Date.now() - shortcutAt < 500) return;
   if (action === "about") openModal("about");
+  else if (action === "welcome") openModal("welcome");
   else if (action === "settings") openModal("appearance");
   else if (action === "switcher") {
     if (s.modal === "switcher") closeModal();

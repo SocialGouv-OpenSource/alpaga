@@ -25,7 +25,7 @@ const ZOOMS: &[f64] = &[0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.
 static ZOOM: Mutex<f64> = Mutex::new(1.0);
 
 /// Actions que l'interface fait elle-même, comme à leur raccourci.
-const PAGE_ACTIONS: &[&str] = &["about", "settings", "switcher", "find"];
+const PAGE_ACTIONS: &[&str] = &["about", "settings", "switcher", "find", "welcome"];
 
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let item = |id: &str, text: &str, accelerator: Option<&str>| MenuItem::with_id(app, id, text, true, accelerator);
@@ -95,7 +95,12 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         app,
         "Aide",
         true,
-        &[&item("guide", "Guide d’Alpaga", None)?, &item("report", "Signaler un problème", None)?],
+        &[
+            &item("welcome", "Découvrir Alpaga", None)?,
+            &item("guide", "Guide d’Alpaga", None)?,
+            &separator()?,
+            &item("report", "Signaler un problème", None)?,
+        ],
     )?;
     // Le système y ajoute la liste des fenêtres, et sa recherche dans les menus.
     window.set_as_windows_menu_for_nsapp()?;
