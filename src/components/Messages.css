@@ -206,6 +206,28 @@
 .msg-file small {
   color: var(--muted);
 }
+/* Message cité par une réponse (#602) : son auteur, puis deux lignes au plus. */
+.msg-reply {
+  margin: 2px 0 4px;
+  padding: 1px 0 1px 10px;
+  border-left: 3px solid var(--line);
+  max-width: 640px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.msg-reply-who {
+  display: block;
+  font-weight: 600;
+  color: var(--text);
+}
+.msg-reply-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .acts {
   position: absolute;
   top: -12px;
