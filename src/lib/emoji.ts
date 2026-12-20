@@ -173,6 +173,19 @@ export function correctedCodeBefore(
   return emoji && !inCode(text, start) ? { start, emoji } : null;
 }
 
+/**
+ * « +:+1: » ou « +👍 » envoyé seul, comme dans Mattermost (#740) : l’emoji de la réaction à
+ * mettre au dernier message, au lieu d’envoyer le texte. Sinon, `null`.
+ */
+export function reactionShortcut(text: string, list: readonly Emoji[] | null): string | null {
+  const typed = text.trim();
+  if (!typed.startsWith("+") || typed.length < 2) return null;
+  const rest = typed.slice(1);
+  if (onlyEmoji(rest)) return rest;
+  const code = /^:([^:\s]+):$/.exec(rest);
+  return (code && list && codeIndex(list).get(code[1].toLowerCase())?.unicode) || null;
+}
+
 const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component})+$/u;
 const PICTURE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
 

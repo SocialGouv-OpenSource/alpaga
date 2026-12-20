@@ -1687,8 +1687,48 @@ export async function openThread(roomId: string, rootId: string) {
 
 export function closeRhs() {
   const previous = state.rhs;
+  if (previous) lastRhs = previous;
   if (previous?.kind === "thread") void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
   setState({ rhs: null });
+}
+
+/** Le dernier panneau de droite fermé, que ⌘. rouvre (#740). */
+let lastRhs: Rhs = null;
+
+/**
+ * ⌘. (Ctrl+. ailleurs), comme dans Mattermost (#740) : ferme le panneau de droite, ou rouvre
+ * le dernier fermé pendant la séance. Rien à rouvrir : rien ne se passe.
+ */
+export function toggleRhs() {
+  if (state.rhs) return closeRhs();
+  const last = lastRhs;
+  if (!last) return;
+  if (last.kind === "thread") {
+    if (state.channels.some((c) => c.id === last.roomId)) void openThread(last.roomId, last.rootId);
+  } else if (last.kind === "files") {
+    openFiles(last.roomId);
+  } else {
+    // Recherche, enregistrés, brouillons, rappels, membres : leur état est resté dans le store.
+    setState({ rhs: last });
+  }
+}
+
+/** Le dernier message d’un canal ou d’un fil, parti et lisible : à lui que l’on réagit ou répond (#740). */
+export function lastMessage(roomId: string, threadRoot: string | null): Message | null {
+  const items = state.timelines[tlKey(roomId, threadRoot)]?.items ?? [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const m = items[i];
+    if (m.eventId && !m.sendState && m.kind !== "membership" && m.kind !== "redacted") return m;
+  }
+  return null;
+}
+
+/** Maj+↑ dans la zone de saisie du canal, comme dans Mattermost (#740) : répondre dans le fil de son dernier message. */
+export function replyToLast(roomId: string): boolean {
+  const last = lastMessage(roomId, null);
+  if (!last?.eventId) return false;
+  void openThread(roomId, last.eventId);
+  return true;
 }
 
 /**

@@ -3,21 +3,34 @@
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { correctedCodeBefore, emojiCodeBefore, emojiQuery, keyboardEmojiForCode, rememberEmoji, type Emoji } from "../lib/emoji";
+import {
+  correctedCodeBefore,
+  emojiCodeBefore,
+  emojiQuery,
+  keyboardEmojiForCode,
+  loadEmoji,
+  reactionShortcut,
+  rememberEmoji,
+  type Emoji,
+} from "../lib/emoji";
 import { emoticonBefore } from "../lib/emoticones";
+import { focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
 import { mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
+import { toggleReaction } from "../lib/reactions";
 import {
   addMention,
   attachFiles,
   cancelEdit,
   cancelReply,
   editLast,
+  lastMessage,
   loadMentionable,
   loadUploadLimit,
   noteTyping,
   openModal,
   saveEdit,
+  replyToLast,
   setDraft,
   setEditText,
   stopTyping,
@@ -492,6 +505,29 @@ export function Composer({
       found && !(keep && keep.at === found.start && keep.text === found.text)
         ? value.slice(0, found.start) + found.emoji
         : value;
+    // « +:+1: » ou « +👍 » seul : une réaction au dernier message, comme dans Mattermost
+    // (#740). La liste des codes se charge au besoin : « +: » n'ouvre pas les suggestions.
+    const target = !editing && !ready && roomId && /^\+\S+$/.test(text.trim()) ? lastMessage(roomId, threadRoot) : null;
+    if (target && roomId) {
+      if (live) stopTyping(live);
+      const reactWith = (key: string) => {
+        toggleReaction(roomId, threadRoot, target, key);
+        setDraft(draftKey, "");
+      };
+      const now = reactionShortcut(text, emojiList ?? null);
+      if (now) return reactWith(now);
+      if (!emojiList && /^\+:[^:\s]+:$/.test(text.trim())) {
+        void loadEmoji().then(
+          (list) => {
+            const key = reactionShortcut(text, list);
+            if (key) reactWith(key);
+            else onSend?.(text);
+          },
+          () => onSend?.(text),
+        );
+        return;
+      }
+    }
     if (editing) {
       if (text !== value) setEditText(draftKey, text);
       void saveEdit(draftKey);
@@ -536,6 +572,15 @@ export function Composer({
       e.preventDefault();
       e.stopPropagation();
       cancelReply(draftKey);
+      return;
+    }
+    // Maj+↑ dans la zone vide du canal : répondre dans le fil du dernier message (#740).
+    const shiftOnly = e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
+    if (e.key === "ArrowUp" && shiftOnly && !value && !editing && !inPlace && roomId && !threadRoot) {
+      if (replyToLast(roomId)) {
+        e.preventDefault();
+        focusPanelComposer();
+      }
       return;
     }
     // Flèche du haut dans une zone vide : modifier son dernier message, comme dans Mattermost.
