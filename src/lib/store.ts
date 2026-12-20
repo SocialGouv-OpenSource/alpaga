@@ -922,8 +922,11 @@ let heldUnread: string | null = null;
 
 /** « Marquer comme non lu » ou « Marquer comme lu », depuis le menu d’un canal (#498). */
 export async function setChannelUnread(roomId: string, unread: boolean) {
-  if (unread) heldUnread = roomId;
-  else if (heldUnread === roomId) heldUnread = null;
+  // La garde ne vaut que pour le canal où l’on est : marqué depuis la liste, un autre canal
+  // redevient lu dès qu’on l’ouvre (#621).
+  if (unread) {
+    if (roomId === state.channelId && state.view === "channel") heldUnread = roomId;
+  } else if (heldUnread === roomId) heldUnread = null;
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? { ...c, unread } : c)) }));
   try {
     await (unread ? backend.setMarkedUnread(roomId, true) : backend.markRead(roomId));
