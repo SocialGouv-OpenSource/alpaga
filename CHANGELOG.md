@@ -13,6 +13,38 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.8 — 20 décembre 2026
+
+À essayer sur Mac : fermez le capot puis rouvrez-le, et passez du Wi-Fi au partage de connexion. Alpaga doit reprendre sa synchronisation tout de suite, sans attendre.
+
+- **Reprise.** Sur ordinateur, la synchronisation repart dès la sortie de veille et au changement de réseau. La page montre « Mise à jour des messages… » jusqu’à la réponse du serveur, et les mentions et messages directs reçus pendant la veille ont leur bannière : trois au plus, puis une qui compte les autres.
+- **Menus du Mac.** La barre des menus est en français, avec les raccourcis habituels : Réglages… ⌘,, taille du texte ⌘= ⌘- ⌘0, Aller à… ⌘K, Rechercher ⌘F. « Découvrir Alpaga » est dans le menu Aide.
+- **Fichiers d’un canal.** « Fichiers du canal », dans le menu du canal, ouvre à droite les fichiers de l’historique de l’appareil, les plus récents d’abord, avec les filtres Tout, Images et Documents. Au téléphone, la feuille du canal les ouvre aussi, avec Enregistrer dans Téléchargements (Android) et Partager.
+- **Brouillons.** Un crayon marque dans la liste les canaux qui ont un brouillon.
+- **Mentions récentes.** L’historique reprend aussi les notifications du serveur.
+
+## 0.4.7 — 20 décembre 2026
+
+Première version reçue par la mise à jour automatique : si vous avez installé la 0.4.6, Alpaga vous la propose de lui-même.
+
+- **Mentions récentes.** Alpaga garde, chiffré sur votre appareil, le journal des messages où l’on vous a mentionné, pour les retrouver (⌘⇧M).
+- **Barre latérale.** Un réglage regroupe les canaux non lus en tête de la liste.
+- **Accessibilité.** Le lecteur d’écran annonce à quel message vous répondez, ou que vous modifiez un message, quand vous arrivez dans la zone de saisie.
+
+## 0.4.6 — 20 décembre 2026
+
+Les versions arrivent maintenant toutes seules : à partir de cette version, Alpaga installe lui-même les suivantes, sur Mac, sous Windows et en AppImage.
+
+- **Mises à jour.** Le bandeau qui annonce une nouvelle version est violet, couleur d’information, et le pourcentage d’installation se voit sans être lu à voix haute à chaque pas.
+- **Répondre en citant.** Vous pouvez répondre à un message en le citant, comme dans Tchap, et Tchap affiche la citation.
+- **Transférer un message.** « Transférer… » dans le menu d’un message l’envoie tel quel vers un autre canal ou une conversation, avec recherche de la destination. Un fichier chiffré ne part que vers un salon chiffré.
+- **Sondages.** Vous voyez les sondages reçus, vous votez et vous changez votre vote.
+- **Ne pas déranger.** Dans le menu du compte, il coupe les bannières et les sons pendant 30 min, 1 h, 2 h, jusqu’à demain 9 h, ou jusqu’à ce que vous l’arrêtiez.
+- **Premier lancement.** Sur ordinateur, un accueil en trois écrans aide à trouver ses repères. « Découvrir Alpaga », dans le menu du compte, le rouvre.
+- **Aperçus de liens.** Ceux de service-public.gouv.fr s’affichent, et un aperçu retiré se remet d’un clic.
+- **Non lu.** Un canal marqué non lu depuis la liste redevient lu dès que vous l’ouvrez.
+- **Signaler quand j’écris.** Un réglage, activé par défaut, permet de ne pas signaler aux autres que vous écrivez.
+
 ## 0.4.5 — 20 décembre 2026
 
 Alpaga sait désormais proposer lui-même ses nouvelles versions.
@@ -20,6 +52,9 @@ Alpaga sait désormais proposer lui-même ses nouvelles versions.
 - **Mises à jour.** Sur Mac, sous Windows et en AppImage, Alpaga cherche une nouvelle version au lancement, puis toutes les 6 heures, et l’installe en un clic, sans tout retélécharger. Le réglage « Recevoir les versions de test » est dans « À propos d’Alpaga ». Cette version apporte le moteur de mise à jour : les versions arriveront toutes seules à partir de la 0.4.6, pour qui a installé la 0.4.5.
 - **Réponses.** Une réponse venue de Tchap montre le message auquel elle répond.
 - **Canaux.** Vous pouvez quitter un canal, sur le bureau comme au téléphone : une confirmation dit comment revenir, et prévient le seul administrateur.
+- **Qui écrit.** Vous voyez qui écrit dans le canal, sous la zone de saisie, et les autres voient quand vous écrivez.
+- **Tout marquer comme lu.** « Tout marquer comme lu… » dans le menu d’une équipe ou d’une section marque tous ses canaux comme lus d’un coup, après confirmation.
+- **Sans trousseau.** Sous Linux sans trousseau, l’écran de connexion l’explique dans une note d’information, plus dans une erreur.
 
 ## 0.4.4 — 20 décembre 2026
 

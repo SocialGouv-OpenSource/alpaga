@@ -27,6 +27,7 @@ import {
   loadAccount,
   loadMembers,
   loadNotificationPrefs,
+  loadPushers,
   loadRoomSettings,
   markAllRead,
   soleAdmin,
@@ -57,7 +58,10 @@ import {
   selectTeam,
   sendTestNotification,
   setEmoticons,
+  addReminder,
   setLinkPreviews,
+  setSendWithModifier,
+  setUnreadFirst,
   startDoNotDisturb,
   setSendTyping,
   setTestVersions,
@@ -83,6 +87,7 @@ import type {
   NotificationPrefs,
   NotifyMode,
   Person,
+  PusherInfo,
   RoomSettings,
   Team,
 } from "../lib/types";
@@ -1148,6 +1153,8 @@ export function AppearanceDialog() {
   const emoticons = useStore((s) => s.emoticons);
   const linkPreviews = useStore((s) => s.linkPreviews);
   const sendTyping = useStore((s) => s.sendTyping);
+  const sendWithModifier = useStore((s) => s.sendWithModifier);
+  const unreadFirst = useStore((s) => s.unreadFirst);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1198,6 +1205,32 @@ export function AppearanceDialog() {
               <span className="choice-desc">
                 Quand vous écrivez un lien, Alpaga lit la page pour joindre son titre et sa description au message.
                 Les destinataires voient l’aperçu sans contacter le site. Coupés, Alpaga ne lit aucune page.
+              </span>
+            </span>
+          </label>
+          {!IS_MOBILE && (
+            <label className={`choice${sendWithModifier ? " on" : ""}`}>
+              <input
+                type="checkbox"
+                checked={sendWithModifier}
+                onChange={(e) => setSendWithModifier(e.target.checked)}
+              />
+              <span>
+                <span className="choice-title">Envoyer avec {IS_MAC ? "⌘" : "Ctrl"} + Entrée</span>
+                <span className="choice-desc">
+                  Entrée passe à la ligne, pour écrire de longs messages sans les envoyer trop tôt. Sinon, Entrée
+                  envoie et Maj + Entrée passe à la ligne.
+                </span>
+              </span>
+            </label>
+          )}
+          <label className={`choice${unreadFirst ? " on" : ""}`}>
+            <input type="checkbox" checked={unreadFirst} onChange={(e) => setUnreadFirst(e.target.checked)} />
+            <span>
+              <span className="choice-title">Regrouper les non-lus en tête</span>
+              <span className="choice-desc">
+                Les canaux et conversations non lus de l’équipe passent dans une section « Non lus », sous les
+                Favoris, mentions en premier. Lus, ils retrouvent leur section. Les sections de Tchap ne changent pas.
               </span>
             </span>
           </label>
@@ -1372,7 +1405,7 @@ export function NotificationsDialog() {
           )}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" disabled={off} onClick={test}>
-              {tested ? "Notification envoyée ✓" : "Envoyer une notification d’essai"}
+              {tested ? "Notification envoyée ✓" : "Essayer une notification"}
             </button>
             <span className="grow" />
             <button type="button" className="btn btn-primary" onClick={closeModal}>
@@ -1863,6 +1896,8 @@ export function Modals() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "shortcuts") return <ShortcutsDialog />;
+  if (modal === "welcome") return <WelcomeDialog />;
   if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
@@ -1870,6 +1905,7 @@ export function Modals() {
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "remind") return <RemindDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
@@ -1920,6 +1956,190 @@ function DoNotDisturbDialog() {
   );
 }
 
+// ---------------------------------------------------------------- accueil
+
+/** Une touche, pour le Mac ou pour Windows et Linux. */
+const keyOf = (mac: string, other: string) => (IS_MAC ? mac : other);
+
+/** Les trois écrans de l’accueil (#676) : se repérer, le clavier, rester tranquille. */
+const WELCOME_STEPS: { title: string; body: ReactNode }[] = [
+  {
+    title: "Bienvenue dans Alpaga",
+    body: (
+      <ul className="welcome-tour-list">
+        <li>
+          <strong>À gauche, vos équipes</strong> : ce sont les espaces de Tchap.
+        </li>
+        <li>
+          <strong>Puis vos canaux et vos conversations</strong>, rangés dans les mêmes sections que dans Tchap : Favoris,
+          Canaux, Messages directs, et les vôtres.
+        </li>
+        <li>
+          <strong>En haut de la liste</strong>, « Fils de discussion » rassemble vos fils, et « Mentions » les messages qui
+          vous citent.
+        </li>
+        <li>
+          <strong>À droite</strong>, le fil d’un message s’ouvre sans quitter le canal.
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: "Le clavier, pour aller vite",
+    body: (
+      <ul className="welcome-tour-list">
+        <li>
+          <kbd>{keyOf("⌘ K", "Ctrl K")}</kbd> va à un canal, une personne ou un message.
+        </li>
+        <li>
+          <kbd>{keyOf("⌥ ↓", "Alt ↓")}</kbd> et <kbd>{keyOf("⌥ ↑", "Alt ↑")}</kbd> passent au canal suivant ou précédent ;
+          avec Maj, au prochain non lu.
+        </li>
+        <li>
+          <kbd>{keyOf("⌘ /", "Ctrl /")}</kbd> donne tous les raccourcis.
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: "Être prévenu, ou pas",
+    body: (
+      <ul className="welcome-tour-list">
+        <li>
+          <strong>Canal par canal</strong>, le menu du canal (son nom, en haut) règle ses notifications : tous les messages,
+          les mentions, ou rien.
+        </li>
+        <li>
+          <strong>« Ne pas déranger »</strong>, dans le menu de votre compte (en bas à gauche), coupe les bannières et les
+          sons pendant une réunion.
+        </li>
+        <li>
+          Cet accueil reste dans le même menu, sous « Découvrir Alpaga ».
+        </li>
+      </ul>
+    ),
+  },
+];
+
+/** Accueil du premier lancement (#676) : trois écrans, qu’on peut passer. */
+function WelcomeDialog() {
+  const [step, setStep] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Le focus va au titre de l’écran : le lecteur d’écran lit le nouvel écran.
+  useEffect(() => {
+    if (step > 0) heading.current?.focus();
+  }, [step]);
+  const last = step === WELCOME_STEPS.length - 1;
+  const current = WELCOME_STEPS[step];
+  return (
+    <Overlay label="Bienvenue dans Alpaga" top={72}>
+      <div className="dialog welcome-tour">
+        <div className="dialog-body">
+          <p className="welcome-tour-count">
+            Étape {step + 1} sur {WELCOME_STEPS.length}
+          </p>
+          <h2 ref={heading} tabIndex={-1}>
+            {current.title}
+          </h2>
+          {current.body}
+          <div className="welcome-tour-dots" aria-hidden="true">
+            {WELCOME_STEPS.map((_, i) => (
+              <span key={i} className={i === step ? "on" : undefined} />
+            ))}
+          </div>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" onClick={closeModal}>
+            {last ? "Fermer" : "Passer"}
+          </button>
+          <span className="grow" />
+          {step > 0 && (
+            <button type="button" className="btn btn-secondary" onClick={() => setStep(step - 1)}>
+              Précédent
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            autoFocus={step === 0}
+            onClick={() => (last ? closeModal() : setStep(step + 1))}
+          >
+            {last ? "C’est parti" : "Suivant"}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+// ---------------------------------------------------------------- rappels (#661)
+
+/** Heures proposées pour un rappel, comme dans Mattermost. */
+const REMIND_CHOICES: { label: string; at: () => number }[] = [
+  { label: "Dans 30 minutes", at: () => Date.now() + 30 * 60_000 },
+  { label: "Dans 1 heure", at: () => Date.now() + 60 * 60_000 },
+  { label: "Dans 2 heures", at: () => Date.now() + 120 * 60_000 },
+  { label: "Demain à 9 h", at: () => tomorrowAtNine() },
+];
+
+/** Valeur d’un champ `datetime-local` : l’heure de l’appareil, à la minute. */
+function localInput(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** « Me le rappeler » : l’heure, d’un clic, ou une heure choisie. */
+function RemindDialog() {
+  const target = useStore((s) => s.remindTarget);
+  const [custom, setCustom] = useState(() => localInput(Date.now() + 60 * 60_000));
+  const id = useId();
+  if (!target) return null;
+  const chosen = new Date(custom).getTime();
+  const valid = Number.isFinite(chosen) && chosen > Date.now();
+  return (
+    <Overlay label="Me le rappeler" top={56}>
+      <div className="dialog">
+        <DialogHead
+          title="Me le rappeler"
+          sub={sentence`Une bannière vous ramènera au message de ${target.m.senderName}.`}
+        />
+        <div className="dialog-body">
+          <div className="quiet-choices" role="group" aria-label="Quand">
+            {REMIND_CHOICES.map((choice, i) => (
+              <button
+                key={choice.label}
+                type="button"
+                className="btn btn-secondary"
+                autoFocus={i === 0}
+                onClick={() => void addReminder(choice.at())}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </div>
+          <label className="label" htmlFor={`${id}-at`}>
+            Une autre heure
+          </label>
+          <div className="remind-custom">
+            <input
+              id={`${id}-at`}
+              className="field"
+              type="datetime-local"
+              value={custom}
+              min={localInput(Date.now())}
+              onChange={(e) => setCustom(e.target.value)}
+            />
+            <button type="button" className="btn btn-primary" disabled={!valid} onClick={() => void addReminder(chosen)}>
+              Programmer
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 // ---------------------------------------------------------------- à propos
 
 const SITE = "https://socialgouv-opensource.github.io/alpaga-website/";
@@ -1958,8 +2178,60 @@ function AboutDialog() {
           </button>
         </div>
         {!IS_MOBILE && isTauri() && <AboutUpdates />}
+        {isTauri() && <AboutPushers />}
       </div>
     </Overlay>
+  );
+}
+
+/**
+ * Diagnostic des notifications push (#681, pour #203) : les abonnements que le compte a
+ * déclarés au serveur Tchap, en lecture seule. Le jeton de l’appareil n’est jamais montré
+ * en entier.
+ */
+function AboutPushers() {
+  const [pushers, setPushers] = useState<PusherInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadPushers().then(
+      (list) => live && setPushers(list),
+      (e) => live && setError(errorText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return (
+    <details className="about-pushers">
+      <summary>Notifications push : diagnostic</summary>
+      {error ? (
+        <p className="about-update-status">Abonnements illisibles : {error}</p>
+      ) : pushers === null ? (
+        <p className="about-update-status">Lecture des abonnements…</p>
+      ) : pushers.length === 0 ? (
+        <p className="about-update-status">Aucun abonnement push sur ce compte : le serveur Tchap n’en préviendra aucun appareil.</p>
+      ) : (
+        <ul>
+          {pushers.map((p, i) => (
+            <li key={`${p.appId}-${p.pushkeyEnd}-${i}`}>
+              <strong>{p.deviceName || "Appareil sans nom"}</strong> · {p.appName} ({p.appId})
+              <br />
+              {p.kind === "http" ? (
+                <>
+                  Passerelle : <code>{p.url}</code>
+                  {p.format ? ` · format ${p.format}` : ""}
+                </>
+              ) : (
+                `Genre : ${p.kind}`
+              )}
+              <br />
+              Jeton de l’appareil : {p.pushkeyEnd}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }
 
@@ -2581,6 +2853,89 @@ function ForwardDialog() {
             {busy ? "Transfert…" : <span className="row-error">{error}</span>}
           </div>
         )}
+      </div>
+    </Overlay>
+  );
+}
+
+/** Une touche ou une suite de touches, pour le Mac ou pour Windows et Linux. */
+const key = (mac: string, other: string) => (IS_MAC ? mac : other);
+
+/** Les raccourcis d’Alpaga (#651), par thème, comme la liste de Mattermost (⌘/). */
+const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = [
+  {
+    title: "Se déplacer",
+    items: [
+      [[key("⌘ K", "Ctrl K")], "Aller à un canal, une personne ou un message"],
+      [[key("⌘ F", "Ctrl F")], "Chercher dans le canal ouvert"],
+      [[key("⌘ ⇧ M", "Ctrl Maj M")], "Mentions récentes"],
+      [[key("⌥ ↓", "Alt ↓"), key("⌥ ↑", "Alt ↑")], "Canal suivant, canal précédent"],
+      [[key("⌥ ⇧ ↓", "Alt Maj ↓"), key("⌥ ⇧ ↑", "Alt Maj ↑")], "Canal non lu suivant, précédent"],
+      [["Tab"], "À la première pression : aller à la zone de saisie ou à la liste des canaux"],
+      [["Échap"], "Fermer une fenêtre, un menu ou le panneau de droite"],
+    ],
+  },
+  {
+    title: "Écrire",
+    items: [
+      [["Entrée"], "Envoyer le message"],
+      [["Maj Entrée"], "Passer à la ligne"],
+      [["↑"], "Dans une zone de saisie vide : modifier votre dernier message"],
+      [[key("⌘ B", "Ctrl B"), key("⌘ I", "Ctrl I")], "Gras, italique"],
+      [[key("⌘ ⇧ X", "Ctrl Maj X")], "Barré"],
+      [[key("⌥ ⌘ K", "Ctrl Alt K")], "Lien"],
+      [["@"], "Mentionner quelqu’un"],
+      [[":pou"], "Proposer des emojis, ici 👍"],
+    ],
+  },
+  {
+    title: "Lire",
+    items: [
+      [["Maj Tab"], "Depuis la zone de saisie : aller au dernier message"],
+      [["↑", "↓"], "Passer d’un message à l’autre"],
+      [["Tab"], "Entrer dans les actions du message"],
+      [["Échap"], "Revenir à la zone de saisie"],
+    ],
+  },
+  {
+    title: "Alpaga",
+    items: [
+      [[key("⌘ +", "Ctrl +"), key("⌘ −", "Ctrl −"), key("⌘ 0", "Ctrl 0")], "Agrandir, réduire le texte, taille réelle"],
+      [[key("⌘ ,", "Ctrl ,")], "Réglages d’apparence"],
+      [[key("⌘ /", "Ctrl /")], "Cette liste des raccourcis"],
+      [[key("⌘ Q", "Ctrl Q")], "Quitter Alpaga"],
+    ],
+  },
+];
+
+/** La liste des raccourcis clavier (#651) : ⌘/ (Ctrl+/), menu du compte. */
+function ShortcutsDialog() {
+  return (
+    <Overlay label="Raccourcis clavier" top={56}>
+      <div className="dialog dialog-shortcuts">
+        <DialogHead title="Raccourcis clavier" sub={IS_MAC ? "Sur Mac" : "Sous Windows et Linux"} />
+        <div className="dialog-body">
+          {SHORTCUTS.map((group) => (
+            <section key={group.title} className="shortcut-group">
+              <h3>{group.title}</h3>
+              <dl>
+                {group.items.map(([keys, what]) => (
+                  <div key={what} className="shortcut">
+                    <dt>
+                      {keys.map((k, i) => (
+                        <span key={k}>
+                          {i > 0 && " "}
+                          <kbd>{k}</kbd>
+                        </span>
+                      ))}
+                    </dt>
+                    <dd>{what}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
       </div>
     </Overlay>
   );

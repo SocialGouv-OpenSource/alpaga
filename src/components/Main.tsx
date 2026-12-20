@@ -17,9 +17,12 @@ import {
   isExternal,
   joinChannel,
   knownThreads,
+  backToLive,
+  loadNewer,
   loadOlder,
   mainLabel,
   NOTIFY_CHOICES,
+  openFiles,
   openMembers,
   openModal,
   openThread,
@@ -40,6 +43,7 @@ import {
   IconAlert,
   IconBell,
   IconCheck,
+  IconFile,
   IconChevron,
   IconDownload,
   IconLink,
@@ -52,7 +56,7 @@ import {
   IconUsers,
   IconVideo,
 } from "./icons";
-import { BottomScroller, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
+import { BackToLive, BottomScroller, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Bookmarks, VisioButton } from "./Suite";
 import { DropTarget } from "./Uploads";
 import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, sentence, useMenu } from "./ui";
@@ -60,6 +64,7 @@ import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, s
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
   const syncDown = useStore((s) => s.syncDown);
+  const resuming = useStore((s) => s.syncResuming);
   // Synchronisation en panne (#563) : sans bandeau, rien ne disait que les messages n’arrivaient plus.
   // La zone d’annonce reste en place, vide quand tout va bien : une zone insérée déjà remplie
   // n’est pas toujours lue par les lecteurs d’écran.
@@ -70,6 +75,14 @@ function SessionBanner() {
           <IconAlert />
           <span style={{ flex: 1 }}>
             Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.
+          </span>
+        </div>
+      )}
+      {/* Sortie de veille, nouveau réseau (#700) : sans ce bandeau, la liste figée avait l’air à jour. */}
+      {resuming && !syncDown && (
+        <div className="banner banner-info">
+          <span style={{ flex: 1 }}>
+            {resuming === "veille" ? "Sortie de veille" : "Nouveau réseau"} : mise à jour des messages…
           </span>
         </div>
       )}
@@ -203,6 +216,8 @@ function ChannelView({ c }: { c: Channel }) {
   const newFrom = useNewMessagesLine(c, timeline);
   const items = timeline?.items ?? [];
   const atStart = timeline?.atStart ?? false;
+  // Canal ouvert sur un message (#614) : la suite se charge à la demande.
+  const focus = timeline?.focus ?? null;
   // Des messages arrivent pendant qu'on lit plus haut : un bouton ramène en bas (#358).
   const scroller = useRef<HTMLDivElement>(null);
   const below = useArrivedBelow(items);
@@ -246,8 +261,24 @@ function ChannelView({ c }: { c: Channel }) {
               onOpenThread={(m) => m.eventId && void openThread(c.id, m.eventId)}
               newFrom={newFrom}
             />
+            {focus && !focus.atEnd && (
+              <div className="history-status">
+                <button type="button" className="btn-link" onClick={() => void loadNewer(c.id)}>
+                  Afficher les messages suivants
+                </button>
+              </div>
+            )}
           </BottomScroller>
-          <NewBelow count={below.count} onJump={jump} />
+          {focus ? (
+            <BackToLive
+              onJump={() => {
+                void backToLive(c.id);
+                focusComposer();
+              }}
+            />
+          ) : (
+            <NewBelow count={below.count} onJump={jump} />
+          )}
           <Composer
             draftKey={tlKey(c.id, null)}
             focusKey={c.id}
@@ -282,14 +313,16 @@ function useNewMessagesLine(c: Channel, timeline: TimelineState | undefined) {
     unread,
     pages,
   });
+  // Canal ouvert sur un message (#614) : le repère n'y est pas cherché plus haut.
+  const focused = Boolean(timeline?.focus);
   useEffect(() => {
-    if (!more) return;
+    if (!more || focused) return;
     let live = true;
     void loadOlder(c.id, null).then(() => live && setPages((n) => n + 1));
     return () => {
       live = false;
     };
-  }, [more, pages, c.id]);
+  }, [more, pages, c.id, focused]);
   const kept = useRef<string | null>(null);
   if (from && (kept.current === null || from === readMarker)) kept.current = from;
   const line = kept.current;
@@ -445,6 +478,10 @@ function ChannelMenu({ c }: { c: Channel }) {
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openMembers("channel", false))}>
             <IconUsers />
             Membres du canal
+          </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openFiles(c.id))}>
+            <IconFile />
+            Fichiers du canal
           </button>
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("settings", c.id))}>
             <IconSettings />

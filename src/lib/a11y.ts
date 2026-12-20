@@ -14,11 +14,13 @@ import { everyMessageCounts, mentionCount } from "./unread";
  * « Marie Lefèvre, 3 non lus ». Seulement marquée non lue, elle n'annonce pas de message :
  * « Marie Lefèvre, non lu », comme son point.
  */
-export function channelRowLabel(c: Channel, external: boolean | null): string {
+export function channelRowLabel(c: Channel, external: boolean | null, draft = false): string {
   const parts = [c.name];
   if (c.kind === "invite") parts.push("sur invitation");
   else if (c.kind === "forum") parts.push("forum public");
   if (external) parts.push("externes autorisés");
+  // Un message commencé et pas envoyé (#652).
+  if (draft) parts.push("brouillon");
   if (c.notify === "mute") parts.push("notifications coupées");
   if (c.invited) parts.push("invitation à rejoindre");
   // Dans une conversation privée, où chaque message compte comme une mention, la pastille

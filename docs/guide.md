@@ -71,6 +71,7 @@ Les nouveautés de chaque version sont décrites dans les [notes de version](../
    - **Vérifier avec un autre appareil.** Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur, et acceptez la demande de vérification. Les deux appareils affichent alors une suite d’emojis : s’ils sont les mêmes, dans le même ordre, confirmez.
    - **Saisir ma clé de récupération.** Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par « Es ».
    - **Plus tard.** Vous pourrez vérifier la session ensuite, depuis le menu de votre compte : « Vérifier cette session ».
+4. Sur ordinateur, à la première connexion, un court accueil en trois écrans vous montre où trouver vos canaux, les raccourcis utiles et les réglages de notification. Passez-le si vous voulez : il ne revient pas, et vous le retrouvez dans le menu de votre compte, sous « Découvrir Alpaga ».
 
 ### Essayer sans compte
 
@@ -102,6 +103,8 @@ Sur l’écran de connexion, « Mode démo » ouvre Alpaga avec des données fic
 La recherche ne porte que sur les messages déjà chargés sur votre appareil.
 
 Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour revenir aux canaux ouverts juste avant.
+
+**Passer d’un canal à l’autre au clavier.** ⌥ ↓ et ⌥ ↑ (Alt ↓ et Alt ↑ sous Windows et Linux) ouvrent le canal suivant ou précédent de la liste. Avec Maj en plus, ils vont au prochain canal non lu, mentions comprises. Depuis la zone de saisie, ils ne marchent que si elle est vide : sinon, ⌥ ↑ y déplace le curseur.
 
 ## Écrire et lire des messages
 
@@ -165,7 +168,9 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - d’inviter des personnes, par l’annuaire ou par adresse e-mail ;
   - de voir les membres, de changer leur rôle ou de les retirer ;
   - de modifier le nom et la description ;
-  - de copier le lien du canal.
+  - de copier le lien du canal ;
+  - de voir ses fichiers (« Fichiers du canal »).
+- **Retrouver un fichier.** « Fichiers du canal », dans le menu du canal, ou « Fichiers… » au clic droit sur un canal ou une conversation, ouvre à droite les images et documents partagés, les plus récents d’abord. Alpaga les cherche dans l’historique enregistré sur votre appareil, car le serveur ne lit pas les canaux chiffrés : le panneau dit jusqu’à quelle date il a cherché, et « Chercher plus loin » remonte encore. Rouvert pendant la même séance, il s’affiche aussitôt. Sur le téléphone, « Fichiers du canal » est dans le menu qui s’ouvre en touchant le nom du canal.
 - **Ranger un canal.** Vous pouvez le mettre en favori, en basse priorité, ou dans une de vos sections.
 - **Quitter un canal.** Choisissez « Quitter le canal… » dans le menu du canal, ou faites un clic droit sur son nom dans la liste (au téléphone, touchez le nom du canal). Alpaga vous dit d’abord comment y revenir : « Parcourir les canaux » pour un canal ouvert à l’équipe, une nouvelle invitation pour un canal sur invitation. Si vous en êtes le seul administrateur, il vous conseille de donner ce rôle à un autre membre avant de partir. Une conversation privée se quitte de la même façon.
 - **Liens Tchap.** Un lien vers un canal ou vers une personne s’ouvre directement dans Alpaga.
@@ -205,9 +210,11 @@ Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre com
 ## Apparence et confort
 
 - **Thème.** Dans le menu de votre compte, « Apparence » propose le thème Système (celui de votre ordinateur), Clair ou Sombre.
-- **Taille du texte.** Ctrl + et Ctrl − agrandissent ou réduisent l’interface, et Ctrl 0 la remet à sa taille. Sur Mac, ce sont ⌘ +, ⌘ − et ⌘ 0.
+- **Taille du texte.** Ctrl + et Ctrl − agrandissent ou réduisent l’interface, et Ctrl 0 la remet à sa taille. Sur Mac, ce sont ⌘ =, ⌘ − et ⌘ 0, aussi dans le menu Présentation.
+- **Les menus du Mac.** La barre des menus d’Alpaga est en français : « Réglages… » (⌘ ,) ouvre « Apparence », Édition propose « Aller à… » (⌘ K) et « Rechercher dans le canal… » (⌘ F), Présentation la taille du texte et le plein écran, Fenêtre les fenêtres ouvertes, Aide l’accueil (« Découvrir Alpaga ») et le guide. Sous Windows et Linux, Ctrl , ouvre aussi « Apparence ».
 - **Petite fenêtre.** Dans une fenêtre étroite ou très agrandie, la liste des canaux se range dans un tiroir. Ouvrez-la avec le bouton ☰ en haut à gauche. Refermez-la avec Échap, ou d’un clic à côté.
 - **Clavier et lecteurs d’écran.** À la première pression sur Tab, des liens mènent directement à la zone de saisie ou à la liste des canaux. Les menus se parcourent avec les flèches, et Échap les referme. Sur ordinateur, depuis la zone de saisie, Maj + Tab va au dernier message. ↑ et ↓ passent d’un message à l’autre, Tab entre dans ses actions, et Échap revient à la zone de saisie.
+- **Tous les raccourcis.** ⌘ / (Ctrl / sous Windows et Linux), ou « Raccourcis clavier » dans le menu de votre compte, en donne la liste.
 
 ## Votre compte
 

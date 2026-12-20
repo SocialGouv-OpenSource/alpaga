@@ -3,15 +3,15 @@
 import type {
   Account,
   Attachment,
-  DoNotDisturb,
   Backend,
   BackendEvents,
   BrowseItem,
   Channel,
+  DoNotDisturb,
   Draft,
+  MediaVerdict,
   Member,
   MemberRole,
-  MediaVerdict,
   Members,
   Message,
   NewChannel,
@@ -20,6 +20,7 @@ import type {
   Person,
   Placement,
   ReactionSender,
+  Reminder,
   RoomSettings,
   SavedMessage,
   Section,
@@ -610,6 +611,7 @@ export function createDemoBackend(): Backend {
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true, badge: "all" };
   // « Ne pas déranger » (#645), en mémoire.
   let quiet: DoNotDisturb | null = null;
+  let reminders: Reminder[] = [];
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
   let redList = false;
@@ -829,6 +831,9 @@ export function createDemoBackend(): Backend {
       if (!threadRoot) delete firstNew[roomId];
     },
     timelinePaginate: async () => true,
+    // Tout l’historique de la démo est chargé : le message visé y est déjà (#614).
+    timelineFocus: async () => {},
+    timelinePaginateForward: async () => true,
     uploadLimit: async () => 20 * 1024 * 1024,
     sendFile: (file, bytes) =>
       new Promise<SendOutcome>((resolve, reject) => {
@@ -959,6 +964,17 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    // Fichiers d’un canal (#671) : la démo a tout son historique en mémoire.
+    roomFiles: async (roomId) => {
+      const withFiles = (list: Message[]) => list.filter((m) => m.attachment);
+      const root = withFiles(messages[roomId] ?? []).map((message) => ({ message, threadRoot: null }));
+      const inThreads = (messages[roomId] ?? []).flatMap((r) =>
+        r.eventId ? withFiles(replies[r.eventId] ?? []).map((message) => ({ message, threadRoot: r.eventId })) : [],
+      );
+      const files = [...root, ...inThreads].sort((x, y) => y.message.ts - x.message.ts);
+      const oldest = Math.min(...(messages[roomId] ?? []).map((m) => m.ts));
+      return { roomId, files, atStart: true, searchedSince: Number.isFinite(oldest) ? oldest : null };
+    },
     redactMessage: async (roomId, threadRoot, eventId) => {
       const target = findMessage(roomId, eventId);
       if (!target) throw new Error("message introuvable");
@@ -979,6 +995,18 @@ export function createDemoBackend(): Backend {
       return { canRedactOwn: true, canRedactOthers: admin };
     },
     savedList: async () => saved,
+    // La démo garde tout son historique chargé : ses mentions s’y trouvent déjà.
+    mentionsList: async () => [],
+    // Rappels (#661), en mémoire : la démo n’en montre pas la bannière.
+    remindersList: async () => [...reminders],
+    reminderAdd: async (reminder) => {
+      reminders = [...reminders.filter((r) => r.key !== reminder.key), reminder].sort((a, b) => a.at - b.at);
+      return [...reminders];
+    },
+    reminderRemove: async (key) => {
+      reminders = reminders.filter((r) => r.key !== key);
+      return [...reminders];
+    },
     savedAdd: async (entry) => {
       saved = [entry, ...saved.filter((x) => x.key !== entry.key)];
       return saved;
@@ -1268,6 +1296,8 @@ export function createDemoBackend(): Backend {
       later(emitRooms);
     },
     notificationPrefs: async () => ({ ...notificationPrefs }),
+    // La démo n’a pas de serveur : aucun abonnement push.
+    pushers: async () => [],
     doNotDisturb: async () => (quiet && (quiet.until === null || quiet.until > Date.now()) ? quiet : null),
     setDoNotDisturb: async (next) => {
       quiet = next;

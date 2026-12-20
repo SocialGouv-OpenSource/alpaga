@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "ios")]
 mod app_group;
+#[cfg(target_os = "macos")]
+mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
@@ -24,6 +26,7 @@ mod sections;
 mod share;
 mod storage;
 mod texte;
+mod toast;
 #[cfg(test)]
 mod typographie_tests;
 mod updates;
@@ -162,6 +165,12 @@ async fn poll_vote(
     answers: Vec<String>,
 ) -> Result<(), String> {
     service.inner().clone().poll_vote(room_id, thread_root, poll_id, answers).await.map_err(fail)
+}
+
+/// Fichiers d'un canal (#671) ; `more` : remonter une page d'historique de plus.
+#[tauri::command]
+async fn room_files(service: Service<'_>, room_id: String, more: bool) -> Result<model::RoomFiles, String> {
+    service.inner().clone().room_files(room_id, more).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -531,6 +540,10 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("fenêtre «\u{a0}main\u{a0}» absente de tauri.conf.json")?;
     // Jamais hors de l'app (#364).
     let builder = navigation::guard(tauri::WebviewWindowBuilder::from_config(app, config)?, app);
+    // Mac : la taille du texte passe par le menu Présentation (#636), qui a les
+    // mêmes raccourcis ; les deux ensemble l'agrandiraient deux fois.
+    #[cfg(target_os = "macos")]
+    let builder = builder.zoom_hotkeys_enabled(false);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
         if let Err(e) = window.set_title(&window_title(&title)) {
@@ -599,6 +612,8 @@ fn init_android_tls() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Origine des durées du démarrage, dans le journal (#703).
+    matrix::startup::launched();
     // Niveau par défaut des journaux, que la variable RUST_LOG remplace.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("alpaga_lib=info,matrix_sdk=warn"));
@@ -623,6 +638,11 @@ pub fn run() {
         // Mise à jour de l'app (#10), par le moteur seulement (`updates.rs`) :
         // aucune permission ne l'ouvre à l'interface.
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updates::Pending::default());
+    }
+    // Mac : la barre des menus en français, et ses raccourcis (#636).
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(app_menu::build).on_menu_event(app_menu::on_event);
     }
     builder
         .plugin(tauri_plugin_deep_link::init())
@@ -720,6 +740,7 @@ pub fn run() {
             timeline_focus,
             timeline_paginate_forward,
             send_message,
+            room_files,
             forward_message,
             poll_vote,
             toggle_reaction,
@@ -779,6 +800,11 @@ pub fn run() {
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
+            matrix::mentions::mentions_list,
+            matrix::pushers::pushers_list,
+            matrix::reminders::reminders_list,
+            matrix::reminders::reminder_add,
+            matrix::reminders::reminder_remove,
             matrix::saved::saved_list,
             matrix::saved::saved_add,
             matrix::saved::saved_remove,

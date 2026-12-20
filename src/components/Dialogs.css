@@ -76,6 +76,39 @@
   padding-bottom: 20px;
 }
 
+/* Diagnostic des notifications push (#681) : replié, sous la mise à jour. */
+.about-pushers {
+  align-self: stretch;
+  margin-top: 16px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.about-pushers summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.about-pushers ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.about-pushers li + li {
+  margin-top: 6px;
+}
+.about-pushers code {
+  overflow-wrap: anywhere;
+}
+
+/* « Me le rappeler » (#661) : une heure choisie, et son bouton. */
+.remind-custom {
+  display: flex;
+  gap: 8px;
+  padding-bottom: 20px;
+}
+.remind-custom .field {
+  flex: 1;
+}
+
 /* Fenêtres modales */
 .overlay {
   position: fixed;
@@ -631,4 +664,96 @@
   font-size: 14px;
   line-height: 1.45;
   color: var(--text);
+}
+
+/* Accueil du premier lancement (#676) : un écran à la fois, l'étape en haut, des points en bas. */
+.welcome-tour {
+  width: min(520px, calc(100vw - 32px));
+}
+.welcome-tour h2 {
+  margin: 2px 0 12px;
+  font-size: 20px;
+}
+.welcome-tour h2:focus {
+  outline: none;
+}
+.welcome-tour h2:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.welcome-tour-count {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.welcome-tour-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.5;
+}
+.welcome-tour-list kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--chip);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.welcome-tour-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 16px;
+}
+.welcome-tour-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line);
+}
+.welcome-tour-dots span.on {
+  background: var(--control-on);
+}
+
+/* Raccourcis clavier (#651) : un thème par bloc, la touche à gauche, ce qu'elle fait à droite. */
+.dialog-shortcuts {
+  width: min(560px, calc(100vw - 32px));
+}
+.dialog-shortcuts .dialog-body {
+  max-height: min(70vh, 620px);
+  overflow-y: auto;
+}
+.shortcut-group h3 {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.shortcut-group dl {
+  margin: 0 0 12px;
+}
+.shortcut {
+  display: grid;
+  grid-template-columns: 170px 1fr;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line-soft);
+  font-size: 13px;
+}
+.shortcut dt {
+  white-space: nowrap;
+}
+.shortcut dd {
+  margin: 0;
+}
+.shortcut kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--chip);
+  font: inherit;
+  color: var(--text-2);
 }

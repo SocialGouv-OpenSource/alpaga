@@ -48,6 +48,10 @@ test("répondre en citant un message, comme dans Tchap (#603)", async ({ page, d
 
   await message.getByRole("button", { name: "Répondre en citant" }).focus();
   await page.keyboard.press("Enter");
+  // La zone de saisie prend le focus juste après le rendu : ce qui serait tapé avant
+  // irait au message, et le début de la réponse se perdrait.
+  await expect(saisie).toBeFocused();
+  await expect(contexte).toContainText("En réponse à");
   const auteur = ((await contexte.locator("strong").textContent()) ?? "").replace("En réponse à", "").trim();
   await page.keyboard.type("Oui, je m’en occupe.");
   await page.keyboard.press("Enter");
@@ -325,6 +329,57 @@ test("fichiers joints : joindre, retirer, envoyer avant le texte, refuser", asyn
   }
 });
 
+test("un crayon sur le canal où l'on a laissé un brouillon (#652)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const saisie = page.getByRole("textbox", { name: /^Message dans / });
+  await saisie.click();
+  await page.keyboard.type("À finir plus tard");
+  // Le canal ouvert d'abord : sa ligne dans la liste, avant d'en partir.
+  const ligne = page.getByRole("navigation", { name: "Canaux" }).locator(".srow[aria-current='page']");
+  const nom = (await ligne.getAttribute("aria-label"))!.split(",")[0];
+  await expect(ligne).not.toHaveAccessibleName(/brouillon/);
+  await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: "café", exact: true }).click();
+  const quittee = page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: new RegExp(`^${nom}, brouillon`) });
+  await expect(quittee).toBeVisible();
+  await expect(quittee.locator("[title='Brouillon']")).toBeVisible();
+});
+
+test("⌘ Entrée envoie, Entrée passe à la ligne, avec le réglage (#650)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("button", { name: /^Mon compte/ }).click();
+  await page.getByRole("menuitem", { name: "Apparence" }).click();
+  const fenetre = page.getByRole("dialog", { name: "Apparence" });
+  await fenetre.getByRole("checkbox", { name: /^Envoyer avec (⌘|Ctrl) \+ Entrée/ }).check();
+  await fenetre.getByRole("button", { name: "Terminé" }).click();
+
+  const saisie = page.getByRole("textbox", { name: /^Message dans / });
+  await saisie.click();
+  await page.keyboard.type("Compte rendu");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("- point un");
+  await expect(saisie).toHaveValue("Compte rendu\n- point un");
+  await expect(page.getByRole("main").locator(".hint")).toHaveText(/^(⌘|Ctrl) \+ Entrée\s: envoyer$/);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(saisie).toHaveValue("");
+  await expect(derniereLigne(page)).toContainText("point un");
+});
+
+test("aller au message depuis un résultat de recherche (#614)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("migration");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const panneau = page.getByRole("complementary", { name: "Recherche" });
+  const resultat = panneau.locator(".result").first();
+  await expect(resultat).toBeVisible();
+  await resultat.click();
+  // Le message s'ouvre au milieu de l'écran, signalé deux secondes.
+  const trouve = page.locator(".msg.found");
+  await expect(trouve).toBeVisible();
+  await expect(trouve).toBeInViewport();
+  await expect(trouve).toHaveCount(0, { timeout: 5000 });
+});
+
 test("« Ne pas déranger » pendant une heure, puis l'arrêter (#645)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const compte = page.getByRole("button", { name: /^Mon compte/ });
@@ -341,4 +396,51 @@ test("« Ne pas déranger » pendant une heure, puis l'arrêter (#645)", async (
   await page.getByRole("menuitem", { name: "Arrêter « Ne pas déranger »" }).click();
   await expect(compte).toHaveAccessibleName("Mon compte");
   await expect(compte.locator(".rail-me-quiet")).toHaveCount(0);
+});
+
+test("« Me le rappeler » : programmer un rappel, le voir, l'annuler (#661)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const message = page.getByRole("main").locator(".msg[data-id]").last();
+  await message.hover();
+  await message.getByRole("button", { name: "Plus d’actions" }).click();
+  await page.getByRole("menu", { name: "Actions du message" }).getByRole("menuitem", { name: "Me le rappeler…" }).click();
+  const fenetre = page.getByRole("dialog", { name: "Me le rappeler" });
+  await fenetre.getByRole("button", { name: "Dans 1 heure" }).click();
+  await expect(fenetre).toBeHidden();
+
+  await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Rappels/ }).click();
+  const panneau = page.getByRole("complementary", { name: "Rappels" });
+  const rappel = panneau.getByRole("listitem");
+  await expect(rappel).toHaveCount(1);
+  await expect(rappel).toContainText(/Rappel (demain )?à \d\d:\d\d/);
+  await rappel.getByRole("button", { name: /^Annuler le rappel/ }).click();
+  await expect(panneau.getByRole("listitem")).toHaveCount(0);
+  await expect(panneau).toContainText("Aucun rappel");
+});
+
+test("filtres de recherche tapés : de:, avec suggestions et pastille (#670)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("migration");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const panneau = page.getByRole("complementary", { name: "Recherche" });
+  const champ = panneau.getByRole("searchbox");
+  await champ.press("End");
+  await page.keyboard.type(" de:");
+  const suggestions = panneau.getByRole("list", { name: "Suggestions" });
+  await expect(suggestions.getByRole("button").first()).toBeVisible();
+  const personne = ((await suggestions.getByRole("button").first().textContent()) ?? "").trim();
+  await suggestions.getByRole("button").first().click();
+  // Le filtre quitte le champ et devient la pastille « De ».
+  await expect(champ).toHaveValue("migration");
+  await expect(panneau.getByRole("group", { name: "Filtres de la recherche" })).toContainText(personne);
+
+  // avant: un jour, Entrée : une pastille qu'un clic retire.
+  await champ.press("End");
+  await page.keyboard.type(" avant:2099-01-01");
+  await page.keyboard.press("Enter");
+  const pastille = panneau.getByRole("button", { name: /^Avant le .*, retirer ce filtre$/ });
+  await expect(pastille).toBeVisible();
+  await pastille.click();
+  await expect(pastille).toHaveCount(0);
 });
