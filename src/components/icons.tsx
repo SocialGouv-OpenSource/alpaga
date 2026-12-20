@@ -130,6 +130,20 @@ export const IconKeyboard = ({ size }: P) => (
     <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
   </Icon>
 );
+/** Image (#671). */
+export const IconImage = ({ size }: P) => (
+  <Icon size={size}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <circle cx="9" cy="10" r="1.5" />
+    <path d="m21 16-5-5-9 9" />
+  </Icon>
+);
+/** Voir en grand (#671). */
+export const IconExpand = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+  </Icon>
+);
 export const IconCode = ({ size }: P) => (
   <Icon size={size}>
     <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />
