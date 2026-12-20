@@ -146,6 +146,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 ### Téléphone
 
+- [ ] Connexion perdue (#572) : Alpaga ouvert, passer en mode avion. Au bout d’environ 15 s, un bandeau jaune « Connexion au serveur Tchap perdue… » apparaît en haut de la liste des canaux, et sous l’en-tête d’un canal ouvert. VoiceOver et TalkBack l’annoncent. Le réseau revenu, il disparaît.
 - [ ] Le bouton de l’équipe, à gauche de l’en-tête, ou un glissement du doigt vers la droite sur la liste des canaux, ouvre le tiroir des équipes ; choisir une équipe le referme (#269).
 - [ ] Android : le bouton Retour ferme la page du dessus, puis met Alpaga en arrière-plan sans le quitter.
 - [ ] Les boutons de la zone de saisie, répartis sur sa largeur, et les catégories du sélecteur d’emoji se touchent sans erreur (#321).

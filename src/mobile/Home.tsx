@@ -313,6 +313,24 @@ function SessionBanner() {
   );
 }
 
+/**
+ * Synchronisation en panne (#572) : le bandeau du bureau (#563), au téléphone, dans la liste
+ * et dans un canal. La zone d'annonce reste en place : un lecteur d'écran lit ce qui s'y ajoute.
+ */
+export function SyncBanner() {
+  const down = useStore((s) => s.syncDown);
+  return (
+    <div className="m-sync" role="status">
+      {down && (
+        <div className="m-banner">
+          <IconAlert />
+          <span>Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Home() {
   const teams = useStore((s) => s.teams);
   const channels = useStore((s) => s.channels);
@@ -376,6 +394,7 @@ export function Home() {
             Aller à un canal ou une personne
           </button>
           <SessionBanner />
+          <SyncBanner />
           {sections.map((section) => {
             const open = !collapsed[section.id];
             const items = open ? section.items : section.items.filter((c) => c.unread || c.mentions || c.invited);
