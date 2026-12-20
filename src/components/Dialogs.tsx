@@ -2487,7 +2487,12 @@ function PollCreateDialog() {
     // Le focus va dans la réponse ajoutée.
     requestAnimationFrame(() => list.current?.querySelector<HTMLInputElement>("li:last-child input")?.focus());
   };
-  const remove = (i: number) => setAnswers((all) => all.filter((_, j) => j !== i));
+  const remove = (i: number) => {
+    setAnswers((all) => all.filter((_, j) => j !== i));
+    // Le bouton disparaît avec sa réponse : le focus va à la réponse d’avant (#666).
+    const target = Math.max(0, i - 1);
+    requestAnimationFrame(() => list.current?.querySelectorAll<HTMLInputElement>("li input")[target]?.focus());
+  };
   const submit = async () => {
     if (!ready) return;
     setBusy(true);

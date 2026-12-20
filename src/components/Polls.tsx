@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { plural } from "../lib/format";
-import { endPoll, votePoll } from "../lib/store";
+import { announce, endPoll, votePoll } from "../lib/store";
 import type { Message, Poll } from "../lib/types";
 import { IconPoll } from "./icons";
 
@@ -83,7 +83,12 @@ export function PollCard({ m, roomId, threadRoot }: { m: Message; roomId: string
           <button
             type="button"
             className="btn-link poll-end"
-            onClick={() => (closing ? endPoll(roomId, threadRoot, m) : setClosing(true))}
+            onClick={() => {
+              if (closing) return endPoll(roomId, threadRoot, m);
+              setClosing(true);
+              // Le bouton change de nom sous le focus : le lecteur d’écran l’entend (#666).
+              announce("Cliquez de nouveau pour confirmer la clôture du sondage.");
+            }}
             onBlur={() => setClosing(false)}
           >
             {closing ? "Confirmer la clôture" : "Clore le sondage"}
