@@ -14,7 +14,7 @@ use crossterm::{
     execute,
 };
 use futures_util::StreamExt;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 const AIDE: &str = "alpaga-tui : Alpaga, client Tchap, dans le terminal.
 
@@ -56,6 +56,7 @@ async fn ouvrir() -> Result<()> {
     let (hote, mut evenements) = Hote::systeme()?;
     journal(hote.dossier())?;
     let dossier = hote.dossier().to_owned();
+    let retour = hote.emetteur();
     let service = Arc::new(MatrixService::with_host(Box::new(hote), None));
     tokio::spawn(service.clone().restore());
     // Le lien de retour de la connexion, par `alpaga-tui lien` (Linux).
@@ -72,7 +73,7 @@ async fn ouvrir() -> Result<()> {
     let mut terminal = ratatui::init();
     // Un lien collé arrive d'un bloc, et non touche par touche.
     let _ = execute!(io::stdout(), EnableBracketedPaste);
-    let resultat = boucle(&mut terminal, &service, &mut evenements).await;
+    let resultat = boucle(&mut terminal, &service, &retour, &mut evenements).await;
     let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     resultat
@@ -81,6 +82,7 @@ async fn ouvrir() -> Result<()> {
 async fn boucle(
     terminal: &mut ratatui::DefaultTerminal,
     service: &Arc<MatrixService>,
+    retour: &UnboundedSender<Evenement>,
     evenements: &mut UnboundedReceiver<Evenement>,
 ) -> Result<()> {
     let mut appli = Appli::new();
@@ -97,7 +99,7 @@ async fn boucle(
             else => break,
         };
         if let Some(action) = action {
-            executer(service, action);
+            executer(service, retour, action);
         }
     }
     Ok(())
