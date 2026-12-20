@@ -187,7 +187,8 @@ pub struct Reaction {
 pub struct ReactionSender {
     pub user_id: String,
     pub name: String,
-    /// Avatar de la personne, s'il est connu (#377).
+    /// Avatar de la personne, s'il est connu (#377) ; absent sinon.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
 }
 
