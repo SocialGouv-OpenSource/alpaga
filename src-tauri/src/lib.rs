@@ -101,6 +101,13 @@ fn quit(app: AppHandle) {
     app.exit(0);
 }
 
+/// Aperçu d'un lien que l'utilisateur écrit (#16) : la page lue par le moteur,
+/// avec ses garde-fous (`matrix/opengraph.rs`). Rien si elle n'en a pas.
+#[tauri::command]
+async fn link_preview(url: String) -> Result<Option<matrix::opengraph::PagePreview>, String> {
+    matrix::opengraph::fetch(&url).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn logout(service: Service<'_>) -> Result<(), String> {
     service.inner().clone().logout().await.map_err(fail)
@@ -641,6 +648,7 @@ pub fn run() {
             verification_mismatch,
             verification_cancel,
             logout,
+            link_preview,
             quit,
             timeline_open,
             timeline_close,
