@@ -32,7 +32,10 @@ use matrix_sdk::{
     },
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     notification_settings::{NotificationSettings, RoomNotificationMode},
-    room::ListThreadsOptions,
+    room::{
+        ListThreadsOptions,
+        reply::{EnforceThread, Reply},
+    },
     ruma::{
         EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedServerName, OwnedUserId, RoomId,
         RoomOrAliasId, RoomVersionId, ServerName, UserId,
@@ -57,7 +60,9 @@ use matrix_sdk::{
                 history_visibility::{HistoryVisibility, RoomHistoryVisibilityEventContent},
                 join_rules::{AllowRule, JoinRule, RoomJoinRulesEventContent},
                 member::MembershipState,
-                message::{FormattedBody, MessageFormat, MessageType, RoomMessageEventContent},
+                message::{
+                    AddMentions, FormattedBody, MessageFormat, MessageType, ReplyWithinThread, RoomMessageEventContent,
+                },
                 pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, UserPowerLevel},
             },
@@ -2128,7 +2133,7 @@ impl MatrixService {
             }
         };
         let room_id = room.room_id().to_string();
-        self.send_message(room_id.clone(), None, body, None, Vec::new()).await?;
+        self.send_message(room_id.clone(), None, body, None, Vec::new(), None).await?;
         Ok(room_id)
     }
 
@@ -3052,6 +3057,7 @@ impl MatrixService {
     }
 
     /// Envoie un message tapé en Markdown, avec ses mentions (voir `compose`).
+    /// `reply_to` : message cité (#603), comme une réponse de Tchap.
     pub async fn send_message(
         self: Arc<Self>,
         room_id: String,
@@ -3059,6 +3065,7 @@ impl MatrixService {
         body: String,
         mentions: Option<compose::OutgoingMentions>,
         link_previews: Vec<previews::OutgoingPreview>,
+        reply_to: Option<String>,
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
@@ -3068,7 +3075,21 @@ impl MatrixService {
             previews::attach_images(&room.client(), room.encryption_state().is_encrypted(), extra, &link_previews)
                 .await;
         }
-        let content = compose::message_content(body, mentions)?.with_relation(None);
+        let content = compose::message_content(body, mentions)?;
+        let content = match reply_to {
+            // Le SDK pose `m.in_reply_to` et mentionne l'auteur cité, comme
+            // Element. Dans un fil, la réponse y reste.
+            Some(event_id) => {
+                let enforce_thread = match thread_root {
+                    Some(_) => EnforceThread::Threaded(ReplyWithinThread::Yes),
+                    None => EnforceThread::MaybeThreaded,
+                };
+                let reply =
+                    Reply { event_id: EventId::parse(&event_id)?, enforce_thread, add_mentions: AddMentions::Yes };
+                timeline.room().make_reply_event(content, reply).await.context("réponse au message cité")?
+            }
+            None => content.with_relation(None),
+        };
         sending::wake(timeline.room());
         timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
         Ok(())

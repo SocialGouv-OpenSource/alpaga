@@ -140,6 +140,11 @@
 .composer-context strong {
   font-weight: 600;
   color: var(--text);
+  /* « En réponse à » un nom très long (#603) : le nom se coupe, l'extrait garde sa place. */
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* Modification sur place dans une zone étroite (panneau du fil) : Annuler et
    Enregistrer passent ensemble à la ligne, à droite ; l'aide se coupe avant. */

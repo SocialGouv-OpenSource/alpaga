@@ -18,12 +18,14 @@ import {
   askDelete,
   canDelete,
   canEdit,
+  canReply,
   copyMessageLink,
   copyMessageText,
   savedKey,
   setPinned,
   setState,
   startEdit,
+  startReply,
   tlKey,
   toggleSaved,
   useStore,
@@ -45,6 +47,7 @@ import {
   IconMore,
   IconPen,
   IconPin,
+  IconQuote,
   IconReply,
   IconSmile,
   IconTrash,
@@ -489,6 +492,17 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             <IconSmile />
           </ReactButton>
           <span className="acts-sep" aria-hidden="true" />
+          {canReply(m) && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Répondre en citant"
+              title="Répondre en citant, comme dans Tchap"
+              onClick={() => startReply(roomId, threadRoot, m)}
+            >
+              <IconQuote />
+            </button>
+          )}
           {onOpenThread && (
             <button
               type="button"

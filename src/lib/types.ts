@@ -515,6 +515,8 @@ export interface Backend {
     body: string,
     mentions?: OutgoingMentions | null,
     linkPreviews?: PagePreview[] | null,
+    /** Message cité (#603) : la réponse porte `m.in_reply_to`, comme dans Tchap. */
+    replyTo?: string | null,
   ): Promise<void>;
   /** Aperçu d’un lien écrit dans la zone de saisie (#16) : la page lue par le moteur. */
   linkPreview(url: string): Promise<PagePreview | null>;

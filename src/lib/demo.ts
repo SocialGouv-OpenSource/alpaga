@@ -849,13 +849,26 @@ export function createDemoBackend(): Backend {
         };
         window.setTimeout(step, 120);
       }),
-    sendMessage: async (roomId, threadRoot, body, mentions) => {
+    sendMessage: async (roomId, threadRoot, body, mentions, _previews, replyTo) => {
+      // Réponse citée (#603) : le bloc de citation, comme le moteur le remplit (#602).
+      const quoted = replyTo ? findMessage(roomId, replyTo) : undefined;
       const sent: Message = {
         ...message(`me${++counter}`, "me", "00:00", mentions ? mentions.plain : body),
         // Avec des mentions, comme le moteur : le texte brut garde « @Nom », le HTML a les liens.
         html: mentions ? mentionHtml(body) : null,
         ts: Date.now(),
         highlighted: false,
+        ...(replyTo && {
+          replyTo: quoted
+            ? {
+                eventId: replyTo,
+                sender: quoted.sender,
+                senderName: quoted.senderName,
+                excerpt: quoted.body.split(/\s+/).join(" ").slice(0, 200),
+                state: "ready" as const,
+              }
+            : { eventId: replyTo, sender: null, senderName: null, excerpt: null, state: "missing" as const },
+        }),
       };
       if (threadRoot) (replies[threadRoot] ??= []).push(sent);
       else (messages[roomId] ??= []).push(sent);
