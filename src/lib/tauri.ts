@@ -5,10 +5,10 @@ import { listen } from "@tauri-apps/api/event";
 import { asciiJson } from "./uploads";
 import type {
   Account,
-  DoNotDisturb,
   AvailableUpdate,
   Backend,
   BrowseItem,
+  DoNotDisturb,
   Draft,
   MediaVerdict,
   Members,
@@ -17,6 +17,7 @@ import type {
   ParticipatedUpdate,
   Person,
   PinsUpdate,
+  PusherInfo,
   RoomMeta,
   RoomFiles,
   RoomRights,
@@ -131,6 +132,7 @@ export function createTauriBackend(): Backend {
     roomSettings: (roomId) => invoke<RoomSettings>("room_settings", { roomId }),
     updateRoomSettings: (roomId, name, topic) => invoke("update_room_settings", { roomId, name, topic }),
     notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
+    pushers: () => invoke<PusherInfo[]>("pushers_list"),
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
     doNotDisturb: () => invoke<DoNotDisturb | null>("do_not_disturb"),
     setDoNotDisturb: (quiet) => invoke<DoNotDisturb | null>("set_do_not_disturb", { quiet }),
