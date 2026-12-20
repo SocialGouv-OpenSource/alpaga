@@ -26,6 +26,7 @@ mod storage;
 mod texte;
 #[cfg(test)]
 mod typographie_tests;
+mod updates;
 
 use std::{sync::Arc, time::Duration};
 
@@ -565,6 +566,9 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show_main(app)));
+        // Mise à jour de l'app (#10), par le moteur seulement (`updates.rs`) :
+        // aucune permission ne l'ouvre à l'interface.
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updates::Pending::default());
     }
     builder
         .plugin(tauri_plugin_deep_link::init())
@@ -705,6 +709,8 @@ pub fn run() {
             set_active_room,
             set_window_theme,
             navigation::open_link,
+            updates::update_check,
+            updates::update_install,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
             matrix::drafts::draft_load,

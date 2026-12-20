@@ -51,6 +51,12 @@
     }
   },
   "plugins": {
+    "updater": {
+      "pubkey": "CLE-PUBLIQUE-PROVISOIRE-A-REMPLACER-AVANT-FUSION",
+      "windows": {
+        "installMode": "passive"
+      }
+    },
     "deep-link": {
       "desktop": {
         "schemes": [
