@@ -169,7 +169,10 @@ mod tests {
             let response = client.get(format!("{}/reglages", server.uri())).send().await.unwrap();
             assert_eq!(response.status(), 200);
         }
-        let requests = server.received_requests().await.unwrap();
+        // Le client du SDK peut interroger le serveur de lui-même (versions…) :
+        // seules les deux requêtes de l'essai comptent.
+        let requests: Vec<_> =
+            server.received_requests().await.unwrap().into_iter().filter(|r| r.url.path() == "/reglages").collect();
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[1].headers, requests[0].headers);
         assert_eq!(requests[1].headers["user-agent"], "matrix-rust-sdk");
