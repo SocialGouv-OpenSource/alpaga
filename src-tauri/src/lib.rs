@@ -143,6 +143,17 @@ async fn timeline_paginate(service: Service<'_>, room_id: String, thread_root: O
 }
 
 #[tauri::command]
+async fn forward_message(
+    service: Service<'_>,
+    room_id: String,
+    thread_root: Option<String>,
+    event_id: String,
+    to_room_id: String,
+) -> Result<(), String> {
+    service.inner().clone().forward_message(room_id, thread_root, event_id, to_room_id).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn poll_vote(
     service: Service<'_>,
     room_id: String,
@@ -470,6 +481,20 @@ fn set_notification_prefs(alerts: Notifications<'_>, prefs: NotificationPrefs) {
     alerts.set_prefs(prefs);
 }
 
+/// « Ne pas déranger » en cours sur cet appareil (#645), ou rien.
+#[tauri::command]
+fn do_not_disturb(alerts: Notifications<'_>) -> Option<notifications::DoNotDisturb> {
+    alerts.do_not_disturb()
+}
+
+#[tauri::command]
+fn set_do_not_disturb(
+    alerts: Notifications<'_>,
+    quiet: Option<notifications::DoNotDisturb>,
+) -> Option<notifications::DoNotDisturb> {
+    alerts.set_do_not_disturb(quiet)
+}
+
 #[tauri::command]
 fn test_notification(alerts: Notifications<'_>) {
     alerts.test();
@@ -695,6 +720,7 @@ pub fn run() {
             timeline_focus,
             timeline_paginate_forward,
             send_message,
+            forward_message,
             poll_vote,
             toggle_reaction,
             media_scan,
@@ -738,6 +764,8 @@ pub fn run() {
             set_red_list,
             notification_prefs,
             set_notification_prefs,
+            do_not_disturb,
+            set_do_not_disturb,
             test_notification,
             set_active_room,
             set_window_theme,

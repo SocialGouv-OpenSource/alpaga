@@ -339,3 +339,21 @@ test("un crayon sur le canal où l'on a laissé un brouillon (#652)", async ({ p
   await expect(quittee).toBeVisible();
   await expect(quittee.locator("[title='Brouillon']")).toBeVisible();
 });
+
+test("« Ne pas déranger » pendant une heure, puis l'arrêter (#645)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const compte = page.getByRole("button", { name: /^Mon compte/ });
+  await compte.click();
+  await page.getByRole("menuitem", { name: "Ne pas déranger…" }).click();
+  const fenetre = page.getByRole("dialog", { name: "Ne pas déranger" });
+  await fenetre.getByRole("button", { name: "1 heure" }).click();
+  await expect(fenetre).toBeHidden();
+  // La marque sur l'avatar, et l'heure de fin dans le nom du bouton.
+  await expect(compte).toHaveAccessibleName(/^Mon compte, ne pas déranger jusqu’à (demain )?\d\d:\d\d$/);
+  await expect(compte.locator(".rail-me-quiet")).toBeVisible();
+
+  await compte.click();
+  await page.getByRole("menuitem", { name: "Arrêter « Ne pas déranger »" }).click();
+  await expect(compte).toHaveAccessibleName("Mon compte");
+  await expect(compte.locator(".rail-me-quiet")).toHaveCount(0);
+});

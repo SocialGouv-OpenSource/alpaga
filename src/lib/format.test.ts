@@ -2,7 +2,15 @@
 // qu'on retire d'une infobulle, qui ne sait pas isoler.
 
 import { describe, expect, it } from "vitest";
-import { formatFullDate, formatTime, hasVisibleText, needsIsolation, stripBidiControls } from "./format";
+import {
+  doNotDisturbEnd,
+  formatFullDate,
+  formatTime,
+  hasVisibleText,
+  needsIsolation,
+  stripBidiControls,
+  tomorrowAtNine,
+} from "./format";
 
 describe("needsIsolation", () => {
   it("laisse tel quel le texte en lettres latines, chiffres et ponctuation compris", () => {
@@ -65,5 +73,23 @@ describe("formatFullDate (#506)", () => {
   it("finit par l’heure affichée dans le message", () => {
     const ts = new Date(2026, 6, 14, 23, 59).getTime();
     expect(formatFullDate(ts)).toBe(`mardi 14 juillet 2026 à ${formatTime(ts)}`);
+  });
+});
+
+describe("ne pas déranger (#645)", () => {
+  // Heures locales de l’appareil : l’essai les construit de même, quel que soit le fuseau.
+  const at = (day: number, hours: number, minutes = 0) => new Date(2026, 11, day, hours, minutes).getTime();
+
+  it("dit l’heure de fin, le jour même, le lendemain, ou plus tard", () => {
+    const now = at(20, 14, 0);
+    expect(doNotDisturbEnd(at(20, 15, 30), now)).toBe("jusqu’à 15:30");
+    expect(doNotDisturbEnd(at(21, 9), now)).toBe("jusqu’à demain 09:00");
+    expect(doNotDisturbEnd(at(23, 9), now)).toBe("jusqu’au 23 décembre à 09:00");
+    expect(doNotDisturbEnd(null, now)).toBe("jusqu’à ce que vous l’arrêtiez");
+  });
+
+  it("« jusqu’à demain 9 h » : le lendemain à 9 h, même tard le soir ou au changement de mois", () => {
+    expect(tomorrowAtNine(at(20, 23, 50))).toBe(at(21, 9));
+    expect(tomorrowAtNine(new Date(2026, 11, 31, 8, 0).getTime())).toBe(new Date(2027, 0, 1, 9, 0).getTime());
   });
 });
