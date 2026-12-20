@@ -54,6 +54,7 @@ pub(super) const BACKFILLED_KEY: &[u8] = b"alpaga.mentions.backfilled";
 const BACKFILL_PAGE: u32 = 50;
 const BACKFILL_PAGES: usize = 2;
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn mentions_list(service: tauri::State<'_, Arc<MatrixService>>) -> Result<Vec<SavedMessage>, String> {
     service.inner().clone().mentions_list().await.map_err(crate::fail)
