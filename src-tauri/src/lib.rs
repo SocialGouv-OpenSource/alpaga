@@ -143,6 +143,17 @@ async fn timeline_paginate(service: Service<'_>, room_id: String, thread_root: O
 }
 
 #[tauri::command]
+async fn poll_vote(
+    service: Service<'_>,
+    room_id: String,
+    thread_root: Option<String>,
+    poll_id: String,
+    answers: Vec<String>,
+) -> Result<(), String> {
+    service.inner().clone().poll_vote(room_id, thread_root, poll_id, answers).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn send_message(
     service: Service<'_>,
     room_id: String,
@@ -150,11 +161,12 @@ async fn send_message(
     body: String,
     mentions: Option<OutgoingMentions>,
     link_previews: Option<Vec<matrix::previews::OutgoingPreview>>,
+    reply_to: Option<String>,
 ) -> Result<(), String> {
     service
         .inner()
         .clone()
-        .send_message(room_id, thread_root, body, mentions, link_previews.unwrap_or_default())
+        .send_message(room_id, thread_root, body, mentions, link_previews.unwrap_or_default(), reply_to)
         .await
         .map_err(fail)
 }
@@ -683,6 +695,7 @@ pub fn run() {
             timeline_focus,
             timeline_paginate_forward,
             send_message,
+            poll_vote,
             toggle_reaction,
             media_scan,
             media_image,

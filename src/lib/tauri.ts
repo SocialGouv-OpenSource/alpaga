@@ -78,14 +78,22 @@ export function createTauriBackend(): Backend {
     timelinePaginate: (roomId, threadRoot) => invoke<boolean>("timeline_paginate", { roomId, threadRoot }),
     timelineFocus: (roomId, eventId) => invoke("timeline_focus", { roomId, eventId }),
     timelinePaginateForward: (roomId) => invoke<boolean>("timeline_paginate_forward", { roomId }),
-    sendMessage: (roomId, threadRoot, body, mentions, linkPreviews) =>
-      invoke("send_message", { roomId, threadRoot, body, mentions: mentions ?? null, linkPreviews: linkPreviews ?? null }),
+    sendMessage: (roomId, threadRoot, body, mentions, linkPreviews, replyTo) =>
+      invoke("send_message", {
+        roomId,
+        threadRoot,
+        body,
+        mentions: mentions ?? null,
+        linkPreviews: linkPreviews ?? null,
+        replyTo: replyTo ?? null,
+      }),
     linkPreview: (url) => invoke<PagePreview | null>("link_preview", { url }),
     toggleReaction: (roomId, threadRoot, eventId, key) =>
       invoke("toggle_reaction", { roomId, threadRoot, eventId, key }),
     editMessage: (roomId, threadRoot, eventId, body, mentions) =>
       invoke("message_edit", { roomId, threadRoot, eventId, body, mentions: mentions ?? null }),
     redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
+    pollVote: (roomId, threadRoot, pollId, answers) => invoke("poll_vote", { roomId, threadRoot, pollId, answers }),
     roomRights: (roomId) => invoke<RoomRights>("room_rights", { roomId }),
     savedList: () => invoke<SavedMessage[]>("saved_list"),
     savedAdd: (message) => invoke<SavedMessage[]>("saved_add", { message }),

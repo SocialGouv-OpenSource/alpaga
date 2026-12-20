@@ -18,6 +18,7 @@ import {
   askDelete,
   canDelete,
   canEdit,
+  canReply,
   copyMessageLink,
   copyMessageText,
   goToMessage,
@@ -25,6 +26,7 @@ import {
   setPinned,
   setState,
   startEdit,
+  startReply,
   tlKey,
   toggleSaved,
   useStore,
@@ -36,6 +38,7 @@ import { IS_MOBILE } from "../mobile/platform";
 import { MessageAttachment } from "./Attachments";
 import { Composer } from "./Composer";
 import { LinkPreviews } from "./LinkPreviews";
+import { PollCard } from "./Polls";
 import {
   IconArrowDown,
   IconBookmark,
@@ -46,6 +49,7 @@ import {
   IconMore,
   IconPen,
   IconPin,
+  IconQuoteReply,
   IconReply,
   IconSmile,
   IconTrash,
@@ -82,7 +86,7 @@ const cards = (links: MessageLink[]) => <LinkCards links={links} />;
 /** Messages qu’on peut épingler : du texte ou un fichier, pas un message supprimé ou illisible. */
 const PINNABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
 
-function MessageContent({ m }: { m: Message }) {
+function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string; threadRoot: string | null }) {
   // Sous le texte : les cartes de la Suite numérique, puis les aperçus joints par l’expéditeur (#16).
   const after = (links: MessageLink[]) => (
     <>
@@ -93,6 +97,9 @@ function MessageContent({ m }: { m: Message }) {
   // Vérifiée et avec la sauvegarde des clés (#551) : la clé de récupération n'apporterait rien.
   const verified = useStore((s) => s.session.kind !== "ready" || (s.session.verified && !s.session.keysMissing));
   switch (m.kind) {
+    case "poll":
+      if (m.poll) return <PollCard m={m} roomId={roomId} threadRoot={threadRoot} />;
+      return <RichBody body={m.body} html={null} after={after} />;
     case "utd":
       return (
         <div className="msg-notice">
@@ -175,7 +182,8 @@ function ReplyQuote({ reply, roomId, threadRoot }: { reply: ReplyTo; roomId: str
       ) : (
         <span className="sr-only">{"En réponse à un message\u00a0: "}</span>
       )}
-      <span className="msg-reply-text">{isolated(text)}</span>
+      {/* « Recherche… » et « introuvable » : un état, pas un extrait du message cité. */}
+      <span className={`msg-reply-text${reply.state === "ready" ? "" : " msg-reply-state"}`}>{isolated(text)}</span>
     </>
   );
   // Un clic mène au message cité (#614), dans le canal ou dans le fil.
@@ -468,7 +476,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         ) : (
           <div id={`${id}-text`}>
             {m.replyTo && <ReplyQuote reply={m.replyTo} roomId={roomId} threadRoot={threadRoot} />}
-            <MessageContent m={m} />
+            <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
           </div>
         )}
         {m.sendState && (
@@ -508,6 +516,17 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             <IconSmile />
           </ReactButton>
           <span className="acts-sep" aria-hidden="true" />
+          {canReply(m) && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Répondre en citant"
+              title="Répondre en citant, comme dans Tchap"
+              onClick={() => startReply(roomId, threadRoot, m)}
+            >
+              <IconQuoteReply />
+            </button>
+          )}
           {onOpenThread && (
             <button
               type="button"

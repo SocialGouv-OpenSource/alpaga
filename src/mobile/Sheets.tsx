@@ -16,6 +16,7 @@ import {
   IconMessage,
   IconPen,
   IconPlus,
+  IconQuoteReply,
   IconReply,
   IconSettings,
   IconSmile,
@@ -34,6 +35,7 @@ import {
   canCreateChannels,
   canDelete,
   canEdit,
+  canReply,
   channelTitle,
   getState,
   isDirect,
@@ -57,6 +59,7 @@ import {
   setNotifyMode,
   setRoomMentionIgnored,
   startEdit,
+  startReply,
   toggleSaved,
   tlKey,
   useStore,
@@ -185,6 +188,13 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
             <IconSmile size={22} />
           </button>
         </div>
+      )}
+      {canReply(m) && (
+        <Action
+          icon={<IconQuoteReply size={20} />}
+          label="Répondre en citant"
+          onClick={() => startReply(sheet.roomId, threadRoot, m)}
+        />
       )}
       {canAct && !sheet.threadRoot && m.eventId && (
         <Action icon={<IconReply size={20} />} label="Répondre dans le fil" onClick={() => void openThread(sheet.roomId, m.eventId as string)} />

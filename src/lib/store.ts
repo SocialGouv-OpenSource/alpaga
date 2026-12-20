@@ -6,7 +6,7 @@ import { IS_MOBILE } from "../mobile/platform";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
-import { errorText, fold, frenchList, needsIsolation, stripReplyFallback } from "./format";
+import { errorText, fold, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
@@ -112,6 +112,14 @@ export type Modal =
   | "viewer";
 
 /** Message en cours de modification dans une zone de saisie. */
+/** Message auquel la zone de saisie répond en le citant (#603). */
+export interface Replying {
+  eventId: string;
+  senderName: string;
+  /** Début du message cité, comme le bloc de citation de la réponse le montrera. */
+  excerpt: string;
+}
+
 export interface Editing {
   roomId: string;
   threadRoot: string | null;
@@ -207,6 +215,8 @@ export interface State {
   drafts: Record<string, string>;
   /** Modification en cours, par zone de saisie (clé de timeline). Hors des brouillons : elle ne survit pas à un redémarrage. */
   editing: Record<string, Editing>;
+  /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
+  replying: Record<string, Replying>;
   deleting: Deleting | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
@@ -422,6 +432,7 @@ let state: State = {
   collapsed: backend.mode === "tauri" ? load(COLLAPSED_KEY, {}) : {},
   drafts: {},
   editing: {},
+  replying: {},
   deleting: null,
   viewing: null,
   downloaded: {},
@@ -888,6 +899,7 @@ function emptyAccount(): Partial<State> {
     collapsed: {},
     drafts: {},
     editing: {},
+    replying: {},
     deleting: null,
     viewing: null,
     downloaded: {},
@@ -1530,15 +1542,56 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   if (files) await sendComposerFiles(key, roomId, threadRoot);
   if (!text) return;
   const { markdown, mentions } = withMentions(text, refs);
+  // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
+  const reply = state.replying[key];
+  if (reply) cancelReply(key);
   try {
-    await backend.sendMessage(roomId, threadRoot, markdown, mentions, previews);
+    await backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null);
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
     setDraft(key, text);
     setMentionRefs(key, refs);
+    if (reply) setState((s) => ({ replying: { ...s.replying, [key]: reply } }));
     notify(`Message non envoyé : ${errorText(e)}`);
   }
+}
+
+// ---------------------------------------------------------------- répondre en citant (#603)
+
+/** Messages auxquels on peut répondre en citant : envoyés, et ni supprimés ni illisibles. */
+const REPLYABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
+
+export const canReply = (m: Message) => Boolean(m.eventId) && !m.sendState && REPLYABLE.has(m.kind);
+
+/** Début du message cité, comme le moteur l’écrit dans le bloc de citation (#602). */
+function replyExcerpt(m: Message): string {
+  if (m.kind === "image") return "Image";
+  if (m.kind === "video") return "Vidéo";
+  if (m.kind === "audio") return "Message audio";
+  if (m.kind === "file") return m.attachment?.name ?? m.body;
+  return quotePreview(m.body).replace(/\s+/g, " ");
+}
+
+/** « Répondre en citant » : la zone de saisie du canal ou du fil répond à `m`, et prend le focus. */
+export function startReply(roomId: string, threadRoot: string | null, m: Message) {
+  if (!canReply(m)) return;
+  const key = tlKey(roomId, threadRoot);
+  const reply: Replying = { eventId: m.eventId!, senderName: m.senderName, excerpt: replyExcerpt(m) };
+  setState((s) => ({ replying: { ...s.replying, [key]: reply } }));
+  window.setTimeout(() =>
+    document.querySelector<HTMLTextAreaElement>(`.composer[data-draft="${CSS.escape(key)}"] textarea`)?.focus(),
+  );
+}
+
+/** Le bouton ✕ du bandeau « En réponse à », ou Échap dans la zone de saisie. */
+export function cancelReply(key: string) {
+  setState((s) => {
+    if (!s.replying[key]) return {};
+    const replying = { ...s.replying };
+    delete replying[key];
+    return { replying };
+  });
 }
 
 // ---------------------------------------------------------------- fichiers joints (#146)
@@ -1996,6 +2049,12 @@ export function loadOlder(roomId: string, threadRoot: string | null): Promise<vo
 }
 
 const strip = (key: string) => key.replace(/️/g, "");
+
+/** Vote à un sondage (#627) ; un nouveau choix remplace le précédent, comme dans Tchap. */
+export function votePoll(roomId: string, threadRoot: string | null, message: Message, answers: string[]) {
+  if (!message.eventId || !message.poll || message.poll.ended) return;
+  void backend.pollVote(roomId, threadRoot, message.eventId, answers).catch((e) => notify(errorText(e)));
+}
 
 export function react(roomId: string, threadRoot: string | null, message: Message, key = "👍") {
   if (!message.eventId) return;

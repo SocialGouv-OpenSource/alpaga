@@ -11,6 +11,7 @@ import {
   addMention,
   attachFiles,
   cancelEdit,
+  cancelReply,
   editLast,
   loadMentionable,
   loadUploadLimit,
@@ -34,6 +35,7 @@ import {
   IconListOrdered,
   IconPen,
   IconQuote,
+  IconQuoteReply,
   IconSend,
   IconSmile,
 } from "./icons";
@@ -94,6 +96,8 @@ export function Composer({
   // Modification d'un de ses messages : sur place au bureau ; sur téléphone, dans la zone
   // du bas, où son texte prend la place du brouillon, qui attend.
   const editing = useStore((s) => (inPlace || IS_MOBILE ? s.editing[draftKey] : undefined));
+  // Réponse citée en préparation (#603) : pas dans la modification sur place.
+  const replying = useStore((s) => (inPlace ? undefined : s.replying[draftKey]));
   /** Mentions choisies du brouillon, ou du message modifié : en étiquettes dans la zone (#552). */
   const mentionRefs = useStore((s) => (editing ? editing.mentions : s.mentionRefs[draftKey]) ?? NO_MENTIONS);
   const value = editing ? editing.text : draft;
@@ -523,6 +527,13 @@ export function Composer({
       cancel();
       return;
     }
+    if (e.key === "Escape" && replying) {
+      // De même, Échap annule la réponse citée, le texte reste (#603).
+      e.preventDefault();
+      e.stopPropagation();
+      cancelReply(draftKey);
+      return;
+    }
     // Flèche du haut dans une zone vide : modifier son dernier message, comme dans Mattermost.
     if (e.key === "ArrowUp" && plain && !value && !editing && !inPlace && roomId) {
       if (editLast(roomId, threadRoot)) e.preventDefault();
@@ -653,6 +664,26 @@ export function Composer({
         )}
         {canAttach && <ComposerFiles draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
         {!editing && <ComposerPreview draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
+        {replying && !editing && (
+          <div className="composer-context">
+            <IconQuoteReply size={16} />
+            <strong>En réponse à {isolated(replying.senderName)}</strong>
+            <span className="ellipsis">{replying.excerpt}</span>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Annuler la réponse"
+              title="Annuler la réponse (Échap)"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                cancelReply(draftKey);
+                ref.current?.focus();
+              }}
+            >
+              <IconClose size={16} />
+            </button>
+          </div>
+        )}
         {editing && !inPlace && (
           <div className="composer-context">
             <IconPen size={16} />
