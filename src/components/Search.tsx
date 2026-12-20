@@ -1,7 +1,7 @@
 // Recherche dans les messages (#178) : filtres du panneau, état de l’index, passages
 // trouvés, ouverture d’un résultat.
 
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode, type RefObject } from "react";
 import { fold } from "../lib/format";
 import {
   DATES,
@@ -55,7 +55,11 @@ const dayLabel = (day: string) =>
  * Suggestions pendant qu’on tape un filtre (#670), comme dans Mattermost : `de:` une personne,
  * `dans:` un canal, `avant:`, `après:` et `le:` un jour. Un choix devient une pastille du panneau.
  */
-export function FilterSuggestions({ filters, onChange }: FilterBarProps) {
+export function FilterSuggestions({
+  filters,
+  onChange,
+  field,
+}: FilterBarProps & { field?: RefObject<HTMLInputElement | null> }) {
   const typed = filterBeingTyped(filters.text);
   const channels = useStore((s) => s.channels);
   const timelines = useStore((s) => s.timelines);
@@ -96,7 +100,14 @@ export function FilterSuggestions({ filters, onChange }: FilterBarProps) {
         <div role="list" aria-label="Suggestions">
           {options.map((o) => (
             <div role="listitem" key={o.key}>
-              <button type="button" className="switch-item" onClick={() => onChange(o.pick)}>
+              <button
+                type="button"
+                className="switch-item"
+                onClick={() => {
+                  onChange(o.pick);
+                  backToField(field);
+                }}
+              >
                 {o.label}
               </button>
             </div>
@@ -105,6 +116,21 @@ export function FilterSuggestions({ filters, onChange }: FilterBarProps) {
       )}
     </div>
   );
+}
+
+/**
+ * Après le choix d’une suggestion, le champ reprend le focus, curseur à la fin, comme dans
+ * Mattermost : on continue d’écrire sans recliquer. Sans cela, WebKit sur Mac (l’app Mac)
+ * ne donne pas le focus au bouton cliqué et le curseur ne revient pas à la fin du champ.
+ * Après le rendu : le champ a déjà perdu le texte du filtre.
+ */
+function backToField(field?: RefObject<HTMLInputElement | null>) {
+  window.setTimeout(() => {
+    const input = field?.current;
+    if (!input) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
 }
 
 /** Entrée dans le champ : la première suggestion du filtre en cours, s’il y en a une sûre (un jour). */

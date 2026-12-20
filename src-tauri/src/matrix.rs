@@ -38,7 +38,7 @@ use matrix_sdk::{
     },
     ruma::{
         EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedServerName, OwnedUserId, RoomId,
-        RoomOrAliasId, RoomVersionId, ServerName, UserId,
+        RoomOrAliasId, RoomVersionId, ServerName, UInt, UserId,
         api::client::{
             account::request_openid_token,
             discovery::get_capabilities,
@@ -54,7 +54,15 @@ use matrix_sdk::{
         events::{
             AnyGlobalAccountDataEvent, AnyRoomAccountDataEvent, InitialStateEvent, StateEventType,
             key::verification::{VerificationMethod, cancel::CancelCode},
-            poll::{start::PollKind, unstable_response::UnstablePollResponseEventContent},
+            poll::{
+                start::PollKind,
+                unstable_end::UnstablePollEndEventContent,
+                unstable_response::UnstablePollResponseEventContent,
+                unstable_start::{
+                    NewUnstablePollStartEventContent, UnstablePollAnswer, UnstablePollAnswers,
+                    UnstablePollStartContentBlock, UnstablePollStartEventContent,
+                },
+            },
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
@@ -134,6 +142,7 @@ mod reactions_tests;
 mod receipts;
 #[cfg(test)]
 mod receipts_tests;
+mod room_rows;
 // Contre un vrai Synapse (#489) : `#[ignore]`, lancés par bout-en-bout.yml.
 pub(crate) mod mentions;
 #[cfg(test)]
@@ -315,7 +324,8 @@ pub struct MatrixService {
     badge: watch::Sender<notifications::Unread>,
     /// Demande de recalcul de la liste des salons sans changement de la liste
     /// elle-même (sections modifiées dans les réglages du compte).
-    rooms_refresh: Arc<Notify>,
+    /// Recalcul de la liste des salons : de tous, ou de quelques-uns (#702).
+    rooms_refresh: Arc<room_rows::RoomsRefresh>,
     /// Un changement des règles de notification d'un canal à la fois : le
     /// niveau et « ignorer @room » se lisent l'un l'autre (#500).
     rule_changes: AsyncMutex<()>,
@@ -401,7 +411,7 @@ impl MatrixService {
             sso_wait: StdMutex::new(None),
             rooms: StdMutex::new(RoomsUpdate::default()),
             badge: watch::Sender::new(notifications::Unread::default()),
-            rooms_refresh: Arc::new(Notify::new()),
+            rooms_refresh: Arc::new(room_rows::RoomsRefresh::default()),
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
@@ -1506,6 +1516,8 @@ impl MatrixService {
         // Durée des recalculs, dans le journal (#703).
         let mut first_build = true;
         let mut rebuilds = startup::Rebuilds::default();
+        // Les lignes du dernier calcul : seules celles des salons qui changent sont refaites (#702).
+        let mut rows = room_rows::RowCache::default();
         loop {
             tokio::select! {
                 more = stream.next() => match more {
@@ -1536,7 +1548,9 @@ impl MatrixService {
                 }
             }
             let built = Instant::now();
-            let update = self.build_rooms_update(&client, &spaces, &notification_settings, &rooms).await;
+            let dirty = refresh.take();
+            let update =
+                self.build_rooms_update(&client, &spaces, &notification_settings, &rooms, &mut rows, &dirty).await;
             let took = built.elapsed();
             if first_build {
                 first_build = false;
@@ -1562,7 +1576,11 @@ impl MatrixService {
     /// Essais (#703) : la liste des salons calculée une fois, et sa durée,
     /// d'après les salons de la base locale.
     #[cfg(test)]
-    pub(super) async fn time_rooms_build(&self) -> (RoomsUpdate, Duration) {
+    async fn time_rooms_build(
+        &self,
+        rows: &mut room_rows::RowCache,
+        dirty: &room_rows::Dirty,
+    ) -> (RoomsUpdate, Duration) {
         let (client, spaces, settings) = {
             let active = self.active.lock().await;
             let active = active.as_ref().expect("session ouverte");
@@ -1570,7 +1588,7 @@ impl MatrixService {
         };
         let rooms: Vector<RoomListItem> = client.rooms().into_iter().map(RoomListItem::from).collect();
         let start = Instant::now();
-        let update = self.build_rooms_update(&client, &spaces, &settings, &rooms).await;
+        let update = self.build_rooms_update(&client, &spaces, &settings, &rooms, rows, dirty).await;
         (update, start.elapsed())
     }
 
@@ -1639,8 +1657,12 @@ impl MatrixService {
                         let counted = client
                             .get_room(&update.room_id)
                             .is_some_and(|room| room.unread_notification_counts().notification_count > 0);
+                        // Ce salon seul est à recalculer (#702) : tout de suite s'il
+                        // a des fils ou un compte du serveur, sinon au prochain passage.
                         if has_threads || counted {
-                            self.rooms_refresh.notify_one();
+                            self.rooms_refresh.room(update.room_id.as_str());
+                        } else {
+                            self.rooms_refresh.mark(update.room_id.as_str());
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => self.rooms_refresh.notify_one(),
@@ -1733,6 +1755,8 @@ impl MatrixService {
         spaces: &SpaceService,
         notification_settings: &NotificationSettings,
         rooms: &Vector<RoomListItem>,
+        rows: &mut room_rows::RowCache,
+        dirty: &room_rows::Dirty,
     ) -> RoomsUpdate {
         let filters = spaces.space_filters().await;
         let mut teams = Vec::new();
@@ -1773,12 +1797,32 @@ impl MatrixService {
         let mut channels = Vec::new();
         // Les règles du compte, pour les canaux où @room est ignoré (#500).
         let ruleset = notification_settings.ruleset().await;
+        let mut present = HashSet::new();
         for (order, item) in rooms.iter().enumerate() {
             let room: &Room = item;
             if room.is_space() {
                 continue;
             }
             let id = room.room_id().to_string();
+            present.insert(id.clone());
+            // Salon inchangé (#702) : sa ligne d'avant, avec ce qui dépend de
+            // toute la liste refait sans lecture de la base.
+            let fingerprint = room_rows::fingerprint(room);
+            if let Some(row) = rows.reusable(&id, fingerprint, dirty) {
+                let mut channel = row.channel.clone();
+                channel.order = order as u32;
+                channel.team_ids = membership.get(&id).cloned().unwrap_or_default();
+                channel.external = row.local_rule.or_else(|| access.get(&id).copied()).flatten();
+                channel.ignore_room_mention = room_mentions::is_ignored(&ruleset, room.room_id());
+                // L'avatar d'une personne connu depuis, sans changement du salon.
+                if channel.avatar.is_none()
+                    && let Some(peer) = &channel.peer
+                {
+                    channel.avatar = self.avatars.lock().unwrap().get(peer).cloned();
+                }
+                channels.push(channel);
+                continue;
+            }
             let targets = room.direct_targets();
             let kind = if !targets.is_empty() {
                 if targets.len() > 1 { "group" } else { "dm" }
@@ -1861,12 +1905,13 @@ impl MatrixService {
                 && unread_threads.is_empty()
                 && counts.notification_count > 0
                 && counts.notification_count > receipts::unread_state_notifications(client, room).await;
-            channels.push(Channel {
+            let local_rule = local_access_rule(room).await;
+            let channel = Channel {
                 section,
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
-                external: local_access_rule(room).await.or_else(|| access.get(&id).copied()).flatten(),
+                external: local_rule.or_else(|| access.get(&id).copied()).flatten(),
                 name,
                 kind,
                 encrypted: room.encryption_state().is_encrypted(),
@@ -1899,9 +1944,12 @@ impl MatrixService {
                     .chain(room.alt_aliases())
                     .map(|alias| alias.to_string())
                     .collect(),
-                id,
-            });
+                id: id.clone(),
+            };
+            rows.keep(id, fingerprint, local_rule, channel.clone());
+            channels.push(channel);
         }
+        rows.retain(&present);
         RoomsUpdate { teams, channels, sections: layout.sections, section_order: layout.order }
     }
 
@@ -3400,6 +3448,61 @@ impl MatrixService {
         let content = UnstablePollResponseEventContent::new(answers, EventId::parse(&poll_id)?);
         sending::wake(timeline.room());
         timeline.send(content.into()).await.context("vote au sondage")?;
+        Ok(())
+    }
+
+    /// Crée un sondage (#637), au format MSC3381 de Tchap et d'Element : une
+    /// question, de 2 à 20 réponses, votes visibles tout de suite ou à la
+    /// clôture, une ou plusieurs réponses possibles. Le texte de repli liste
+    /// les réponses, pour les clients sans sondages.
+    pub async fn poll_create(
+        self: Arc<Self>,
+        room_id: String,
+        question: String,
+        answers: Vec<String>,
+        disclosed: bool,
+        max_selections: u64,
+    ) -> Result<()> {
+        let question = question.trim().to_owned();
+        let answers: Vec<String> = answers.iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect();
+        if question.is_empty() {
+            return Err(anyhow!("Le sondage n'a pas de question."));
+        }
+        // ruma accepte une seule réponse ; Tchap et Element en demandent deux.
+        if answers.len() < 2 {
+            return Err(anyhow!("Un sondage a de 2 à 20 réponses."));
+        }
+        let choices: Vec<UnstablePollAnswer> = answers
+            .iter()
+            .enumerate()
+            .map(|(i, text)| UnstablePollAnswer::new(format!("reponse-{}", i + 1), text))
+            .collect();
+        let choices =
+            UnstablePollAnswers::try_from(choices).map_err(|_| anyhow!("Un sondage a de 2 à 20 réponses."))?;
+        let mut block = UnstablePollStartContentBlock::new(question.clone(), choices);
+        block.kind = if disclosed { PollKind::Disclosed } else { PollKind::Undisclosed };
+        // Déjà de 2 à 20 réponses : la borne haute ne passe pas sous la basse.
+        block.max_selections = UInt::from(max_selections.clamp(1, answers.len() as u64) as u32);
+        let listed: Vec<String> = answers.iter().enumerate().map(|(i, text)| format!("{}. {text}", i + 1)).collect();
+        let content = NewUnstablePollStartEventContent::plain_text(format!("{question}\n{}", listed.join("\n")), block);
+        let timeline = self.timeline(&room_id, None).await?;
+        sending::wake(timeline.room());
+        timeline.send(UnstablePollStartEventContent::New(content).into()).await.context("envoi du sondage")?;
+        Ok(())
+    }
+
+    /// Clôt son sondage (#637) : plus de vote, et les résultats deviennent
+    /// visibles à tous, comme dans Tchap.
+    pub async fn poll_end(
+        self: Arc<Self>,
+        room_id: String,
+        thread_root: Option<String>,
+        poll_id: String,
+    ) -> Result<()> {
+        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
+        let content = UnstablePollEndEventContent::new("Le sondage est terminé.", EventId::parse(&poll_id)?);
+        sending::wake(timeline.room());
+        timeline.send(content.into()).await.context("clôture du sondage")?;
         Ok(())
     }
 

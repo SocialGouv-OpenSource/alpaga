@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { plural } from "../lib/format";
-import { votePoll } from "../lib/store";
+import { announce, endPoll, votePoll } from "../lib/store";
 import type { Message, Poll } from "../lib/types";
 import { IconPoll } from "./icons";
 
@@ -27,6 +27,8 @@ export function PollCard({ m, roomId, threadRoot }: { m: Message; roomId: string
   const mineKey = mine.join("|");
   /** Choix pas encore revenu du serveur : il s’affiche déjà. */
   const [choice, setChoice] = useState<string[] | null>(null);
+  /** « Clore le sondage » : un second clic confirme, la clôture étant définitive. */
+  const [closing, setClosing] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => setChoice(null), [mineKey]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -75,7 +77,24 @@ export function PollCard({ m, roomId, threadRoot }: { m: Message; roomId: string
           </label>
         );
       })}
-      <p className="poll-foot">{pollFoot(poll, chosen.length > 0)}</p>
+      <p className="poll-foot">
+        {pollFoot(poll, chosen.length > 0)}
+        {m.own && !poll.ended && (
+          <button
+            type="button"
+            className="btn-link poll-end"
+            onClick={() => {
+              if (closing) return endPoll(roomId, threadRoot, m);
+              setClosing(true);
+              // Le bouton change de nom sous le focus : le lecteur d’écran l’entend (#666).
+              announce("Cliquez de nouveau pour confirmer la clôture du sondage.");
+            }}
+            onBlur={() => setClosing(false)}
+          >
+            {closing ? "Confirmer la clôture" : "Clore le sondage"}
+          </button>
+        )}
+      </p>
     </fieldset>
   );
 }

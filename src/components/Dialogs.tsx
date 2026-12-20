@@ -16,6 +16,7 @@ import {
   closeModal,
   confirmDelete,
   createChannel,
+  createPoll,
   createSection,
   forwardTo,
   deleteSection,
@@ -1896,6 +1897,7 @@ export function Modals() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "poll-create") return <PollCreateDialog />;
   if (modal === "shortcuts") return <ShortcutsDialog />;
   if (modal === "welcome") return <WelcomeDialog />;
   if (modal === "forward-message") return <ForwardDialog />;
@@ -2723,6 +2725,159 @@ function MarkAllReadDialog() {
             </button>
           )}
         </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** De 2 à 20 réponses, comme dans Tchap (MSC3381). */
+const POLL_MIN = 2;
+const POLL_MAX = 20;
+
+/**
+ * Créer un sondage (#637), comme dans Tchap : une question, de 2 à 20 réponses, des votes
+ * visibles tout de suite ou à la clôture, une ou plusieurs réponses possibles.
+ */
+function PollCreateDialog() {
+  const roomId = useStore((s) => s.modalRoom);
+  const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
+  const [question, setQuestion] = useState("");
+  const [answers, setAnswers] = useState(["", ""]);
+  const [disclosed, setDisclosed] = useState(true);
+  const [multiple, setMultiple] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const id = useId();
+  if (!roomId) return null;
+  const filled = answers.filter((a) => a.trim());
+  const ready = !!question.trim() && filled.length >= POLL_MIN && !busy;
+
+  const setAnswer = (i: number, text: string) => setAnswers((all) => all.map((a, j) => (j === i ? text : a)));
+  const add = () => {
+    setAnswers((all) => [...all, ""]);
+    // Le focus va dans la réponse ajoutée.
+    requestAnimationFrame(() => list.current?.querySelector<HTMLInputElement>("li:last-child input")?.focus());
+  };
+  const remove = (i: number) => {
+    setAnswers((all) => all.filter((_, j) => j !== i));
+    // Le bouton disparaît avec sa réponse : le focus va à la réponse d’avant (#666).
+    const target = Math.max(0, i - 1);
+    requestAnimationFrame(() => list.current?.querySelectorAll<HTMLInputElement>("li input")[target]?.focus());
+  };
+  const submit = async () => {
+    if (!ready) return;
+    setBusy(true);
+    setError(null);
+    const failure = await createPoll(roomId, {
+      question,
+      answers: filled,
+      disclosed,
+      maxSelections: multiple ? filled.length : 1,
+    });
+    setBusy(false);
+    if (failure) setError(failure);
+  };
+
+  return (
+    <Overlay label="Créer un sondage" top={56}>
+      <div className="dialog">
+        <DialogHead title="Créer un sondage" sub={channel ? sentence`Dans ${channelName(channel)}` : ""} />
+        <form
+          className="dialog-body"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <div>
+            <label htmlFor={`${id}-question`} className="label">
+              Question
+            </label>
+            <input
+              id={`${id}-question`}
+              required
+              className="field"
+              value={question}
+              autoFocus
+              autoComplete="off"
+              maxLength={340}
+              placeholder="ex. : Quel jour pour le pot de fin d’année ?"
+              onChange={(e) => setQuestion(e.target.value)}
+            />
+          </div>
+          <fieldset className="poll-form-answers">
+            <legend className="label">Réponses</legend>
+            <ol ref={list}>
+              {answers.map((a, i) => (
+                <li key={i}>
+                  <input
+                    className="field"
+                    value={a}
+                    autoComplete="off"
+                    maxLength={340}
+                    aria-label={`Réponse ${i + 1}`}
+                    placeholder={`Réponse ${i + 1}`}
+                    onChange={(e) => setAnswer(i, e.target.value)}
+                  />
+                  {answers.length > POLL_MIN && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`Retirer la réponse ${i + 1}`}
+                      title="Retirer cette réponse"
+                      onClick={() => remove(i)}
+                    >
+                      <IconClose size={16} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ol>
+            {answers.length < POLL_MAX && (
+              <button type="button" className="btn-link" onClick={add}>
+                Ajouter une réponse
+              </button>
+            )}
+          </fieldset>
+          <fieldset className="poll-form-kind">
+            <legend className="label">Votes</legend>
+            <label className={`choice${disclosed ? " on" : ""}`}>
+              <input type="radio" name={`${id}-kind`} checked={disclosed} onChange={() => setDisclosed(true)} />
+              <span>
+                <span className="choice-title">Visibles tout de suite</span>
+                <span className="choice-desc">Chacun voit les résultats en votant.</span>
+              </span>
+            </label>
+            <label className={`choice${!disclosed ? " on" : ""}`}>
+              <input type="radio" name={`${id}-kind`} checked={!disclosed} onChange={() => setDisclosed(false)} />
+              <span>
+                <span className="choice-title">Visibles à la clôture</span>
+                <span className="choice-desc">Les résultats restent cachés jusqu’à ce que vous closiez le sondage.</span>
+              </span>
+            </label>
+          </fieldset>
+          <label className="choice" style={{ border: "none", padding: 0 }}>
+            <input type="checkbox" checked={multiple} onChange={(e) => setMultiple(e.target.checked)} />
+            <span>
+              <span className="choice-title">Plusieurs réponses possibles</span>
+              <span className="choice-desc">Sinon, une seule réponse par personne.</span>
+            </span>
+          </label>
+          {error && (
+            <div className="row-error" role="alert">
+              {error}
+            </div>
+          )}
+          <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+            <button type="button" className="btn btn-secondary" onClick={closeModal}>
+              Annuler
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={!ready}>
+              {busy ? "Envoi…" : "Créer le sondage"}
+            </button>
+          </div>
+        </form>
       </div>
     </Overlay>
   );

@@ -190,3 +190,48 @@ async fn sondage_clos() {
     });
     poll_shown(&bench, expected).await;
 }
+
+/// Créer un sondage (#637) : au format de Tchap, avec un texte de repli qui
+/// liste les réponses ; les réponses vides sont écartées.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sondage_cree_au_format_de_tchap() {
+    let server = MatrixMockServer::new().await;
+    server.mock_room_send().ok(event_id!("$nouveau-sondage")).mount().await;
+    let bench = session_with_poll(&server).await;
+
+    let answers = vec!["Jeudi".to_owned(), "  ".to_owned(), "Vendredi".to_owned()];
+    bench.service.clone().poll_create(ROOM.into(), " Date du pot ? ".into(), answers, false, 5).await.unwrap();
+    let sent = received(&server, "/send/org.matrix.msc3381.poll.start/", 1).await;
+    assert_eq!(segment_after(&sent[0].0, "rooms"), ROOM);
+    let expected = json!({
+        "org.matrix.msc3381.poll.start": {
+            "question": { "org.matrix.msc1767.text": "Date du pot ?" },
+            "kind": "org.matrix.msc3381.poll.undisclosed",
+            "max_selections": 2,
+            "answers": [
+                { "id": "reponse-1", "org.matrix.msc1767.text": "Jeudi" },
+                { "id": "reponse-2", "org.matrix.msc1767.text": "Vendredi" },
+            ],
+        },
+        "org.matrix.msc1767.text": "Date du pot ?\n1. Jeudi\n2. Vendredi",
+    });
+    assert_eq!(sent[0].1, expected);
+
+    // Une seule réponse : refusé avant tout envoi.
+    let refused = bench.service.clone().poll_create(ROOM.into(), "Seul ?".into(), vec!["Oui".into()], true, 1).await;
+    assert!(refused.is_err());
+}
+
+/// Clore son sondage (#637) : un événement de fin, en référence au sondage.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sondage_clos_par_son_auteur() {
+    let server = MatrixMockServer::new().await;
+    server.mock_room_send().ok(event_id!("$fin")).mount().await;
+    let bench = session_with_poll(&server).await;
+
+    bench.service.clone().poll_end(ROOM.into(), None, POLL.into()).await.unwrap();
+    let sent = received(&server, "/send/org.matrix.msc3381.poll.end/", 1).await;
+    let end = &sent[0].1;
+    assert_eq!(end["m.relates_to"], json!({ "rel_type": "m.reference", "event_id": POLL }), "{end}");
+    assert!(end.get("org.matrix.msc3381.poll.end").is_some(), "{end}");
+}
