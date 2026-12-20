@@ -16,6 +16,7 @@ import {
   getState,
   mainLabel,
   markCurrentRead,
+  openMentions,
   openModal,
   quitApp,
   startUpdateChecks,
@@ -55,6 +56,10 @@ function useShortcuts() {
         e.preventDefault();
         if (s.modal === "switcher") closeModal();
         else openModal("switcher", s.view === "channel" ? s.channelId : null);
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") {
+        // Mentions récentes (#629) : ⌘⇧M sur Mac, Ctrl+Maj+M ailleurs, comme Mattermost.
+        e.preventDefault();
+        openMentions();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         if (s.modal) closeModal();
         else if (drawerOpen()) closeDrawer();

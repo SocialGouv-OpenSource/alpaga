@@ -780,6 +780,7 @@ pub fn run() {
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
+            matrix::mentions::mentions_list,
             matrix::pushers::pushers_list,
             matrix::saved::saved_list,
             matrix::saved::saved_add,
