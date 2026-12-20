@@ -57,6 +57,7 @@ import {
   IconHome,
   IconInfo,
   IconKey,
+  IconKeyboard,
   IconLogout,
   IconMessage,
   IconMore,
@@ -257,6 +258,18 @@ function UserMenu() {
           >
             <IconInfo />
             À propos d’Alpaga
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false);
+              openModal("shortcuts");
+            }}
+          >
+            <IconKeyboard />
+            Raccourcis clavier
           </button>
           <button
             type="button"

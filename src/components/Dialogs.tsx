@@ -1895,6 +1895,7 @@ export function Modals() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "shortcuts") return <ShortcutsDialog />;
   if (modal === "welcome") return <WelcomeDialog />;
   if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
@@ -2782,6 +2783,89 @@ function ForwardDialog() {
             {busy ? "Transfert…" : <span className="row-error">{error}</span>}
           </div>
         )}
+      </div>
+    </Overlay>
+  );
+}
+
+/** Une touche ou une suite de touches, pour le Mac ou pour Windows et Linux. */
+const key = (mac: string, other: string) => (IS_MAC ? mac : other);
+
+/** Les raccourcis d’Alpaga (#651), par thème, comme la liste de Mattermost (⌘/). */
+const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = [
+  {
+    title: "Se déplacer",
+    items: [
+      [[key("⌘ K", "Ctrl K")], "Aller à un canal, une personne ou un message"],
+      [[key("⌘ F", "Ctrl F")], "Chercher dans le canal ouvert"],
+      [[key("⌘ ⇧ M", "Ctrl Maj M")], "Mentions récentes"],
+      [[key("⌥ ↓", "Alt ↓"), key("⌥ ↑", "Alt ↑")], "Canal suivant, canal précédent"],
+      [[key("⌥ ⇧ ↓", "Alt Maj ↓"), key("⌥ ⇧ ↑", "Alt Maj ↑")], "Canal non lu suivant, précédent"],
+      [["Tab"], "À la première pression : aller à la zone de saisie ou à la liste des canaux"],
+      [["Échap"], "Fermer une fenêtre, un menu ou le panneau de droite"],
+    ],
+  },
+  {
+    title: "Écrire",
+    items: [
+      [["Entrée"], "Envoyer le message"],
+      [["Maj Entrée"], "Passer à la ligne"],
+      [["↑"], "Dans une zone de saisie vide : modifier votre dernier message"],
+      [[key("⌘ B", "Ctrl B"), key("⌘ I", "Ctrl I")], "Gras, italique"],
+      [[key("⌘ ⇧ X", "Ctrl Maj X")], "Barré"],
+      [[key("⌥ ⌘ K", "Ctrl Alt K")], "Lien"],
+      [["@"], "Mentionner quelqu’un"],
+      [[":pou"], "Proposer des emojis, ici 👍"],
+    ],
+  },
+  {
+    title: "Lire",
+    items: [
+      [["Maj Tab"], "Depuis la zone de saisie : aller au dernier message"],
+      [["↑", "↓"], "Passer d’un message à l’autre"],
+      [["Tab"], "Entrer dans les actions du message"],
+      [["Échap"], "Revenir à la zone de saisie"],
+    ],
+  },
+  {
+    title: "Alpaga",
+    items: [
+      [[key("⌘ +", "Ctrl +"), key("⌘ −", "Ctrl −"), key("⌘ 0", "Ctrl 0")], "Agrandir, réduire le texte, taille réelle"],
+      [[key("⌘ ,", "Ctrl ,")], "Réglages d’apparence"],
+      [[key("⌘ /", "Ctrl /")], "Cette liste des raccourcis"],
+      [[key("⌘ Q", "Ctrl Q")], "Quitter Alpaga"],
+    ],
+  },
+];
+
+/** La liste des raccourcis clavier (#651) : ⌘/ (Ctrl+/), menu du compte. */
+function ShortcutsDialog() {
+  return (
+    <Overlay label="Raccourcis clavier" top={56}>
+      <div className="dialog dialog-shortcuts">
+        <DialogHead title="Raccourcis clavier" sub={IS_MAC ? "Sur Mac" : "Sous Windows et Linux"} />
+        <div className="dialog-body">
+          {SHORTCUTS.map((group) => (
+            <section key={group.title} className="shortcut-group">
+              <h3>{group.title}</h3>
+              <dl>
+                {group.items.map(([keys, what]) => (
+                  <div key={what} className="shortcut">
+                    <dt>
+                      {keys.map((k, i) => (
+                        <span key={k}>
+                          {i > 0 && " "}
+                          <kbd>{k}</kbd>
+                        </span>
+                      ))}
+                    </dt>
+                    <dd>{what}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
       </div>
     </Overlay>
   );
