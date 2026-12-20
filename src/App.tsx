@@ -3,7 +3,7 @@ import { Announcer } from "./components/Announcer";
 import { LinkStatus } from "./components/LinkStatus";
 import { Modals } from "./components/Dialogs";
 import { Main } from "./components/Main";
-import { Sidebar, TeamRail } from "./components/Navigation";
+import { Sidebar, stepChannel, TeamRail } from "./components/Navigation";
 import { RightPanel } from "./components/RightPanel";
 import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "./components/Welcome";
 import { pageTitle, sessionScreen } from "./lib/a11y";
@@ -16,6 +16,7 @@ import {
   getState,
   mainLabel,
   markCurrentRead,
+  openMentions,
   openModal,
   noteShortcut,
   quitApp,
@@ -43,6 +44,16 @@ function useShortcuts() {
         openModal("appearance");
         return;
       }
+      // Canal précédent ou suivant (#648) : ⌥↑ / ⌥↓ (Alt ailleurs), ⌥⇧ pour les non-lus. Pas
+      // dans un champ qui a du texte : ⌥↑ y déplace le curseur, sur Mac.
+      if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && !s.modal) {
+        const field = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement ? e.target : null;
+        if (!field || !field.value) {
+          e.preventDefault();
+          stepChannel(e.key === "ArrowDown" ? 1 : -1, e.shiftKey);
+          return;
+        }
+      }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         noteShortcut();
@@ -54,6 +65,10 @@ function useShortcuts() {
         noteShortcut();
         if (s.modal === "switcher") closeModal();
         else openModal("switcher", s.view === "channel" ? s.channelId : null);
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") {
+        // Mentions récentes (#629) : ⌘⇧M sur Mac, Ctrl+Maj+M ailleurs, comme Mattermost.
+        e.preventDefault();
+        openMentions();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         if (s.modal) closeModal();
         else if (drawerOpen()) closeDrawer();

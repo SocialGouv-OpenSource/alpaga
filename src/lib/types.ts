@@ -181,6 +181,16 @@ export interface Poll {
   ended: boolean;
 }
 
+/** Fichiers d’un canal (#671). */
+export interface RoomFiles {
+  roomId: string;
+  files: { message: Message; threadRoot: string | null }[];
+  /** Tout l’historique a été parcouru. */
+  atStart: boolean;
+  /** Date du plus ancien message parcouru : la recherche est allée jusque-là. */
+  searchedSince: number | null;
+}
+
 export interface PollAnswer {
   id: string;
   text: string;
@@ -266,6 +276,15 @@ export interface TimelineUpdate {
    * Absent ou null si tout est lu, ou si cette position n’est pas parmi les messages chargés.
    */
   readMarker?: string | null;
+  /** Canal ouvert sur un message (#614) : le message visé ; absent pour le direct. */
+  focus?: TimelineFocus;
+}
+
+/** Canal ouvert sur un message (#614). Les nouveaux messages n’y arrivent pas. */
+export interface TimelineFocus {
+  eventId: string;
+  /** La suite est chargée jusqu’au dernier message. */
+  atEnd: boolean;
 }
 
 export interface RoomMeta {
@@ -452,6 +471,8 @@ export interface BackendEvents {
   participatedThreads(update: ParticipatedUpdate): void;
   /** Messages enregistrés : la liste a changé sur un autre appareil du compte. */
   savedMessages(list: SavedMessage[]): void;
+  /** Mentions récentes (#629) : le journal de l’appareil a changé. */
+  recentMentions(list: SavedMessage[]): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
   /** Avancée de l’envoi d’un fichier joint. */
@@ -574,6 +595,10 @@ export interface Backend {
   timelineOpen(roomId: string, threadRoot: string | null): Promise<void>;
   timelineClose(roomId: string, threadRoot: string | null): Promise<void>;
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
+  /** Ouvre le canal sur un message (#614) : une timeline centrée, sans les nouveaux messages. */
+  timelineFocus(roomId: string, eventId: string): Promise<void>;
+  /** Canal ouvert sur un message : la suite, vers le dernier ; vrai quand elle est entière. */
+  timelinePaginateForward(roomId: string): Promise<boolean>;
   /** `body` est du Markdown ; avec des mentions, il porte leurs liens et `mentions` le texte brut. */
   sendMessage(
     roomId: string,
@@ -603,11 +628,21 @@ export interface Backend {
   pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
   roomRights(roomId: string): Promise<RoomRights>;
   /**
+   * Fichiers du canal (#671), les plus récents d’abord, trouvés en remontant son historique sur
+   * l’appareil ; `more` : une page d’historique de plus. Sans lui, la liste déjà trouvée.
+   */
+  roomFiles(roomId: string, more: boolean): Promise<RoomFiles>;
+  /**
    * Messages enregistrés du compte, des plus récents aux plus anciens : la liste
    * suit le compte sur tous ses appareils, le texte reste chiffré sur chacun (la
    * démo : en mémoire).
    */
   savedList(): Promise<SavedMessage[]>;
+  /**
+   * Mentions récentes (#629) : les derniers messages qui mentionnent l’utilisateur, gardés
+   * chiffrés sur l’appareil depuis cette version, des plus récents aux plus anciens.
+   */
+  mentionsList(): Promise<SavedMessage[]>;
   /** Enregistre un message envoyé, en tête de liste ; rend la liste. */
   savedAdd(message: SavedMessage): Promise<SavedMessage[]>;
   /** Retire un message de la liste, sur tous les appareils ; rend la liste. */
