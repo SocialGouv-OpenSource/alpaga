@@ -1276,23 +1276,27 @@ export function stopTyping(roomId: string) {
   void backend.typing(roomId, false).catch(() => {});
 }
 
-/** Dernier raccourci ⌘K ou ⌘F traité par la page : le menu du Mac ne le refait pas. */
+/** Dernier raccourci ⌘K, ⌘F ou ⌘/ traité par la page : le menu du Mac ne le refait pas. */
 let shortcutAt = 0;
 export const noteShortcut = () => {
   shortcutAt = Date.now();
 };
 
 /**
- * Mac : un choix de la barre des menus (#636). « Aller à… » et « Rechercher » font comme
- * leur raccourci ; si la page a déjà traité la touche, le menu ne recommence pas.
+ * Mac : un choix de la barre des menus (#636). « Aller à… », « Rechercher » et
+ * « Raccourcis clavier » font comme leur raccourci ; si la page a déjà traité la touche, le
+ * menu ne recommence pas.
  */
 export function onMenu(action: string) {
   const s = state;
   if (s.session.kind !== "ready") return;
-  if ((action === "switcher" || action === "find") && Date.now() - shortcutAt < 500) return;
+  if ((action === "switcher" || action === "find" || action === "shortcuts") && Date.now() - shortcutAt < 500) return;
   if (action === "about") openModal("about");
   else if (action === "welcome") openModal("welcome");
-  else if (action === "settings") openModal("appearance");
+  else if (action === "shortcuts") {
+    if (s.modal === "shortcuts") closeModal();
+    else openModal("shortcuts");
+  } else if (action === "settings") openModal("appearance");
   else if (action === "switcher") {
     if (s.modal === "switcher") closeModal();
     else openModal("switcher");

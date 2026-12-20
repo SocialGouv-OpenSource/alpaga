@@ -25,7 +25,7 @@ const ZOOMS: &[f64] = &[0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.
 static ZOOM: Mutex<f64> = Mutex::new(1.0);
 
 /// Actions que l'interface fait elle-même, comme à leur raccourci.
-const PAGE_ACTIONS: &[&str] = &["about", "settings", "switcher", "find", "welcome"];
+const PAGE_ACTIONS: &[&str] = &["about", "settings", "switcher", "find", "welcome", "shortcuts"];
 
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let item = |id: &str, text: &str, accelerator: Option<&str>| MenuItem::with_id(app, id, text, true, accelerator);
@@ -98,6 +98,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &[
             &item("welcome", "Découvrir Alpaga", None)?,
             &item("guide", "Guide d’Alpaga", None)?,
+            &item("shortcuts", "Raccourcis clavier", Some("CmdOrCtrl+/"))?,
             &separator()?,
             &item("report", "Signaler un problème", None)?,
         ],
