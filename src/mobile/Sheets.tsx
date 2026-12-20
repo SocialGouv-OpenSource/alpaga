@@ -557,6 +557,7 @@ function TeamSheet({ teamId }: { teamId: string }) {
       <Action icon={<IconUserPlus size={20} />} label="Inviter des personnes" onClick={() => openModal("invite", teamId)} />
       <Action icon={<IconUsers size={20} />} label="Membres de l’équipe" onClick={() => openMembers("team", false)} />
       <Action icon={<IconSettings size={20} />} label="Paramètres de l’équipe" onClick={() => openModal("settings", teamId)} />
+      <Action icon={<IconCheck size={20} />} label="Tout marquer comme lu" onClick={() => openModal("mark-all-read", teamId)} />
     </>
   );
 }

@@ -98,6 +98,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
+  | "mark-all-read"
   /** Photos ou vidéos que le moteur n’a pas pu nettoyer de leur position : les envoyer quand même ? (#450) */
   | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
@@ -826,6 +828,26 @@ export async function setChannelUnread(roomId: string, unread: boolean) {
   } catch (e) {
     notify(errorText(e));
   }
+}
+
+/**
+ * Canaux non lus que « Tout marquer comme lu » vise (#606). Une équipe : ses canaux, sans
+ * les messages directs, qui s’affichent dans toutes les équipes. Une section : ce qu’elle
+ * montre dans l’équipe ouverte, messages directs compris, puisqu’on les y a rangés.
+ */
+export function unreadIn(s: State, scope: string): Channel[] {
+  const unread = (c: Channel) => !c.invited && (c.unread || c.mentions > 0);
+  if (s.teams.some((t) => t.id === scope))
+    return s.channels.filter((c) => unread(c) && !isDirect(c) && c.teamIds.includes(scope));
+  return s.channels.filter((c) => unread(c) && !c.favourite && c.section === scope && inTeam(c, s.teamId));
+}
+
+/** Marque comme lus, d’un coup, les canaux non lus d’une équipe ou d’une section (#606). Les fils gardent leur lecture. */
+export async function markAllRead(scope: string) {
+  const targets = unreadIn(state, scope);
+  setState({ modal: null, modalRoom: null });
+  await Promise.all(targets.map((c) => setChannelUnread(c.id, false)));
+  announce(targets.length === 1 ? "1 canal marqué comme lu." : `${targets.length} canaux marqués comme lus.`);
 }
 
 const markTimers = new Map<string, number>();

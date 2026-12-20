@@ -284,6 +284,11 @@ function TeamMenu({ teamId, name, sub }: { teamId: string; name: string; sub: st
             <IconSettings />
             Paramètres de l’équipe
           </button>
+          <div className="menu-sep" />
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("mark-all-read", teamId))}>
+            <IconCheck />
+            Tout marquer comme lu…
+          </button>
         </div>
       )}
     </div>
@@ -654,7 +659,7 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
 /** Largeur des menus flottants (`.menu-pop`). */
 const MENU_WIDTH = 240;
 /** Hauteur du menu d’une section : il s’ouvre au-dessus du bouton s’il n’a pas la place dessous. */
-const SECTION_MENU_HEIGHT = 170;
+const SECTION_MENU_HEIGHT = 206;
 
 /** Menu d’une section personnelle : renommer, déplacer, supprimer. */
 function SectionMenu({ id, name, shown }: { id: string; name: string; shown: string[] }) {
@@ -716,6 +721,10 @@ function SectionMenu({ id, name, shown }: { id: string; name: string; shown: str
           >
             <IconArrowDown />
             <span>Descendre</span>
+          </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("mark-all-read", id))}>
+            <IconCheck />
+            Tout marquer comme lu…
           </button>
           <div className="menu-sep" />
           <button
