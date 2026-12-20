@@ -39,3 +39,8 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3"
+
+# Recherche dans tout l'historique (#672, #679) : l'index chiffré du SDK, comme
+# sur le bureau de l'app (`src-tauri/src/matrix/search.rs`).
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
+matrix-sdk = { version = "0.20", features = ["experimental-search"] }
