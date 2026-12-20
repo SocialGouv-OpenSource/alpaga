@@ -465,6 +465,8 @@ export interface Backend {
   verificationMismatch(): Promise<void>;
   verificationCancel(): Promise<void>;
   logout(): Promise<void>;
+  /** Quitte l’application (#557) ; sans effet dans un navigateur. */
+  quit(): Promise<void>;
   timelineOpen(roomId: string, threadRoot: string | null): Promise<void>;
   timelineClose(roomId: string, threadRoot: string | null): Promise<void>;
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;

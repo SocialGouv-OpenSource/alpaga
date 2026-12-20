@@ -21,6 +21,7 @@ import {
   firstTeam,
   OTHER_TEAM,
   placeChannel,
+  quitApp,
   railTeams,
   sectionHome,
   sectionOrderOf,
@@ -44,6 +45,7 @@ import {
   IconBookmark,
   IconCheck,
   IconChevron,
+  IconClose,
   IconFolder,
   IconGrid,
   IconHash,
@@ -220,6 +222,21 @@ function UserMenu() {
             <IconLogout />
             {mode === "demo" ? "Quitter la démo" : "Se déconnecter"}
           </button>
+          {/* Fermer la fenêtre laisse Alpaga ouvert pour prévenir : on le quitte ici (#557). */}
+          {mode === "tauri" && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                quitApp();
+              }}
+            >
+              <IconClose />
+              Quitter Alpaga
+            </button>
+          )}
         </div>
       )}
     </div>
