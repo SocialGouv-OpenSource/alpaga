@@ -114,6 +114,7 @@ mod key_recovery_tests;
 mod messages_tests;
 #[cfg(test)]
 mod notify_tests;
+pub(crate) mod opengraph;
 mod photos;
 mod previews;
 #[cfg(test)]
