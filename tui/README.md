@@ -1,11 +1,63 @@
 # Alpaga dans le terminal
 
-Une version d'Alpaga pour le terminal (#635), sur le moteur Rust de l'app, sans Tauri ni WebKit : sous Linux, elle n'exige ni GTK ni WebKit.
+`alpaga-tui` est Alpaga dans le terminal (#635). Il tourne sur le moteur Rust de l'app, sans Tauri ni WebKit : sous Linux, il n'exige ni GTK ni WebKit.
 
+Ce qu'il fait :
+- connexion à Tchap par le navigateur ;
+- liste des canaux par équipe, avec les non-lus et les mentions ;
+- lecture d'un canal et de ses fils, et envoi de messages ;
+- clé de récupération, ou vérification par emojis depuis un autre appareil.
+
+## L'obtenir
+
+Les binaires sont construits par GitHub, sur `main` et à la demande (workflow « TUI »). Ils sont gardés 30 jours :
+
+```bash
+gh run list --workflow tui.yml --branch main --limit 1
+gh run download <numéro du lancement> -n alpaga-tui-macos   # ou alpaga-tui-linux
+chmod +x alpaga-tui
+```
+
+Le binaire pour Mac vise les Mac Apple Silicon. Il n'est pas signé : téléchargé par `gh`, il se lance sans l'avertissement de macOS, que déclencherait un téléchargement par le navigateur.
+
+## La première connexion
+
+1. Lancez `./alpaga-tui` dans un terminal.
+2. Choisissez votre serveur Tchap avec ↑ et ↓, puis appuyez sur Entrée. La page de connexion de Tchap s'ouvre dans votre navigateur. Si elle ne s'ouvre pas, copiez le lien affiché dans votre navigateur.
+3. Connectez-vous comme d'habitude.
+4. À la fin, la page du serveur propose de continuer vers l'app. **Ne cliquez pas** sur « Continuer » : faites un clic droit dessus, puis « Copier l'adresse du lien ». Collez ce lien dans le terminal. Il commence par `fr.gouv.social.alpaga://`.
+   - Si vous avez cliqué et que l'app de bureau Alpaga s'est ouverte, rien n'est perdu : elle ignore ce lien. Fermez-la, puis recommencez au point 2.
+   - Sous Linux, sans l'app de bureau, `./alpaga-tui installer-lien` fait le collage pour vous : le lien arrive tout seul dans la TUI ouverte.
+5. La TUI est un **nouvel appareil** de votre compte, à part de l'app de bureau. Pour lire l'historique chiffré, déverrouillez-la avec votre clé de récupération, tapée ou collée, puis Entrée. Elle s'affiche en points. Vous pouvez aussi la vérifier depuis un autre appareil déjà connecté (Ctrl+E), en comparant les emojis.
+
+Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa session : acceptez (« Toujours autoriser »).
+
+## Les touches
+
+| Où | Touches |
+|---|---|
+| Liste des canaux | ↑ ↓ choisir, Entrée ouvrir, Tab changer d'équipe, `v` vérifier la session, `c` clé de récupération, `d` se déconnecter, `q` quitter |
+| Canal ouvert | taper puis Entrée pour envoyer ; ↑ ↓ choisir un message, puis Entrée pour ouvrir son fil ; PgPréc plus anciens ; Échap retour |
+| Fil ouvert | taper puis Entrée pour répondre dans le fil ; Échap fermer le fil |
+| Partout | Ctrl+Q quitter |
+
+## Où sont ses données
+
+- Le dossier `alpaga-tui` : `~/Library/Application Support/alpaga-tui` sur Mac, `~/.local/share/alpaga-tui` sous Linux. Il contient :
+  - la base locale, chiffrée ;
+  - le journal `alpaga-tui.log`, refait à chaque lancement ;
+  - la socket `lien.sock`.
+- La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.
+- La déconnexion (`d`, puis `o`) efface la session et la base locale.
+
+## Pour les développeurs
+
+- `app/` : le binaire `alpaga-tui` (ratatui, crossterm).
+  - L'écran est un état (`etat.rs`), dessiné par `vue.rs`.
+  - Le moteur envoie du JSON, que la TUI lit dans ses propres structures. Des essais sérialisent le vrai modèle du moteur pour vérifier qu'elle le lit toujours.
 - `moteur/` : la crate `alpaga-moteur`. Elle compile les fichiers du moteur là où ils sont, dans `src-tauri/src`, depuis `src-tauri/src/moteur.rs`. Son `build.rs` pose `sans_tauri`, qui retire ce qui touche Tauri.
 - `tauri-tokio/` : `tauri::async_runtime` sur tokio, renommée `tauri` pour le seul moteur.
 - `Cargo.lock` suit les versions de `src-tauri/Cargo.lock`. Pour le réaligner : `./aligner-versions.sh`.
-
-La vérification est le workflow `TUI` (`.github/workflows/tui.yml`).
+- La vérification est le workflow `TUI` (`.github/workflows/tui.yml`). Les essais tournent sur le faux serveur Matrix de matrix-sdk, jamais sur un compte réel.
 
 Si une PR du moteur casse la compilation de la TUI, le correctif est un `#[cfg(not(sans_tauri))]` sur ce qui touche Tauri.

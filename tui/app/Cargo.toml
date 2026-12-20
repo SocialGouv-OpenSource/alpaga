@@ -18,7 +18,7 @@ alpaga-moteur = { path = "../moteur" }
 ratatui = "0.30.2"
 crossterm = { version = "0.29", features = ["event-stream"] }
 dirs = "7"
-tokio = { version = "1.54.2", features = ["sync", "time", "macros", "rt-multi-thread"] }
+tokio = { version = "1.54.2", features = ["sync", "time", "macros", "rt-multi-thread", "net", "io-util"] }
 futures-util = "0.3.34"
 anyhow = "1.0.105"
 serde = { version = "1", features = ["derive"] }
