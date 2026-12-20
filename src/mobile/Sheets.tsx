@@ -259,7 +259,7 @@ function ReactionsSheet({ sheet }: { sheet: Extract<Sheet, { kind: "reactions" }
       <ul className="m-sheet-people" aria-label={reactorsText(r, me)}>
         {others.map((p) => (
           <li key={p.userId} className="m-sheet-person">
-            <Avatar id={p.userId} name={p.name} size={32} />
+            <Avatar id={p.userId} name={p.name} size={32} avatar={p.avatar} />
             <span className="ellipsis">{p.name}</span>
           </li>
         ))}

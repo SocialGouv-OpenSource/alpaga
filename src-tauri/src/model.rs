@@ -187,6 +187,8 @@ pub struct Reaction {
 pub struct ReactionSender {
     pub user_id: String,
     pub name: String,
+    /// Avatar de la personne, s'il est connu (#377).
+    pub avatar: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
