@@ -13,6 +13,10 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.4 — 20 décembre 2026
+
+- **Android.** L’APK est de nouveau joint à la version.
+
 ## 0.4.3 — 20 décembre 2026
 
 Complète les aperçus de liens.
