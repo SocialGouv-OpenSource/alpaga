@@ -22,6 +22,7 @@ import type {
   Members,
   Message,
   NewChannel,
+  NewPoll,
   NotificationPrefs,
   NotifyMode,
   PagePreview,
@@ -98,6 +99,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Créer un sondage dans le canal `modalRoom` (#637). */
+  | "poll-create"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
   /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
@@ -1976,6 +1979,23 @@ export function loadOlder(roomId: string, threadRoot: string | null): Promise<vo
 const strip = (key: string) => key.replace(/️/g, "");
 
 /** Vote à un sondage (#627) ; un nouveau choix remplace le précédent, comme dans Tchap. */
+/** Crée un sondage (#637) ; rend l’erreur à afficher, ou null. */
+export async function createPoll(roomId: string, poll: NewPoll): Promise<string | null> {
+  try {
+    await backend.pollCreate(roomId, poll);
+  } catch (e) {
+    return errorText(e);
+  }
+  setState({ modal: null, modalRoom: null });
+  return null;
+}
+
+/** Clôt son sondage (#637) : plus de vote, résultats visibles de tous. */
+export function endPoll(roomId: string, threadRoot: string | null, message: Message) {
+  if (!message.eventId || !message.poll || message.poll.ended || !message.own) return;
+  void backend.pollEnd(roomId, threadRoot, message.eventId).catch((e) => notify(errorText(e)));
+}
+
 export function votePoll(roomId: string, threadRoot: string | null, message: Message, answers: string[]) {
   if (!message.eventId || !message.poll || message.poll.ended) return;
   void backend.pollVote(roomId, threadRoot, message.eventId, answers).catch((e) => notify(errorText(e)));
