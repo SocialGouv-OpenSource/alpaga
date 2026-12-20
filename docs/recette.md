@@ -59,6 +59,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Bureau, une plateforme : sur l’écran « Connexion en cours », « Copier le lien », puis le lien collé dans un navigateur mène à la page de Tchap, et la connexion revient dans l’app (#501).
 - [ ] Linux : la session est dans le trousseau du bureau (« Mots de passe et clés » sous GNOME) ; le lien de retour rouvre l’app installée par le `.deb` comme l’AppImage déjà lancée une fois.
 - [ ] Linux sans trousseau (bureau léger, WSL) : à l’ouverture, l’écran de connexion explique pourquoi la session ne sera pas gardée et comment y remédier, dans un encadré d’information gris avec une icône « i », pas dans le cadre rouge des erreurs (#589).
+- [ ] Bureau, première connexion (#676) : après la vérification de la session, l’accueil s’ouvre (« Étape 1 sur 3 »). Suivant, Précédent, Passer et Échap marchent au clavier ; le focus va au titre de chaque écran. Au lancement suivant, il ne revient pas ; « Découvrir Alpaga », dans le menu du compte, le rouvre. En clair et en sombre.
 
 ### Messages
 
