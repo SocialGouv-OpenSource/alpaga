@@ -835,9 +835,8 @@ pub fn badge(unread: Unread, counts: BadgeCount) -> Badge {
 /// réglé sur « tous les messages » reste un canal : il compte pour ses
 /// mentions. Une conversation réglée sur les mentions compte comme un canal.
 /// Un canal coupé ne compte pas (le moteur n'y voit ni non-lu ni mention).
-/// Une conversation où seule une réponse de fil est non lue compte pour un :
-/// un message attend, et le SDK ne compte pas les réponses des fils (#366).
-/// Une conversation seulement marquée non lue ne compte pas : la liste lui
+/// Une réponse de fil non lue ne compte pas : les fils ont leur propre vue,
+/// et ouvrir la conversation la marque comme lue (#502). Une conversation seulement marquée non lue ne compte pas : la liste lui
 /// donne un point, sans nombre.
 ///
 /// La liste des salons montre le même nombre, salon par salon
@@ -852,8 +851,7 @@ pub fn badge_count(update: &RoomsUpdate) -> u32 {
                 Some(NotifyMode::All) | None => channel.kind == "dm" || channel.kind == "group",
             };
             if every_message && (channel.unread || channel.mentions > 0) {
-                let thread_reply = u64::from(!channel.unread_threads.is_empty());
-                channel.mentions.max(channel.unread_count).max(thread_reply)
+                channel.mentions.max(channel.unread_count)
             } else {
                 channel.mentions
             }
@@ -1246,13 +1244,13 @@ mod tests {
 
     /// Conversation privée non lue sans message compté. Marquée non lue à la
     /// main : la liste montre un point, sans nombre, et l'icône ne compte
-    /// rien. Une réponse de fil seule : un message attend, elle compte pour un.
+    /// rien. Une réponse de fil seule ne compte pas non plus (#502).
     #[test]
     fn pastille_d_une_conversation_non_lue_sans_message_compte() {
         let marked = Channel { unread_count: 0, ..channel("dm", true, 0, None) };
         assert_eq!(badge(vec![marked.clone()]), 0);
         let thread = Channel { unread_threads: vec!["$fil".to_owned()], ..marked.clone() };
-        assert_eq!(badge(vec![thread.clone()]), 1);
+        assert_eq!(badge(vec![thread.clone()]), 0);
         // Avec des messages comptés, leur nombre.
         assert_eq!(badge(vec![Channel { unread_count: 3, ..thread.clone() }]), 3);
         // Dans un canal, un fil non lu ne fait pas une mention.

@@ -186,8 +186,8 @@ describe("noms des rangées", () => {
     expect(dm({ unread: true, unreadCount: 1, mentions: 2 })).toBe("Marie Lefèvre, 2 non lus");
     // Marquée non lue, sans message compté : « non lu », sans annoncer de message (un point).
     expect(dm({ unread: true, unreadCount: 0 })).toBe("Marie Lefèvre, non lu");
-    // Seule une réponse de fil est non lue : un message attend.
-    expect(dm({ unread: true, unreadCount: 0, unreadThreads: ["$fil"] })).toBe("Marie Lefèvre, 1 non lu");
+    // Une réponse de fil ne compte pas (#502) : marquée non lue, elle se dit sans nombre.
+    expect(dm({ unread: true, unreadCount: 0, unreadThreads: ["$fil"] })).toBe("Marie Lefèvre, non lu");
     // Un canal réglé sur « Tous les messages » se dit comme un canal : ses mentions, sinon
     // ses non-lus. Une conversation réglée sur les mentions aussi.
     expect(channelRowLabel(channel({ notify: "all", unread: true, unreadCount: 4 }), false)).toBe(

@@ -13,6 +13,18 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.1 — 20 décembre 2026
+
+Corrige Linux et WSL, la synchronisation qui restait en panne après une mise à jour, et apporte la fiche d’une personne, « Quitter Alpaga » et la clé de récupération.
+
+- **Linux et WSL.** Avec l’AppImage, la connexion ouvre de nouveau la page de Tchap dans le navigateur, sous WSL dans celui de Windows, avec son propre thème, clair ou sombre. Si le navigateur ne s’ouvre pas, « Copier le lien », sur l’écran « Connexion en cours », permet de l’ouvrir soi-même. Les liens des messages s’ouvrent aussi de nouveau, sauf ceux vers l’ordinateur lui-même (localhost). Sans trousseau (Secret Service), Alpaga dit quoi installer et demande de se reconnecter à chaque lancement, au lieu d’une erreur en anglais.
+- **Synchronisation.** Après une mise à jour, si les nouveaux messages n’arrivent plus, Alpaga se remet de lui-même en moins d’une minute, sans redémarrage. Quand la connexion au serveur Tchap est perdue plus de 15 secondes, un bandeau le dit en haut de l’écran ; il disparaît au retour.
+- **Fiche d’une personne.** Un clic sur le nom ou la photo de l’auteur d’un message ouvre sa fiche, avec son adresse e-mail à copier et un bouton « Envoyer un message ». Au téléphone, il suffit de toucher son nom ou sa photo.
+- **Quitter Alpaga.** « Quitter Alpaga », dans le menu du compte, ou Ctrl+Q sous Windows et Linux.
+- **Clé de récupération.** Si d’anciens messages restent « clé pas encore disponible » sur un appareil déjà vérifié, le message propose « Saisir la clé de récupération », qui les déchiffre.
+- **Canaux et fils.** « Marquer comme non lu », dans le menu d’un canal, le laisse en gras jusqu’à ce qu’on y revienne ; Tchap web voit la même marque. Quand les réponses d’un fil ne peuvent pas être chargées, un bandeau le dit au lieu d’un panneau vide, et le panneau d’un fil ne reste plus vide à la première ouverture après une mise à jour. Un fil dont la dernière réponse a été supprimée ne reste plus non lu après sa lecture. Le bouton « ↓ N nouveaux messages » compte juste, même quand l’horloge d’un autre serveur Tchap dérive.
+- **Saisie et affichage.** Une personne mentionnée apparaît dans une étiquette violette ; après une mention, taper « ? » ou une autre ponctuation n’ouvre plus la liste des personnes, et Entrée envoie le message. L’infobulle d’une réaction, et sa liste au téléphone, montrent la photo de ceux qui ont réagi. Un message d’erreur qui contient une longue adresse reste dans son cadre. Les boutons radio et les cases à cocher sont plus lisibles, surtout sous Linux.
+
 ## 0.4.0 — 19 décembre 2026
 
 Des pastilles qui comptent ce qui vous attend, les notifications de chaque canal expliquées, et des corrections dans « Fils de discussion ».

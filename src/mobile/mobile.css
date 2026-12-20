@@ -478,6 +478,10 @@ html.keyboard .m-tabbar {
   flex: none;
   margin-top: 2px;
 }
+/* Zone du bandeau de synchronisation (#572) : vide, elle ne prend pas de place. */
+.m-sync {
+  flex: none;
+}
 .m-section-h {
   margin: 0;
   font: inherit;
