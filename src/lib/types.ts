@@ -215,6 +215,19 @@ export interface Message {
   /** Lecteurs arrêtés sur ce message, les plus récents d’abord (les premiers seulement). */
   readers: Reader[];
   readersCount: number;
+  /** Message auquel celui-ci répond en le citant (#602) ; absent sinon. */
+  replyTo?: ReplyTo;
+}
+
+/** Message cité par une réponse (#602), retrouvé par le moteur. */
+export interface ReplyTo {
+  eventId: string;
+  sender: string | null;
+  senderName: string | null;
+  /** Début du message cité, sur une ligne : son texte, ou ce qu’il est (« Image », nom du fichier…). */
+  excerpt: string | null;
+  /** `loading` tant que le moteur le cherche, `missing` s’il est introuvable. */
+  state: "loading" | "ready" | "missing";
 }
 
 export interface TimelineUpdate {

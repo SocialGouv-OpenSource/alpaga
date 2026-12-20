@@ -28,7 +28,7 @@ import {
   toggleSaved,
   useStore,
 } from "../lib/store";
-import type { Message } from "../lib/types";
+import type { Message, ReplyTo } from "../lib/types";
 import { buildRows, byDay } from "../lib/rows";
 import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
@@ -150,6 +150,33 @@ function MessageContent({ m }: { m: Message }) {
     default:
       return <RichBody body={stripReplyFallback(m.body)} html={m.html} after={after} />;
   }
+}
+
+/**
+ * Message auquel celui-ci répond (#602), cité au-dessus du texte comme dans Tchap : son auteur
+ * et deux lignes au plus. Les lecteurs d’écran entendent « En réponse à … : … ».
+ */
+function ReplyQuote({ reply }: { reply: ReplyTo }) {
+  const text =
+    reply.state === "missing"
+      ? "Message introuvable"
+      : reply.state === "loading"
+        ? "Recherche du message cité…"
+        : (reply.excerpt ?? "Message");
+  return (
+    <blockquote className="msg-reply">
+      {reply.senderName ? (
+        <>
+          <span className="sr-only">En réponse à </span>
+          <span className="msg-reply-who">{isolated(reply.senderName)}</span>
+          <span className="sr-only">{"\u00a0: "}</span>
+        </>
+      ) : (
+        <span className="sr-only">{"En réponse à un message\u00a0: "}</span>
+      )}
+      <span className="msg-reply-text">{isolated(text)}</span>
+    </blockquote>
+  );
 }
 
 /** Personnes arrêtées sur ce message : trois pastilles, les autres comptées. */
@@ -421,6 +448,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
           </div>
         ) : (
           <div id={`${id}-text`}>
+            {m.replyTo && <ReplyQuote reply={m.replyTo} />}
             <MessageContent m={m} />
           </div>
         )}
