@@ -54,6 +54,9 @@ pub struct OutgoingPreview {
     pub url: String,
     pub title: Option<String>,
     pub description: Option<String>,
+    /// Adresse de l'image de la page (`og:image`), à télécharger et à joindre.
+    #[serde(default)]
+    pub image: Option<String>,
 }
 
 /// Le champ MSC4095 du contenu à envoyer : seuls les aperçus d'un lien web
@@ -88,6 +91,52 @@ pub(super) fn outgoing(previews: &[OutgoingPreview], body: &str) -> Option<serde
     let mut extra = serde_json::Map::new();
     extra.insert(FIELD.into(), Value::Array(list));
     Some(extra)
+}
+
+/// Délai pour télécharger et envoyer la vignette d'un aperçu (#16, lot 5) :
+/// au-delà, le message part sans elle.
+const IMAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Joint à chaque aperçu du contenu à envoyer la vignette de sa page (#16, lot
+/// 5) : téléchargée avec les garde-fous de `opengraph`, puis envoyée chiffrée
+/// dans un salon chiffré (`beeper:image:encryption`), en clair sinon
+/// (`og:image`). Un échec laisse l'aperçu sans vignette, et le message part.
+pub(super) async fn attach_images(
+    client: &matrix_sdk::Client,
+    encrypted: bool,
+    extra: &mut serde_json::Map<String, Value>,
+    previews: &[OutgoingPreview],
+) {
+    let Some(Value::Array(items)) = extra.get_mut(FIELD) else { return };
+    for item in items.iter_mut() {
+        let Some(url) = item.get("matched_url").and_then(Value::as_str).map(str::to_owned) else { continue };
+        let Some(image) = previews.iter().find(|p| p.url == url).and_then(|p| p.image.clone()) else { continue };
+        let upload = async {
+            let picture = super::opengraph::fetch_image(&image).await?;
+            let size = picture.bytes.len();
+            let field = if encrypted {
+                let file = client.upload_encrypted_file(&mut std::io::Cursor::new(picture.bytes)).await?;
+                ("beeper:image:encryption", serde_json::to_value(file)?)
+            } else {
+                let mut request = matrix_sdk::ruma::api::client::media::create_content::v3::Request::new(picture.bytes);
+                request.content_type = Some(picture.mime.to_owned());
+                let uploaded = client.send(request).await?;
+                ("og:image", Value::from(uploaded.content_uri.to_string()))
+            };
+            anyhow::Ok((field, picture.mime, size))
+        };
+        match tokio::time::timeout(IMAGE_TIMEOUT, upload).await {
+            Ok(Ok(((key, value), mime, size))) => {
+                if let Value::Object(item) = item {
+                    item.insert(key.to_owned(), value);
+                    item.insert("og:image:type".into(), Value::from(mime));
+                    item.insert("matrix:image:size".into(), Value::from(size));
+                }
+            }
+            Ok(Err(e)) => tracing::warn!("vignette d'aperçu non jointe : {e:#}"),
+            Err(_) => tracing::warn!("vignette d'aperçu non jointe : trop longue à envoyer"),
+        }
+    }
 }
 
 fn found(content: &Value, body: &str) -> Vec<(LinkPreview, Option<MediaSource>)> {
