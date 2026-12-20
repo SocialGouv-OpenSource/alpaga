@@ -8,7 +8,8 @@
 ;
 ; - Avant l'installation : attendre la fin de l'app. Elle donne son numero de
 ;   processus (`/ALPAGAPID=`, `updates.rs`) ; 15 s au plus, puis elle est
-;   arretee de force. Une app d'avant #713 ne le donne pas : 3 s d'attente.
+;   arretee de force, seulement si ce processus est bien `alpaga.exe` de ce
+;   dossier. Une app d'avant #713 ne le donne pas : 3 s d'attente.
 ; - Si l'installation echoue malgre tout : l'ancienne version est relancee,
 ;   l'agent n'est jamais laisse sans Alpaga.
 ;
@@ -18,6 +19,7 @@
   Push $0
   Push $1
   Push $2
+  Push $3
   ClearErrors
   ${GetOptions} $CMDLINE "/UPDATE" $0
   ${IfNot} ${Errors}
@@ -27,21 +29,29 @@
     ${OrIf} $0 == ""
       Sleep 3000
     ${Else}
-      ; SYNCHRONIZE (0x00100000) : le droit d'attendre la fin du processus.
-      System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i r0) p .r1'
+      ; SYNCHRONIZE (0x00100000), PROCESS_QUERY_LIMITED_INFORMATION (0x1000)
+      ; et PROCESS_TERMINATE (0x0001). Tant que ce handle est ouvert, Windows
+      ; ne redonne pas ce numero a un autre processus.
+      System::Call 'kernel32::OpenProcess(i 0x00101001, i 0, i r0) p .r1'
       ${If} $1 != 0
+        ; Le processus est-il bien Alpaga ? Un autre programme a pu reprendre
+        ; le numero entre la fin de l'app et cet appel. L'attendre ne coute
+        ; que quelques secondes ; l'arreter, jamais.
+        StrCpy $3 ""
+        System::Call 'kernel32::QueryFullProcessImageNameW(p r1, i 0, w .r3, *i ${NSIS_MAX_STRLEN}) i .r2'
         ; 0 : processus termine ; 258 (WAIT_TIMEOUT) : toujours la.
         System::Call 'kernel32::WaitForSingleObject(p r1, i 15000) i .r2'
-        System::Call 'kernel32::CloseHandle(p r1)'
         ${If} $2 != 0
-          nsExec::Exec '"$SYSDIR\taskkill.exe" /F /PID $0'
-          Pop $2
-          Sleep 1000
+        ${AndIf} $3 == "$INSTDIR\alpaga.exe"
+          System::Call 'kernel32::TerminateProcess(p r1, i 1) i .r2'
+          System::Call 'kernel32::WaitForSingleObject(p r1, i 5000) i .r2'
         ${EndIf}
+        System::Call 'kernel32::CloseHandle(p r1)'
       ${EndIf}
     ${EndIf}
   ${EndIf}
   ClearErrors
+  Pop $3
   Pop $2
   Pop $1
   Pop $0
