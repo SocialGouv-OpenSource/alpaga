@@ -1,0 +1,76 @@
+# Les versions se posent seules (#592). Quand un commit de main change le numéro de version
+# (package.json ou src-tauri/tauri.conf.json), ce workflow pose le tag vX.Y.Z sur ce commit, puis
+# lance build.yml sur ce tag : un tag posé avec le jeton du workflow ne déclenche aucun autre
+# workflow, mais un lancement à la demande le peut. À la fin du build, si Windows, Mac et Linux
+# ont réussi, build.yml publie la version en pré-version (jamais « Latest »).
+# Il ne fait rien si les deux numéros ne s'accordent pas (il échoue alors) ou si le tag existe.
+name: Version
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json, src-tauri/tauri.conf.json]
+
+permissions: {}
+
+# Une version à la fois, jamais annulée en route.
+concurrency:
+  group: version
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Poser le tag et lancer le build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # poser le tag
+      actions: write # lancer build.yml sur ce tag
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPOT: ${{ github.repository }}
+      AVANT: ${{ github.event.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Le numéro de version a-t-il changé ?
+        id: version
+        run: |
+          nouvelle=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          paquet=$(node -p "require('./package.json').version")
+          if [ "$nouvelle" != "$paquet" ]; then
+            echo "::error::Les numéros de version ne s'accordent pas : src-tauri/tauri.conf.json $nouvelle, package.json $paquet."
+            exit 1
+          fi
+          ancienne=""
+          if [ "${AVANT//0/}" != "" ] && git fetch --depth=1 origin "$AVANT" 2>/dev/null; then
+            ancienne=$(git show "$AVANT:src-tauri/tauri.conf.json" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version")
+          fi
+          if [ "$nouvelle" = "$ancienne" ]; then
+            echo "Le numéro de version ne change pas ($nouvelle) : rien à poser."
+            echo "pose=non" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Version : ${ancienne:-aucune} -> $nouvelle"
+          echo "pose=oui" >> "$GITHUB_OUTPUT"
+          echo "tag=v$nouvelle" >> "$GITHUB_OUTPUT"
+
+      - name: Poser le tag
+        if: steps.version.outputs.pose == 'oui'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh api "repos/$DEPOT/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::warning::Le tag $TAG existe déjà : rien n'est posé ni lancé."
+            echo "existe=oui" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          gh api -X POST "repos/$DEPOT/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" --jq .ref
+
+      - name: Lancer le build sur le tag
+        if: steps.version.outputs.pose == 'oui' && env.existe != 'oui'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: gh workflow run build.yml -R "$DEPOT" --ref "$TAG" -f plateforme=toutes
