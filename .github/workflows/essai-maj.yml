@@ -1,0 +1,44 @@
+name: Essai maj
+on: workflow_dispatch
+permissions: {}
+jobs:
+  t:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: npm
+      - if: runner.os == 'Linux'
+        run: outils/bibliotheques-tauri.sh patchelf
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: src-tauri -> target
+      - run: npm ci
+      - name: clé éphémère
+        run: |
+          npm run tauri signer generate -- -w "$RUNNER_TEMP/k.key" --password essai --ci
+          echo "TAURI_SIGNING_PRIVATE_KEY=$(cat $RUNNER_TEMP/k.key)" >> "$GITHUB_ENV"
+          echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=essai" >> "$GITHUB_ENV"
+      - name: build
+        id: maj
+        run: |
+          GITHUB_REF=refs/tags/vessai outils/preparer-mise-a-jour.sh
+          cat maj-updater.json
+          if [ "$RUNNER_OS" = Linux ]; then b=appimage; else b=nsis,msi; fi
+          npm run tauri build -- --bundles $b --config maj-updater.json
+          find src-tauri/target/release/bundle -type f \( -name '*.sig' -o -name '*.AppImage' -o -name '*.msi' -o -name '*.exe' \) -print -exec ls -l {} \;
