@@ -57,6 +57,7 @@ import {
   sendTestNotification,
   setEmoticons,
   setLinkPreviews,
+  setSendTyping,
   setTestVersions,
   setNotifyMode,
   setRoomMentionIgnored,
@@ -1144,6 +1145,7 @@ export function AppearanceDialog() {
   const [choice, setChoice] = useState(themeChoice);
   const emoticons = useStore((s) => s.emoticons);
   const linkPreviews = useStore((s) => s.linkPreviews);
+  const sendTyping = useStore((s) => s.sendTyping);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1194,6 +1196,16 @@ export function AppearanceDialog() {
               <span className="choice-desc">
                 Quand vous écrivez un lien, Alpaga lit la page pour joindre son titre et sa description au message.
                 Les destinataires voient l’aperçu sans contacter le site. Coupés, Alpaga ne lit aucune page.
+              </span>
+            </span>
+          </label>
+          <label className={`choice${sendTyping ? " on" : ""}`}>
+            <input type="checkbox" checked={sendTyping} onChange={(e) => setSendTyping(e.target.checked)} />
+            <span>
+              <span className="choice-title">Signaler quand j’écris</span>
+              <span className="choice-desc">
+                Les membres du canal voient « … écrit… » pendant que vous écrivez, comme dans Tchap, mais pas ce que vous
+                écrivez. Coupé, Alpaga ne le signale plus ; vous voyez toujours qui écrit chez les autres.
               </span>
             </span>
           </label>
