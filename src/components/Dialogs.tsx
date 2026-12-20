@@ -22,10 +22,12 @@ import {
   installUpdate,
   invitePerson,
   joinChannel,
+  leaveChannel,
   loadAccount,
   loadMembers,
   loadNotificationPrefs,
   loadRoomSettings,
+  soleAdmin,
   isDirect,
   messagePerson,
   NO_FILTERS,
@@ -1845,6 +1847,7 @@ export function Modals() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "leave-channel") return <LeaveChannelDialog />;
   if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
@@ -2225,6 +2228,107 @@ export function DeleteMessageDialog() {
           </button>
           <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>
             {busy ? "Suppression…" : "Supprimer"}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * Quitter un canal rejoint (#604), après confirmation. Le texte dit comment y revenir :
+ * « Parcourir les canaux » pour un canal ouvert à l’équipe, une invitation sinon. Le seul
+ * administrateur est prévenu : après lui, personne ne pourra plus changer les réglages.
+ */
+export function LeaveChannelDialog() {
+  const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // null : vérification en cours. Le bouton attend : l’avertissement qui arrive ne le déplace pas sous le clic.
+  const [alone, setAlone] = useState<boolean | null>(null);
+  const id = useId();
+  const roomId = channel?.id;
+  const direct = channel ? isDirect(channel) : false;
+  useEffect(() => {
+    if (!roomId) return;
+    if (direct) {
+      setAlone(false);
+      return;
+    }
+    let live = true;
+    void soleAdmin(roomId).then((yes) => live && setAlone(yes));
+    return () => {
+      live = false;
+    };
+  }, [roomId, direct]);
+  if (!channel) return null;
+
+  const leave = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const failure = await leaveChannel(channel.id);
+    setBusy(false);
+    if (failure) setError(failure);
+  };
+  const title =
+    channel.kind === "dm"
+      ? sentence`Quitter la conversation avec ${channel.name} ?`
+      : direct
+        ? "Quitter la conversation ?"
+        : sentence`Quitter ${channelName(channel)} ?`;
+  const back =
+    channel.kind === "team"
+      ? "Vous pourrez le rejoindre à nouveau depuis « Parcourir les canaux »."
+      : channel.kind === "invite"
+        ? "Ce canal est sur invitation : pour y revenir, il faudra qu’un de ses membres vous invite à nouveau."
+        : channel.kind === "forum"
+          ? "Ce canal est public : vous pourrez le rejoindre à nouveau."
+          : (
+            <>
+              {channel.kind === "dm" ? sentence`${channel.name} la garde.` : "Les autres participants la gardent."}{" "}
+              Pour écrire à nouveau, utilisez « Nouveau message » : une autre conversation commencera.
+            </>
+          );
+
+  return (
+    <Overlay
+      label={direct ? "Quitter la conversation" : "Quitter le canal"}
+      top={56}
+      alert={{ title: `${id}-title`, text: `${id}-text` }}
+    >
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>{title}</h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            {direct ? "Vous ne recevrez plus ses messages, et elle sortira de votre liste." : "Vous ne recevrez plus ses messages."}{" "}
+            {back}
+          </p>
+          {alone && (
+            <div className="note warn">
+              <IconAlert />
+              <span>
+                Vous êtes son seul administrateur : après votre départ, personne ne pourra plus changer ses réglages ni
+                nommer d’administrateur. Avant de partir, donnez ce rôle à un autre membre, dans « Membres du canal ».
+              </span>
+            </div>
+          )}
+          {error && (
+            <div className="row-error" role="alert">
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="button" className="btn btn-danger" disabled={busy || alone === null} onClick={() => void leave()}>
+            {busy ? "Départ…" : direct ? "Quitter la conversation" : "Quitter le canal"}
           </button>
         </div>
       </div>

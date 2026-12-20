@@ -44,6 +44,7 @@ import {
   IconDownload,
   IconLink,
   IconLock,
+  IconLogout,
   IconMenu,
   IconPin,
   IconSettings,
@@ -486,6 +487,16 @@ function ChannelMenu({ c }: { c: Channel }) {
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => void copyChannelLink(c.id))}>
             <IconLink />
             Copier le lien du canal
+          </button>
+          <div className="menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item menu-danger"
+            onClick={pick(() => openModal("leave-channel", c.id))}
+          >
+            <IconLogout />
+            Quitter le canal…
           </button>
         </div>
       )}
