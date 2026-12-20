@@ -85,6 +85,7 @@ use matrix_sdk_ui::{
     },
 };
 use sha2::{Digest, Sha256};
+#[cfg(not(sans_tauri))]
 use tauri::AppHandle;
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot, watch};
 use url::Url;
@@ -145,7 +146,7 @@ mod unread_tests;
 pub(crate) mod uploads;
 mod videos;
 
-use host::Host;
+pub use host::Host;
 
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
 /// renvoie vers `fr.gouv.social.alpaga://sso?…`, comme l'appli Tchap de
@@ -351,12 +352,14 @@ pub struct MatrixService {
 }
 
 impl MatrixService {
+    #[cfg(not(sans_tauri))]
     pub fn new(app: AppHandle, alerts: Arc<Alerts>) -> Self {
         Self::with_host(Box::new(app), Some(alerts))
     }
 
-    /// Le service avec un autre hôte que Tauri : un faux, dans les tests.
-    fn with_host(app: Box<dyn Host>, alerts: Option<Arc<Alerts>>) -> Self {
+    /// Le service avec un autre hôte que Tauri : un faux dans les tests, la
+    /// TUI dans le terminal.
+    pub fn with_host(app: Box<dyn Host>, alerts: Option<Arc<Alerts>>) -> Self {
         Self {
             app,
             alerts,

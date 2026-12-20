@@ -118,11 +118,13 @@ pub(crate) struct Cipher {
     cipher: Arc<StoreCipher>,
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn saved_list(service: tauri::State<'_, Arc<MatrixService>>) -> Result<Vec<SavedMessage>, String> {
     service.inner().clone().saved_list().await.map_err(crate::fail)
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn saved_add(
     service: tauri::State<'_, Arc<MatrixService>>,
@@ -131,6 +133,7 @@ pub async fn saved_add(
     service.inner().clone().saved_add(message).await.map_err(crate::fail)
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn saved_remove(
     service: tauri::State<'_, Arc<MatrixService>>,
@@ -139,6 +142,7 @@ pub async fn saved_remove(
     service.inner().clone().saved_remove(key).await.map_err(crate::fail)
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn saved_import(
     service: tauri::State<'_, Arc<MatrixService>>,

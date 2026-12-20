@@ -1,0 +1,11 @@
+# `tauri::async_runtime` sur tokio, pour `alpaga-moteur` (#635), qui la renomme
+# `tauri` : les appels du moteur restent ceux de l'app.
+[package]
+name = "alpaga-tauri-tokio"
+version = "0.1.0"
+license = "MIT"
+edition = "2024"
+publish = false
+
+[dependencies]
+tokio = { version = "1.54.2", features = ["rt-multi-thread"] }

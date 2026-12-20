@@ -33,15 +33,17 @@ use matrix_sdk::{
     sync::Notification,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(not(sans_tauri))]
 use tauri::{AppHandle, Emitter, Manager};
-#[cfg(desktop)]
+#[cfg(all(desktop, not(sans_tauri)))]
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
 };
+#[cfg(not(sans_tauri))]
 use tauri_plugin_notification::NotificationExt;
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(sans_tauri)))]
 use crate::icons;
 use crate::matrix::room_mentions;
 use crate::model::{NotifyMode, RoomsUpdate};
@@ -268,6 +270,12 @@ enum What {
     Hidden,
 }
 
+/// Sans Tauri (crate `tui/moteur`), un `Alerts` sans valeur le remplace :
+/// pas de bannières ni de pastille, et le moteur garde ses appels.
+#[cfg(sans_tauri)]
+pub use crate::sans_tauri::Alerts;
+
+#[cfg(not(sans_tauri))]
 pub struct Alerts {
     app: AppHandle,
     path: Option<PathBuf>,
@@ -290,6 +298,7 @@ pub struct Alerts {
     next_id: AtomicI32,
 }
 
+#[cfg(not(sans_tauri))]
 impl Alerts {
     pub fn new(app: AppHandle) -> Self {
         let path = app.path().app_config_dir().ok().map(|dir| dir.join("preferences.json"));
@@ -664,7 +673,7 @@ impl Alerts {
 /// Pastille, sur le fil principal : sur l'icône de l'app, et dans la barre des
 /// menus (Mac), près de l'horloge (Windows) ou dans la zone de notification
 /// (Linux). `previous` : ce qu'elle montrait, pour ne changer d'icône qu'au besoin.
-#[cfg(desktop)]
+#[cfg(all(desktop, not(sans_tauri)))]
 fn show_badge(app: &AppHandle, badge: Badge, previous: Option<Badge>) {
     #[cfg(target_os = "macos")]
     {
@@ -731,7 +740,7 @@ fn show_badge(app: &AppHandle, badge: Badge, previous: Option<Badge>) {
 
 /// Windows et Linux : un point sur l'icône près de l'horloge, pour tout non-lu.
 /// Changée seulement quand il apparaît ou disparaît.
-#[cfg(all(desktop, not(target_os = "macos")))]
+#[cfg(all(desktop, not(target_os = "macos"), not(sans_tauri)))]
 fn show_tray_dot(app: &AppHandle, tray: &tauri::tray::TrayIcon, badge: Badge, previous: Option<Badge>) {
     if previous.is_none_or(|previous| (previous == Badge::Nothing) != (badge == Badge::Nothing)) {
         let base = tray_icon(app);
@@ -742,7 +751,7 @@ fn show_tray_dot(app: &AppHandle, tray: &tauri::tray::TrayIcon, badge: Badge, pr
 
 /// Icône près de l'horloge (Windows), dans la barre des menus (Mac) ou dans
 /// la zone de notification du bureau (Linux).
-#[cfg(desktop)]
+#[cfg(all(desktop, not(sans_tauri)))]
 pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Ouvrir Alpaga", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
@@ -775,7 +784,7 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
 
 /// Icône près de l'horloge : 16 px sur un écran à 100 %, 32 px sur un écran
 /// agrandi, que Windows réduit au besoin.
-#[cfg(all(desktop, not(target_os = "macos")))]
+#[cfg(all(desktop, not(target_os = "macos"), not(sans_tauri)))]
 fn tray_icon(app: &AppHandle) -> tauri::image::Image<'static> {
     let scale = app.get_webview_window("main").and_then(|window| window.scale_factor().ok());
     icons::tray(scale.is_some_and(|scale| scale > 1.0))
@@ -1645,7 +1654,7 @@ mod ios {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(sans_tauri)))]
 mod mac {
     use std::sync::{
         OnceLock,
