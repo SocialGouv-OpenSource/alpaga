@@ -510,10 +510,11 @@ impl MatrixService {
         // Bureau : l'index chiffré de tout l'historique (#672), et la remontée
         // automatique de l'historique qui le remplit. Pas de remontée dans les
         // essais : les faux serveurs ne répondent qu'à ce que chaque essai attend.
+        // Ni quand l'index reste en mémoire, comme sous Windows (#736).
         #[cfg(desktop)]
         let builder = builder
             .search_index_store(search::index_store(dir, passphrase))
-            .with_enable_automatic_back_pagination(cfg!(not(test)));
+            .with_enable_automatic_back_pagination(cfg!(not(test)) && search::index_on_disk());
         builder
             .homeserver_url(homeserver)
             // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
