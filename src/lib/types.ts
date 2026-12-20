@@ -481,6 +481,8 @@ export interface BackendEvents {
   syncStatus(online: boolean): void;
   /** Bureau (#700) : la synchronisation repart après la veille ou un changement de réseau ; `null` une fois à jour. */
   syncResuming(reason: SyncResuming | null): void;
+  /** Mac : un choix de la barre des menus que l’interface fait elle-même (#636). */
+  menu(action: string): void;
   /** Qui écrit dans un canal ouvert (#605), sans l’utilisateur. */
   typing(update: TypingUpdate): void;
 }

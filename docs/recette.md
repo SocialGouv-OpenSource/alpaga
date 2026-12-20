@@ -156,6 +156,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Thème clair, sombre et celui du système (menu du compte, Apparence) : textes lisibles, pas de couleur oubliée.
 - [ ] Mascotte sur la page de connexion et dans les listes vides (Mentions, « Mes fils »), et icône de l’app à jour (Dock ou barre des tâches, écran d’accueil du téléphone).
 - [ ] Bureau : le titre de la fenêtre nomme l’écran affiché, par exemple « #général – Alpaga », dans le menu Fenêtre du Mac et dans Alt+Tab sous Windows (#231).
+- [ ] Mac, la barre des menus (#636) : tout est en français. « À propos d’Alpaga » et « Réglages… » (⌘ ,) ouvrent leur fenêtre ; ⌘ H masque Alpaga ; ⌘ Q le quitte. Édition : copier, coller et annuler marchent dans la zone de saisie ; ⌘ K et ⌘ F ouvrent « Aller à… » une seule fois. Présentation : ⌘ =, ⌘ − et ⌘ 0 changent la taille du texte d’un seul cran ; plein écran. Fenêtre : ⌘ W ferme la fenêtre sans quitter, ⌘ M la réduit. Aide : le guide s’ouvre dans le navigateur. Windows et Linux : Ctrl , ouvre « Apparence ».
 
 ### Téléphone
 
