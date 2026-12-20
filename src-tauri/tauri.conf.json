@@ -36,6 +36,7 @@
     "active": true,
     "targets": "all",
     "category": "Business",
+    "publisher": "Direction du numérique des ministères sociaux (DNUM)",
     "shortDescription": "Client de bureau pour Tchap",
     "longDescription": "Alpaga est un client de bureau pour Tchap, la messagerie de l'État, organisé en équipes, canaux et fils de discussion.",
     "icon": [
