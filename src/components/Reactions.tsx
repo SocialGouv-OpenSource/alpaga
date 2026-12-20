@@ -20,6 +20,7 @@ import {
   myUserId,
   reactedWith,
   reactionLabel,
+  reactors,
   reactorsText,
   toggleReaction,
   useQuickReactions,
@@ -27,6 +28,7 @@ import {
 import { useStore } from "../lib/store";
 import type { Message, Reaction } from "../lib/types";
 import { IS_MOBILE } from "../mobile/platform";
+import { Avatar } from "./ui";
 
 const EmojiPicker = lazy(() => import("./EmojiPicker"));
 
@@ -154,6 +156,8 @@ const TIP_LEAVE_DELAY = 150;
  */
 export function ReactionChip({ roomId, threadRoot, m, r }: Target & { r: Reaction }) {
   const me = useStore(myUserId);
+  const myName = useStore((s) => (s.session.kind === "ready" ? s.session.displayName : "Vous"));
+  const myAvatar = useStore((s) => (s.session.kind === "ready" ? s.session.avatar : null));
   const tipId = useId();
   const button = useRef<HTMLButtonElement>(null);
   /** Ouverture ou fermeture en attente. */
@@ -225,6 +229,7 @@ export function ReactionChip({ roomId, threadRoot, m, r }: Target & { r: Reactio
         anchor={button}
         open={open}
         text={reactorsText(r, me)}
+        faces={faces(r, me, myName, myAvatar)}
         hint={r.mine ? "Retirer votre réaction" : "Ajouter cette réaction"}
         onScroll={hide}
         onPointerEnter={keep}
@@ -232,6 +237,18 @@ export function ReactionChip({ roomId, threadRoot, m, r }: Target & { r: Reactio
       />
     </>
   );
+}
+
+/** Visages de l’infobulle (#377), dans l’ordre de la phrase : les autres, puis vous. */
+const FACES = 10;
+
+type Face = { id: string; name: string; avatar?: string | null };
+
+function faces(r: Reaction, me: string | null, myName: string, myAvatar: string | null): Face[] {
+  const { others, mine } = reactors(r, me);
+  const list: Face[] = others.slice(0, FACES).map((p) => ({ id: p.userId, name: p.name, avatar: p.avatar }));
+  if (mine && me) list.push({ id: me, name: myName, avatar: myAvatar });
+  return list;
 }
 
 /**
@@ -245,6 +262,7 @@ function ReactionTip({
   anchor,
   open,
   text,
+  faces,
   hint,
   onScroll,
   onPointerEnter,
@@ -254,6 +272,8 @@ function ReactionTip({
   anchor: RefObject<HTMLElement | null>;
   open: boolean;
   text: string;
+  /** Les avatars de ceux qui ont réagi, pour les yeux : la phrase dit déjà les noms. */
+  faces: Face[];
   hint: string;
   onScroll: () => void;
   /** Le pointeur entre dans l’infobulle, ou la quitte : elle se survole (RGAA 10.13). */
@@ -288,6 +308,13 @@ function ReactionTip({
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
     >
+      {faces.length > 0 && (
+        <span aria-hidden="true" style={{ display: "flex", flexWrap: "wrap", gap: 2, marginBottom: 4 }}>
+          {faces.map((f) => (
+            <Avatar key={f.id} id={f.id} name={f.name} size={20} avatar={f.avatar} />
+          ))}
+        </span>
+      )}
       <span id={id}>{text}</span>
       <span className="reaction-tip-hint" aria-hidden="true">
         {hint}

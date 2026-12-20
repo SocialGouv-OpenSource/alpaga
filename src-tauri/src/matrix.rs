@@ -3699,6 +3699,7 @@ fn map_event(
                     .map(|user| ReactionSender {
                         user_id: user.to_string(),
                         name: names.get(user.as_str()).cloned().unwrap_or_else(|| fallback_name(user.as_str())),
+                        avatar: known.avatars.get(user.as_str()).cloned(),
                     })
                     .collect(),
             })

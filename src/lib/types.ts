@@ -118,6 +118,8 @@ export interface RoomsUpdate {
 export interface ReactionSender {
   userId: string;
   name: string;
+  /** Avatar de la personne, s’il est connu (#377). */
+  avatar?: string | null;
 }
 
 export interface Reaction {
