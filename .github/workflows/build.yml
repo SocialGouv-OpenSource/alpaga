@@ -7,7 +7,7 @@
 #   rien, version.yml lance donc ce workflow sur le tag (`gh workflow run build.yml --ref vX.Y.Z`).
 #   Sur un tag, qu'il soit poussé ou lancé ainsi, tout se passe pareil, secrets compris. Le job
 #   « publication » publie ensuite, si Windows, Mac et Linux ont réussi, les installateurs et
-#   l'APK signé, sous des noms stables, en pré-version (jamais « Latest »). Le job « ios »
+#   l'APK signé, sous des noms stables, en version stable marquée « Latest » (#751). Le job « ios »
 #   envoie l'app sur TestFlight ;
 # - sur demande (onglet Actions, « Run workflow »), pour la plateforme et la branche choisies,
 #   même une branche d'essai qu'on ne fusionne jamais (`gh workflow run build.yml --ref
@@ -768,11 +768,11 @@ jobs:
           fi
           ls -l publication
 
-      - name: Publier la version en pré-version
+      - name: Publier la version, stable et marquée « Latest »
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: |
-            Version de test d’Alpaga, client pour Tchap. Application non officielle : Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap.
+            Version d’Alpaga, client pour Tchap. Application non officielle : Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap.
 
             - **Mac** (Apple Silicon et Intel, macOS 11 ou plus) : `Alpaga-macOS.dmg`. ${{ needs.macos.outputs.signature == 'notarisee' && 'L’app est signée et notarisée par Apple : ouvrir le fichier, puis glisser Alpaga dans Applications.' || 'L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».' }}
             - **Windows** (10 ou 11, 64 bits) : `Alpaga-Windows-x64-setup.exe`, qui s’installe sans droits d’administrateur (le `.msi` installe Alpaga pour tout le poste et demande ces droits). L’installateur n’est pas signé : dans l’avertissement de SmartScreen, cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
@@ -781,8 +781,9 @@ jobs:
 
             Site : https://socialgouv-opensource.github.io/alpaga-website/
         run: |
-          # Une pré-version (jamais « Latest » : l'utilisateur seul la désigne) est publiée tout de
-          # suite. Un brouillon existant (ancien lancement, job relancé) : on remplace ses fichiers
+          # Chaque version est publiée tout de suite, stable et marquée « Latest » : l'utilisateur l'a
+          # décidé le 21/12 (« Oui, tout stable », #751). Le canal stable de la mise à jour et le site
+          # la suivent. Un brouillon existant (ancien lancement, job relancé) : on remplace ses fichiers
           # puis on le publie. Une version déjà publiée : on n'y touche pas.
           erreur="$RUNNER_TEMP/gh-release-view.txt"
           if brouillon=$(gh release view "$GITHUB_REF_NAME" -R "$DEPOT" --json isDraft -q .isDraft 2>"$erreur"); then
@@ -791,9 +792,9 @@ jobs:
               exit 1
             fi
             gh release upload "$GITHUB_REF_NAME" publication/* -R "$DEPOT" --clobber
-            gh release edit "$GITHUB_REF_NAME" -R "$DEPOT" --draft=false --prerelease --latest=false
+            gh release edit "$GITHUB_REF_NAME" -R "$DEPOT" --draft=false --prerelease=false --latest
           elif grep -q "release not found" "$erreur"; then
-            gh release create "$GITHUB_REF_NAME" publication/* -R "$DEPOT" --prerelease --latest=false --verify-tag \
+            gh release create "$GITHUB_REF_NAME" publication/* -R "$DEPOT" --latest --verify-tag \
               --title "Alpaga $GITHUB_REF_NAME" --notes "$NOTES"
           else
             echo "::error::$DEPOT injoignable avec le jeton du workflow : $(tr '\n' ' ' < "$erreur")"
