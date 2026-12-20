@@ -5,7 +5,7 @@ import { takeCameraPhotos } from "../mobile/camera";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
-import { errorText, fold, frenchList, needsIsolation, stripReplyFallback } from "./format";
+import { errorText, fold, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
@@ -110,6 +110,14 @@ export type Modal =
   | "viewer";
 
 /** Message en cours de modification dans une zone de saisie. */
+/** Message auquel la zone de saisie répond en le citant (#603). */
+export interface Replying {
+  eventId: string;
+  senderName: string;
+  /** Début du message cité, comme le bloc de citation de la réponse le montrera. */
+  excerpt: string;
+}
+
 export interface Editing {
   roomId: string;
   threadRoot: string | null;
@@ -203,6 +211,8 @@ export interface State {
   drafts: Record<string, string>;
   /** Modification en cours, par zone de saisie (clé de timeline). Hors des brouillons : elle ne survit pas à un redémarrage. */
   editing: Record<string, Editing>;
+  /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
+  replying: Record<string, Replying>;
   deleting: Deleting | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
@@ -264,6 +274,8 @@ export interface State {
   sendTyping: boolean;
   /** Aperçu proposé dans chaque zone de saisie (clé du brouillon), avant l’envoi. */
   composerPreviews: Record<string, PagePreview>;
+  /** Aperçu retiré, par zone de saisie (#628) : il n’est pas reproposé, mais peut être remis. */
+  removedPreviews: Record<string, PagePreview>;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
   /**
@@ -418,6 +430,7 @@ let state: State = {
   collapsed: backend.mode === "tauri" ? load(COLLAPSED_KEY, {}) : {},
   drafts: {},
   editing: {},
+  replying: {},
   deleting: null,
   viewing: null,
   downloaded: {},
@@ -446,6 +459,7 @@ let state: State = {
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
+  removedPreviews: {},
   threadsRead: {},
   testVersions: load<boolean>(TEST_VERSIONS_KEY, true) !== false,
   update: { kind: "idle" },
@@ -722,8 +736,6 @@ export async function installUpdate() {
 /** Délai après la dernière frappe avant de lire la page d’un lien. */
 const PREVIEW_DELAY = 800;
 const previewTimers = new Map<string, number>();
-/** Lien dont l’aperçu a été retiré, par zone de saisie : il n’est pas reproposé. */
-const previewsRemoved = new Map<string, string>();
 
 /** Après une frappe : propose l’aperçu du premier lien, s’il a changé. */
 function schedulePreview(key: string, text: string) {
@@ -731,7 +743,7 @@ function schedulePreview(key: string, text: string) {
   const url = state.linkPreviews ? firstLink(text) : null;
   const current = state.composerPreviews[key];
   if (current && current.url !== url) dropPreview(key);
-  if (!url || current?.url === url || previewsRemoved.get(key) === url) return;
+  if (!url || current?.url === url || state.removedPreviews[key]?.url === url) return;
   previewTimers.set(
     key,
     window.setTimeout(() => {
@@ -755,11 +767,21 @@ function dropPreview(key: string) {
   });
 }
 
-/** « Retirer l’aperçu » : ce lien n’en aura plus dans cette zone de saisie. */
+/** « Retirer l’aperçu » : ce lien n’en aura plus dans cette zone de saisie, sauf s’il est remis. */
 export function removeComposerPreview(key: string) {
   const preview = state.composerPreviews[key];
-  if (preview) previewsRemoved.set(key, preview.url);
+  if (preview) setState((s) => ({ removedPreviews: { ...s.removedPreviews, [key]: preview } }));
   dropPreview(key);
+}
+
+/** « Remettre l’aperçu » (#628) : celui qui vient d’être retiré revient, sans relire la page. */
+export function restoreComposerPreview(key: string) {
+  const preview = state.removedPreviews[key];
+  if (!preview) return;
+  setState((s) => {
+    const { [key]: _gone, ...rest } = s.removedPreviews;
+    return { removedPreviews: rest, composerPreviews: { ...s.composerPreviews, [key]: preview } };
+  });
 }
 
 /**
@@ -877,6 +899,7 @@ function emptyAccount(): Partial<State> {
     collapsed: {},
     drafts: {},
     editing: {},
+    replying: {},
     deleting: null,
     viewing: null,
     downloaded: {},
@@ -934,8 +957,11 @@ let heldUnread: string | null = null;
 
 /** « Marquer comme non lu » ou « Marquer comme lu », depuis le menu d’un canal (#498). */
 export async function setChannelUnread(roomId: string, unread: boolean) {
-  if (unread) heldUnread = roomId;
-  else if (heldUnread === roomId) heldUnread = null;
+  // La garde ne vaut que pour le canal où l’on est : marqué depuis la liste, un autre canal
+  // redevient lu dès qu’on l’ouvre (#621).
+  if (unread) {
+    if (roomId === state.channelId && state.view === "channel") heldUnread = roomId;
+  } else if (heldUnread === roomId) heldUnread = null;
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? { ...c, unread } : c)) }));
   try {
     await (unread ? backend.setMarkedUnread(roomId, true) : backend.markRead(roomId));
@@ -1499,22 +1525,67 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   // L’aperçu proposé part avec le message, si son lien y est encore (#16).
   const preview = state.composerPreviews[key];
   const previews = preview && text.includes(preview.url) ? [preview] : null;
-  previewsRemoved.delete(key);
+  if (state.removedPreviews[key])
+    setState((s) => {
+      const { [key]: _gone, ...rest } = s.removedPreviews;
+      return { removedPreviews: rest };
+    });
   setDraft(key, "");
   setMentionRefs(key, []);
   // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
   if (files) await sendComposerFiles(key, roomId, threadRoot);
   if (!text) return;
   const { markdown, mentions } = withMentions(text, refs);
+  // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
+  const reply = state.replying[key];
+  if (reply) cancelReply(key);
   try {
-    await backend.sendMessage(roomId, threadRoot, markdown, mentions, previews);
+    await backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null);
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
     setDraft(key, text);
     setMentionRefs(key, refs);
+    if (reply) setState((s) => ({ replying: { ...s.replying, [key]: reply } }));
     notify(`Message non envoyé : ${errorText(e)}`);
   }
+}
+
+// ---------------------------------------------------------------- répondre en citant (#603)
+
+/** Messages auxquels on peut répondre en citant : envoyés, et ni supprimés ni illisibles. */
+const REPLYABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
+
+export const canReply = (m: Message) => Boolean(m.eventId) && !m.sendState && REPLYABLE.has(m.kind);
+
+/** Début du message cité, comme le moteur l’écrit dans le bloc de citation (#602). */
+function replyExcerpt(m: Message): string {
+  if (m.kind === "image") return "Image";
+  if (m.kind === "video") return "Vidéo";
+  if (m.kind === "audio") return "Message audio";
+  if (m.kind === "file") return m.attachment?.name ?? m.body;
+  return quotePreview(m.body).replace(/\s+/g, " ");
+}
+
+/** « Répondre en citant » : la zone de saisie du canal ou du fil répond à `m`, et prend le focus. */
+export function startReply(roomId: string, threadRoot: string | null, m: Message) {
+  if (!canReply(m)) return;
+  const key = tlKey(roomId, threadRoot);
+  const reply: Replying = { eventId: m.eventId!, senderName: m.senderName, excerpt: replyExcerpt(m) };
+  setState((s) => ({ replying: { ...s.replying, [key]: reply } }));
+  window.setTimeout(() =>
+    document.querySelector<HTMLTextAreaElement>(`.composer[data-draft="${CSS.escape(key)}"] textarea`)?.focus(),
+  );
+}
+
+/** Le bouton ✕ du bandeau « En réponse à », ou Échap dans la zone de saisie. */
+export function cancelReply(key: string) {
+  setState((s) => {
+    if (!s.replying[key]) return {};
+    const replying = { ...s.replying };
+    delete replying[key];
+    return { replying };
+  });
 }
 
 // ---------------------------------------------------------------- fichiers joints (#146)
@@ -1909,6 +1980,12 @@ export function loadOlder(roomId: string, threadRoot: string | null): Promise<vo
 }
 
 const strip = (key: string) => key.replace(/️/g, "");
+
+/** Vote à un sondage (#627) ; un nouveau choix remplace le précédent, comme dans Tchap. */
+export function votePoll(roomId: string, threadRoot: string | null, message: Message, answers: string[]) {
+  if (!message.eventId || !message.poll || message.poll.ended) return;
+  void backend.pollVote(roomId, threadRoot, message.eventId, answers).catch((e) => notify(errorText(e)));
+}
 
 export function react(roomId: string, threadRoot: string | null, message: Message, key = "👍") {
   if (!message.eventId) return;
