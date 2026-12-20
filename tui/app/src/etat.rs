@@ -56,6 +56,39 @@ pub enum Session {
     },
 }
 
+/// Étape de la vérification de cette session depuis un autre appareil, comme
+/// le moteur l'envoie (`VerificationUpdate`, événement `verification`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "stage", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Verification {
+    Requested,
+    Accepted,
+    Emojis { emojis: Vec<Emoji> },
+    Confirmed,
+    Done,
+    Cancelled { reason: String },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Emoji {
+    pub index: u8,
+    pub symbol: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// La clé de récupération tapée par l'utilisateur. Jamais écrite : ni à
+/// l'écran (des points), ni dans le journal (`Debug` la cache).
+#[derive(Clone, Default, PartialEq)]
+pub struct Cle(pub String);
+
+impl std::fmt::Debug for Cle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Cle(…)")
+    }
+}
+
 /// Ce que l'utilisateur demande au moteur.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -93,6 +126,13 @@ pub enum Action {
         room_id: String,
         thread_root: Option<String>,
     },
+    /// Déverrouille la session avec la clé de récupération.
+    Recuperer(Cle),
+    /// Vérifie la session depuis un autre appareil.
+    Verifier,
+    ConfirmerEmojis,
+    EmojisDifferents,
+    AnnulerVerification,
 }
 
 /// Où vont les touches, session ouverte.
@@ -146,6 +186,12 @@ pub struct Appli {
     pub fil_ouvert: Option<Vue>,
     /// Le message en cours d'écriture.
     pub brouillon: String,
+    pub verification: Option<Verification>,
+    /// Session ouverte : la saisie de la clé de récupération est affichée
+    /// (clés de l'historique manquantes).
+    pub saisir_cle: bool,
+    /// La clé de récupération en cours de saisie.
+    pub cle: Cle,
     pub quitter: bool,
 }
 
@@ -170,6 +216,9 @@ impl Appli {
             canal_ouvert: None,
             fil_ouvert: None,
             brouillon: String::new(),
+            verification: None,
+            saisir_cle: false,
+            cle: Cle::default(),
             quitter: false,
         }
     }
@@ -186,6 +235,12 @@ impl Appli {
                 }
             };
         }
+        if nom == "verification" {
+            match serde_json::from_str::<Verification>(json) {
+                Ok(etape) => self.verification = Some(etape),
+                Err(e) => tracing::warn!("vérification illisible : {e}"),
+            }
+        }
         if nom == "rooms" {
             match serde_json::from_str::<Salons>(json) {
                 Ok(salons) => {
@@ -201,6 +256,15 @@ impl Appli {
                     if !matches!(session, Session::LoggingIn { .. }) {
                         self.saisie.clear();
                         self.erreur = None;
+                    }
+                    if matches!(session, Session::Ready { keys_missing: false, .. }) {
+                        self.saisir_cle = false;
+                        self.cle = Cle::default();
+                    }
+                    if !matches!(session, Session::Ready { .. } | Session::NeedsRecovery { .. }) {
+                        self.verification = None;
+                        self.saisir_cle = false;
+                        self.cle = Cle::default();
                     }
                     if !matches!(session, Session::Ready { .. }) {
                         self.confirmer_deconnexion = false;
@@ -258,6 +322,13 @@ impl Appli {
             self.quitter = true;
             return None;
         }
+        if self.verification.is_some() {
+            return self.touche_verification(cle);
+        }
+        let ouverte = matches!(self.session, Session::Ready { .. });
+        if matches!(self.session, Session::NeedsRecovery { .. }) || (ouverte && self.saisir_cle) {
+            return self.touche_cle(cle, ctrl);
+        }
         // Une copie : les branches changent `self`.
         match self.session.clone() {
             Session::LoggedOut { .. } => match cle.code {
@@ -292,21 +363,22 @@ impl Appli {
                 }
                 _ => None,
             },
-            Session::NeedsRecovery { .. } => match cle.code {
-                KeyCode::Esc => Some(Action::PlusTard),
-                KeyCode::Char('q') => {
-                    self.quitter = true;
-                    None
-                }
-                _ => None,
-            },
+            Session::NeedsRecovery { .. } => None,
             Session::Ready { .. } if self.confirmer_deconnexion => {
                 self.confirmer_deconnexion = false;
                 matches!(cle.code, KeyCode::Char('o') | KeyCode::Char('O')).then_some(Action::Deconnexion)
             }
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
-            Session::Ready { .. } => match cle.code {
+            Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
+                KeyCode::Char('v') if !verified => {
+                    self.verification = Some(Verification::Requested);
+                    Some(Action::Verifier)
+                }
+                KeyCode::Char('c') if keys_missing => {
+                    self.saisir_cle = true;
+                    None
+                }
                 KeyCode::Up => {
                     self.deplacer(-1);
                     None
@@ -339,6 +411,58 @@ impl Appli {
                 }
                 None
             }
+        }
+    }
+
+    /// Pendant la vérification par emojis.
+    fn touche_verification(&mut self, cle: KeyEvent) -> Option<Action> {
+        // Une copie : les branches changent `self.verification`.
+        match (self.verification.clone()?, cle.code) {
+            (Verification::Emojis { .. }, KeyCode::Char('o' | 'O')) => Some(Action::ConfirmerEmojis),
+            (Verification::Emojis { .. }, KeyCode::Char('n' | 'N')) => Some(Action::EmojisDifferents),
+            // Finie : une touche referme la fenêtre.
+            (Verification::Done | Verification::Cancelled { .. }, _) => {
+                self.verification = None;
+                None
+            }
+            (_, KeyCode::Esc) => {
+                self.verification = None;
+                Some(Action::AnnulerVerification)
+            }
+            _ => None,
+        }
+    }
+
+    /// La saisie de la clé de récupération.
+    fn touche_cle(&mut self, cle: KeyEvent, ctrl: bool) -> Option<Action> {
+        match cle.code {
+            KeyCode::Enter if !self.cle.0.trim().is_empty() => {
+                let saisie = std::mem::take(&mut self.cle);
+                self.saisir_cle = false;
+                Some(Action::Recuperer(saisie))
+            }
+            KeyCode::Esc => {
+                self.cle = Cle::default();
+                if self.saisir_cle {
+                    self.saisir_cle = false;
+                    None
+                } else {
+                    Some(Action::PlusTard)
+                }
+            }
+            KeyCode::Char('e') if ctrl => {
+                self.verification = Some(Verification::Requested);
+                Some(Action::Verifier)
+            }
+            KeyCode::Backspace => {
+                self.cle.0.pop();
+                None
+            }
+            KeyCode::Char(c) if !ctrl => {
+                self.cle.0.push(c);
+                None
+            }
+            _ => None,
         }
     }
 
@@ -496,6 +620,12 @@ impl Appli {
     /// Du texte collé dans le terminal. Pendant la connexion, c'est le lien de
     /// retour : envoyé tout de suite s'il en a l'air.
     pub fn coller(&mut self, texte: &str) -> Option<Action> {
+        if matches!(self.session, Session::NeedsRecovery { .. })
+            || (matches!(self.session, Session::Ready { .. }) && self.saisir_cle)
+        {
+            self.cle.0.push_str(texte.trim());
+            return None;
+        }
         if matches!(self.session, Session::Ready { .. }) && self.zone != Zone::Liste {
             self.brouillon.push_str(texte);
             return None;
@@ -567,6 +697,38 @@ pub fn executer(service: &Arc<MatrixService>, action: Action) {
                     tracing::warn!("envoi : {e:#}");
                 }
             });
+        }
+        Action::Recuperer(cle) => {
+            // L'erreur revient par l'état de la session ; la clé n'est pas écrite.
+            tokio::spawn(async move {
+                if service.recover(cle.0).await.is_err() {
+                    tracing::warn!("clé de récupération refusée");
+                }
+            });
+        }
+        Action::Verifier => {
+            tokio::spawn(async move {
+                if let Err(e) = service.verification_start().await {
+                    tracing::warn!("vérification : {e:#}");
+                }
+            });
+        }
+        Action::ConfirmerEmojis => {
+            tokio::spawn(async move {
+                if let Err(e) = service.verification_confirm().await {
+                    tracing::warn!("vérification : {e:#}");
+                }
+            });
+        }
+        Action::EmojisDifferents => {
+            tokio::spawn(async move {
+                if let Err(e) = service.verification_mismatch().await {
+                    tracing::warn!("vérification : {e:#}");
+                }
+            });
+        }
+        Action::AnnulerVerification => {
+            tokio::spawn(async move { service.verification_cancel().await });
         }
         Action::Lu { room_id, thread_root } => {
             tokio::spawn(async move {
@@ -790,6 +952,77 @@ mod tests {
         );
         assert_eq!(appli.zone, Zone::Liste);
         assert!(appli.canal_ouvert.is_none());
+    }
+
+    /// La TUI lit les étapes de la vérification telles que le moteur les écrit.
+    #[test]
+    fn verification_du_moteur() {
+        use alpaga_moteur::model::{SasEmoji, VerificationUpdate};
+        let lu = |etape: VerificationUpdate| {
+            let mut appli = Appli::new();
+            appli.recevoir("verification", &serde_json::to_string(&etape).unwrap());
+            appli.verification.unwrap()
+        };
+        assert_eq!(lu(VerificationUpdate::Requested), Verification::Requested);
+        assert_eq!(
+            lu(VerificationUpdate::Emojis {
+                emojis: vec![SasEmoji { index: 4, symbol: "🦄".into(), description: "Unicorn".into() }]
+            }),
+            Verification::Emojis {
+                emojis: vec![Emoji { index: 4, symbol: "🦄".into(), description: "Unicorn".into() }]
+            }
+        );
+        assert_eq!(
+            lu(VerificationUpdate::Cancelled { reason: "annulée".into() }),
+            Verification::Cancelled { reason: "annulée".into() }
+        );
+        assert_eq!(lu(VerificationUpdate::Done), Verification::Done);
+    }
+
+    #[test]
+    fn cle_de_recuperation() {
+        let mut appli = Appli::new();
+        appli.session = Session::NeedsRecovery { user_id: "@agent:serveur".into(), error: None };
+        // Tout s'écrit dans la clé, « q » compris.
+        for c in "EsTq abcd".chars() {
+            assert_eq!(appli.touche(touche(KeyCode::Char(c))), None);
+        }
+        assert!(!appli.quitter);
+        assert_eq!(appli.coller(" efgh\n"), None);
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::Recuperer(Cle("EsTq abcdefgh".into()))));
+        assert!(appli.cle.0.is_empty(), "la clé ne reste pas dans l'écran");
+        assert_eq!(format!("{:?}", Cle("secret".into())), "Cle(…)");
+        assert_eq!(appli.touche(touche(KeyCode::Esc)), Some(Action::PlusTard));
+    }
+
+    #[test]
+    fn verification_par_emojis() {
+        let mut appli = Appli::new();
+        appli.session = Session::NeedsRecovery { user_id: "@agent:serveur".into(), error: None };
+        assert_eq!(appli.touche(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL)), Some(Action::Verifier));
+        assert_eq!(appli.verification, Some(Verification::Requested));
+        let emojis =
+            serde_json::json!({"stage": "emojis", "emojis": [{"index": 0, "symbol": "🐶", "description": "Dog"}]});
+        appli.recevoir("verification", &emojis.to_string());
+        assert_eq!(appli.touche(touche(KeyCode::Char('o'))), Some(Action::ConfirmerEmojis));
+        appli.recevoir("verification", r#"{"stage": "done"}"#);
+        assert_eq!(appli.touche(touche(KeyCode::Char('x'))), None);
+        assert_eq!(appli.verification, None, "une touche referme la fenêtre");
+
+        // Session ouverte mais non vérifiée : « v ».
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: false,
+            keys_missing: true,
+        };
+        assert_eq!(appli.touche(touche(KeyCode::Char('v'))), Some(Action::Verifier));
+        assert_eq!(appli.touche(touche(KeyCode::Esc)), Some(Action::AnnulerVerification));
+        // Clés de l'historique manquantes : « c » ouvre la saisie de la clé.
+        assert_eq!(appli.touche(touche(KeyCode::Char('c'))), None);
+        assert!(appli.saisir_cle);
+        assert_eq!(appli.touche(touche(KeyCode::Esc)), None);
+        assert!(!appli.saisir_cle);
     }
 
     #[test]

@@ -6,13 +6,13 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style, Stylize},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
 
 use crate::{
     canaux::Canal,
-    etat::{Appli, Session, Vue, Zone},
-    messages,
+    etat::{Appli, Session, Verification, Vue, Zone},
+    messages, sas,
     serveurs::SERVEURS,
 };
 
@@ -39,17 +39,18 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         }
         Session::NeedsRecovery { error, .. } => {
             let mut lignes = vec![
-                Line::from("Cette session doit être déverrouillée avec votre clé de récupération."),
-                Line::from(
-                    "Sa saisie arrive bientôt dans le terminal. En attendant, l’historique chiffré reste illisible.",
-                ),
+                Line::from("Cette session doit être déverrouillée pour lire l’historique chiffré."),
+                Line::from("Tapez ou collez votre clé de récupération, puis appuyez sur Entrée."),
+                Line::from("Ou vérifiez cette session depuis un autre appareil déjà connecté (Ctrl+E)."),
+                Line::from(""),
+                ligne_de_cle(appli),
             ];
             if let Some(error) = error {
                 lignes.push(Line::from(""));
                 lignes.push(Line::from(error.clone().red()));
             }
             texte(frame, corps, lignes);
-            "Échap : plus tard   q : quitter"
+            "Entrée : déverrouiller   Ctrl+E : vérifier par emojis   Échap : plus tard   Ctrl+Q : quitter"
         }
         Session::Ready { user_id, display_name, verified, .. } => {
             pret(frame, corps, appli, user_id, display_name, *verified);
@@ -65,6 +66,85 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         }
     };
     frame.render_widget(Line::from(touches.dim()), aide);
+
+    if let Some(etape) = &appli.verification {
+        fenetre_verification(frame, etape);
+    } else if appli.saisir_cle && matches!(appli.session, Session::Ready { .. }) {
+        let lignes = vec![
+            Line::from("Tapez ou collez votre clé de récupération, puis appuyez sur Entrée."),
+            Line::from(""),
+            ligne_de_cle(appli),
+            Line::from(""),
+            Line::from("Échap : annuler".dim()),
+        ];
+        fenetre(frame, "Clé de récupération", lignes);
+    }
+}
+
+/// La clé tapée, en points : elle ne s'affiche jamais en clair.
+fn ligne_de_cle(appli: &Appli) -> Line<'static> {
+    let points = "•".repeat(appli.cle.0.chars().filter(|c| !c.is_whitespace()).count());
+    Line::from(vec![Span::raw("Clé : "), Span::raw(points).bold(), Span::raw("▏")])
+}
+
+/// Une fenêtre au milieu de l'écran, par-dessus le reste.
+fn fenetre(frame: &mut Frame, titre: &str, lignes: Vec<Line<'static>>) {
+    let ecran = frame.area();
+    let largeur = ecran.width.saturating_sub(4).min(76);
+    let hauteur = u16::try_from(lignes.len()).unwrap_or(u16::MAX).saturating_add(2).min(ecran.height);
+    let zone = Rect {
+        x: ecran.x + (ecran.width - largeur) / 2,
+        y: ecran.y + (ecran.height - hauteur) / 2,
+        width: largeur,
+        height: hauteur,
+    };
+    frame.render_widget(Clear, zone);
+    frame.render_widget(Paragraph::new(Text::from(lignes)).wrap(Wrap { trim: false }).block(cadre(titre)), zone);
+}
+
+/// La vérification de cette session depuis un autre appareil.
+fn fenetre_verification(frame: &mut Frame, etape: &Verification) {
+    let lignes: Vec<Line<'static>> = match etape {
+        Verification::Requested => vec![
+            Line::from("Demande envoyée. Acceptez-la sur un autre appareil connecté à votre compte"),
+            Line::from("(Alpaga, Tchap sur votre téléphone ou dans le navigateur)."),
+            Line::from(""),
+            Line::from("Échap : annuler".dim()),
+        ],
+        Verification::Accepted => vec![
+            Line::from("Demande acceptée : la comparaison se prépare…"),
+            Line::from(""),
+            Line::from("Échap : annuler".dim()),
+        ],
+        Verification::Emojis { emojis } => {
+            let mut l = vec![
+                Line::from("Vérifiez que l’autre appareil affiche les mêmes emojis, dans le même ordre :"),
+                Line::from(""),
+            ];
+            for emoji in emojis {
+                l.push(Line::from(format!("  {}  {}", emoji.symbol, sas::nom(emoji.index, &emoji.description))));
+            }
+            l.push(Line::from(""));
+            l.push(Line::from("o : ils sont identiques   n : ils diffèrent   Échap : annuler".bold()));
+            l
+        }
+        Verification::Confirmed => vec![
+            Line::from("Confirmé ici. En attente de l’autre appareil…"),
+            Line::from(""),
+            Line::from("Échap : annuler".dim()),
+        ],
+        Verification::Done => vec![
+            Line::from("Session vérifiée. Les clés de l’historique arrivent.".green()),
+            Line::from(""),
+            Line::from("Une touche pour continuer".dim()),
+        ],
+        Verification::Cancelled { reason } => vec![
+            Line::from(format!("Vérification arrêtée : {reason}").red()),
+            Line::from(""),
+            Line::from("Une touche pour continuer".dim()),
+        ],
+    };
+    fenetre(frame, "Vérification de cette session", lignes);
 }
 
 fn cadre(titre: &str) -> Block<'_> {
@@ -166,7 +246,12 @@ fn accueil(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &st
         Span::raw(format!(" ({user_id})")),
     ])];
     if !verifiee {
-        lignes.push(Line::from("Cette session n’est pas encore vérifiée.".yellow()));
+        lignes.push(Line::from("Cette session n’est pas encore vérifiée : v pour la vérifier par emojis.".yellow()));
+    }
+    if matches!(appli.session, Session::Ready { keys_missing: true, .. }) {
+        lignes.push(Line::from(
+            "Une partie de l’historique chiffré reste illisible : c pour saisir votre clé de récupération.".yellow(),
+        ));
     }
     lignes.push(Line::from(""));
     match appli.canaux().into_iter().find(|c| appli.canal.as_deref() == Some(c.id.as_str())) {
