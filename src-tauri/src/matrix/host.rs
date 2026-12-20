@@ -12,7 +12,6 @@ use std::{
 use anyhow::{Context, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     notifications::{Alerts, Unread},
@@ -57,7 +56,7 @@ impl Host for AppHandle {
     }
 
     fn open_browser(&self, url: &str) -> Result<()> {
-        self.opener().open_url(url, None::<&str>).context("ouverture du navigateur")
+        crate::browser::open(self, url)
     }
 
     fn load_session(&self) -> Result<Option<StoredSession>> {

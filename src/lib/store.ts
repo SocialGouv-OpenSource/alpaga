@@ -2251,6 +2251,20 @@ export async function messagePerson(person: Person) {
   });
 }
 
+/** Adresses e-mail déjà demandées, pour la fiche d’une personne (#503). */
+const emails = new Map<string, Promise<string | null>>();
+
+/** Adresse e-mail d’une personne, demandée une fois par session ; un échec se redemande. */
+export function personEmail(userId: string): Promise<string | null> {
+  let found = emails.get(userId);
+  if (!found) {
+    found = backend.personEmail(userId);
+    found.catch(() => emails.delete(userId));
+    emails.set(userId, found);
+  }
+  return found;
+}
+
 /** Premier message : crée la conversation (ou retrouve celle qui existe), puis l’ouvre. */
 export async function sendFirstMessage(body: string) {
   const person = state.directDraft;

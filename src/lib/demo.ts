@@ -1037,6 +1037,12 @@ export function createDemoBackend(): Backend {
       const q = fold(t);
       return DIRECTORY.filter((p) => fold(p.name).includes(q));
     },
+    personEmail: async (userId) => {
+      await pause(200);
+      // Comptes de la démo : une adresse fictive ; les externes n'en ont pas.
+      const [local, server] = userId.replace(/^@/, "").split(":");
+      return server === "demo" ? `${local}@example.org` : null;
+    },
     invite: async (roomId, person) => {
       const { channel, seats } = place(roomId);
       await pause(400);

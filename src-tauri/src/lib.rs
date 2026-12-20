@@ -7,6 +7,7 @@ mod appearance;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
+mod browser;
 #[cfg(desktop)]
 mod icons;
 #[cfg(desktop)]
@@ -329,6 +330,11 @@ async fn members(service: Service<'_>, room_id: String) -> Result<Members, Strin
 #[tauri::command]
 async fn search_people(service: Service<'_>, term: String) -> Result<Vec<Person>, String> {
     service.search_people(term).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn person_email(service: Service<'_>, user_id: String) -> Result<Option<String>, String> {
+    service.person_email(user_id).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -658,6 +664,7 @@ pub fn run() {
             set_room_mention_ignored,
             members,
             search_people,
+            person_email,
             invite,
             open_to_externals,
             set_role,

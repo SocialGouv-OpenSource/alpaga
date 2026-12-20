@@ -12,8 +12,10 @@ pub enum SessionState {
     /// rangée dans le trousseau, illisible pour l'instant (accès refusé). Elle
     /// reprendra au lancement suivant : l'interface garde ce qu'elle a pour elle.
     LoggedOut { error: Option<String>, kept: bool },
-    /// Connexion en cours dans le navigateur.
-    LoggingIn { homeserver: String },
+    /// Connexion en cours dans le navigateur. `url` : la page de connexion, dès
+    /// qu'elle est connue. L'écran d'attente propose de la copier, pour le cas
+    /// où le navigateur ne s'ouvre pas (#501).
+    LoggingIn { homeserver: String, url: Option<String> },
     /// Connecté, première synchronisation en cours.
     Syncing { user_id: String },
     /// Cette session doit être déverrouillée avec la clé de récupération.
