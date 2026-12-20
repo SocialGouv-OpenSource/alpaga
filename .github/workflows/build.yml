@@ -200,7 +200,7 @@ jobs:
             # Vides, Tauri les lirait quand même : il chercherait à importer un certificat vide.
             unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY APPLE_API_ISSUER
             export APPLE_SIGNING_IDENTITY=-
-            if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
               echo "::warning::Sans le certificat Developer ID (APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD), l'app Mac est signée ad hoc : macOS demandera une confirmation à son premier lancement, et l'accès au trousseau à chaque mise à jour."
             fi
           fi
@@ -426,7 +426,7 @@ jobs:
             echo "::error::Il faut un seul APK dans $sortie : ${apks[*]}"
             exit 1
           fi
-          if [ "$GITHUB_EVENT_NAME" = push ]; then nom=Alpaga-Android.apk; else nom=Alpaga-Android-debug.apk; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then nom=Alpaga-Android.apk; else nom=Alpaga-Android-debug.apk; fi
           mv "${apks[0]}" "$sortie/$nom"
 
       # Sur demande, un build d'essai : gardé 7 jours.
@@ -442,7 +442,7 @@ jobs:
       - name: Vérifier l'APK
         run: |
           sortie=src-tauri/gen/android/app/build/outputs/apk/universal/$PROFIL
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             outils/verifier-apk.sh "$sortie/Alpaga-Android.apk"
           else
             outils/verifier-apk.sh --debogage "$sortie/Alpaga-Android-debug.apk"
