@@ -13,6 +13,12 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.3 — 20 décembre 2026
+
+Complète les aperçus de liens.
+
+- **Aperçus de liens.** L’aperçu d’un lien que vous envoyez emporte aussi la vignette de la page, chiffrée dans un salon chiffré.
+
 ## 0.4.2 — 20 décembre 2026
 
 Les aperçus de liens, « Marquer comme non lu » au téléphone, et une sonde de connexion pensée pour la batterie.
