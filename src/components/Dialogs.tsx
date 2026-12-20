@@ -27,6 +27,7 @@ import {
   loadAccount,
   loadMembers,
   loadNotificationPrefs,
+  loadPushers,
   loadRoomSettings,
   markAllRead,
   soleAdmin,
@@ -83,6 +84,7 @@ import type {
   NotificationPrefs,
   NotifyMode,
   Person,
+  PusherInfo,
   RoomSettings,
   Team,
 } from "../lib/types";
@@ -2075,8 +2077,60 @@ function AboutDialog() {
           </button>
         </div>
         {!IS_MOBILE && isTauri() && <AboutUpdates />}
+        {isTauri() && <AboutPushers />}
       </div>
     </Overlay>
+  );
+}
+
+/**
+ * Diagnostic des notifications push (#681, pour #203) : les abonnements que le compte a
+ * déclarés au serveur Tchap, en lecture seule. Le jeton de l’appareil n’est jamais montré
+ * en entier.
+ */
+function AboutPushers() {
+  const [pushers, setPushers] = useState<PusherInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadPushers().then(
+      (list) => live && setPushers(list),
+      (e) => live && setError(errorText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return (
+    <details className="about-pushers">
+      <summary>Notifications push : diagnostic</summary>
+      {error ? (
+        <p className="about-update-status">Abonnements illisibles : {error}</p>
+      ) : pushers === null ? (
+        <p className="about-update-status">Lecture des abonnements…</p>
+      ) : pushers.length === 0 ? (
+        <p className="about-update-status">Aucun abonnement push sur ce compte : le serveur Tchap n’en préviendra aucun appareil.</p>
+      ) : (
+        <ul>
+          {pushers.map((p, i) => (
+            <li key={`${p.appId}-${p.pushkeyEnd}-${i}`}>
+              <strong>{p.deviceName || "Appareil sans nom"}</strong> · {p.appName} ({p.appId})
+              <br />
+              {p.kind === "http" ? (
+                <>
+                  Passerelle : <code>{p.url}</code>
+                  {p.format ? ` · format ${p.format}` : ""}
+                </>
+              ) : (
+                `Genre : ${p.kind}`
+              )}
+              <br />
+              Jeton de l’appareil : {p.pushkeyEnd}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }
 

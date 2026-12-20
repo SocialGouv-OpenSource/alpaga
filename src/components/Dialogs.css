@@ -76,6 +76,29 @@
   padding-bottom: 20px;
 }
 
+/* Diagnostic des notifications push (#681) : replié, sous la mise à jour. */
+.about-pushers {
+  align-self: stretch;
+  margin-top: 16px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.about-pushers summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.about-pushers ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.about-pushers li + li {
+  margin-top: 6px;
+}
+.about-pushers code {
+  overflow-wrap: anywhere;
+}
+
 /* Fenêtres modales */
 .overlay {
   position: fixed;
