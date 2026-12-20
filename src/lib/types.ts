@@ -120,6 +120,8 @@ export interface LinkPreview {
   url: string;
   title: string | null;
   description: string | null;
+  /** Une vignette est jointe : `previewSrc` la demande au moteur. */
+  image?: boolean;
 }
 
 export interface ReactionSender {
@@ -447,6 +449,8 @@ export interface Backend {
    * l’antivirus : sa vignette, ou l’image entière (`full`, visionneuse).
    */
   mediaSrc(eventId: string, full?: boolean): string | null;
+  /** Vignette de l’aperçu de lien de ce rang dans le message (#16). */
+  previewSrc(eventId: string, index: number): string | null;
   /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message affiché. */
   mediaScan(eventId: string): Promise<MediaVerdict>;
   /** Image entière d’un message, après le feu vert de l’antivirus (copie). */

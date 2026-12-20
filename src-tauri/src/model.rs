@@ -256,6 +256,8 @@ pub struct LinkPreview {
     pub url: String,
     pub title: Option<String>,
     pub description: Option<String>,
+    /// Une vignette est jointe : la page la demande au moteur (`?apercu=`).
+    pub image: bool,
 }
 
 /// Ce que l'envoyeur dit d'une pièce jointe. Le fichier lui-même reste dans

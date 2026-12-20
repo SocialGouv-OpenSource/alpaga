@@ -307,6 +307,10 @@ export function avatarSrc(mxc: string | null | undefined): string | undefined {
 export function mediaSrc(eventId: string, full = false): string | undefined {
   return backend.mediaSrc(eventId, full) ?? undefined;
 }
+/** Vignette d’un aperçu de lien (#16), servie après le feu vert de l’antivirus. */
+export function previewSrc(eventId: string, index: number): string | undefined {
+  return backend.previewSrc(eventId, index) ?? undefined;
+}
 /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message. */
 export const mediaScan = (eventId: string) => backend.mediaScan(eventId);
 /** Image entière d’un message, pour la copier. */

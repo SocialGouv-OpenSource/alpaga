@@ -101,8 +101,16 @@ pub(super) struct Antivirus {
 impl Antivirus {
     /// Retient les fichiers de la pièce jointe d'un message affiché.
     pub(super) fn remember(&self, event: &EventTimelineItem) {
-        if let (Some(event_id), Some(files)) = (event.event_id(), files_of(event)) {
+        let Some(event_id) = event.event_id() else { return };
+        if let Some(files) = files_of(event) {
             self.files.lock().unwrap().insert(event_id.to_string(), files);
+        }
+        // Vignettes des aperçus de liens (#16), à part : clé `<événement>|<rang>`.
+        for (index, source) in preview_sources(event).into_iter().enumerate() {
+            if let Some(source) = source {
+                let files = MediaFiles { source, thumbnail: None, name: "apercu".to_owned(), image: true };
+                self.files.lock().unwrap().insert(preview_key(event_id.as_str(), index), files);
+            }
         }
     }
 
@@ -200,6 +208,18 @@ impl MatrixService {
     /// Image d'un message, pour la page : sa vignette (sinon l'image
     /// elle-même), ou l'image entière (`full`, pour la visionneuse et la
     /// copie). Jamais sans le feu vert de l'antivirus.
+    /// Vignette de l'aperçu de lien `index` d'un message (#16), après le feu
+    /// vert de l'antivirus, comme une image jointe.
+    pub async fn preview_image(&self, event_id: &str, index: usize) -> Result<Vec<u8>> {
+        let files = self.antivirus.files(&preview_key(EventId::parse(event_id)?.as_str(), index))?;
+        let client = self.client().await?;
+        if self.antivirus.check(&client, &files).await? != Verdict::Clean {
+            return Err(anyhow!("vignette bloquée par l'antivirus de Tchap"));
+        }
+        let request = MediaRequestParameters { source: files.source.clone(), format: MediaFormat::File };
+        client.media().get_media_content(&request, true).await.context("téléchargement d'une vignette")
+    }
+
     pub async fn message_image(&self, event_id: &str, full: bool) -> Result<Vec<u8>> {
         let files = self.antivirus.files(EventId::parse(event_id)?.as_str())?;
         if !files.image {
@@ -388,6 +408,23 @@ fn mark_internet_zone(path: &Path) -> Result<()> {
 }
 
 /// Fichiers de la pièce jointe d'un message (image, fichier, vidéo, son).
+/// Clé des fichiers de la vignette d'un aperçu de lien (#16).
+fn preview_key(event_id: &str, index: usize) -> String {
+    format!("{event_id}|{index}")
+}
+
+/// Vignettes des aperçus de liens d'un message, dans leur ordre (#16).
+fn preview_sources(event: &EventTimelineItem) -> Vec<Option<MediaSource>> {
+    let TimelineItemContent::MsgLike(msg) = event.content() else { return Vec::new() };
+    let MsgLikeKind::Message(message) = &msg.kind else { return Vec::new() };
+    let Some(content) =
+        event.original_json().and_then(|raw| raw.get_field::<serde_json::Value>("content").ok().flatten())
+    else {
+        return Vec::new();
+    };
+    super::previews::preview_images(&content, message.body())
+}
+
 fn files_of(event: &EventTimelineItem) -> Option<MediaFiles> {
     let TimelineItemContent::MsgLike(msg) = event.content() else { return None };
     let MsgLikeKind::Message(message) = &msg.kind else { return None };
