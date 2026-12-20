@@ -122,6 +122,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - Passez sur le message, ouvrez « Plus d’actions » (⋯), puis choisissez « Modifier » ou « Supprimer ».
   - Pour modifier votre dernier message, appuyez sur la flèche du haut dans la zone de saisie.
   - Si le serveur refuse la modification ou la suppression, Alpaga vous le dit, et le message reste tel qu’il était.
+- **Aperçu d’un lien.** Quand vous écrivez un lien, Alpaga propose au-dessus de la zone de saisie une carte avec le titre et la description de la page : elle part avec le message. Le × la retire ; « Remettre l’aperçu », qui prend sa place tant que le lien est dans le texte, la fait revenir. Pour ne plus en avoir, décochez « Aperçus de liens », dans « Apparence ».
 - **Partager un message.** Le menu « Plus d’actions » propose aussi « Copier le texte » et « Copier le lien ». Le lien se colle dans un document.
 - **Savoir qui a lu.** Les avatars des personnes qui ont lu un message s’affichent à droite de sa dernière ligne.
 - **Savoir qui écrit.** Sous la zone de saisie d’un canal, « Marie écrit… » signale qu’une personne est en train d’écrire. Les autres voient de même quand vous écrivez, mais pas ce que vous écrivez. Pour ne plus le signaler, décochez « Signaler quand j’écris », dans « Apparence ».
