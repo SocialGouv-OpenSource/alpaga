@@ -333,6 +333,28 @@ pub struct Attachment {
     pub height: Option<u64>,
 }
 
+/// Fichiers d'un canal (#671) : ceux trouvés en remontant son historique sur
+/// l'appareil, les plus récents d'abord.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomFiles {
+    pub room_id: String,
+    pub files: Vec<RoomFile>,
+    /// Tout l'historique a été parcouru.
+    pub at_start: bool,
+    /// Date du plus ancien message parcouru (millisecondes) : la recherche est
+    /// allée jusque-là. Rien si aucun message n'est chargé.
+    pub searched_since: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomFile {
+    pub message: Message,
+    /// Fil du message, s'il y a été envoyé.
+    pub thread_root: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TimelineUpdate {

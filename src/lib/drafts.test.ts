@@ -44,7 +44,9 @@ describe("brouillons gardés par le moteur", () => {
     expect(kept()).toEqual({ general: { text: "Bonjour à tous", html: null } });
 
     store = await freshPage();
-    expect(store.getState().drafts.general).toBeUndefined();
+    // Lu dès la liste des salons (#652), pour le crayon de sa ligne : avant même l'ouverture du canal.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().drafts.general).toBe("Bonjour à tous");
     await store.openChannel("general", true);
     await vi.advanceTimersByTimeAsync(0);
     expect(store.getState().drafts.general).toBe("Bonjour à tous");

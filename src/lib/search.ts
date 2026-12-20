@@ -3,7 +3,7 @@
 
 import { fold, plural } from "./format";
 import { channelTitle, loadedMessages, teamLabel, type SearchDate, type SearchFilters, type State } from "./store";
-import type { Message, SearchIndex } from "./types";
+import type { Message, SavedMessage, SearchIndex } from "./types";
 
 export interface Hit {
   roomId: string;
@@ -20,12 +20,152 @@ export const searchable = (m: Message) => m.kind !== "membership" && m.kind !== 
 /** Un texte assez long pour chercher : deux caractères au moins. */
 export const longEnough = (text: string) => fold(text.trim()).length >= 2;
 
-/** Une recherche à faire : du texte, ou « Mentions de moi ». */
-export const hasQuery = (f: SearchFilters) => longEnough(f.text) || f.mentions;
+// ------------------------------------------------------------ filtres tapés (#670)
+
+/** Filtres qu’on tape dans le champ, comme dans Mattermost. */
+export type FilterPrefix = "de" | "dans" | "avant" | "après" | "le";
+
+const PREFIXES: Record<string, FilterPrefix> = {
+  de: "de",
+  dans: "dans",
+  avant: "avant",
+  "après": "après",
+  apres: "après",
+  le: "le",
+};
+
+/** Un filtre dans le texte : `de:jeanne`, `dans:"compte rendu"`, `avant:2026-12-01`. */
+const TOKEN = /(^|\s)(de|dans|avant|apr[eè]s|le):("[^"]*"?|\S*)/gi;
+
+export interface TypedFilter {
+  prefix: FilterPrefix;
+  value: string;
+}
+
+/** Le texte en morceaux : les filtres, les expressions entre guillemets, et les mots. */
+export function parseQuery(text: string): { filters: TypedFilter[]; terms: string[] } {
+  const filters: TypedFilter[] = [];
+  const rest = text.replace(TOKEN, (_all, space: string, prefix: string, value: string) => {
+    filters.push({ prefix: PREFIXES[prefix.toLowerCase()], value: value.replace(/"/g, "").trim() });
+    return space;
+  });
+  const terms: string[] = [];
+  const words = rest.replace(/"([^"]*)"?/g, (_all, phrase: string) => {
+    if (phrase.trim()) terms.push(fold(phrase.trim()));
+    return " ";
+  });
+  for (const word of words.split(/\s+/)) if (word) terms.push(fold(word));
+  return { filters, terms };
+}
+
+/** Le filtre en cours de frappe, au bout du texte : de quoi proposer des suggestions. */
+export function filterBeingTyped(text: string): (TypedFilter & { start: number }) | null {
+  const match = /(^|\s)(de|dans|avant|apr[eè]s|le):("[^"]*|\S*)$/i.exec(text);
+  if (!match) return null;
+  const start = match.index + match[1].length;
+  return { prefix: PREFIXES[match[2].toLowerCase()], value: match[3].replace(/"/g, ""), start };
+}
+
+/** Le texte sans le filtre en cours de frappe, une fois choisi dans les suggestions. */
+export const withoutTyped = (text: string, start: number) => text.slice(0, start).trimEnd();
+
+/** Les mots et expressions, sans les filtres : de quoi surligner dans les résultats. */
+export function queryText(text: string): string {
+  return parseQuery(text).terms.join(" ");
+}
+
+/** Un jour, en AAAA-MM-JJ : tapé ainsi, en JJ/MM/AAAA, « aujourd’hui » ou « hier ». */
+export function parseDay(value: string, now = Date.now()): string | null {
+  const v = fold(value.trim());
+  const iso = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  if (v === "aujourd'hui" || v === "aujourd’hui" || v === "aujourdhui") return iso(new Date(now));
+  if (v === "hier") {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 1);
+    return iso(d);
+  }
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(v);
+  if (m) return valid(+m[1], +m[2], +m[3]) ? iso(new Date(+m[1], +m[2] - 1, +m[3])) : null;
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v);
+  if (m) return valid(+m[3], +m[2], +m[1]) ? iso(new Date(+m[3], +m[2] - 1, +m[1])) : null;
+  return null;
+}
+
+function valid(year: number, month: number, day: number): boolean {
+  const d = new Date(year, month - 1, day);
+  return d.getFullYear() === year && d.getMonth() === month - 1 && d.getDate() === day;
+}
+
+/** Minuit, heure de l’appareil, du jour AAAA-MM-JJ. */
+export function dayStart(day: string): number {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d).getTime();
+}
+
+/** Minuit du lendemain. */
+const dayEnd = (day: string) => {
+  const d = new Date(dayStart(day));
+  d.setDate(d.getDate() + 1);
+  return d.getTime();
+};
+
+/** Les filtres du panneau, plus ceux tapés dans le champ (une personne, un canal par leur nom). */
+interface Criteria {
+  terms: string[];
+  senders: ((m: Message) => boolean)[];
+  rooms: ((roomId: string) => boolean)[];
+  from: number;
+  until: number;
+}
+
+function criteria(s: State, f: SearchFilters, now: number): Criteria {
+  const { filters, terms } = parseQuery(f.text);
+  const c: Criteria = { terms, senders: [], rooms: [], from: since(f.date, now), until: Infinity };
+  const day = (d: string | null) => (d ? d : null);
+  const range = (before: string | null, after: string | null, on: string | null) => {
+    if (before) c.until = Math.min(c.until, dayStart(before));
+    if (after) c.from = Math.max(c.from, dayEnd(after));
+    if (on) {
+      c.from = Math.max(c.from, dayStart(on));
+      c.until = Math.min(c.until, dayEnd(on));
+    }
+  };
+  range(day(f.before), day(f.after), day(f.on));
+  if (f.sender) c.senders.push((m) => m.sender === f.sender);
+  if (f.room) c.rooms.push((roomId) => roomId === f.room);
+  for (const { prefix, value } of filters) {
+    const v = fold(value.replace(/^[@#]/, ""));
+    if (!v) continue;
+    if (prefix === "de") c.senders.push((m) => fold(m.senderName).includes(v) || fold(m.sender).includes(v));
+    else if (prefix === "dans") {
+      const ids = new Set(
+        (s.channels ?? []).filter((ch) => fold(ch.name).includes(v) || ch.id === value).map((ch) => ch.id),
+      );
+      c.rooms.push((roomId) => ids.has(roomId) || roomId === value);
+    } else {
+      const d = parseDay(value, now);
+      if (!d) continue;
+      range(prefix === "avant" ? d : null, prefix === "après" ? d : null, prefix === "le" ? d : null);
+    }
+  }
+  return c;
+}
+
+/** Une recherche à faire : du texte, un filtre, ou « Mentions de moi ». */
+export function hasQuery(f: SearchFilters): boolean {
+  const { filters, terms } = parseQuery(f.text);
+  return (
+    longEnough(terms.join(" ")) ||
+    filters.some((x) => x.value) ||
+    f.mentions ||
+    Boolean(f.room || f.sender || f.before || f.after || f.on)
+  );
+}
 
 /** « Mentions de moi », sans texte ni autre filtre : la vue Mentions de la colonne. */
 export const mentionsOnly = (f: SearchFilters) =>
-  f.mentions && !longEnough(f.text) && !f.room && !f.sender && f.date === "all";
+  f.mentions && !f.text.trim() && !f.room && !f.sender && f.date === "all" && !f.before && !f.after && !f.on;
 
 const DAY = 24 * 3600 * 1000;
 
@@ -48,21 +188,53 @@ export const DATES: { value: SearchDate; label: string }[] = [
   { value: "year", label: "12 derniers mois" },
 ];
 
-/** Les messages qui répondent aux filtres, du plus récent au plus ancien. */
+/** Une mention du journal de l’appareil (#629), comme un message chargé. */
+function fromJournal(x: SavedMessage): Hit {
+  return {
+    roomId: x.roomId,
+    threadRoot: x.threadRoot,
+    m: {
+      id: x.key,
+      eventId: x.key,
+      sender: x.sender,
+      senderName: x.senderName,
+      senderAvatar: x.senderAvatar ?? null,
+      ts: x.ts,
+      body: x.body,
+      html: null,
+      kind: "text",
+      attachment: null,
+      own: false,
+      highlighted: true,
+      edited: false,
+      reactions: [],
+      thread: null,
+      sendState: null,
+      readers: [],
+      readersCount: 0,
+    },
+  };
+}
+
+/**
+ * Les messages qui répondent aux filtres, du plus récent au plus ancien. « Mentions de moi »
+ * ajoute aux messages chargés le journal des mentions de l’appareil (#629), tous canaux confondus.
+ */
 export function searchHits(s: State, f: SearchFilters, limit = HIT_LIMIT, now = Date.now()): Hit[] {
   if (!hasQuery(f)) return [];
-  const q = longEnough(f.text) ? fold(f.text.trim()) : "";
-  const from = since(f.date, now);
-  return loadedMessages(s)
-    .filter(
-      ({ roomId, m }) =>
-        searchable(m) &&
-        (!f.mentions || (m.highlighted && !m.own)) &&
-        (!f.room || roomId === f.room) &&
-        (!f.sender || m.sender === f.sender) &&
-        m.ts >= from &&
-        (!q || fold(m.body).includes(q)),
-    )
+  // Chaque mot et chaque expression entre guillemets doit y être ; les filtres tapés s’ajoutent à ceux du panneau (#670).
+  const c = criteria(s, f, now);
+  const loaded = loadedMessages(s);
+  const known = new Set(loaded.map(({ m }) => m.eventId ?? m.id));
+  const journal = f.mentions ? (s.mentionLog ?? []).filter((x) => !known.has(x.key)).map(fromJournal) : [];
+  return [...loaded, ...journal]
+    .filter(({ roomId, m }) => {
+      if (!searchable(m) || (f.mentions && !(m.highlighted && !m.own))) return false;
+      if (m.ts < c.from || m.ts >= c.until) return false;
+      if (!c.rooms.every((ok) => ok(roomId)) || !c.senders.every((ok) => ok(m))) return false;
+      const body = c.terms.length ? fold(m.body) : "";
+      return c.terms.every((term) => body.includes(term));
+    })
     .sort((a, b) => b.m.ts - a.m.ts)
     .slice(0, limit);
 }
