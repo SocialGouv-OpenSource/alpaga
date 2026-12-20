@@ -245,6 +245,11 @@ export interface State {
   sectionOrder: string[];
   external: Record<string, boolean | null>;
   timelines: Record<string, TimelineState>;
+  /**
+   * Canaux marqués non lus à partir d’un message (#741) : l’`id` du premier message à relire.
+   * Le repère « Nouveaux messages » s’y pose pendant la visite, puis à la suivante.
+   */
+  unreadFrom: Record<string, string>;
   /** Messages épinglés des canaux ouverts (visio du canal, signets). */
   pins: Record<string, PinsState>;
   /** Qui écrit dans les canaux ouverts (#605) : noms des autres. */
@@ -503,6 +508,7 @@ let state: State = {
   sectionOrder: [],
   external: {},
   timelines: {},
+  unreadFrom: {},
   pins: {},
   typing: {},
   teamId: "",
@@ -1019,6 +1025,7 @@ function emptyAccount(): Partial<State> {
     sections: [],
     sectionOrder: [],
     timelines: {},
+    unreadFrom: {},
     pins: {},
     typing: {},
     external: {},
@@ -1105,13 +1112,43 @@ export async function setChannelUnread(roomId: string, unread: boolean) {
   // redevient lu dès qu’on l’ouvre (#621).
   if (unread) {
     if (roomId === state.channelId && state.view === "channel") heldUnread = roomId;
-  } else if (heldUnread === roomId) heldUnread = null;
+  } else {
+    if (heldUnread === roomId) heldUnread = null;
+    forgetUnreadFrom(roomId);
+  }
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? { ...c, unread } : c)) }));
   try {
     await (unread ? backend.setMarkedUnread(roomId, true) : backend.markRead(roomId));
   } catch (e) {
     notify(errorText(e));
   }
+}
+
+/** Canaux rouverts depuis leur marque « non lu à partir d’ici » : elle tombe en les quittant (#741). */
+const unreadFromSeen = new Set<string>();
+
+function forgetUnreadFrom(roomId: string) {
+  unreadFromSeen.delete(roomId);
+  if (!(roomId in state.unreadFrom)) return;
+  setState((s) => {
+    const { [roomId]: _gone, ...rest } = s.unreadFrom;
+    return { unreadFrom: rest };
+  });
+}
+
+/**
+ * « Marquer comme non lu » sur un message (#741), comme dans Mattermost : le canal redevient
+ * non lu, et le repère « Nouveaux messages » se pose au-dessus de ce message, tout de suite
+ * puis à la prochaine visite, qui rend le canal lu. Le serveur ne laisse pas reculer la
+ * position lue (m.fully_read) : la marque non lue du canal (m.marked_unread) est partagée
+ * avec Tchap web, le message où reprendre reste sur cet appareil, le temps de la séance.
+ */
+export async function markUnreadFrom(roomId: string, m: Message) {
+  if (!m.eventId || m.sendState) return;
+  unreadFromSeen.delete(roomId);
+  setState((s) => ({ unreadFrom: { ...s.unreadFrom, [roomId]: m.id } }));
+  announce("Canal marqué comme non lu à partir de ce message.");
+  await setChannelUnread(roomId, true);
 }
 
 /**
@@ -1651,7 +1688,10 @@ export async function openChannel(roomId: string, byUser = false) {
   // Quitter un canal : le moteur avance sa position lue (#366). La démo fait de même.
   if (previous && previous !== roomId) {
     void backend.timelineClose(previous, null).catch(() => {});
+    // Marque « non lu à partir d’ici » relue pendant cette visite : elle tombe (#741).
+    if (unreadFromSeen.has(previous)) forgetUnreadFrom(previous);
   }
+  if (roomId in state.unreadFrom && roomId !== previous) unreadFromSeen.add(roomId);
   if (!channel || channel.invited) return;
   const key = tlKey(roomId, null);
   restoreDraft(roomId, null);

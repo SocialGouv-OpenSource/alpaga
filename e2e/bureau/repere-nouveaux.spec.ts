@@ -56,3 +56,51 @@ test.describe("fenêtre basse", () => {
     expect(await zone.evaluate((z) => Math.abs(z.scrollTop))).toBeGreaterThan(0);
   });
 });
+
+/** Le message qui contient `texte`, dans le canal ouvert. */
+const message = (page: Page, texte: string) =>
+  page.getByRole("main").locator(".msg[data-id]").filter({ hasText: texte }).first();
+
+/** La ligne est juste au-dessus du message : sous le précédent, au-dessus de lui. */
+async function ligneAuDessus(page: Page, texte: string) {
+  await expect(ligne(page)).toBeVisible();
+  const y = (await ligne(page).boundingBox())?.y ?? 0;
+  expect(y).toBeLessThan(await hauteur(page, texte));
+}
+
+test("« Marquer comme non lu » sur un message : la ligne au-dessus de lui, puis une visite le rend lu (#741)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const texte = "tu nous fais le point";
+  await expect(page.getByRole("main").getByText(texte)).toBeVisible();
+  await expect(ligne(page)).toHaveCount(0);
+  await message(page, texte).hover();
+  await message(page, texte).getByRole("button", { name: "Plus d’actions" }).click();
+  await page.getByRole("menu", { name: "Actions du message" }).getByRole("menuitem", { name: "Marquer comme non lu" }).click();
+  // Tout de suite : la ligne au-dessus du message, et le canal non lu dans la liste.
+  await ligneAuDessus(page, texte);
+  await expect(canaux(page).getByRole("button", { name: /^général,.*non lu/ })).toBeVisible();
+
+  // Quitté puis rouvert : la ligne au même endroit, et le canal redevient lu.
+  await ouvrir(page, "équipe-produit");
+  await ouvrir(page, "général");
+  await ligneAuDessus(page, texte);
+  await expect(canaux(page).getByRole("button", { name: /^général(,|$)/ })).not.toHaveAccessibleName(/non lu/);
+
+  // Une visite de plus : plus de ligne.
+  await ouvrir(page, "équipe-produit");
+  await ouvrir(page, "général");
+  await expect(page.getByRole("main").getByText(texte)).toBeVisible();
+  await expect(ligne(page)).toHaveCount(0);
+});
+
+test("⌥ clic sur un message le marque comme non lu, comme dans Mattermost (#741)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const texte = "tu nous fais le point";
+  await expect(page.getByRole("main").getByText(texte)).toBeVisible();
+  await message(page, texte).click({ modifiers: ["Alt"], position: { x: 4, y: 4 } });
+  await ligneAuDessus(page, texte);
+  await expect(canaux(page).getByRole("button", { name: /^général,.*non lu/ })).toBeVisible();
+});
