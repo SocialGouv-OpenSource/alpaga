@@ -21,7 +21,7 @@ import {
   useStore,
 } from "../lib/store";
 import type { Channel } from "../lib/types";
-import { RoomIcon } from "./Home";
+import { RoomIcon, SyncBanner } from "./Home";
 import { IconBack } from "./icons";
 import { openSheet } from "./nav";
 
@@ -106,6 +106,7 @@ export function ChannelScreen({ c, covered }: { c: Channel; covered: boolean }) 
           </button>
         </h1>
       </header>
+      <SyncBanner />
       {c.invited ? (
         <Invite c={c} />
       ) : (

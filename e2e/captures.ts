@@ -1,8 +1,10 @@
 // Réglages communs aux captures de référence (#119).
 //
-// Les références sont faites dans la CI, sur l'image macOS du job « Navigateurs sur
-// macOS » (#260) : ailleurs, même sur un autre Mac, les polices se rendent autrement et
-// toutes les captures différeraient. Hors de ce job, elles sont donc sautées.
+// Les références sont faites dans la CI, sur l'image Linux des jobs « Interface et Chromium »
+// et « WebKit » de checks.yml (ubuntu-24.04, épinglée : #418) : ailleurs, même sur un autre
+// Linux ou sur un Mac, les polices se rendent autrement et toutes les captures différeraient.
+// Hors de la CI Linux, elles sont donc sautées. Le moteur WebKit de Linux n'est pas celui de
+// l'app Mac et de l'iPhone (WKWebView) : le job macOS et la recette couvrent les vrais moteurs.
 // L'horloge de la page est celle de Playwright. Elle part de midi et s'arrête aussitôt
 // à midi 10 s, avant même le chargement de la page : « il y a 2 h » reste juste, et
 // l'heure ne dépend pas de la durée du chargement, qui dépasse 10 s sur un Mac lent.
@@ -15,9 +17,9 @@
 // Le chemin d'une capture ne garde que le projet et son nom (`playwright.config.ts`) :
 // un nom ne sert qu'une fois par projet.
 //
-// Après un changement voulu de l'aspect, avec DESIGN : sur la PR, le job macOS échoue,
-// refait les captures changées et les joint au lancement (artefact « captures-macos »,
-// gardé 7 jours). Les télécharger (`gh run download <lancement> -n captures-macos`), les
+// Après un changement voulu de l'aspect, avec DESIGN : sur la PR, le job Linux échoue,
+// refait les captures changées et les joint au lancement (artefact « captures-linux-
+// chromium » ou « captures-linux-webkit », gardé 7 jours). Les télécharger (`gh run download <lancement> -n captures-linux-chromium (ou -webkit)`), les
 // regarder (git diff, ou l'aperçu du dépôt), puis committer celles qui sont voulues.
 import type { Page } from "@playwright/test";
 import { expect, test } from "./outils";
@@ -39,8 +41,8 @@ export const THEMES = [
 /** À appeler en tête d'un fichier de captures. */
 export function reglerCaptures() {
   test.skip(
-    process.platform !== "darwin" || !process.env.CI,
-    "Références faites sur l'image macOS de la CI : ailleurs, les polices se rendent autrement.",
+    process.platform !== "linux" || !process.env.CI,
+    "Références faites sur l'image Linux de la CI : ailleurs, les polices se rendent autrement.",
   );
   test.use({ timezoneId: "Europe/Paris" });
 }

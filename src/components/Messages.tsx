@@ -34,6 +34,7 @@ import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
 import { MessageAttachment } from "./Attachments";
 import { Composer } from "./Composer";
+import { LinkPreviews } from "./LinkPreviews";
 import {
   IconArrowDown,
   IconBookmark,
@@ -81,6 +82,13 @@ const cards = (links: MessageLink[]) => <LinkCards links={links} />;
 const PINNABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
 
 function MessageContent({ m }: { m: Message }) {
+  // Sous le texte : les cartes de la Suite numérique, puis les aperçus joints par l’expéditeur (#16).
+  const after = (links: MessageLink[]) => (
+    <>
+      {cards(links)}
+      <LinkPreviews eventId={m.eventId} previews={m.linkPreviews} />
+    </>
+  );
   // Vérifiée et avec la sauvegarde des clés (#551) : la clé de récupération n'apporterait rien.
   const verified = useStore((s) => s.session.kind !== "ready" || (s.session.verified && !s.session.keysMissing));
   switch (m.kind) {
@@ -112,7 +120,7 @@ function MessageContent({ m }: { m: Message }) {
         return (
           <>
             <MessageAttachment m={m} attachment={m.attachment} />
-            {caption && <RichBody body={caption} html={m.html} after={cards} />}
+            {caption && <RichBody body={caption} html={m.html} after={after} />}
           </>
         );
       }
@@ -130,17 +138,17 @@ function MessageContent({ m }: { m: Message }) {
           body={m.body}
           html={m.html}
           prefix={<em className="emote-who">* {isolated(m.senderName)} </em>}
-          after={cards}
+          after={after}
         />
       );
     case "notice":
       return (
         <div style={{ color: "var(--text-2)" }}>
-          <RichBody body={m.body} html={m.html} after={cards} />
+          <RichBody body={m.body} html={m.html} after={after} />
         </div>
       );
     default:
-      return <RichBody body={stripReplyFallback(m.body)} html={m.html} after={cards} />;
+      return <RichBody body={stripReplyFallback(m.body)} html={m.html} after={after} />;
   }
 }
 

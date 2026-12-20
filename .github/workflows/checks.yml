@@ -5,8 +5,8 @@
 #   parallèles : « Moteur », puis l'interface et les navigateurs, un job par navigateur. Le job
 #   « npm run verifier » en fait la synthèse. Sur une PR, une partie ne tourne que si la PR
 #   touche ce qu'elle vérifie. Sous Linux, clippy compile aussi le code propre à Linux, qu'il
-#   ne voit ni sur Mac ni sous Windows. Les captures de référence (#119) y sont sautées : le
-#   job « Navigateurs sur macOS » les compare, avec tous les essais des navigateurs (#260).
+#   ne voit ni sur Mac ni sous Windows. Les captures de référence (#119) y sont comparées, sur
+#   une image épinglée (ubuntu-24.04, #418) ; le job « Navigateurs sur macOS » les saute.
 # - Les jobs macOS, « Code de l'iPhone » et « Navigateurs sur macOS », ne tournent pas sur les
 #   PR : ils ne bloquent aucune fusion, et l'organisation n'a que 5 places sur Mac (décision du
 #   14/12). Ils tournent sur main, où un commit plus récent annule ceux du précédent (#367), et
@@ -278,7 +278,8 @@ jobs:
           - navigateur: webkit
             parties: webkit
             nom: WebKit (Linux)
-    runs-on: ubuntu-latest
+    # Image épinglée : les captures de référence dépendent de ses polices (#418).
+    runs-on: ubuntu-24.04
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 30
@@ -301,6 +302,22 @@ jobs:
 
       - name: Interface et navigateur
         run: outils/verifier.sh ${{ matrix.parties }}
+
+      # Une capture diffère, par exemple après un changement voulu de l'aspect : les captures
+      # changées sont refaites sur cette image et jointes au lancement (artefact
+      # « captures-linux-<navigateur> »). Elles n'entrent dans le dépôt que si DESIGN les
+      # regarde, puis les committe (e2e/captures.ts). Rien n'écrit dans le dépôt depuis ce job.
+      - name: Captures refaites sur cette image
+        if: failure()
+        run: npx playwright test captures --update-snapshots=changed --project="*-${{ matrix.navigateur }}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: captures-linux-${{ matrix.navigateur }}
+          path: e2e/captures/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Le Kotlin d'Android (src-tauri/gen/android : activité, service de synchronisation,
   # chiffrement de la session) ne se compile pas seul : le build de la bibliothèque Rust génère
@@ -417,12 +434,10 @@ jobs:
             esac
           done
 
-  # Tous les essais des navigateurs, sous macOS (#260) : les captures de référence (#119) et
-  # les essais du réglage clavier du Mac, que Linux saute, y tournent aussi. L'image est
-  # épinglée : les captures sont faites sur elle, et une autre version de macOS rendrait les
-  # polices autrement. En changer, c'est refaire toutes les captures. macOS 26 sur un Mac Intel
-  # (#417) : l'après-midi, GitHub manque de Mac arm64. Playwright fournit Chromium et WebKit pour
-  # lui, et les captures faites sur Mac arm64 y passent telles quelles (essai du 14/12).
+  # Tous les essais des navigateurs, sous macOS (#260) : les vrais moteurs de l'app Mac et de
+  # l'iPhone (WKWebView), et les essais du réglage clavier du Mac, que Linux saute. Les captures
+  # de référence n'y sont plus comparées : elles le sont sous Linux (#418). macOS 26 sur un Mac
+  # Intel (#417) : l'après-midi, GitHub manque de Mac arm64.
   # Pas sur les PR : sur main et à la demande seulement (voir en tête).
   navigateurs-mac:
     name: Navigateurs sur macOS
@@ -453,19 +468,3 @@ jobs:
 
       - name: npm run test:navigateurs
         run: npm run test:navigateurs
-
-      # Une capture diffère, par exemple après un changement voulu de l'aspect : les captures
-      # changées sont refaites sur cette image et jointes au lancement (artefact
-      # « captures-macos »). Elles n'entrent dans le dépôt que si quelqu'un les regarde, puis
-      # les committe (e2e/captures.ts). Rien n'écrit dans le dépôt depuis ce job.
-      - name: Captures refaites sur cette image
-        if: failure()
-        run: npx playwright test captures --update-snapshots=changed
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: captures-macos
-          path: e2e/captures/
-          if-no-files-found: ignore
-          retention-days: 7

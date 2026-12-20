@@ -115,6 +115,15 @@ export interface RoomsUpdate {
 }
 
 /** Une personne qui a réagi à un message. */
+/** Aperçu d’un lien du message, préparé par l’expéditeur (#16, MSC4095). */
+export interface LinkPreview {
+  url: string;
+  title: string | null;
+  description: string | null;
+  /** Une vignette est jointe : `previewSrc` la demande au moteur. */
+  image?: boolean;
+}
+
 export interface ReactionSender {
   userId: string;
   name: string;
@@ -187,6 +196,8 @@ export interface Message {
   kind: MessageKind;
   /** Pièce jointe ; le corps est alors sa légende, s’il diffère du nom du fichier. */
   attachment: Attachment | null;
+  /** Aperçus de liens joints par l’expéditeur (#16) ; absents sinon. */
+  linkPreviews?: LinkPreview[];
   own: boolean;
   highlighted: boolean;
   edited: boolean;
@@ -438,6 +449,8 @@ export interface Backend {
    * l’antivirus : sa vignette, ou l’image entière (`full`, visionneuse).
    */
   mediaSrc(eventId: string, full?: boolean): string | null;
+  /** Vignette de l’aperçu de lien de ce rang dans le message (#16). */
+  previewSrc(eventId: string, index: number): string | null;
   /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message affiché. */
   mediaScan(eventId: string): Promise<MediaVerdict>;
   /** Image entière d’un message, après le feu vert de l’antivirus (copie). */

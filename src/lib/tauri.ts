@@ -38,6 +38,8 @@ export function createTauriBackend(): Backend {
     // qu’un nom de serveur ne fait jamais.
     mediaSrc: (eventId, full) =>
       eventId.startsWith("$") ? convertFileSrc(eventId, "alpaga-media") + (full ? "?full" : "") : null,
+    previewSrc: (eventId, index) =>
+      eventId.startsWith("$") ? `${convertFileSrc(eventId, "alpaga-media")}?apercu=${index}` : null,
     mediaScan: (eventId) => invoke<MediaVerdict>("media_scan", { eventId }),
     mediaImage: (eventId) => invoke<ArrayBuffer>("media_image", { eventId }),
     mediaSave: (eventId) => invoke<string>("media_save", { eventId }),

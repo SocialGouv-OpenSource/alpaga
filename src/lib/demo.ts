@@ -711,6 +711,7 @@ export function createDemoBackend(): Backend {
     mode: "demo",
     avatarSrc: (mxc) =>
       photos.get(mxc) ?? (mxc.startsWith("mxc://demo/") ? demoAvatar(mxc.slice("mxc://demo/".length)) : null),
+    previewSrc: () => null,
     mediaSrc: (eventId) => (eventId === "$s1" ? demoPlan() : (demoSent[eventId]?.url ?? null)),
     mediaScan: (eventId) =>
       new Promise((resolve, reject) => {
