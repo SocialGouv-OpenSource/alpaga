@@ -1,16 +1,18 @@
 //! Aperçus de liens joints par l'expéditeur (#16) : MSC4095, que Beeper et
 //! d'autres clients écrivent dans le contenu du message, sous
 //! `com.beeper.linkpreviews`. Le destinataire les affiche sans contacter le
-//! site. Ici, la lecture seulement : titre, description et adresse ; la
-//! vignette viendra après, derrière l'antivirus de Tchap.
+//! site : titre, description et adresse, et la vignette, que le moteur ne
+//! sert qu'après le feu vert de l'antivirus de Tchap (`antivirus.rs`).
 //!
 //! Le contenu vient d'un autre client, peut-être malveillant : un aperçu ne
 //! vaut que pour un lien `http(s)` écrit dans le corps du message (sinon il
 //! pourrait habiller une adresse que le message ne montre pas), ses textes sont
 //! bornés, et trois aperçus au plus sont gardés.
 
+use matrix_sdk::ruma::{OwnedMxcUri, events::room::EncryptedFile};
 use serde_json::Value;
 
+use super::MediaSource;
 use crate::model::LinkPreview;
 
 /// Champ du contenu du message (préfixe instable de MSC4095).
@@ -24,12 +26,34 @@ const MAX_DESCRIPTION: usize = 400;
 
 /// Aperçus d'un message, d'après son contenu (`content`) et son corps.
 pub(super) fn link_previews(content: &Value, body: &str) -> Vec<LinkPreview> {
+    found(content, body).into_iter().map(|(preview, _)| preview).collect()
+}
+
+/// Vignettes des aperçus, dans l'ordre de `link_previews` : la `n`-ième sert
+/// l'aperçu `n`, s'il en a une.
+pub(super) fn preview_images(content: &Value, body: &str) -> Vec<Option<MediaSource>> {
+    found(content, body).into_iter().map(|(_, image)| image).collect()
+}
+
+/// La vignette d'un aperçu : chiffrée (`beeper:image:encryption`, comme une
+/// pièce jointe d'un salon chiffré), sinon en clair (`og:image`, `mxc://`).
+fn image(item: &Value) -> Option<MediaSource> {
+    if let Some(file) = item.get("beeper:image:encryption")
+        && let Ok(file) = serde_json::from_value::<EncryptedFile>(file.clone())
+    {
+        return Some(MediaSource::Encrypted(Box::new(file)));
+    }
+    let uri = OwnedMxcUri::from(item.get("og:image")?.as_str()?);
+    uri.validate().is_ok().then_some(MediaSource::Plain(uri))
+}
+
+fn found(content: &Value, body: &str) -> Vec<(LinkPreview, Option<MediaSource>)> {
     let Some(list) = content.get(FIELD).and_then(Value::as_array) else { return Vec::new() };
-    let mut previews: Vec<LinkPreview> = Vec::new();
+    let mut previews: Vec<(LinkPreview, Option<MediaSource>)> = Vec::new();
     for item in list {
         let Some(url) = item.get("matched_url").and_then(Value::as_str).map(str::trim) else { continue };
         let web = url.starts_with("https://") || url.starts_with("http://");
-        if !web || url.len() > MAX_URL || !body.contains(url) || previews.iter().any(|p| p.url == url) {
+        if !web || url.len() > MAX_URL || !body.contains(url) || previews.iter().any(|(p, _)| p.url == url) {
             continue;
         }
         let title = text(item, "og:title", MAX_TITLE);
@@ -37,7 +61,8 @@ pub(super) fn link_previews(content: &Value, body: &str) -> Vec<LinkPreview> {
         if title.is_none() && description.is_none() {
             continue;
         }
-        previews.push(LinkPreview { url: url.to_owned(), title, description });
+        let image = image(item);
+        previews.push((LinkPreview { url: url.to_owned(), title, description, image: image.is_some() }, image));
         if previews.len() == MAX_PREVIEWS {
             break;
         }
@@ -87,8 +112,31 @@ mod tests {
                 url: "https://docs.exemple.fr/cr-jeudi".into(),
                 title: Some("Compte rendu de jeudi".into()),
                 description: Some("Réunion d'équipe".into()),
+                image: true,
             }]
         );
+    }
+
+    #[test]
+    fn la_vignette_en_clair_ou_chiffree() {
+        let plain = json!({ FIELD: [preview("https://docs.exemple.fr/cr-jeudi", "CR")] });
+        assert!(matches!(preview_images(&plain, BODY).as_slice(), [Some(MediaSource::Plain(_))]));
+        let mut encrypted = preview("https://docs.exemple.fr/cr-jeudi", "CR");
+        encrypted["og:image"] = Value::Null;
+        encrypted["beeper:image:encryption"] = json!({
+            "url": "mxc://exemple.fr/chiffre", "v": "v2",
+            "key": { "kty": "oct", "key_ops": ["encrypt", "decrypt"], "alg": "A256CTR", "k": "qcHVMSgYg-71CauWBezXI5qkaRb0LuIy-Wx5kIaHMIA", "ext": true },
+            "iv": "X85+XgHN+HEAAAAAAAAAAA",
+            "hashes": { "sha256": "5qG4fFnbbVdlAB1Q72JDKwCagV6Dbkx9uGd4zSE0Bko" },
+        });
+        let content = json!({ FIELD: [encrypted] });
+        assert!(matches!(preview_images(&content, BODY).as_slice(), [Some(MediaSource::Encrypted(_))]));
+        // Une adresse qui n'est pas un média Matrix : pas de vignette, l'aperçu reste.
+        let mut odd = preview("https://docs.exemple.fr/cr-jeudi", "CR");
+        odd["og:image"] = json!("https://pisteur.exemple/pixel.png");
+        let content = json!({ FIELD: [odd] });
+        assert!(matches!(preview_images(&content, BODY).as_slice(), [None]));
+        assert!(!link_previews(&content, BODY)[0].image);
     }
 
     #[test]

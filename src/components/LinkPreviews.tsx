@@ -3,21 +3,25 @@
 // que ceux d’un lien web écrit dans le message, aux textes bornés (`matrix/previews.rs`).
 // Un lien de la Suite numérique a déjà sa carte (`LinkCards`) : pas d’aperçu en double.
 
+import { useState } from "react";
 import { linkDestination, openExternal } from "../lib/links";
+import { previewSrc } from "../lib/store";
 import { suiteLink } from "../lib/suite";
 import type { LinkPreview } from "../lib/types";
 import { IconExternal } from "./icons";
 
-export function LinkPreviews({ previews }: { previews?: LinkPreview[] }) {
-  const shown = (previews ?? []).filter((p) => !suiteLink(p.url));
+export function LinkPreviews({ eventId, previews }: { eventId: string | null; previews?: LinkPreview[] }) {
+  // Le rang de chaque aperçu dans le message : celui que le moteur connaît.
+  const shown = (previews ?? []).map((p, index) => ({ p, index })).filter(({ p }) => !suiteLink(p.url));
   if (!shown.length) return null;
   return (
     <div className="link-cards">
-      {shown.map((p) => {
+      {shown.map(({ p, index }) => {
         const site = linkDestination(p.url) ?? p.url;
         const title = p.title ?? site;
         return (
           <div key={p.url} className="link-card">
+            {p.image && eventId && <PreviewImage src={previewSrc(eventId, index)} />}
             <div className="link-card-text">
               <div className="link-card-title ellipsis">
                 <bdi>{title}</bdi>
@@ -42,5 +46,24 @@ export function LinkPreviews({ previews }: { previews?: LinkPreview[] }) {
         );
       })}
     </div>
+  );
+}
+
+/**
+ * Vignette d’un aperçu, servie par le moteur après le feu vert de l’antivirus de Tchap. Refusée
+ * ou illisible, elle s’efface : l’aperçu garde son texte. Décorative : le titre dit le lien.
+ */
+function PreviewImage({ src }: { src?: string }) {
+  const [broken, setBroken] = useState(false);
+  if (!src || broken) return null;
+  return (
+    <img
+      src={src}
+      alt=""
+      width={36}
+      height={36}
+      style={{ width: 36, height: 36, objectFit: "cover", borderRadius: 6, flexShrink: 0 }}
+      onError={() => setBroken(true)}
+    />
   );
 }

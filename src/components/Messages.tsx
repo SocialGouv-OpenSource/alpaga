@@ -86,7 +86,7 @@ function MessageContent({ m }: { m: Message }) {
   const after = (links: MessageLink[]) => (
     <>
       {cards(links)}
-      <LinkPreviews previews={m.linkPreviews} />
+      <LinkPreviews eventId={m.eventId} previews={m.linkPreviews} />
     </>
   );
   // Vérifiée et avec la sauvegarde des clés (#551) : la clé de récupération n'apporterait rien.

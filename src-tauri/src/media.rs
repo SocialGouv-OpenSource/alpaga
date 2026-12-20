@@ -11,7 +11,9 @@
 //! - image d'un message : `alpaga-media://localhost/<identifiant de
 //!   l'événement>`, qui commence par `$` (`%24`), ce qu'un nom de serveur ne
 //!   fait jamais. Le moteur ne la sert qu'après le feu vert de l'antivirus :
-//!   sa vignette, ou l'image entière avec `?full` (visionneuse).
+//!   sa vignette, ou l'image entière avec `?full` (visionneuse) ;
+//! - vignette d'un aperçu de lien (#16) : la même adresse, avec `?apercu=<rang>`,
+//!   elle aussi après le feu vert de l'antivirus.
 //!
 //! Une image qui échoue trois fois de suite n'est plus demandée au serveur
 //! pendant 30 minutes (#564) : la page garde les initiales, ou la carte du
@@ -59,6 +61,13 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
                 Ok(bytes) => image_response(bytes),
                 Err(error) => {
                     tracing::debug!("image de message indisponible : {error:#}");
+                    empty(StatusCode::NOT_FOUND)
+                }
+            },
+            Some(Target::Preview { event_id, index }) => match service.preview_image(&event_id, index).await {
+                Ok(bytes) => image_response(bytes),
+                Err(error) => {
+                    tracing::debug!("vignette d'aperçu indisponible : {error:#}");
                     empty(StatusCode::NOT_FOUND)
                 }
             },
@@ -130,6 +139,11 @@ enum Target {
         event_id: String,
         full: bool,
     },
+    /// Vignette de l'aperçu de lien de ce rang dans le message (#16).
+    Preview {
+        event_id: String,
+        index: usize,
+    },
 }
 
 fn target(path: &str, query: Option<&str>) -> Option<Target> {
@@ -138,12 +152,20 @@ fn target(path: &str, query: Option<&str>) -> Option<Target> {
         // Le moteur vérifie l'identifiant (`EventId::parse`) et ne sert que
         // les messages qu'il a affichés.
         let ok = decoded.len() <= 255 && decoded.chars().all(|c| c.is_ascii_graphic());
-        let full = match query {
-            None => false,
-            Some("full") => true,
-            Some(_) => return None,
+        if !ok {
+            return None;
+        }
+        return match query {
+            None => Some(Target::Message { event_id: decoded, full: false }),
+            Some("full") => Some(Target::Message { event_id: decoded, full: true }),
+            // Trois aperçus au plus par message : rangs 0 à 2.
+            Some(query) => match query.strip_prefix("apercu=") {
+                Some(index @ ("0" | "1" | "2")) => {
+                    Some(Target::Preview { event_id: decoded, index: index.parse().unwrap_or_default() })
+                }
+                _ => None,
+            },
         };
-        return ok.then_some(Target::Message { event_id: decoded, full });
     }
     let (server, media_id) = media_path(&decoded)?;
     Some(Target::Avatar { server, media_id })
@@ -234,6 +256,13 @@ mod tests {
         // L'image entière, pour la visionneuse ; toute autre requête est refusée.
         assert_eq!(target("/%24AbC-d_e", Some("full")), message("$AbC-d_e", true));
         assert_eq!(target("/%24AbC-d_e", Some("full=1")), None);
+        // La vignette d'un aperçu de lien (#16) : rangs 0 à 2 seulement.
+        let preview = |index| Some(Target::Preview { event_id: "$AbC-d_e".to_owned(), index });
+        assert_eq!(target("/%24AbC-d_e", Some("apercu=0")), preview(0));
+        assert_eq!(target("/%24AbC-d_e", Some("apercu=2")), preview(2));
+        for refused in ["apercu=3", "apercu=", "apercu=-1", "apercu=01", "apercu=0&full"] {
+            assert_eq!(target("/%24AbC-d_e", Some(refused)), None, "{refused}");
+        }
     }
 
     #[test]
