@@ -41,11 +41,12 @@ describe("rowState", () => {
       expect(salon({ kind, unread: true, unreadCount: 3 })).toEqual({ unread: true, count: 0, mentions: 3, dot: false });
       // Jamais moins que ses mentions.
       expect(salon({ kind, unread: true, unreadCount: 1, mentions: 2 })).toMatchObject({ count: 0, mentions: 2 });
-      // Seule une réponse de fil est non lue : 1, un message attend, comme sur l'icône de l'app.
+      // Une réponse de fil ne compte pas (#502), ni ici ni sur l'icône de l'app : marquée non
+      // lue, la conversation n'a qu'un point.
       expect(salon({ kind, unread: true, unreadCount: 0, unreadThreads: ["$fil"] })).toMatchObject({
         count: 0,
-        mentions: 1,
-        dot: false,
+        mentions: 0,
+        dot: true,
       });
       // Marquée non lue, sans message compté : un point, sans nombre.
       expect(salon({ kind, unread: true, unreadCount: 0 })).toMatchObject({ count: 0, mentions: 0, dot: true });
@@ -92,10 +93,10 @@ describe("spokenRow", () => {
 
   it("une conversation privée dit le nombre de sa pastille en non-lus, pas en mentions", () => {
     expect(spokenRow(row({ kind: "dm", unread: true, unreadCount: 3, mentions: 1 }))).toMatchObject({ mentions: 0, unreadCount: 3 });
-    // Seule une réponse de fil est non lue : « 1 non lu ». Marquée non lue : « non lu », sans nombre.
+    // Une réponse de fil ne compte pas (#502) : « non lu », sans nombre, comme marquée non lue.
     expect(spokenRow(row({ kind: "group", unread: true, unreadCount: 0, unreadThreads: ["$fil"] }))).toMatchObject({
       mentions: 0,
-      unreadCount: 1,
+      unreadCount: 0,
     });
     expect(spokenRow(row({ kind: "group", unread: true, unreadCount: 0 }))).toMatchObject({ mentions: 0, unreadCount: 0 });
   });

@@ -6,7 +6,7 @@ import { everyMessageCounts, mentionCount } from "./unread";
 
 type Counted = Parameters<typeof mentionCount>[0];
 const count = (c: Partial<Counted> = {}) =>
-  mentionCount({ kind: "team", notify: null, unread: false, unreadCount: 0, mentions: 0, unreadThreads: [], ...c });
+  mentionCount({ kind: "team", notify: null, unread: false, unreadCount: 0, mentions: 0, ...c });
 
 describe("everyMessageCounts", () => {
   it("une conversation privée, à deux ou à plusieurs, pas un canal", () => {
@@ -47,17 +47,13 @@ describe("mentionCount", () => {
   it("une conversation marquée non lue, sans message compté : aucun nombre (un point)", () => {
     expect(count({ kind: "dm", unread: true, unreadCount: 0 })).toBe(0);
     expect(count({ kind: "group", unread: true, unreadCount: undefined })).toBe(0);
-    // Le moteur n’a pas encore dit ses fils.
-    expect(mentionCount({ kind: "dm", notify: null, unread: true, unreadCount: 0, mentions: 0 })).toBe(0);
   });
 
-  it("une conversation dont seule une réponse de fil est non lue : 1, un vrai message attend", () => {
-    expect(count({ kind: "dm", unread: true, unreadCount: 0, unreadThreads: ["$fil"] })).toBe(1);
-    expect(count({ kind: "group", unread: true, unreadCount: 0, unreadThreads: ["$a", "$b"] })).toBe(1);
-    // Avec des messages comptés, leur nombre.
-    expect(count({ kind: "dm", unread: true, unreadCount: 3, unreadThreads: ["$fil"] })).toBe(3);
-    // Dans un canal, un fil non lu ne fait pas une mention.
-    expect(count({ unread: true, unreadThreads: ["$fil"] })).toBe(0);
+  it("les réponses des fils ne comptent pas : ouvrir la conversation la marque comme lue (#502)", () => {
+    // Le moteur ne rend plus non lue une conversation dont seuls des fils le sont.
+    expect(count({ kind: "dm", unread: false, unreadCount: 0 })).toBe(0);
+    // Une mention dans un fil garde sa pastille.
+    expect(count({ kind: "dm", unread: false, unreadCount: 0, mentions: 1 })).toBe(1);
   });
 
   it("en sourdine : les mentions seules", () => {

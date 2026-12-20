@@ -1688,9 +1688,11 @@ impl MatrixService {
                 encrypted: room.encryption_state().is_encrypted(),
                 topic: room.topic().unwrap_or_default(),
                 member_count: room.joined_members_count(),
-                unread: room.is_marked_unread()
-                    || !muted && (unread_messages > 0 || !unread_threads.is_empty())
-                    || server_unread,
+                // Les réponses des fils ne rendent pas le canal non lu : l'ouvrir
+                // le marque comme lu, comme dans Mattermost (#502). Les fils non
+                // lus restent dans « Fils de discussion », et une mention dans un
+                // fil garde sa pastille rouge.
+                unread: room.is_marked_unread() || !muted && unread_messages > 0 || server_unread,
                 // Le compteur du SDK seul : celui du serveur compte aussi les
                 // réponses des fils, qui ont leur propre vue (#366). Rien pour
                 // un canal en sourdine (#24).
