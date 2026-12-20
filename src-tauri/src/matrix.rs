@@ -180,6 +180,9 @@ const REACTION_SENDERS_SHOWN: usize = 50;
 const THREADS_FETCHED: u32 = 50;
 /// Pages de 50 messages chargées au plus à l'ouverture d'un fil : 2000
 /// réponses, bien au-delà des fils de Tchap.
+/// Fichier témoin d'une base locale dont la session n'a pas pu être rangée
+/// dans le trousseau (#547).
+const UNSAVED_MARK: &str = "session-non-rangee";
 const THREAD_PAGES: usize = 40;
 /// Nouveaux essais d'une page de fil refusée, sur tout le chargement (#549).
 const THREAD_PAGE_RETRIES: usize = 3;
@@ -458,10 +461,12 @@ impl MatrixService {
                 return;
             }
             // Pas de trousseau du tout (#540) : rien à reprendre, on se reconnecte.
-            // Les bases locales restent : un trousseau qui démarre en retard
-            // rendra la sienne à la session.
+            // Les bases des sessions jamais rangées partent (#547) ; les autres
+            // restent : un trousseau qui démarre en retard rendra la sienne à
+            // la session.
             Err(e) if storage::missing_keyring(&e) => {
                 tracing::warn!("pas de trousseau : {e:#}");
+                self.cleanup_unsaved_stores();
                 self.logged_out(Some(storage::NO_KEYRING.into()));
                 return;
             }
@@ -479,6 +484,18 @@ impl MatrixService {
             self.app.clear_session();
             self.session_kept.store(false, Ordering::Relaxed);
             self.logged_out(Some("Votre session a expiré. Reconnectez-vous.".into()));
+        }
+    }
+
+    /// Sans trousseau (#547) : supprime les bases des sessions qui n'ont pas pu
+    /// y être rangées, marquées à leur connexion. Aucune session ne les rouvrira.
+    fn cleanup_unsaved_stores(&self) {
+        let Ok(root) = self.stores_root() else { return };
+        let Ok(entries) = std::fs::read_dir(&root) else { return };
+        for entry in entries.flatten() {
+            if entry.path().join(UNSAVED_MARK).exists() {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
         }
     }
 
@@ -538,6 +555,10 @@ impl MatrixService {
             // Sans trousseau (#540), la session ne dure que le temps du lancement.
             Err(e) if storage::missing_keyring(&e) => {
                 tracing::warn!("pas de trousseau, session gardée jusqu'à la fermeture : {e:#}");
+                // Sa base ne resservira pas : marquée, elle partira au lancement suivant (#547).
+                if let Err(e) = std::fs::write(dir.join(UNSAVED_MARK), b"") {
+                    tracing::warn!("base locale non marquée : {e}");
+                }
             }
             Err(e) => return Err(e.context("enregistrement de la session dans le trousseau")),
         }
