@@ -13,6 +13,14 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.2 — 20 décembre 2026
+
+Les aperçus de liens, « Marquer comme non lu » au téléphone, et une sonde de connexion pensée pour la batterie.
+
+- **Aperçus de liens.** Quand l’expéditeur utilise une application qui prépare les aperçus, Alpaga montre le titre et la description du lien sous le message, sans contacter le site, et la vignette une fois passée l’antivirus de Tchap. Quand vous écrivez un lien, Alpaga propose l’aperçu de la page au-dessus de la zone de saisie (on peut le retirer) et le joint au message. Le réglage « Aperçus de liens », dans Apparence, permet de n’en lire aucun. Au téléphone, un aperçu montre son titre sur deux lignes, et son bouton s’ouvre plus facilement au doigt.
+- **Canaux.** Au téléphone, un appui long sur un canal permet de le marquer comme non lu, ou comme lu.
+- **Batterie.** Au téléphone, Alpaga sonde la connexion au serveur Tchap toutes les 45 secondes, pour ménager la batterie ; son effet n’est pas encore mesuré.
+
 ## 0.4.1 — 20 décembre 2026
 
 Corrige Linux et WSL, la synchronisation qui restait en panne après une mise à jour, et apporte la fiche d’une personne, « Quitter Alpaga » et la clé de récupération.
