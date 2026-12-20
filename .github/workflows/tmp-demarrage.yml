@@ -22,7 +22,7 @@ jobs:
           run-id: 50555698108
           github-token: ${{ github.token }}
       - run: outils/bibliotheques-tauri.sh xvfb xdotool imagemagick dbus-x11
-      - run: outils/essai-demarrage-linux.sh "$(ls artefact/*.AppImage)" resultat
+      - run: outils/essai-demarrage-linux.sh "$(find artefact -name '*.AppImage' | head -1)" resultat
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

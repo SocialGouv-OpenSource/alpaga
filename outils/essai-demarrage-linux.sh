@@ -9,7 +9,8 @@
 # Sortie : journal de l'app, captures et adresses reçues, dans le dossier de sortie.
 set -uo pipefail
 
-APPIMAGE=$(realpath "${1:?il faut une AppImage}")
+[ -n "${1:-}" ] && [ -f "$1" ] || { echo "il faut une AppImage existante : [${1:-}]" >&2; find . -maxdepth 3 | head -30 >&2; exit 2; }
+APPIMAGE=$(realpath "$1")
 SORTIE=$(mkdir -p "${2:-essai-demarrage}" && realpath "${2:-essai-demarrage}")
 mkdir -p "$SORTIE/bin"
 HOME_ESSAI=$(mktemp -d)
