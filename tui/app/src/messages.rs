@@ -235,6 +235,7 @@ mod tests {
                     excerpt: Some("La réunion".into()),
                     state: "ready",
                 }),
+                poll: None,
             }],
             at_start: true,
             read_marker: Some("id1".into()),
@@ -275,10 +276,10 @@ mod tests {
             ..Default::default()
         };
         let maintenant = Local::now();
-        let lignes = texte(&lignes(&message, 24, maintenant, false));
-        assert!(lignes[0].ends_with("Camille"), "{lignes:?}");
-        assert_eq!(&lignes[1..4], ["  Un message assez long", "  pour être coupé", "  👍 2"]);
-        assert_eq!(lignes[4], "  ↳ 2 réponses dans le fil");
+        let vu = texte(&lignes(&message, 24, maintenant, false));
+        assert!(vu[0].ends_with("Camille"), "{vu:?}");
+        assert_eq!(&vu[1..4], ["  Un message assez long", "  pour être coupé", "  👍 2"]);
+        assert_eq!(vu[4], "  ↳ 2 réponses dans le fil");
         // Dans le fil, pas de renvoi vers lui-même.
         assert_eq!(texte(&lignes(&message, 24, maintenant, true)).len(), 4);
     }
