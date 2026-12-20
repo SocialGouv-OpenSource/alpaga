@@ -118,6 +118,8 @@ export interface RoomsUpdate {
 export interface ReactionSender {
   userId: string;
   name: string;
+  /** Avatar de la personne, s’il est connu (#377). */
+  avatar?: string | null;
 }
 
 export interface Reaction {
@@ -510,6 +512,8 @@ export interface Backend {
   setPinned(roomId: string, eventId: string, pinned: boolean): Promise<void>;
   /** Accusé de lecture du canal, ou d'un de ses fils (`threadRoot`). */
   markRead(roomId: string, threadRoot?: string | null): Promise<void>;
+  /** Marque le canal comme non lu à la main (#498), ou retire cette marque. */
+  setMarkedUnread(roomId: string, unread: boolean): Promise<void>;
   browse(spaceId: string): Promise<BrowseItem[]>;
   join(roomId: string, via: string[]): Promise<void>;
   leave(roomId: string): Promise<void>;

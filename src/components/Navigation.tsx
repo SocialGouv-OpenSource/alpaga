@@ -27,6 +27,7 @@ import {
   sectionOrderOf,
   selectTeam,
   getState,
+  setChannelUnread,
   setState,
   showThreads,
   toggleSection,
@@ -612,6 +613,24 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
         </span>
         Nouvelle section…
       </button>
+      {/* Comme dans Element : le canal entier, un accusé de lecture ne pouvant pas reculer (#498). */}
+      {!c.invited && (
+        <>
+          <div className="menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              onClose();
+              void setChannelUnread(c.id, !(c.unread || c.mentions > 0));
+            }}
+          >
+            <span className="menu-check" />
+            {c.unread || c.mentions > 0 ? "Marquer comme lu" : "Marquer comme non lu"}
+          </button>
+        </>
+      )}
       {/* Régler un canal sans l’ouvrir (#500). */}
       <div className="menu-sep" />
       <button

@@ -6,6 +6,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from "react-dom";
 import { copyText } from "../lib/clipboard";
 import { isExternalUser } from "../lib/permalinks";
+import { openSheet } from "../mobile/nav";
+import { IS_MOBILE } from "../mobile/platform";
 import { messagePerson, notify, personEmail, useStore } from "../lib/store";
 import { IconCheck, IconCopy, IconMessage } from "./icons";
 import { Avatar } from "./ui";
@@ -35,8 +37,13 @@ export function usePersonCard(person: PersonRef) {
   const trigger = {
     "data-person-card": group,
     "aria-haspopup": "dialog" as const,
-    "aria-expanded": !!anchor,
+    // Au téléphone, la fiche est une feuille du bas, modale (#531).
+    "aria-expanded": IS_MOBILE ? undefined : !!anchor,
     onClick: (e: ReactMouseEvent<HTMLElement>) => {
+      if (IS_MOBILE) {
+        openSheet({ kind: "person", ...person });
+        return;
+      }
       const el = e.currentTarget;
       setAnchor((current) => (current ? null : el));
     },
@@ -57,23 +64,10 @@ function PersonCard({
   group: string;
   onClose: () => void;
 }) {
-  const me = useStore((s) => (s.session.kind === "ready" ? s.session.userId : ""));
-  const [email, setEmail] = useState<string | null | undefined>(undefined);
-  const [copied, setCopied] = useState(false);
+  const email = usePersonEmail(person.userId);
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    personEmail(person.userId).then(
-      (found) => live && setEmail(found),
-      () => live && setEmail(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [person.userId]);
 
   // Sous le nom, ou au-dessus s’il n’y a pas la place ; toujours dans la fenêtre.
   useLayoutEffect(() => {
@@ -114,21 +108,6 @@ function PersonCard({
     };
   }, [group, onClose]);
 
-  const copy = async () => {
-    if (!email) return;
-    try {
-      await copyText(email);
-      setCopied(true);
-    } catch (e) {
-      notify(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const write = () => {
-    onClose();
-    void messagePerson({ ...person, email: email ?? null, external: isExternalUser(person.userId) });
-  };
-
   // Hors de la liste des messages : rien ne la rogne, et un clic n’y atteint pas le message.
   return createPortal(
     <div
@@ -143,6 +122,61 @@ function PersonCard({
       onKeyDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
+      <PersonDetails person={person} email={email} titleId={titleId} onWrite={onClose} />
+    </div>,
+    document.body,
+  );
+}
+
+/** Adresse e-mail d’une personne : `undefined` pendant la recherche, null si inconnue. */
+export function usePersonEmail(userId: string): string | null | undefined {
+  const [found, setFound] = useState<{ userId: string; email: string | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const done = (email: string | null) => live && setFound({ userId, email });
+    personEmail(userId).then(done, () => done(null));
+    return () => {
+      live = false;
+    };
+  }, [userId]);
+  return found?.userId === userId ? found.email : undefined;
+}
+
+/**
+ * Contenu de la fiche, au bureau comme au téléphone (#531) : photo, nom (titre `titleId`),
+ * adresse e-mail à copier et « Envoyer un message ». `onWrite` ferme la fiche avant.
+ */
+export function PersonDetails({
+  person,
+  email,
+  titleId,
+  onWrite,
+}: {
+  person: PersonRef;
+  email: string | null | undefined;
+  titleId: string;
+  onWrite: () => void;
+}) {
+  const me = useStore((s) => (s.session.kind === "ready" ? s.session.userId : ""));
+  const [copied, setCopied] = useState(false);
+
+  const copy = async () => {
+    if (!email) return;
+    try {
+      await copyText(email);
+      setCopied(true);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const write = () => {
+    onWrite();
+    void messagePerson({ ...person, email: email ?? null, external: isExternalUser(person.userId) });
+  };
+
+  return (
+    <>
       <div className="person-card-head">
         <Avatar id={person.userId} name={person.name} size={64} avatar={person.avatar} />
         <h2 id={titleId} className="person-card-name">
@@ -179,7 +213,6 @@ function PersonCard({
           Envoyer un message
         </button>
       )}
-    </div>,
-    document.body,
+    </>
   );
 }

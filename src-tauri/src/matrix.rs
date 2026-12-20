@@ -120,6 +120,9 @@ mod reactions_tests;
 mod receipts;
 #[cfg(test)]
 mod receipts_tests;
+// Contre un vrai Synapse (#489) : `#[ignore]`, lancés par bout-en-bout.yml.
+#[cfg(test)]
+mod reel_tests;
 #[cfg(test)]
 mod room_mention_tests;
 pub(crate) mod room_mentions;
@@ -454,6 +457,14 @@ impl MatrixService {
                 self.logged_out(None);
                 return;
             }
+            // Pas de trousseau du tout (#540) : rien à reprendre, on se reconnecte.
+            // Les bases locales restent : un trousseau qui démarre en retard
+            // rendra la sienne à la session.
+            Err(e) if storage::missing_keyring(&e) => {
+                tracing::warn!("pas de trousseau : {e:#}");
+                self.logged_out(Some(storage::NO_KEYRING.into()));
+                return;
+            }
             Err(e) => {
                 tracing::warn!("trousseau illisible : {e:#}");
                 // La session et sa base restent : elles reprendront quand l'accès sera accordé.
@@ -521,9 +532,15 @@ impl MatrixService {
             return Err(e);
         }
         let session = client.matrix_auth().session().context("session absente après la connexion")?;
-        self.app
-            .save_session(&StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id })
-            .context("enregistrement de la session dans le trousseau")?;
+        let stored = StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id };
+        match self.app.save_session(&stored) {
+            Ok(()) => {}
+            // Sans trousseau (#540), la session ne dure que le temps du lancement.
+            Err(e) if storage::missing_keyring(&e) => {
+                tracing::warn!("pas de trousseau, session gardée jusqu'à la fermeture : {e:#}");
+            }
+            Err(e) => return Err(e.context("enregistrement de la session dans le trousseau")),
+        }
         self.session_kept.store(false, Ordering::Relaxed);
         self.start(client, dir, passphrase).await
     }
@@ -2389,6 +2406,22 @@ impl MatrixService {
         found
     }
 
+    /// Marque un salon comme non lu, ou le rend lu, à la main (#498) : le
+    /// drapeau `m.marked_unread` du compte, que Tchap web et Element montrent
+    /// aussi. Un accusé ne peut pas reculer : c'est le salon entier qui est
+    /// marqué, pas un message.
+    pub async fn set_marked_unread(&self, room_id: String, unread: bool) -> Result<()> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        room.set_unread_flag(unread).await.context(if unread {
+            "impossible de marquer le canal comme non lu"
+        } else {
+            "impossible de marquer le canal comme lu"
+        })?;
+        self.rooms_refresh.notify_one();
+        Ok(())
+    }
+
     /// Adresse e-mail d'une personne, pour sa fiche (#503). Sur Tchap, l'identifiant
     /// reprend l'adresse, « @ » devenu « - » ; comme un domaine peut aussi avoir des
     /// tirets, chaque adresse possible est vérifiée auprès du serveur d'identité.
@@ -3016,6 +3049,10 @@ impl MatrixService {
                 None => timeline.mark_as_read(ReceiptType::Read).await,
             }
             .context("accusé de lecture")?;
+            // Salon marqué non lu à la main (#498) : le SDK n'enlève le drapeau
+            // que s'il envoie un accusé, et il n'en envoie pas pour un message
+            // déjà lu.
+            room.set_unread_flag(false).await.context("drapeau «\u{a0}non lu\u{a0}» du salon")?;
             return Ok(());
         };
         // Fil : l'accusé va à son dernier événement, la modification de la
@@ -3083,6 +3120,11 @@ const THREAD_RECEIPT_TRIES: usize = 5;
 
 /// La dernière position lue (m.fully_read) avance jusqu'au dernier message.
 async fn advance_read_marker(timeline: &Timeline) {
+    // Marqué non lu à la main (#498) : la position avancerait, et le SDK
+    // enlèverait le drapeau avec elle. Elle avancera à la prochaine lecture.
+    if timeline.room().is_marked_unread() {
+        return;
+    }
     if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
         tracing::warn!("dernière position lue non enregistrée : {e:#}");
     }
@@ -3657,6 +3699,7 @@ fn map_event(
                     .map(|user| ReactionSender {
                         user_id: user.to_string(),
                         name: names.get(user.as_str()).cloned().unwrap_or_else(|| fallback_name(user.as_str())),
+                        avatar: known.avatars.get(user.as_str()).cloned(),
                     })
                     .collect(),
             })
