@@ -3,26 +3,118 @@
 
 import { useMemo, type ReactNode } from "react";
 import { fold } from "../lib/format";
-import { DATES, indexLabel, roomGroups, senders, type Hit } from "../lib/search";
+import {
+  DATES,
+  dayStart,
+  filterBeingTyped,
+  indexLabel,
+  nameScore,
+  parseDay,
+  parseQuery,
+  roomGroups,
+  senders,
+  withoutTyped,
+  type Hit,
+} from "../lib/search";
 import { getState, openChannel, openThread, useStore, type SearchFilters } from "../lib/store";
-import { IconAt, IconChevron, IconLock } from "./icons";
+import { IconAt, IconChevron, IconClose, IconLock } from "./icons";
 import { channelName, isolated } from "./ui";
 
-/** Le texte, avec chaque passage qui contient `query` (sans accents ni majuscules) marqué. */
+/**
+ * Le texte, avec chaque passage trouvé marqué (sans accents ni majuscules) : chacun des mots
+ * et des expressions entre guillemets de `query`, sans ses filtres (#670).
+ */
 export function Marked({ text, query }: { text: string; query: string }) {
-  const q = fold(query.trim());
-  if (q.length < 2) return <>{text}</>;
+  const terms = parseQuery(query).terms.filter((t) => t.length >= 2);
+  if (!terms.length) return <>{text}</>;
   const folded = fold(text);
+  // Les passages de tous les termes, triés ; un passage qui en chevauche un autre est laissé.
+  const spans: [number, number][] = [];
+  for (const term of terms) {
+    for (let i = folded.indexOf(term); i >= 0 && spans.length < 40; i = folded.indexOf(term, i + term.length)) {
+      spans.push([i, i + term.length]);
+    }
+  }
+  spans.sort((a, b) => a[0] - b[0]);
   const parts: ReactNode[] = [];
   let from = 0;
-  let index = folded.indexOf(q);
-  while (index >= 0 && parts.length < 40) {
-    parts.push(text.slice(from, index), <mark key={index}>{text.slice(index, index + q.length)}</mark>);
-    from = index + q.length;
-    index = folded.indexOf(q, from);
+  for (const [start, end] of spans) {
+    if (start < from) continue;
+    parts.push(text.slice(from, start), <mark key={start}>{text.slice(start, end)}</mark>);
+    from = end;
   }
   parts.push(text.slice(from));
   return <>{parts}</>;
+}
+
+/** Libellé d’un jour AAAA-MM-JJ : « 1 déc. 2026 ». */
+const dayLabel = (day: string) =>
+  new Date(dayStart(day)).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+
+/**
+ * Suggestions pendant qu’on tape un filtre (#670), comme dans Mattermost : `de:` une personne,
+ * `dans:` un canal, `avant:`, `après:` et `le:` un jour. Un choix devient une pastille du panneau.
+ */
+export function FilterSuggestions({ filters, onChange }: FilterBarProps) {
+  const typed = filterBeingTyped(filters.text);
+  const channels = useStore((s) => s.channels);
+  const timelines = useStore((s) => s.timelines);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const people = useMemo(() => senders(getState()), [timelines]);
+  if (!typed) return null;
+  const text = withoutTyped(filters.text, typed.start);
+  const q = fold(typed.value.replace(/^[@#]/, ""));
+  let options: { key: string; label: ReactNode; pick: Partial<SearchFilters> }[] = [];
+  if (typed.prefix === "de") {
+    options = people
+      .filter((p) => !q || fold(p.name).includes(q) || fold(p.id).includes(q))
+      .slice(0, 6)
+      .map((p) => ({ key: p.id, label: isolated(p.name), pick: { text, sender: p.id } }));
+  } else if (typed.prefix === "dans") {
+    options = channels
+      .filter((c) => !c.invited && (!q || fold(c.name).includes(q)))
+      .sort((a, b) => nameScore(b.name, q) - nameScore(a.name, q))
+      .slice(0, 6)
+      .map((c) => ({ key: c.id, label: channelName(c), pick: { text, room: c.id } }));
+  } else {
+    const field = typed.prefix === "avant" ? "before" : typed.prefix === "après" ? "after" : "on";
+    const days = [parseDay(typed.value), parseDay("aujourd’hui"), parseDay("hier")].filter(
+      (d, i, all): d is string => d !== null && all.indexOf(d) === i,
+    );
+    options = days.map((d) => ({ key: d, label: dayLabel(d), pick: { text, [field]: d } }));
+  }
+  const hint =
+    typed.prefix === "de"
+      ? "Une personne"
+      : typed.prefix === "dans"
+        ? "Un canal ou une conversation"
+        : "Un jour : AAAA-MM-JJ, JJ/MM/AAAA, aujourd’hui ou hier";
+  return (
+    <div className="filter-suggestions">
+      <div className="result-where">{hint}</div>
+      {options.length > 0 && (
+        <div role="list" aria-label="Suggestions">
+          {options.map((o) => (
+            <div role="listitem" key={o.key}>
+              <button type="button" className="switch-item" onClick={() => onChange(o.pick)}>
+                {o.label}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Entrée dans le champ : la première suggestion du filtre en cours, s’il y en a une sûre (un jour). */
+export function pickTypedDay(filters: SearchFilters): Partial<SearchFilters> | null {
+  const typed = filterBeingTyped(filters.text);
+  if (!typed || (typed.prefix !== "avant" && typed.prefix !== "après" && typed.prefix !== "le")) return null;
+  const day = parseDay(typed.value);
+  if (!day) return null;
+  const field = typed.prefix === "avant" ? "before" : typed.prefix === "après" ? "after" : "on";
+  return { text: withoutTyped(filters.text, typed.start), [field]: day };
 }
 
 /** Ouvre le canal ou le fil du résultat, puis fait défiler jusqu’au message et le surligne. */
@@ -166,6 +258,28 @@ export function SearchFilterBar({ filters, onChange }: FilterBarProps) {
           </option>
         ))}
       </ChipSelect>
+      {/* Jours choisis par `avant:`, `après:` ou `le:` (#670) : une pastille, qu’un clic retire. */}
+      {(
+        [
+          ["before", "Avant le"],
+          ["after", "Après le"],
+          ["on", "Le"],
+        ] as const
+      ).map(([field, label]) =>
+        filters[field] ? (
+          <button
+            key={field}
+            type="button"
+            className="filter-chip on"
+            aria-label={`${label} ${dayLabel(filters[field]!)}, retirer ce filtre`}
+            title="Retirer ce filtre"
+            onClick={() => onChange({ [field]: null })}
+          >
+            {label} {dayLabel(filters[field]!)}
+            <IconClose size={12} />
+          </button>
+        ) : null,
+      )}
     </div>
   );
 }
