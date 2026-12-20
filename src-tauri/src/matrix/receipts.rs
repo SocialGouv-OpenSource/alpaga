@@ -240,20 +240,22 @@ pub(super) async fn unread_reply_mentions(thread: &ThreadEventCache, root: &Even
     })
 }
 
-/// Le dernier événement du fil : celui de son accusé de lecture. La
+/// Où poser l'accusé de lecture du fil, du dernier événement au premier : la
 /// modification de la dernière réponse en fait partie, pas une réponse
-/// supprimée (#488). Rien si le SDK n'a gardé aucune réponse du fil.
-pub(super) async fn latest_thread_event(thread: &ThreadEventCache, root: &EventId) -> Option<OwnedEventId> {
-    let (events, _read) = thread_events(thread).await?;
+/// supprimée (#488). Les suivants servent si Synapse refuse le premier (#496).
+/// Rien si le SDK n'a gardé aucune réponse du fil.
+pub(super) async fn thread_receipt_targets(thread: &ThreadEventCache, root: &EventId) -> Vec<OwnedEventId> {
+    let Some((events, _read)) = thread_events(thread).await else { return Vec::new() };
     // Sans réponse en place, le fil n'existe pas pour Synapse : il refuserait
     // l'accusé, même posé sur une réaction à la racine.
     let replied = |event: &TimelineEvent| extract_thread_root(event.raw()).is_some_and(|thread| thread == root);
     if !events.iter().any(|event| !is_redacted(event.raw()) && replied(event)) {
-        return None;
+        return Vec::new();
     }
     events
         .iter()
         .rev()
-        .find(|event| !is_redacted(event.raw()) && in_thread(&events, root, event.raw()))
-        .and_then(|event| event.event_id().map(ToOwned::to_owned))
+        .filter(|event| !is_redacted(event.raw()) && in_thread(&events, root, event.raw()))
+        .filter_map(|event| event.event_id().map(ToOwned::to_owned))
+        .collect()
 }
