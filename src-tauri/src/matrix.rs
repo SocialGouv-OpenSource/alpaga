@@ -3029,7 +3029,12 @@ impl MatrixService {
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
-        let extra = previews::outgoing(&link_previews, &body);
+        let mut extra = previews::outgoing(&link_previews, &body);
+        if let Some(extra) = extra.as_mut() {
+            let room = timeline.room();
+            previews::attach_images(&room.client(), room.encryption_state().is_encrypted(), extra, &link_previews)
+                .await;
+        }
         let content = compose::message_content(body, mentions)?.with_relation(None);
         sending::wake(timeline.room());
         timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;

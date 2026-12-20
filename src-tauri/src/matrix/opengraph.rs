@@ -90,6 +90,68 @@ pub async fn fetch(url: &str) -> Result<Option<PagePreview>> {
     Ok((!empty).then(|| PagePreview { url: url.to_owned(), ..preview }))
 }
 
+/// Octets d'une image d'aperçu téléchargée au plus (#16, lot 5).
+const MAX_IMAGE_BYTES: usize = 1024 * 1024;
+
+/// Image d'un aperçu, à envoyer avec le message (#16, lot 5).
+pub struct PreviewImage {
+    pub bytes: Vec<u8>,
+    /// `image/png`, `image/jpeg` ou `image/webp`.
+    pub mime: &'static str,
+}
+
+/// Télécharge l'image d'un aperçu, avec les garde-fous de la page : adresse
+/// et redirections vérifiées, résolveur public, 5 s ; png, jpeg ou webp
+/// seulement, le type annoncé confirmé par les premiers octets ; 1 Mo au plus,
+/// sinon rien (une image tronquée ne s'envoie pas).
+pub async fn fetch_image(url: &str) -> Result<PreviewImage> {
+    let parsed = Url::parse(url).context("adresse invalide")?;
+    if url.len() > MAX_URL || !allowed(&parsed) {
+        bail!("adresse refusée");
+    }
+    let mut response = client()?
+        .get(parsed)
+        .header(header::ACCEPT, "image/png, image/jpeg, image/webp")
+        .send()
+        .await
+        .context("image injoignable")?
+        .error_for_status()
+        .context("image refusée")?;
+    let declared = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or_default().trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let Some(mime) = ["image/png", "image/jpeg", "image/webp"].into_iter().find(|m| *m == declared) else {
+        bail!("type d'image refusé");
+    };
+    if response.content_length().is_some_and(|length| length > MAX_IMAGE_BYTES as u64) {
+        bail!("image trop lourde");
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.context("lecture de l'image")? {
+        if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
+            bail!("image trop lourde");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if image_kind(&bytes) != Some(mime) {
+        bail!("contenu de l'image différent de son type");
+    }
+    Ok(PreviewImage { bytes, mime })
+}
+
+/// Type d'une image d'après ses premiers octets : png, jpeg ou webp.
+fn image_kind(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
 fn client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .dns_resolver(Arc::new(PublicOnly))
@@ -484,6 +546,24 @@ mod tests {
             "http://[2002:5db8:d70e::1]/",
         ] {
             assert!(allowed(&Url::parse(url).unwrap()), "{url}");
+        }
+    }
+
+    #[test]
+    fn type_d_image_par_ses_premiers_octets() {
+        assert_eq!(image_kind(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
+        assert_eq!(image_kind(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0]), Some("image/jpeg"));
+        assert_eq!(image_kind(b"RIFF\x10\0\0\0WEBPVP8 "), Some("image/webp"));
+        // SVG (script possible), GIF, HTML déguisé, trop court : refusés.
+        for bytes in [&b"<svg xmlns=\"http://www.w3.org/2000/svg\">"[..], b"GIF89a", b"<html>", b"\x89PN", b""] {
+            assert_eq!(image_kind(bytes), None, "{bytes:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn image_d_une_adresse_locale_refusee_sans_connexion() {
+        for url in ["http://127.0.0.1/image.png", "http://localhost/image.png", "file:///etc/image.png"] {
+            assert!(fetch_image(url).await.is_err(), "{url}");
         }
     }
 
