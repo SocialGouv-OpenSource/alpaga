@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { asciiJson } from "./uploads";
 import type {
   Account,
+  DoNotDisturb,
   AvailableUpdate,
   Backend,
   BrowseItem,
@@ -91,6 +92,8 @@ export function createTauriBackend(): Backend {
     editMessage: (roomId, threadRoot, eventId, body, mentions) =>
       invoke("message_edit", { roomId, threadRoot, eventId, body, mentions: mentions ?? null }),
     redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
+    forwardMessage: (roomId, threadRoot, eventId, toRoomId) =>
+      invoke("forward_message", { roomId, threadRoot, eventId, toRoomId }),
     pollVote: (roomId, threadRoot, pollId, answers) => invoke("poll_vote", { roomId, threadRoot, pollId, answers }),
     pollCreate: (roomId, poll) => invoke("poll_create", { roomId, ...poll }),
     pollEnd: (roomId, threadRoot, pollId) => invoke("poll_end", { roomId, threadRoot, pollId }),
@@ -129,6 +132,8 @@ export function createTauriBackend(): Backend {
     updateRoomSettings: (roomId, name, topic) => invoke("update_room_settings", { roomId, name, topic }),
     notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
+    doNotDisturb: () => invoke<DoNotDisturb | null>("do_not_disturb"),
+    setDoNotDisturb: (quiet) => invoke<DoNotDisturb | null>("set_do_not_disturb", { quiet }),
     testNotification: () => invoke("test_notification"),
     account: () => invoke<Account>("account"),
     // Tableau d’octets : le moteur le reçoit en `Vec<u8>`.

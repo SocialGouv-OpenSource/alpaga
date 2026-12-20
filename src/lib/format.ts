@@ -26,6 +26,27 @@ const timeFormat = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "
 
 export const formatTime = (ts: number) => timeFormat.format(ts);
 
+const dayMonthFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long" });
+
+/** Fin de « Ne pas déranger » (#645) : « jusqu’à 15:30 », « jusqu’à demain 09:00 », ou sans fin. */
+export function doNotDisturbEnd(until: number | null, now = Date.now()): string {
+  if (until === null) return "jusqu’à ce que vous l’arrêtiez";
+  const day = (ts: number) => new Date(ts).toDateString();
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (day(until) === day(now)) return `jusqu’à ${formatTime(until)}`;
+  if (day(until) === tomorrow.toDateString()) return `jusqu’à demain ${formatTime(until)}`;
+  return `jusqu’au ${dayMonthFormat.format(until)} à ${formatTime(until)}`;
+}
+
+/** Demain à 9 h, heure de l’appareil : la fin de « Ne pas déranger » la plus demandée (#645). */
+export function tomorrowAtNine(now = Date.now()): number {
+  const d = new Date(now);
+  d.setDate(d.getDate() + 1);
+  d.setHours(9, 0, 0, 0);
+  return d.getTime();
+}
+
 const fullDateFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 /**
