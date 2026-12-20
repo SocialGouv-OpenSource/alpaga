@@ -5,5 +5,7 @@
 pub mod canaux;
 pub mod etat;
 pub mod hote;
+pub mod messages;
+pub mod sas;
 pub mod serveurs;
 pub mod vue;

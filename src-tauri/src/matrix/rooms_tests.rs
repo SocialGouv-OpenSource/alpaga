@@ -372,3 +372,50 @@ async fn noms_sans_caractere_visible() {
     assert_eq!(channel(&rooms, DIRECT).unwrap()["name"], "autre", "{rooms:#}");
     assert_eq!(channel(&rooms, GROUP).unwrap()["name"], "Conversation sans nom", "{rooms:#}");
 }
+
+/// Mesure (#703) : la liste d'un compte de 500 salons, calculée comme à chaque
+/// message reçu. La durée s'écrit dans la sortie de l'essai
+/// (`cargo test liste_de_500_salons -- --nocapture`) ; le plafond, large, ne
+/// prend que les dérives grossières. Le budget viendra des chiffres des postes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn liste_de_500_salons_mesuree() {
+    const SALONS: usize = 500;
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    let mut join = serde_json::Map::new();
+    for i in 0..SALONS {
+        let id = format!("!salon-{i}:localhost");
+        let events = vec![
+            state(
+                "m.room.create",
+                "",
+                OTHER,
+                &format!("$creation-{i}"),
+                1,
+                json!({ "creator": OTHER, "room_version": "10" }),
+            ),
+            state("m.room.member", me, me, &format!("$arrivee-{i}"), 2, json!({ "membership": "join" })),
+            state("m.room.name", "", OTHER, &format!("$nom-{i}"), 3, json!({ "name": format!("salon {i}") })),
+            state("im.vector.room.access_rules", "", OTHER, &format!("$acces-{i}"), 4, json!({ "rule": "restricted" })),
+        ];
+        join.insert(id, joined(events, vec![]));
+    }
+    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": join } })).await;
+    // Le premier calcul lit la base ; les suivants, comme ceux de l'app en
+    // cours de journée, trouvent les salons déjà chargés.
+    let (update, first) = bench.service.time_rooms_build().await;
+    assert_eq!(update.channels.len(), SALONS);
+    let mut next = Vec::new();
+    for _ in 0..3 {
+        next.push(bench.service.time_rooms_build().await.1);
+    }
+    let longest = *next.iter().max().unwrap();
+    println!(
+        "#703 : liste de {SALONS} salons calculée en {} ms la première fois, puis {} ms au plus",
+        first.as_millis(),
+        longest.as_millis()
+    );
+    assert!(longest < Duration::from_secs(5), "liste de {SALONS} salons recalculée en {longest:?}");
+}

@@ -11,6 +11,7 @@ import {
   IconCopy,
   IconForward,
   IconDownload,
+  IconFile,
   IconFolder,
   IconGrid,
   IconLogout,
@@ -49,6 +50,7 @@ import {
   notifyLevels,
   notifySaved,
   notifyTitle,
+  openFiles,
   openMembers,
   openModal,
   openChannel,
@@ -510,6 +512,8 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
     );
   // Depuis la liste, le canal n’est pas ouvert : les membres s’affichent une fois dedans.
   const members = () => (fromList ? void openChannel(c.id, true).then(() => openMembers("channel", false)) : openMembers("channel", false));
+  // Fichiers du canal (#698) : le même panneau qu'au bureau, en couche.
+  const files = () => (fromList ? void openChannel(c.id, true).then(() => openFiles(c.id)) : openFiles(c.id));
   return (
     <>
       <div className="m-sheet-title">{channelTitle(c)}</div>
@@ -537,6 +541,9 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
         ))}
       {!c.invited && (
         <Action icon={<IconUsers size={20} />} label={isDirect(c) ? "Participants" : "Membres du canal"} onClick={members} />
+      )}
+      {!c.invited && (
+        <Action icon={<IconFile size={20} />} label={isDirect(c) ? "Fichiers partagés" : "Fichiers du canal"} onClick={files} />
       )}
       {!isDirect(c) && !c.invited && (
         <Action icon={<IconUserPlus size={20} />} label="Inviter des personnes" onClick={() => openModal("invite", c.id)} />

@@ -3,19 +3,26 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDrawer } from "../lib/drawer";
 import { usePanelFocus } from "../lib/focus";
-import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
+import { formatSize } from "../lib/attachments";
+import { errorText, fold, formatDay, formatTime, plural, quotePreview } from "../lib/format";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
 import {
   channelTitle,
   closeRhs,
   getState,
+  loadFiles,
   loadMembers,
   openChannel,
   openModal,
   removeMember,
   setMemberRole,
   openThread,
+  removeReminder,
   removeSaved,
+  openReminder,
+  reminderWhen,
+  openViewer,
+  saveAttachment,
   send,
   setSearch,
   teamLabel,
@@ -24,13 +31,14 @@ import {
   type SearchFilters,
   type State,
 } from "../lib/store";
-import type { Member, MemberRole, Members } from "../lib/types";
+import type { Member, MemberRole, Members, Message } from "../lib/types";
+import { KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
 import { FilterSuggestions, IndexNote, Marked, SearchFilterBar, openHit, pickTypedDay } from "./Search";
 import { DropTarget } from "./Uploads";
-import { IconClose, IconMore, IconUserPlus } from "./icons";
+import { IconClose, IconDownload, IconExpand, IconFile, IconImage, IconMore, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Avatar, channelName, EmptyState, isolated, MessageTime, sentence } from "./ui";
 
@@ -38,6 +46,8 @@ const TITLES = {
   thread: "Fil de discussion",
   search: "Recherche",
   saved: "Messages enregistrés",
+  reminders: "Rappels",
+  files: "Fichiers",
 } as const;
 
 /** Titre d'un panneau : son titre à l'écran, et celui de la fenêtre sur le téléphone. */
@@ -118,11 +128,25 @@ interface ResultProps {
   body: string;
   query?: string;
   extra?: ReactNode;
+  /** Précision après le canal : l’heure d’un rappel (#661). */
+  note?: string;
   /** Autre ouverture que le canal ou le fil (un résultat de recherche : jusqu’au message). */
   onOpen?: () => void;
 }
 
-function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, body, query = "", extra, onOpen }: ResultProps) {
+function Result({
+  roomId,
+  threadRoot,
+  senderId,
+  senderName,
+  senderAvatar,
+  ts,
+  body,
+  query = "",
+  extra,
+  note,
+  onOpen,
+}: ResultProps) {
   const channel = useStore((s) => s.channels.find((x) => x.id === roomId));
   const team = useStore((s) => (channel ? teamLabel(s, channel) : ""));
   const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true)));
@@ -133,6 +157,7 @@ function Result({ roomId, threadRoot, senderId, senderName, senderAvatar, ts, bo
         <span className="result-where">
           {channel ? sentence`${channelName(channel)} · ${team}` : "Canal quitté"}
           {threadRoot ? " · dans un fil" : ""}
+          {note ? ` · ${note}` : ""}
         </span>
         <span className="result-row">
           <Avatar id={senderId} name={senderName} size={28} avatar={senderAvatar} />
@@ -404,6 +429,52 @@ function SavedPanel() {
   );
 }
 
+/** Rappels à venir (#661) : leur heure, et de quoi les annuler. */
+function RemindersPanel() {
+  const reminders = useStore((s) => s.reminders);
+  return (
+    <Panel title={TITLES.reminders} sub={IS_MOBILE ? "Sur ce téléphone" : "Sur cet ordinateur"}>
+      <div className="rhs-list">
+        {reminders.length > 0 && (
+          <div role="list">
+            {reminders.map((r) => (
+              <Result
+                key={r.key}
+                roomId={r.roomId}
+                threadRoot={r.threadRoot}
+                senderId={r.sender}
+                senderName={r.senderName}
+                senderAvatar={r.senderAvatar}
+                ts={r.ts}
+                body={r.body}
+                note={`Rappel ${reminderWhen(r.at)}`}
+                onOpen={() => void openReminder(r)}
+                extra={
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ position: "absolute", top: 8, right: 8 }}
+                    aria-label={`Annuler le rappel ${reminderWhen(r.at)}`}
+                    title="Annuler le rappel"
+                    onClick={() => void removeReminder(r.key)}
+                  >
+                    <IconClose size={14} />
+                  </button>
+                }
+              />
+            ))}
+          </div>
+        )}
+        {reminders.length === 0 && (
+          <EmptyState pose="cafe">
+            Aucun rappel. Dans le menu d’un message, « Me le rappeler… » vous préviendra à l’heure choisie.
+          </EmptyState>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
 const ROLE_LABEL: Record<MemberRole, string> = { admin: "Admin", moderator: "Modérateur", member: "" };
 const ROLE_ACTION: Record<MemberRole, string> = {
   admin: "Nommer administrateur",
@@ -641,7 +712,125 @@ function panelKey(rhs: State["rhs"]): string | null {
   if (!rhs) return null;
   if (rhs.kind === "thread") return `thread:${rhs.rootId}`;
   if (rhs.kind === "members") return `members:${rhs.scope}`;
+  if (rhs.kind === "files") return `files:${rhs.roomId}`;
   return rhs.kind;
+}
+
+/** « depuis le 3 novembre 2026 » : jusqu’où le panneau « Fichiers » a cherché. */
+const SINCE = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+
+type FileFilter = "all" | "images" | "documents";
+const FILE_FILTERS: { id: FileFilter; label: string }[] = [
+  { id: "all", label: "Tout" },
+  { id: "images", label: "Images" },
+  { id: "documents", label: "Documents" },
+];
+
+/**
+ * Fichiers d’un canal (#671), comme l’onglet Fichiers de Mattermost : ceux trouvés en remontant
+ * l’historique sur l’appareil (le serveur ne voit pas les salons chiffrés), les plus récents
+ * d’abord. Le panneau dit jusqu’où il a cherché, et « Chercher plus loin » remonte encore.
+ */
+function FilesPanel({ roomId }: { roomId: string }) {
+  const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
+  const found = useStore((s) => s.roomFiles[roomId]);
+  const [filter, setFilter] = useState<FileFilter>("all");
+  const files = (found?.files ?? []).filter(({ message: m }) =>
+    filter === "all" ? true : filter === "images" ? m.kind === "image" : m.kind !== "image",
+  );
+  const reach = !found
+    ? ""
+    : found.atStart
+      ? "Tout l’historique du canal a été parcouru."
+      : found.searchedSince
+        ? `Fichiers envoyés depuis le ${SINCE.format(found.searchedSince)}.`
+        : "";
+  const status = found?.loading
+    ? "Recherche des fichiers…"
+    : found
+      ? `${plural(files.length, "fichier", "fichiers")}. ${reach}`
+      : "";
+  return (
+    <Panel title={TITLES.files} sub={channel ? channelName(channel) : ""} status={status}>
+      <div className="rhs-list files-panel">
+        <div className="files-filter" role="group" aria-label="Afficher">
+          {FILE_FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`filter-chip${filter === f.id ? " on" : ""}`}
+              aria-pressed={filter === f.id}
+              onClick={() => setFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        {files.length > 0 && (
+          <ul className="files-list">
+            {files.map(({ message: m }) => (
+              <FileRow key={m.eventId ?? m.id} m={m} />
+            ))}
+          </ul>
+        )}
+        {found && !found.loading && files.length === 0 && (
+          <EmptyState pose="lunettes">
+            {filter === "images" ? "Aucune image trouvée" : filter === "documents" ? "Aucun document trouvé" : "Aucun fichier trouvé"}
+            {found.atStart ? " dans ce canal." : " pour l’instant."}
+          </EmptyState>
+        )}
+        <div className="files-foot">
+          <span>{found?.loading ? "Recherche des fichiers…" : reach}</span>
+          {found && !found.atStart && (
+            <button type="button" className="btn btn-secondary btn-sm" disabled={found.loading} onClick={() => void loadFiles(roomId, true)}>
+              Chercher plus loin
+            </button>
+          )}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+/** Un fichier du canal : son nom, sa taille, qui l’a envoyé et quand ; l’ouvrir ou le télécharger. */
+function FileRow({ m }: { m: Message }) {
+  const a = m.attachment;
+  if (!a || !m.eventId) return null;
+  const eventId = m.eventId;
+  const image = m.kind === "image";
+  return (
+    <li className="file-row">
+      <span className="file-row-icon" aria-hidden="true">
+        {image ? <IconImage /> : <IconFile />}
+      </span>
+      <span className="file-row-text">
+        <span className="file-row-name ellipsis">{isolated(a.name)}</span>
+        <span className="file-row-meta ellipsis">
+          {a.size !== null && `${formatSize(a.size)} · `}
+          {isolated(m.senderName)} · <MessageTime ts={m.ts}>{formatDay(m.ts)}</MessageTime>
+        </span>
+      </span>
+      {image && (
+        <button type="button" className="icon-btn" aria-label={`Voir ${a.name}`} title="Voir en grand" onClick={() => openViewer(m)}>
+          <IconExpand />
+        </button>
+      )}
+      {IS_MOBILE ? (
+        // Téléphone (#698) : comme sur la carte d’un fichier, Téléchargements et Partager.
+        <KeepButtons eventId={eventId} name={a.name} />
+      ) : (
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={`Télécharger ${a.name}`}
+          title="Télécharger"
+          onClick={() => void saveAttachment(eventId)}
+        >
+          <IconDownload />
+        </button>
+      )}
+    </li>
+  );
 }
 
 export function RightPanel() {
@@ -655,7 +844,11 @@ export function RightPanel() {
       return <DesktopSearch />;
     case "saved":
       return <SavedPanel />;
+    case "reminders":
+      return <RemindersPanel />;
     case "members":
       return <MembersPanel key={rhs.scope} scope={rhs.scope} />;
+    case "files":
+      return <FilesPanel key={rhs.roomId} roomId={rhs.roomId} />;
   }
 }

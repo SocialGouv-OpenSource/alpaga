@@ -8,6 +8,7 @@ import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
 import {
   byName,
   byRecency,
+  hasDraft,
   inTeam,
   isDirect,
   isExternal,
@@ -15,6 +16,7 @@ import {
   moveSection,
   openChannel,
   openMembers,
+  openFiles,
   openModal,
   stopDoNotDisturb,
   openMentions,
@@ -45,15 +47,18 @@ import {
   IconBellOff,
   IconContrast,
   IconBookmark,
+  IconClock,
   IconCheck,
   IconChevron,
   IconClose,
+  IconFile,
   IconFolder,
   IconGrid,
   IconHash,
   IconHome,
   IconInfo,
   IconKey,
+  IconKeyboard,
   IconLogout,
   IconMessage,
   IconMore,
@@ -254,6 +259,18 @@ function UserMenu() {
           >
             <IconInfo />
             À propos d’Alpaga
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false);
+              openModal("shortcuts");
+            }}
+          >
+            <IconKeyboard />
+            Raccourcis clavier
           </button>
           <button
             type="button"
@@ -488,6 +505,8 @@ let refocusRow: { id: string; until: number } | null = null;
 
 function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   const external = useStore((s) => isExternal(s, c));
+  // Brouillon (#652) : un crayon, sauf sur le canal ouvert, où il se voit dans la zone de saisie.
+  const draft = useStore((s) => !active && hasDraft(s, c.id));
   const more = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const want = refocusRow;
@@ -532,7 +551,7 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
         type="button"
         className={classes}
         aria-current={active ? "page" : undefined}
-        aria-label={channelRowLabel(c, external)}
+        aria-label={channelRowLabel(c, external, draft)}
         onClick={() => openChannel(c.id, true)}
         title={c.topic || c.name}
       >
@@ -540,6 +559,11 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
         <span className="ellipsis" style={{ flex: 1 }}>
           {c.name}
         </span>
+        {draft && (
+          <span className="srow-mute" title="Brouillon">
+            <IconPen size={13} />
+          </span>
+        )}
         {c.notify === "mute" && (
           <span className="srow-mute" title="Notifications coupées">
             <IconBellOff size={14} />
@@ -745,6 +769,23 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
             {c.unread || c.mentions > 0 ? "Marquer comme lu" : "Marquer comme non lu"}
           </button>
         </>
+      )}
+      {/* Les fichiers d’un canal, ou d’une conversation privée, qui n’a pas de menu (#671). */}
+      {!c.invited && (
+        <button
+          type="button"
+          role="menuitem"
+          className="menu-item"
+          onClick={() => {
+            onClose();
+            openFiles(c.id);
+          }}
+        >
+          <span className="menu-check">
+            <IconFile />
+          </span>
+          Fichiers…
+        </button>
       )}
       {/* Régler un canal sans l’ouvrir (#500). */}
       <div className="menu-sep" />
@@ -984,6 +1025,15 @@ export function Sidebar() {
       unread: "",
       active: s.rhs?.kind === "saved",
       onClick: () => openPanel("saved"),
+    },
+    {
+      key: "reminders",
+      label: "Rappels",
+      icon: <IconClock />,
+      count: 0,
+      unread: "",
+      active: s.rhs?.kind === "reminders",
+      onClick: () => openPanel("reminders"),
     },
   ];
 

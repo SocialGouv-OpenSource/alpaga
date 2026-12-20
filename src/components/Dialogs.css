@@ -99,6 +99,16 @@
   overflow-wrap: anywhere;
 }
 
+/* « Me le rappeler » (#661) : une heure choisie, et son bouton. */
+.remind-custom {
+  display: flex;
+  gap: 8px;
+  padding-bottom: 20px;
+}
+.remind-custom .field {
+  flex: 1;
+}
+
 /* Fenêtres modales */
 .overlay {
   position: fixed;
@@ -707,4 +717,43 @@
 }
 .welcome-tour-dots span.on {
   background: var(--control-on);
+}
+
+/* Raccourcis clavier (#651) : un thème par bloc, la touche à gauche, ce qu'elle fait à droite. */
+.dialog-shortcuts {
+  width: min(560px, calc(100vw - 32px));
+}
+.dialog-shortcuts .dialog-body {
+  max-height: min(70vh, 620px);
+  overflow-y: auto;
+}
+.shortcut-group h3 {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.shortcut-group dl {
+  margin: 0 0 12px;
+}
+.shortcut {
+  display: grid;
+  grid-template-columns: 170px 1fr;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line-soft);
+  font-size: 13px;
+}
+.shortcut dt {
+  white-space: nowrap;
+}
+.shortcut dd {
+  margin: 0;
+}
+.shortcut kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--chip);
+  font: inherit;
+  color: var(--text-2);
 }
