@@ -478,7 +478,8 @@ async fn sans_trousseau_les_bases_non_rangees_partent() {
     bench.seen.no_keyring.store(true, Ordering::Relaxed);
 
     bench.service.clone().restore().await;
-    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: Some(_), .. }));
+    // Une information, pas une erreur (#589).
+    assert!(matches!(bench.service.session_state(), SessionState::LoggedOut { error: None, notice: Some(_), .. }));
     assert_eq!(bench.stores(), ["rangee-ailleurs"]);
 }
 
