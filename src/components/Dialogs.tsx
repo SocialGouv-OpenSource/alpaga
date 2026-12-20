@@ -2780,6 +2780,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
     items: [
       [[key("⌘ K", "Ctrl K")], "Aller à un canal, une personne ou un message"],
       [[key("⌘ F", "Ctrl F")], "Chercher dans le canal ouvert"],
+      [[key("⌘ ⇧ M", "Ctrl Maj M")], "Mentions récentes"],
       [[key("⌥ ↓", "Alt ↓"), key("⌥ ↑", "Alt ↑")], "Canal suivant, canal précédent"],
       [[key("⌥ ⇧ ↓", "Alt Maj ↓"), key("⌥ ⇧ ↑", "Alt Maj ↑")], "Canal non lu suivant, précédent"],
       [["Tab"], "À la première pression : aller à la zone de saisie ou à la liste des canaux"],
