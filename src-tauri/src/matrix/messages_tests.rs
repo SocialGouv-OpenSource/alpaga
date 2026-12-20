@@ -293,6 +293,23 @@ async fn modification_refusee_par_le_serveur() {
     assert_eq!(shown(&bench, MINE).await.as_deref(), Some("Bonjour"), "le texte d'origine reste affiché");
 }
 
+/// Transférer un message (#616) : son contenu repart tel quel, sans relation
+/// ni mention, donc sans prévenir à nouveau personne.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transfert_d_un_message() {
+    let server = MatrixMockServer::new().await;
+    server.mock_room_send().ok(event_id!("$transfert")).mount().await;
+    let bench = session_with_room(&server).await;
+
+    bench.service.clone().forward_message(ROOM.into(), None, THEIRS.into(), ROOM.into()).await.unwrap();
+    let sent = received(&server, "/send/m.room.message/", 1).await;
+    let forwarded = &sent[0].1;
+    assert_eq!(forwarded["body"], "Salut", "{forwarded}");
+    assert_eq!(forwarded["msgtype"], "m.text", "{forwarded}");
+    assert!(forwarded.get("m.relates_to").is_none(), "{forwarded}");
+    assert!(forwarded.get("m.mentions").is_none_or(|mentions| mentions == &json!({})), "{forwarded}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn envoi_apres_une_coupure() {
     let server = MatrixMockServer::new().await;
