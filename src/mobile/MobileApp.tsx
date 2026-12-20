@@ -217,7 +217,8 @@ function useLongPress() {
         };
         return () => openSheet(sheet);
       }
-      if (!msg || target.closest("button, a, input, textarea, .spoiler")) return null;
+      // Le nom et l’avatar de l’auteur sont des boutons (fiche, #531) : l’appui long y garde les actions du message.
+      if (!msg || target.closest("button:not([data-person-card]), a, input, textarea, .spoiler")) return null;
       if (!layer?.dataset.room) return null;
       return () => {
         msg.classList.add("pressed");

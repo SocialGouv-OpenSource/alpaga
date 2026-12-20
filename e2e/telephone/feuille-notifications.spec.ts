@@ -19,7 +19,8 @@ async function ouvrir(page: Page, rangee: string | RegExp, titre: string): Promi
   await page.getByRole("button", { name: rangee, exact: true }).tap();
   const ecran = page.getByRole("region", { name: titre, exact: true });
   await expect(ecran).toBeVisible();
-  return ecran.getByRole("button", { name: new RegExp(`^${titre}`) });
+  // Le bouton de l’en-tête : dans une conversation, le nom de l’auteur d’un message est aussi un bouton (#531).
+  return ecran.locator("header").getByRole("button", { name: new RegExp(`^${titre}`) });
 }
 
 /** Du titre de la conversation à la feuille « Notifications ». */
