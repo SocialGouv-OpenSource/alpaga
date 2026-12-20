@@ -24,6 +24,10 @@
 //! Le téléphone garde ses journaux du système (journal d'iOS, logcat) : ce
 //! module n'est compilé que pour le bureau.
 
+// Hors d'un dossier `logs/`, que le .gitignore écarte.
+#[path = "journal_requetes.rs"]
+mod requests;
+
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -162,9 +166,27 @@ impl Write for &LogFile {
 }
 
 /// Journaux du bureau : la sortie standard, et le fichier du dossier `dir`
-/// s'il s'ouvre.
-pub fn init(filter: tracing_subscriber::EnvFilter, dir: Option<PathBuf>) {
-    use tracing_subscriber::{fmt, prelude::*};
+/// s'il s'ouvre. Les requêtes du SDK en erreur y ont une ligne courte, avec
+/// leur chemin sans identifiants (#735, `journal_requetes.rs`) : celle du SDK,
+/// sans chemin et avec le corps entier de la réponse, n'est plus écrite au
+/// niveau par défaut.
+pub fn init(mut filter: tracing_subscriber::EnvFilter, dir: Option<PathBuf>) {
+    use tracing::Level;
+    use tracing_subscriber::{filter::Targets, fmt, prelude::*};
+
+    if std::env::var_os("RUST_LOG").is_none()
+        && let Ok(directive) = format!("{}=off", requests::TARGET).parse()
+    {
+        filter = filter.add_directive(directive);
+    }
+    let request_errors = requests::RequestErrors::new(|level, line| {
+        if level == Level::INFO {
+            tracing::info!("{line}");
+        } else {
+            tracing::warn!("{line}");
+        }
+    })
+    .with_filter(Targets::new().with_target(requests::TARGET, Level::INFO));
 
     let opened = dir.map(|dir| LogFile::open(&dir, MAX_SIZE).map(Arc::new).map_err(|e| (dir, e)));
     let file = match &opened {
@@ -174,7 +196,9 @@ pub fn init(filter: tracing_subscriber::EnvFilter, dir: Option<PathBuf>) {
         }
         _ => None,
     };
-    tracing_subscriber::registry().with(filter).with(fmt::layer()).with(file).init();
+    // Le filtre du journal vaut pour la sortie standard et le fichier ; la
+    // couche des requêtes a le sien.
+    tracing_subscriber::registry().with(fmt::layer().and_then(file).with_filter(filter)).with(request_errors).init();
     match opened {
         Some(Err((dir, e))) => tracing::warn!("journal impossible à ouvrir dans {} : {e}", dir.display()),
         None => tracing::warn!("dossier des journaux introuvable : journal sur la sortie standard seulement"),

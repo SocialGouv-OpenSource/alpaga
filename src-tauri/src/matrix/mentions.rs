@@ -133,7 +133,10 @@ impl MatrixService {
             let mut request = get_notifications::v3::Request::new();
             request.from = from.take();
             request.limit = Some(UInt::from(BACKFILL_PAGE));
-            let response = client.send(request).await?;
+            // Facultative, et refusée par le pare-feu de certains serveurs (#735) :
+            // deux essais au plus, et non la relance par défaut du SDK, qui
+            // insiste 15 min sur une erreur 5xx. Elle reprendra au lancement suivant.
+            let response = client.send(request).with_request_config(client.request_config().retry_limit(2)).await?;
             for notification in response.notifications {
                 let Some(room) = client.get_room(&notification.room_id) else { continue };
                 if let Some(mention) = self.notified_mention(&room, notification.event).await {
