@@ -285,3 +285,55 @@ async fn accuse_du_salon_pas_sur_la_modification_d_une_reponse_de_fil_inconnue()
 async fn accuse_du_salon_pas_sur_ce_qui_vise_un_evenement_introuvable() {
     mention_suivie_d_une_modification_inconnue(false).await;
 }
+
+/// Synapse refuse l'accusé du fil sur `event` : une réponse supprimée, que la
+/// suppression a détachée du fil, mais que la vue du fil croit encore là.
+async fn refuse_thread_receipt_on(server: &MatrixMockServer, event: &str, root: &str) {
+    Mock::given(method("POST"))
+        .and(path_regex(format!(r"/receipt/m\.read/\{event}$")))
+        .and(body_partial_json(json!({ "thread_id": root })))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "errcode": "M_INVALID_PARAM",
+            "error": format!("event_id {event} is not related to thread {root}"),
+        })))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+}
+
+/// La dernière réponse du fil a été supprimée sans que le moteur le sache
+/// encore : Synapse refuse l'accusé posé dessus, et l'accusé se pose alors sur
+/// la réponse d'avant, au lieu de laisser le fil non lu (#496).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accuse_du_fil_repose_sur_la_reponse_d_avant() {
+    const ROOM: &str = "!fil-supprime:localhost";
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s1",
+            "rooms": { "join": {
+                ROOM: room(
+                    vec![message(OTHER, "$racine", 2, "Racine"), reply("$avant", 3, "$racine"), reply("$supprimee", 4, "$racine")],
+                    0,
+                    vec![receipt("$racine", "main")],
+                    vec![],
+                ),
+            } },
+        }),
+    )
+    .await;
+    accept_receipts(&server).await;
+    refuse_thread_receipt_on(&server, "$supprimee", "$racine").await;
+    server.mock_room_relations().ok(RoomRelationsResponseTemplate::default()).mount().await;
+
+    bench.service.clone().timeline_open(ROOM.to_owned(), Some("$racine".to_owned())).await.unwrap();
+    timeline_with(&bench, ROOM, Some("$racine"), 2).await;
+    bench.service.clone().mark_read(ROOM.to_owned(), Some("$racine".to_owned())).await.unwrap();
+    assert_eq!(
+        receipts_sent(&server).await,
+        vec![("$supprimee".to_owned(), "$racine".to_owned()), ("$avant".to_owned(), "$racine".to_owned())]
+    );
+}
