@@ -693,7 +693,7 @@ pub fn executer(service: &Arc<MatrixService>, action: Action) {
         }
         Action::Envoyer { room_id, thread_root, texte } => {
             tokio::spawn(async move {
-                if let Err(e) = service.send_message(room_id, thread_root, texte, None, Vec::new()).await {
+                if let Err(e) = service.send_message(room_id, thread_root, texte, None, Vec::new(), None).await {
                     tracing::warn!("envoi : {e:#}");
                 }
             });
