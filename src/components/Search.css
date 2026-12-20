@@ -7,6 +7,13 @@
   margin-top: 6px;
   accent-color: var(--primary);
 }
+/* Sans avancement connu (#672), la barre s'anime sans fin : la phrase « en cours » suffit
+   à qui demande moins d'animations. */
+@media (prefers-reduced-motion: reduce) {
+  .index-progress:indeterminate {
+    display: none;
+  }
+}
 /* Filtres de la recherche (#178) : des puces. Dans, De et Date sont des menus natifs,
    invisibles, posés sur la puce : clavier, lecteurs d'écran et téléphone les connaissent. */
 .search-filters {

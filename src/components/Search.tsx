@@ -152,7 +152,14 @@ export function IndexNote() {
       <span>
         {indexLabel(index, demo)}
         {index.kind === "building" && (
-          <progress className="index-progress" max={100} value={index.progress} aria-label="Indexation de l’historique" />
+          // Sans pourcentage, la barre ne dirait que la phrase d’avant : le lecteur d’écran la saute.
+          <progress
+            className="index-progress"
+            max={100}
+            value={index.progress}
+            aria-label={index.progress === undefined ? undefined : "Indexation de l’historique"}
+            aria-hidden={index.progress === undefined ? true : undefined}
+          />
         )}
       </span>
     </div>
