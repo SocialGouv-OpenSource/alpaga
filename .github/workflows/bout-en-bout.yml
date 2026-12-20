@@ -10,7 +10,6 @@ name: Bout en bout
 on:
   push:
     tags: ["v*"]
-    branches: [gary/devops-489-synapse] # temporaire, pour l'essai
   workflow_dispatch:
 
 permissions: {}
