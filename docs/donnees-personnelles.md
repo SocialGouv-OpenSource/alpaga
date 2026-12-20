@@ -20,6 +20,7 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 | Passerelle push, chez Cloudflare (iPhone) | Jeton de l’iPhone, identifiants du salon et du message, nombre de non-lus | La passerelle ne garde rien. Les journaux de Cloudflare, sans le contenu des requêtes, sont gardés 7 jours au plus |
 | Apple (APNs, iPhone) | Jeton de l’iPhone, identifiants du salon et du message, nombre de non-lus, texte fixe « Nouveau message » | Selon Apple |
 | Google (FCM) | Rien : Alpaga n’a pas de push sur Android | — |
+| Site d’un lien que l’agent écrit (aperçus de liens, #16) | Adresse IP du poste, heure, adresse de la page et, à l’envoi, de son image. Ni cookie, ni page d’origine, ni compte Tchap | Selon le site |
 | GitHub (ordinateur, #10) | Adresse IP du poste et heure, à chaque recherche de mise à jour (au lancement, puis toutes les 6 heures). Avec les versions de test, la version d’Alpaga. Au téléchargement d’une mise à jour, le système, que dit l’archive demandée | Selon GitHub |
 
 ## Sur l’appareil
@@ -103,9 +104,15 @@ L’abonnement demande au serveur le format `event_id_only`. Le serveur n’envo
 
 - **Pas de statistiques d’usage ni de rapports d’erreur.** Les dépendances (`package.json`, `Cargo.lock`) ne contiennent aucune bibliothèque de mesure, de suivi ou de rapport d’erreur.
   - L’interface ne peut joindre aucun serveur, sauf pour le logo de Tchap (voir plus bas) : sa CSP ne lui permet de parler qu’au moteur.
-  - Le moteur ne joint que le serveur Tchap du compte, le serveur d’identité de Tchap et, sur ordinateur, GitHub pour les mises à jour (voir plus bas).
+  - Le moteur ne joint que le serveur Tchap du compte, le serveur d’identité de Tchap, le site d’un lien que l’agent écrit (aperçus de liens) et, sur ordinateur, GitHub pour les mises à jour (voir plus bas).
   - Selon ses réglages, le système (macOS, Windows, iOS, Android) peut envoyer ses propres rapports de plantage. Alpaga n’en envoie aucun.
-- **Pas d’aperçu des liens.** Alpaga ne demande rien aux sites cités dans les messages. Un lien ne s’ouvre dans le navigateur que si l’agent clique. Les liens de La Suite numérique sont reconnus à leur adresse, sans appel au service.
+- **Des aperçus de liens lus par l’app, jamais par le serveur Tchap (#16).**
+  - Quand l’agent écrit un lien, le moteur d’Alpaga lit lui-même la page, dès la saisie, même si le message ne part pas. À l’envoi, il télécharge aussi son image. Le serveur Tchap ne va chercher aucune page.
+  - Le site voit l’adresse IP du poste, l’heure, l’adresse de la page et un en-tête générique (`Mozilla/5.0 (compatible; link-preview)`). Il ne reçoit ni cookie, ni page d’origine, ni rien du compte Tchap. La connexion est directe, sans le proxy du système.
+  - Seuls les sites publics sont lus, jamais une adresse du réseau local : 256 Kio de page au plus, 1 Mio d’image.
+  - Le titre, la description et l’image partent avec le message, chiffrés dans un salon chiffré. Les destinataires voient l’aperçu sans contacter le site.
+  - Le réglage « Aperçus de liens », dans la fenêtre Apparence, les coupe : Alpaga ne lit alors aucune page.
+  - Un lien ne s’ouvre dans le navigateur que si l’agent clique. Les liens de La Suite numérique sont reconnus à leur adresse, sans appel au service.
 - **Une recherche de mise à jour, sans donnée de compte (#10).** Sur ordinateur, Alpaga demande à GitHub, au lancement puis toutes les 6 heures, s’il existe une version plus récente. GitHub voit l’adresse IP du poste et l’heure, jamais le compte Tchap. Avec « Recevoir les versions de test », Alpaga lit aussi la liste des versions par l’API de GitHub, en donnant sa version. Au téléchargement d’une mise à jour, l’archive demandée dit le système. La nouvelle version ne s’installe que sur un clic de l’agent. Le téléphone ne cherche rien : il se met à jour par sa boutique.
 - **Une exception** : le logo de Tchap est chargé depuis `www.tchap.gouv.fr` quand l’agent ouvre l’aperçu de sa signature mail. Ce site voit alors l’adresse IP du poste et l’heure.
 
