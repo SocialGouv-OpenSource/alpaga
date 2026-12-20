@@ -57,6 +57,7 @@ import {
   sendTestNotification,
   setEmoticons,
   setLinkPreviews,
+  setSendTyping,
   setTestVersions,
   setNotifyMode,
   setRoomMentionIgnored,
@@ -1144,6 +1145,7 @@ export function AppearanceDialog() {
   const [choice, setChoice] = useState(themeChoice);
   const emoticons = useStore((s) => s.emoticons);
   const linkPreviews = useStore((s) => s.linkPreviews);
+  const sendTyping = useStore((s) => s.sendTyping);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1194,6 +1196,16 @@ export function AppearanceDialog() {
               <span className="choice-desc">
                 Quand vous écrivez un lien, Alpaga lit la page pour joindre son titre et sa description au message.
                 Les destinataires voient l’aperçu sans contacter le site. Coupés, Alpaga ne lit aucune page.
+              </span>
+            </span>
+          </label>
+          <label className={`choice${sendTyping ? " on" : ""}`}>
+            <input type="checkbox" checked={sendTyping} onChange={(e) => setSendTyping(e.target.checked)} />
+            <span>
+              <span className="choice-title">Signaler quand j’écris</span>
+              <span className="choice-desc">
+                Les membres du canal voient « … écrit… » pendant que vous écrivez, comme dans Tchap, mais pas ce que vous
+                écrivez. Coupé, Alpaga ne le signale plus ; vous voyez toujours qui écrit chez les autres.
               </span>
             </span>
           </label>
@@ -1914,9 +1926,7 @@ function updateLine(update: UpdateStatus): string {
     case "available":
       return `Alpaga ${update.version} est disponible.`;
     case "installing":
-      return update.percent === null
-        ? `Installation d’Alpaga ${update.version}…`
-        : `Installation d’Alpaga ${update.version}\u00a0: ${update.percent}\u00a0%`;
+      return `Installation d’Alpaga ${update.version}…`;
     case "failed":
       return `Échec de la mise à jour\u00a0: ${update.message}`;
   }
@@ -1931,6 +1941,10 @@ function AboutUpdates() {
     <div className="about-updates">
       <p className="about-update-status" role="status">
         {updateLine(update)}
+        {/* Le pourcentage se voit, sans être annoncé à chaque pas. */}
+        {update.kind === "installing" && update.percent !== null && (
+          <span aria-hidden="true">{` ${update.percent}\u00a0%`}</span>
+        )}
       </p>
       {canInstall ? (
         <button type="button" className="btn btn-primary" onClick={() => void installUpdate()}>

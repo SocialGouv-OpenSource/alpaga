@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 
 use matrix_sdk::{
     config::SyncSettings,
-    ruma::{event_id, events::room::message::RoomMessageEventContent},
+    deserialized_responses::TimelineEvent,
+    ruma::{event_id, events::room::message::RoomMessageEventContent, serde::Raw},
     test_utils::{
-        mocks::MatrixMockServer,
+        mocks::{MatrixMockServer, RoomContextResponseTemplate},
         wiremock::{
             Mock, ResponseTemplate,
             matchers::{method, path},
@@ -20,9 +21,11 @@ use matrix_sdk_ui::timeline::EventSendState;
 use serde_json::{Value, json};
 
 use super::{
+    MatrixService,
     compose::OutgoingMentions,
     session_tests::{Bench, open_for, user_id},
 };
+use crate::model::Focus;
 
 /// Le salon du faux serveur, déjà rejoint par l'utilisateur.
 pub(super) const ROOM: &str = "!salon-essai:localhost";
@@ -300,4 +303,64 @@ async fn envoi_apres_une_coupure() {
         assert!(Instant::now() < deadline, "message jamais parti après la coupure ({} envois reçus)", sent.len());
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// Un ancien message, hors de la synchronisation, tel que le serveur le donne
+/// avec son contexte (#614).
+fn old_message(id: &str, ts: u64, body: &str) -> TimelineEvent {
+    let json = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": ts,
+        "room_id": ROOM, "content": { "msgtype": "m.text", "body": body },
+    });
+    TimelineEvent::from_plaintext(Raw::from_json(serde_json::value::to_raw_value(&json).unwrap()))
+}
+
+/// Ids des messages de la timeline du canal, attendus jusqu'à `expected`.
+async fn wait_for_ids(bench: &Bench, expected: &[&str]) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let timeline = bench.service.timeline(ROOM, None).await.unwrap();
+        let shown: Vec<String> =
+            timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
+        if shown == expected {
+            return;
+        }
+        assert!(Instant::now() < deadline, "messages affichés : {shown:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Aller au message (#614) : le canal s'ouvre centré sur un ancien message,
+/// avec ce qui l'entoure, sans faire avancer la lecture ; puis il revient au
+/// direct.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn canal_ouvert_sur_un_ancien_message() {
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_room(&server).await;
+    let context = RoomContextResponseTemplate::new(old_message("$ancien", 2, "Le compte rendu"))
+        .events_before(vec![old_message("$avant", 1, "Avant")])
+        .events_after(vec![old_message("$apres", 3, "Après")])
+        .start("debut")
+        .end("fin");
+    server.mock_room_event_context().ok(context).mount().await;
+
+    bench.service.clone().timeline_focus(ROOM.into(), "$ancien".into()).await.unwrap();
+    wait_for_ids(&bench, &["$avant", "$ancien", "$apres"]).await;
+    let key = MatrixService::key(ROOM, None);
+    let timeline = bench.service.timeline(ROOM, None).await.unwrap();
+    assert_eq!(
+        bench.service.focus_of(&key, &timeline),
+        Some(Focus { event_id: "$ancien".into(), at_end: false }),
+        "le message visé est dit à l'interface"
+    );
+    // Lire autour d'un ancien message ne lit pas le canal.
+    bench.service.clone().mark_read(ROOM.into(), None).await.unwrap();
+    let receipts = server.server().received_requests().await.unwrap_or_default();
+    assert!(!receipts.iter().any(|request| request.url.path().contains("/receipt/")), "aucun accusé de lecture");
+
+    // « Aller aux messages récents » : le canal revient au direct.
+    bench.service.timeline_close(ROOM.into(), None).await;
+    bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+    wait_for_ids(&bench, &[MINE, THEIRS]).await;
+    assert!(!bench.service.is_focused(&key), "le canal n'est plus centré");
 }

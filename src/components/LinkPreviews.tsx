@@ -4,8 +4,8 @@
 // Un lien de la Suite numérique a déjà sa carte (`LinkCards`) : pas d’aperçu en double.
 
 import { useState } from "react";
-import { linkDestination, openExternal } from "../lib/links";
-import { previewSrc, removeComposerPreview, useStore } from "../lib/store";
+import { firstLink, linkDestination, openExternal } from "../lib/links";
+import { previewSrc, removeComposerPreview, restoreComposerPreview, useStore } from "../lib/store";
 import { suiteLink } from "../lib/suite";
 import type { LinkPreview } from "../lib/types";
 import { IconClose, IconExternal } from "./icons";
@@ -75,6 +75,26 @@ function PreviewImage({ src }: { src?: string }) {
  */
 export function ComposerPreview({ draftKey, onRemoved }: { draftKey: string; onRemoved: () => void }) {
   const preview = useStore((s) => s.composerPreviews[draftKey]);
+  // Aperçu retiré, dont le lien est encore dans le texte : on peut se raviser (#628).
+  const removed = useStore((s) => {
+    const gone = s.removedPreviews[draftKey];
+    return gone && firstLink(s.drafts[draftKey] ?? "") === gone.url ? gone : undefined;
+  });
+  if (!preview && removed)
+    return (
+      <div className="link-removed">
+        <button
+          type="button"
+          className="btn-link"
+          onClick={() => {
+            restoreComposerPreview(draftKey);
+            onRemoved();
+          }}
+        >
+          Remettre l’aperçu de {linkDestination(removed.url) ?? removed.url}
+        </button>
+      </div>
+    );
   if (!preview) return null;
   const site = linkDestination(preview.url) ?? preview.url;
   const title = preview.title ?? site;
@@ -96,7 +116,7 @@ export function ComposerPreview({ draftKey, onRemoved }: { draftKey: string; onR
           type="button"
           className="icon-btn"
           aria-label={`Retirer l’aperçu de ${site}`}
-          title="Retirer l’aperçu"
+          title="Retirer l’aperçu : il ne partira pas avec le message"
           onClick={() => {
             removeComposerPreview(draftKey);
             onRemoved();
