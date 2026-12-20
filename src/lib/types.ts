@@ -165,7 +165,29 @@ export type MessageKind =
   | "utd"
   | "redacted"
   | "membership"
+  | "poll"
   | "other";
+
+/** Sondage de Tchap ou d’Element (#627), avec ses votes : un par personne, le dernier. */
+export interface Poll {
+  question: string;
+  /** Votes visibles pendant le sondage ; sinon, seulement à la clôture. */
+  disclosed: boolean;
+  /** Réponses qu’on peut cocher : 1 pour un choix unique. */
+  maxSelections: number;
+  answers: PollAnswer[];
+  /** Personnes qui ont voté. */
+  voters: number;
+  ended: boolean;
+}
+
+export interface PollAnswer {
+  id: string;
+  text: string;
+  votes: number;
+  /** Choisie par l’utilisateur. */
+  mine: boolean;
+}
 
 /**
  * Pièce jointe d’une image, d’un fichier, d’une vidéo ou d’un son : ce que
@@ -218,6 +240,8 @@ export interface Message {
   readersCount: number;
   /** Message auquel celui-ci répond en le citant (#602) ; absent sinon. */
   replyTo?: ReplyTo;
+  /** Sondage (#627) ; absent pour un autre message. */
+  poll?: Poll;
 }
 
 /** Message cité par une réponse (#602), retrouvé par le moteur. */
@@ -476,6 +500,11 @@ export interface UpdateProgress {
   total: number | null;
 }
 
+/** « Ne pas déranger » (#645) : ni bannière ni son jusqu’à `until` (ms) ; null : sans fin. */
+export interface DoNotDisturb {
+  until: number | null;
+}
+
 /** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
 export interface UploadProgress {
   id: string;
@@ -537,6 +566,8 @@ export interface Backend {
     body: string,
     mentions?: OutgoingMentions | null,
     linkPreviews?: PagePreview[] | null,
+    /** Message cité (#603) : la réponse porte `m.in_reply_to`, comme dans Tchap. */
+    replyTo?: string | null,
   ): Promise<void>;
   /** Aperçu d’un lien écrit dans la zone de saisie (#16) : la page lue par le moteur. */
   linkPreview(url: string): Promise<PagePreview | null>;
@@ -551,6 +582,10 @@ export interface Backend {
   ): Promise<void>;
   /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
+  /** Transfère un message vers un autre canal ou une conversation (#616), tel quel. */
+  forwardMessage(roomId: string, threadRoot: string | null, eventId: string, toRoomId: string): Promise<void>;
+  /** Vote à un sondage (#627), ou change son vote : `answers` remplace le vote précédent. */
+  pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
   roomRights(roomId: string): Promise<RoomRights>;
   /**
    * Messages enregistrés du compte, des plus récents aux plus anciens : la liste
@@ -597,6 +632,10 @@ export interface Backend {
   roomSettings(roomId: string): Promise<RoomSettings>;
   updateRoomSettings(roomId: string, name: string, topic: string): Promise<void>;
   notificationPrefs(): Promise<NotificationPrefs>;
+  /** « Ne pas déranger » en cours sur cet appareil (#645), ou null. */
+  doNotDisturb(): Promise<DoNotDisturb | null>;
+  /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */
+  setDoNotDisturb(quiet: DoNotDisturb | null): Promise<DoNotDisturb | null>;
   setNotificationPrefs(prefs: NotificationPrefs): Promise<void>;
   testNotification(): Promise<void>;
   account(): Promise<Account>;

@@ -16,14 +16,18 @@ import { RichBody, type MessageLink } from "../lib/markdown";
 import { onMessageListKey, useMessageList } from "../lib/messagelist";
 import {
   askDelete,
+  askForward,
+  canForward,
   canDelete,
   canEdit,
+  canReply,
   copyMessageLink,
   copyMessageText,
   savedKey,
   setPinned,
   setState,
   startEdit,
+  startReply,
   tlKey,
   toggleSaved,
   useStore,
@@ -35,16 +39,19 @@ import { IS_MOBILE } from "../mobile/platform";
 import { MessageAttachment } from "./Attachments";
 import { Composer } from "./Composer";
 import { LinkPreviews } from "./LinkPreviews";
+import { PollCard } from "./Polls";
 import {
   IconArrowDown,
   IconBookmark,
   IconCopy,
   IconFile,
+  IconForward,
   IconLink,
   IconLock,
   IconMore,
   IconPen,
   IconPin,
+  IconQuoteReply,
   IconReply,
   IconSmile,
   IconTrash,
@@ -81,7 +88,7 @@ const cards = (links: MessageLink[]) => <LinkCards links={links} />;
 /** Messages qu’on peut épingler : du texte ou un fichier, pas un message supprimé ou illisible. */
 const PINNABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
 
-function MessageContent({ m }: { m: Message }) {
+function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string; threadRoot: string | null }) {
   // Sous le texte : les cartes de la Suite numérique, puis les aperçus joints par l’expéditeur (#16).
   const after = (links: MessageLink[]) => (
     <>
@@ -92,6 +99,9 @@ function MessageContent({ m }: { m: Message }) {
   // Vérifiée et avec la sauvegarde des clés (#551) : la clé de récupération n'apporterait rien.
   const verified = useStore((s) => s.session.kind !== "ready" || (s.session.verified && !s.session.keysMissing));
   switch (m.kind) {
+    case "poll":
+      if (m.poll) return <PollCard m={m} roomId={roomId} threadRoot={threadRoot} />;
+      return <RichBody body={m.body} html={null} after={after} />;
     case "utd":
       return (
         <div className="msg-notice">
@@ -174,7 +184,8 @@ function ReplyQuote({ reply }: { reply: ReplyTo }) {
       ) : (
         <span className="sr-only">{"En réponse à un message\u00a0: "}</span>
       )}
-      <span className="msg-reply-text">{isolated(text)}</span>
+      {/* « Recherche… » et « introuvable » : un état, pas un extrait du message cité. */}
+      <span className={`msg-reply-text${reply.state === "ready" ? "" : " msg-reply-state"}`}>{isolated(text)}</span>
     </blockquote>
   );
 }
@@ -222,7 +233,8 @@ function MessageMenu({
   const button = useRef<HTMLButtonElement>(null);
   /** Ouvert au clavier : le focus va sur la première entrée. */
   const byKeyboard = useRef(false);
-  const items = (editable ? 1 : 0) + (m.body ? 1 : 0) + (m.eventId ? 1 : 0) + (deletable ? 1 : 0);
+  const forwardable = canForward(m);
+  const items = (editable ? 1 : 0) + (m.body ? 1 : 0) + (m.eventId ? 1 : 0) + (forwardable ? 1 : 0) + (deletable ? 1 : 0);
   const height = items * 36 + (deletable ? 9 : 0) + 14;
 
   useEffect(() => {
@@ -291,6 +303,12 @@ function MessageMenu({
             >
               <IconLink />
               Copier le lien
+            </button>
+          )}
+          {forwardable && (
+            <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askForward(roomId, threadRoot, m))}>
+              <IconForward />
+              Transférer…
             </button>
           )}
           {deletable && (
@@ -449,7 +467,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         ) : (
           <div id={`${id}-text`}>
             {m.replyTo && <ReplyQuote reply={m.replyTo} />}
-            <MessageContent m={m} />
+            <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
           </div>
         )}
         {m.sendState && (
@@ -489,6 +507,17 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             <IconSmile />
           </ReactButton>
           <span className="acts-sep" aria-hidden="true" />
+          {canReply(m) && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Répondre en citant"
+              title="Répondre en citant, comme dans Tchap"
+              onClick={() => startReply(roomId, threadRoot, m)}
+            >
+              <IconQuoteReply />
+            </button>
+          )}
           {onOpenThread && (
             <button
               type="button"

@@ -9,6 +9,7 @@ import {
   IconBookmark,
   IconCheck,
   IconCopy,
+  IconForward,
   IconDownload,
   IconFolder,
   IconGrid,
@@ -16,6 +17,7 @@ import {
   IconMessage,
   IconPen,
   IconPlus,
+  IconQuoteReply,
   IconReply,
   IconSettings,
   IconSmile,
@@ -31,9 +33,12 @@ import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, plural, quotePreview } from "../lib/format";
 import {
   askDelete,
+  askForward,
+  canForward,
   canCreateChannels,
   canDelete,
   canEdit,
+  canReply,
   channelTitle,
   getState,
   isDirect,
@@ -57,6 +62,7 @@ import {
   setNotifyMode,
   setRoomMentionIgnored,
   startEdit,
+  startReply,
   toggleSaved,
   tlKey,
   useStore,
@@ -186,6 +192,13 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           </button>
         </div>
       )}
+      {canReply(m) && (
+        <Action
+          icon={<IconQuoteReply size={20} />}
+          label="Répondre en citant"
+          onClick={() => startReply(sheet.roomId, threadRoot, m)}
+        />
+      )}
       {canAct && !sheet.threadRoot && m.eventId && (
         <Action icon={<IconReply size={20} />} label="Répondre dans le fil" onClick={() => void openThread(sheet.roomId, m.eventId as string)} />
       )}
@@ -214,6 +227,9 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
             )
           }
         />
+      )}
+      {canForward(m) && (
+        <Action icon={<IconForward size={20} />} label="Transférer…" onClick={() => askForward(sheet.roomId, threadRoot, m)} />
       )}
       {canEdit(m) && (
         <Action icon={<IconPen size={20} />} label="Modifier" onClick={() => startEdit(sheet.roomId, threadRoot, m)} />

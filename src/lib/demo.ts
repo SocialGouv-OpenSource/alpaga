@@ -3,6 +3,7 @@
 import type {
   Account,
   Attachment,
+  DoNotDisturb,
   Backend,
   BackendEvents,
   BrowseItem,
@@ -494,6 +495,23 @@ function seedMessages(): Record<string, Message[]> {
         senderName: "سلمى بن علي",
         senderAvatar: null,
       },
+      // Un sondage comme ceux de Tchap (#627) : votes visibles, un seul choix.
+      {
+        ...message("c2", "ml", "11:20", "Pot de fin d’année : quel jour ?"),
+        kind: "poll",
+        poll: {
+          question: "Pot de fin d’année : quel jour ?",
+          disclosed: true,
+          maxSelections: 1,
+          answers: [
+            { id: "jeudi", text: "Jeudi 18", votes: 4, mine: false },
+            { id: "vendredi", text: "Vendredi 19", votes: 7, mine: false },
+            { id: "lundi", text: "Lundi 22", votes: 1, mine: false },
+          ],
+          voters: 12,
+          ended: false,
+        },
+      },
     ],
     "dm-ml": [message("d1", "ml", "10:20", "Tu as cinq minutes pour un point sur la migration ?")],
     "atlas-dev": [message("x1", "lp", "09:48", "Revue de code ouverte sur le module d’import. Qui peut regarder avant midi ?")],
@@ -590,6 +608,8 @@ export function createDemoBackend(): Backend {
   let saved: SavedMessage[] = [];
   const drafts = demoDrafts();
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true, badge: "all" };
+  // « Ne pas déranger » (#645), en mémoire.
+  let quiet: DoNotDisturb | null = null;
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
   let redList = false;
@@ -849,13 +869,26 @@ export function createDemoBackend(): Backend {
         };
         window.setTimeout(step, 120);
       }),
-    sendMessage: async (roomId, threadRoot, body, mentions) => {
+    sendMessage: async (roomId, threadRoot, body, mentions, _previews, replyTo) => {
+      // Réponse citée (#603) : le bloc de citation, comme le moteur le remplit (#602).
+      const quoted = replyTo ? findMessage(roomId, replyTo) : undefined;
       const sent: Message = {
         ...message(`me${++counter}`, "me", "00:00", mentions ? mentions.plain : body),
         // Avec des mentions, comme le moteur : le texte brut garde « @Nom », le HTML a les liens.
         html: mentions ? mentionHtml(body) : null,
         ts: Date.now(),
         highlighted: false,
+        ...(replyTo && {
+          replyTo: quoted
+            ? {
+                eventId: replyTo,
+                sender: quoted.sender,
+                senderName: quoted.senderName,
+                excerpt: quoted.body.split(/\s+/).join(" ").slice(0, 200),
+                state: "ready" as const,
+              }
+            : { eventId: replyTo, sender: null, senderName: null, excerpt: null, state: "missing" as const },
+        }),
       };
       if (threadRoot) (replies[threadRoot] ??= []).push(sent);
       else (messages[roomId] ??= []).push(sent);
@@ -895,6 +928,32 @@ export function createDemoBackend(): Backend {
         html: mentions ? mentionHtml(body) : null,
         edited: true,
       });
+      later(() => {
+        emitTimeline(roomId, null);
+        if (threadRoot) emitTimeline(roomId, threadRoot);
+      });
+    },
+    // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
+    forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
+      const source = findMessage(roomId, eventId);
+      if (!source) throw new Error("message introuvable");
+      const copy = message(`me${++counter}`, "me", "00:00", source.body);
+      const sent: Message = { ...copy, html: source.html, kind: source.kind, attachment: source.attachment, ts: Date.now(), highlighted: false };
+      if (copy.eventId && DEMO_FILES[eventId]) DEMO_FILES[copy.eventId] = DEMO_FILES[eventId];
+      if (copy.eventId && demoSent[eventId]) demoSent[copy.eventId] = demoSent[eventId];
+      (messages[toRoomId] ??= []).push(sent);
+      later(() => emitTimeline(toRoomId, null));
+    },
+    pollVote: async (roomId, threadRoot, pollId, answers) => {
+      const target = findMessage(roomId, pollId);
+      if (!target?.poll || target.poll.ended) throw new Error("sondage clos");
+      const voted = target.poll.answers.some((a) => a.mine);
+      const next = target.poll.answers.map((a) => {
+        const mine = answers.includes(a.id);
+        return { ...a, mine, votes: a.votes - (a.mine ? 1 : 0) + (mine ? 1 : 0) };
+      });
+      const voters = target.poll.voters + (voted ? 0 : 1) - (answers.length === 0 && voted ? 1 : 0);
+      target.poll = { ...target.poll, answers: next, voters };
       later(() => {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
@@ -1209,6 +1268,11 @@ export function createDemoBackend(): Backend {
       later(emitRooms);
     },
     notificationPrefs: async () => ({ ...notificationPrefs }),
+    doNotDisturb: async () => (quiet && (quiet.until === null || quiet.until > Date.now()) ? quiet : null),
+    setDoNotDisturb: async (next) => {
+      quiet = next;
+      return quiet;
+    },
     setNotificationPrefs: async (prefs) => {
       notificationPrefs = { ...prefs };
     },

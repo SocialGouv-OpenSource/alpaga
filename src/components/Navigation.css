@@ -58,10 +58,31 @@
   flex: 1;
 }
 .rail-me {
+  position: relative;
   border: none;
   padding: 0;
   background: none;
   border-radius: 50%;
+}
+/* « Ne pas déranger » (#645) : une cloche barrée sur l'avatar du compte. */
+.rail-me-quiet {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--rail, var(--side));
+  background: var(--surface);
+  color: var(--text);
+}
+.menu-head-quiet {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
 }
 
 /* Barre latérale */

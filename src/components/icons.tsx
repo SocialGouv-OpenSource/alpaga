@@ -110,6 +110,19 @@ export const IconReply = ({ size }: P) => (
     <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
   </Icon>
 );
+/** Transférer un message (#616) : la flèche de la réponse, dans l’autre sens. */
+export const IconForward = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="m15 14 5-5-5-5" />
+    <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+  </Icon>
+);
+/** Sondage (#627) : trois barres de résultats. */
+export const IconPoll = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M5 20v-6M12 20V5M19 20v-9M3 20h18" />
+  </Icon>
+);
 export const IconCode = ({ size }: P) => (
   <Icon size={size}>
     <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />
@@ -194,6 +207,14 @@ export const IconLink = ({ size }: P) => (
 export const IconQuote = ({ size }: P) => (
   <Icon size={size}>
     <path d="M17 6H3M21 12H8M21 18H8M3 12v6" />
+  </Icon>
+);
+
+/** Répondre en citant (#603) : des guillemets, distincts de la citation de mise en forme et de la flèche des fils. */
+export const IconQuoteReply = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M10 9a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0c0 4-2 7-5 8" />
+    <path d="M19 9a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0c0 4-2 7-5 8" />
   </Icon>
 );
 

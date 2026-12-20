@@ -5,7 +5,7 @@ import { takeCameraPhotos } from "../mobile/camera";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
-import { errorText, fold, frenchList, needsIsolation, stripReplyFallback } from "./format";
+import { errorText, fold, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
@@ -17,6 +17,7 @@ import type {
   Backend,
   BrowseItem,
   Channel,
+  DoNotDisturb,
   Member,
   MemberRole,
   Members,
@@ -98,6 +99,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
+  | "forward-message"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
   /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
@@ -106,10 +109,20 @@ export type Modal =
   | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
   | "about"
+  /** « Ne pas déranger » (#645) : la durée. */
+  | "do-not-disturb"
   /** Image en grand : l’image du message `viewing`. */
   | "viewer";
 
 /** Message en cours de modification dans une zone de saisie. */
+/** Message auquel la zone de saisie répond en le citant (#603). */
+export interface Replying {
+  eventId: string;
+  senderName: string;
+  /** Début du message cité, comme le bloc de citation de la réponse le montrera. */
+  excerpt: string;
+}
+
 export interface Editing {
   roomId: string;
   threadRoot: string | null;
@@ -131,6 +144,21 @@ export interface Mentionable {
 }
 
 /** Message à supprimer, en attente de confirmation. */
+/** Message à transférer (#616), avec ce que la fenêtre en montre. */
+export interface Forwarding {
+  roomId: string;
+  threadRoot: string | null;
+  eventId: string;
+  sender: string;
+  senderName: string;
+  senderAvatar: string | null;
+  ts: number;
+  /** Texte montré : le message, ou le nom de sa pièce jointe. */
+  body: string;
+  /** Pièce jointe d’un canal chiffré : sa clé part avec elle, seulement vers un canal chiffré. */
+  encryptedFile: boolean;
+}
+
 export interface Deleting {
   roomId: string;
   threadRoot: string | null;
@@ -203,7 +231,10 @@ export interface State {
   drafts: Record<string, string>;
   /** Modification en cours, par zone de saisie (clé de timeline). Hors des brouillons : elle ne survit pas à un redémarrage. */
   editing: Record<string, Editing>;
+  /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
+  replying: Record<string, Replying>;
   deleting: Deleting | null;
+  forwarding: Forwarding | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
@@ -226,6 +257,8 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** « Ne pas déranger » en cours sur cet appareil (#645) : ni bannière ni son. */
+  doNotDisturb: DoNotDisturb | null;
   /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563) : un bandeau le dit. */
   syncDown: boolean;
   /** Phrase dite aux lecteurs d’écran sans rien afficher : voir `announce`. */
@@ -418,7 +451,9 @@ let state: State = {
   collapsed: backend.mode === "tauri" ? load(COLLAPSED_KEY, {}) : {},
   drafts: {},
   editing: {},
+  replying: {},
   deleting: null,
+  forwarding: null,
   viewing: null,
   downloaded: {},
   composerFiles: {},
@@ -433,6 +468,7 @@ let state: State = {
   membersVersion: 0,
   toast: null,
   syncDown: false,
+  doNotDisturb: null,
   spoken: null,
   search: NO_FILTERS,
   searchAsked: 0,
@@ -844,6 +880,7 @@ export function onSession(session: SessionState) {
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
+  if (session.kind === "ready") loadDoNotDisturb();
   if (session.kind === "loggedOut") {
     forgetAccount();
     // Ce que l'interface garde sur le disque pour le compte : sections repliées,
@@ -884,7 +921,9 @@ function emptyAccount(): Partial<State> {
     collapsed: {},
     drafts: {},
     editing: {},
+    replying: {},
     deleting: null,
+    forwarding: null,
     viewing: null,
     downloaded: {},
     composerFiles: {},
@@ -1518,15 +1557,56 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   if (files) await sendComposerFiles(key, roomId, threadRoot);
   if (!text) return;
   const { markdown, mentions } = withMentions(text, refs);
+  // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
+  const reply = state.replying[key];
+  if (reply) cancelReply(key);
   try {
-    await backend.sendMessage(roomId, threadRoot, markdown, mentions, previews);
+    await backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null);
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
     setDraft(key, text);
     setMentionRefs(key, refs);
+    if (reply) setState((s) => ({ replying: { ...s.replying, [key]: reply } }));
     notify(`Message non envoyé : ${errorText(e)}`);
   }
+}
+
+// ---------------------------------------------------------------- répondre en citant (#603)
+
+/** Messages auxquels on peut répondre en citant : envoyés, et ni supprimés ni illisibles. */
+const REPLYABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
+
+export const canReply = (m: Message) => Boolean(m.eventId) && !m.sendState && REPLYABLE.has(m.kind);
+
+/** Début du message cité, comme le moteur l’écrit dans le bloc de citation (#602). */
+function replyExcerpt(m: Message): string {
+  if (m.kind === "image") return "Image";
+  if (m.kind === "video") return "Vidéo";
+  if (m.kind === "audio") return "Message audio";
+  if (m.kind === "file") return m.attachment?.name ?? m.body;
+  return quotePreview(m.body).replace(/\s+/g, " ");
+}
+
+/** « Répondre en citant » : la zone de saisie du canal ou du fil répond à `m`, et prend le focus. */
+export function startReply(roomId: string, threadRoot: string | null, m: Message) {
+  if (!canReply(m)) return;
+  const key = tlKey(roomId, threadRoot);
+  const reply: Replying = { eventId: m.eventId!, senderName: m.senderName, excerpt: replyExcerpt(m) };
+  setState((s) => ({ replying: { ...s.replying, [key]: reply } }));
+  window.setTimeout(() =>
+    document.querySelector<HTMLTextAreaElement>(`.composer[data-draft="${CSS.escape(key)}"] textarea`)?.focus(),
+  );
+}
+
+/** Le bouton ✕ du bandeau « En réponse à », ou Échap dans la zone de saisie. */
+export function cancelReply(key: string) {
+  setState((s) => {
+    if (!s.replying[key]) return {};
+    const replying = { ...s.replying };
+    delete replying[key];
+    return { replying };
+  });
 }
 
 // ---------------------------------------------------------------- fichiers joints (#146)
@@ -1870,6 +1950,43 @@ export async function saveEdit(key: string) {
   }
 }
 
+const FORWARDABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
+
+/** Un message déjà parti, avec un contenu qu’on peut renvoyer (#616). */
+export const canForward = (m: Message) => !!m.eventId && !m.sendState && FORWARDABLE.has(m.kind);
+
+export function askForward(roomId: string, threadRoot: string | null, m: Message) {
+  if (!m.eventId) return;
+  const encrypted = state.channels.find((c) => c.id === roomId)?.encrypted ?? true;
+  const forwarding: Forwarding = {
+    roomId,
+    threadRoot,
+    eventId: m.eventId,
+    sender: m.sender,
+    senderName: m.senderName,
+    senderAvatar: m.senderAvatar,
+    ts: m.ts,
+    body: stripReplyFallback(m.body) || m.attachment?.name || "",
+    encryptedFile: !!m.attachment && encrypted,
+  };
+  setState({ forwarding, modal: "forward-message", modalRoom: roomId });
+}
+
+/** Transfère le message choisi vers `toRoomId` (#616) ; rend l’erreur à afficher, ou null. */
+export async function forwardTo(toRoomId: string): Promise<string | null> {
+  const target = state.forwarding;
+  if (!target) return null;
+  try {
+    await backend.forwardMessage(target.roomId, target.threadRoot, target.eventId, toRoomId);
+  } catch (e) {
+    return errorText(e);
+  }
+  setState({ forwarding: null, modal: null, modalRoom: null });
+  const to = state.channels.find((c) => c.id === toRoomId);
+  notify(!to ? "Message transféré." : isDirect(to) ? `Message transféré à ${to.name}.` : `Message transféré dans ${channelTitle(to)}.`);
+  return null;
+}
+
 export function askDelete(roomId: string, threadRoot: string | null, m: Message) {
   if (!m.eventId) return;
   const deleting: Deleting = {
@@ -1922,6 +2039,12 @@ export function loadOlder(roomId: string, threadRoot: string | null): Promise<vo
 
 const strip = (key: string) => key.replace(/️/g, "");
 
+/** Vote à un sondage (#627) ; un nouveau choix remplace le précédent, comme dans Tchap. */
+export function votePoll(roomId: string, threadRoot: string | null, message: Message, answers: string[]) {
+  if (!message.eventId || !message.poll || message.poll.ended) return;
+  void backend.pollVote(roomId, threadRoot, message.eventId, answers).catch((e) => notify(errorText(e)));
+}
+
 export function react(roomId: string, threadRoot: string | null, message: Message, key = "👍") {
   if (!message.eventId) return;
   // Réutilise la variante déjà présente (avec ou sans sélecteur de variante).
@@ -1959,6 +2082,51 @@ export function removeSaved(key: string) {
 }
 
 /** Lit la liste de la session ouverte, une fois ; après un échec, nouvel essai au prochain changement d’état. */
+// ---------------------------------------------------------------- ne pas déranger (#645)
+
+let doNotDisturbEnd: number | undefined;
+
+/** « Ne pas déranger » en cours ; à son heure de fin, la marque s’efface d’elle-même. */
+function showDoNotDisturb(quiet: DoNotDisturb | null) {
+  window.clearTimeout(doNotDisturbEnd);
+  setState({ doNotDisturb: quiet });
+  if (quiet?.until != null) {
+    // setTimeout ne va pas au-delà de 24 jours : on revérifie alors.
+    const wait = Math.min(Math.max(0, quiet.until - Date.now()), 2 ** 31 - 1);
+    doNotDisturbEnd = window.setTimeout(() => void loadDoNotDisturb(), wait);
+  }
+}
+
+function loadDoNotDisturb() {
+  const target = backend;
+  return Promise.resolve()
+    .then(() => target.doNotDisturb())
+    .then(
+      (quiet) => {
+        if (target === backend) showDoNotDisturb(quiet);
+      },
+      (e) => console.warn("«\u00a0Ne pas déranger\u00a0» indisponible\u00a0:", errorText(e)),
+    );
+}
+
+/** « Ne pas déranger » jusqu’à `until` (ms), ou sans fin (null). */
+export async function startDoNotDisturb(until: number | null) {
+  try {
+    showDoNotDisturb(await backend.setDoNotDisturb({ until }));
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+/** Arrête « Ne pas déranger » : les bannières et les sons reviennent. */
+export async function stopDoNotDisturb() {
+  try {
+    showDoNotDisturb(await backend.setDoNotDisturb(null));
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
 function loadSaved() {
   if (savedLoad !== "idle") return;
   savedLoad = "loading";

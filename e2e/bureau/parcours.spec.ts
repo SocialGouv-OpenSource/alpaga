@@ -28,6 +28,36 @@ test("ouvrir une équipe et un canal, puis envoyer un message", async ({ page, d
   await expect(page.getByRole("log", { name: "Messages qui arrivent" })).not.toContainText("Je regarde la revue");
 });
 
+test("répondre en citant un message, comme dans Tchap (#603)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const message = derniereLigne(page);
+  const saisie = page.getByRole("textbox", { name: /^Message dans / });
+  // L'action est dans la barre du survol, à côté de « Répondre dans le fil » : on y va au clavier.
+  await message.getByRole("button", { name: "Répondre en citant" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(saisie).toBeFocused();
+  const contexte = page.getByRole("main").locator(".composer-context");
+  await expect(contexte).toContainText("En réponse à");
+
+  // Échap annule la réponse, sans effacer ce qui est écrit.
+  await page.keyboard.type("Brouillon");
+  await page.keyboard.press("Escape");
+  await expect(contexte).toBeHidden();
+  await expect(saisie).toHaveValue("Brouillon");
+  await saisie.fill("");
+
+  await message.getByRole("button", { name: "Répondre en citant" }).focus();
+  await page.keyboard.press("Enter");
+  const auteur = ((await contexte.locator("strong").textContent()) ?? "").replace("En réponse à", "").trim();
+  await page.keyboard.type("Oui, je m’en occupe.");
+  await page.keyboard.press("Enter");
+  await expect(contexte).toBeHidden();
+  const reponse = derniereLigne(page);
+  await expect(reponse).toContainText("Oui, je m’en occupe.");
+  // Le message cité, au-dessus de la réponse (#602).
+  await expect(reponse.locator(".msg-reply")).toContainText(auteur);
+});
+
 test("répondre dans un fil, puis le retrouver dans « Mes fils »", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const message = derniereLigne(page);
@@ -293,4 +323,22 @@ test("fichiers joints : joindre, retirer, envoyer avant le texte, refuser", asyn
     });
     await expect(fichiers.getByRole("listitem").last()).toContainText("capture.png");
   }
+});
+
+test("« Ne pas déranger » pendant une heure, puis l'arrêter (#645)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const compte = page.getByRole("button", { name: /^Mon compte/ });
+  await compte.click();
+  await page.getByRole("menuitem", { name: "Ne pas déranger…" }).click();
+  const fenetre = page.getByRole("dialog", { name: "Ne pas déranger" });
+  await fenetre.getByRole("button", { name: "1 heure" }).click();
+  await expect(fenetre).toBeHidden();
+  // La marque sur l'avatar, et l'heure de fin dans le nom du bouton.
+  await expect(compte).toHaveAccessibleName(/^Mon compte, ne pas déranger jusqu’à (demain )?\d\d:\d\d$/);
+  await expect(compte.locator(".rail-me-quiet")).toBeVisible();
+
+  await compte.click();
+  await page.getByRole("menuitem", { name: "Arrêter « Ne pas déranger »" }).click();
+  await expect(compte).toHaveAccessibleName("Mon compte");
+  await expect(compte.locator(".rail-me-quiet")).toHaveCount(0);
 });

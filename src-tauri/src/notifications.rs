@@ -131,6 +131,25 @@ struct Saved {
     /// quand leur salon est lu, même après un redémarrage d'Alpaga (#491).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     displayed: Vec<Displayed>,
+    /// « Ne pas déranger » (#645) : ni bannière ni son jusqu'à cette heure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    do_not_disturb: Option<DoNotDisturb>,
+}
+
+/// « Ne pas déranger » (#645), propre à l'appareil : les bannières et leurs sons
+/// se taisent ; les pastilles et la liste restent à jour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoNotDisturb {
+    /// Heure de fin, en millisecondes ; rien : jusqu'à ce qu'on l'arrête.
+    pub until: Option<u64>,
+}
+
+impl DoNotDisturb {
+    /// Encore en cours à `now` (ms).
+    fn active_at(&self, now: u64) -> bool {
+        self.until.is_none_or(|until| now < until)
+    }
 }
 
 /// Android : une notification de message affichée. Son numéro chez Android et
@@ -327,6 +346,25 @@ impl Alerts {
         self.saved.lock().unwrap().notifications
     }
 
+    /// « Ne pas déranger » en cours (#645), ou rien. Une fin passée l'efface.
+    pub fn do_not_disturb(&self) -> Option<DoNotDisturb> {
+        let mut saved = self.saved.lock().unwrap();
+        let current = saved.do_not_disturb.filter(|quiet| quiet.active_at(now_ms()));
+        if current.is_none() && saved.do_not_disturb.is_some() {
+            saved.do_not_disturb = None;
+            drop(saved);
+            self.save();
+        }
+        current
+    }
+
+    /// Active « Ne pas déranger », ou l'arrête (`None`). Rend ce qui est en cours.
+    pub fn set_do_not_disturb(&self, quiet: Option<DoNotDisturb>) -> Option<DoNotDisturb> {
+        self.saved.lock().unwrap().do_not_disturb = quiet;
+        self.save();
+        self.do_not_disturb()
+    }
+
     pub fn set_prefs(&self, prefs: NotificationPrefs) {
         self.saved.lock().unwrap().notifications = prefs;
         self.save();
@@ -478,7 +516,8 @@ impl Alerts {
     /// mots-clés, salons en sourdine…) : bannière ou simple pastille. Vrai si
     /// une bannière a été demandée au système.
     pub async fn on_notification(&self, notification: Notification, room: Room) -> bool {
-        if !self.prefs().enabled {
+        // « Ne pas déranger » (#645) : ni bannière ni son ; la pastille suit la liste.
+        if !self.prefs().enabled || self.do_not_disturb().is_some() {
             return false;
         }
         let room_id = room.room_id().to_string();
@@ -1054,6 +1093,23 @@ fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// « Ne pas déranger » (#645) : jusqu'à son heure de fin, ou sans fin.
+    #[test]
+    fn ne_pas_deranger_jusqu_a_son_heure() {
+        let until = DoNotDisturb { until: Some(1_000) };
+        assert!(until.active_at(999));
+        assert!(!until.active_at(1_000));
+        assert!(DoNotDisturb { until: None }.active_at(u64::MAX));
+        // Le réglage se relit tel qu'il a été écrit, et un fichier d'avant #645 n'en a pas.
+        let saved = Saved { do_not_disturb: Some(until), ..Saved::default() };
+        let json = serde_json::to_value(&saved).unwrap();
+        assert_eq!(json["doNotDisturb"], serde_json::json!({ "until": 1_000 }));
+        let back: Saved = serde_json::from_value(json).unwrap();
+        assert_eq!(back.do_not_disturb, Some(until));
+        let before: Saved = serde_json::from_value(serde_json::json!({ "closeHintShown": true })).unwrap();
+        assert_eq!(before.do_not_disturb, None);
+    }
     use crate::model::Channel;
 
     /// Un canal de la liste, avec ce qui compte pour la pastille.
