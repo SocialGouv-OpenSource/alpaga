@@ -1338,6 +1338,7 @@ html.mobile .m-sheet-picker .emoji-picker {
   background: var(--error-bg);
   color: var(--error-text);
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 /* Feuille d’un lien (#245) : son texte, le site où il mène, en grand, puis son adresse complète. */
 .m-sheet-link-text {
