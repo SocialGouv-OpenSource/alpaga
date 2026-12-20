@@ -6,7 +6,7 @@ import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, ty
 import { correctedCodeBefore, emojiCodeBefore, emojiQuery, keyboardEmojiForCode, rememberEmoji, type Emoji } from "../lib/emoji";
 import { emoticonBefore } from "../lib/emoticones";
 import { quotePreview } from "../lib/format";
-import { mentionLabel, mentionQuery } from "../lib/mentions";
+import { mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
 import {
   addMention,
   attachFiles,
@@ -36,6 +36,7 @@ import {
   IconSmile,
 } from "./icons";
 import { EmojiSuggestions, useEmojiOptions } from "./EmojiSuggestions";
+import { MentionMirror } from "./MentionMirror";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
 import { ComposerFiles } from "./Uploads";
 import { IS_MAC } from "./Navigation";
@@ -72,6 +73,9 @@ const backToComposer = (key: string) =>
 /** Téléphone (#369) : la mise en forme reste ouverte d'un message à l'autre, jusqu'à ce qu'on la ferme. */
 let formatOpen = false;
 
+/** Aucune mention : la même liste à chaque rendu. */
+const NO_MENTIONS: MentionRef[] = [];
+
 export function Composer({
   draftKey,
   label,
@@ -86,6 +90,8 @@ export function Composer({
   // Modification d'un de ses messages : sur place au bureau ; sur téléphone, dans la zone
   // du bas, où son texte prend la place du brouillon, qui attend.
   const editing = useStore((s) => (inPlace || IS_MOBILE ? s.editing[draftKey] : undefined));
+  /** Mentions choisies du brouillon, ou du message modifié : en étiquettes dans la zone (#552). */
+  const mentionRefs = useStore((s) => (editing ? editing.mentions : s.mentionRefs[draftKey]) ?? NO_MENTIONS);
   const value = editing ? editing.text : draft;
   const setValue = (next: string) => (editing ? setEditText(draftKey, next) : setDraft(draftKey, next));
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -658,6 +664,7 @@ export function Composer({
         </label>
         {/* L'étiquette est masquée et le texte indicatif s'efface à la saisie : le title
             reprend l'étiquette, au survol (RGAA 11.1.3). */}
+        <MentionMirror input={ref} text={value} refs={mentionRefs} />
         <textarea
           id={id}
           ref={ref}

@@ -974,6 +974,9 @@ export function cancelVerification() {
   if (running) void backend.verificationCancel().catch(() => {});
 }
 
+/** « Quitter Alpaga » (#557), depuis le menu du compte ou Ctrl+Q sous Windows et Linux. */
+export const quitApp = () => void backend.quit().catch(() => {});
+
 export async function logout() {
   if (state.mode === "demo") {
     if (isTauri()) {

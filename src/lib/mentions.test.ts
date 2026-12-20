@@ -1,7 +1,7 @@
 // Mention en cours de saisie dans la zone de saisie (#22, #504).
 
 import { describe, expect, it } from "vitest";
-import { mentionQuery } from "./mentions";
+import { mentionQuery, mentionRanges } from "./mentions";
 
 const at = (text: string) => mentionQuery(text, text.length);
 
@@ -25,5 +25,28 @@ describe("mentionQuery", () => {
     expect(at("@Marie Dupont !")).toBeNull();
     expect(at("@Marie Dupont :")).toBeNull();
     expect(at("@Marie, tu")).toBeNull();
+  });
+});
+
+describe("mentionRanges", () => {
+  const refs = [
+    { label: "@Marie Dupont", userId: "@marie:exemple" },
+    { label: "@Marie", userId: "@autre:exemple" },
+  ];
+
+  it("repère chaque mention choisie, la plus longue d’abord", () => {
+    const text = "Bonjour @Marie Dupont et @Marie !";
+    expect(mentionRanges(text, refs)).toEqual([
+      [8, 21],
+      [25, 31],
+    ]);
+  });
+
+  it("ni dans un mot plus long, ni dans le code", () => {
+    expect(mentionRanges("@Marie-Claire et `@Marie` puis @Marie", refs)).toEqual([[31, 37]]);
+  });
+
+  it("rien sans mention choisie", () => {
+    expect(mentionRanges("@Marie", [])).toEqual([]);
   });
 });

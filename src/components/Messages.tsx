@@ -1,7 +1,7 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { arrivedBelow, lastSeen } from "../lib/arrived";
+import { arrivedBelow, lastSeen, type Seen } from "../lib/arrived";
 import { captionOf } from "../lib/attachments";
 import {
   formatDay,
@@ -662,7 +662,7 @@ export function FollowScroller({
  * arrive juste avant que le défilement ne soit pris en compte compte quand même.
  */
 export function useArrivedBelow(items: Message[]) {
-  const [since, setSince] = useState<number | null>(null);
+  const [since, setSince] = useState<Seen | null>(null);
   const latest = useRef(items);
   latest.current = items;
   const seen = useRef(lastSeen(items));
