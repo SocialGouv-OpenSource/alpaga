@@ -986,6 +986,13 @@ export function createDemoBackend(): Backend {
         later(emitRooms);
       }
     },
+    setMarkedUnread: async (roomId, unread) => {
+      const target = channels.find((c) => c.id === roomId);
+      if (target) {
+        target.unread = unread;
+        later(emitRooms);
+      }
+    },
     leave: async (roomId) => {
       const index = channels.findIndex((c) => c.id === roomId);
       if (index >= 0) {

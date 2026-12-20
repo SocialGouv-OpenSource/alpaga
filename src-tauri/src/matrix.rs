@@ -2340,6 +2340,22 @@ impl MatrixService {
         found
     }
 
+    /// Marque un salon comme non lu, ou le rend lu, à la main (#498) : le
+    /// drapeau `m.marked_unread` du compte, que Tchap web et Element montrent
+    /// aussi. Un accusé ne peut pas reculer : c'est le salon entier qui est
+    /// marqué, pas un message.
+    pub async fn set_marked_unread(&self, room_id: String, unread: bool) -> Result<()> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        room.set_unread_flag(unread).await.context(if unread {
+            "impossible de marquer le canal comme non lu"
+        } else {
+            "impossible de marquer le canal comme lu"
+        })?;
+        self.rooms_refresh.notify_one();
+        Ok(())
+    }
+
     pub async fn leave(&self, room_id: String) -> Result<()> {
         let client = self.client().await?;
         let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
@@ -2928,6 +2944,10 @@ impl MatrixService {
                 None => timeline.mark_as_read(ReceiptType::Read).await,
             }
             .context("accusé de lecture")?;
+            // Salon marqué non lu à la main (#498) : le SDK n'enlève le drapeau
+            // que s'il envoie un accusé, et il n'en envoie pas pour un message
+            // déjà lu.
+            room.set_unread_flag(false).await.context("drapeau « non lu » du salon")?;
             return Ok(());
         };
         // Fil : l'accusé va à son dernier événement, la modification de la
@@ -2975,6 +2995,11 @@ impl MatrixService {
 
 /// La dernière position lue (m.fully_read) avance jusqu'au dernier message.
 async fn advance_read_marker(timeline: &Timeline) {
+    // Marqué non lu à la main (#498) : la position avancerait, et le SDK
+    // enlèverait le drapeau avec elle. Elle avancera à la prochaine lecture.
+    if timeline.room().is_marked_unread() {
+        return;
+    }
     if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
         tracing::warn!("dernière position lue non enregistrée : {e:#}");
     }

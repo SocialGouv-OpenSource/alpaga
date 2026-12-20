@@ -392,6 +392,12 @@ async fn set_red_list(service: Service<'_>, hidden: bool) -> Result<(), String> 
     service.set_red_list(hidden).await.map_err(fail)
 }
 
+/// Salon marqué non lu, ou rendu lu, à la main (#498).
+#[tauri::command]
+async fn set_marked_unread(service: Service<'_>, room_id: String, unread: bool) -> Result<(), String> {
+    service.set_marked_unread(room_id, unread).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn leave(service: Service<'_>, room_id: String) -> Result<(), String> {
     service.leave(room_id).await.map_err(fail)
@@ -635,6 +641,7 @@ pub fn run() {
             media_upload_limit,
             media_send,
             mark_read,
+            set_marked_unread,
             pin_link,
             set_pinned,
             browse,

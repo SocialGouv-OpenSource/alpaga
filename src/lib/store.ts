@@ -741,9 +741,28 @@ function onRooms(update: RoomsUpdate) {
   ensureSelection();
 }
 
+/**
+ * Canal marqué non lu à la main (#498) pendant qu’on y est : il ne redevient pas lu tout seul
+ * (message qui arrive, retour sur la fenêtre). En sortir lève la garde ; y revenir le lit.
+ */
+let heldUnread: string | null = null;
+
+/** « Marquer comme non lu » ou « Marquer comme lu », depuis le menu d’un canal (#498). */
+export async function setChannelUnread(roomId: string, unread: boolean) {
+  if (unread) heldUnread = roomId;
+  else if (heldUnread === roomId) heldUnread = null;
+  setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? { ...c, unread } : c)) }));
+  try {
+    await (unread ? backend.setMarkedUnread(roomId, true) : backend.markRead(roomId));
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
 const markTimers = new Map<string, number>();
 /** Accusé de lecture du canal (`threadRoot` nul) ou d'un de ses fils. */
 function markReadSoon(roomId: string, threadRoot: string | null = null) {
+  if (!threadRoot && roomId === heldUnread) return;
   const key = tlKey(roomId, threadRoot);
   window.clearTimeout(markTimers.get(key));
   markTimers.set(
@@ -1013,6 +1032,7 @@ export async function openChannel(roomId: string, byUser = false) {
   const channel = s.channels.find((c) => c.id === roomId);
   const teamId = channel && !inTeam(channel, s.teamId) ? (channel.teamIds[0] ?? OTHER_TEAM) : s.teamId;
   const previous = s.channelId;
+  if (heldUnread !== roomId) heldUnread = null;
   const staleThread = s.rhs?.kind === "thread" && s.rhs.roomId !== roomId ? s.rhs : null;
   if (staleThread) void backend.timelineClose(staleThread.roomId, staleThread.rootId).catch(() => {});
   setState((st) => ({
@@ -1040,7 +1060,7 @@ export async function openChannel(roomId: string, byUser = false) {
     setTimeline(key, { loading: false, error: errorText(e) });
   }
   void loadRights(roomId);
-  if (channel.unread || channel.mentions) void backend.markRead(roomId).catch(() => {});
+  if ((channel.unread || channel.mentions) && roomId !== heldUnread) void backend.markRead(roomId).catch(() => {});
 }
 
 export async function openThread(roomId: string, rootId: string) {
