@@ -30,6 +30,7 @@ const MAX_RESULTS: usize = 100;
 const MAX_VARIANTS: usize = 48;
 
 /// Cherche dans l'index de l'appareil, dans un salon ou partout. Rien hors du bureau.
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn search_messages(
     service: tauri::State<'_, Arc<MatrixService>>,
