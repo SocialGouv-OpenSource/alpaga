@@ -698,6 +698,18 @@ html.mobile .composer-wrap {
 html.keyboard .composer-wrap {
   padding-bottom: 8px;
 }
+/* Qui écrit (#605) : au téléphone, posé sur le bord du haut, au-dessus des messages. */
+html.mobile .typing-line {
+  bottom: 100%;
+  left: max(8px, var(--sal));
+  right: auto;
+  max-width: calc(100% - 16px);
+  padding: 2px 10px;
+  border: 1px solid var(--line-soft);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: var(--bg);
+}
 html.mobile .composer textarea {
   max-height: 140px;
 }

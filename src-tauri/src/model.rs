@@ -312,6 +312,14 @@ pub struct TimelineUpdate {
     pub read_marker: Option<String>,
 }
 
+/// Qui écrit dans un canal ouvert (#605), sans l'utilisateur : noms lisibles.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Typing {
+    pub room_id: String,
+    pub names: Vec<String>,
+}
+
 /// Messages épinglés d'un canal (visio du canal, signets).
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

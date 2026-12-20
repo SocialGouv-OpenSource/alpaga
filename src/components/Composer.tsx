@@ -2,7 +2,7 @@
 // Barre de mise en forme à la Mattermost : le texte reste du Markdown, que le
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { correctedCodeBefore, emojiCodeBefore, emojiQuery, keyboardEmojiForCode, rememberEmoji, type Emoji } from "../lib/emoji";
 import { emoticonBefore } from "../lib/emoticones";
 import { quotePreview } from "../lib/format";
@@ -14,9 +14,11 @@ import {
   editLast,
   loadMentionable,
   loadUploadLimit,
+  noteTyping,
   saveEdit,
   setDraft,
   setEditText,
+  stopTyping,
   useStore,
 } from "../lib/store";
 import { formatMib } from "../lib/uploads";
@@ -40,6 +42,7 @@ import { MentionMirror } from "./MentionMirror";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
 import { ComposerPreview } from "./LinkPreviews";
 import { ComposerFiles } from "./Uploads";
+import { isolated } from "./ui";
 import { IS_MAC } from "./Navigation";
 
 /** Le sélecteur d’emoji (#264) et sa liste ne sont chargés qu’à la première ouverture. */
@@ -94,6 +97,11 @@ export function Composer({
   /** Mentions choisies du brouillon, ou du message modifié : en étiquettes dans la zone (#552). */
   const mentionRefs = useStore((s) => (editing ? editing.mentions : s.mentionRefs[draftKey]) ?? NO_MENTIONS);
   const value = editing ? editing.text : draft;
+  // Zone de saisie d’un canal, hors fil et hors modification : elle dit aux autres qu’on écrit,
+  // et montre qui écrit (#605). `m.typing` vaut pour tout le salon, sans distinguer les fils.
+  const live = roomId && !threadRoot && !inPlace ? roomId : null;
+  const writers = useStore((s) => (live ? s.typing[live] : undefined));
+  useEffect(() => (live ? () => stopTyping(live) : undefined), [live]);
   const setValue = (next: string) => (editing ? setEditText(draftKey, next) : setDraft(draftKey, next));
   const ref = useRef<HTMLTextAreaElement>(null);
   /** Bouton « Insérer un emoji » : le focus y revient quand Échap ferme le sélecteur, au téléphone. */
@@ -481,6 +489,7 @@ export function Composer({
       void saveEdit(draftKey);
       if (inPlace) backToComposer(draftKey);
     } else {
+      if (live) stopTyping(live);
       onSend?.(text);
     }
   };
@@ -680,6 +689,7 @@ export function Composer({
           aria-activedescendant={suggesting ? mentionOptionId(shownList, active) : undefined}
           onChange={(e) => {
             setValue(e.target.value);
+            if (live && !editing) noteTyping(live, e.target.value);
             track(e.target);
             converted.current = null;
             if (retyping.current) return;
@@ -841,6 +851,29 @@ export function Composer({
           </div>
         )}
       </div>
+      {writers && writers.length > 0 && <TypingLine names={writers} />}
     </div>
   );
+}
+
+/**
+ * Qui écrit (#605), comme dans Mattermost : sous la zone de saisie, sans la déplacer. Pas une
+ * région annoncée : un lecteur d’écran la lirait à chaque frappe des autres.
+ */
+function TypingLine({ names }: { names: string[] }) {
+  const who: ReactNode =
+    names.length > 3 ? (
+      "Plusieurs personnes écrivent…"
+    ) : (
+      <>
+        {names.map((name, i) => (
+          <span key={i}>
+            {i > 0 && (i === names.length - 1 ? " et " : ", ")}
+            <strong>{isolated(name)}</strong>
+          </span>
+        ))}
+        {names.length === 1 ? " écrit…" : " écrivent…"}
+      </>
+    );
+  return <div className="typing-line">{who}</div>;
 }

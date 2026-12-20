@@ -433,6 +433,14 @@ export interface BackendEvents {
   uploadProgress(progress: UploadProgress): void;
   /** La synchronisation marche (`true`) ou est en panne (#563). */
   syncStatus(online: boolean): void;
+  /** Qui écrit dans un canal ouvert (#605), sans l’utilisateur. */
+  typing(update: TypingUpdate): void;
+}
+
+/** Noms lisibles des personnes qui écrivent dans un canal ouvert (#605). */
+export interface TypingUpdate {
+  roomId: string;
+  names: string[];
 }
 
 /** Fichier joint à envoyer, décrit pour le moteur. */
@@ -572,6 +580,8 @@ export interface Backend {
   browse(spaceId: string): Promise<BrowseItem[]>;
   join(roomId: string, via: string[]): Promise<void>;
   leave(roomId: string): Promise<void>;
+  /** Signale qu’on écrit dans le canal, ou qu’on a cessé (#605). */
+  typing(roomId: string, typing: boolean): Promise<void>;
   members(roomId: string): Promise<Members>;
   /** Annuaire Tchap (par nom) ou recherche par adresse e-mail. */
   searchPeople(term: string): Promise<Person[]>;

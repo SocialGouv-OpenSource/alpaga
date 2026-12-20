@@ -205,6 +205,17 @@ const SETTLE_PAUSE: Duration = Duration::from_millis(100);
 struct TimelineHandle {
     timeline: Arc<Timeline>,
     task: tauri::async_runtime::JoinHandle<()>,
+    /// Canal ouvert : qui y écrit (#605), suivi avec lui.
+    typing: Option<tauri::async_runtime::JoinHandle<()>>,
+}
+
+impl TimelineHandle {
+    fn abort(&self) {
+        self.task.abort();
+        if let Some(typing) = &self.typing {
+            typing.abort();
+        }
+    }
 }
 
 struct Active {
@@ -1199,7 +1210,7 @@ impl MatrixService {
                 task.abort();
             }
             for handle in active.timelines.values() {
-                handle.task.abort();
+                handle.abort();
             }
             active.sync.stop().await;
             if server_logout {
@@ -2519,7 +2530,9 @@ impl MatrixService {
                 .context("ouverture du canal")?,
         );
         let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), thread_root.clone()));
-        active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task });
+        // Qui écrit : `m.typing` vaut pour tout le salon, fils compris ; on le suit avec le canal.
+        let typing = thread_root.is_none().then(|| tauri::async_runtime::spawn(self.clone().typing_task(room.clone())));
+        active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task, typing });
         tauri::async_runtime::spawn(self.clone().load_names(timeline, thread_root.clone()));
         if thread_root.is_none() {
             // Abonnement au salon ouvert, comme dans Element X : la
@@ -2573,7 +2586,7 @@ impl MatrixService {
                 tauri::async_runtime::spawn(async move { advance_read_marker(&timeline).await });
             }
             for handle in [main, pins].into_iter().flatten() {
-                handle.task.abort();
+                handle.abort();
             }
             if thread_root.is_none()
                 && let Ok(id) = RoomId::parse(&room_id)
@@ -2584,6 +2597,35 @@ impl MatrixService {
         if thread_root.is_none() {
             self.thread_marks.lock().unwrap().remove(&room_id);
         }
+    }
+
+    /// Qui écrit dans le canal ouvert (#605) : les noms des autres, à chaque
+    /// `m.typing` de la synchronisation. Le SDK retire déjà l'utilisateur.
+    async fn typing_task(self: Arc<Self>, room: Room) {
+        let (_guard, mut changes) = room.subscribe_to_typing_notifications();
+        let room_id = room.room_id().to_string();
+        loop {
+            let users = match changes.recv().await {
+                Ok(users) => users,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            let mut names = Vec::with_capacity(users.len());
+            for user in &users {
+                let member = room.get_member_no_sync(user).await.ok().flatten();
+                names.push(person_name(member.as_ref().and_then(|m| m.display_name()), user.as_str()));
+            }
+            let _ = self.app.emit("typing", Typing { room_id: room_id.clone(), names });
+        }
+    }
+
+    /// Signale aux autres qu'on écrit, ou qu'on a cessé (#605). Le SDK espace
+    /// les envois et n'envoie la fin que si le début est parti.
+    pub async fn typing(&self, room_id: String, typing: bool) -> Result<()> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        room.typing_notice(typing).await.context("état de saisie")?;
+        Ok(())
     }
 
     /// Messages épinglés du salon (visio du canal, signets), suivis tant que
@@ -2605,7 +2647,7 @@ impl MatrixService {
             return;
         }
         let task = tauri::async_runtime::spawn(self.clone().pins_task(timeline.clone()));
-        active.timelines.insert(Self::pins_key(&room_id), TimelineHandle { timeline, task });
+        active.timelines.insert(Self::pins_key(&room_id), TimelineHandle { timeline, task, typing: None });
     }
 
     async fn pins_task(self: Arc<Self>, timeline: Arc<Timeline>) {
