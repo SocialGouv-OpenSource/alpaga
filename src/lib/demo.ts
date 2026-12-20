@@ -3,6 +3,7 @@
 import type {
   Account,
   Attachment,
+  DoNotDisturb,
   Backend,
   BackendEvents,
   BrowseItem,
@@ -607,6 +608,8 @@ export function createDemoBackend(): Backend {
   let saved: SavedMessage[] = [];
   const drafts = demoDrafts();
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true, badge: "all" };
+  // « Ne pas déranger » (#645), en mémoire.
+  let quiet: DoNotDisturb | null = null;
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
   let redList = false;
@@ -1256,6 +1259,11 @@ export function createDemoBackend(): Backend {
       later(emitRooms);
     },
     notificationPrefs: async () => ({ ...notificationPrefs }),
+    doNotDisturb: async () => (quiet && (quiet.until === null || quiet.until > Date.now()) ? quiet : null),
+    setDoNotDisturb: async (next) => {
+      quiet = next;
+      return quiet;
+    },
     setNotificationPrefs: async (prefs) => {
       notificationPrefs = { ...prefs };
     },

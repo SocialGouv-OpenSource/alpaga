@@ -68,6 +68,14 @@
   text-align: left;
 }
 
+/* « Ne pas déranger » (#645) : les durées, l'une sous l'autre. */
+.quiet-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 20px;
+}
+
 /* Fenêtres modales */
 .overlay {
   position: fixed;
