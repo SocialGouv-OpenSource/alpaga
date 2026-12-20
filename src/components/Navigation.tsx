@@ -1027,6 +1027,15 @@ export function Sidebar() {
       onClick: () => openPanel("saved"),
     },
     {
+      key: "drafts",
+      label: "Brouillons",
+      icon: <IconPen />,
+      count: 0,
+      unread: "",
+      active: s.rhs?.kind === "drafts",
+      onClick: () => openPanel("drafts"),
+    },
+    {
       key: "reminders",
       label: "Rappels",
       icon: <IconClock />,
