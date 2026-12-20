@@ -7,6 +7,7 @@ mod appearance;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
+mod browser;
 #[cfg(desktop)]
 mod icons;
 #[cfg(desktop)]
