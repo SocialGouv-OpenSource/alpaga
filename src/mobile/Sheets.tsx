@@ -12,6 +12,7 @@ import {
   IconDownload,
   IconFolder,
   IconGrid,
+  IconLogout,
   IconMessage,
   IconPen,
   IconPlus,
@@ -529,6 +530,14 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
           icon={<IconSettings size={20} />}
           label={isDirect(c) ? "Paramètres" : "Paramètres du canal"}
           onClick={() => openModal("settings", c.id)}
+        />
+      )}
+      {!c.invited && (
+        <Action
+          icon={<IconLogout size={20} />}
+          label={isDirect(c) ? "Quitter la conversation" : "Quitter le canal"}
+          danger
+          onClick={() => openModal("leave-channel", c.id)}
         />
       )}
     </>

@@ -163,6 +163,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - de modifier le nom et la description ;
   - de copier le lien du canal.
 - **Ranger un canal.** Vous pouvez le mettre en favori, en basse priorité, ou dans une de vos sections.
+- **Quitter un canal.** Choisissez « Quitter le canal… » dans le menu du canal, ou faites un clic droit sur son nom dans la liste (au téléphone, touchez le nom du canal). Alpaga vous dit d’abord comment y revenir : « Parcourir les canaux » pour un canal ouvert à l’équipe, une nouvelle invitation pour un canal sur invitation. Si vous en êtes le seul administrateur, il vous conseille de donner ce rôle à un autre membre avant de partir. Une conversation privée se quitte de la même façon.
 - **Liens Tchap.** Un lien vers un canal ou vers une personne s’ouvre directement dans Alpaga.
 
 ## Notifications

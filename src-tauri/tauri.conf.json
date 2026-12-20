@@ -48,9 +48,20 @@
     ],
     "macOS": {
       "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
     }
   },
   "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZEQ0UyNkMyOTIyQUMyMkEKUldRcXdpcVN3aWJPYmJIdGhnMUF4c3QvVGpub011Y1dGdTFaUi96V2diV2EvNDBLVHdhb09LWFEK",
+      "windows": {
+        "installMode": "passive"
+      }
+    },
     "deep-link": {
       "desktop": {
         "schemes": [

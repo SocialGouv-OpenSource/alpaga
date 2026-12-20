@@ -245,6 +245,28 @@ pub struct Message {
     pub readers: Vec<Reader>,
     /// Nombre total de ces lecteurs.
     pub readers_count: usize,
+    /// Message auquel celui-ci répond en le citant (#602), comme dans Tchap :
+    /// absent pour un message qui ne répond à rien.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<ReplyTo>,
+}
+
+/// Message cité par une réponse (#602). Les clients récents n'en recopient
+/// plus le texte dans la réponse : le moteur le retrouve, dans la timeline ou
+/// auprès du serveur.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplyTo {
+    pub event_id: String,
+    /// Auteur du message cité, une fois celui-ci trouvé.
+    pub sender: Option<String>,
+    pub sender_name: Option<String>,
+    /// Début du message cité, sur une ligne : son texte, ou ce qu'il est
+    /// (« Image », nom du fichier, « Message supprimé »…).
+    pub excerpt: Option<String>,
+    /// `loading` tant qu'on le cherche, `ready`, ou `missing` s'il est
+    /// introuvable (supprimé de l'historique, ou hors de portée).
+    pub state: &'static str,
 }
 
 /// Aperçu d'un lien du message, préparé par l'expéditeur (#16) : le

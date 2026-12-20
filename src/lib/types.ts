@@ -215,6 +215,19 @@ export interface Message {
   /** Lecteurs arrêtés sur ce message, les plus récents d’abord (les premiers seulement). */
   readers: Reader[];
   readersCount: number;
+  /** Message auquel celui-ci répond en le citant (#602) ; absent sinon. */
+  replyTo?: ReplyTo;
+}
+
+/** Message cité par une réponse (#602), retrouvé par le moteur. */
+export interface ReplyTo {
+  eventId: string;
+  sender: string | null;
+  senderName: string | null;
+  /** Début du message cité, sur une ligne : son texte, ou ce qu’il est (« Image », nom du fichier…). */
+  excerpt: string | null;
+  /** `loading` tant que le moteur le cherche, `missing` s’il est introuvable. */
+  state: "loading" | "ready" | "missing";
 }
 
 export interface TimelineUpdate {
@@ -440,6 +453,19 @@ export interface OutgoingFile {
 
 /** Issue d’un envoi : parti, ou retenu, sans rien envoyer, parce que le moteur n’a pas pu le nettoyer de sa position (#450). */
 export type SendOutcome = "sent" | "uncleaned";
+
+/** Version plus récente de l’app de bureau, trouvée par le moteur (#10). */
+export interface AvailableUpdate {
+  version: string;
+  /** Notes de version de `latest.json`, s’il y en a. */
+  notes: string | null;
+}
+
+/** Avancée du téléchargement d’une mise à jour, en octets. */
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
+}
 
 /** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
 export interface UploadProgress {

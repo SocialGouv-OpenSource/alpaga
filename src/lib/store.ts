@@ -9,7 +9,7 @@ import { errorText, fold, frenchList, needsIsolation, stripReplyFallback } from 
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
-import { createTauriBackend } from "./tauri";
+import { createTauriBackend, onUpdateProgress, updateCheck, updateInstall } from "./tauri";
 import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploads";
 import type {
   Account,
@@ -98,6 +98,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Quitter le canal `modalRoom` : confirmation (#604). */
+  | "leave-channel"
   /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
   | "mark-all-read"
   /** Photos ou vidéos que le moteur n’a pas pu nettoyer de leur position : les envoyer quand même ? (#450) */
@@ -255,7 +257,28 @@ export interface State {
   composerPreviews: Record<string, PagePreview>;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
+  /**
+   * « Recevoir les versions de test » (#10) : les pré-versions sont proposées aussi. Activé par
+   * défaut tant qu’aucune version n’est publiée aux agents.
+   */
+  testVersions: boolean;
+  /** Mise à jour de l’app de bureau (#10). */
+  update: UpdateStatus;
+  /** Version dont l’avis a été fermé (« Plus tard ») : il revient au prochain lancement. */
+  updateDismissed: string | null;
 }
+
+/** Où en est la mise à jour de l’app de bureau (#10). */
+export type UpdateStatus =
+  /** Rien de cherché encore, ou une vérification automatique sans réponse. */
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "current" }
+  | { kind: "available"; version: string; notes: string | null }
+  /** `percent` : inconnu tant que la taille de l’archive ne l’est pas. */
+  | { kind: "installing"; version: string; percent: number | null }
+  /** `version` : la mise à jour trouvée, qu’on peut réessayer d’installer. */
+  | { kind: "failed"; message: string; version: string | null };
 
 /** « Mes fils » (fils où l’on a participé, dans tous les salons) ou « Tous les fils ». */
 export type ThreadsFilter = "mine" | "all";
@@ -266,6 +289,7 @@ const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
+const TEST_VERSIONS_KEY = "alpaga.testVersions";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -410,6 +434,9 @@ let state: State = {
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
   composerPreviews: {},
   threadsRead: {},
+  testVersions: load<boolean>(TEST_VERSIONS_KEY, true) !== false,
+  update: { kind: "idle" },
+  updateDismissed: null,
 };
 
 const listeners = new Set<() => void>();
@@ -604,6 +631,77 @@ export function setEmoticons(emoticons: boolean) {
 export function setLinkPreviews(linkPreviews: boolean) {
   setState(linkPreviews ? { linkPreviews } : { linkPreviews, composerPreviews: {} });
   persist(LINK_PREVIEWS_KEY, linkPreviews);
+}
+
+// ------------------------------------------------------- mise à jour de l’app (#10)
+
+/** Après celle du lancement, une vérification toutes les 6 heures. */
+export const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
+let updateTimer: number | undefined;
+
+/** Bureau seulement (App.tsx). Dans un navigateur, la démo ne cherche rien. */
+export function startUpdateChecks() {
+  if (!isTauri() || updateTimer !== undefined) return;
+  void checkForUpdate();
+  updateTimer = window.setInterval(() => void checkForUpdate(), UPDATE_INTERVAL);
+}
+
+/**
+ * Cherche une version plus récente, sur le canal choisi. Une vérification automatique qui
+ * échoue (hors ligne, GitHub injoignable) ne dit rien ; celle demandée dans « À propos » le dit.
+ */
+export async function checkForUpdate(asked = false) {
+  if (state.update.kind === "installing" || state.update.kind === "checking") return;
+  if (asked) setState({ update: { kind: "checking" } });
+  try {
+    const found = await updateCheck(state.testVersions);
+    // Un clic « Installer » pendant la recherche : l’installation garde la main.
+    if (installing()) return;
+    setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
+  } catch (e) {
+    if (asked) setState({ update: { kind: "failed", message: errorText(e), version: null } });
+  }
+}
+
+const installing = () => state.update.kind === "installing";
+
+/** « Recevoir les versions de test » : le canal change, et la recherche repart. */
+export function setTestVersions(testVersions: boolean) {
+  setState({ testVersions });
+  persist(TEST_VERSIONS_KEY, testVersions);
+  void checkForUpdate();
+}
+
+/** « Plus tard » : l’avis de cette version se ferme jusqu’au prochain lancement. */
+export function dismissUpdate() {
+  const u = state.update;
+  const version = u.kind === "available" || u.kind === "failed" ? u.version : null;
+  if (version) setState({ updateDismissed: version });
+}
+
+/**
+ * « Installer et redémarrer » : seulement sur un clic, jamais pendant la saisie d’un message.
+ * Les brouillons sont rangés d’abord, pour les retrouver après le redémarrage.
+ */
+export async function installUpdate() {
+  const u = state.update;
+  const version = u.kind === "available" || u.kind === "failed" ? u.version : null;
+  if (!version) return;
+  setState({ update: { kind: "installing", version, percent: null } });
+  flushDrafts();
+  await draftWrites;
+  const stop = await onUpdateProgress(({ downloaded, total }) => {
+    if (state.update.kind !== "installing") return;
+    const percent = total ? Math.min(100, Math.floor((downloaded * 100) / total)) : null;
+    setState({ update: { ...state.update, percent } });
+  });
+  try {
+    await updateInstall();
+  } catch (e) {
+    setState({ update: { kind: "failed", message: errorText(e), version } });
+  } finally {
+    stop();
+  }
 }
 
 // ------------------------------------------------------- aperçus de liens (#16)
@@ -1927,6 +2025,40 @@ export async function declineInvite(roomId: string) {
   } catch (e) {
     notify(errorText(e));
   }
+}
+
+/**
+ * Vous êtes le seul administrateur du canal (#604) : en partant, personne ne pourra
+ * plus changer ses réglages. Faux en cas de doute : l’avertissement n’est qu’un conseil.
+ */
+export async function soleAdmin(roomId: string): Promise<boolean> {
+  const me = state.session.kind === "ready" ? state.session.userId : null;
+  try {
+    const { myRole, members } = await backend.members(roomId);
+    return myRole === "admin" && !members.some((m) => m.role === "admin" && !m.invited && m.userId !== me);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Quitte un canal rejoint, après confirmation (#604) ; rend l’erreur à afficher, ou null.
+ * Ouvert, il se ferme : le bureau passe au premier canal de l’équipe, le téléphone revient à la liste.
+ */
+export async function leaveChannel(roomId: string): Promise<string | null> {
+  try {
+    await backend.leave(roomId);
+  } catch (e) {
+    return errorText(e);
+  }
+  setState({ modal: null, modalRoom: null });
+  if (state.channelId === roomId) {
+    closeChannel();
+    const rest = state.channels.filter((c) => c.id !== roomId);
+    const next = autoOpen ? firstChannel(rest, state.teamId) : undefined;
+    if (next) void openChannel(next.id);
+  }
+  return null;
 }
 
 export const canCreateChannels = () => typeof backend.createChannel === "function";

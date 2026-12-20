@@ -93,6 +93,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Bureau : un canal de test au nom écrit en arabe, où le second compte écrit. La ligne « Début de #… », le titre de la fenêtre et la bannière restent dans l’ordre, et la date d’un résultat de recherche reste à droite du nom (#333, #334, #360).
 - [ ] Une plateforme : un message enregistré sur l’ordinateur apparaît dans « Enregistrés » sur le téléphone, et inversement (#26).
 - [ ] Qui a réagi : au survol d’une réaction (bureau) ou à l’appui long (téléphone), le second compte est nommé, et « vous » quand on a réagi aussi.
+- [ ] Quitter un canal (#604) : dans un canal de test sur invitation, « Quitter le canal… » (menu du canal ou clic droit ; au téléphone, feuille du canal) demande confirmation et dit qu’il faudra une invitation pour revenir. Seul administrateur du canal, l’avertissement le dit. Après « Quitter le canal », il sort de la liste, sur Tchap web aussi ; le bureau ouvre un autre canal, le téléphone revient à la liste. Annuler ou Échap ne change rien.
 
 ### Fils
 
