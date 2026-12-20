@@ -3349,6 +3349,10 @@ impl MatrixService {
         if question.is_empty() {
             return Err(anyhow!("Le sondage n'a pas de question."));
         }
+        // ruma accepte une seule réponse ; Tchap et Element en demandent deux.
+        if answers.len() < 2 {
+            return Err(anyhow!("Un sondage a de 2 à 20 réponses."));
+        }
         let choices: Vec<UnstablePollAnswer> = answers
             .iter()
             .enumerate()
