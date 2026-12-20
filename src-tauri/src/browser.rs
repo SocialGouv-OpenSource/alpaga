@@ -56,13 +56,25 @@ fn clean(name: &str, value: &str, appdir: &str) -> Var {
     if rest.is_empty() { Var::Removed } else { Var::Set(rest.join(":")) }
 }
 
+/// Dossier d'où lancer `xdg-open` (#539). Le lanceur de l'AppImage place
+/// Alpaga dans son dossier monté (`/tmp/.mount_…/usr`). Depuis ce dossier,
+/// sous WSL, l'appel à Windows (PowerShell, `wslview`) échoue, et la page de
+/// connexion ne s'ouvre pas. On lance donc depuis le dossier d'où l'AppImage a
+/// été lancée (`OWD`, posé par son lanceur), sinon depuis le dossier
+/// personnel, jamais depuis l'AppImage elle-même.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn launch_dir<'a>(owd: Option<&'a str>, home: Option<&'a str>, appdir: &str) -> Option<&'a str> {
+    let outside = |dir: &&str| !dir.is_empty() && *dir != appdir && !dir.starts_with(&format!("{appdir}/"));
+    owd.filter(outside).or(home.filter(outside))
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::process::{Command, Stdio};
 
     use anyhow::{Result, anyhow, bail};
 
-    use super::{Var, clean};
+    use super::{Var, clean, launch_dir};
 
     /// Les lanceurs du système, dans l'ordre du greffon opener.
     const LAUNCHERS: &[(&str, &[&str])] = &[("xdg-open", &[]), ("gio", &["open"])];
@@ -76,6 +88,12 @@ mod linux {
     fn command(program: &str, args: &[&str], url: &str, appdir: &str) -> Command {
         let mut command = Command::new(program);
         command.args(args).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let (owd, home) = (std::env::var("OWD").ok(), std::env::var("HOME").ok());
+        if let Some(dir) = launch_dir(owd.as_deref(), home.as_deref(), appdir)
+            && std::path::Path::new(dir).is_dir()
+        {
+            command.current_dir(dir);
+        }
         for (name, value) in std::env::vars_os() {
             let name = name.to_string_lossy().into_owned();
             match clean(&name, &value.to_string_lossy(), appdir) {
@@ -152,6 +170,19 @@ mod tests {
         for name in ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GDK_BACKEND"] {
             assert_eq!(clean(name, "x11", DIR), Var::Removed, "{name}");
         }
+    }
+
+    #[test]
+    fn xdg_open_part_du_dossier_de_lancement_jamais_de_l_appimage() {
+        let home = Some("/home/agent");
+        assert_eq!(launch_dir(Some("/home/agent/Téléchargements"), home, DIR), Some("/home/agent/Téléchargements"));
+        // Sans OWD, ou s'il est vide : le dossier personnel.
+        assert_eq!(launch_dir(None, home, DIR), home);
+        assert_eq!(launch_dir(Some(""), home, DIR), home);
+        // Lancée depuis l'AppImage montée : le dossier personnel.
+        assert_eq!(launch_dir(Some(&format!("{DIR}/usr")), home, DIR), home);
+        // Rien d'utilisable : le dossier courant, faute de mieux.
+        assert_eq!(launch_dir(None, None, DIR), None);
     }
 
     #[test]
