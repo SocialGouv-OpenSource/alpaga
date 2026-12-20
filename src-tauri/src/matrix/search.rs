@@ -1,0 +1,309 @@
+//! Recherche dans tout l'historique (#672) : un index local, chiffré, de tous
+//! les messages lus par l'appareil, et de ceux que la remontée de l'historique
+//! va chercher en tâche de fond (environ trois mois).
+//!
+//! L'index est celui du SDK, son option `experimental-search` : un index
+//! tantivy par salon, alimenté par le cache d'événements à mesure que les
+//! messages arrivent ou se déchiffrent, et chiffré sur le disque (AES-CTR et
+//! HMAC-SHA256, clé tirée de la phrase de passe de la session). Ce module est
+//! le seul à toucher cette API expérimentale.
+//!
+//! Bureau seulement pour l'instant (décision ALPAGA du 2026-12-20) : la
+//! compression de tantivy (`zstd-sys`) n'est pas vérifiée pour iOS et
+//! Android. Ailleurs, et dans la TUI, la recherche ne rend rien et
+//! l'interface garde la recherche dans les messages chargés.
+//!
+//! Les accents : l'index garde les mots en minuscules, avec leurs accents.
+//! La requête envoyée cherche donc chaque mot sous sa forme tapée, sans
+//! accents, et avec les accents les plus courants du français
+//! ([`accent_variants`]) ; l'interface vérifie ensuite chaque résultat comme
+//! elle le fait pour les messages chargés, sans accents ni majuscules.
+
+// Hors du bureau, seules la commande et la requête servent.
+#![cfg_attr(not(desktop), allow(dead_code))]
+
+use super::{Arc, MatrixService, Result, saved::SavedMessage};
+
+/// Résultats rendus au plus, les plus récents.
+const MAX_RESULTS: usize = 100;
+/// Variantes accentuées d'un mot, au plus : au-delà, la requête grossit pour rien.
+const MAX_VARIANTS: usize = 48;
+
+/// Cherche dans l'index de l'appareil, dans un salon ou partout. Rien hors du bureau.
+#[tauri::command]
+pub async fn search_messages(
+    service: tauri::State<'_, Arc<MatrixService>>,
+    text: String,
+    room_id: Option<String>,
+) -> Result<Vec<SavedMessage>, String> {
+    service.inner().clone().search_messages(text, room_id).await.map_err(crate::fail)
+}
+
+impl MatrixService {
+    pub async fn search_messages(self: Arc<Self>, text: String, room_id: Option<String>) -> Result<Vec<SavedMessage>> {
+        let Some(query) = tantivy_query(&text) else { return Ok(Vec::new()) };
+        #[cfg(desktop)]
+        let found = desktop::search(&self, &query, room_id.as_deref()).await;
+        #[cfg(not(desktop))]
+        let found: Result<Vec<SavedMessage>> = {
+            let _ = (&self, &query, room_id);
+            Ok(Vec::new())
+        };
+        found
+    }
+}
+
+/// La requête pour l'index : chaque mot obligatoire, sous toutes ses formes
+/// (`+(réunion reunion)`), chaque expression entre guillemets d'un seul tenant.
+/// Rien sans mot de deux lettres au moins.
+pub(super) fn tantivy_query(text: &str) -> Option<String> {
+    let mut clauses = Vec::new();
+    let mut rest = String::new();
+    // Les expressions entre guillemets, d'un seul tenant ; le reste, mot à mot.
+    for (i, part) in text.split('"').enumerate() {
+        if i % 2 == 1 {
+            let words = words(part);
+            if !words.is_empty() {
+                let exact = words.join(" ");
+                let plain = words.iter().map(|w| fold(w)).collect::<Vec<_>>().join(" ");
+                clauses.push(if plain == exact {
+                    format!("+\"{exact}\"")
+                } else {
+                    format!("+(\"{exact}\" \"{plain}\")")
+                });
+            }
+        } else {
+            rest.push(' ');
+            rest.push_str(part);
+        }
+    }
+    for word in words(&rest) {
+        if word.chars().count() < 2 {
+            continue;
+        }
+        let forms = accent_variants(&word);
+        clauses.push(format!("+({})", forms.join(" ")));
+    }
+    (!clauses.is_empty()).then(|| clauses.join(" "))
+}
+
+/// Les mots, en minuscules, sans ce que la syntaxe de tantivy lirait comme un
+/// opérateur (`+ - : ( ) * ~ ^ [ ] { } \ ! "`).
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’')
+        .flat_map(|w| w.split(['\'', '’']))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Sans accents : « réunion » devient « reunion ».
+fn fold(word: &str) -> String {
+    word.chars().map(|c| base(c).unwrap_or(c)).collect()
+}
+
+/// La lettre sans accent, pour les lettres accentuées du français.
+fn base(c: char) -> Option<char> {
+    Some(match c {
+        'à' | 'â' | 'ä' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'î' | 'ï' => 'i',
+        'ô' | 'ö' => 'o',
+        'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        'ÿ' => 'y',
+        _ => return None,
+    })
+}
+
+/// Les accents possibles sur une lettre, en français, les plus courants d'abord.
+fn accents(c: char) -> &'static [char] {
+    match c {
+        'e' => &['é', 'è', 'ê', 'ë'],
+        'a' => &['à', 'â'],
+        'i' => &['î', 'ï'],
+        'o' => &['ô'],
+        'u' => &['ù', 'û'],
+        'c' => &['ç'],
+        _ => &[],
+    }
+}
+
+/// Le mot tel que tapé, sans accents, puis avec les accents possibles sur ses
+/// lettres, `MAX_VARIANTS` formes au plus : « reunion » trouve aussi
+/// « réunion », « réunion » trouve aussi « reunion ».
+pub(super) fn accent_variants(word: &str) -> Vec<String> {
+    let plain = fold(word);
+    let mut forms = vec![word.to_owned()];
+    if plain != word {
+        forms.push(plain.clone());
+    }
+    let mut current = vec![String::new()];
+    for c in plain.chars() {
+        let mut next = Vec::new();
+        for prefix in &current {
+            next.push(format!("{prefix}{c}"));
+            for &accented in accents(c) {
+                if next.len() >= MAX_VARIANTS {
+                    break;
+                }
+                next.push(format!("{prefix}{accented}"));
+            }
+        }
+        next.truncate(MAX_VARIANTS);
+        current = next;
+    }
+    for form in current {
+        if !forms.contains(&form) {
+            forms.push(form);
+        }
+    }
+    forms
+}
+
+#[cfg(desktop)]
+mod desktop {
+    use std::path::Path;
+
+    use anyhow::Context;
+    use futures_util::StreamExt;
+    use matrix_sdk::{
+        Client, deserialized_responses::TimelineEvent, event_cache::SearchBackfillStrategy,
+        search_index::SearchIndexStoreKind,
+    };
+    use serde_json::Value;
+    use sha2::{Digest, Sha256};
+
+    use super::{MAX_RESULTS, MatrixService, Result, SavedMessage};
+    use crate::matrix::threads;
+
+    /// L'index chiffré, dans le dossier de la base de la session : il part avec
+    /// elle à la déconnexion. Sa clé, de haute entropie, est tirée de la phrase de
+    /// passe de la session (trousseau), qui ne sert pas telle quelle.
+    pub fn index_store(store_dir: &Path, passphrase: &str) -> SearchIndexStoreKind {
+        let key = hex(&Sha256::digest(format!("alpaga-recherche:{passphrase}").as_bytes()));
+        SearchIndexStoreKind::EncryptedDirectory(store_dir.join("recherche"), key)
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// La remontée de l'historique pour l'index : environ trois mois de chaque
+    /// salon, en priorité la plus basse, une seconde entre deux salons. Pas
+    /// dans les essais (`start`).
+    #[cfg_attr(test, allow(dead_code))]
+    pub async fn backfill(client: Client) {
+        tracing::info!("recherche : remontée de l'historique commencée");
+        client.event_cache().run_search_backfill(SearchBackfillStrategy::Foreground).await;
+        tracing::info!("recherche : remontée de l'historique finie");
+    }
+
+    pub async fn search(service: &MatrixService, query: &str, room_id: Option<&str>) -> Result<Vec<SavedMessage>> {
+        let client = service.client().await?;
+        let mut found = Vec::new();
+        match room_id {
+            Some(room_id) => {
+                let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(room_id)?).context("salon introuvable")?;
+                let mut pages = Box::pin(room.search_messages_events(query.to_owned()));
+                while let Some(page) = pages.next().await {
+                    for event in page.context("recherche dans l'index")? {
+                        if let Some(hit) = hit(service, &room, &event).await {
+                            found.push(hit);
+                        }
+                    }
+                    if found.len() >= MAX_RESULTS {
+                        break;
+                    }
+                }
+            }
+            None => {
+                let mut pages = Box::pin(client.search_messages(query.to_owned()).build_events());
+                while let Some(page) = pages.next().await {
+                    for (room_id, event) in page.context("recherche dans l'index")? {
+                        let Some(room) = client.get_room(&room_id) else { continue };
+                        if let Some(hit) = hit(service, &room, &event).await {
+                            found.push(hit);
+                        }
+                    }
+                    if found.len() >= MAX_RESULTS {
+                        break;
+                    }
+                }
+            }
+        }
+        found.truncate(MAX_RESULTS);
+        Ok(found)
+    }
+
+    /// Un résultat tel que l'interface le montre ; rien pour un message illisible ou supprimé.
+    async fn hit(service: &MatrixService, room: &matrix_sdk::Room, event: &TimelineEvent) -> Option<SavedMessage> {
+        let event_id = event.event_id()?;
+        let sender = event.sender()?;
+        let (kind, body) = threads::root_content(event.raw());
+        if matches!(kind, "utd" | "redacted" | "other") {
+            return None;
+        }
+        let relation = event
+            .raw()
+            .get_field::<Value>("content")
+            .ok()
+            .flatten()
+            .map(|c| c["m.relates_to"].clone())
+            .unwrap_or_default();
+        let thread_root =
+            (relation["rel_type"] == "m.thread").then(|| relation["event_id"].as_str().map(str::to_owned)).flatten();
+        let (sender_name, sender_avatar) = service.person(room, &sender).await;
+        Some(SavedMessage {
+            key: event_id.to_string(),
+            room_id: room.room_id().to_string(),
+            thread_root,
+            sender: sender.to_string(),
+            sender_name,
+            sender_avatar,
+            body,
+            ts: event.timestamp().map_or(0, |ts| u64::from(ts.0)),
+        })
+    }
+}
+
+#[cfg(desktop)]
+#[cfg_attr(test, allow(unused_imports))]
+pub(super) use desktop::{backfill, index_store};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chaque_mot_est_obligatoire_sous_toutes_ses_formes() {
+        let query = tantivy_query("Réunion lundi").unwrap();
+        assert!(query.starts_with("+(réunion reunion "), "{query}");
+        assert!(query.contains(" +(lundi "), "{query}");
+        assert!(tantivy_query("a").is_none(), "un mot d'une lettre ne cherche rien");
+        assert!(tantivy_query("  ").is_none());
+    }
+
+    #[test]
+    fn un_mot_sans_accents_trouve_ses_formes_accentuees() {
+        let forms = accent_variants("reunion");
+        assert_eq!(forms[0], "reunion");
+        assert!(forms.contains(&"réunion".to_owned()), "{forms:?}");
+        assert!(forms.len() <= MAX_VARIANTS + 2);
+        let forms = accent_variants("français");
+        assert_eq!(&forms[..2], ["français", "francais"]);
+        assert_eq!(accent_variants("xyz"), ["xyz"]);
+    }
+
+    #[test]
+    fn une_expression_entre_guillemets_reste_d_un_seul_tenant() {
+        assert_eq!(tantivy_query("\"compte rendu\"").unwrap(), "+\"compte rendu\"");
+        assert_eq!(tantivy_query("\"Écrit là\"").unwrap(), "+(\"écrit là\" \"ecrit la\")");
+    }
+
+    #[test]
+    fn la_syntaxe_de_tantivy_ne_passe_pas() {
+        let query = tantivy_query("de:karim (urgent) -test*").unwrap();
+        assert!(!query.contains(':') && !query.contains('*') && !query.contains('-'), "{query}");
+    }
+}
