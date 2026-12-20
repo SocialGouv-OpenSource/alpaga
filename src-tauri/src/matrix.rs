@@ -2976,37 +2976,57 @@ impl MatrixService {
         let client = room.client();
         let from_cache = match client.event_cache() {
             Some(event_cache) => match event_cache.thread(room.room_id(), &root).await {
-                Ok((thread, _drop_handles)) => receipts::latest_thread_event(&thread, &root).await,
-                Err(_) => None,
+                Ok((thread, _drop_handles)) => receipts::thread_receipt_targets(&thread, &root).await,
+                Err(_) => Vec::new(),
             },
-            None => None,
+            None => Vec::new(),
         };
-        let latest = match from_cache {
-            Some(latest) => latest,
-            None => {
-                let last_reply = timeline.items().await.iter().rev().find_map(|item| {
+        let targets = if from_cache.is_empty() {
+            timeline
+                .items()
+                .await
+                .iter()
+                .rev()
+                .filter_map(|item| {
                     let event = item.as_event().filter(|event| !event.content().is_redacted())?;
                     let in_thread = matrix_sdk::serde_helpers::extract_thread_root(event.original_json()?)
                         .is_some_and(|thread| thread == root);
                     in_thread.then(|| event.event_id().map(ToOwned::to_owned)).flatten()
-                });
-                let Some(last_reply) = last_reply else { return Ok(()) };
-                last_reply
-            }
+                })
+                .collect()
+        } else {
+            from_cache
         };
         let thread = matrix_sdk::ruma::events::receipt::ReceiptThread::Thread(root);
         let current = room
             .load_user_receipt(matrix_sdk::ruma::events::receipt::ReceiptType::Read, &thread, room.own_user_id())
             .await
             .ok()
-            .flatten();
-        if current.is_some_and(|(event_id, _)| event_id == latest) {
-            return Ok(());
+            .flatten()
+            .map(|(event_id, _)| event_id);
+        // Une réponse supprimée peut rester intacte dans la vue du fil, que la
+        // suppression n'a pas atteinte (#496). Synapse la sait détachée du fil
+        // et refuse l'accusé (400, « is not related to thread ») : il se pose
+        // alors sur la réponse d'avant. Pas plus loin que l'accusé déjà là.
+        for target in targets.into_iter().take(THREAD_RECEIPT_TRIES) {
+            if current.as_ref() == Some(&target) {
+                return Ok(());
+            }
+            match room.send_single_receipt(ReceiptType::Read, thread.clone(), target).await {
+                Ok(()) => return Ok(()),
+                Err(e) if e.as_client_api_error().is_some_and(|api| api.status_code.as_u16() == 400) => {
+                    tracing::warn!("accusé du fil refusé, reposé sur l'événement d'avant : {e}");
+                }
+                Err(e) => return Err(anyhow::Error::from(e).context("accusé de lecture")),
+            }
         }
-        room.send_single_receipt(ReceiptType::Read, thread, latest).await.context("accusé de lecture")?;
         Ok(())
     }
 }
+
+/// Événements du fil essayés pour son accusé de lecture, quand Synapse
+/// refuse le dernier (#496).
+const THREAD_RECEIPT_TRIES: usize = 5;
 
 /// La dernière position lue (m.fully_read) avance jusqu'au dernier message.
 async fn advance_read_marker(timeline: &Timeline) {
