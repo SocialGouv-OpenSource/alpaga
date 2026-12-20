@@ -3,8 +3,8 @@
 #   Actions, « Run workflow »). Il n'est pas obligatoire : seul « npm run verifier » bloque une
 #   fusion. Une PR du moteur qui le fait échouer est réparée en avant par la session TUI : le
 #   correctif est presque toujours un `#[cfg(not(sans_tauri))]` (voir `src-tauri/src/moteur.rs`).
-# - Linux : ni GTK ni WebKit dans les dépendances, mêmes versions du moteur que l'app, puis la
-#   compilation.
+# - Linux : ni GTK ni WebKit dans les dépendances ni dans le binaire, mêmes versions du moteur
+#   que l'app, format, compilation, clippy de la TUI et ses essais sur le faux serveur Matrix.
 # - macOS : sur main et à la demande seulement, comme les autres jobs Mac (5 places pour
 #   l'organisation, décision du 14/12). Mac Intel, comme eux (#367).
 # Dépôt public : aucun droit par défaut, lecture du dépôt seulement, jeton non gardé. Seul main
@@ -55,6 +55,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: stable
+          components: clippy, rustfmt
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -89,8 +90,28 @@ jobs:
           fi
           echo "Versions alignées."
 
+      - name: Format
+        run: cargo fmt --manifest-path tui/Cargo.toml --all --check
+
       - name: Compilation
         run: cargo build --manifest-path tui/Cargo.toml --locked --workspace
+
+      # Le binaire lui-même : aucune bibliothèque graphique liée.
+      - name: Ni GTK ni WebKit dans le binaire
+        run: |
+          if ldd tui/target/debug/alpaga-tui | grep -iE 'gtk|webkit|gdk|soup|javascriptcore'; then
+            echo "::error::Le binaire alpaga-tui dépend de GTK ou de WebKit."
+            exit 1
+          fi
+          echo "Bibliothèques liées :"
+          ldd tui/target/debug/alpaga-tui
+
+      - name: clippy (TUI), avertissements refusés
+        run: cargo clippy --manifest-path tui/Cargo.toml --locked -p alpaga-tui --all-targets -- -D warnings
+
+      # Sur le faux serveur Matrix de matrix-sdk : jamais de compte réel.
+      - name: Essais
+        run: cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui
 
   macos:
     name: TUI sur macOS
