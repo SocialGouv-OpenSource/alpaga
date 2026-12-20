@@ -123,6 +123,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - Pour modifier votre dernier message, appuyez sur la flèche du haut dans la zone de saisie.
   - Si le serveur refuse la modification ou la suppression, Alpaga vous le dit, et le message reste tel qu’il était.
 - **Partager un message.** Le menu « Plus d’actions » propose aussi « Copier le texte » et « Copier le lien ». Le lien se colle dans un document.
+- **Transférer un message.** « Transférer… », dans le même menu (au téléphone, dans les actions du message), ouvre la liste de vos canaux et conversations : tapez quelques lettres, puis choisissez la destination. Le message y part de votre part, tel quel, avec sa mise en forme ou son fichier, sans prévenir de nouveau les personnes qu’il mentionnait. Un fichier d’un canal chiffré ne se transfère que vers un canal ou une conversation chiffrés.
 - **Savoir qui a lu.** Les avatars des personnes qui ont lu un message s’affichent à droite de sa dernière ligne.
 - **Savoir qui écrit.** Sous la zone de saisie d’un canal, « Marie écrit… » signale qu’une personne est en train d’écrire. Les autres voient de même quand vous écrivez, mais pas ce que vous écrivez.
 - **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Vous les retrouvez sur tous vos appareils connectés à votre compte, le bureau comme le téléphone, et vous seul les voyez. Un message en cours d’envoi s’enregistre une fois parti.

@@ -3118,6 +3118,34 @@ impl MatrixService {
         Ok(())
     }
 
+    /// Transfère un message vers un autre salon (#616), comme Element : son
+    /// contenu repart tel quel (texte, mise en forme, ou fichier sans nouvel
+    /// envoi, mêmes informations de fichier). Sans relation ni `m.mentions` :
+    /// ni fil, ni réponse, et personne n'est prévenu à nouveau. Un fichier
+    /// chiffré porte sa clé : il ne part que vers un salon chiffré.
+    pub async fn forward_message(
+        self: Arc<Self>,
+        room_id: String,
+        thread_root: Option<String>,
+        event_id: String,
+        to_room_id: String,
+    ) -> Result<()> {
+        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
+        let item = timeline.item_by_event_id(&EventId::parse(&event_id)?).await.context("message introuvable")?;
+        let message = item.content().as_message().context("ce message ne peut pas être transféré")?;
+        let msgtype = message.msgtype().clone();
+        let client = self.client().await?;
+        let target = client.get_room(&RoomId::parse(&to_room_id)?).context("canal introuvable")?;
+        if encrypted_media(&msgtype) && !target.encryption_state().is_encrypted() {
+            return Err(anyhow!(
+                "Ce fichier est chiffré\u{a0}: il ne peut être transféré que vers un canal chiffré, pour ne pas y laisser sa clé en clair."
+            ));
+        }
+        sending::wake(&target);
+        target.send_queue().send(RoomMessageEventContent::new(msgtype).into()).await.context("transfert du message")?;
+        Ok(())
+    }
+
     pub async fn toggle_reaction(
         self: Arc<Self>,
         room_id: String,
@@ -3544,6 +3572,18 @@ fn hides_profile(json: &str) -> bool {
 /// tôt. L'isolat (U+2068 à U+2069) prend le sens de sa première lettre.
 fn isolated(name: &str) -> String {
     format!("\u{2068}{}\u{2069}", notifications::without_direction_controls(name))
+}
+
+/// Fichier chiffré de bout en bout : son contenu porte la clé pour le lire (#616).
+fn encrypted_media(msgtype: &MessageType) -> bool {
+    let source = match msgtype {
+        MessageType::Image(content) => &content.source,
+        MessageType::File(content) => &content.source,
+        MessageType::Video(content) => &content.source,
+        MessageType::Audio(content) => &content.source,
+        _ => return false,
+    };
+    matches!(source, MediaSource::Encrypted(_))
 }
 
 /// Nom lisible tiré d'un identifiant Tchap, en attendant le vrai nom :

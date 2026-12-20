@@ -17,6 +17,7 @@ import {
   confirmDelete,
   createChannel,
   createSection,
+  forwardTo,
   deleteSection,
   getState,
   installUpdate,
@@ -1849,6 +1850,7 @@ export function Modals() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
   if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
@@ -2388,6 +2390,136 @@ function MarkAllReadDialog() {
             </button>
           )}
         </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * Transférer un message (#616) : le choix du canal ou de la conversation, comme dans
+ * « Aller à… » (flèches, Entrée). Le message repart tel quel, sans mention « Transféré »,
+ * comme dans Tchap et Element. Une pièce jointe chiffrée ne va que vers un canal chiffré.
+ */
+function ForwardDialog() {
+  const target = useStore((s) => s.forwarding);
+  const channels = useStore((s) => s.channels);
+  const teams = useStore((s) => s.teams);
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const options = useMemo(() => {
+    const words = fold(query.trim());
+    return channels
+      .filter((c) => !c.invited && (!words || fold(c.name).includes(words)))
+      .sort(byRecency)
+      .slice(0, 50);
+  }, [channels, query]);
+  useEffect(() => setIndex(0), [query]);
+  useEffect(() => {
+    list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [index]);
+  if (!target) return null;
+  const blocked = (c: Channel) => target.encryptedFile && !c.encrypted;
+  const where = (c: Channel) => (isDirect(c) ? (c.kind === "dm" ? "Message direct" : "Groupe") : (teams.find((t) => c.teamIds.includes(t.id))?.name ?? "Hors équipe"));
+
+  const send = async (c: Channel | undefined) => {
+    if (!c || busy || blocked(c)) return;
+    setBusy(true);
+    setError(null);
+    const failure = await forwardTo(c.id);
+    setBusy(false);
+    if (failure) setError(failure);
+  };
+
+  return (
+    <Overlay label="Transférer le message" top={96}>
+      <div className="dialog">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>Transférer le message</h2>
+          </div>
+          <button type="button" className="icon-btn icon-btn-lg" onClick={closeModal} aria-label="Fermer" title="Fermer">
+            <IconClose />
+          </button>
+        </div>
+        <div className="dialog-body forward-body">
+          <blockquote className="confirm-quote">
+            <Avatar id={target.sender} name={target.senderName} size={24} avatar={target.senderAvatar} />
+            <div className="confirm-quote-body">
+              <div className="confirm-quote-meta">
+                <strong>{target.senderName}</strong>
+                <MessageTime ts={target.ts} />
+              </div>
+              <div className="confirm-quote-text">{quotePreview(target.body)}</div>
+            </div>
+          </blockquote>
+          {target.encryptedFile && (
+            <p className="field-hint" style={{ margin: 0 }}>
+              Ce fichier est chiffré : il ne peut aller que vers un canal ou une conversation chiffrés.
+            </p>
+          )}
+        </div>
+        <div className="switch-input">
+          <IconSearch size={18} />
+          <label htmlFor={`${id}-search`} className="sr-only">
+            Transférer vers
+          </label>
+          <input
+            id={`${id}-search`}
+            value={query}
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Transférer vers un canal ou une personne…"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={`${id}-list`}
+            aria-activedescendant={options[index] ? `${id}-${index}` : undefined}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setIndex((i) => Math.min(i + 1, options.length - 1));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setIndex((i) => Math.max(i - 1, 0));
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                void send(options[index]);
+              }
+            }}
+          />
+        </div>
+        <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list}>
+          {options.length === 0 && <p className="forward-empty">Aucun canal ni conversation ne correspond.</p>}
+          {options.map((c, i) => (
+            <button
+              key={c.id}
+              id={`${id}-${i}`}
+              data-index={i}
+              type="button"
+              role="option"
+              tabIndex={-1}
+              aria-selected={i === index}
+              aria-disabled={blocked(c) || undefined}
+              className="switch-item"
+              onMouseMove={() => setIndex(i)}
+              onClick={() => void send(c)}
+            >
+              <ChannelIcon channel={c} />
+              <span className="ellipsis grow">{channelName(c)}</span>
+              <span className="switch-team">{blocked(c) ? "Non chiffré" : where(c)}</span>
+            </button>
+          ))}
+        </div>
+        {(busy || error) && (
+          <div className="switch-foot" role="status">
+            {busy ? "Transfert…" : <span className="row-error">{error}</span>}
+          </div>
+        )}
       </div>
     </Overlay>
   );

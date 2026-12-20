@@ -900,6 +900,17 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
+    forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
+      const source = findMessage(roomId, eventId);
+      if (!source) throw new Error("message introuvable");
+      const copy = message(`me${++counter}`, "me", "00:00", source.body);
+      const sent: Message = { ...copy, html: source.html, kind: source.kind, attachment: source.attachment, ts: Date.now(), highlighted: false };
+      if (copy.eventId && DEMO_FILES[eventId]) DEMO_FILES[copy.eventId] = DEMO_FILES[eventId];
+      if (copy.eventId && demoSent[eventId]) demoSent[copy.eventId] = demoSent[eventId];
+      (messages[toRoomId] ??= []).push(sent);
+      later(() => emitTimeline(toRoomId, null));
+    },
     redactMessage: async (roomId, threadRoot, eventId) => {
       const target = findMessage(roomId, eventId);
       if (!target) throw new Error("message introuvable");

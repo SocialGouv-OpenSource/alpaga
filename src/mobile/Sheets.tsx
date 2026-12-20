@@ -9,6 +9,7 @@ import {
   IconBookmark,
   IconCheck,
   IconCopy,
+  IconForward,
   IconDownload,
   IconFolder,
   IconGrid,
@@ -31,6 +32,8 @@ import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, plural, quotePreview } from "../lib/format";
 import {
   askDelete,
+  askForward,
+  canForward,
   canCreateChannels,
   canDelete,
   canEdit,
@@ -214,6 +217,9 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
             )
           }
         />
+      )}
+      {canForward(m) && (
+        <Action icon={<IconForward size={20} />} label="Transférer…" onClick={() => askForward(sheet.roomId, threadRoot, m)} />
       )}
       {canEdit(m) && (
         <Action icon={<IconPen size={20} />} label="Modifier" onClick={() => startEdit(sheet.roomId, threadRoot, m)} />
