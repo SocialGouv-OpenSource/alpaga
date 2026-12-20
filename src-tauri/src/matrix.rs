@@ -2982,7 +2982,7 @@ impl MatrixService {
             // Salon marqué non lu à la main (#498) : le SDK n'enlève le drapeau
             // que s'il envoie un accusé, et il n'en envoie pas pour un message
             // déjà lu.
-            room.set_unread_flag(false).await.context("drapeau « non lu » du salon")?;
+            room.set_unread_flag(false).await.context("drapeau «\u{a0}non lu\u{a0}» du salon")?;
             return Ok(());
         };
         // Fil : l'accusé va à son dernier événement, la modification de la
