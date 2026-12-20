@@ -25,6 +25,7 @@ import {
   copyMessageLink,
   copyMessageText,
   goToMessage,
+  markUnreadFrom,
   savedKey,
   setPinned,
   setState,
@@ -58,6 +59,7 @@ import {
   IconReply,
   IconSmile,
   IconTrash,
+  IconUnread,
 } from "./icons";
 import { QuickReactions, ReactButton, ReactionChip } from "./Reactions";
 import { LinkCards } from "./Suite";
@@ -256,7 +258,15 @@ function MessageMenu({
   /** Ouvert au clavier : le focus va sur la première entrée. */
   const byKeyboard = useRef(false);
   const forwardable = canForward(m);
-  const items = (editable ? 1 : 0) + (m.body ? 1 : 0) + (m.eventId ? 1 : 0) + (forwardable ? 1 : 0) + (deletable ? 1 : 0);
+  // « Marquer comme non lu » à partir de ce message (#741) : dans le canal, pas dans un fil.
+  const unreadable = !threadRoot && !!m.eventId && !m.sendState;
+  const items =
+    (editable ? 1 : 0) +
+    (m.body ? 1 : 0) +
+    (m.eventId ? 2 : 0) +
+    (unreadable ? 1 : 0) +
+    (forwardable ? 1 : 0) +
+    (deletable ? 1 : 0);
   const height = items * 36 + (deletable ? 9 : 0) + 14;
 
   useEffect(() => {
@@ -331,6 +341,19 @@ function MessageMenu({
             <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askReminder(roomId, threadRoot, m))}>
               <IconClock />
               Me le rappeler…
+            </button>
+          )}
+          {unreadable && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              aria-keyshortcuts="Alt+Click"
+              title="Aussi ⌥ clic sur le message (Alt clic sous Windows et Linux)"
+              onClick={pick(() => void markUnreadFrom(roomId, m))}
+            >
+              <IconUnread />
+              Marquer comme non lu
             </button>
           )}
           {forwardable && (
@@ -442,6 +465,12 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
       aria-roledescription={keyboard ? "message" : undefined}
       aria-labelledby={keyboard ? label : undefined}
       tabIndex={keyboard ? -1 : undefined}
+      onClick={(e) => {
+        // ⌥ clic (Alt clic ailleurs) : « Marquer comme non lu » à partir de ce message (#741).
+        if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || threadRoot || !m.eventId || m.sendState) return;
+        e.preventDefault();
+        void markUnreadFrom(roomId, m);
+      }}
     >
       <div className="msg-gutter" style={{ width: avatarSize }}>
         {grouped ? (

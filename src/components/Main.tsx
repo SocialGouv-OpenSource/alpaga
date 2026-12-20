@@ -305,12 +305,15 @@ function useNewMessagesLine(c: Channel, timeline: TimelineState | undefined) {
   // Les non-lus à l'ouverture, avant que la lecture ne les efface.
   const [unread] = useState(() => Math.max(c.unreadCount ?? 0, c.unread ? 1 : 0));
   const [pages, setPages] = useState(0);
-  const readMarker = timeline?.readMarker ?? null;
+  // Marqué non lu à partir d’un message (#741) : le repère va au-dessus de lui, cherché plus
+  // haut dans l’historique s’il le faut, même pendant la visite où on l’a marqué.
+  const markedFrom = useStore((s) => s.unreadFrom[c.id] ?? null);
+  const readMarker = markedFrom ?? timeline?.readMarker ?? null;
   const { from, more } = newMessagesLine({
     items: timeline?.items ?? [],
     atStart: timeline?.atStart ?? false,
     readMarker,
-    unread,
+    unread: markedFrom ? Number.MAX_SAFE_INTEGER : unread,
     pages,
   });
   // Canal ouvert sur un message (#614) : le repère n'y est pas cherché plus haut.

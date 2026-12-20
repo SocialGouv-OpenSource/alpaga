@@ -206,6 +206,14 @@ export const IconClock = ({ size }: P) => (
     <path d="M12 7v5l3 2" />
   </Icon>
 );
+/** Enveloppe marquée d'un point : « Marquer comme non lu » (#741). */
+export const IconUnread = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M4 6h11M4 6v12h16v-7" />
+    <path d="M4 6l8 7 3.5-3" />
+    <circle cx="19" cy="6" r="2.5" />
+  </Icon>
+);
 /** Cloche barrée : notifications coupées. */
 export const IconBellOff = ({ size }: P) => (
   <Icon size={size}>
