@@ -24,9 +24,11 @@ pub fn open(app: &AppHandle, url: &str) -> Result<()> {
 }
 
 /// Variables posées par le lanceur de l'AppImage sans chemin dans leur valeur :
-/// le navigateur n'a pas à les voir. `GDK_BACKEND=x11` vient du module GTK.
+/// le navigateur n'a pas à les voir. `GDK_BACKEND=x11` et `GTK_THEME`
+/// (`Adwaita:light`, qui imposait le thème clair au navigateur) viennent du
+/// module GTK de linuxdeploy.
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
-const APPIMAGE_ONLY: &[&str] = &["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GDK_BACKEND"];
+const APPIMAGE_ONLY: &[&str] = &["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GDK_BACKEND", "GTK_THEME"];
 
 /// Ce que devient une variable d'environnement pour le navigateur.
 #[derive(Debug, PartialEq, Eq)]
@@ -88,12 +90,6 @@ mod linux {
     fn command(program: &str, args: &[&str], url: &str, appdir: &str) -> Command {
         let mut command = Command::new(program);
         command.args(args).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        let (owd, home) = (std::env::var("OWD").ok(), std::env::var("HOME").ok());
-        if let Some(dir) = launch_dir(owd.as_deref(), home.as_deref(), appdir)
-            && std::path::Path::new(dir).is_dir()
-        {
-            command.current_dir(dir);
-        }
         for (name, value) in std::env::vars_os() {
             let name = name.to_string_lossy().into_owned();
             match clean(&name, &value.to_string_lossy(), appdir) {
@@ -105,6 +101,14 @@ mod linux {
                     command.env(&name, value);
                 }
             }
+        }
+        // Après le nettoyage, qui retire `PWD` quand il dit l'AppImage : il
+        // suit le dossier de lancement (#539).
+        let (owd, home) = (std::env::var("OWD").ok(), std::env::var("HOME").ok());
+        if let Some(dir) = launch_dir(owd.as_deref(), home.as_deref(), appdir)
+            && std::path::Path::new(dir).is_dir()
+        {
+            command.current_dir(dir).env("PWD", dir);
         }
         command
     }
@@ -167,7 +171,7 @@ mod tests {
 
     #[test]
     fn les_variables_du_lanceur_de_l_appimage_sont_retirees() {
-        for name in ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GDK_BACKEND"] {
+        for name in ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GDK_BACKEND", "GTK_THEME"] {
             assert_eq!(clean(name, "x11", DIR), Var::Removed, "{name}");
         }
     }
