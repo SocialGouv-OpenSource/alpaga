@@ -97,8 +97,9 @@ pub async fn update_check(app: AppHandle, test_versions: bool) -> Result<Option<
 }
 
 /// Télécharge la version trouvée par `update_check`, vérifie sa signature,
-/// l'installe et redémarre Alpaga. Sous Windows, l'installateur ferme l'app et
-/// la relance lui-même.
+/// l'installe et redémarre Alpaga. Sous Windows, l'app se termine, et
+/// l'installateur attend sa fin, remplace les fichiers et la relance ; s'il
+/// échoue, il relance l'ancienne version (`nsis/hooks.nsh`, #713).
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
     #[cfg(desktop)]
@@ -164,12 +165,13 @@ mod desktop {
             }
         }
         endpoints.push(Url::parse(STABLE)?);
-        let updater = app
-            .updater_builder()
-            .endpoints(endpoints)?
-            .timeout(CHECK_TIMEOUT)
-            .build()
-            .context("vérification des mises à jour")?;
+        let builder = app.updater_builder().endpoints(endpoints)?.timeout(CHECK_TIMEOUT);
+        // Windows (#713) : l'installateur attend la fin de ce processus avant
+        // de remplacer l'app (`nsis/hooks.nsh`). Sans cela, il la voyait encore
+        // se fermer, renonçait, et l'agent restait sans Alpaga.
+        #[cfg(windows)]
+        let builder = builder.installer_arg(format!("/ALPAGAPID={}", std::process::id()));
+        let updater = builder.build().context("vérification des mises à jour")?;
         let update = updater.check().await.context("recherche d'une mise à jour")?;
         let found = update.as_ref().map(|update| Available {
             version: update.version.clone(),

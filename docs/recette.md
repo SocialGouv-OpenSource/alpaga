@@ -42,6 +42,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 - [ ] Mac : le `.dmg` s’ouvre, et l’app se lance sans avertissement de macOS : elle est signée et notarisée (#274). Si le job `macos` du tag a prévenu qu’il manquait les secrets d’Apple, elle est signée « ad hoc » : « Ouvrir quand même » laisse alors la lancer.
 - [ ] Windows : `Alpaga-Windows-x64-setup.exe` s’installe sans droits d’administrateur, après l’avertissement de SmartScreen.
+- [ ] Windows, mise à jour automatique (#713) : depuis la version précédente installée, « Installer et redémarrer » ferme Alpaga, et la nouvelle version revient seule en moins d’une minute, sans fenêtre « Failed to kill Alpaga ». Si l’installateur échoue malgré tout, l’ancienne version revient à la fermeture de sa fenêtre.
 - [ ] Linux : le paquet `.deb` s’installe avec `sudo apt install ./<fichier>.deb` ; l’AppImage, rendue exécutable (`chmod +x`), se lance.
 - [ ] Android, sur un vrai téléphone 64 bits, pas l’émulateur : `Alpaga-Android.apk`, téléchargé depuis le téléphone, s’installe après l’autorisation donnée au navigateur, puis « Installer quand même » si Play Protect le signale (#263). Il est signé par la clé de l’utilisateur : l’empreinte SHA-256 du certificat, dans le résumé du job `android` du tag, est celle de cette clé. Elle restera la même à chaque version, qui s’installera ainsi par-dessus la précédente.
 - [ ] iPhone : le build de la version arrive dans TestFlight et s’installe.
