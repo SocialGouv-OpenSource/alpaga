@@ -24,7 +24,6 @@ use std::{
     time::Duration,
 };
 
-use futures_util::StreamExt;
 use matrix_sdk_ui::{room_list_service::State as RoomListState, sync_service::SyncService};
 use serde::Serialize;
 

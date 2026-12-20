@@ -78,7 +78,7 @@ function SessionBanner() {
       )}
       {/* Sortie de veille, nouveau réseau (#700) : sans ce bandeau, la liste figée avait l’air à jour. */}
       {resuming && !syncDown && (
-        <div className="banner">
+        <div className="banner banner-info">
           <span style={{ flex: 1 }}>
             {resuming === "veille" ? "Sortie de veille" : "Nouveau réseau"} : mise à jour des messages…
           </span>
