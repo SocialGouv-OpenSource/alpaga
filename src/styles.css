@@ -543,6 +543,8 @@ button:disabled {
   color: #fff;
   box-shadow: 0 12px 32px rgba(15, 22, 36, 0.3);
   font-size: 13px;
+  /* Une erreur technique peut contenir une longue chaîne sans espace (#541). */
+  overflow-wrap: anywhere;
 }
 /* Animations réduites quand le système le demande (RGAA 13.8), sur le bureau
    comme sur le téléphone : glissements, fondus et rotations deviennent
