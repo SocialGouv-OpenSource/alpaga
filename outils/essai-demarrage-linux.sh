@@ -96,7 +96,16 @@ head -n1 "$SORTIE/adresses.txt" | grep -Eq '^https://' || echec "l'adresse reçu
 echo "3. Le lien $SCHEMA:// est déclaré comme ouvert par Alpaga"
 gestionnaire=$(HOME="$HOME_ESSAI" xdg-mime query default "x-scheme-handler/$SCHEMA")
 echo "xdg-mime : [$gestionnaire]"
-grep -Eqi '^[^ ]*alpaga[^ ]*\.desktop$' <<<"$gestionnaire" || echec "xdg-mime ne donne pas le .desktop d'Alpaga pour $SCHEMA:// : [$gestionnaire]"
+if ! grep -Eqi '^[^ ]*alpaga[^ ]*\.desktop$' <<<"$gestionnaire"; then
+  echo "--- diagnostic : ce que l'app a déclaré"
+  grep -i "déclaration du lien" "$SORTIE/app.log" || echo "(aucun avertissement de déclaration dans le journal)"
+  echo "XDG_CURRENT_DESKTOP=[${XDG_CURRENT_DESKTOP:-}] XDG_DATA_DIRS=[${XDG_DATA_DIRS:-}]"
+  ls -la "$HOME_ESSAI/.local/share/applications" "$HOME_ESSAI/.config" 2>&1 | head -20
+  cat "$HOME_ESSAI/.config/mimeapps.list" "$HOME_ESSAI/.local/share/applications/mimeapps.list" 2>&1 | head -20
+  grep -rl "$SCHEMA" /usr/share/applications "$HOME_ESSAI/.local/share/applications" 2>/dev/null | head
+  command -v update-desktop-database xdg-mime xdg-open gio gtk-launch || true
+  echec "xdg-mime ne donne pas le .desktop d'Alpaga pour $SCHEMA:// : [$gestionnaire]"
+fi
 
 echo "4. Le retour de la connexion arrive à l'app ouverte (vrai xdg-open, faux jeton)"
 # Le PATH d'ici n'a pas le faux xdg-open : il n'est que dans l'environnement de l'app.

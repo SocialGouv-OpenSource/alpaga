@@ -1,0 +1,32 @@
+name: essai-lien-tmp
+on:
+  push:
+    branches: [gary/devops-linux-connexion]
+    paths: [.github/workflows/essai-lien-tmp.yml, outils/essai-demarrage-linux.sh]
+permissions: {}
+jobs:
+  e:
+    name: ${{ matrix.forme }} ${{ matrix.systeme }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { systeme: ubuntu-22.04, forme: AppImage, motif: "*.AppImage" }
+          - { systeme: ubuntu-24.04, forme: AppImage, motif: "*.AppImage" }
+          - { systeme: ubuntu-24.04, forme: deb, motif: "*.deb" }
+    runs-on: ${{ matrix.systeme }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: artefact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 50693018687 -n alpaga-linux -D artefact
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick dbus-x11 xdg-utils libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-2 libxdo3
+      - env:
+          MOTIF: ${{ matrix.motif }}
+        run: outils/essai-demarrage-linux.sh "$(find artefact -name "$MOTIF" | head -1)" resultat
