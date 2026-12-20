@@ -612,6 +612,8 @@ fn init_android_tls() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Origine des durées du démarrage, dans le journal (#703).
+    matrix::startup::launched();
     // Niveau par défaut des journaux, que la variable RUST_LOG remplace.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("alpaga_lib=info,matrix_sdk=warn"));

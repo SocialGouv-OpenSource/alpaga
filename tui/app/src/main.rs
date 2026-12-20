@@ -42,10 +42,7 @@ async fn boucle(
     while !appli.quitter {
         terminal.draw(|frame| vue::dessiner(frame, &appli))?;
         let action = tokio::select! {
-            Some(evenement) = evenements.recv() => {
-                appli.recevoir(&evenement.nom, &evenement.json);
-                None
-            }
+            Some(evenement) = evenements.recv() => appli.recevoir(&evenement.nom, &evenement.json),
             Some(lu) = touches.next() => match lu? {
                 Event::Key(cle) if cle.kind == KeyEventKind::Press => appli.touche(cle),
                 Event::Paste(texte) => appli.coller(&texte),

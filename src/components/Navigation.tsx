@@ -15,6 +15,7 @@ import {
   moveSection,
   openChannel,
   openMembers,
+  openFiles,
   openModal,
   stopDoNotDisturb,
   openMentions,
@@ -49,6 +50,7 @@ import {
   IconCheck,
   IconChevron,
   IconClose,
+  IconFile,
   IconFolder,
   IconGrid,
   IconHash,
@@ -746,6 +748,23 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
             {c.unread || c.mentions > 0 ? "Marquer comme lu" : "Marquer comme non lu"}
           </button>
         </>
+      )}
+      {/* Les fichiers d’un canal, ou d’une conversation privée, qui n’a pas de menu (#671). */}
+      {!c.invited && (
+        <button
+          type="button"
+          role="menuitem"
+          className="menu-item"
+          onClick={() => {
+            onClose();
+            openFiles(c.id);
+          }}
+        >
+          <span className="menu-check">
+            <IconFile />
+          </span>
+          Fichiers…
+        </button>
       )}
       {/* Régler un canal sans l’ouvrir (#500). */}
       <div className="menu-sep" />

@@ -309,6 +309,8 @@ pub struct Alerts {
     badge: Mutex<BadgeState>,
     /// iPhone : réveil en arrière-plan en cours (`refresh.rs`).
     catching_up: AtomicBool,
+    /// Bureau : rattrapage d'une sortie de veille en cours (#700).
+    wake: Mutex<Option<WakeCatchUp>>,
     /// Android : notifications de messages encore affichées (#491).
     #[cfg(target_os = "android")]
     shown: Mutex<Shown>,
@@ -339,6 +341,7 @@ impl Alerts {
             seen: Mutex::new(VecDeque::new()),
             badge: Mutex::new(BadgeState::default()),
             catching_up: AtomicBool::new(false),
+            wake: Mutex::new(None),
         }
     }
 
@@ -447,6 +450,23 @@ impl Alerts {
         self.mark_seen();
     }
 
+    /// Bureau, sortie de veille (#700) : les mentions et les messages directs
+    /// arrivés depuis `from` (ms) ont leur bannière, quel que soit leur âge.
+    #[cfg_attr(not(desktop), allow(dead_code))]
+    pub fn catch_up_since(&self, from: u64) {
+        *self.wake.lock().unwrap() = Some(WakeCatchUp::new(from));
+    }
+
+    /// Fin du rattrapage de la veille : une bannière dit combien de messages
+    /// n'ont pas eu la leur.
+    #[cfg_attr(not(desktop), allow(dead_code))]
+    pub fn caught_up_after_wake(&self) {
+        let Some(wake) = self.wake.lock().unwrap().take() else { return };
+        if let Some(body) = wake.summary() {
+            self.show("Alpaga", &body, None, false);
+        }
+    }
+
     pub fn session_ended(&self) {
         *self.session.lock().unwrap() = None;
         *self.active_room.lock().unwrap() = None;
@@ -552,6 +572,13 @@ impl Alerts {
                 if self.catching_up.load(Ordering::Relaxed) && read {
                     return false;
                 }
+                // Sortie de veille (#700) : les mentions et les messages directs
+                // encore non lus, quelques-uns seulement.
+                if let Some(wake) = self.wake.lock().unwrap().as_mut()
+                    && !wake.admit(read, highlight || targets > 0)
+                {
+                    return false;
+                }
                 let sender = member_name(&room, event.sender()).await;
                 compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
             }
@@ -579,6 +606,10 @@ impl Alerts {
     fn fresh(&self, ts: u64) -> bool {
         let started = self.session.lock().unwrap().as_ref().map(|s| s.started_ms);
         let seen_until = self.saved.lock().unwrap().seen_until;
+        let wake_from = self.wake.lock().unwrap().as_ref().map(|wake| wake.from);
+        if wake_from.is_some_and(|from| ts >= from && ts > seen_until) {
+            return true;
+        }
         is_fresh(ts, now_ms(), started, seen_until, self.catching_up.load(Ordering::Relaxed))
     }
 
@@ -1116,6 +1147,50 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
+/// Au réveil, au plus autant de bannières, une par message ; les suivants
+/// sont comptés dans une seule (#700).
+const WAKE_BANNERS: usize = 3;
+
+/// Bureau : rattrapage d'une sortie de veille (#700).
+#[derive(Debug)]
+struct WakeCatchUp {
+    /// Heure (ms) depuis laquelle les messages sont signalés.
+    from: u64,
+    /// Bannières montrées, et messages qui n'ont pas eu la leur.
+    shown: usize,
+    held: usize,
+}
+
+impl WakeCatchUp {
+    fn new(from: u64) -> Self {
+        Self { from, shown: 0, held: 0 }
+    }
+
+    /// Ce message a-t-il sa bannière ? Seuls comptent les mentions et les
+    /// messages directs encore non lus.
+    fn admit(&mut self, read: bool, important: bool) -> bool {
+        if read || !important {
+            return false;
+        }
+        if self.shown < WAKE_BANNERS {
+            self.shown += 1;
+            true
+        } else {
+            self.held += 1;
+            false
+        }
+    }
+
+    /// Texte de la bannière des messages restés sans la leur.
+    fn summary(&self) -> Option<String> {
+        match self.held {
+            0 => None,
+            1 => Some("Un autre message reçu pendant la veille vous attend.".into()),
+            n => Some(format!("{n} autres messages reçus pendant la veille vous attendent.")),
+        }
+    }
+}
+
 /// Message à signaler : postérieur à ce qui a été vu, et récent.
 fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_up: bool) -> bool {
     if ts <= seen_until {
@@ -1129,6 +1204,20 @@ fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_u
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sortie_de_veille_quelques_bannieres_puis_une_seule() {
+        let mut wake = WakeCatchUp::new(0);
+        // Lu ailleurs, ou ni mention ni message direct : rien, et pas compté.
+        assert!(!wake.admit(true, true));
+        assert!(!wake.admit(false, false));
+        assert_eq!(wake.summary(), None);
+        assert!((0..WAKE_BANNERS).all(|_| wake.admit(false, true)));
+        assert!(!wake.admit(false, true));
+        assert_eq!(wake.summary().as_deref(), Some("Un autre message reçu pendant la veille vous attend."));
+        assert!(!wake.admit(false, true));
+        assert_eq!(wake.summary().as_deref(), Some("2 autres messages reçus pendant la veille vous attendent."));
+    }
+
     use super::*;
 
     /// « Ne pas déranger » (#645) : jusqu'à son heure de fin, ou sans fin.
