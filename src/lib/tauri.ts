@@ -76,8 +76,15 @@ export function createTauriBackend(): Backend {
     timelineOpen: (roomId, threadRoot) => invoke("timeline_open", { roomId, threadRoot }),
     timelineClose: (roomId, threadRoot) => invoke("timeline_close", { roomId, threadRoot }),
     timelinePaginate: (roomId, threadRoot) => invoke<boolean>("timeline_paginate", { roomId, threadRoot }),
-    sendMessage: (roomId, threadRoot, body, mentions, linkPreviews) =>
-      invoke("send_message", { roomId, threadRoot, body, mentions: mentions ?? null, linkPreviews: linkPreviews ?? null }),
+    sendMessage: (roomId, threadRoot, body, mentions, linkPreviews, replyTo) =>
+      invoke("send_message", {
+        roomId,
+        threadRoot,
+        body,
+        mentions: mentions ?? null,
+        linkPreviews: linkPreviews ?? null,
+        replyTo: replyTo ?? null,
+      }),
     linkPreview: (url) => invoke<PagePreview | null>("link_preview", { url }),
     toggleReaction: (roomId, threadRoot, eventId, key) =>
       invoke("toggle_reaction", { roomId, threadRoot, eventId, key }),

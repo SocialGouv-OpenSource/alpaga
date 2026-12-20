@@ -18,12 +18,14 @@ import {
   askDelete,
   canDelete,
   canEdit,
+  canReply,
   copyMessageLink,
   copyMessageText,
   savedKey,
   setPinned,
   setState,
   startEdit,
+  startReply,
   tlKey,
   toggleSaved,
   useStore,
@@ -46,6 +48,7 @@ import {
   IconMore,
   IconPen,
   IconPin,
+  IconQuoteReply,
   IconReply,
   IconSmile,
   IconTrash,
@@ -178,7 +181,8 @@ function ReplyQuote({ reply }: { reply: ReplyTo }) {
       ) : (
         <span className="sr-only">{"En réponse à un message\u00a0: "}</span>
       )}
-      <span className="msg-reply-text">{isolated(text)}</span>
+      {/* « Recherche… » et « introuvable » : un état, pas un extrait du message cité. */}
+      <span className={`msg-reply-text${reply.state === "ready" ? "" : " msg-reply-state"}`}>{isolated(text)}</span>
     </blockquote>
   );
 }
@@ -493,6 +497,17 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             <IconSmile />
           </ReactButton>
           <span className="acts-sep" aria-hidden="true" />
+          {canReply(m) && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Répondre en citant"
+              title="Répondre en citant, comme dans Tchap"
+              onClick={() => startReply(roomId, threadRoot, m)}
+            >
+              <IconQuoteReply />
+            </button>
+          )}
           {onOpenThread && (
             <button
               type="button"

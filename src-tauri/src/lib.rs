@@ -161,11 +161,12 @@ async fn send_message(
     body: String,
     mentions: Option<OutgoingMentions>,
     link_previews: Option<Vec<matrix::previews::OutgoingPreview>>,
+    reply_to: Option<String>,
 ) -> Result<(), String> {
     service
         .inner()
         .clone()
-        .send_message(room_id, thread_root, body, mentions, link_previews.unwrap_or_default())
+        .send_message(room_id, thread_root, body, mentions, link_previews.unwrap_or_default(), reply_to)
         .await
         .map_err(fail)
 }
