@@ -218,6 +218,12 @@ button:disabled {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+/* Bloc qui prend le reste de la largeur d’une rangée flex, et peut rétrécir sous son
+   contenu : un texte long s’y coupe (.ellipsis) au lieu de pousser ses voisins (#478). */
+.grow {
+  flex: 1;
+  min-width: 0;
+}
 .ellipsis {
   min-width: 0;
   white-space: nowrap;

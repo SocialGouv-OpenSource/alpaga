@@ -74,7 +74,7 @@ function ChannelHeader({ c }: { c: Channel }) {
   const direct = isDirect(c);
   return (
     <header className="head">
-      <div style={{ flex: 1, minWidth: 0 }}>
+      <div className="grow">
         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
           {direct ? <h1 className="ellipsis">{channelTitle(c)}</h1> : <ChannelMenu c={c} />}
           <span className={`chip${c.encrypted ? "" : " warn"}`} title={accessLabel(c, external)}>
@@ -251,7 +251,7 @@ function ThreadsView() {
   return (
     <>
       <header className="head">
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="grow">
           <h1>Fils de discussion</h1>
           <div className="head-topic">
             {mine
@@ -443,7 +443,7 @@ function DirectDraftView({ person }: { person: Person }) {
   return (
     <>
       <header className="head">
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="grow">
           <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
             <h1 className="ellipsis">{person.name}</h1>
             {person.external && (
