@@ -93,8 +93,10 @@ async fn connexion_par_le_lien_colle_puis_deconnexion() {
     banc.attendre("écran de connexion", |s| matches!(s, Session::LoggedOut { .. })).await;
     assert!(banc.ecran().contains("Choisissez votre serveur Tchap"), "{}", banc.ecran());
 
-    // Connexion : sans navigateur, l'écran donne la page à ouvrir.
-    executer(&banc.service, Action::Connexion(serveur.uri()));
+    // Connexion : sans navigateur, l'écran donne la page à ouvrir. Lancée ici
+    // plutôt que par `executer`, pour en attendre la fin : la session doit être
+    // tout à fait ouverte avant la déconnexion.
+    let connexion = tokio::spawn(banc.service.clone().login(serveur.uri()));
     banc.attendre("page de connexion", |s| matches!(s, Session::LoggingIn { url: Some(_), .. })).await;
     let Session::LoggingIn { url: Some(page), .. } = banc.appli.session.clone() else { unreachable!() };
     assert!(page.starts_with(&serveur.uri()), "{page}");
@@ -106,6 +108,7 @@ async fn connexion_par_le_lien_colle_puis_deconnexion() {
     let action = banc.appli.coller(&lien_de_retour(&page)).expect("lien de retour refusé");
     assert!(matches!(action, Action::Lien(_)));
     executer(&banc.service, action);
+    tokio::time::timeout(PATIENCE, connexion).await.expect("connexion trop longue").unwrap().unwrap();
     banc.attendre("session ouverte", |s| matches!(s, Session::Syncing { .. } | Session::Ready { .. })).await;
     let ecran = banc.ecran();
     assert!(ecran.contains("Synchronisation du compte") || ecran.contains("Connecté"), "{ecran}");
