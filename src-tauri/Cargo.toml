@@ -1,6 +1,6 @@
 [package]
 name = "alpaga"
-version = "0.4.5"
+version = "0.4.6"
 description = "Alpaga, client de bureau pour Tchap"
 license = "MIT"
 edition = "2024"
@@ -70,6 +70,12 @@ matrix-sdk = { version = "0.20", features = ["experimental-search"] }
 # avec la clé publique de tauri.conf.json, installe et redémarre. Décision
 # ALPAGA du 2026-12-20. Le redémarrage est dans Tauri : pas de tauri-plugin-process.
 tauri-plugin-updater = "2"
+
+# Windows : la bannière qui ouvre sa conversation au clic (#683, `toast.rs`). La
+# même version et les mêmes options que tauri-winrt-notification, qui l'apporte
+# déjà : rien de nouveau n'est compilé. Accord d'ALPAGA du 2026-12-20.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications"] }
 
 # Linux : la session va dans le trousseau du bureau par Secret Service (GNOME
 # Keyring, KWallet), échange chiffré en Rust. Sans ces options, keyring garderait
