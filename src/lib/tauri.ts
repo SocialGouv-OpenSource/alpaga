@@ -126,6 +126,7 @@ export function createTauriBackend(): Backend {
         listen<SavedMessage[]>("saved-messages", (e) => handlers.savedMessages(e.payload)),
         listen<string>("notice", (e) => handlers.notice(e.payload)),
         listen<UploadProgress>("upload-progress", (e) => handlers.uploadProgress(e.payload)),
+        listen<boolean>("sync-status", (e) => handlers.syncStatus(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());
     },
