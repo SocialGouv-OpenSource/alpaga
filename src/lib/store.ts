@@ -1904,6 +1904,12 @@ export function loadOlder(roomId: string, threadRoot: string | null): Promise<vo
 
 const strip = (key: string) => key.replace(/️/g, "");
 
+/** Vote à un sondage (#627) ; un nouveau choix remplace le précédent, comme dans Tchap. */
+export function votePoll(roomId: string, threadRoot: string | null, message: Message, answers: string[]) {
+  if (!message.eventId || !message.poll || message.poll.ended) return;
+  void backend.pollVote(roomId, threadRoot, message.eventId, answers).catch((e) => notify(errorText(e)));
+}
+
 export function react(roomId: string, threadRoot: string | null, message: Message, key = "👍") {
   if (!message.eventId) return;
   // Réutilise la variante déjà présente (avec ou sans sélecteur de variante).
