@@ -18,6 +18,7 @@ import {
   markCurrentRead,
   openMentions,
   openModal,
+  noteShortcut,
   quitApp,
   startUpdateChecks,
   useStore,
@@ -37,6 +38,12 @@ function useShortcuts() {
       }
       const s = getState();
       if (s.session.kind !== "ready") return;
+      // Windows et Linux : « Réglages » à Ctrl+, comme ⌘, dans le menu du Mac (#636).
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "," && !IS_MAC) {
+        e.preventDefault();
+        openModal("appearance");
+        return;
+      }
       // Canal précédent ou suivant (#648) : ⌥↑ / ⌥↓ (Alt ailleurs), ⌥⇧ pour les non-lus. Pas
       // dans un champ qui a du texte : ⌥↑ y déplace le curseur, sur Mac.
       if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && !s.modal) {
@@ -49,11 +56,13 @@ function useShortcuts() {
       }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        noteShortcut();
         if (s.modal === "switcher") closeModal();
         else openModal("switcher");
       } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "f") {
         // Le même champ, la recherche portant sur le canal ouvert (#178).
         e.preventDefault();
+        noteShortcut();
         if (s.modal === "switcher") closeModal();
         else openModal("switcher", s.view === "channel" ? s.channelId : null);
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") {

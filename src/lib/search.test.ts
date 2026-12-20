@@ -1,7 +1,18 @@
 // Recherche dans les messages (#178) : filtres, libellés, extraits.
 
 import { describe, expect, it } from "vitest";
-import { countLabel, hasQuery, mentionsOnly, nameScore, searchHits, since, snippet } from "./search";
+import {
+  countLabel,
+  filterBeingTyped,
+  hasQuery,
+  mentionsOnly,
+  nameScore,
+  parseDay,
+  parseQuery,
+  searchHits,
+  since,
+  snippet,
+} from "./search";
 import { NO_FILTERS, type State } from "./store";
 import type { Message } from "./types";
 
@@ -72,6 +83,59 @@ describe("searchHits", () => {
     expect(ids({ mentions: true, sender: "@lea:exemple.fr" })).toEqual(["5"]);
     expect(ids({ mentions: true, date: "month" })).toEqual(["2"]);
     expect(ids({ text: "migration", date: "week" })).toEqual(["3", "2", "1"]);
+  });
+});
+
+describe("filtres tapés, comme dans Mattermost (#670)", () => {
+  it("sépare les filtres, les expressions entre guillemets et les mots", () => {
+    expect(parseQuery('de:karim dans:"atlas dev" "MIGRATION avance" demain')).toEqual({
+      filters: [
+        { prefix: "de", value: "karim" },
+        { prefix: "dans", value: "atlas dev" },
+      ],
+      terms: ["migration avance", "demain"],
+    });
+    expect(parseQuery("apres:2026-12-01 avant:hier").filters).toEqual([
+      { prefix: "après", value: "2026-12-01" },
+      { prefix: "avant", value: "hier" },
+    ]);
+  });
+
+  it("repère le filtre en cours de frappe, au bout du texte", () => {
+    expect(filterBeingTyped("réunion de:ka")).toEqual({ prefix: "de", value: "ka", start: 8 });
+    expect(filterBeingTyped("dans:")).toEqual({ prefix: "dans", value: "", start: 0 });
+    expect(filterBeingTyped("de:karim réunion")).toBeNull();
+  });
+
+  it("lit un jour : AAAA-MM-JJ, JJ/MM/AAAA, aujourd’hui, hier ; refuse le reste", () => {
+    const now = new Date(2026, 11, 13, 9, 0).getTime();
+    expect(parseDay("2026-12-01", now)).toBe("2026-12-01");
+    expect(parseDay("1/12/2026", now)).toBe("2026-12-01");
+    expect(parseDay("aujourd’hui", now)).toBe("2026-12-13");
+    expect(parseDay("hier", now)).toBe("2026-12-12");
+    expect(parseDay("2026-02-30", now)).toBeNull();
+    expect(parseDay("bientôt", now)).toBeNull();
+  });
+
+  it("chaque mot doit y être, une expression entre guillemets d’un seul tenant", () => {
+    expect(ids({ text: "migration demain" })).toEqual(["1"]);
+    expect(ids({ text: '"demain migration"' })).toEqual([]);
+    expect(ids({ text: '"migration demain"' })).toEqual(["1"]);
+  });
+
+  it("de:, dans:, avant:, après: et le: filtrent, seuls ou avec du texte", () => {
+    expect(ids({ text: "de:lea" })).toEqual(["5"]);
+    expect(ids({ text: "dans:!b:exemple.fr" })).toEqual(["5"]);
+    const day = (offset: number) => {
+      const d = new Date(NOW + offset * DAY);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    };
+    expect(ids({ text: `migration le:${day(-1)}` })).toEqual(["2"]);
+    expect(ids({ text: `migration avant:${day(-1)}` })).toEqual(["1"]);
+    expect(ids({ text: `migration après:${day(-2)}` })).toEqual(["3", "2"]);
+    expect(ids({ before: day(-1), text: "migration" })).toEqual(["1"]);
+    expect(hasQuery({ ...NO_FILTERS, text: "de:lea" })).toBe(true);
+    expect(hasQuery({ ...NO_FILTERS, text: "de:" })).toBe(false);
   });
 });
 

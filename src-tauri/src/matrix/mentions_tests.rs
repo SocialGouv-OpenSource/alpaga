@@ -5,7 +5,13 @@
 
 use std::time::{Duration, Instant};
 
-use matrix_sdk::test_utils::mocks::MatrixMockServer;
+use matrix_sdk::test_utils::{
+    mocks::MatrixMockServer,
+    wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path},
+    },
+};
 use serde_json::{Value, json};
 
 use super::{
@@ -62,4 +68,54 @@ async fn une_mention_rejoint_le_journal() {
         assert!(Instant::now() < deadline, "journal : {keys:?}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// Le salon, connu par la synchronisation, sans message.
+fn room_state() -> Value {
+    let me = user_id();
+    joined(
+        vec![
+            state("m.room.create", "", OTHER, "$creation", 1, json!({ "creator": OTHER, "room_version": "10" })),
+            state(
+                "m.room.member",
+                OTHER,
+                OTHER,
+                "$arrivee-autre",
+                2,
+                json!({ "membership": "join", "displayname": "Autre Membre" }),
+            ),
+            state("m.room.member", &me, &me, "$arrivee-moi", 3, json!({ "membership": "join" })),
+        ],
+        Vec::new(),
+    )
+}
+
+/// L'historique d'avant le journal : les notifications du serveur, jugées avec
+/// les règles du compte, une fois par session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn l_historique_vient_des_notifications_du_serveur_une_fois() {
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: room_state() } } })).await;
+    let me = user_id();
+    let notified =
+        |event: Value| json!({ "actions": ["notify"], "event": event, "read": true, "room_id": ROOM, "ts": 5 });
+    Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/notifications"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "notifications": [
+            notified(message("$ancienne", 4, "Tu as vu le compte rendu ?", json!({ "user_ids": [me] }))),
+            notified(message("$banale", 5, "Bonne journée", json!({}))),
+        ] })))
+        .mount(server.server())
+        .await;
+
+    bench.service.backfill_once().await.unwrap();
+    let keys: Vec<String> = bench.service.clone().mentions_list().await.unwrap().into_iter().map(|m| m.key).collect();
+    assert_eq!(keys, ["$ancienne"], "seul le message qui mentionne l'utilisateur");
+
+    // Une seconde fois : rien n'est redemandé au serveur.
+    bench.service.backfill_once().await.unwrap();
+    let asked = server.server().received_requests().await.unwrap_or_default();
+    let count = asked.iter().filter(|request| request.url.path() == "/_matrix/client/v3/notifications").count();
+    assert_eq!(count, 1, "l'historique n'est repris qu'une fois");
 }
