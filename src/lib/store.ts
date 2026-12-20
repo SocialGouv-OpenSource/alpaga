@@ -2006,6 +2006,9 @@ function showMessage(eventId: string) {
     const el = document.querySelector<HTMLElement>(`.msg[data-event-id="${CSS.escape(eventId)}"]`);
     if (el) {
       el.scrollIntoView({ block: "center" });
+      // Le focus va au message (RGAA 12.8) : la liste au clavier en fait le message choisi
+      // (tabindex 0, `messagelist.ts`), et ↑/↓ repartent de lui.
+      el.focus({ preventScroll: true });
       el.classList.add("found");
       window.setTimeout(() => el.classList.remove("found"), 2000);
     } else if (++tries < 100) window.setTimeout(look, 50);

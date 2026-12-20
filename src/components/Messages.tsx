@@ -198,6 +198,8 @@ function ReplyQuote({ reply, roomId, threadRoot }: { reply: ReplyTo; roomId: str
           title="Aller au message cité"
           onClick={() => void goToMessage(roomId, reply.eventId, threadRoot)}
         >
+          {/* L'action dans le nom du bouton, pas seulement dans l'infobulle. */}
+          <span className="sr-only">Aller au message cité : </span>
           {content}
         </button>
       )}
