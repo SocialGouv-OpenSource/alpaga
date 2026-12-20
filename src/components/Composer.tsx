@@ -115,6 +115,8 @@ export function Composer({
   // Raccourcis d’emoji (#258) : « :) » devient 🙂 dès le blanc tapé après lui, ou à l’envoi
   // s’il finit le message. Retour arrière juste après rend le texte tapé, qui reste tel quel.
   const emoticons = useStore((s) => s.emoticons);
+  // « ⌘ Entrée envoie le message » (#650) : Entrée seule passe alors à la ligne.
+  const sendWithModifier = useStore((s) => s.sendWithModifier);
   /** La dernière transformation, que Retour arrière peut défaire. */
   const converted = useRef<{ at: number; emoji: string; text: string } | null>(null);
   /** Le raccourci rendu par Retour arrière : l’envoi ne le transforme pas. */
@@ -540,6 +542,9 @@ export function Composer({
       return;
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !TOUCH) {
+      // Les listes de suggestions ont déjà pris Entrée plus haut.
+      const modifier = e.metaKey || e.ctrlKey;
+      if (sendWithModifier && !modifier) return;
       e.preventDefault();
       send();
       return;
@@ -665,7 +670,7 @@ export function Composer({
         {canAttach && <ComposerFiles draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
         {!editing && <ComposerPreview draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
         {replying && !editing && (
-          <div className="composer-context">
+          <div className="composer-context" id={`${id}-context`}>
             <IconQuoteReply size={16} />
             <strong>En réponse à {isolated(replying.senderName)}</strong>
             <span className="ellipsis">{replying.excerpt}</span>
@@ -685,7 +690,7 @@ export function Composer({
           </div>
         )}
         {editing && !inPlace && (
-          <div className="composer-context">
+          <div className="composer-context" id={`${id}-context`}>
             <IconPen size={16} />
             <strong>Modifier le message</strong>
             <span className="ellipsis">{quotePreview(editing.original)}</span>
@@ -710,6 +715,9 @@ export function Composer({
         <textarea
           id={id}
           ref={ref}
+          // Réponse citée ou modification (#666) : le lecteur d’écran entend à quoi on répond, ou
+          // ce qu’on modifie, en arrivant dans la zone de saisie.
+          aria-describedby={(replying && !editing) || (editing && !inPlace) ? `${id}-context` : undefined}
           rows={2}
           value={value}
           title={editing ? "Modifier le message" : label}
@@ -853,7 +861,9 @@ export function Composer({
           ) : (
             <>
               <span className="bar-grow" />
-              <span className="hint">Maj + Entrée : nouvelle ligne</span>
+              <span className="hint">
+                {sendWithModifier ? `${keys("⌘", "Ctrl")} + Entrée : envoyer` : "Maj + Entrée : nouvelle ligne"}
+              </span>
               <button
                 type="button"
                 className="btn btn-primary btn-sm btn-icon"

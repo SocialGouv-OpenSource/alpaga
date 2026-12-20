@@ -1,0 +1,138 @@
+# Alpaga dans le terminal (#635) : le moteur, compilé sans Tauri (`tui/`).
+# - Sur une PR et sur main, seulement si `tui/` ou le moteur changent, et à la demande (onglet
+#   Actions, « Run workflow »). Il n'est pas obligatoire : seul « npm run verifier » bloque une
+#   fusion. Une PR du moteur qui le fait échouer est réparée en avant par la session TUI : le
+#   correctif est presque toujours un `#[cfg(not(sans_tauri))]` (voir `src-tauri/src/moteur.rs`).
+# - Linux : ni GTK ni WebKit dans les dépendances ni dans le binaire, mêmes versions du moteur
+#   que l'app, format, compilation, clippy de la TUI et ses essais sur le faux serveur Matrix.
+# - macOS : sur main et à la demande seulement, comme les autres jobs Mac (5 places pour
+#   l'organisation, décision du 14/12). Mac Intel, comme eux (#367).
+# Dépôt public : aucun droit par défaut, lecture du dépôt seulement, jeton non gardé. Seul main
+# enregistre le cache de Rust. Actions épinglées par SHA, comme dans checks.yml.
+name: TUI
+
+on:
+  pull_request:
+    paths:
+      - "tui/**"
+      - "src-tauri/src/**"
+      - "src-tauri/build.rs"
+      - "src-tauri/Cargo.lock"
+      - ".github/workflows/tui.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tui/**"
+      - "src-tauri/src/**"
+      - "src-tauri/build.rs"
+      - "src-tauri/Cargo.lock"
+      - ".github/workflows/tui.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+# Un nouveau commit sur une PR, ou sur main, remplace le lancement en cours.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Sans informations de débogage : compilation plus rapide, cache plus petit.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  linux:
+    name: TUI sous Linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tui -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Le trousseau du bureau (Secret Service) passe par D-Bus.
+      - name: Bibliothèques du système
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+
+      # La raison d'être de la TUI : sous Linux, elle ne doit exiger ni GTK ni WebKit.
+      - name: Ni GTK ni WebKit dans les dépendances
+        run: |
+          arbre=$(cargo tree --manifest-path tui/Cargo.toml --locked -e normal --target x86_64-unknown-linux-gnu --prefix none)
+          if trouves=$(grep -iE '^(gtk|gdk|webkit|wry|tao|tauri-runtime|javascriptcore|soup)' <<<"$arbre"); then
+            echo "::error::Dépendances graphiques dans la TUI :"
+            sort -u <<<"$trouves"
+            exit 1
+          fi
+          echo "Aucune dépendance de GTK ni de WebKit."
+
+      # Le moteur doit tourner dans la TUI avec les versions de l'app : `tui/Cargo.lock` suit
+      # `src-tauri/Cargo.lock` pour Matrix, le chiffrement, le réseau et le trousseau. L'audit du
+      # lundi (checks.yml) couvre ainsi les deux. Pour réaligner : tui/aligner-versions.sh.
+      - name: Versions du moteur alignées sur l'app
+        run: |
+          versions() { awk '/^name = /{n=$3} /^version = /{print n" "$3}' "$1" | grep -E '^"(matrix-|ruma|vodozemac|tokio"|keyring|reqwest|rusqlite|libsqlite3-sys|rustls")' | sort -u; }
+          if ecarts=$(comm -23 <(versions tui/Cargo.lock) <(versions src-tauri/Cargo.lock)) && [ -n "$ecarts" ]; then
+            echo "::error::Versions de tui/Cargo.lock absentes de src-tauri/Cargo.lock (lancer tui/aligner-versions.sh) :"
+            echo "$ecarts"
+            exit 1
+          fi
+          echo "Versions alignées."
+
+      - name: Format
+        run: cargo fmt --manifest-path tui/Cargo.toml --all --check
+
+      - name: Compilation
+        run: cargo build --manifest-path tui/Cargo.toml --locked --workspace
+
+      # Le binaire lui-même : aucune bibliothèque graphique liée.
+      - name: Ni GTK ni WebKit dans le binaire
+        run: |
+          if ldd tui/target/debug/alpaga-tui | grep -iE 'gtk|webkit|gdk|soup|javascriptcore'; then
+            echo "::error::Le binaire alpaga-tui dépend de GTK ou de WebKit."
+            exit 1
+          fi
+          echo "Bibliothèques liées :"
+          ldd tui/target/debug/alpaga-tui
+
+      - name: clippy (TUI), avertissements refusés
+        run: cargo clippy --manifest-path tui/Cargo.toml --locked -p alpaga-tui --all-targets -- -D warnings
+
+      # Sur le faux serveur Matrix de matrix-sdk : jamais de compte réel.
+      - name: Essais
+        run: cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui
+
+  macos:
+    name: TUI sur macOS
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-26-intel
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tui -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Compilation
+        run: cargo build --manifest-path tui/Cargo.toml --locked --workspace

@@ -151,8 +151,6 @@ describe("noms des rangées", () => {
   it("le nom dit la pastille, le point, l’icône et EXT", () => {
     expect(channelRowLabel(channel(), false)).toBe("migration-tchap");
     expect(channelRowLabel(channel({ unread: true }), false)).toBe("migration-tchap, non lu");
-    // Un message commencé et pas envoyé (#652).
-    expect(channelRowLabel(channel({ unread: true }), false, true)).toBe("migration-tchap, brouillon, non lu");
     expect(channelRowLabel(channel({ kind: "invite", mentions: 2, unread: true }), false)).toBe(
       "migration-tchap, sur invitation, 2 mentions",
     );

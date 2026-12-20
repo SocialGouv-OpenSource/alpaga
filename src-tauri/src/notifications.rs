@@ -33,15 +33,17 @@ use matrix_sdk::{
     sync::Notification,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(not(sans_tauri))]
 use tauri::{AppHandle, Emitter, Manager};
-#[cfg(desktop)]
+#[cfg(all(desktop, not(sans_tauri)))]
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
 };
+#[cfg(not(sans_tauri))]
 use tauri_plugin_notification::NotificationExt;
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(sans_tauri)))]
 use crate::icons;
 use crate::matrix::room_mentions;
 use crate::model::{NotifyMode, RoomsUpdate};
@@ -287,6 +289,12 @@ enum What {
     Hidden,
 }
 
+/// Sans Tauri (crate `tui/moteur`), un `Alerts` sans valeur le remplace :
+/// pas de bannières ni de pastille, et le moteur garde ses appels.
+#[cfg(sans_tauri)]
+pub use crate::sans_tauri::Alerts;
+
+#[cfg(not(sans_tauri))]
 pub struct Alerts {
     app: AppHandle,
     path: Option<PathBuf>,
@@ -301,6 +309,8 @@ pub struct Alerts {
     badge: Mutex<BadgeState>,
     /// iPhone : réveil en arrière-plan en cours (`refresh.rs`).
     catching_up: AtomicBool,
+    /// Bureau : rattrapage d'une sortie de veille en cours (#700).
+    wake: Mutex<Option<WakeCatchUp>>,
     /// Android : notifications de messages encore affichées (#491).
     #[cfg(target_os = "android")]
     shown: Mutex<Shown>,
@@ -309,6 +319,7 @@ pub struct Alerts {
     next_id: AtomicI32,
 }
 
+#[cfg(not(sans_tauri))]
 impl Alerts {
     pub fn new(app: AppHandle) -> Self {
         let path = app.path().app_config_dir().ok().map(|dir| dir.join("preferences.json"));
@@ -330,6 +341,7 @@ impl Alerts {
             seen: Mutex::new(VecDeque::new()),
             badge: Mutex::new(BadgeState::default()),
             catching_up: AtomicBool::new(false),
+            wake: Mutex::new(None),
         }
     }
 
@@ -425,6 +437,23 @@ impl Alerts {
     pub fn caught_up(&self) {
         self.set_catching_up(false);
         self.mark_seen();
+    }
+
+    /// Bureau, sortie de veille (#700) : les mentions et les messages directs
+    /// arrivés depuis `from` (ms) ont leur bannière, quel que soit leur âge.
+    #[cfg_attr(not(desktop), allow(dead_code))]
+    pub fn catch_up_since(&self, from: u64) {
+        *self.wake.lock().unwrap() = Some(WakeCatchUp::new(from));
+    }
+
+    /// Fin du rattrapage de la veille : une bannière dit combien de messages
+    /// n'ont pas eu la leur.
+    #[cfg_attr(not(desktop), allow(dead_code))]
+    pub fn caught_up_after_wake(&self) {
+        let Some(wake) = self.wake.lock().unwrap().take() else { return };
+        if let Some(body) = wake.summary() {
+            self.show("Alpaga", &body, None, false);
+        }
     }
 
     pub fn session_ended(&self) {
@@ -532,6 +561,13 @@ impl Alerts {
                 if self.catching_up.load(Ordering::Relaxed) && read {
                     return false;
                 }
+                // Sortie de veille (#700) : les mentions et les messages directs
+                // encore non lus, quelques-uns seulement.
+                if let Some(wake) = self.wake.lock().unwrap().as_mut()
+                    && !wake.admit(read, highlight || targets > 0)
+                {
+                    return false;
+                }
                 let sender = member_name(&room, event.sender()).await;
                 compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
             }
@@ -559,6 +595,10 @@ impl Alerts {
     fn fresh(&self, ts: u64) -> bool {
         let started = self.session.lock().unwrap().as_ref().map(|s| s.started_ms);
         let seen_until = self.saved.lock().unwrap().seen_until;
+        let wake_from = self.wake.lock().unwrap().as_ref().map(|wake| wake.from);
+        if wake_from.is_some_and(|from| ts >= from && ts > seen_until) {
+            return true;
+        }
         is_fresh(ts, now_ms(), started, seen_until, self.catching_up.load(Ordering::Relaxed))
     }
 
@@ -595,6 +635,21 @@ impl Alerts {
     }
 
     fn show(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool) {
+        // Windows : une bannière qui porte le lien de son salon (#683, `toast.rs`), pour
+        // qu'un clic ouvre la conversation, même depuis le centre de notifications ; sans
+        // salon (l'essai), un lien qui ramène Alpaga. L'app installée seulement : son
+        // identifiant n'est déclaré que par l'installateur.
+        #[cfg(windows)]
+        if !tauri::is_dev() {
+            let link = room_id.map_or_else(crate::matrix::app_link, crate::matrix::room_link);
+            match crate::toast::show(&self.app.config().identifier, title, body, &link, sound) {
+                Ok(()) => {
+                    self.flash();
+                    return;
+                }
+                Err(e) => tracing::warn!("bannière à lien impossible, bannière simple : {e}"),
+            }
+        }
         #[cfg(target_os = "macos")]
         if mac::available() {
             mac::show(title, body, room_id, sound);
@@ -633,8 +688,13 @@ impl Alerts {
                 tracing::warn!("notification impossible : {e}");
             }
         }
-        // Windows : le bouton de la barre des tâches clignote jusqu'au retour.
         #[cfg(windows)]
+        self.flash();
+    }
+
+    /// Windows : le bouton de la barre des tâches clignote jusqu'au retour.
+    #[cfg(windows)]
+    fn flash(&self) {
         if let Some(window) = self.app.get_webview_window("main")
             && !window.is_focused().unwrap_or(true)
         {
@@ -643,7 +703,13 @@ impl Alerts {
     }
 
     pub fn test(&self) {
-        self.show("Alpaga", "Les notifications fonctionnent sur cet ordinateur.", None, self.prefs().sound);
+        // Avec les réglages, son compris ; un clic ramène Alpaga (#683).
+        self.show(
+            "Alpaga",
+            "Les notifications fonctionnent sur cet ordinateur. Un clic ici ramène Alpaga.",
+            None,
+            self.prefs().sound,
+        );
     }
 
     /// La fenêtre a été fermée : Alpaga reste ouvert pour prévenir. Sous
@@ -703,7 +769,7 @@ impl Alerts {
 /// Pastille, sur le fil principal : sur l'icône de l'app, et dans la barre des
 /// menus (Mac), près de l'horloge (Windows) ou dans la zone de notification
 /// (Linux). `previous` : ce qu'elle montrait, pour ne changer d'icône qu'au besoin.
-#[cfg(desktop)]
+#[cfg(all(desktop, not(sans_tauri)))]
 fn show_badge(app: &AppHandle, badge: Badge, previous: Option<Badge>) {
     #[cfg(target_os = "macos")]
     {
@@ -770,7 +836,7 @@ fn show_badge(app: &AppHandle, badge: Badge, previous: Option<Badge>) {
 
 /// Windows et Linux : un point sur l'icône près de l'horloge, pour tout non-lu.
 /// Changée seulement quand il apparaît ou disparaît.
-#[cfg(all(desktop, not(target_os = "macos")))]
+#[cfg(all(desktop, not(target_os = "macos"), not(sans_tauri)))]
 fn show_tray_dot(app: &AppHandle, tray: &tauri::tray::TrayIcon, badge: Badge, previous: Option<Badge>) {
     if previous.is_none_or(|previous| (previous == Badge::Nothing) != (badge == Badge::Nothing)) {
         let base = tray_icon(app);
@@ -781,7 +847,7 @@ fn show_tray_dot(app: &AppHandle, tray: &tauri::tray::TrayIcon, badge: Badge, pr
 
 /// Icône près de l'horloge (Windows), dans la barre des menus (Mac) ou dans
 /// la zone de notification du bureau (Linux).
-#[cfg(desktop)]
+#[cfg(all(desktop, not(sans_tauri)))]
 pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Ouvrir Alpaga", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
@@ -814,7 +880,7 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
 
 /// Icône près de l'horloge : 16 px sur un écran à 100 %, 32 px sur un écran
 /// agrandi, que Windows réduit au besoin.
-#[cfg(all(desktop, not(target_os = "macos")))]
+#[cfg(all(desktop, not(target_os = "macos"), not(sans_tauri)))]
 fn tray_icon(app: &AppHandle) -> tauri::image::Image<'static> {
     let scale = app.get_webview_window("main").and_then(|window| window.scale_factor().ok());
     icons::tray(scale.is_some_and(|scale| scale > 1.0))
@@ -1070,6 +1136,50 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
+/// Au réveil, au plus autant de bannières, une par message ; les suivants
+/// sont comptés dans une seule (#700).
+const WAKE_BANNERS: usize = 3;
+
+/// Bureau : rattrapage d'une sortie de veille (#700).
+#[derive(Debug)]
+struct WakeCatchUp {
+    /// Heure (ms) depuis laquelle les messages sont signalés.
+    from: u64,
+    /// Bannières montrées, et messages qui n'ont pas eu la leur.
+    shown: usize,
+    held: usize,
+}
+
+impl WakeCatchUp {
+    fn new(from: u64) -> Self {
+        Self { from, shown: 0, held: 0 }
+    }
+
+    /// Ce message a-t-il sa bannière ? Seuls comptent les mentions et les
+    /// messages directs encore non lus.
+    fn admit(&mut self, read: bool, important: bool) -> bool {
+        if read || !important {
+            return false;
+        }
+        if self.shown < WAKE_BANNERS {
+            self.shown += 1;
+            true
+        } else {
+            self.held += 1;
+            false
+        }
+    }
+
+    /// Texte de la bannière des messages restés sans la leur.
+    fn summary(&self) -> Option<String> {
+        match self.held {
+            0 => None,
+            1 => Some("Un autre message reçu pendant la veille vous attend.".into()),
+            n => Some(format!("{n} autres messages reçus pendant la veille vous attendent.")),
+        }
+    }
+}
+
 /// Message à signaler : postérieur à ce qui a été vu, et récent.
 fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_up: bool) -> bool {
     if ts <= seen_until {
@@ -1083,6 +1193,20 @@ fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_u
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sortie_de_veille_quelques_bannieres_puis_une_seule() {
+        let mut wake = WakeCatchUp::new(0);
+        // Lu ailleurs, ou ni mention ni message direct : rien, et pas compté.
+        assert!(!wake.admit(true, true));
+        assert!(!wake.admit(false, false));
+        assert_eq!(wake.summary(), None);
+        assert!((0..WAKE_BANNERS).all(|_| wake.admit(false, true)));
+        assert!(!wake.admit(false, true));
+        assert_eq!(wake.summary().as_deref(), Some("Un autre message reçu pendant la veille vous attend."));
+        assert!(!wake.admit(false, true));
+        assert_eq!(wake.summary().as_deref(), Some("2 autres messages reçus pendant la veille vous attendent."));
+    }
+
     use super::*;
 
     /// « Ne pas déranger » (#645) : jusqu'à son heure de fin, ou sans fin.
@@ -1701,7 +1825,7 @@ mod ios {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(sans_tauri)))]
 mod mac {
     use std::sync::{
         OnceLock,

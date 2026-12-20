@@ -6,7 +6,6 @@ import { useCallback, useLayoutEffect, useMemo, useRef, type PointerEvent } from
 import {
   IconAlert,
   IconBellOff,
-  IconPen,
   IconChevron,
   IconGlobe,
   IconGrid,
@@ -25,7 +24,6 @@ import {
   canCreateChannels,
   inTeam,
   isDirect,
-  hasDraft,
   isExternal,
   openChannel,
   openModal,
@@ -73,15 +71,13 @@ export function RoomIcon({ c, size = 34 }: { c: Channel; size?: number }) {
 
 function Row({ c }: { c: Channel }) {
   const external = useStore((s) => isExternal(s, c));
-  // Brouillon (#652) : un crayon, comme au bureau.
-  const draft = useStore((s) => hasDraft(s, c.id));
   const { unread, count, mentions, dot } = rowState(c);
   const classes = ["m-row", unread ? "unread" : "read", c.lowPriority && "muted"].filter(Boolean).join(" ");
   return (
     <button
       type="button"
       className={classes}
-      aria-label={channelRowLabel(spokenRow(c), external, draft)}
+      aria-label={channelRowLabel(spokenRow(c), external)}
       data-sheet-room={c.id}
       onClick={() => void openChannel(c.id, true)}
     >
@@ -90,11 +86,6 @@ function Row({ c }: { c: Channel }) {
         <span className="m-row-name ellipsis">{c.name}</span>
         {c.invited ? <span className="m-row-sub ellipsis">Invitation à rejoindre</span> : null}
       </span>
-      {draft && (
-        <span className="m-row-mute">
-          <IconPen size={16} />
-        </span>
-      )}
       {c.notify === "mute" && (
         <span className="m-row-mute">
           <IconBellOff size={16} />
@@ -350,9 +341,14 @@ export function Home() {
   const rail = useMemo(() => railTeams(teams, channels), [teams, channels]);
   const team = rail.find((t) => t.id === teamId) ?? rail[0];
   // Mêmes sections que sur le bureau (et que Tchap web) ; les vides ne prennent pas de place.
+  // « Regrouper les non-lus en tête » (#649), comme sur le bureau.
+  const grouping = useStore((s) => s.unreadFirst);
+  const kept = useStore((s) => s.unreadKept);
+  const unreadFirst = useMemo(() => (grouping ? { kept } : null), [grouping, kept]);
   const sections = useMemo(
-    () => buildSections(channels, team?.id ?? "", custom, order, teams).filter((x) => x.items.length > 0),
-    [channels, team?.id, custom, order, teams],
+    () =>
+      buildSections(channels, team?.id ?? "", custom, order, teams, unreadFirst).filter((x) => x.items.length > 0),
+    [channels, team?.id, custom, order, teams, unreadFirst],
   );
   const realTeam = team && team.memberCount !== null;
   const several = rail.length > 1;

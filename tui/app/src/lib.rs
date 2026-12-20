@@ -1,0 +1,10 @@
+//! Alpaga dans le terminal (#635) : l'état de l'écran, son dessin et l'hôte du
+//! moteur. `main.rs` les relie au terminal, les essais (`tests/`) au faux
+//! serveur Matrix.
+
+pub mod canaux;
+pub mod etat;
+pub mod hote;
+pub mod messages;
+pub mod serveurs;
+pub mod vue;

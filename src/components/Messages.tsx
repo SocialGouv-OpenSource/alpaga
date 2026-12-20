@@ -23,6 +23,7 @@ import {
   canReply,
   copyMessageLink,
   copyMessageText,
+  goToMessage,
   savedKey,
   setPinned,
   setState,
@@ -166,15 +167,15 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
  * Message auquel celui-ci répond (#602), cité au-dessus du texte comme dans Tchap : son auteur
  * et deux lignes au plus. Les lecteurs d’écran entendent « En réponse à … : … ».
  */
-function ReplyQuote({ reply }: { reply: ReplyTo }) {
+function ReplyQuote({ reply, roomId, threadRoot }: { reply: ReplyTo; roomId: string; threadRoot: string | null }) {
   const text =
     reply.state === "missing"
       ? "Message introuvable"
       : reply.state === "loading"
         ? "Recherche du message cité…"
         : (reply.excerpt ?? "Message");
-  return (
-    <blockquote className="msg-reply">
+  const content = (
+    <>
       {reply.senderName ? (
         <>
           <span className="sr-only">En réponse à </span>
@@ -186,6 +187,25 @@ function ReplyQuote({ reply }: { reply: ReplyTo }) {
       )}
       {/* « Recherche… » et « introuvable » : un état, pas un extrait du message cité. */}
       <span className={`msg-reply-text${reply.state === "ready" ? "" : " msg-reply-state"}`}>{isolated(text)}</span>
+    </>
+  );
+  // Un clic mène au message cité (#614), dans le canal ou dans le fil.
+  return (
+    <blockquote className="msg-reply">
+      {reply.state === "missing" ? (
+        content
+      ) : (
+        <button
+          type="button"
+          className="msg-reply-link"
+          title="Aller au message cité"
+          onClick={() => void goToMessage(roomId, reply.eventId, threadRoot)}
+        >
+          {/* L'action dans le nom du bouton, pas seulement dans l'infobulle. */}
+          <span className="sr-only">Aller au message cité : </span>
+          {content}
+        </button>
+      )}
     </blockquote>
   );
 }
@@ -409,6 +429,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
     <div
       className={classes}
       data-id={m.id}
+      data-event-id={m.eventId ?? undefined}
       role={keyboard ? "article" : undefined}
       aria-roledescription={keyboard ? "message" : undefined}
       aria-labelledby={keyboard ? label : undefined}
@@ -466,7 +487,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
           </div>
         ) : (
           <div id={`${id}-text`}>
-            {m.replyTo && <ReplyQuote reply={m.replyTo} />}
+            {m.replyTo && <ReplyQuote reply={m.replyTo} roomId={roomId} threadRoot={threadRoot} />}
             <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
           </div>
         )}
@@ -740,6 +761,21 @@ export function useArrivedBelow(items: Message[]) {
 /** Bonne vitesse pour ramener la conversation en bas : sans glissement si le système le demande. */
 export const scrollBehavior = (): ScrollBehavior =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+
+/**
+ * Canal ouvert sur un ancien message (#614) : les nouveaux messages n’y arrivent pas. Ce bouton,
+ * à la place de « ↓ N nouveaux messages », ramène au direct.
+ */
+export function BackToLive({ onJump }: { onJump: () => void }) {
+  return (
+    <div className="new-below">
+      <button type="button" className="new-below-btn" onClick={onJump}>
+        <IconArrowDown size={14} />
+        Aller aux messages récents
+      </button>
+    </div>
+  );
+}
 
 /**
  * « ↓ 2 nouveaux messages », sur le bas de la conversation, au-dessus de la zone de

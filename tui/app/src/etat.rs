@@ -1,0 +1,801 @@
+//! L'état de l'écran : ce que le moteur a dit (ses événements JSON) et ce que
+//! l'utilisateur fait au clavier. Une touche donne au plus une [`Action`],
+//! que [`executer`] confie au moteur.
+//!
+//! Le moteur n'envoie que du JSON (`src-tauri/src/model.rs`, en camelCase). La
+//! TUI en lit ce dont elle a besoin, dans ses propres structures : un champ
+//! ajouté au modèle ne la gêne pas. Les essais sérialisent le vrai modèle pour
+//! vérifier qu'elle le lit toujours.
+
+use std::sync::Arc;
+
+use alpaga_moteur::{MatrixService, matrix::URL_SCHEME};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde::Deserialize;
+use url::Url;
+
+use crate::{
+    canaux::{Canal, Salons},
+    messages::Timeline,
+    serveurs::SERVEURS,
+};
+
+/// L'état de la session, comme le moteur l'envoie (`SessionState`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Session {
+    Loading,
+    LoggedOut {
+        #[serde(default)]
+        error: Option<String>,
+        #[serde(default)]
+        kept: bool,
+        #[serde(default)]
+        notice: Option<String>,
+    },
+    LoggingIn {
+        homeserver: String,
+        #[serde(default)]
+        url: Option<String>,
+    },
+    Syncing {
+        user_id: String,
+    },
+    NeedsRecovery {
+        user_id: String,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    Ready {
+        user_id: String,
+        display_name: String,
+        #[serde(default)]
+        verified: bool,
+        #[serde(default)]
+        keys_missing: bool,
+    },
+}
+
+/// Ce que l'utilisateur demande au moteur.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// Connexion à ce serveur, par le navigateur.
+    Connexion(String),
+    AnnulerConnexion,
+    /// Le lien de retour de la connexion, collé dans la TUI.
+    Lien(Url),
+    Deconnexion,
+    /// Clé de récupération : plus tard.
+    PlusTard,
+    /// Ouvre un canal (`thread_root` absent) ou un fil, après avoir fermé
+    /// ceux qui ne sont plus affichés.
+    Ouvrir {
+        room_id: String,
+        thread_root: Option<String>,
+        fermer: Vec<(String, Option<String>)>,
+    },
+    Fermer {
+        room_id: String,
+        thread_root: Option<String>,
+    },
+    /// Charge des messages plus anciens.
+    Remonter {
+        room_id: String,
+        thread_root: Option<String>,
+    },
+    Envoyer {
+        room_id: String,
+        thread_root: Option<String>,
+        texte: String,
+    },
+    /// Le canal ou le fil affiché est lu jusqu'au dernier message.
+    Lu {
+        room_id: String,
+        thread_root: Option<String>,
+    },
+}
+
+/// Où vont les touches, session ouverte.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Zone {
+    /// La liste des canaux.
+    #[default]
+    Liste,
+    /// Le canal ouvert et sa zone de saisie.
+    Canal,
+    /// Le fil ouvert et sa zone de saisie.
+    Fil,
+}
+
+/// Un canal ou un fil ouvert.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Vue {
+    pub room_id: String,
+    pub thread_root: Option<String>,
+    pub timeline: Timeline,
+    /// Message choisi au clavier (son identifiant), pour ouvrir son fil.
+    pub choisi: Option<String>,
+    /// Dernier message marqué lu.
+    dernier_lu: Option<String>,
+}
+
+impl Vue {
+    fn new(room_id: String, thread_root: Option<String>) -> Self {
+        Self { room_id, thread_root, ..Default::default() }
+    }
+}
+
+pub struct Appli {
+    pub session: Session,
+    /// Serveur choisi dans la liste de l'écran de connexion.
+    pub serveur: usize,
+    /// Ce qui est tapé ou collé : le lien de retour de la connexion.
+    pub saisie: String,
+    /// Erreur de la TUI elle-même (lien collé illisible).
+    pub erreur: Option<String>,
+    /// « Se déconnecter ? » est affiché.
+    pub confirmer_deconnexion: bool,
+    /// La liste des salons, telle que le moteur l'a envoyée.
+    pub salons: Salons,
+    /// Équipe affichée ; au départ, le premier vrai espace.
+    pub equipe: Option<String>,
+    /// Canal choisi dans la liste.
+    pub canal: Option<String>,
+    pub zone: Zone,
+    pub canal_ouvert: Option<Vue>,
+    pub fil_ouvert: Option<Vue>,
+    /// Le message en cours d'écriture.
+    pub brouillon: String,
+    pub quitter: bool,
+}
+
+impl Default for Appli {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Appli {
+    pub fn new() -> Self {
+        Self {
+            session: Session::Loading,
+            serveur: 0,
+            saisie: String::new(),
+            erreur: None,
+            confirmer_deconnexion: false,
+            salons: Salons::default(),
+            equipe: None,
+            canal: None,
+            zone: Zone::Liste,
+            canal_ouvert: None,
+            fil_ouvert: None,
+            brouillon: String::new(),
+            quitter: false,
+        }
+    }
+
+    /// Un événement du moteur. De nouveaux messages dans ce qui est affiché le
+    /// marquent lu.
+    pub fn recevoir(&mut self, nom: &str, json: &str) -> Option<Action> {
+        if nom == "timeline" {
+            return match serde_json::from_str::<Timeline>(json) {
+                Ok(timeline) => self.messages_recus(timeline),
+                Err(e) => {
+                    tracing::warn!("messages illisibles : {e}");
+                    None
+                }
+            };
+        }
+        if nom == "rooms" {
+            match serde_json::from_str::<Salons>(json) {
+                Ok(salons) => {
+                    self.salons = salons;
+                    self.recaler();
+                }
+                Err(e) => tracing::warn!("liste des salons illisible : {e}"),
+            }
+        }
+        if nom == "session" {
+            match serde_json::from_str::<Session>(json) {
+                Ok(session) => {
+                    if !matches!(session, Session::LoggingIn { .. }) {
+                        self.saisie.clear();
+                        self.erreur = None;
+                    }
+                    if !matches!(session, Session::Ready { .. }) {
+                        self.confirmer_deconnexion = false;
+                        self.zone = Zone::Liste;
+                        self.canal_ouvert = None;
+                        self.fil_ouvert = None;
+                        self.brouillon.clear();
+                    }
+                    self.session = session;
+                }
+                Err(e) => tracing::warn!("état de session illisible : {e}"),
+            }
+        }
+        None
+    }
+
+    fn messages_recus(&mut self, timeline: Timeline) -> Option<Action> {
+        let vue = [self.canal_ouvert.as_mut(), self.fil_ouvert.as_mut()]
+            .into_iter()
+            .flatten()
+            .find(|vue| vue.room_id == timeline.room_id && vue.thread_root == timeline.thread_root)?;
+        let dernier = timeline.items.iter().rev().find_map(|m| m.event_id.clone());
+        if vue.choisi.as_ref().is_some_and(|id| !timeline.items.iter().any(|m| &m.id == id)) {
+            vue.choisi = None;
+        }
+        vue.timeline = timeline;
+        if dernier.is_some() && dernier != vue.dernier_lu {
+            vue.dernier_lu = dernier;
+            return Some(Action::Lu { room_id: vue.room_id.clone(), thread_root: vue.thread_root.clone() });
+        }
+        None
+    }
+
+    /// La vue où vont les touches : le canal ou le fil ouvert.
+    pub fn vue_active(&self) -> Option<&Vue> {
+        match self.zone {
+            Zone::Liste => None,
+            Zone::Canal => self.canal_ouvert.as_ref(),
+            Zone::Fil => self.fil_ouvert.as_ref(),
+        }
+    }
+
+    fn vue_active_mut(&mut self) -> Option<&mut Vue> {
+        match self.zone {
+            Zone::Liste => None,
+            Zone::Canal => self.canal_ouvert.as_mut(),
+            Zone::Fil => self.fil_ouvert.as_mut(),
+        }
+    }
+
+    /// Une touche.
+    pub fn touche(&mut self, cle: KeyEvent) -> Option<Action> {
+        let ctrl = cle.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && matches!(cle.code, KeyCode::Char('c') | KeyCode::Char('q')) {
+            self.quitter = true;
+            return None;
+        }
+        // Une copie : les branches changent `self`.
+        match self.session.clone() {
+            Session::LoggedOut { .. } => match cle.code {
+                KeyCode::Up => {
+                    self.serveur = self.serveur.checked_sub(1).unwrap_or(SERVEURS.len() - 1);
+                    None
+                }
+                KeyCode::Down => {
+                    self.serveur = (self.serveur + 1) % SERVEURS.len();
+                    None
+                }
+                KeyCode::Enter => Some(Action::Connexion(SERVEURS[self.serveur].1.to_owned())),
+                KeyCode::Char('q') => {
+                    self.quitter = true;
+                    None
+                }
+                _ => None,
+            },
+            Session::LoggingIn { .. } => match cle.code {
+                KeyCode::Esc => {
+                    self.saisie.clear();
+                    Some(Action::AnnulerConnexion)
+                }
+                KeyCode::Enter => self.envoyer_lien(),
+                KeyCode::Backspace => {
+                    self.saisie.pop();
+                    None
+                }
+                KeyCode::Char(c) if !ctrl => {
+                    self.saisie.push(c);
+                    None
+                }
+                _ => None,
+            },
+            Session::NeedsRecovery { .. } => match cle.code {
+                KeyCode::Esc => Some(Action::PlusTard),
+                KeyCode::Char('q') => {
+                    self.quitter = true;
+                    None
+                }
+                _ => None,
+            },
+            Session::Ready { .. } if self.confirmer_deconnexion => {
+                self.confirmer_deconnexion = false;
+                matches!(cle.code, KeyCode::Char('o') | KeyCode::Char('O')).then_some(Action::Deconnexion)
+            }
+            Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
+            Session::Ready { .. } => match cle.code {
+                KeyCode::Enter => self.ouvrir_canal(),
+                KeyCode::Up => {
+                    self.deplacer(-1);
+                    None
+                }
+                KeyCode::Down => {
+                    self.deplacer(1);
+                    None
+                }
+                KeyCode::Tab => {
+                    self.changer_d_equipe(1);
+                    None
+                }
+                KeyCode::BackTab => {
+                    self.changer_d_equipe(-1);
+                    None
+                }
+                KeyCode::Char('d') => {
+                    self.confirmer_deconnexion = true;
+                    None
+                }
+                KeyCode::Char('q') => {
+                    self.quitter = true;
+                    None
+                }
+                _ => None,
+            },
+            Session::Loading | Session::Syncing { .. } => {
+                if cle.code == KeyCode::Char('q') {
+                    self.quitter = true;
+                }
+                None
+            }
+        }
+    }
+
+    /// Ouvre le canal choisi dans la liste.
+    fn ouvrir_canal(&mut self) -> Option<Action> {
+        let room_id = self.canal.clone()?;
+        let mut fermer = Vec::new();
+        if let Some(fil) = self.fil_ouvert.take() {
+            fermer.push((fil.room_id, fil.thread_root));
+        }
+        self.zone = Zone::Canal;
+        match self.canal_ouvert.take() {
+            // Déjà ouvert : il reste tel quel.
+            Some(ancien) if ancien.room_id == room_id => {
+                self.canal_ouvert = Some(ancien);
+                return fermer.into_iter().next().map(|(room_id, thread_root)| Action::Fermer { room_id, thread_root });
+            }
+            Some(ancien) => fermer.push((ancien.room_id, None)),
+            None => {}
+        }
+        self.brouillon.clear();
+        self.canal_ouvert = Some(Vue::new(room_id.clone(), None));
+        Some(Action::Ouvrir { room_id, thread_root: None, fermer })
+    }
+
+    /// Les touches d'un canal ou d'un fil ouvert : la saisie, le choix d'un
+    /// message, son fil, les messages plus anciens.
+    fn touche_messages(&mut self, cle: KeyEvent, ctrl: bool) -> Option<Action> {
+        let dans_un_fil = self.zone == Zone::Fil;
+        let (room_id, thread_root) = {
+            let vue = self.vue_active()?;
+            (vue.room_id.clone(), vue.thread_root.clone())
+        };
+        match cle.code {
+            KeyCode::Esc => {
+                if !self.brouillon.is_empty() {
+                    self.brouillon.clear();
+                    return None;
+                }
+                if self.vue_active_mut().and_then(|vue| vue.choisi.take()).is_some() {
+                    return None;
+                }
+                if dans_un_fil {
+                    self.fil_ouvert = None;
+                    self.zone = Zone::Canal;
+                } else {
+                    self.canal_ouvert = None;
+                    self.zone = Zone::Liste;
+                }
+                Some(Action::Fermer { room_id, thread_root })
+            }
+            KeyCode::Enter => {
+                let texte = self.brouillon.trim().to_owned();
+                if !texte.is_empty() {
+                    self.brouillon.clear();
+                    return Some(Action::Envoyer { room_id, thread_root, texte });
+                }
+                if dans_un_fil {
+                    return None;
+                }
+                // Le fil du message choisi.
+                let racine = {
+                    let vue = self.vue_active()?;
+                    let choisi = vue.choisi.as_ref()?;
+                    vue.timeline.items.iter().find(|m| &m.id == choisi)?.event_id.clone()?
+                };
+                let fermer = self.fil_ouvert.take().map(|fil| (fil.room_id, fil.thread_root)).into_iter().collect();
+                self.fil_ouvert = Some(Vue::new(room_id.clone(), Some(racine.clone())));
+                self.zone = Zone::Fil;
+                Some(Action::Ouvrir { room_id, thread_root: Some(racine), fermer })
+            }
+            KeyCode::Up => {
+                self.choisir(true);
+                None
+            }
+            KeyCode::Down => {
+                self.choisir(false);
+                None
+            }
+            KeyCode::PageUp => {
+                let au_debut = self.vue_active().is_some_and(|vue| vue.timeline.at_start);
+                (!au_debut).then_some(Action::Remonter { room_id, thread_root })
+            }
+            KeyCode::Backspace => {
+                self.brouillon.pop();
+                None
+            }
+            KeyCode::Char(c) if !ctrl => {
+                self.brouillon.push(c);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Choisit le message précédent (`vers_le_haut`) ou suivant. Sous le
+    /// dernier, plus aucun : la saisie reprend la main.
+    fn choisir(&mut self, vers_le_haut: bool) {
+        let Some(vue) = self.vue_active_mut() else { return };
+        let ids: Vec<String> = vue.timeline.items.iter().filter(|m| m.est_un_message()).map(|m| m.id.clone()).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let ici = vue.choisi.as_ref().and_then(|id| ids.iter().position(|i| i == id));
+        vue.choisi = match (ici, vers_le_haut) {
+            (None, true) => ids.last().cloned(),
+            (None, false) => None,
+            (Some(i), true) => Some(ids[i.saturating_sub(1)].clone()),
+            (Some(i), false) => ids.get(i + 1).cloned(),
+        };
+    }
+
+    /// Les canaux de l'équipe affichée, dans l'ordre de la liste.
+    pub fn canaux(&self) -> Vec<&Canal> {
+        let Some(equipe) = &self.equipe else { return Vec::new() };
+        self.salons.sections(equipe).into_iter().flat_map(|section| section.canaux).collect()
+    }
+
+    /// Après une nouvelle liste ou un changement d'équipe : une équipe qui
+    /// existe, un canal qu'elle montre.
+    fn recaler(&mut self) {
+        let equipes = self.salons.equipes();
+        if !self.equipe.as_ref().is_some_and(|id| equipes.iter().any(|e| &e.id == id)) {
+            let premiere = equipes.iter().find(|e| e.id != crate::canaux::AUTRES).or(equipes.first());
+            self.equipe = premiere.map(|e| e.id.clone());
+        }
+        let canaux = self.canaux();
+        if !self.canal.as_ref().is_some_and(|id| canaux.iter().any(|c| &c.id == id)) {
+            self.canal = canaux.first().map(|c| c.id.clone());
+        }
+    }
+
+    fn deplacer(&mut self, pas: isize) {
+        let canaux = self.canaux();
+        if canaux.is_empty() {
+            return;
+        }
+        let ici = self.canal.as_ref().and_then(|id| canaux.iter().position(|c| &c.id == id)).unwrap_or(0);
+        let la = (ici as isize + pas).rem_euclid(canaux.len() as isize) as usize;
+        self.canal = Some(canaux[la].id.clone());
+    }
+
+    fn changer_d_equipe(&mut self, pas: isize) {
+        let equipes = self.salons.equipes();
+        if equipes.is_empty() {
+            return;
+        }
+        let ici = self.equipe.as_ref().and_then(|id| equipes.iter().position(|e| &e.id == id)).unwrap_or(0);
+        let la = (ici as isize + pas).rem_euclid(equipes.len() as isize) as usize;
+        self.equipe = Some(equipes[la].id.clone());
+        self.canal = None;
+        self.recaler();
+    }
+
+    /// Du texte collé dans le terminal. Pendant la connexion, c'est le lien de
+    /// retour : envoyé tout de suite s'il en a l'air.
+    pub fn coller(&mut self, texte: &str) -> Option<Action> {
+        if matches!(self.session, Session::Ready { .. }) && self.zone != Zone::Liste {
+            self.brouillon.push_str(texte);
+            return None;
+        }
+        if !matches!(self.session, Session::LoggingIn { .. }) {
+            return None;
+        }
+        self.saisie = texte.trim().to_owned();
+        self.envoyer_lien()
+    }
+
+    fn envoyer_lien(&mut self) -> Option<Action> {
+        match Url::parse(self.saisie.trim()) {
+            Ok(lien) if lien.scheme() == URL_SCHEME => {
+                self.erreur = None;
+                self.saisie.clear();
+                Some(Action::Lien(lien))
+            }
+            _ => {
+                self.erreur = Some(format!("Ce n’est pas le lien de retour : il commence par {URL_SCHEME}://"));
+                None
+            }
+        }
+    }
+}
+
+/// Confie une action au moteur. Les erreurs arrivent par l'état de la session.
+pub fn executer(service: &Arc<MatrixService>, action: Action) {
+    let service = service.clone();
+    match action {
+        Action::Connexion(serveur) => {
+            tokio::spawn(async move {
+                let _ = service.login(serveur).await;
+            });
+        }
+        Action::AnnulerConnexion => service.cancel_login(),
+        Action::Lien(lien) => service.open_url(lien),
+        Action::Deconnexion => {
+            tokio::spawn(async move {
+                if let Err(e) = service.logout().await {
+                    tracing::warn!("déconnexion : {e:#}");
+                }
+            });
+        }
+        Action::PlusTard => service.skip_recovery(),
+        Action::Ouvrir { room_id, thread_root, fermer } => {
+            tokio::spawn(async move {
+                for (salon, fil) in fermer {
+                    service.timeline_close(salon, fil).await;
+                }
+                if let Err(e) = service.clone().timeline_open(room_id, thread_root).await {
+                    tracing::warn!("ouverture : {e:#}");
+                }
+            });
+        }
+        Action::Fermer { room_id, thread_root } => {
+            tokio::spawn(async move { service.timeline_close(room_id, thread_root).await });
+        }
+        Action::Remonter { room_id, thread_root } => {
+            tokio::spawn(async move {
+                if let Err(e) = service.timeline_paginate(room_id, thread_root).await {
+                    tracing::warn!("messages plus anciens : {e:#}");
+                }
+            });
+        }
+        Action::Envoyer { room_id, thread_root, texte } => {
+            tokio::spawn(async move {
+                if let Err(e) = service.send_message(room_id, thread_root, texte, None, Vec::new(), None).await {
+                    tracing::warn!("envoi : {e:#}");
+                }
+            });
+        }
+        Action::Lu { room_id, thread_root } => {
+            tokio::spawn(async move {
+                if let Err(e) = service.mark_read(room_id, thread_root).await {
+                    tracing::warn!("lu : {e:#}");
+                }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alpaga_moteur::model::SessionState;
+
+    use super::*;
+
+    fn recu(etat: SessionState) -> Session {
+        let mut appli = Appli::new();
+        appli.recevoir("session", &serde_json::to_string(&etat).unwrap());
+        appli.session
+    }
+
+    fn touche(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    /// La TUI lit l'état tel que le moteur l'écrit.
+    #[test]
+    fn etats_du_moteur() {
+        assert_eq!(recu(SessionState::Loading), Session::Loading);
+        assert_eq!(
+            recu(SessionState::LoggedOut { error: Some("refusé".into()), kept: true, notice: None }),
+            Session::LoggedOut { error: Some("refusé".into()), kept: true, notice: None }
+        );
+        assert_eq!(
+            recu(SessionState::LoggingIn { homeserver: "https://serveur".into(), url: Some("https://page".into()) }),
+            Session::LoggingIn { homeserver: "https://serveur".into(), url: Some("https://page".into()) }
+        );
+        assert_eq!(
+            recu(SessionState::Syncing { user_id: "@agent:serveur".into() }),
+            Session::Syncing { user_id: "@agent:serveur".into() }
+        );
+        assert_eq!(
+            recu(SessionState::NeedsRecovery { user_id: "@agent:serveur".into(), error: None }),
+            Session::NeedsRecovery { user_id: "@agent:serveur".into(), error: None }
+        );
+        assert_eq!(
+            recu(SessionState::Ready {
+                user_id: "@agent:serveur".into(),
+                display_name: "Agent".into(),
+                avatar: None,
+                verified: true,
+                keys_missing: false,
+            }),
+            Session::Ready {
+                user_id: "@agent:serveur".into(),
+                display_name: "Agent".into(),
+                verified: true,
+                keys_missing: false
+            }
+        );
+    }
+
+    #[test]
+    fn choix_du_serveur() {
+        let mut appli = Appli::new();
+        appli.session = Session::LoggedOut { error: None, kept: false, notice: None };
+        assert_eq!(appli.touche(touche(KeyCode::Up)), None);
+        assert_eq!(appli.serveur, SERVEURS.len() - 1, "la liste boucle");
+        appli.touche(touche(KeyCode::Down));
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::Connexion(SERVEURS[1].1.to_owned())));
+    }
+
+    #[test]
+    fn lien_de_retour_colle_ou_tape() {
+        let mut appli = Appli::new();
+        appli.session = Session::LoggingIn { homeserver: "https://serveur".into(), url: None };
+        // Autre chose qu'un lien de retour : refusé, rien n'est envoyé.
+        assert_eq!(appli.coller("https://serveur/autre"), None);
+        assert!(appli.erreur.is_some());
+        // Collé : envoyé tout de suite.
+        let lien = format!("{URL_SCHEME}://sso?state=abc&loginToken=jeton-fictif");
+        assert_eq!(appli.coller(&format!("  {lien}\n")), Some(Action::Lien(Url::parse(&lien).unwrap())));
+        assert!(appli.erreur.is_none());
+        assert!(appli.saisie.is_empty());
+        // Tapé : envoyé sur Entrée.
+        for c in lien.chars() {
+            assert_eq!(appli.touche(touche(KeyCode::Char(c))), None);
+        }
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::Lien(Url::parse(&lien).unwrap())));
+        assert_eq!(appli.touche(touche(KeyCode::Esc)), Some(Action::AnnulerConnexion));
+    }
+
+    #[test]
+    fn deconnexion_confirmee() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        assert_eq!(appli.touche(touche(KeyCode::Char('d'))), None);
+        assert!(appli.confirmer_deconnexion);
+        assert_eq!(appli.touche(touche(KeyCode::Char('n'))), None, "autre touche : annulé");
+        appli.touche(touche(KeyCode::Char('d')));
+        assert_eq!(appli.touche(touche(KeyCode::Char('o'))), Some(Action::Deconnexion));
+    }
+
+    #[test]
+    fn liste_des_canaux_au_clavier() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let json = serde_json::json!({
+            "teams": [{"id": "!e1", "name": "Équipe 1"}, {"id": "!e2", "name": "Équipe 2"}],
+            "channels": [
+                {"id": "!a", "teamIds": ["!e1"], "name": "alpha", "kind": "team", "order": 1},
+                {"id": "!b", "teamIds": ["!e1"], "name": "bêta", "kind": "team", "unread": true, "mentions": 2, "order": 0},
+                {"id": "!c", "teamIds": ["!e2"], "name": "gamma", "kind": "team", "order": 2},
+                {"id": "!orphelin", "teamIds": [], "name": "seul", "kind": "invite", "order": 3}
+            ],
+            "sections": [],
+            "sectionOrder": ["channels", "dms"]
+        });
+        appli.recevoir("rooms", &json.to_string());
+        assert_eq!(appli.equipe.as_deref(), Some("!e1"), "le premier vrai espace");
+        assert_eq!(appli.canal.as_deref(), Some("!a"));
+        assert_eq!(appli.canaux()[1].mentions, 2);
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.canal.as_deref(), Some("!b"));
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.canal.as_deref(), Some("!a"), "la liste boucle");
+        appli.touche(touche(KeyCode::Tab));
+        // Équipes : Autres canaux (un canal rangé nulle part), Équipe 1, Équipe 2.
+        assert_eq!((appli.equipe.as_deref(), appli.canal.as_deref()), (Some("!e2"), Some("!c")));
+        appli.touche(touche(KeyCode::BackTab));
+        appli.touche(touche(KeyCode::BackTab));
+        assert_eq!((appli.equipe.as_deref(), appli.canal.as_deref()), (Some(crate::canaux::AUTRES), Some("!orphelin")));
+    }
+
+    /// Ouvrir un canal, lire, choisir un message, ouvrir son fil, y répondre,
+    /// puis tout refermer.
+    #[test]
+    fn canal_fil_et_envoi() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = serde_json::json!({
+            "teams": [],
+            "channels": [{"id": "!s", "teamIds": [], "name": "salon", "kind": "team"}],
+        });
+        appli.recevoir("rooms", &rooms.to_string());
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Ouvrir { room_id: "!s".into(), thread_root: None, fermer: vec![] })
+        );
+        assert_eq!(appli.zone, Zone::Canal);
+
+        // Les messages arrivent : le canal est lu, une fois par nouveau message.
+        let timeline = |ids: &[&str]| {
+            let items: Vec<_> = ids
+                .iter()
+                .map(|id| serde_json::json!({"id": id, "eventId": format!("${id}"), "senderName": "Camille", "body": id, "kind": "text"}))
+                .collect();
+            serde_json::json!({"roomId": "!s", "threadRoot": null, "items": items, "atStart": true}).to_string()
+        };
+        let lu = Some(Action::Lu { room_id: "!s".into(), thread_root: None });
+        assert_eq!(appli.recevoir("timeline", &timeline(&["m1", "m2"])), lu);
+        assert_eq!(appli.recevoir("timeline", &timeline(&["m1", "m2"])), None);
+        assert_eq!(appli.recevoir("timeline", &timeline(&["m1", "m2", "m3"])), lu);
+        // Ceux d'un autre canal ne changent rien.
+        let ailleurs = timeline(&["x"]).replace("!s", "!autre");
+        assert_eq!(appli.recevoir("timeline", &ailleurs), None);
+        assert_eq!(appli.canal_ouvert.as_ref().unwrap().timeline.items.len(), 3);
+
+        // Le début de l'historique est là : rien de plus ancien à charger.
+        assert_eq!(appli.touche(touche(KeyCode::PageUp)), None);
+        // ↑ choisit le dernier message, puis le précédent.
+        appli.touche(touche(KeyCode::Up));
+        appli.touche(touche(KeyCode::Up));
+        assert_eq!(appli.canal_ouvert.as_ref().unwrap().choisi.as_deref(), Some("m2"));
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Ouvrir { room_id: "!s".into(), thread_root: Some("$m2".into()), fermer: vec![] })
+        );
+        assert_eq!(appli.zone, Zone::Fil);
+
+        // « q » s'écrit dans la réponse ; Entrée l'envoie dans le fil.
+        for c in "quoi ?".chars() {
+            appli.touche(touche(KeyCode::Char(c)));
+        }
+        assert!(!appli.quitter);
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Envoyer { room_id: "!s".into(), thread_root: Some("$m2".into()), texte: "quoi ?".into() })
+        );
+        assert!(appli.brouillon.is_empty());
+
+        // Échap ferme le fil, puis le canal.
+        assert_eq!(
+            appli.touche(touche(KeyCode::Esc)),
+            Some(Action::Fermer { room_id: "!s".into(), thread_root: Some("$m2".into()) })
+        );
+        assert_eq!(appli.zone, Zone::Canal);
+        // Le message choisi d'abord, puis le canal.
+        assert_eq!(appli.touche(touche(KeyCode::Esc)), None);
+        assert_eq!(
+            appli.touche(touche(KeyCode::Esc)),
+            Some(Action::Fermer { room_id: "!s".into(), thread_root: None })
+        );
+        assert_eq!(appli.zone, Zone::Liste);
+        assert!(appli.canal_ouvert.is_none());
+    }
+
+    #[test]
+    fn quitter() {
+        let mut appli = Appli::new();
+        appli.touche(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(appli.quitter);
+    }
+}
