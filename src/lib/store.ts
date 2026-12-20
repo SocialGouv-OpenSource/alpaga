@@ -255,6 +255,11 @@ export interface State {
    * pour joindre son titre et sa description au message. Coupé, Alpaga ne contacte aucun site.
    */
   linkPreviews: boolean;
+  /**
+   * « Signaler quand j’écris » (#605) : la zone de saisie envoie `m.typing`, comme Tchap.
+   * Coupé, rien ne part ; qui écrit chez les autres s’affiche toujours.
+   */
+  sendTyping: boolean;
   /** Aperçu proposé dans chaque zone de saisie (clé du brouillon), avant l’envoi. */
   composerPreviews: Record<string, PagePreview>;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
@@ -291,6 +296,7 @@ const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
+const SEND_TYPING_KEY = "alpaga.sendTyping";
 const TEST_VERSIONS_KEY = "alpaga.testVersions";
 
 function load<T>(key: string, fallback: T): T {
@@ -435,6 +441,7 @@ let state: State = {
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
   emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
+  sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
   threadsRead: {},
   testVersions: load<boolean>(TEST_VERSIONS_KEY, true) !== false,
@@ -1077,13 +1084,20 @@ let typingStop: number | undefined;
  */
 export function noteTyping(roomId: string, text: string) {
   window.clearTimeout(typingStop);
-  if (!text.trim()) return stopTyping(roomId);
+  if (!state.sendTyping || !text.trim()) return stopTyping(roomId);
   const now = Date.now();
   if (now - (typingSent.get(roomId) ?? 0) > 3000) {
     typingSent.set(roomId, now);
     void backend.typing(roomId, true).catch(() => {});
   }
   typingStop = window.setTimeout(() => stopTyping(roomId), 5000);
+}
+
+/** « Signaler quand j’écris » (#605). Coupé en pleine frappe, la saisie déjà signalée prend fin. */
+export function setSendTyping(sendTyping: boolean) {
+  setState({ sendTyping });
+  persist(SEND_TYPING_KEY, sendTyping);
+  if (!sendTyping) [...typingSent.keys()].forEach(stopTyping);
 }
 
 /** Fin de la saisie (#605) : message envoyé, texte vidé, canal quitté. Rien si rien n’a été signalé. */
