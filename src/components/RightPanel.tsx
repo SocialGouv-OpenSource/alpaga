@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDrawer } from "../lib/drawer";
 import { usePanelFocus } from "../lib/focus";
-import { errorText, fold, formatTime, plural, quotePreview } from "../lib/format";
+import { errorText, fold, formatRelative, formatTime, plural, quotePreview } from "../lib/format";
 import { countLabel, hasQuery, mentionsOnly, searchHits } from "../lib/search";
 import {
   channelTitle,
@@ -16,6 +16,9 @@ import {
   setMemberRole,
   openThread,
   removeSaved,
+  deleteDraft,
+  draftList,
+  openDraft,
   send,
   setSearch,
   teamLabel,
@@ -30,7 +33,7 @@ import { Composer } from "./Composer";
 import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
 import { IndexNote, Marked, SearchFilterBar, openHit } from "./Search";
 import { DropTarget } from "./Uploads";
-import { IconClose, IconMore, IconUserPlus } from "./icons";
+import { IconClose, IconMore, IconTrash, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Avatar, channelName, EmptyState, isolated, MessageTime, sentence } from "./ui";
 
@@ -38,6 +41,7 @@ const TITLES = {
   thread: "Fil de discussion",
   search: "Recherche",
   saved: "Messages enregistrés",
+  drafts: "Brouillons",
 } as const;
 
 /** Titre d'un panneau : son titre à l'écran, et celui de la fenêtre sur le téléphone. */
@@ -391,6 +395,55 @@ function SavedPanel() {
   );
 }
 
+/** Brouillons (#662) : les messages commencés et pas envoyés, dans tous les canaux. */
+function DraftsPanel() {
+  const drafts = useStore((s) => s.drafts);
+  const times = useStore((s) => s.draftTimes);
+  const channels = useStore((s) => s.channels);
+  const list = useMemo(() => draftList(getState()), [drafts, times, channels]);
+  return (
+    <Panel title={TITLES.drafts} sub="Messages commencés, pas encore envoyés">
+      <div className="rhs-list">
+        {list.length > 0 && (
+          <div role="list">
+            {list.map((d) => {
+              const channel = channels.find((c) => c.id === d.roomId);
+              const name = channel ? channelTitle(channel) : "Canal";
+              return (
+                <div key={d.key} role="listitem" style={{ position: "relative" }}>
+                  <button type="button" className="result" onClick={() => openDraft(d)}>
+                    <span className="result-where">
+                      {channel ? channelName(channel) : name}
+                      {d.threadRoot ? " · dans un fil" : ""}
+                      {d.at ? ` · ${formatRelative(d.at)}` : ""}
+                    </span>
+                    <span className="result-text">{quotePreview(d.text)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ position: "absolute", top: 8, right: 8 }}
+                    aria-label={`Supprimer le brouillon de ${name}`}
+                    title="Supprimer le brouillon"
+                    onClick={() => deleteDraft(d.key)}
+                  >
+                    <IconTrash size={14} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {list.length === 0 && (
+          <EmptyState pose="cafe">
+            Aucun brouillon. Un message commencé et pas envoyé, dans un canal ou un fil, s’ajoute ici.
+          </EmptyState>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
 const ROLE_LABEL: Record<MemberRole, string> = { admin: "Admin", moderator: "Modérateur", member: "" };
 const ROLE_ACTION: Record<MemberRole, string> = {
   admin: "Nommer administrateur",
@@ -642,6 +695,8 @@ export function RightPanel() {
       return <DesktopSearch />;
     case "saved":
       return <SavedPanel />;
+    case "drafts":
+      return <DraftsPanel />;
     case "members":
       return <MembersPanel key={rhs.scope} scope={rhs.scope} />;
   }

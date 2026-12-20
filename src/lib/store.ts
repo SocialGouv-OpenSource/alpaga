@@ -53,6 +53,8 @@ export type Rhs =
   | { kind: "thread"; roomId: string; rootId: string }
   | { kind: "search" }
   | { kind: "saved" }
+  /** Brouillons (#662) : les messages commencés, dans tous les canaux. */
+  | { kind: "drafts" }
   | { kind: "members"; scope: "channel" | "team" };
 /** Période d’une recherche, comptée depuis maintenant. */
 export type SearchDate = "all" | "today" | "week" | "month" | "year";
@@ -229,6 +231,8 @@ export interface State {
   modalRoom: string | null;
   collapsed: Record<string, boolean>;
   drafts: Record<string, string>;
+  /** Heure de la dernière frappe de chaque brouillon de la session (#662). */
+  draftTimes: Record<string, number>;
   /** Modification en cours, par zone de saisie (clé de timeline). Hors des brouillons : elle ne survit pas à un redémarrage. */
   editing: Record<string, Editing>;
   /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
@@ -450,6 +454,7 @@ let state: State = {
   modalRoom: null,
   collapsed: backend.mode === "tauri" ? load(COLLAPSED_KEY, {}) : {},
   drafts: {},
+  draftTimes: {},
   editing: {},
   replying: {},
   deleting: null,
@@ -923,6 +928,7 @@ function emptyAccount(): Partial<State> {
     modalRoom: null,
     collapsed: {},
     drafts: {},
+    draftTimes: {},
     editing: {},
     replying: {},
     deleting: null,
@@ -1398,7 +1404,42 @@ export function closeRhs() {
   setState({ rhs: null });
 }
 
-export function openPanel(kind: "saved") {
+/** Un brouillon de la vue « Brouillons » (#662). */
+export interface DraftEntry {
+  key: string;
+  roomId: string;
+  threadRoot: string | null;
+  text: string;
+  /** Dernière frappe, si elle a eu lieu pendant la session. */
+  at: number | null;
+}
+
+/** Les messages commencés et pas envoyés, du plus récent au plus ancien, dans les canaux rejoints. */
+export function draftList(s: State): DraftEntry[] {
+  return Object.entries(s.drafts)
+    .filter(([, text]) => text.trim())
+    .map(([key, text]) => {
+      const [roomId, threadRoot = null] = key.split("|");
+      return { key, roomId, threadRoot, text, at: s.draftTimes[key] ?? null };
+    })
+    .filter(({ roomId }) => s.channels.some((c) => c.id === roomId && !c.invited))
+    .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+}
+
+/** Ouvre le canal (ou le fil) d’un brouillon : sa zone de saisie le reprend. */
+export function openDraft(entry: DraftEntry) {
+  if (entry.threadRoot) void openThread(entry.roomId, entry.threadRoot);
+  else void openChannel(entry.roomId, true);
+}
+
+/** Supprime un brouillon depuis la liste : le moteur l’efface aussi. */
+export function deleteDraft(key: string) {
+  setDraft(key, "");
+  setMentionRefs(key, []);
+  announce("Brouillon supprimé.");
+}
+
+export function openPanel(kind: "saved" | "drafts") {
   if (state.rhs?.kind === kind) return closeRhs();
   closeRhs();
   setState({ rhs: { kind } });
@@ -1450,7 +1491,12 @@ export function toggleSection(id: string) {
 }
 
 export function setDraft(key: string, value: string) {
-  setState((s) => ({ drafts: { ...s.drafts, [key]: value } }));
+  setState((s) => {
+    const draftTimes = { ...s.draftTimes };
+    if (value.trim()) draftTimes[key] = Date.now();
+    else delete draftTimes[key];
+    return { drafts: { ...s.drafts, [key]: value }, draftTimes };
+  });
   keepDraft(key);
   schedulePreview(key, value);
 }

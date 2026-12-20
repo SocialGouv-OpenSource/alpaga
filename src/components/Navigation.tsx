@@ -923,6 +923,15 @@ export function Sidebar() {
       active: s.rhs?.kind === "saved",
       onClick: () => openPanel("saved"),
     },
+    {
+      key: "drafts",
+      label: "Brouillons",
+      icon: <IconPen />,
+      count: 0,
+      unread: "",
+      active: s.rhs?.kind === "drafts",
+      onClick: () => openPanel("drafts"),
+    },
   ];
 
   return (
