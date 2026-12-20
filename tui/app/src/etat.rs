@@ -12,13 +12,18 @@ use std::sync::Arc;
 use alpaga_moteur::{MatrixService, matrix::URL_SCHEME};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::Deserialize;
+use tokio::sync::mpsc::UnboundedSender;
 use url::Url;
 
 use crate::{
-    canaux::{Canal, Salons},
+    canaux::{AUTRES, Canal, Salons},
+    hote::Evenement,
     messages::Timeline,
     serveurs::SERVEURS,
 };
+
+/// L'événement de la TUI elle-même qui porte les résultats d'une recherche.
+pub const RESULTATS: &str = "tui:recherche";
 
 /// L'état de la session, comme le moteur l'envoie (`SessionState`).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -133,6 +138,46 @@ pub enum Action {
     ConfirmerEmojis,
     EmojisDifferents,
     AnnulerVerification,
+    /// Cherche dans l'index de l'appareil, dans tous les salons (#679).
+    Rechercher(String),
+    /// Plusieurs actions de suite : un canal, puis un fil.
+    Suite(Vec<Action>),
+}
+
+/// La recherche dans tout l'historique : le texte tapé, puis les résultats du
+/// moteur, les plus récents d'abord.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Recherche {
+    pub texte: String,
+    /// Le texte de la dernière recherche finie ; absent avant la première.
+    pub cherche: Option<String>,
+    pub resultats: Vec<Resultat>,
+    /// Le résultat choisi au clavier.
+    pub choisi: usize,
+    pub en_cours: bool,
+    pub erreur: bool,
+}
+
+/// Un message trouvé, comme le moteur le rend (`SavedMessage`, en camelCase).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Resultat {
+    pub room_id: String,
+    pub thread_root: Option<String>,
+    pub sender_name: String,
+    pub body: String,
+    pub ts: u64,
+}
+
+/// La réponse du moteur, renvoyée à l'écran par [`executer`].
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Reponse {
+    texte: String,
+    #[serde(default)]
+    resultats: Vec<Resultat>,
+    #[serde(default)]
+    erreur: bool,
 }
 
 /// Où vont les touches, session ouverte.
@@ -192,6 +237,8 @@ pub struct Appli {
     pub saisir_cle: bool,
     /// La clé de récupération en cours de saisie.
     pub cle: Cle,
+    /// La recherche, ouverte par « / » depuis la liste des canaux.
+    pub recherche: Option<Recherche>,
     pub quitter: bool,
 }
 
@@ -219,6 +266,7 @@ impl Appli {
             verification: None,
             saisir_cle: false,
             cle: Cle::default(),
+            recherche: None,
             quitter: false,
         }
     }
@@ -234,6 +282,21 @@ impl Appli {
                     None
                 }
             };
+        }
+        if nom == RESULTATS {
+            match serde_json::from_str::<Reponse>(json) {
+                Ok(reponse) => {
+                    if let Some(recherche) = self.recherche.as_mut() {
+                        recherche.cherche = Some(reponse.texte);
+                        recherche.resultats = reponse.resultats;
+                        recherche.erreur = reponse.erreur;
+                        recherche.choisi = 0;
+                        recherche.en_cours = false;
+                    }
+                }
+                Err(e) => tracing::warn!("résultats illisibles : {e}"),
+            }
+            return None;
         }
         if nom == "verification" {
             match serde_json::from_str::<Verification>(json) {
@@ -272,6 +335,7 @@ impl Appli {
                         self.canal_ouvert = None;
                         self.fil_ouvert = None;
                         self.brouillon.clear();
+                        self.recherche = None;
                     }
                     self.session = session;
                 }
@@ -368,9 +432,14 @@ impl Appli {
                 self.confirmer_deconnexion = false;
                 matches!(cle.code, KeyCode::Char('o') | KeyCode::Char('O')).then_some(Action::Deconnexion)
             }
+            Session::Ready { .. } if self.recherche.is_some() => self.touche_recherche(cle, ctrl),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
+                KeyCode::Char('/') => {
+                    self.recherche = Some(Recherche::default());
+                    None
+                }
                 KeyCode::Char('v') if !verified => {
                     self.verification = Some(Verification::Requested);
                     Some(Action::Verifier)
@@ -464,6 +533,68 @@ impl Appli {
             }
             _ => None,
         }
+    }
+
+    /// La recherche : Entrée cherche le texte tapé, puis ouvre le résultat
+    /// choisi ; Échap la ferme.
+    fn touche_recherche(&mut self, cle: KeyEvent, ctrl: bool) -> Option<Action> {
+        let recherche = self.recherche.as_mut()?;
+        match cle.code {
+            KeyCode::Esc => {
+                self.recherche = None;
+                None
+            }
+            KeyCode::Enter => {
+                let texte = recherche.texte.trim().to_owned();
+                if !texte.is_empty() && recherche.cherche.as_deref() != Some(texte.as_str()) {
+                    if recherche.en_cours {
+                        return None;
+                    }
+                    recherche.en_cours = true;
+                    return Some(Action::Rechercher(texte));
+                }
+                let resultat = recherche.resultats.get(recherche.choisi)?.clone();
+                self.recherche = None;
+                self.ouvrir_resultat(resultat)
+            }
+            KeyCode::Up => {
+                recherche.choisi = recherche.choisi.saturating_sub(1);
+                None
+            }
+            KeyCode::Down => {
+                if recherche.choisi + 1 < recherche.resultats.len() {
+                    recherche.choisi += 1;
+                }
+                None
+            }
+            KeyCode::Backspace => {
+                recherche.texte.pop();
+                None
+            }
+            KeyCode::Char(c) if !ctrl => {
+                recherche.texte.push(c);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil. La liste
+    /// passe à une équipe qui montre ce canal.
+    fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
+        if !self.canaux().iter().any(|c| c.id == resultat.room_id)
+            && let Some(canal) = self.salons.channels.iter().find(|c| c.id == resultat.room_id)
+        {
+            self.equipe = Some(canal.team_ids.first().cloned().unwrap_or_else(|| AUTRES.to_owned()));
+        }
+        self.canal = Some(resultat.room_id.clone());
+        let canal = self.ouvrir_canal();
+        let Some(racine) = resultat.thread_root else { return canal };
+        let mut suite: Vec<Action> = canal.into_iter().collect();
+        self.fil_ouvert = Some(Vue::new(resultat.room_id.clone(), Some(racine.clone())));
+        self.zone = Zone::Fil;
+        suite.push(Action::Ouvrir { room_id: resultat.room_id, thread_root: Some(racine), fermer: Vec::new() });
+        Some(Action::Suite(suite))
     }
 
     /// Ouvre le canal choisi dans la liste.
@@ -626,6 +757,10 @@ impl Appli {
             self.cle.0.push_str(texte.trim());
             return None;
         }
+        if let (Session::Ready { .. }, Some(recherche)) = (&self.session, self.recherche.as_mut()) {
+            recherche.texte.push_str(texte.trim());
+            return None;
+        }
         if matches!(self.session, Session::Ready { .. }) && self.zone != Zone::Liste {
             self.brouillon.push_str(texte);
             return None;
@@ -653,9 +788,27 @@ impl Appli {
 }
 
 /// Confie une action au moteur. Les erreurs arrivent par l'état de la session.
-pub fn executer(service: &Arc<MatrixService>, action: Action) {
+pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, action: Action) {
     let service = service.clone();
     match action {
+        Action::Suite(actions) => {
+            for action in actions {
+                executer(&service, retour, action);
+            }
+        }
+        Action::Rechercher(texte) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let reponse = match service.search_messages(texte.clone(), None).await {
+                    Ok(resultats) => serde_json::json!({ "texte": texte, "resultats": resultats }),
+                    Err(e) => {
+                        tracing::warn!("recherche : {e:#}");
+                        serde_json::json!({ "texte": texte, "erreur": true })
+                    }
+                };
+                let _ = retour.send(Evenement { nom: RESULTATS.to_owned(), json: reponse.to_string() });
+            });
+        }
         Action::Connexion(serveur) => {
             tokio::spawn(async move {
                 let _ = service.login(serveur).await;
@@ -874,6 +1027,72 @@ mod tests {
         appli.touche(touche(KeyCode::BackTab));
         appli.touche(touche(KeyCode::BackTab));
         assert_eq!((appli.equipe.as_deref(), appli.canal.as_deref()), (Some(crate::canaux::AUTRES), Some("!orphelin")));
+    }
+
+    /// La recherche (#679) : « / », le texte, les résultats du moteur, puis le
+    /// canal du résultat choisi, et son fil, dans l'équipe qui le montre.
+    #[test]
+    fn recherche_puis_resultat() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = serde_json::json!({
+            "teams": [{"id": "!e1", "name": "Équipe 1"}, {"id": "!e2", "name": "Équipe 2"}],
+            "channels": [
+                {"id": "!a", "teamIds": ["!e1"], "name": "alpha", "kind": "team"},
+                {"id": "!c", "teamIds": ["!e2"], "name": "gamma", "kind": "team"}
+            ],
+        });
+        appli.recevoir("rooms", &rooms.to_string());
+        assert_eq!(appli.equipe.as_deref(), Some("!e1"));
+
+        assert_eq!(appli.touche(touche(KeyCode::Char('/'))), None);
+        for c in "réunion".chars() {
+            appli.touche(touche(KeyCode::Char(c)));
+        }
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::Rechercher("réunion".into())));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), None, "une recherche à la fois");
+
+        // La réponse, comme `executer` la renvoie (`SavedMessage` du moteur).
+        let reponse = serde_json::json!({
+            "texte": "réunion",
+            "resultats": [
+                {"key": "k1", "roomId": "!a", "threadRoot": null, "sender": "@x:s", "senderName": "Camille",
+                 "body": "La réunion est à 10 h", "ts": 1_766_000_000_000u64},
+                {"key": "k2", "roomId": "!c", "threadRoot": "$racine", "sender": "@y:s", "senderName": "Dominique",
+                 "body": "Compte rendu de la réunion", "ts": 1_765_000_000_000u64}
+            ]
+        });
+        assert_eq!(appli.recevoir(RESULTATS, &reponse.to_string()), None);
+        let recherche = appli.recherche.as_ref().unwrap();
+        assert_eq!((recherche.en_cours, recherche.resultats.len()), (false, 2));
+        assert_eq!(recherche.resultats[1].thread_root.as_deref(), Some("$racine"));
+
+        appli.touche(touche(KeyCode::Down));
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.recherche.as_ref().unwrap().choisi, 1, "pas au-delà du dernier");
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Suite(vec![
+                Action::Ouvrir { room_id: "!c".into(), thread_root: None, fermer: vec![] },
+                Action::Ouvrir { room_id: "!c".into(), thread_root: Some("$racine".into()), fermer: vec![] },
+            ]))
+        );
+        assert_eq!(appli.recherche, None);
+        assert_eq!((appli.equipe.as_deref(), appli.canal.as_deref()), (Some("!e2"), Some("!c")));
+        assert_eq!(appli.zone, Zone::Fil);
+
+        // Une nouvelle recherche, puis Échap : la liste reprend la main.
+        appli.zone = Zone::Liste;
+        appli.touche(touche(KeyCode::Char('/')));
+        appli.coller("  budget ");
+        assert_eq!(appli.recherche.as_ref().unwrap().texte, "budget");
+        appli.touche(touche(KeyCode::Esc));
+        assert_eq!(appli.recherche, None);
     }
 
     /// Ouvrir un canal, lire, choisir un message, ouvrir son fil, y répondre,

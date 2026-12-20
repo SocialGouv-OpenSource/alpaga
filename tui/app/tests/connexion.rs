@@ -13,7 +13,7 @@ use alpaga_tui::{
 };
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
 use ratatui::{Terminal, backend::TestBackend};
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use url::Url;
 
 /// Garde-fou : au-delà, l'essai échoue au lieu de rester bloqué. La création
@@ -23,6 +23,7 @@ const PATIENCE: Duration = Duration::from_secs(120);
 struct Banc {
     service: Arc<MatrixService>,
     recus: UnboundedReceiver<Evenement>,
+    retour: UnboundedSender<Evenement>,
     appli: Appli,
     dossier: PathBuf,
 }
@@ -37,8 +38,9 @@ impl Banc {
         let dossier = std::env::temp_dir().join(nom);
         std::fs::create_dir_all(&dossier).unwrap();
         let (hote, recus) = Hote::essai(dossier.clone());
+        let retour = hote.emetteur();
         let service = Arc::new(MatrixService::with_host(Box::new(hote), None));
-        Self { service, recus, appli: Appli::new(), dossier }
+        Self { service, recus, retour, appli: Appli::new(), dossier }
     }
 
     /// Passe les événements du moteur à l'écran jusqu'à l'état voulu.
@@ -107,14 +109,14 @@ async fn connexion_par_le_lien_colle_puis_deconnexion() {
     // Le lien de retour, collé dans le terminal.
     let action = banc.appli.coller(&lien_de_retour(&page)).expect("lien de retour refusé");
     assert!(matches!(action, Action::Lien(_)));
-    executer(&banc.service, action);
+    executer(&banc.service, &banc.retour, action);
     tokio::time::timeout(PATIENCE, connexion).await.expect("connexion trop longue").unwrap().unwrap();
     banc.attendre("session ouverte", |s| matches!(s, Session::Syncing { .. } | Session::Ready { .. })).await;
     let ecran = banc.ecran();
     assert!(ecran.contains("Synchronisation du compte") || ecran.contains("Connecté"), "{ecran}");
 
     // Déconnexion : retour à l'écran de connexion.
-    executer(&banc.service, Action::Deconnexion);
+    executer(&banc.service, &banc.retour, Action::Deconnexion);
     banc.attendre("déconnexion", |s| matches!(s, Session::LoggedOut { error: None, .. })).await;
     assert!(banc.ecran().contains("Choisissez votre serveur Tchap"));
 }
@@ -126,12 +128,12 @@ async fn connexion_annulee() {
     serveur.mock_login().ok().never().named("connexion").mount().await;
     let mut banc = Banc::new();
 
-    executer(&banc.service, Action::Connexion(serveur.uri()));
+    executer(&banc.service, &banc.retour, Action::Connexion(serveur.uri()));
     banc.attendre("page de connexion", |s| matches!(s, Session::LoggingIn { url: Some(_), .. })).await;
     let action = banc
         .appli
         .touche(crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Esc, crossterm::event::KeyModifiers::NONE));
     assert_eq!(action, Some(Action::AnnulerConnexion));
-    executer(&banc.service, action.unwrap());
+    executer(&banc.service, &banc.retour, action.unwrap());
     banc.attendre("connexion annulée", |s| matches!(s, Session::LoggedOut { .. })).await;
 }
