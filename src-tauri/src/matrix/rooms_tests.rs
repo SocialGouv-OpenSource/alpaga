@@ -373,16 +373,16 @@ async fn noms_sans_caractere_visible() {
     assert_eq!(channel(&rooms, GROUP).unwrap()["name"], "Conversation sans nom", "{rooms:#}");
 }
 
-/// Une ligne de mesure : dans la sortie de l'essai (`--nocapture`), et dans le
-/// résumé du lancement sur GitHub, où un essai réussi ne montre pas sa sortie.
+/// Une ligne de mesure, écrite sur la vraie sortie standard : `cargo test`
+/// ne capture que `println!`, et cache la sortie d'un essai réussi. Sur
+/// GitHub, elle devient une annotation du lancement (`::notice::`), lisible
+/// sur sa page et par l'API des annotations.
 fn report(line: &str) {
-    println!("{line}");
-    if let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY")
-        && let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path)
-    {
-        use std::io::Write;
-        let _ = writeln!(file, "- {line}");
-    }
+    use std::io::Write;
+    let prefix = if std::env::var_os("GITHUB_ACTIONS").is_some() { "::notice title=Mesure::" } else { "" };
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{prefix}{line}");
+    let _ = out.flush();
 }
 
 /// Mesure (#703, #702) : la liste d'un compte de 500 salons, calculée en
