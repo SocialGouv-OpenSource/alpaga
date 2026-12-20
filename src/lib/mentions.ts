@@ -153,6 +153,29 @@ export function withMentions(text: string, refs: MentionRef[]): { markdown: stri
   return { markdown, mentions: { plain: text, userIds: [...userIds], room } };
 }
 
+/**
+ * Mentions choisies dans le texte de la zone de saisie, en positions [début, fin[ : la
+ * zone les montre comme des étiquettes (#552). Les mêmes que celles qui partent en lien
+ * (`withMentions`) : un mot entier, hors du code.
+ */
+export function mentionRanges(text: string, refs: MentionRef[]): Array<[number, number]> {
+  const labels = [...new Set(refs.map((ref) => ref.label))].sort((a, b) => b.length - a.length).map(escapeRe);
+  if (!labels.length) return [];
+  const re = new RegExp(`${BEFORE}(${labels.join("|")})${AFTER}`, "gu");
+  const ranges: Array<[number, number]> = [];
+  let at = 0;
+  text.split(CODE).forEach((part, index) => {
+    if (index % 2 === 0) {
+      for (const match of part.matchAll(re)) {
+        const start = at + (match.index ?? 0) + match[1].length;
+        ranges.push([start, start + match[2].length]);
+      }
+    }
+    at += part.length;
+  });
+  return ranges;
+}
+
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 
