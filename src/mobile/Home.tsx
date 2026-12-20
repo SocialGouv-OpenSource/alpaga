@@ -350,9 +350,14 @@ export function Home() {
   const rail = useMemo(() => railTeams(teams, channels), [teams, channels]);
   const team = rail.find((t) => t.id === teamId) ?? rail[0];
   // Mêmes sections que sur le bureau (et que Tchap web) ; les vides ne prennent pas de place.
+  // « Regrouper les non-lus en tête » (#649), comme sur le bureau.
+  const grouping = useStore((s) => s.unreadFirst);
+  const kept = useStore((s) => s.unreadKept);
+  const unreadFirst = useMemo(() => (grouping ? { kept } : null), [grouping, kept]);
   const sections = useMemo(
-    () => buildSections(channels, team?.id ?? "", custom, order, teams).filter((x) => x.items.length > 0),
-    [channels, team?.id, custom, order, teams],
+    () =>
+      buildSections(channels, team?.id ?? "", custom, order, teams, unreadFirst).filter((x) => x.items.length > 0),
+    [channels, team?.id, custom, order, teams, unreadFirst],
   );
   const realTeam = team && team.memberCount !== null;
   const several = rail.length > 1;
