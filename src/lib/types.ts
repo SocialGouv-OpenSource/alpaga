@@ -11,9 +11,10 @@ export type SessionState =
   /**
    * `kept` : une session reste rangée dans le trousseau, illisible pour l’instant
    * (accès refusé) ; elle reprendra au lancement suivant. Rien de ce que
-   * l’interface garde pour elle n’est effacé.
+   * l’interface garde pour elle n’est effacé. `notice` : une information, pas
+   * une erreur, comme l’absence de trousseau (#589).
    */
-  | { kind: "loggedOut"; error?: string | null; kept?: boolean }
+  | { kind: "loggedOut"; error?: string | null; kept?: boolean; notice?: string | null }
   /** `url` : la page de connexion, dès qu’elle est connue, à copier si le navigateur ne s’ouvre pas (#501). */
   | { kind: "loggingIn"; homeserver: string; url?: string | null }
   | { kind: "syncing"; userId: string }
@@ -433,6 +434,14 @@ export interface BackendEvents {
   uploadProgress(progress: UploadProgress): void;
   /** La synchronisation marche (`true`) ou est en panne (#563). */
   syncStatus(online: boolean): void;
+  /** Qui écrit dans un canal ouvert (#605), sans l’utilisateur. */
+  typing(update: TypingUpdate): void;
+}
+
+/** Noms lisibles des personnes qui écrivent dans un canal ouvert (#605). */
+export interface TypingUpdate {
+  roomId: string;
+  names: string[];
 }
 
 /** Fichier joint à envoyer, décrit pour le moteur. */
@@ -574,6 +583,8 @@ export interface Backend {
   browse(spaceId: string): Promise<BrowseItem[]>;
   join(roomId: string, via: string[]): Promise<void>;
   leave(roomId: string): Promise<void>;
+  /** Signale qu’on écrit dans le canal, ou qu’on a cessé (#605). */
+  typing(roomId: string, typing: boolean): Promise<void>;
   members(roomId: string): Promise<Members>;
   /** Annuaire Tchap (par nom) ou recherche par adresse e-mail. */
   searchPeople(term: string): Promise<Person[]>;

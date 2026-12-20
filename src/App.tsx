@@ -98,7 +98,7 @@ export default function App() {
     case "loading":
       return <LoadingScreen />;
     case "loggedOut":
-      return <LoginScreen error={session.error} />;
+      return <LoginScreen error={session.error} notice={session.notice} />;
     case "loggingIn":
       return <WaitingBrowser homeserver={session.homeserver} url={session.url} />;
     case "syncing":

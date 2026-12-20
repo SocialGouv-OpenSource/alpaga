@@ -11,7 +11,13 @@ pub enum SessionState {
     /// Aucune session ouverte : écran de connexion. `kept` : une session reste
     /// rangée dans le trousseau, illisible pour l'instant (accès refusé). Elle
     /// reprendra au lancement suivant : l'interface garde ce qu'elle a pour elle.
-    LoggedOut { error: Option<String>, kept: bool },
+    /// `notice` : une information, pas une erreur, comme l'absence de trousseau (#589).
+    LoggedOut {
+        error: Option<String>,
+        kept: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
+    },
     /// Connexion en cours dans le navigateur. `url` : la page de connexion, dès
     /// qu'elle est connue. L'écran d'attente propose de la copier, pour le cas
     /// où le navigateur ne s'ouvre pas (#501).
@@ -310,6 +316,28 @@ pub struct TimelineUpdate {
     /// après ses propres messages. Rien si tout est lu, ou si la dernière
     /// position lue n'est pas parmi les messages chargés.
     pub read_marker: Option<String>,
+    /// Canal ouvert sur un message (#614) : le message visé, et si la suite est
+    /// chargée jusqu'au dernier message. Absent pour le direct.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<Focus>,
+}
+
+/// Timeline d'un canal centrée sur un message (#614) : résultat de recherche,
+/// lien ou citation. Elle ne reçoit pas les nouveaux messages.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Focus {
+    pub event_id: String,
+    /// La suite est chargée jusqu'au dernier message du canal.
+    pub at_end: bool,
+}
+
+/// Qui écrit dans un canal ouvert (#605), sans l'utilisateur : noms lisibles.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Typing {
+    pub room_id: String,
+    pub names: Vec<String>,
 }
 
 /// Messages épinglés d'un canal (visio du canal, signets).
@@ -433,10 +461,21 @@ mod tests {
     /// L'interface lit `kept` pour garder ce qui appartient à une session encore rangée.
     #[test]
     fn logged_out_says_whether_a_session_is_kept() {
-        let state = SessionState::LoggedOut { error: Some("Impossible de lire le trousseau".into()), kept: true };
+        let state =
+            SessionState::LoggedOut { error: Some("Impossible de lire le trousseau".into()), kept: true, notice: None };
         assert_eq!(
             serde_json::to_value(state).unwrap(),
             serde_json::json!({"kind": "loggedOut", "error": "Impossible de lire le trousseau", "kept": true})
+        );
+    }
+
+    /// Sans trousseau (#589), le message est une information : il part dans `notice`, pas dans `error`.
+    #[test]
+    fn logged_out_carries_a_notice_apart_from_errors() {
+        let state = SessionState::LoggedOut { error: None, kept: false, notice: Some("Pas de trousseau".into()) };
+        assert_eq!(
+            serde_json::to_value(state).unwrap(),
+            serde_json::json!({"kind": "loggedOut", "error": null, "kept": false, "notice": "Pas de trousseau"})
         );
     }
 }

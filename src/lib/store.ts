@@ -100,6 +100,8 @@ export type Modal =
   | "delete-message"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
+  /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
+  | "mark-all-read"
   /** Photos ou vidéos que le moteur n’a pas pu nettoyer de leur position : les envoyer quand même ? (#450) */
   | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
@@ -189,6 +191,8 @@ export interface State {
   timelines: Record<string, TimelineState>;
   /** Messages épinglés des canaux ouverts (visio du canal, signets). */
   pins: Record<string, PinsState>;
+  /** Qui écrit dans les canaux ouverts (#605) : noms des autres. */
+  typing: Record<string, string[]>;
   teamId: string;
   teamChosen: boolean;
   channelId: string | null;
@@ -261,6 +265,11 @@ export interface State {
    * pour joindre son titre et sa description au message. Coupé, Alpaga ne contacte aucun site.
    */
   linkPreviews: boolean;
+  /**
+   * « Signaler quand j’écris » (#605) : la zone de saisie envoie `m.typing`, comme Tchap.
+   * Coupé, rien ne part ; qui écrit chez les autres s’affiche toujours.
+   */
+  sendTyping: boolean;
   /** Aperçu proposé dans chaque zone de saisie (clé du brouillon), avant l’envoi. */
   composerPreviews: Record<string, PagePreview>;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
@@ -297,6 +306,7 @@ const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
+const SEND_TYPING_KEY = "alpaga.sendTyping";
 const TEST_VERSIONS_KEY = "alpaga.testVersions";
 
 function load<T>(key: string, fallback: T): T {
@@ -402,6 +412,7 @@ let state: State = {
   external: {},
   timelines: {},
   pins: {},
+  typing: {},
   teamId: "",
   teamChosen: false,
   channelId: null,
@@ -441,6 +452,7 @@ let state: State = {
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
   emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
+  sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
   threadsRead: {},
   testVersions: load<boolean>(TEST_VERSIONS_KEY, true) !== false,
@@ -857,6 +869,7 @@ function emptyAccount(): Partial<State> {
     sectionOrder: [],
     timelines: {},
     pins: {},
+    typing: {},
     external: {},
     teamId: "",
     teamChosen: false,
@@ -936,6 +949,26 @@ export async function setChannelUnread(roomId: string, unread: boolean) {
   } catch (e) {
     notify(errorText(e));
   }
+}
+
+/**
+ * Canaux non lus que « Tout marquer comme lu » vise (#606). Une équipe : ses canaux, sans
+ * les messages directs, qui s’affichent dans toutes les équipes. Une section : ce qu’elle
+ * montre dans l’équipe ouverte, messages directs compris, puisqu’on les y a rangés.
+ */
+export function unreadIn(s: State, scope: string): Channel[] {
+  const unread = (c: Channel) => !c.invited && (c.unread || c.mentions > 0);
+  if (s.teams.some((t) => t.id === scope))
+    return s.channels.filter((c) => unread(c) && !isDirect(c) && c.teamIds.includes(scope));
+  return s.channels.filter((c) => unread(c) && !c.favourite && c.section === scope && inTeam(c, s.teamId));
+}
+
+/** Marque comme lus, d’un coup, les canaux non lus d’une équipe ou d’une section (#606). Les fils gardent leur lecture. */
+export async function markAllRead(scope: string) {
+  const targets = unreadIn(state, scope);
+  setState({ modal: null, modalRoom: null });
+  await Promise.all(targets.map((c) => setChannelUnread(c.id, false)));
+  announce(targets.length === 1 ? "1 canal marqué comme lu." : `${targets.length} canaux marqués comme lus.`);
 }
 
 const markTimers = new Map<string, number>();
@@ -1049,7 +1082,41 @@ async function bind() {
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
+    typing: ({ roomId, names }) => setState((s) => ({ typing: { ...s.typing, [roomId]: names } })),
   });
+}
+
+/** Dernier « j’écris » envoyé, par canal (#605) : un seul toutes les 3 s, comme le SDK. */
+const typingSent = new Map<string, number>();
+let typingStop: number | undefined;
+
+/**
+ * La zone de saisie d’un canal a changé sous les doigts de l’utilisateur (#605) : les
+ * autres voient qu’il écrit. Un texte vidé, ou 5 s sans frappe, y mettent fin.
+ */
+export function noteTyping(roomId: string, text: string) {
+  window.clearTimeout(typingStop);
+  if (!state.sendTyping || !text.trim()) return stopTyping(roomId);
+  const now = Date.now();
+  if (now - (typingSent.get(roomId) ?? 0) > 3000) {
+    typingSent.set(roomId, now);
+    void backend.typing(roomId, true).catch(() => {});
+  }
+  typingStop = window.setTimeout(() => stopTyping(roomId), 5000);
+}
+
+/** « Signaler quand j’écris » (#605). Coupé en pleine frappe, la saisie déjà signalée prend fin. */
+export function setSendTyping(sendTyping: boolean) {
+  setState({ sendTyping });
+  persist(SEND_TYPING_KEY, sendTyping);
+  if (!sendTyping) [...typingSent.keys()].forEach(stopTyping);
+}
+
+/** Fin de la saisie (#605) : message envoyé, texte vidé, canal quitté. Rien si rien n’a été signalé. */
+export function stopTyping(roomId: string) {
+  window.clearTimeout(typingStop);
+  if (!typingSent.delete(roomId)) return;
+  void backend.typing(roomId, false).catch(() => {});
 }
 
 /** Une coupure plus courte ne fait pas de bandeau : la synchronisation repart seule. */
