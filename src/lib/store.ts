@@ -649,7 +649,7 @@ function resetThreads() {
 export function onSession(session: SessionState) {
   setState((s) => ({
     session,
-    showRecovery: session.kind === "ready" && !session.verified ? s.showRecovery : false,
+    showRecovery: session.kind === "ready" && (!session.verified || session.keysMissing) ? s.showRecovery : false,
     verification:
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
@@ -973,6 +973,9 @@ export function cancelVerification() {
   setState({ verification: null });
   if (running) void backend.verificationCancel().catch(() => {});
 }
+
+/** « Quitter Alpaga » (#557), depuis le menu du compte ou Ctrl+Q sous Windows et Linux. */
+export const quitApp = () => void backend.quit().catch(() => {});
 
 export async function logout() {
   if (state.mode === "demo") {

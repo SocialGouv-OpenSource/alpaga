@@ -56,6 +56,25 @@ describe("arrivedBelow", () => {
   });
 
   it("liste vide : repère à zéro", () => {
-    expect(lastSeen([])).toBe(0);
+    expect(lastSeen([])).toEqual({ id: null, ts: 0 });
+  });
+
+  it("compte par position : un message arrivé après, même avec une heure plus ancienne (#484)", () => {
+    const repere = lastSeen(vus);
+    // Horloge d'un autre serveur en retard : le message arrive après « b », daté d'avant.
+    expect(arrivedBelow([...vus, msg("retard", -5)], repere)).toBe(1);
+    // Horloge en avance : un message vu avant le repère ne compte pas, malgré son heure.
+    const avance = [msg("a", 0), msg("futur", 60), msg("b", 1)];
+    expect(arrivedBelow(avance, lastSeen(avance))).toBe(0);
+  });
+
+  it("même règle dans un fil", () => {
+    const fil = [msg("racine", 0, { thread: { count: 2, latestTs: T, latestSender: "Karim" } }), msg("r1", 1)];
+    expect(arrivedBelow([...fil, msg("r2", 0.5)], lastSeen(fil))).toBe(1);
+  });
+
+  it("le message du repère sorti de la liste : l'heure d'envoi sert", () => {
+    const repere = lastSeen(vus);
+    expect(arrivedBelow([msg("b2", 1), msg("c", 2)], repere)).toBe(1);
   });
 });

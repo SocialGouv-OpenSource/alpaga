@@ -1,7 +1,7 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { arrivedBelow, lastSeen } from "../lib/arrived";
+import { arrivedBelow, lastSeen, type Seen } from "../lib/arrived";
 import { captionOf } from "../lib/attachments";
 import {
   formatDay,
@@ -81,7 +81,8 @@ const cards = (links: MessageLink[]) => <LinkCards links={links} />;
 const PINNABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
 
 function MessageContent({ m }: { m: Message }) {
-  const verified = useStore((s) => s.session.kind !== "ready" || s.session.verified);
+  // Vérifiée et avec la sauvegarde des clés (#551) : la clé de récupération n'apporterait rien.
+  const verified = useStore((s) => s.session.kind !== "ready" || (s.session.verified && !s.session.keysMissing));
   switch (m.kind) {
     case "utd":
       return (
@@ -655,7 +656,7 @@ export function FollowScroller({
  * arrive juste avant que le défilement ne soit pris en compte compte quand même.
  */
 export function useArrivedBelow(items: Message[]) {
-  const [since, setSince] = useState<number | null>(null);
+  const [since, setSince] = useState<Seen | null>(null);
   const latest = useRef(items);
   latest.current = items;
   const seen = useRef(lastSeen(items));

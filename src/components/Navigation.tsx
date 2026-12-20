@@ -21,6 +21,7 @@ import {
   firstTeam,
   OTHER_TEAM,
   placeChannel,
+  quitApp,
   railTeams,
   sectionHome,
   sectionOrderOf,
@@ -44,6 +45,7 @@ import {
   IconBookmark,
   IconCheck,
   IconChevron,
+  IconClose,
   IconFolder,
   IconGrid,
   IconHash,
@@ -220,6 +222,21 @@ function UserMenu() {
             <IconLogout />
             {mode === "demo" ? "Quitter la démo" : "Se déconnecter"}
           </button>
+          {/* Fermer la fenêtre laisse Alpaga ouvert pour prévenir : on le quitte ici (#557). */}
+          {mode === "tauri" && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                quitApp();
+              }}
+            >
+              <IconClose />
+              Quitter Alpaga
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -819,7 +836,7 @@ export function Sidebar() {
             sub={`Espace Tchap · ${plural(team.memberCount, "membre", "membres")}`}
           />
         ) : (
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="grow">
             <h2 className="side-title ellipsis">{team?.name ?? "Alpaga"}</h2>
             <div className="side-sub">Salons rangés dans aucun espace</div>
           </div>

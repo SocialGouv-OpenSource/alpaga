@@ -17,6 +17,14 @@
 //!   pour une coupure trop courte pour arrêter la synchronisation ;
 //! - à chaque envoi de l'utilisateur dans le salon.
 //!
+//! Une reprise qui rate deux fois de suite peut venir du cache d'événements
+//! (#562) : repris d'une ancienne version, il a renvoyé une erreur de sa base
+//! à chaque synchronisation (`QueryReturnedNoRows`), et l'app est restée hors
+//! ligne jusqu'au redémarrage. Le moteur vide alors ce cache, une fois par
+//! session, et relance la synchronisation aussitôt. Ce n'est qu'un cache : les
+//! messages récents reviennent avec la synchronisation, les plus anciens à la
+//! demande.
+//!
 //! Chaque changement d'état de la synchronisation laisse une ligne
 //! d'information dans le journal (#345) : un incident comme #253 s'y lit sans
 //! relancer l'app avec plus de détails.
@@ -38,6 +46,15 @@ const FIRST_RETRY: Duration = Duration::from_secs(5);
 const LAST_RETRY: Duration = Duration::from_secs(60);
 /// Synchronisation sans erreur depuis ce temps : le serveur répond de nouveau.
 const SYNC_STABLE: Duration = Duration::from_secs(2);
+/// Reprises ratées d'affilée avant de vider le cache d'événements (#562).
+pub(super) const CACHE_RESET_AFTER: u32 = 2;
+
+/// Vide le cache d'événements de tous les salons (#562).
+async fn clear_event_cache(client: &Client) -> anyhow::Result<()> {
+    let event_cache = client.event_cache().ok_or_else(|| anyhow::anyhow!("pas de cache d'événements"))?;
+    event_cache.clear_all_rooms().await?;
+    Ok(())
+}
 
 /// Relance la file du salon, si elle est en pause, avant un envoi de l'utilisateur.
 pub(super) fn wake(room: &Room) {
@@ -60,6 +77,9 @@ impl MatrixService {
         // Relance de la synchronisation arrêtée après une reprise ratée.
         let mut sync_delay = FIRST_RETRY;
         let mut sync_restart: Option<Instant> = None;
+        // Reprises ratées d'affilée, et cache d'événements déjà vidé (#562).
+        let mut quick_failures = 0;
+        let mut cache_cleared = false;
         // Relance des files d'envoi en pause.
         let mut queue_delay = FIRST_RETRY;
         let mut queue_retry: Option<Instant> = None;
@@ -76,11 +96,23 @@ impl MatrixService {
                 }
                 Some(State::Offline) if running_since.is_some_and(|since| since.elapsed() < SYNC_STABLE) => {
                     // Reprise ratée aussitôt : arrêt, puis relance après un délai.
-                    tracing::warn!("synchronisation refusée dès sa reprise : nouvel essai dans {sync_delay:?}");
                     running_since = None;
                     stable_at = None;
                     sync.stop().await;
-                    schedule(&mut sync_restart, &mut sync_delay);
+                    quick_failures += 1;
+                    if quick_failures >= CACHE_RESET_AFTER && !cache_cleared {
+                        cache_cleared = true;
+                        match clear_event_cache(&client).await {
+                            Ok(()) => tracing::warn!(
+                                "synchronisation refusée {quick_failures} fois dès sa reprise : cache d'événements vidé, relance"
+                            ),
+                            Err(e) => tracing::warn!("cache d'événements impossible à vider : {e:#}"),
+                        }
+                        sync_restart = Some(Instant::now());
+                    } else {
+                        tracing::warn!("synchronisation refusée dès sa reprise : nouvel essai dans {sync_delay:?}");
+                        schedule(&mut sync_restart, &mut sync_delay);
+                    }
                 }
                 Some(_) => {
                     running_since = None;
@@ -111,6 +143,7 @@ impl MatrixService {
                 },
                 () = wait_until(stable) => {
                     stable_at = None;
+                    quick_failures = 0;
                     sync_delay = FIRST_RETRY;
                     queue_delay = FIRST_RETRY;
                     queue_retry = None;

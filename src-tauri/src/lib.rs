@@ -93,6 +93,14 @@ async fn verification_cancel(service: Service<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// « Quitter Alpaga », depuis le menu du compte ou Ctrl+Q (#557) : comme
+/// l'icône de la zone de notification. Le canal ouvert est lu en sortant
+/// (`RunEvent::Exit`).
+#[tauri::command]
+fn quit(app: AppHandle) {
+    app.exit(0);
+}
+
 #[tauri::command]
 async fn logout(service: Service<'_>) -> Result<(), String> {
     service.inner().clone().logout().await.map_err(fail)
@@ -627,6 +635,7 @@ pub fn run() {
             verification_mismatch,
             verification_cancel,
             logout,
+            quit,
             timeline_open,
             timeline_close,
             timeline_paginate,

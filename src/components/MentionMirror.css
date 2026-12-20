@@ -1,0 +1,26 @@
+/* Mentions de la zone de saisie en étiquettes (#552) : un calque sous le textarea, aux
+   mêmes mesures (MentionMirror.tsx), ne dessine que le fond de chaque mention. */
+.mention-mirror {
+  position: absolute;
+  z-index: 0;
+  overflow: hidden;
+  margin: 0;
+  border: 0 solid transparent;
+  color: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+/* Le fond déborde de 2 px autour du nom sans le déplacer : une ombre, pas une marge.
+   --primary-ring, translucide : plus net que --primary-soft sur le fond sombre de la zone. */
+.mention-mirror mark {
+  border-radius: 4px;
+  background: var(--primary-ring);
+  box-shadow: 0 0 0 2px var(--primary-ring);
+  color: transparent;
+}
+/* Le texte, et son curseur, restent ceux du textarea, au-dessus du calque. */
+.composer textarea {
+  position: relative;
+  z-index: 1;
+}

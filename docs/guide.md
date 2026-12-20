@@ -187,6 +187,8 @@ Dans cette fenêtre, « Ignorer les mentions de tout le canal (@room) » fait d�
 - son icône reste dans la barre des menus (Mac) ou près de l’horloge (Windows) ;
 - s’il n’y a que des messages ordinaires non lus, sans mention, la pastille montre un point (« • » dans le Dock, point sur le bouton de la barre des tâches, alpaga à point dans la barre des menus). Pour ne compter que les mentions et les messages privés, choisissez « Mentions et messages privés seulement » dans « Notifications ».
 
+Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre compte, Ctrl+Q sous Windows et Linux, ⌘Q sur Mac, ou le clic droit sur son icône près de l’horloge.
+
 **Sur iPhone**, l’icône d’Alpaga porte le nombre de messages qui vous attendent : ceux qui vous mentionnent, et les messages privés non lus. Ce nombre se met à jour quand Alpaga est ouvert, ou quand iOS le réveille en arrière-plan ; il demande d’avoir autorisé les notifications.
 
 **Sur Android**, la pastille de l’icône dépend du téléphone : elle signale les notifications d’Alpaga encore affichées. Alpaga retire les notifications d’une conversation ou d’un canal quand vous l’avez lu, sur le téléphone ou ailleurs : la pastille disparaît avec la dernière.
