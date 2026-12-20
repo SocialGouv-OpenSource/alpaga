@@ -33,6 +33,19 @@ pub struct StoredSession {
     pub store_id: String,
 }
 
+/// Linux sans trousseau (#540) : pas de service Secret Service sur le bus de
+/// session (WSL, bureau léger sans gnome-keyring ni KeePassXC), ou pas de bus
+/// du tout. `keyring` le dit par `PlatformFailure`. Un trousseau verrouillé,
+/// ou un accès refusé, est un autre cas (`NoStorageAccess`) : la session y
+/// reste, et reprendra.
+pub fn missing_keyring(error: &anyhow::Error) -> bool {
+    cfg!(target_os = "linux")
+        && matches!(error.downcast_ref::<keyring::Error>(), Some(keyring::Error::PlatformFailure(_)))
+}
+
+/// Ce que l'écran de connexion dit d'un bureau sans trousseau (#540).
+pub const NO_KEYRING: &str = "Ce bureau n’a pas de trousseau (Secret Service)\u{a0}: Alpaga ne peut pas garder votre session, et vous demandera de vous reconnecter à chaque lancement. Pour qu’il s’en souvienne, installez et démarrez gnome-keyring, ou KeePassXC avec son intégration Secret Service.";
+
 pub fn load() -> Result<Option<StoredSession>> {
     #[cfg(target_os = "android")]
     return android::load();
@@ -455,6 +468,16 @@ mod tests {
 
     /// Le code de la connexion (16 octets) et la phrase de passe de la base
     /// (32 octets) : deux chiffres hexadécimaux minuscules par octet (#56).
+    #[test]
+    fn trousseau_absent_ou_verrouille() {
+        let absent = anyhow::Error::from(keyring::Error::PlatformFailure("DBus error: service not provided".into()));
+        let locked = anyhow::Error::from(keyring::Error::NoStorageAccess("collection verrouillée".into()));
+        // Sous Linux seulement : ailleurs, le trousseau du système est toujours là.
+        assert_eq!(missing_keyring(&absent), cfg!(target_os = "linux"));
+        assert!(!missing_keyring(&locked));
+        assert!(!missing_keyring(&anyhow::anyhow!("accès refusé")));
+    }
+
     #[test]
     fn random_hex_longueur_et_caracteres() {
         for bytes in [0, 1, 16, 32] {
