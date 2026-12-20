@@ -513,6 +513,19 @@ export interface DoNotDisturb {
   until: number | null;
 }
 
+/** Un abonnement push du compte (#681), tel que le serveur Tchap le connaît. */
+export interface PusherInfo {
+  appId: string;
+  appName: string;
+  deviceName: string;
+  /** `http`, `email`, ou un autre genre. */
+  kind: string;
+  url: string | null;
+  format: string | null;
+  /** Fin du jeton de l’appareil, « …ab12cd » ; jamais le jeton entier. */
+  pushkeyEnd: string;
+}
+
 /** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
 export interface UploadProgress {
   id: string;
@@ -644,6 +657,8 @@ export interface Backend {
   roomSettings(roomId: string): Promise<RoomSettings>;
   updateRoomSettings(roomId: string, name: string, topic: string): Promise<void>;
   notificationPrefs(): Promise<NotificationPrefs>;
+  /** Diagnostic (#681) : les abonnements push du compte, en lecture seule, sans jeton entier. */
+  pushers(): Promise<PusherInfo[]>;
   /** « Ne pas déranger » en cours sur cet appareil (#645), ou null. */
   doNotDisturb(): Promise<DoNotDisturb | null>;
   /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */

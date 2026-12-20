@@ -1,6 +1,6 @@
 # Vérifications du dépôt, sous Linux et sous macOS. Le dépôt est public : les runners
 # standard de GitHub Actions sont gratuits.
-# - À chaque PR, à chaque commit sur main et à la demande (onglet Actions, « Run workflow ») :
+# - À chaque PR, dans la file de fusion, à chaque commit sur main et à la demande (onglet Actions, « Run workflow ») :
 #   `npm run verifier`, le même script qu'en local (outils/verifier.sh), coupé en parties
 #   parallèles : « Moteur », puis l'interface et les navigateurs, un job par navigateur. Le job
 #   « npm run verifier » en fait la synthèse. Sur une PR, une partie ne tourne que si la PR
@@ -38,6 +38,11 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # La file de fusion (#634) : GitHub y refait les vérifications sur main plus la PR (et les PR
+  # devant elle dans la file) avant de fusionner, pour arrêter deux PR vertes chacune de son
+  # côté mais cassées ensemble. Le job « npm run verifier » est exigé là aussi.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
   schedule:
     # Lundi à 6 h 23 UTC (7 h 23 à Paris l'hiver), hors de l'affluence des heures rondes.
@@ -89,8 +94,10 @@ jobs:
     # Aussi sur un brouillon, où l'équipe itère : seules les parties utiles de npm run verifier
     # y tournent. « Code de Windows » saute les brouillons par sa propre condition, et les jobs
     # macOS ne tournent pas sur les PR. Sur main aussi, pour « Android (Kotlin) » seulement : le
-    # commit de fusion d'une PR a main pour premier parent, et leur différence est la PR.
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    # commit de fusion d'une PR a main pour premier parent, et leur différence est la PR. Il en va
+    # de même dans la file de fusion : le commit de chaque entrée a pour premier parent celui de
+    # l'entrée précédente, ou main.
+    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt

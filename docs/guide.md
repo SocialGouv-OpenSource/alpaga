@@ -71,6 +71,7 @@ Les nouveautés de chaque version sont décrites dans les [notes de version](../
    - **Vérifier avec un autre appareil.** Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur, et acceptez la demande de vérification. Les deux appareils affichent alors une suite d’emojis : s’ils sont les mêmes, dans le même ordre, confirmez.
    - **Saisir ma clé de récupération.** Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par « Es ».
    - **Plus tard.** Vous pourrez vérifier la session ensuite, depuis le menu de votre compte : « Vérifier cette session ».
+4. Sur ordinateur, à la première connexion, un court accueil en trois écrans vous montre où trouver vos canaux, les raccourcis utiles et les réglages de notification. Passez-le si vous voulez : il ne revient pas, et vous le retrouvez dans le menu de votre compte, sous « Découvrir Alpaga ».
 
 ### Essayer sans compte
 
