@@ -5,7 +5,7 @@ import { useDrawer } from "../lib/drawer";
 import { usePanelFocus } from "../lib/focus";
 import { formatSize } from "../lib/attachments";
 import { errorText, fold, formatDay, formatTime, plural, quotePreview } from "../lib/format";
-import { countLabel, hasQuery, mentionsOnly, searchHits } from "../lib/search";
+import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
 import {
   channelTitle,
   closeRhs,
@@ -32,7 +32,7 @@ import type { Member, MemberRole, Members, Message } from "../lib/types";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
-import { IndexNote, Marked, SearchFilterBar, openHit } from "./Search";
+import { FilterSuggestions, IndexNote, Marked, SearchFilterBar, openHit, pickTypedDay } from "./Search";
 import { DropTarget } from "./Uploads";
 import { IconClose, IconDownload, IconExpand, IconFile, IconImage, IconMore, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
@@ -280,9 +280,19 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
           type="search"
           value={filters.text}
           autoFocus={!filters.mentions}
-          placeholder="Mot, expression…"
+          placeholder="Mot, « expression », de:, dans:, avant:, après:, le:"
+          title="Mots, « expression exacte » entre guillemets, et filtres de:, dans:, avant:, après:, le:"
           onChange={(e) => onChange({ text: e.target.value })}
+          onKeyDown={(e) => {
+            // Entrée sur un jour tapé (« avant:2026-12-01 ») : il devient une pastille (#670).
+            const day = e.key === "Enter" ? pickTypedDay(filters) : null;
+            if (day) {
+              e.preventDefault();
+              onChange(day);
+            }
+          }}
         />
+        <FilterSuggestions filters={filters} onChange={onChange} />
         <SearchFilterBar filters={filters} onChange={onChange} />
         <IndexNote />
       </div>
@@ -324,7 +334,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
                 senderAvatar={h.m.senderAvatar}
                 ts={h.m.ts}
                 body={h.m.body}
-                query={filters.text}
+                query={queryText(filters.text)}
                 onOpen={() => openHit(h)}
               />
             ))}

@@ -10,6 +10,7 @@ use ratatui::{
 };
 
 use crate::{
+    canaux::Canal,
     etat::{Appli, Session},
     serveurs::SERVEURS,
 };
@@ -50,21 +51,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
             "Échap : plus tard   q : quitter"
         }
         Session::Ready { user_id, display_name, verified, .. } => {
-            let mut lignes = vec![
-                Line::from(vec![Span::raw("Connecté : "), Span::raw(display_name.clone()).bold()]),
-                Line::from(user_id.clone()),
-            ];
-            if !verified {
-                lignes.push(Line::from("Cette session n’est pas encore vérifiée.".yellow()));
-            }
-            lignes.push(Line::from(""));
-            lignes.push(Line::from("La liste des canaux arrive bientôt dans le terminal."));
-            if appli.confirmer_deconnexion {
-                lignes.push(Line::from(""));
-                lignes.push(Line::from("Se déconnecter ? o : oui, autre touche : non".bold()));
-            }
-            texte(frame, corps, lignes);
-            "d : se déconnecter   q : quitter"
+            pret(frame, corps, appli, user_id, display_name, *verified);
+            "↑ ↓ : canal   Tab : équipe   d : se déconnecter   q : quitter"
         }
     };
     frame.render_widget(Line::from(touches.dim()), aide);
@@ -119,4 +107,76 @@ fn attente(frame: &mut Frame, zone: Rect, appli: &Appli, page: Option<&str>) {
         lignes.push(Line::from(erreur.clone().red()));
     }
     texte(frame, zone, lignes);
+}
+
+/// Session ouverte : les canaux de l'équipe à gauche, le canal choisi à droite.
+fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, verifiee: bool) {
+    let [gauche, droite] = Layout::horizontal([Constraint::Length(36), Constraint::Min(20)]).areas(zone);
+    let equipe = appli
+        .equipe
+        .as_ref()
+        .and_then(|id| appli.salons.equipes().into_iter().find(|e| &e.id == id))
+        .map(|e| e.name)
+        .unwrap_or_else(|| "Canaux".to_owned());
+
+    let mut elements = Vec::new();
+    let mut choisi = None;
+    for section in appli.equipe.as_deref().map(|id| appli.salons.sections(id)).unwrap_or_default() {
+        elements.push(ListItem::new(Line::from(section.titre.to_uppercase().dim())));
+        for canal in section.canaux {
+            if appli.canal.as_deref() == Some(canal.id.as_str()) {
+                choisi = Some(elements.len());
+            }
+            elements.push(ListItem::new(ligne_de_canal(canal)));
+        }
+    }
+    let liste = List::new(elements)
+        .block(cadre(&equipe))
+        .highlight_symbol("› ")
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+    let mut etat = ListState::default().with_selected(choisi);
+    frame.render_stateful_widget(liste, gauche, &mut etat);
+
+    let mut lignes = vec![Line::from(vec![
+        Span::raw("Connecté : "),
+        Span::raw(nom.to_owned()).bold(),
+        Span::raw(format!(" ({user_id})")),
+    ])];
+    if !verifiee {
+        lignes.push(Line::from("Cette session n’est pas encore vérifiée.".yellow()));
+    }
+    lignes.push(Line::from(""));
+    match appli.canaux().into_iter().find(|c| appli.canal.as_deref() == Some(c.id.as_str())) {
+        Some(canal) => {
+            lignes.push(Line::from(canal.name.clone().bold()));
+            lignes.push(Line::from("La lecture des messages arrive bientôt dans le terminal."));
+        }
+        None => lignes.push(Line::from("Aucun canal dans cette équipe.")),
+    }
+    if appli.confirmer_deconnexion {
+        lignes.push(Line::from(""));
+        lignes.push(Line::from("Se déconnecter ? o : oui, autre touche : non".bold()));
+    }
+    frame.render_widget(Paragraph::new(Text::from(lignes)).wrap(Wrap { trim: false }).block(cadre("Canal")), droite);
+}
+
+/// Un canal dans la liste : en gras s'il a du non-lu, ses mentions en rouge,
+/// « fils » s'il a des réponses non lues dans ses fils.
+fn ligne_de_canal(canal: &Canal) -> Line<'static> {
+    let prefixe = if canal.direct() { "@ " } else { "# " };
+    let nom = format!("{prefixe}{}", canal.name);
+    let mut morceaux = vec![if canal.invited {
+        Span::raw(nom).italic()
+    } else if canal.non_lu() {
+        Span::raw(nom).bold()
+    } else {
+        Span::raw(nom)
+    }];
+    if canal.mentions > 0 {
+        morceaux.push(Span::raw(format!("  {}", canal.mentions)).red().bold());
+    }
+    if !canal.unread_threads.is_empty() {
+        morceaux.push(Span::raw("  fils").dim());
+    }
+    Line::from(morceaux)
 }
