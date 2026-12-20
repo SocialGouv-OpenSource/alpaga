@@ -17,6 +17,7 @@ import type {
   Backend,
   BrowseItem,
   Channel,
+  DoNotDisturb,
   Member,
   MemberRole,
   Members,
@@ -106,6 +107,8 @@ export type Modal =
   | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
   | "about"
+  /** « Ne pas déranger » (#645) : la durée. */
+  | "do-not-disturb"
   /** Image en grand : l’image du message `viewing`. */
   | "viewer";
 
@@ -226,6 +229,8 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** « Ne pas déranger » en cours sur cet appareil (#645) : ni bannière ni son. */
+  doNotDisturb: DoNotDisturb | null;
   /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563) : un bandeau le dit. */
   syncDown: boolean;
   /** Phrase dite aux lecteurs d’écran sans rien afficher : voir `announce`. */
@@ -433,6 +438,7 @@ let state: State = {
   membersVersion: 0,
   toast: null,
   syncDown: false,
+  doNotDisturb: null,
   spoken: null,
   search: NO_FILTERS,
   searchAsked: 0,
@@ -844,6 +850,7 @@ export function onSession(session: SessionState) {
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
+  if (session.kind === "ready") loadDoNotDisturb();
   if (session.kind === "loggedOut") {
     forgetAccount();
     // Ce que l'interface garde sur le disque pour le compte : sections repliées,
@@ -1959,6 +1966,51 @@ export function removeSaved(key: string) {
 }
 
 /** Lit la liste de la session ouverte, une fois ; après un échec, nouvel essai au prochain changement d’état. */
+// ---------------------------------------------------------------- ne pas déranger (#645)
+
+let doNotDisturbEnd: number | undefined;
+
+/** « Ne pas déranger » en cours ; à son heure de fin, la marque s’efface d’elle-même. */
+function showDoNotDisturb(quiet: DoNotDisturb | null) {
+  window.clearTimeout(doNotDisturbEnd);
+  setState({ doNotDisturb: quiet });
+  if (quiet?.until != null) {
+    // setTimeout ne va pas au-delà de 24 jours : on revérifie alors.
+    const wait = Math.min(Math.max(0, quiet.until - Date.now()), 2 ** 31 - 1);
+    doNotDisturbEnd = window.setTimeout(() => void loadDoNotDisturb(), wait);
+  }
+}
+
+function loadDoNotDisturb() {
+  const target = backend;
+  return Promise.resolve()
+    .then(() => target.doNotDisturb())
+    .then(
+      (quiet) => {
+        if (target === backend) showDoNotDisturb(quiet);
+      },
+      (e) => console.warn("«\u00a0Ne pas déranger\u00a0» indisponible\u00a0:", errorText(e)),
+    );
+}
+
+/** « Ne pas déranger » jusqu’à `until` (ms), ou sans fin (null). */
+export async function startDoNotDisturb(until: number | null) {
+  try {
+    showDoNotDisturb(await backend.setDoNotDisturb({ until }));
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+/** Arrête « Ne pas déranger » : les bannières et les sons reviennent. */
+export async function stopDoNotDisturb() {
+  try {
+    showDoNotDisturb(await backend.setDoNotDisturb(null));
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
 function loadSaved() {
   if (savedLoad !== "idle") return;
   savedLoad = "loading";

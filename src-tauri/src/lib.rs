@@ -458,6 +458,20 @@ fn set_notification_prefs(alerts: Notifications<'_>, prefs: NotificationPrefs) {
     alerts.set_prefs(prefs);
 }
 
+/// « Ne pas déranger » en cours sur cet appareil (#645), ou rien.
+#[tauri::command]
+fn do_not_disturb(alerts: Notifications<'_>) -> Option<notifications::DoNotDisturb> {
+    alerts.do_not_disturb()
+}
+
+#[tauri::command]
+fn set_do_not_disturb(
+    alerts: Notifications<'_>,
+    quiet: Option<notifications::DoNotDisturb>,
+) -> Option<notifications::DoNotDisturb> {
+    alerts.set_do_not_disturb(quiet)
+}
+
 #[tauri::command]
 fn test_notification(alerts: Notifications<'_>) {
     alerts.test();
@@ -725,6 +739,8 @@ pub fn run() {
             set_red_list,
             notification_prefs,
             set_notification_prefs,
+            do_not_disturb,
+            set_do_not_disturb,
             test_notification,
             set_active_room,
             set_window_theme,
