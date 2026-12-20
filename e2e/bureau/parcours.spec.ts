@@ -329,6 +329,26 @@ test("fichiers joints : joindre, retirer, envoyer avant le texte, refuser", asyn
   }
 });
 
+test("⌘ Entrée envoie, Entrée passe à la ligne, avec le réglage (#650)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("button", { name: /^Mon compte/ }).click();
+  await page.getByRole("menuitem", { name: "Apparence" }).click();
+  const fenetre = page.getByRole("dialog", { name: "Apparence" });
+  await fenetre.getByRole("checkbox", { name: /^Envoyer avec (⌘|Ctrl) \+ Entrée/ }).check();
+  await fenetre.getByRole("button", { name: "Terminé" }).click();
+
+  const saisie = page.getByRole("textbox", { name: /^Message dans / });
+  await saisie.click();
+  await page.keyboard.type("Compte rendu");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("- point un");
+  await expect(saisie).toHaveValue("Compte rendu\n- point un");
+  await expect(page.getByRole("main").locator(".hint")).toHaveText(/^(⌘|Ctrl) \+ Entrée\s: envoyer$/);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(saisie).toHaveValue("");
+  await expect(derniereLigne(page)).toContainText("point un");
+});
+
 test("aller au message depuis un résultat de recherche (#614)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await page.keyboard.press("ControlOrMeta+k");
@@ -361,4 +381,31 @@ test("« Ne pas déranger » pendant une heure, puis l'arrêter (#645)", async (
   await page.getByRole("menuitem", { name: "Arrêter « Ne pas déranger »" }).click();
   await expect(compte).toHaveAccessibleName("Mon compte");
   await expect(compte.locator(".rail-me-quiet")).toHaveCount(0);
+});
+
+test("filtres de recherche tapés : de:, avec suggestions et pastille (#670)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("migration");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const panneau = page.getByRole("complementary", { name: "Recherche" });
+  const champ = panneau.getByRole("searchbox");
+  await champ.press("End");
+  await page.keyboard.type(" de:");
+  const suggestions = panneau.getByRole("list", { name: "Suggestions" });
+  await expect(suggestions.getByRole("button").first()).toBeVisible();
+  const personne = ((await suggestions.getByRole("button").first().textContent()) ?? "").trim();
+  await suggestions.getByRole("button").first().click();
+  // Le filtre quitte le champ et devient la pastille « De ».
+  await expect(champ).toHaveValue("migration");
+  await expect(panneau.getByRole("group", { name: "Filtres de la recherche" })).toContainText(personne);
+
+  // avant: un jour, Entrée : une pastille qu'un clic retire.
+  await champ.press("End");
+  await page.keyboard.type(" avant:2099-01-01");
+  await page.keyboard.press("Enter");
+  const pastille = panneau.getByRole("button", { name: /^Avant le .*, retirer ce filtre$/ });
+  await expect(pastille).toBeVisible();
+  await pastille.click();
+  await expect(pastille).toHaveCount(0);
 });

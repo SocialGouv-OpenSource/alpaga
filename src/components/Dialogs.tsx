@@ -59,6 +59,7 @@ import {
   sendTestNotification,
   setEmoticons,
   setLinkPreviews,
+  setSendWithModifier,
   setUnreadFirst,
   startDoNotDisturb,
   setSendTyping,
@@ -1151,6 +1152,7 @@ export function AppearanceDialog() {
   const emoticons = useStore((s) => s.emoticons);
   const linkPreviews = useStore((s) => s.linkPreviews);
   const sendTyping = useStore((s) => s.sendTyping);
+  const sendWithModifier = useStore((s) => s.sendWithModifier);
   const unreadFirst = useStore((s) => s.unreadFirst);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
@@ -1205,6 +1207,22 @@ export function AppearanceDialog() {
               </span>
             </span>
           </label>
+          {!IS_MOBILE && (
+            <label className={`choice${sendWithModifier ? " on" : ""}`}>
+              <input
+                type="checkbox"
+                checked={sendWithModifier}
+                onChange={(e) => setSendWithModifier(e.target.checked)}
+              />
+              <span>
+                <span className="choice-title">Envoyer avec {IS_MAC ? "⌘" : "Ctrl"} + Entrée</span>
+                <span className="choice-desc">
+                  Entrée passe à la ligne, pour écrire de longs messages sans les envoyer trop tôt. Sinon, Entrée
+                  envoie et Maj + Entrée passe à la ligne.
+                </span>
+              </span>
+            </label>
+          )}
           <label className={`choice${unreadFirst ? " on" : ""}`}>
             <input type="checkbox" checked={unreadFirst} onChange={(e) => setUnreadFirst(e.target.checked)} />
             <span>
@@ -2783,7 +2801,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [[key("⌘ ⇧ M", "Ctrl Maj M")], "Mentions récentes"],
       [[key("⌥ ↓", "Alt ↓"), key("⌥ ↑", "Alt ↑")], "Canal suivant, canal précédent"],
       [[key("⌥ ⇧ ↓", "Alt Maj ↓"), key("⌥ ⇧ ↑", "Alt Maj ↑")], "Canal non lu suivant, précédent"],
-      [["Tab"], "À la première pression : aller à la zone de saisie ou à la liste des canaux"],
+      [["Tab"], "À la première pression : aller à la zone de saisie ou à la liste des canaux"],
       [["Échap"], "Fermer une fenêtre, un menu ou le panneau de droite"],
     ],
   },
@@ -2792,7 +2810,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
     items: [
       [["Entrée"], "Envoyer le message"],
       [["Maj Entrée"], "Passer à la ligne"],
-      [["↑"], "Dans une zone de saisie vide : modifier votre dernier message"],
+      [["↑"], "Dans une zone de saisie vide : modifier votre dernier message"],
       [[key("⌘ B", "Ctrl B"), key("⌘ I", "Ctrl I")], "Gras, italique"],
       [[key("⌘ ⇧ X", "Ctrl Maj X")], "Barré"],
       [[key("⌥ ⌘ K", "Ctrl Alt K")], "Lien"],
@@ -2803,7 +2821,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
   {
     title: "Lire",
     items: [
-      [["Maj Tab"], "Depuis la zone de saisie : aller au dernier message"],
+      [["Maj Tab"], "Depuis la zone de saisie : aller au dernier message"],
       [["↑", "↓"], "Passer d’un message à l’autre"],
       [["Tab"], "Entrer dans les actions du message"],
       [["Échap"], "Revenir à la zone de saisie"],
@@ -2813,6 +2831,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
     title: "Alpaga",
     items: [
       [[key("⌘ +", "Ctrl +"), key("⌘ −", "Ctrl −"), key("⌘ 0", "Ctrl 0")], "Agrandir, réduire le texte, taille réelle"],
+      [[key("⌘ ,", "Ctrl ,")], "Réglages d’apparence"],
       [[key("⌘ /", "Ctrl /")], "Cette liste des raccourcis"],
       [[key("⌘ Q", "Ctrl Q")], "Quitter Alpaga"],
     ],

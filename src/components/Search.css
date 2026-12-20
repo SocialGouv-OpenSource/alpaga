@@ -58,3 +58,15 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* Suggestions des filtres tapés dans le champ (#670) : de:, dans:, avant:, après:, le:. */
+.filter-suggestions {
+  margin-top: 6px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.filter-suggestions .result-where {
+  padding: 2px 6px 4px;
+}

@@ -13,6 +13,14 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.7 — 20 décembre 2026
+
+Première version reçue par la mise à jour automatique : si vous avez installé la 0.4.6, Alpaga vous la propose de lui-même.
+
+- **Mentions récentes.** Alpaga garde, chiffré sur votre appareil, le journal des messages où l’on vous a mentionné, pour les retrouver (⌘⇧M).
+- **Barre latérale.** Un réglage regroupe les canaux non lus en tête de la liste.
+- **Accessibilité.** Le lecteur d’écran annonce à quel message vous répondez, ou que vous modifiez un message, quand vous arrivez dans la zone de saisie.
+
 ## 0.4.6 — 20 décembre 2026
 
 Les versions arrivent maintenant toutes seules : à partir de cette version, Alpaga installe lui-même les suivantes, sur Mac, sous Windows et en AppImage.

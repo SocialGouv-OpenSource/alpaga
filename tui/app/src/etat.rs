@@ -14,7 +14,10 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::Deserialize;
 use url::Url;
 
-use crate::serveurs::SERVEURS;
+use crate::{
+    canaux::{Canal, Salons},
+    serveurs::SERVEURS,
+};
 
 /// L'état de la session, comme le moteur l'envoie (`SessionState`).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -75,6 +78,12 @@ pub struct Appli {
     pub erreur: Option<String>,
     /// « Se déconnecter ? » est affiché.
     pub confirmer_deconnexion: bool,
+    /// La liste des salons, telle que le moteur l'a envoyée.
+    pub salons: Salons,
+    /// Équipe affichée ; au départ, le premier vrai espace.
+    pub equipe: Option<String>,
+    /// Canal choisi dans la liste.
+    pub canal: Option<String>,
     pub quitter: bool,
 }
 
@@ -92,12 +101,24 @@ impl Appli {
             saisie: String::new(),
             erreur: None,
             confirmer_deconnexion: false,
+            salons: Salons::default(),
+            equipe: None,
+            canal: None,
             quitter: false,
         }
     }
 
     /// Un événement du moteur.
     pub fn recevoir(&mut self, nom: &str, json: &str) {
+        if nom == "rooms" {
+            match serde_json::from_str::<Salons>(json) {
+                Ok(salons) => {
+                    self.salons = salons;
+                    self.recaler();
+                }
+                Err(e) => tracing::warn!("liste des salons illisible : {e}"),
+            }
+        }
         if nom == "session" {
             match serde_json::from_str::<Session>(json) {
                 Ok(session) => {
@@ -169,6 +190,22 @@ impl Appli {
                 matches!(cle.code, KeyCode::Char('o') | KeyCode::Char('O')).then_some(Action::Deconnexion)
             }
             Session::Ready { .. } => match cle.code {
+                KeyCode::Up => {
+                    self.deplacer(-1);
+                    None
+                }
+                KeyCode::Down => {
+                    self.deplacer(1);
+                    None
+                }
+                KeyCode::Tab => {
+                    self.changer_d_equipe(1);
+                    None
+                }
+                KeyCode::BackTab => {
+                    self.changer_d_equipe(-1);
+                    None
+                }
                 KeyCode::Char('d') => {
                     self.confirmer_deconnexion = true;
                     None
@@ -186,6 +223,48 @@ impl Appli {
                 None
             }
         }
+    }
+
+    /// Les canaux de l'équipe affichée, dans l'ordre de la liste.
+    pub fn canaux(&self) -> Vec<&Canal> {
+        let Some(equipe) = &self.equipe else { return Vec::new() };
+        self.salons.sections(equipe).into_iter().flat_map(|section| section.canaux).collect()
+    }
+
+    /// Après une nouvelle liste ou un changement d'équipe : une équipe qui
+    /// existe, un canal qu'elle montre.
+    fn recaler(&mut self) {
+        let equipes = self.salons.equipes();
+        if !self.equipe.as_ref().is_some_and(|id| equipes.iter().any(|e| &e.id == id)) {
+            let premiere = equipes.iter().find(|e| e.id != crate::canaux::AUTRES).or(equipes.first());
+            self.equipe = premiere.map(|e| e.id.clone());
+        }
+        let canaux = self.canaux();
+        if !self.canal.as_ref().is_some_and(|id| canaux.iter().any(|c| &c.id == id)) {
+            self.canal = canaux.first().map(|c| c.id.clone());
+        }
+    }
+
+    fn deplacer(&mut self, pas: isize) {
+        let canaux = self.canaux();
+        if canaux.is_empty() {
+            return;
+        }
+        let ici = self.canal.as_ref().and_then(|id| canaux.iter().position(|c| &c.id == id)).unwrap_or(0);
+        let la = (ici as isize + pas).rem_euclid(canaux.len() as isize) as usize;
+        self.canal = Some(canaux[la].id.clone());
+    }
+
+    fn changer_d_equipe(&mut self, pas: isize) {
+        let equipes = self.salons.equipes();
+        if equipes.is_empty() {
+            return;
+        }
+        let ici = self.equipe.as_ref().and_then(|id| equipes.iter().position(|e| &e.id == id)).unwrap_or(0);
+        let la = (ici as isize + pas).rem_euclid(equipes.len() as isize) as usize;
+        self.equipe = Some(equipes[la].id.clone());
+        self.canal = None;
+        self.recaler();
     }
 
     /// Du texte collé dans le terminal. Pendant la connexion, c'est le lien de
@@ -333,6 +412,42 @@ mod tests {
         assert_eq!(appli.touche(touche(KeyCode::Char('n'))), None, "autre touche : annulé");
         appli.touche(touche(KeyCode::Char('d')));
         assert_eq!(appli.touche(touche(KeyCode::Char('o'))), Some(Action::Deconnexion));
+    }
+
+    #[test]
+    fn liste_des_canaux_au_clavier() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let json = serde_json::json!({
+            "teams": [{"id": "!e1", "name": "Équipe 1"}, {"id": "!e2", "name": "Équipe 2"}],
+            "channels": [
+                {"id": "!a", "teamIds": ["!e1"], "name": "alpha", "kind": "team", "order": 1},
+                {"id": "!b", "teamIds": ["!e1"], "name": "bêta", "kind": "team", "unread": true, "mentions": 2, "order": 0},
+                {"id": "!c", "teamIds": ["!e2"], "name": "gamma", "kind": "team", "order": 2},
+                {"id": "!orphelin", "teamIds": [], "name": "seul", "kind": "invite", "order": 3}
+            ],
+            "sections": [],
+            "sectionOrder": ["channels", "dms"]
+        });
+        appli.recevoir("rooms", &json.to_string());
+        assert_eq!(appli.equipe.as_deref(), Some("!e1"), "le premier vrai espace");
+        assert_eq!(appli.canal.as_deref(), Some("!a"));
+        assert_eq!(appli.canaux()[1].mentions, 2);
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.canal.as_deref(), Some("!b"));
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.canal.as_deref(), Some("!a"), "la liste boucle");
+        appli.touche(touche(KeyCode::Tab));
+        // Équipes : Autres canaux (un canal rangé nulle part), Équipe 1, Équipe 2.
+        assert_eq!((appli.equipe.as_deref(), appli.canal.as_deref()), (Some("!e2"), Some("!c")));
+        appli.touche(touche(KeyCode::BackTab));
+        appli.touche(touche(KeyCode::BackTab));
+        assert_eq!((appli.equipe.as_deref(), appli.canal.as_deref()), (Some(crate::canaux::AUTRES), Some("!orphelin")));
     }
 
     #[test]
