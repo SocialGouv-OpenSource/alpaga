@@ -350,7 +350,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          # Sans cache npm (#728) : chaque PR et chaque entrée de file en enregistrait une copie de
+          # 73 Mo, que personne ne relisait (une ref ne relit que celle de main) : 1,85 Go sur 10,
+          # qui évinçaient le cache de Rust. `npm ci` prend ~20 s de plus.
 
       - run: npm ci
 
@@ -408,7 +410,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          # Sans cache npm (#728), comme plus haut.
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
@@ -519,7 +521,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          # Sans cache npm (#728), comme plus haut.
 
       - run: npm ci
 
