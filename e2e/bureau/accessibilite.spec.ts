@@ -246,6 +246,9 @@ test.describe("liste des messages au clavier (#133)", () => {
     // Depuis un bouton de la barre, qui a le focus : la zone de saisie tout de suite.
     await page.keyboard.press(precedent);
     await expect(dernier).toBeFocused();
+    // Le nom de l'auteur vient d'abord : il ouvre sa fiche (#503).
+    await page.keyboard.press(suivant);
+    await expect(dernier.locator("button.msg-name")).toBeFocused();
     await page.keyboard.press(suivant);
     await expect
       .poll(() => barre.evaluate((b) => b.contains(document.activeElement)), { message: "le focus doit être dans la barre" })

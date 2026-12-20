@@ -148,6 +148,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 
 - Pour écrire à quelqu’un, cliquez sur « Nouveau message », dans la section Messages directs, et cherchez la personne dans l’annuaire de Tchap.
 - Si vous avez déjà une conversation avec elle, cette conversation s’ouvre. Sinon, elle n’est créée qu’à votre premier message.
+- Sur l’ordinateur, cliquez sur le nom ou la photo de l’auteur d’un message : sa fiche s’ouvre, avec son adresse e-mail à copier et un bouton « Envoyer un message ».
 
 ## Canaux
 

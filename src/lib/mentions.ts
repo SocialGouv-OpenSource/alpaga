@@ -37,7 +37,8 @@ const CODE = /(```[\s\S]*?(?:```|$)|`[^`\n]*`)/;
 /**
  * Mention en cours de saisie : un « @ » en début de mot avant le curseur, et ce qui
  * le suit jusqu’au curseur. Un nom complet a des espaces (« @marie lef »), mais une
- * espace finale, un retour à la ligne ou plus de trois mots terminent la saisie.
+ * espace finale, un retour à la ligne, plus de trois mots ou une ponctuation
+ * terminent la saisie : « @Marie Dupont ? » est une question, pas une recherche (#504).
  */
 export function mentionQuery(text: string, cursor: number): { start: number; query: string } | null {
   const head = text.slice(0, cursor);
@@ -45,6 +46,8 @@ export function mentionQuery(text: string, cursor: number): { start: number; que
   if (at < 0 || (at > 0 && /[\p{L}\p{N}_@]/u.test(head[at - 1]))) return null;
   const query = head.slice(at + 1);
   if (query.length > 60 || /\n|^\s|\s$/.test(query) || query.split(/\s+/).length > 3) return null;
+  // Lettres, chiffres, espaces, et ce qu’un nom ou un identifiant contient (. _ - ’).
+  if (/[^\p{L}\p{M}\p{N}\s._'’-]/u.test(query)) return null;
   return { start: at, query };
 }
 
