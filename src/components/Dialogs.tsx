@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDialogFocus } from "../lib/focus";
-import { errorText, fold, hasVisibleText, plural, quotePreview } from "../lib/format";
+import { errorText, fold, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   announce,
@@ -17,6 +17,7 @@ import {
   confirmDelete,
   createChannel,
   createSection,
+  forwardTo,
   deleteSection,
   getState,
   installUpdate,
@@ -58,6 +59,7 @@ import {
   setEmoticons,
   setLinkPreviews,
   setSendWithModifier,
+  startDoNotDisturb,
   setSendTyping,
   setTestVersions,
   setNotifyMode,
@@ -1879,14 +1881,61 @@ export function Modals() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
   if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
+}
+
+// ---------------------------------------------------------------- ne pas déranger (#645)
+
+const MINUTE = 60_000;
+
+/** Durées de « Ne pas déranger », comme dans Mattermost ; null : jusqu’à ce qu’on l’arrête. */
+const QUIET_CHOICES: { label: string; until: () => number | null }[] = [
+  { label: "30 minutes", until: () => Date.now() + 30 * MINUTE },
+  { label: "1 heure", until: () => Date.now() + 60 * MINUTE },
+  { label: "2 heures", until: () => Date.now() + 120 * MINUTE },
+  { label: "Jusqu’à demain 9 h", until: () => tomorrowAtNine() },
+  { label: "Jusqu’à ce que je l’arrête", until: () => null },
+];
+
+/** « Ne pas déranger » : la durée, d’un clic. */
+function DoNotDisturbDialog() {
+  return (
+    <Overlay label="Ne pas déranger" top={56}>
+      <div className="dialog">
+        <DialogHead
+          title="Ne pas déranger"
+          sub={`${IS_MOBILE ? "Sur ce téléphone" : "Sur cet ordinateur"}\u00a0: ni bannière ni son. Les pastilles et la liste des canaux restent à jour.`}
+        />
+        <div className="dialog-body">
+          <div className="quiet-choices" role="group" aria-label="Pendant">
+            {QUIET_CHOICES.map((choice, i) => (
+              <button
+                key={choice.label}
+                type="button"
+                className="btn btn-secondary"
+                autoFocus={i === 0}
+                onClick={() => {
+                  void startDoNotDisturb(choice.until());
+                  closeModal();
+                }}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
 }
 
 // ---------------------------------------------------------------- à propos
@@ -2420,6 +2469,136 @@ function MarkAllReadDialog() {
             </button>
           )}
         </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * Transférer un message (#616) : le choix du canal ou de la conversation, comme dans
+ * « Aller à… » (flèches, Entrée). Le message repart tel quel, sans mention « Transféré »,
+ * comme dans Tchap et Element. Une pièce jointe chiffrée ne va que vers un canal chiffré.
+ */
+function ForwardDialog() {
+  const target = useStore((s) => s.forwarding);
+  const channels = useStore((s) => s.channels);
+  const teams = useStore((s) => s.teams);
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const options = useMemo(() => {
+    const words = fold(query.trim());
+    return channels
+      .filter((c) => !c.invited && (!words || fold(c.name).includes(words)))
+      .sort(byRecency)
+      .slice(0, 50);
+  }, [channels, query]);
+  useEffect(() => setIndex(0), [query]);
+  useEffect(() => {
+    list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [index]);
+  if (!target) return null;
+  const blocked = (c: Channel) => target.encryptedFile && !c.encrypted;
+  const where = (c: Channel) => (isDirect(c) ? (c.kind === "dm" ? "Message direct" : "Groupe") : (teams.find((t) => c.teamIds.includes(t.id))?.name ?? "Hors équipe"));
+
+  const send = async (c: Channel | undefined) => {
+    if (!c || busy || blocked(c)) return;
+    setBusy(true);
+    setError(null);
+    const failure = await forwardTo(c.id);
+    setBusy(false);
+    if (failure) setError(failure);
+  };
+
+  return (
+    <Overlay label="Transférer le message" top={96}>
+      <div className="dialog">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>Transférer le message</h2>
+          </div>
+          <button type="button" className="icon-btn icon-btn-lg" onClick={closeModal} aria-label="Fermer" title="Fermer">
+            <IconClose />
+          </button>
+        </div>
+        <div className="dialog-body forward-body">
+          <blockquote className="confirm-quote">
+            <Avatar id={target.sender} name={target.senderName} size={24} avatar={target.senderAvatar} />
+            <div className="confirm-quote-body">
+              <div className="confirm-quote-meta">
+                <strong>{target.senderName}</strong>
+                <MessageTime ts={target.ts} />
+              </div>
+              <div className="confirm-quote-text">{quotePreview(target.body)}</div>
+            </div>
+          </blockquote>
+          {target.encryptedFile && (
+            <p className="field-hint" style={{ margin: 0 }}>
+              Ce fichier est chiffré : il ne peut aller que vers un canal ou une conversation chiffrés.
+            </p>
+          )}
+        </div>
+        <div className="switch-input">
+          <IconSearch size={18} />
+          <label htmlFor={`${id}-search`} className="sr-only">
+            Transférer vers
+          </label>
+          <input
+            id={`${id}-search`}
+            value={query}
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Transférer vers un canal ou une personne…"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={`${id}-list`}
+            aria-activedescendant={options[index] ? `${id}-${index}` : undefined}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setIndex((i) => Math.min(i + 1, options.length - 1));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setIndex((i) => Math.max(i - 1, 0));
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                void send(options[index]);
+              }
+            }}
+          />
+        </div>
+        <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list}>
+          {options.length === 0 && <p className="forward-empty">Aucun canal ni conversation ne correspond.</p>}
+          {options.map((c, i) => (
+            <button
+              key={c.id}
+              id={`${id}-${i}`}
+              data-index={i}
+              type="button"
+              role="option"
+              tabIndex={-1}
+              aria-selected={i === index}
+              aria-disabled={blocked(c) || undefined}
+              className="switch-item"
+              onMouseMove={() => setIndex(i)}
+              onClick={() => void send(c)}
+            >
+              <ChannelIcon channel={c} />
+              <span className="ellipsis grow">{channelName(c)}</span>
+              <span className="switch-team">{blocked(c) ? "Non chiffré" : where(c)}</span>
+            </button>
+          ))}
+        </div>
+        {(busy || error) && (
+          <div className="switch-foot" role="status">
+            {busy ? "Transfert…" : <span className="row-error">{error}</span>}
+          </div>
+        )}
       </div>
     </Overlay>
   );

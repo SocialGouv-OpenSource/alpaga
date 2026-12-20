@@ -17,6 +17,7 @@ import type {
   Backend,
   BrowseItem,
   Channel,
+  DoNotDisturb,
   Member,
   MemberRole,
   Members,
@@ -98,6 +99,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
+  | "forward-message"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
   /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
@@ -106,6 +109,8 @@ export type Modal =
   | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
   | "about"
+  /** « Ne pas déranger » (#645) : la durée. */
+  | "do-not-disturb"
   /** Image en grand : l’image du message `viewing`. */
   | "viewer";
 
@@ -139,6 +144,21 @@ export interface Mentionable {
 }
 
 /** Message à supprimer, en attente de confirmation. */
+/** Message à transférer (#616), avec ce que la fenêtre en montre. */
+export interface Forwarding {
+  roomId: string;
+  threadRoot: string | null;
+  eventId: string;
+  sender: string;
+  senderName: string;
+  senderAvatar: string | null;
+  ts: number;
+  /** Texte montré : le message, ou le nom de sa pièce jointe. */
+  body: string;
+  /** Pièce jointe d’un canal chiffré : sa clé part avec elle, seulement vers un canal chiffré. */
+  encryptedFile: boolean;
+}
+
 export interface Deleting {
   roomId: string;
   threadRoot: string | null;
@@ -214,6 +234,7 @@ export interface State {
   /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
   replying: Record<string, Replying>;
   deleting: Deleting | null;
+  forwarding: Forwarding | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
@@ -236,6 +257,8 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** « Ne pas déranger » en cours sur cet appareil (#645) : ni bannière ni son. */
+  doNotDisturb: DoNotDisturb | null;
   /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563) : un bandeau le dit. */
   syncDown: boolean;
   /** Phrase dite aux lecteurs d’écran sans rien afficher : voir `announce`. */
@@ -433,6 +456,7 @@ let state: State = {
   editing: {},
   replying: {},
   deleting: null,
+  forwarding: null,
   viewing: null,
   downloaded: {},
   composerFiles: {},
@@ -447,6 +471,7 @@ let state: State = {
   membersVersion: 0,
   toast: null,
   syncDown: false,
+  doNotDisturb: null,
   spoken: null,
   search: NO_FILTERS,
   searchAsked: 0,
@@ -865,6 +890,7 @@ export function onSession(session: SessionState) {
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
+  if (session.kind === "ready") loadDoNotDisturb();
   if (session.kind === "loggedOut") {
     forgetAccount();
     // Ce que l'interface garde sur le disque pour le compte : sections repliées,
@@ -907,6 +933,7 @@ function emptyAccount(): Partial<State> {
     editing: {},
     replying: {},
     deleting: null,
+    forwarding: null,
     viewing: null,
     downloaded: {},
     composerFiles: {},
@@ -1933,6 +1960,43 @@ export async function saveEdit(key: string) {
   }
 }
 
+const FORWARDABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
+
+/** Un message déjà parti, avec un contenu qu’on peut renvoyer (#616). */
+export const canForward = (m: Message) => !!m.eventId && !m.sendState && FORWARDABLE.has(m.kind);
+
+export function askForward(roomId: string, threadRoot: string | null, m: Message) {
+  if (!m.eventId) return;
+  const encrypted = state.channels.find((c) => c.id === roomId)?.encrypted ?? true;
+  const forwarding: Forwarding = {
+    roomId,
+    threadRoot,
+    eventId: m.eventId,
+    sender: m.sender,
+    senderName: m.senderName,
+    senderAvatar: m.senderAvatar,
+    ts: m.ts,
+    body: stripReplyFallback(m.body) || m.attachment?.name || "",
+    encryptedFile: !!m.attachment && encrypted,
+  };
+  setState({ forwarding, modal: "forward-message", modalRoom: roomId });
+}
+
+/** Transfère le message choisi vers `toRoomId` (#616) ; rend l’erreur à afficher, ou null. */
+export async function forwardTo(toRoomId: string): Promise<string | null> {
+  const target = state.forwarding;
+  if (!target) return null;
+  try {
+    await backend.forwardMessage(target.roomId, target.threadRoot, target.eventId, toRoomId);
+  } catch (e) {
+    return errorText(e);
+  }
+  setState({ forwarding: null, modal: null, modalRoom: null });
+  const to = state.channels.find((c) => c.id === toRoomId);
+  notify(!to ? "Message transféré." : isDirect(to) ? `Message transféré à ${to.name}.` : `Message transféré dans ${channelTitle(to)}.`);
+  return null;
+}
+
 export function askDelete(roomId: string, threadRoot: string | null, m: Message) {
   if (!m.eventId) return;
   const deleting: Deleting = {
@@ -2028,6 +2092,51 @@ export function removeSaved(key: string) {
 }
 
 /** Lit la liste de la session ouverte, une fois ; après un échec, nouvel essai au prochain changement d’état. */
+// ---------------------------------------------------------------- ne pas déranger (#645)
+
+let doNotDisturbEnd: number | undefined;
+
+/** « Ne pas déranger » en cours ; à son heure de fin, la marque s’efface d’elle-même. */
+function showDoNotDisturb(quiet: DoNotDisturb | null) {
+  window.clearTimeout(doNotDisturbEnd);
+  setState({ doNotDisturb: quiet });
+  if (quiet?.until != null) {
+    // setTimeout ne va pas au-delà de 24 jours : on revérifie alors.
+    const wait = Math.min(Math.max(0, quiet.until - Date.now()), 2 ** 31 - 1);
+    doNotDisturbEnd = window.setTimeout(() => void loadDoNotDisturb(), wait);
+  }
+}
+
+function loadDoNotDisturb() {
+  const target = backend;
+  return Promise.resolve()
+    .then(() => target.doNotDisturb())
+    .then(
+      (quiet) => {
+        if (target === backend) showDoNotDisturb(quiet);
+      },
+      (e) => console.warn("«\u00a0Ne pas déranger\u00a0» indisponible\u00a0:", errorText(e)),
+    );
+}
+
+/** « Ne pas déranger » jusqu’à `until` (ms), ou sans fin (null). */
+export async function startDoNotDisturb(until: number | null) {
+  try {
+    showDoNotDisturb(await backend.setDoNotDisturb({ until }));
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+/** Arrête « Ne pas déranger » : les bannières et les sons reviennent. */
+export async function stopDoNotDisturb() {
+  try {
+    showDoNotDisturb(await backend.setDoNotDisturb(null));
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
 function loadSaved() {
   if (savedLoad !== "idle") return;
   savedLoad = "loading";
