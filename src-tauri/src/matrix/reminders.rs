@@ -43,11 +43,13 @@ pub struct Reminder {
     pub at: u64,
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn reminders_list(service: tauri::State<'_, Arc<MatrixService>>) -> Result<Vec<Reminder>, String> {
     service.inner().clone().reminders_list().await.map_err(crate::fail)
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn reminder_add(
     service: tauri::State<'_, Arc<MatrixService>>,
@@ -56,6 +58,7 @@ pub async fn reminder_add(
     service.inner().clone().reminder_add(reminder).await.map_err(crate::fail)
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn reminder_remove(
     service: tauri::State<'_, Arc<MatrixService>>,

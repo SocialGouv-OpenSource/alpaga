@@ -35,6 +35,7 @@ const BODY_CHARS: usize = 500;
 /// Événement de l'interface : le journal a changé.
 const MENTIONS_CHANGED: &str = "recent-mentions";
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn mentions_list(service: tauri::State<'_, Arc<MatrixService>>) -> Result<Vec<SavedMessage>, String> {
     service.inner().clone().mentions_list().await.map_err(crate::fail)
