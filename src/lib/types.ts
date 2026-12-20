@@ -483,6 +483,8 @@ export interface BackendEvents {
   uploadProgress(progress: UploadProgress): void;
   /** La synchronisation marche (`true`) ou est en panne (#563). */
   syncStatus(online: boolean): void;
+  /** Mac : un choix de la barre des menus que l’interface fait elle-même (#636). */
+  menu(action: string): void;
   /** Qui écrit dans un canal ouvert (#605), sans l’utilisateur. */
   typing(update: TypingUpdate): void;
 }

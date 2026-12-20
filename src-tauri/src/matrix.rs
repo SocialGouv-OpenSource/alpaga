@@ -821,6 +821,8 @@ impl MatrixService {
             passphrase,
         });
         active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
+        // Mentions récentes (#629) : l'historique notifié par le serveur, une fois.
+        active.tasks.push(tauri::async_runtime::spawn(self.clone().backfill_mentions()));
         // Rappels (#661) : la bannière à l'heure dite.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().reminders_task()));
         Ok(())
