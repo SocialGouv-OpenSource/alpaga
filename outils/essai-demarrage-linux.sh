@@ -110,7 +110,8 @@ fi
 echo "4. Le retour de la connexion arrive à l'app ouverte (vrai xdg-open, faux jeton)"
 # Le PATH d'ici n'a pas le faux xdg-open : il n'est que dans l'environnement de l'app.
 lien="$SCHEMA://sso?state=00000000000000000000000000000000&loginToken=faux-jeton"
-HOME="$HOME_ESSAI" APPIMAGE_EXTRACT_AND_RUN=1 timeout 60 xdg-open "$lien" >"$SORTIE/xdg-open.log" 2>&1 \
+# Sans bureau (xvfb seul), xdg-open ne sait pas lancer un gestionnaire : on lui dit GNOME, où il passe par `gio open`.
+HOME="$HOME_ESSAI" XDG_CURRENT_DESKTOP=GNOME APPIMAGE_EXTRACT_AND_RUN=1 timeout 60 xdg-open "$lien" >"$SORTIE/xdg-open.log" 2>&1 \
   || echo "xdg-open a rendu le code $? : $(cat "$SORTIE/xdg-open.log")"
 recu=""
 for _ in $(seq 1 30); do
