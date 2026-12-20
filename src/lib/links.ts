@@ -1,11 +1,12 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { invoke } from "@tauri-apps/api/core";
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /** Ouvre un lien dans le navigateur (ou la messagerie) du système, jamais dans l'application. */
 export function openExternal(url: string) {
   if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return;
-  if (isTauri()) void openUrl(url);
+  // Par le moteur (`navigation.rs`), qui sait ouvrir le navigateur depuis une AppImage (#501).
+  if (isTauri()) void invoke("open_link", { url }).catch(() => {});
   else window.open(url, "_blank", "noopener,noreferrer");
 }
 
