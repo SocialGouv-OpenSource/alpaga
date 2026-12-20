@@ -2,7 +2,8 @@
 //! l'interface, le dossier des bases locales, le navigateur, le trousseau et
 //! la pastille.
 //! Dans l'app, c'est Tauri ([`AppHandle`]). Dans les tests, c'est un faux, sans
-//! fenêtre, sans navigateur et sans trousseau (`session_tests.rs`).
+//! fenêtre, sans navigateur et sans trousseau (`session_tests.rs`). Dans le
+//! terminal, c'est la TUI (`tui/`), qui compile le moteur sans Tauri.
 
 use std::{
     path::{Path, PathBuf},
@@ -11,6 +12,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use serde::Serialize;
+#[cfg(not(sans_tauri))]
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
@@ -18,7 +20,7 @@ use crate::{
     storage::{self, StoredSession},
 };
 
-pub(crate) trait Host: Send + Sync {
+pub trait Host: Send + Sync {
     /// Événement pour l'interface, déjà en JSON.
     fn emit_json(&self, event: &str, json: String) -> Result<()>;
     /// Dossier de données de l'app (bases locales dans `stores/`).
@@ -46,6 +48,7 @@ impl dyn Host {
     }
 }
 
+#[cfg(not(sans_tauri))]
 impl Host for AppHandle {
     fn emit_json(&self, event: &str, json: String) -> Result<()> {
         Ok(Emitter::emit_str(self, event, json)?)
