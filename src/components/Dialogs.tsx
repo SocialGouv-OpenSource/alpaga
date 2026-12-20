@@ -57,6 +57,7 @@ import {
   sendTestNotification,
   setEmoticons,
   setLinkPreviews,
+  setSendWithModifier,
   setSendTyping,
   setTestVersions,
   setNotifyMode,
@@ -1146,6 +1147,7 @@ export function AppearanceDialog() {
   const emoticons = useStore((s) => s.emoticons);
   const linkPreviews = useStore((s) => s.linkPreviews);
   const sendTyping = useStore((s) => s.sendTyping);
+  const sendWithModifier = useStore((s) => s.sendWithModifier);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1199,6 +1201,22 @@ export function AppearanceDialog() {
               </span>
             </span>
           </label>
+          {!IS_MOBILE && (
+            <label className={`choice${sendWithModifier ? " on" : ""}`}>
+              <input
+                type="checkbox"
+                checked={sendWithModifier}
+                onChange={(e) => setSendWithModifier(e.target.checked)}
+              />
+              <span>
+                <span className="choice-title">Envoyer avec {IS_MAC ? "⌘" : "Ctrl"} + Entrée</span>
+                <span className="choice-desc">
+                  Entrée passe à la ligne, pour écrire de longs messages sans les envoyer trop tôt. Sinon, Entrée
+                  envoie et Maj + Entrée passe à la ligne.
+                </span>
+              </span>
+            </label>
+          )}
           <label className={`choice${sendTyping ? " on" : ""}`}>
             <input type="checkbox" checked={sendTyping} onChange={(e) => setSendTyping(e.target.checked)} />
             <span>
