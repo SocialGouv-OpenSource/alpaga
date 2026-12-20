@@ -393,7 +393,7 @@ Sur demande, ou sans ce certificat, l’app Mac est signée « ad hoc » (`APPLE
 
 ## Publier une version
 
-Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` poussé sur GitHub lance la construction pour toutes les plateformes. Si celles de Windows, de Mac et de Linux réussissent, le job `publication` crée une version en brouillon, invisible du public, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Rien ne se construit sur un Mac.
+Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` lance la construction pour toutes les plateformes, et le workflow « Version » (`.github/workflows/version.yml`) le pose seul : dès qu’un commit de `main` change le numéro dans `package.json` et `src-tauri/tauri.conf.json` (les deux doivent s’accorder, sinon il échoue), il pose le tag sur ce commit et lance `build.yml` dessus. Si les jobs de Windows, de Mac et de Linux réussissent, le job `publication` publie la version en **pré-version**, jamais « Latest », avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Seul l’utilisateur désigne « Latest ». Rien ne se construit sur un Mac.
 
 ### Le droit de publier
 
@@ -452,38 +452,26 @@ Par exemple, pour la version 0.2.0 :
    git log v0.1.1..HEAD --format=%b | grep '^Pour les agents'
    ```
 
-2. Committer et pousser sur `main`, par une PR (« Version X.Y.Z »), fusionnée comme les autres. Sur `main`, chaque fusion annule le job macOS en cours : sans pause des fusions, il n’irait pas au bout. La version se vérifie donc sur une branche `release/X.Y.Z`, posée sur le commit de cette PR, où rien ne l’annule :
-
-   ```bash
-   git push origin <commit>:refs/heads/release/0.2.0
-   gh workflow run checks.yml --ref release/0.2.0
-   ```
-
-   Ce lancement de « Vérifications » doit être vert, jobs macOS compris. Ce qui fusionne sur `main` entre-temps ira dans la version suivante. Reste la partie automatique de la [recette](docs/recette.md) : les audits des dépendances, qui ne compilent rien :
+2. Committer et pousser, par une PR (« Version X.Y.Z »), en fusion automatique, comme les autres. Il n’y a plus de branche `release/X.Y.Z`, de « Vérifications » macOS ni de tag à poser : `main` est vérifié sous Linux à chaque fusion, et le build du tag construit et vérifie le Mac lui-même. Les audits des dépendances, qui ne compilent rien, tournent en parallèle ; ils ne retiennent pas la version :
 
    ```bash
    npm audit
    cargo audit --file src-tauri/Cargo.lock
    ```
 
-   Tout doit passer avant le tag, qui lance les builds de toutes les plateformes (de 45 à 60 minutes). `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Puis poser le tag sur ce même commit, celui de `release/0.2.0`, et le pousser :
+   `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Ce qui fusionne sur `main` après la PR de version ira dans la version suivante : une version sort dès que des correctifs utiles sont fusionnés, même petite, et pas plus de quelques heures ne séparent deux versions.
 
-   ```bash
-   git tag v0.2.0 <commit>
-   git push origin v0.2.0
-   ```
+3. À la fusion de la PR, le workflow « Version » pose le tag et lance « Build » (de 45 à 60 minutes). Les jobs `windows`, `macos` et `linux` construisent les installateurs, `macos` et `linux` les vérifient, puis `publication` les publie en pré-version. Le job `ios` échoue tant que ses secrets ne sont pas posés : le build de TestFlight part alors du Mac (voir [TestFlight](#testflight)). Le job `android` construit l’APK signé, que `publication` joint aussi. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent. Si le tag existe déjà, ou si les deux numéros ne s’accordent pas, rien ne se lance : le tag à la main (`git tag vX.Y.Z <commit>`, `git push origin vX.Y.Z`) reste possible, il lance « Build » comme avant.
 
-   Le workflow vérifie d’abord que le tag correspond à la version de `src-tauri/tauri.conf.json` ; sinon, il s’arrête avant de construire.
+4. Ajouter aux notes de la pré-version la section X.Y.Z de `CHANGELOG.md` (`gh release edit vX.Y.Z --notes-file …`), et les problèmes connus, s’il y en a.
 
-3. Attendre la fin du workflow « Build » du tag, dans l’onglet Actions. Les jobs `windows`, `macos` et `linux` construisent les installateurs, `macos` et `linux` les vérifient, puis `publication` les dépose dans le brouillon. Le job `ios` échoue tant que ses secrets ne sont pas posés : le build de TestFlight part alors du Mac (voir [TestFlight](#testflight)). Le job `android` construit l’APK signé, que `publication` dépose aussi dans le brouillon. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent : un APK manquant, par exemple faute de secrets, s’ajoute ainsi au brouillon une fois les secrets créés.
+5. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs et l’APK de la pré-version, et le build de TestFlight : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket, corrigé dans la version suivante, ou écrit comme limite dans les notes.
 
-4. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs et l’APK du brouillon, et le build de TestFlight : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket : la version attend sa correction, ou part avec une limite écrite dans les notes.
+6. Pour que la version devienne « Latest », donc celle que téléchargent les liens du site, l’utilisateur la désigne : « Edit », puis « Set as the latest release » sur la [page des versions](https://github.com/SocialGouv-OpenSource/alpaga/releases), après avoir relu ses fichiers.
 
-5. Relire le brouillon « Alpaga v0.2.0 » sur la [page des versions](https://github.com/SocialGouv-OpenSource/alpaga/releases) : il doit contenir `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb`, `Alpaga-Linux-x64.AppImage` et `Alpaga-Android.apk`. Ajouter aux notes la section 0.2.0 de `CHANGELOG.md` et les relire, puis cliquer sur « Publish release » en laissant cochée « Set as the latest release ».
+Les liens du site (`releases/latest/download/…`) mènent à la dernière version **publiée** : jamais à un brouillon ni à une préversion (« Set as a pre-release »). Tant qu’aucune version n’est désignée « Latest », ils restent sur la précédente, ou ne mènent à rien avant la première.
 
-Les liens du site (`releases/latest/download/…`) mènent à la dernière version **publiée** : jamais à un brouillon ni à une préversion (« Set as a pre-release »). Tant que le brouillon n’est pas publié, ils restent sur la version précédente, ou ne mènent à rien avant la première.
-
-Pour retirer un tag posé par erreur : `git push --delete origin v0.2.0`, `git tag -d v0.2.0`, puis supprimer le brouillon s’il existe.
+Pour retirer un tag posé par erreur : `git push --delete origin v0.2.0`, `git tag -d v0.2.0`, puis supprimer la version si elle existe.
 
 ## Architecture
 
