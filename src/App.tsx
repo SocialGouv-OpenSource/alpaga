@@ -38,6 +38,13 @@ function useShortcuts() {
       }
       const s = getState();
       if (s.session.kind !== "ready") return;
+      // La liste des raccourcis (#651) : ⌘/ (Ctrl+/ ailleurs), comme dans Mattermost.
+      if ((IS_MAC ? e.metaKey : e.ctrlKey) && !e.altKey && e.key === "/") {
+        e.preventDefault();
+        if (s.modal === "shortcuts") closeModal();
+        else openModal("shortcuts");
+        return;
+      }
       // Windows et Linux : « Réglages » à Ctrl+, comme ⌘, dans le menu du Mac (#636).
       if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "," && !IS_MAC) {
         e.preventDefault();

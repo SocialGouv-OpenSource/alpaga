@@ -329,6 +329,21 @@ test("fichiers joints : joindre, retirer, envoyer avant le texte, refuser", asyn
   }
 });
 
+test("un crayon sur le canal où l'on a laissé un brouillon (#652)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const saisie = page.getByRole("textbox", { name: /^Message dans / });
+  await saisie.click();
+  await page.keyboard.type("À finir plus tard");
+  // Le canal ouvert d'abord : sa ligne dans la liste, avant d'en partir.
+  const ligne = page.getByRole("navigation", { name: "Canaux" }).locator(".srow[aria-current='page']");
+  const nom = (await ligne.getAttribute("aria-label"))!.split(",")[0];
+  await expect(ligne).not.toHaveAccessibleName(/brouillon/);
+  await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: "café", exact: true }).click();
+  const quittee = page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: new RegExp(`^${nom}, brouillon`) });
+  await expect(quittee).toBeVisible();
+  await expect(quittee.locator("[title='Brouillon']")).toBeVisible();
+});
+
 test("⌘ Entrée envoie, Entrée passe à la ligne, avec le réglage (#650)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await page.getByRole("button", { name: /^Mon compte/ }).click();
@@ -381,6 +396,26 @@ test("« Ne pas déranger » pendant une heure, puis l'arrêter (#645)", async (
   await page.getByRole("menuitem", { name: "Arrêter « Ne pas déranger »" }).click();
   await expect(compte).toHaveAccessibleName("Mon compte");
   await expect(compte.locator(".rail-me-quiet")).toHaveCount(0);
+});
+
+test("« Me le rappeler » : programmer un rappel, le voir, l'annuler (#661)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const message = page.getByRole("main").locator(".msg[data-id]").last();
+  await message.hover();
+  await message.getByRole("button", { name: "Plus d’actions" }).click();
+  await page.getByRole("menu", { name: "Actions du message" }).getByRole("menuitem", { name: "Me le rappeler…" }).click();
+  const fenetre = page.getByRole("dialog", { name: "Me le rappeler" });
+  await fenetre.getByRole("button", { name: "Dans 1 heure" }).click();
+  await expect(fenetre).toBeHidden();
+
+  await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Rappels/ }).click();
+  const panneau = page.getByRole("complementary", { name: "Rappels" });
+  const rappel = panneau.getByRole("listitem");
+  await expect(rappel).toHaveCount(1);
+  await expect(rappel).toContainText(/Rappel (demain )?à \d\d:\d\d/);
+  await rappel.getByRole("button", { name: /^Annuler le rappel/ }).click();
+  await expect(panneau.getByRole("listitem")).toHaveCount(0);
+  await expect(panneau).toContainText("Aucun rappel");
 });
 
 test("filtres de recherche tapés : de:, avec suggestions et pastille (#670)", async ({ page, depart }) => {

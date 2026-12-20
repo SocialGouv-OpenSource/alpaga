@@ -6,7 +6,7 @@ import { IS_MOBILE } from "../mobile/platform";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
-import { errorText, fold, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
+import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
@@ -32,6 +32,7 @@ import type {
   Person,
   PinsUpdate,
   Placement,
+  Reminder,
   RoomFiles,
   RoomRights,
   RoomSettings,
@@ -59,6 +60,8 @@ export type Rhs =
   | { kind: "saved" }
   /** Brouillons (#662) : les messages commencés, dans tous les canaux. */
   | { kind: "drafts" }
+  /** Rappels à venir (#661). */
+  | { kind: "reminders" }
   | { kind: "members"; scope: "channel" | "team" }
   /** Fichiers d’un canal (#671). */
   | { kind: "files"; roomId: string };
@@ -120,6 +123,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** La liste des raccourcis clavier (#651), ⌘/ ou Ctrl+/. */
+  | "shortcuts"
   /** Accueil du premier lancement (#676), qu’on retrouve dans le menu du compte. */
   | "welcome"
   /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
@@ -132,6 +137,8 @@ export type Modal =
   | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
   | "about"
+  /** « Me le rappeler » (#661) : l’heure du rappel du message `remindTarget`. */
+  | "remind"
   /** « Ne pas déranger » (#645) : la durée. */
   | "do-not-disturb"
   /** Image en grand : l’image du message `viewing`. */
@@ -278,6 +285,10 @@ export interface State {
   /** Membres mentionnables par canal, lus à la première « @ ». */
   mentionable: Record<string, Mentionable>;
   saved: SavedMessage[];
+  /** Rappels à venir (#661), du plus proche au plus lointain. */
+  reminders: Reminder[];
+  /** Message dont on choisit l’heure du rappel (#661). */
+  remindTarget: { roomId: string; threadRoot: string | null; m: Message } | null;
   /** Mentions récentes (#629) : le journal de l’appareil, avec ce qui n’est pas chargé. */
   mentionLog: SavedMessage[];
   showRecovery: boolean;
@@ -512,6 +523,8 @@ let state: State = {
   mentionable: {},
   saved: [],
   mentionLog: [],
+  reminders: [],
+  remindTarget: null,
   showRecovery: false,
   verification: null,
   membersVersion: 0,
@@ -582,6 +595,9 @@ export const isGeneral = (c: Channel) => /^#?\s*general\b/.test(fold(c.name));
 export const byName = (a: Channel, b: Channel) =>
   Number(isGeneral(b)) - Number(isGeneral(a)) || collator.compare(a.name, b.name);
 export const byRecency = (a: Channel, b: Channel) => a.order - b.order;
+
+/** Le canal a un message commencé et pas envoyé (#652). */
+export const hasDraft = (s: State, roomId: string) => Boolean(s.drafts[tlKey(roomId, null)]?.trim());
 export const isDirect = (c: Channel) => c.kind === "dm" || c.kind === "group";
 
 /** Colonne des équipes : l’espace par défaut (salons rangés dans aucun espace) en tête. */
@@ -950,6 +966,7 @@ export function onSession(session: SessionState) {
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "ready") loadMentionLog();
+  if (session.kind === "ready") loadReminders();
   if (session.kind === "ready") loadDoNotDisturb();
   if (session.kind === "ready") maybeWelcome();
   if (session.kind === "loggedOut") {
@@ -1022,6 +1039,8 @@ function emptyAccount(): Partial<State> {
     mentionable: {},
     saved: [],
     mentionLog: [],
+    reminders: [],
+    remindTarget: null,
     showRecovery: false,
     verification: null,
     seenThreads: {},
@@ -1050,6 +1069,8 @@ function forgetAccount() {
 
 function onRooms(update: RoomsUpdate) {
   setState(withPending(update));
+  // Brouillons des canaux (#652) : lus une fois, pour marquer leur ligne d’un crayon.
+  for (const c of update.channels) if (!c.invited) restoreDraft(c.id, null);
   followThreads(update);
   markOpenThreadRead();
   if (pendingOpen && update.channels.some((c) => c.id === pendingOpen && !c.invited)) {
@@ -1217,6 +1238,8 @@ async function bind() {
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
     recentMentions: (mentionLog) => setState({ mentionLog }),
+    reminders: (reminders) => setState({ reminders }),
+    reminderDue: onReminderDue,
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
@@ -1317,8 +1340,105 @@ export function onSyncResuming(reason: SyncResuming | null) {
 
 /** Clic sur une notification : le canal s’ouvre, dès qu’il est connu. */
 function openFromNotification(roomId: string) {
+  // La bannière d’un rappel (#661) mène à son message.
+  const due = dueReminders.get(roomId);
+  if (due) {
+    dueReminders.delete(roomId);
+    void openReminder(due);
+    return;
+  }
   if (state.channels.some((c) => c.id === roomId)) void openChannel(roomId, true);
   else pendingOpen = roomId;
+}
+
+// ---------------------------------------------------------------- rappels (#661)
+
+/** Rappels échus dont la bannière est montrée, par salon : un clic sur elle mène au message. */
+const dueReminders = new Map<string, Reminder>();
+
+function onReminderDue(reminder: Reminder) {
+  dueReminders.set(reminder.roomId, reminder);
+}
+
+function loadReminders() {
+  const target = backend;
+  Promise.resolve()
+    .then(() => target.remindersList())
+    .then(
+      (reminders) => {
+        if (target === backend) setState({ reminders });
+      },
+      (e) => console.warn("rappels indisponibles :", errorText(e)),
+    );
+}
+
+/** « Me le rappeler… » : la fenêtre des heures, pour ce message. */
+export function askReminder(roomId: string, threadRoot: string | null, m: Message) {
+  if (!m.eventId) return;
+  setState({ remindTarget: { roomId, threadRoot, m }, modal: "remind" });
+}
+
+/** Programme le rappel du message choisi, à `at` (ms). */
+export async function addReminder(at: number) {
+  const target = state.remindTarget;
+  if (!target?.m.eventId) return;
+  const channel = state.channels.find((c) => c.id === target.roomId);
+  const { m } = target;
+  const reminder: Reminder = {
+    key: m.eventId!,
+    roomId: target.roomId,
+    roomName: channel ? channelTitle(channel) : "",
+    threadRoot: target.threadRoot,
+    sender: m.sender,
+    senderName: m.senderName,
+    senderAvatar: m.senderAvatar,
+    body: quotePreview(m.body),
+    ts: m.ts,
+    at,
+  };
+  setState({ remindTarget: null, modal: null });
+  try {
+    setState({ reminders: await backend.reminderAdd(reminder) });
+    announce(`Rappel programmé ${reminderWhen(at)}.`);
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+export async function removeReminder(key: string) {
+  try {
+    setState({ reminders: await backend.reminderRemove(key) });
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+/** « à 15:30 », « demain à 09:00 », « le 23 décembre à 09:00 » : l’heure d’un rappel. */
+export function reminderWhen(at: number, now = Date.now()): string {
+  const day = (ts: number) => new Date(ts).toDateString();
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (day(at) === day(now)) return `à ${formatTime(at)}`;
+  if (day(at) === tomorrow.toDateString()) return `demain à ${formatTime(at)}`;
+  return `le ${new Date(at).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })} à ${formatTime(at)}`;
+}
+
+/** Ouvre le message d’un rappel : son canal ou son fil, et le message en vue, signalé. */
+export async function openReminder(reminder: Reminder) {
+  if (reminder.threadRoot) await openThread(reminder.roomId, reminder.threadRoot);
+  else await openChannel(reminder.roomId, true);
+  let tries = 0;
+  const look = () => {
+    const key = tlKey(reminder.roomId, reminder.threadRoot);
+    const m = state.timelines[key]?.items.find((x) => x.eventId === reminder.key);
+    const el = m && document.querySelector<HTMLElement>(`.msg[data-id="${CSS.escape(m.id)}"]`);
+    if (el) {
+      el.scrollIntoView({ block: "center" });
+      el.classList.add("found");
+      window.setTimeout(() => el.classList.remove("found"), 2000);
+    } else if (++tries < 40) window.setTimeout(look, 100);
+  };
+  window.setTimeout(look, 50);
 }
 
 // ------------------------------------------------------------------ actions
@@ -1596,7 +1716,7 @@ export function deleteDraft(key: string) {
   announce("Brouillon supprimé.");
 }
 
-export function openPanel(kind: "saved" | "drafts") {
+export function openPanel(kind: "saved" | "drafts" | "reminders") {
   if (state.rhs?.kind === kind) return closeRhs();
   closeRhs();
   setState({ rhs: { kind } });

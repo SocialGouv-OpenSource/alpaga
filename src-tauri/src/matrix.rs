@@ -140,6 +140,9 @@ pub(crate) mod mentions;
 mod mentions_tests;
 #[cfg(test)]
 mod reel_tests;
+pub(crate) mod reminders;
+#[cfg(test)]
+mod reminders_tests;
 #[cfg(test)]
 mod room_mention_tests;
 pub(crate) mod room_mentions;
@@ -832,6 +835,8 @@ impl MatrixService {
         active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
         // Mentions récentes (#629) : l'historique notifié par le serveur, une fois.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().backfill_mentions()));
+        // Rappels (#661) : la bannière à l'heure dite.
+        active.tasks.push(tauri::async_runtime::spawn(self.clone().reminders_task()));
         Ok(())
     }
 

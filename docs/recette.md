@@ -72,6 +72,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Un message commencé dans un canal, et un autre dans un fil, sans les envoyer : après avoir quitté l’app (retirée des apps récentes sur le téléphone) puis l’avoir rouverte, chacun est toujours dans sa zone de saisie. Envoyé, il n’y revient plus.
 - [ ] Une image et un PDF envoyés depuis Tchap web, dans un canal chiffré puis dans un canal en clair : « Analyse antivirus… », puis l'image (avec sa légende) et la carte « PDF · taille ».
 - [ ] Fichiers du canal (#671) : dans un canal de test chiffré où le second compte a envoyé une image et un PDF il y a quelques jours, « Fichiers du canal » les liste, les plus récents d’abord, avec « Fichiers envoyés depuis le … » ou « Tout l’historique… ». « Chercher plus loin » remonte. Images / Documents filtrent. L’image s’ouvre en grand, le PDF se télécharge. Refermer puis rouvrir le panneau : la liste est là tout de suite.
+- [ ] Téléphone, fichiers du canal (#698) : toucher le nom du canal, puis « Fichiers du canal » ouvre le panneau en plein écran. Le PDF s’enregistre dans Téléchargements (Android) ou se partage ; le bouton de retour ramène au canal.
 - [ ] Le fichier de test EICAR envoyé depuis Tchap web arrive en carte rouge « Bloqué par l'antivirus de Tchap », sans aperçu.
 - [ ] Une image s'ouvre en grand au clic ; Échap, « Fermer » ou un clic sur le fond la referment, et le focus revient sur la vignette.
 - [ ] Téléphone : une photo de plusieurs Mo touchée s'ouvre en grand. Pincer, puis toucher deux fois, zooment sur le point touché, et l'image reste nette ; zoomée, elle suit le doigt sans laisser de vide au bord. Glissée vers le bas, ou par le Retour d'Android, elle se referme ; un petit glissement la remet en place. Un appui long sur l'image n'ouvre aucun menu du système, et le geste suivant marche encore.
@@ -179,6 +180,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Accessibilité
 
 - [ ] Le protocole des [essais avec les lecteurs d’écran](accessibilite/lecteurs-ecran.md), sur chaque plateforme : VoiceOver sur Mac, NVDA sur Windows, VoiceOver sur iPhone, TalkBack sur Android. Compter trois quarts d’heure par plateforme, en plus du reste.
+- [ ] Raccourcis clavier (#651) : ⌘ / (Ctrl / sous Windows et Linux) ouvre la liste, et la referme ; aussi depuis le menu du compte. Les touches affichées sont celles du système ; chaque raccourci de la liste marche.
 
 ### Déconnexion
 
