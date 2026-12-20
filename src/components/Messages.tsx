@@ -81,7 +81,8 @@ const cards = (links: MessageLink[]) => <LinkCards links={links} />;
 const PINNABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
 
 function MessageContent({ m }: { m: Message }) {
-  const verified = useStore((s) => s.session.kind !== "ready" || s.session.verified);
+  // Vérifiée et avec la sauvegarde des clés (#551) : la clé de récupération n'apporterait rien.
+  const verified = useStore((s) => s.session.kind !== "ready" || (s.session.verified && !s.session.keysMissing));
   switch (m.kind) {
     case "utd":
       return (

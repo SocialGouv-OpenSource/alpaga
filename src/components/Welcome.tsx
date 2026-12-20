@@ -354,9 +354,14 @@ export function RecoveryScreen({ error }: { error?: string | null }) {
   );
 }
 
-/** Même vérification, ouverte plus tard depuis l'application (session non vérifiée). */
+/**
+ * Même vérification, ouverte plus tard depuis l'application : session non vérifiée, ou clés
+ * de l'ancien historique absentes de cet appareil (#551).
+ */
 export function RecoveryDialog() {
-  const show = useStore((s) => s.showRecovery && s.session.kind === "ready" && !s.session.verified);
+  const show = useStore(
+    (s) => s.showRecovery && s.session.kind === "ready" && (!s.session.verified || !!s.session.keysMissing),
+  );
   return show ? <RecoveryCard /> : null;
 }
 

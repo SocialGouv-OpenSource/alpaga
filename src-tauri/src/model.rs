@@ -21,7 +21,9 @@ pub enum SessionState {
     /// Cette session doit être déverrouillée avec la clé de récupération.
     NeedsRecovery { user_id: String, error: Option<String> },
     /// Prêt.
-    Ready { user_id: String, display_name: String, avatar: Option<String>, verified: bool },
+    /// `keys_missing` : le compte a une sauvegarde des clés que cet appareil
+    /// ne sait pas ouvrir (#551) ; la clé de récupération y donne accès.
+    Ready { user_id: String, display_name: String, avatar: Option<String>, verified: bool, keys_missing: bool },
 }
 
 /// Un emoji de la comparaison, lors de la vérification depuis un autre appareil.
