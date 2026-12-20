@@ -9,6 +9,7 @@ import {
   emojiQuery,
   keyboardEmojiForCode,
   onlyEmoji,
+  reactionShortcut,
   searchEmoji,
   searchFold,
   versionSamples,
@@ -179,5 +180,23 @@ describe("onlyEmoji", () => {
 
   it("ni lettres, ni chiffres seuls, ni blancs", () => {
     for (const t of ["", "a", "12", "#", "👍 ", "👍a"]) expect(onlyEmoji(t), t).toBe(false);
+  });
+});
+
+describe("reactionShortcut (#740)", () => {
+  const all = buildEmoji(data, codes, versions);
+  it("« +:code: » ou « +emoji » envoyé seul : l’emoji de la réaction", () => {
+    expect(reactionShortcut("+:+1:", all)).toBe("👍");
+    expect(reactionShortcut(" +:ThumbsUp: ", all)).toBe("👍");
+    expect(reactionShortcut("+👍", null)).toBe("👍");
+  });
+  it("un message ordinaire part tel quel", () => {
+    expect(reactionShortcut("+1", all)).toBeNull();
+    expect(reactionShortcut("+:inconnu:", all)).toBeNull();
+    expect(reactionShortcut("+:+1: merci", all)).toBeNull();
+    expect(reactionShortcut("bravo :+1:", all)).toBeNull();
+    expect(reactionShortcut("+", all)).toBeNull();
+    // Codes pas encore chargés : rien à décider ici.
+    expect(reactionShortcut("+:+1:", null)).toBeNull();
   });
 });

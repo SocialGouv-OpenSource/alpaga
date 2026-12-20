@@ -8,6 +8,8 @@ import { RightPanel } from "./components/RightPanel";
 import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "./components/Welcome";
 import { pageTitle, sessionScreen } from "./lib/a11y";
 import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
+import { focusComposer } from "./lib/focus";
+import { stepHistory, useChannelHistory } from "./lib/history";
 import { useHoverBarEscape } from "./lib/hoverbar";
 import {
   boot,
@@ -21,6 +23,7 @@ import {
   noteShortcut,
   quitApp,
   startUpdateChecks,
+  toggleRhs,
   useStore,
 } from "./lib/store";
 
@@ -61,6 +64,31 @@ function useShortcuts() {
           stepChannel(e.key === "ArrowDown" ? 1 : -1, e.shiftKey);
           return;
         }
+      }
+      // Raccourcis de Mattermost (#740), hors des fenêtres : ⌘. ferme ou rouvre le panneau de
+      // droite, ⌘⇧L revient à la zone de saisie, ⌘[ et ⌘] (Alt ← et Alt → ailleurs) vont au
+      // canal précédent ou suivant. Ctrl à la place de ⌘ sous Windows et Linux.
+      const mod = IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (!s.modal && mod && !e.altKey && !e.shiftKey && e.key === ".") {
+        e.preventDefault();
+        toggleRhs();
+        return;
+      }
+      if (!s.modal && mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        focusComposer();
+        return;
+      }
+      const back = IS_MAC
+        ? mod && !e.altKey && !e.shiftKey && (e.key === "[" || e.code === "BracketLeft")
+        : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === "ArrowLeft";
+      const forward = IS_MAC
+        ? mod && !e.altKey && !e.shiftKey && (e.key === "]" || e.code === "BracketRight")
+        : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === "ArrowRight";
+      if (!s.modal && (back || forward)) {
+        e.preventDefault();
+        stepHistory(back ? -1 : 1);
+        return;
       }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -117,6 +145,7 @@ export default function App() {
   const session = useStore((s) => s.session);
   const drawer = useDrawer();
   useShortcuts();
+  useChannelHistory();
   useHoverBarEscape();
   useDrawerRules();
   usePageTitle();

@@ -106,9 +106,12 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 
 **Passer d’un canal à l’autre au clavier.** ⌥ ↓ et ⌥ ↑ (Alt ↓ et Alt ↑ sous Windows et Linux) ouvrent le canal suivant ou précédent de la liste. Avec Maj en plus, ils vont au prochain canal non lu, mentions comprises. Depuis la zone de saisie, ils ne marchent que si elle est vide : sinon, ⌥ ↑ y déplace le curseur.
 
+**Revenir au canal d’avant.** ⌘ [ et ⌘ ] (Alt ← et Alt → sous Windows et Linux) rouvrent le canal ouvert juste avant, puis celui d’après, comme dans Mattermost. ⌘ . (Ctrl .) ferme le panneau de droite, ou rouvre le dernier fermé. ⌘ ⇧ L (Ctrl Maj L) ramène à la zone de saisie.
+
 ## Écrire et lire des messages
 
 - **Envoyer.** Entrée envoie le message. Maj + Entrée passe à la ligne.
+- **Répondre au dernier message.** Dans la zone de saisie vide d’un canal, Maj ↑ ouvre le fil de son dernier message, prêt pour votre réponse, comme dans Mattermost.
 - **Reprendre un message commencé.** Ce que vous tapez reste dans la zone de saisie de son canal ou de son fil, même si vous quittez Alpaga ou si le téléphone l’arrête. Il en part quand vous l’envoyez, et la déconnexion l’efface.
 - **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code. Sur le téléphone, touchez « Aa » : la mise en forme s’ouvre sous la barre, et reste ouverte jusqu’à ce que vous la refermiez.
 - **Mentionner quelqu’un.** Tapez « @ » et choisissez une personne du canal dans la liste : elle est prévenue. Les modérateurs peuvent prévenir tout le canal avec « @room ». Quand un message vous cite, il est mis en avant.
@@ -119,6 +122,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 - **Réagir.**
   - Passez sur un message : sa barre d’actions propose vos trois derniers emojis (au début, 👍, ❤️ et 😂). Le bouton « Réagir » ouvre la liste de tous les emojis, comme « Ajouter une réaction », au bout des réactions du message.
   - Cliquez sur une réaction déjà présente pour vous y joindre, ou pour retirer la vôtre.
+  - Envoyez « +:+1: » seul, ou « +👍 », pour réagir au dernier message du canal ou du fil, comme dans Mattermost. Renvoyé, il retire votre réaction.
   - Sur le téléphone, faites un appui long sur le message : six réactions sont proposées, et « Plus de réactions » ouvre la liste de tous les emojis.
   - Pour savoir qui a réagi, passez sur une réaction, ou atteignez-la au clavier : dix noms au plus, puis le nombre des autres. Sur le téléphone, faites un appui long sur la réaction : la liste est complète.
 - **Modifier ou supprimer un de vos messages.**

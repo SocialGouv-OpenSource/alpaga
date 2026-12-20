@@ -71,6 +71,16 @@ export function focusComposer() {
   (main.querySelector<HTMLElement>(".composer[data-draft] textarea") ?? focusables(main)[0])?.focus();
 }
 
+/**
+ * Zone de saisie du panneau de droite, dès qu'elle s'affiche (une seconde au plus) : la
+ * réponse au dernier message (Maj+↑, #740) s'écrit tout de suite, comme dans Mattermost.
+ */
+export function focusPanelComposer(tries = 20) {
+  const field = document.querySelector<HTMLElement>(".rhs .composer textarea");
+  if (field) field.focus();
+  else if (tries > 0) setTimeout(() => focusPanelComposer(tries - 1), 50);
+}
+
 /** Canal ouvert dans la colonne de gauche ; à défaut, le premier canal. */
 export function focusChannelList() {
   // Fenêtre très étroite : la colonne est un tiroir fermé, qui prend le focus en s'ouvrant.
