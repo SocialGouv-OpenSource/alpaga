@@ -483,7 +483,9 @@ impl MatrixService {
             Err(e) if storage::missing_keyring(&e) => {
                 tracing::warn!("pas de trousseau : {e:#}");
                 self.cleanup_unsaved_stores();
-                self.logged_out(Some(storage::NO_KEYRING.into()));
+                // Une information avec un conseil, pas une erreur (#589).
+                let kept = self.session_kept.load(Ordering::Relaxed);
+                self.set_state(SessionState::LoggedOut { error: None, kept, notice: Some(storage::NO_KEYRING.into()) });
                 return;
             }
             Err(e) => {
@@ -1261,7 +1263,7 @@ impl MatrixService {
     /// (`kept`), et l'interface garde ce qu'elle a pour elle.
     fn logged_out(&self, error: Option<String>) {
         let kept = self.session_kept.load(Ordering::Relaxed);
-        self.set_state(SessionState::LoggedOut { error, kept });
+        self.set_state(SessionState::LoggedOut { error, kept, notice: None });
     }
 
     async fn client(&self) -> Result<Client> {

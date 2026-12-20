@@ -58,6 +58,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Linux, avec l’AppImage : la connexion ouvre la page de Tchap dans le navigateur par défaut (#501).
 - [ ] Bureau, une plateforme : sur l’écran « Connexion en cours », « Copier le lien », puis le lien collé dans un navigateur mène à la page de Tchap, et la connexion revient dans l’app (#501).
 - [ ] Linux : la session est dans le trousseau du bureau (« Mots de passe et clés » sous GNOME) ; le lien de retour rouvre l’app installée par le `.deb` comme l’AppImage déjà lancée une fois.
+- [ ] Linux sans trousseau (bureau léger, WSL) : à l’ouverture, l’écran de connexion explique pourquoi la session ne sera pas gardée et comment y remédier, dans un encadré d’information gris avec une icône « i », pas dans le cadre rouge des erreurs (#589).
 
 ### Messages
 

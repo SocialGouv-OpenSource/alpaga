@@ -496,7 +496,7 @@ export default function MobileApp() {
     case "loading":
       return <SplashScreen text="Ouverture de votre session…" />;
     case "loggedOut":
-      return <LoginScreen error={session.error} />;
+      return <LoginScreen error={session.error} notice={session.notice} />;
     case "loggingIn":
       return <WaitingBrowser homeserver={session.homeserver} />;
     case "syncing":
