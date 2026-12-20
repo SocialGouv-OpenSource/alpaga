@@ -1,5 +1,8 @@
 name: Essai maj
-on: workflow_dispatch
+on:
+  push:
+    branches: [gary/devops-598-mise-a-jour]
+    paths: [.github/workflows/essai-maj.yml]
 permissions: {}
 jobs:
   t:
