@@ -241,6 +241,15 @@ export interface TimelineUpdate {
    * Absent ou null si tout est lu, ou si cette position n’est pas parmi les messages chargés.
    */
   readMarker?: string | null;
+  /** Canal ouvert sur un message (#614) : le message visé ; absent pour le direct. */
+  focus?: TimelineFocus;
+}
+
+/** Canal ouvert sur un message (#614). Les nouveaux messages n’y arrivent pas. */
+export interface TimelineFocus {
+  eventId: string;
+  /** La suite est chargée jusqu’au dernier message. */
+  atEnd: boolean;
 }
 
 export interface RoomMeta {
@@ -521,6 +530,10 @@ export interface Backend {
   timelineOpen(roomId: string, threadRoot: string | null): Promise<void>;
   timelineClose(roomId: string, threadRoot: string | null): Promise<void>;
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
+  /** Ouvre le canal sur un message (#614) : une timeline centrée, sans les nouveaux messages. */
+  timelineFocus(roomId: string, eventId: string): Promise<void>;
+  /** Canal ouvert sur un message : la suite, vers le dernier ; vrai quand elle est entière. */
+  timelinePaginateForward(roomId: string): Promise<boolean>;
   /** `body` est du Markdown ; avec des mentions, il porte leurs liens et `mentions` le texte brut. */
   sendMessage(
     roomId: string,

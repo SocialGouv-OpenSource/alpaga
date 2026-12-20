@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { takeCameraPhotos } from "../mobile/camera";
+import { IS_MOBILE } from "../mobile/platform";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
@@ -40,6 +41,7 @@ import type {
   SessionState,
   Team,
   ThreadInfo,
+  TimelineFocus,
   TimelineUpdate,
   VerificationUpdate,
 } from "./types";
@@ -154,6 +156,8 @@ export interface TimelineState {
   error?: string;
   /** Canal : premier message après la dernière position lue, s'il est chargé (#358, #366). */
   readMarker?: string | null;
+  /** Canal ouvert sur un message (#614) : les nouveaux messages n’y arrivent pas. */
+  focus?: TimelineFocus | null;
 }
 
 /** Messages épinglés d’un canal et droit d’en épingler. */
@@ -985,7 +989,13 @@ function onTimeline(update: TimelineUpdate) {
   setState((s) => ({
     timelines: {
       ...s.timelines,
-      [key]: { items: update.items, atStart: update.atStart, loading: false, readMarker: update.readMarker ?? null },
+      [key]: {
+        items: update.items,
+        atStart: update.atStart,
+        loading: false,
+        readMarker: update.readMarker ?? null,
+        focus: update.focus ?? null,
+      },
     },
     seenThreads: update.threadRoot ? s.seenThreads : seenThreadsAfter(s.seenThreads, update.roomId, update.items),
   }));
@@ -1422,6 +1432,8 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   const key = tlKey(roomId, threadRoot);
   const files = (state.composerFiles[key] ?? []).some((f) => f.state === "ready");
   if (!text && !files) return;
+  // Canal ouvert sur un ancien message (#614) : le message envoyé se verra au direct.
+  if (!threadRoot && state.timelines[key]?.focus) void backToLive(roomId);
   const refs = state.mentionRefs[key] ?? [];
   // L’aperçu proposé part avec le message, si son lien y est encore (#16).
   const preview = state.composerPreviews[key];
@@ -1818,6 +1830,69 @@ export async function confirmDelete(): Promise<string | null> {
 
 /** Chargements d'historique en cours : un second appel attend la fin du premier. */
 const paginating = new Map<string, Promise<void>>();
+// ---------------------------------------------------------------- aller au message (#614)
+
+/**
+ * Ouvre le canal (ou le fil) sur un message : résultat de recherche, lien, citation d’une
+ * réponse. Déjà chargé, il est montré tout de suite ; sinon, au bureau, le moteur ouvre le canal
+ * centré sur lui, et « Aller aux messages récents » ramène au direct.
+ */
+export async function goToMessage(roomId: string, eventId: string, threadRoot: string | null = null) {
+  if (threadRoot) await openThread(roomId, threadRoot);
+  else if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true);
+  const key = tlKey(roomId, threadRoot);
+  const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
+  // Le téléphone n’a pas encore de quoi revenir au direct : il garde le canal tel quel.
+  if (!loaded && !threadRoot && !IS_MOBILE) {
+    try {
+      await backend.timelineFocus(roomId, eventId);
+    } catch (e) {
+      notify(`Message introuvable : ${errorText(e)}`);
+      return;
+    }
+  }
+  showMessage(eventId);
+}
+
+/** Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à venir. */
+function showMessage(eventId: string) {
+  let tries = 0;
+  const look = () => {
+    const el = document.querySelector<HTMLElement>(`.msg[data-event-id="${CSS.escape(eventId)}"]`);
+    if (el) {
+      el.scrollIntoView({ block: "center" });
+      el.classList.add("found");
+      window.setTimeout(() => el.classList.remove("found"), 2000);
+    } else if (++tries < 100) window.setTimeout(look, 50);
+  };
+  window.setTimeout(look, 50);
+}
+
+/** « Aller aux messages récents » : le canal ouvert sur un message revient au direct (#614). */
+export async function backToLive(roomId: string) {
+  const key = tlKey(roomId, null);
+  if (!state.timelines[key]?.focus) return;
+  setTimeline(key, { focus: null, loading: true });
+  try {
+    await backend.timelineClose(roomId, null);
+    await backend.timelineOpen(roomId, null);
+  } catch (e) {
+    setTimeline(key, { loading: false, error: errorText(e) });
+  }
+}
+
+/** Canal ouvert sur un message : les messages suivants, vers le dernier (#614). */
+export async function loadNewer(roomId: string) {
+  const key = tlKey(roomId, null);
+  const focus = state.timelines[key]?.focus;
+  if (!focus || focus.atEnd) return;
+  try {
+    await backend.timelinePaginateForward(roomId);
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
 export function loadOlder(roomId: string, threadRoot: string | null): Promise<void> {
   const key = tlKey(roomId, threadRoot);
   const running = paginating.get(key);
@@ -2646,7 +2721,9 @@ export function openPermalink(target: Permalink, href: string) {
   }
   const known = state.channels.find((c) => isPermalinkTo(c, target));
   if (known) {
-    void openChannel(known.id, true);
+    // Lien vers un message : le canal s'ouvre sur lui (#614).
+    if (target.eventId) void goToMessage(known.id, target.eventId);
+    else void openChannel(known.id, true);
     return;
   }
   // Un lien matrix.to vers un salon Tchap s’ouvre dans Tchap web, pas sur matrix.to.

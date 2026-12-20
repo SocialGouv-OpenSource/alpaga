@@ -294,3 +294,19 @@ test("fichiers joints : joindre, retirer, envoyer avant le texte, refuser", asyn
     await expect(fichiers.getByRole("listitem").last()).toContainText("capture.png");
   }
 });
+
+test("aller au message depuis un résultat de recherche (#614)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("migration");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const panneau = page.getByRole("complementary", { name: "Recherche" });
+  const resultat = panneau.locator(".result").first();
+  await expect(resultat).toBeVisible();
+  await resultat.click();
+  // Le message s'ouvre au milieu de l'écran, signalé deux secondes.
+  const trouve = page.locator(".msg.found");
+  await expect(trouve).toBeVisible();
+  await expect(trouve).toBeInViewport();
+  await expect(trouve).toHaveCount(0, { timeout: 5000 });
+});
