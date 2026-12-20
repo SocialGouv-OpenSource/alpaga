@@ -125,6 +125,18 @@ async fn timeline_close(service: Service<'_>, room_id: String, thread_root: Opti
     Ok(())
 }
 
+/// Canal ouvert sur un message (#614) : résultat de recherche, lien ou citation.
+#[tauri::command]
+async fn timeline_focus(service: Service<'_>, room_id: String, event_id: String) -> Result<(), String> {
+    service.inner().clone().timeline_focus(room_id, event_id).await.map_err(fail)
+}
+
+/// Canal ouvert sur un message (#614) : la suite, vers le dernier message.
+#[tauri::command]
+async fn timeline_paginate_forward(service: Service<'_>, room_id: String) -> Result<bool, String> {
+    service.inner().clone().timeline_paginate_forward(room_id).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn timeline_paginate(service: Service<'_>, room_id: String, thread_root: Option<String>) -> Result<bool, String> {
     service.inner().clone().timeline_paginate(room_id, thread_root).await.map_err(fail)
@@ -679,6 +691,8 @@ pub fn run() {
             timeline_open,
             timeline_close,
             timeline_paginate,
+            timeline_focus,
+            timeline_paginate_forward,
             send_message,
             forward_message,
             toggle_reaction,

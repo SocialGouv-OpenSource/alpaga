@@ -316,6 +316,20 @@ pub struct TimelineUpdate {
     /// après ses propres messages. Rien si tout est lu, ou si la dernière
     /// position lue n'est pas parmi les messages chargés.
     pub read_marker: Option<String>,
+    /// Canal ouvert sur un message (#614) : le message visé, et si la suite est
+    /// chargée jusqu'au dernier message. Absent pour le direct.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<Focus>,
+}
+
+/// Timeline d'un canal centrée sur un message (#614) : résultat de recherche,
+/// lien ou citation. Elle ne reçoit pas les nouveaux messages.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Focus {
+    pub event_id: String,
+    /// La suite est chargée jusqu'au dernier message du canal.
+    pub at_end: bool,
 }
 
 /// Qui écrit dans un canal ouvert (#605), sans l'utilisateur : noms lisibles.

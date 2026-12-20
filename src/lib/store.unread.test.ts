@@ -107,6 +107,14 @@ describe("marquer un canal comme non lu (#498)", () => {
     expect(calls).toEqual([`non lu ${ROOM}`, `lu ${ROOM}`]);
   });
 
+  it("un autre canal, marqué non lu depuis la liste, est lu dès sa première ouverture (#621)", async () => {
+    await setChannelUnread(OTHER, true);
+    expect(calls).toEqual([`non lu ${OTHER}`]);
+    events?.rooms({ teams: [], channels: [channel(ROOM), channel(OTHER, { unread: true })], sections: [], sectionOrder: [] });
+    await openChannel(OTHER);
+    expect(calls).toEqual([`non lu ${OTHER}`, `lu ${OTHER}`]);
+  });
+
   it("« Marquer comme lu » le lit tout de suite et lève la garde", async () => {
     await setChannelUnread(ROOM, true);
     rooms(true);
