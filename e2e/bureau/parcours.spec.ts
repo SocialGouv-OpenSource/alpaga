@@ -349,6 +349,22 @@ test("⌘ Entrée envoie, Entrée passe à la ligne, avec le réglage (#650)", a
   await expect(derniereLigne(page)).toContainText("point un");
 });
 
+test("aller au message depuis un résultat de recherche (#614)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("migration");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const panneau = page.getByRole("complementary", { name: "Recherche" });
+  const resultat = panneau.locator(".result").first();
+  await expect(resultat).toBeVisible();
+  await resultat.click();
+  // Le message s'ouvre au milieu de l'écran, signalé deux secondes.
+  const trouve = page.locator(".msg.found");
+  await expect(trouve).toBeVisible();
+  await expect(trouve).toBeInViewport();
+  await expect(trouve).toHaveCount(0, { timeout: 5000 });
+});
+
 test("« Ne pas déranger » pendant une heure, puis l'arrêter (#645)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const compte = page.getByRole("button", { name: /^Mon compte/ });
