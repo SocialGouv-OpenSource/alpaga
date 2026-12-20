@@ -2318,6 +2318,12 @@ impl MatrixService {
     /// Compte Tchap d'une adresse e-mail. L'adresse ne part pas en clair : le
     /// serveur d'identité reçoit son empreinte SHA-256, salée par lui.
     async fn lookup_email(&self, client: &Client, email: &str) -> Result<Option<OwnedUserId>> {
+        Ok(self.lookup_emails(client, &[email.to_owned()]).await?.remove(email))
+    }
+
+    /// Comptes Tchap de plusieurs adresses, en un seul appel au serveur d'identité :
+    /// seules les adresses qui ont un compte figurent dans la réponse.
+    async fn lookup_emails(&self, client: &Client, emails: &[String]) -> Result<HashMap<String, OwnedUserId>> {
         let token = self.identity_token(client).await?;
         let found = async {
             let details = identity_call(client, "/hash_details", Some(&token), None).await?;
@@ -2325,16 +2331,25 @@ impl MatrixService {
                 .get("lookup_pepper")
                 .and_then(|p| p.as_str())
                 .context("réponse inattendue du serveur d'identité")?;
-            let digest = Sha256::digest(format!("{email} email {pepper}").as_bytes());
-            let hash = Base64::<UrlSafe, _>::new(digest.to_vec()).encode();
-            let body = serde_json::json!({ "addresses": [hash.clone()], "algorithm": "sha256", "pepper": pepper });
+            let hashes: Vec<(&String, String)> = emails
+                .iter()
+                .map(|email| {
+                    let digest = Sha256::digest(format!("{email} email {pepper}").as_bytes());
+                    (email, Base64::<UrlSafe, _>::new(digest.to_vec()).encode())
+                })
+                .collect();
+            let addresses: Vec<&str> = hashes.iter().map(|(_, hash)| hash.as_str()).collect();
+            let body = serde_json::json!({ "addresses": addresses, "algorithm": "sha256", "pepper": pepper });
             let result = identity_call(client, "/lookup", Some(&token), Some(body)).await?;
+            let mappings = result.get("mappings");
             Ok::<_, anyhow::Error>(
-                result
-                    .get("mappings")
-                    .and_then(|m| m.get(&hash))
-                    .and_then(|id| id.as_str())
-                    .and_then(|id| UserId::parse(id).ok()),
+                hashes
+                    .into_iter()
+                    .filter_map(|(email, hash)| {
+                        let id = mappings?.get(&hash)?.as_str()?;
+                        Some((email.clone(), UserId::parse(id).ok()?))
+                    })
+                    .collect(),
             )
         }
         .await;
@@ -2343,6 +2358,21 @@ impl MatrixService {
             *self.identity.lock().await = None;
         }
         found
+    }
+
+    /// Adresse e-mail d'une personne, pour sa fiche (#503). Sur Tchap, l'identifiant
+    /// reprend l'adresse, « @ » devenu « - » ; comme un domaine peut aussi avoir des
+    /// tirets, chaque adresse possible est vérifiée auprès du serveur d'identité.
+    /// `None` quand aucune ne mène à ce compte (externe, autre serveur Matrix).
+    pub async fn person_email(&self, user_id: String) -> Result<Option<String>> {
+        let user_id = UserId::parse(&user_id)?;
+        let candidates = email_candidates(user_id.localpart());
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        let client = self.client().await?;
+        let found = self.lookup_emails(&client, &candidates).await?;
+        Ok(candidates.into_iter().find(|email| found.get(email).is_some_and(|id| *id == user_id)))
     }
 
     pub async fn leave(&self, room_id: String) -> Result<()> {
@@ -3070,6 +3100,24 @@ fn role_rank(role: &str) -> u8 {
     }
 }
 
+/// Adresses possibles derrière la partie locale d'un identifiant Tchap : chaque
+/// tiret suivi d'un nom de domaine peut être l'« @ » de l'adresse
+/// (`jean-pierre.dupont-seine-saint-denis.gouv.fr` en donne plusieurs).
+fn email_candidates(localpart: &str) -> Vec<String> {
+    localpart
+        .match_indices('-')
+        .map(|(at, _)| (&localpart[..at], &localpart[at + 1..]))
+        .filter(|(local, domain)| {
+            !local.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with(['.', '-'])
+                && !domain.ends_with(['.', '-'])
+                && !domain.contains("..")
+        })
+        .map(|(local, domain)| format!("{local}@{domain}"))
+        .collect()
+}
+
 fn looks_like_email(term: &str) -> bool {
     term.split_once('@').is_some_and(|(local, domain)| {
         !local.is_empty() && domain.contains('.') && !local.contains([' ', ':']) && !domain.contains(['@', ':', ' '])
@@ -3626,6 +3674,22 @@ mod tests {
             Raw::from_json_string(r#"{"type":"m.room.message","event_id":"$b","unsigned":{"age":12}}"#.to_owned())
                 .unwrap();
         assert_eq!(bundled_thread_count(&plain), None);
+    }
+
+    #[test]
+    fn email_candidates_from_a_tchap_localpart() {
+        assert_eq!(email_candidates("jeanne.dupont-social.gouv.fr"), ["jeanne.dupont@social.gouv.fr"]);
+        assert_eq!(
+            email_candidates("jean-pierre.dupont-seine-saint-denis.gouv.fr"),
+            [
+                "jean@pierre.dupont-seine-saint-denis.gouv.fr",
+                "jean-pierre.dupont@seine-saint-denis.gouv.fr",
+                "jean-pierre.dupont-seine@saint-denis.gouv.fr",
+                "jean-pierre.dupont-seine-saint@denis.gouv.fr",
+            ]
+        );
+        assert!(email_candidates("alice").is_empty());
+        assert!(email_candidates("-social.gouv.fr").is_empty());
     }
 
     #[test]
