@@ -181,6 +181,16 @@ export interface Poll {
   ended: boolean;
 }
 
+/** Fichiers d’un canal (#671). */
+export interface RoomFiles {
+  roomId: string;
+  files: { message: Message; threadRoot: string | null }[];
+  /** Tout l’historique a été parcouru. */
+  atStart: boolean;
+  /** Date du plus ancien message parcouru : la recherche est allée jusque-là. */
+  searchedSince: number | null;
+}
+
 export interface PollAnswer {
   id: string;
   text: string;
@@ -615,6 +625,11 @@ export interface Backend {
   /** Vote à un sondage (#627), ou change son vote : `answers` remplace le vote précédent. */
   pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
   roomRights(roomId: string): Promise<RoomRights>;
+  /**
+   * Fichiers du canal (#671), les plus récents d’abord, trouvés en remontant son historique sur
+   * l’appareil ; `more` : une page d’historique de plus. Sans lui, la liste déjà trouvée.
+   */
+  roomFiles(roomId: string, more: boolean): Promise<RoomFiles>;
   /**
    * Messages enregistrés du compte, des plus récents aux plus anciens : la liste
    * suit le compte sur tous ses appareils, le texte reste chiffré sur chacun (la
