@@ -55,6 +55,12 @@ impl Hote {
     }
 
     /// Pour les essais : un dossier donné, la session en mémoire, sans navigateur.
+    /// Pour renvoyer à l'écran une réponse du moteur qui n'est pas un
+    /// événement (les résultats d'une recherche).
+    pub fn emetteur(&self) -> UnboundedSender<Evenement> {
+        self.envoi.clone()
+    }
+
     pub fn essai(dossier: PathBuf) -> (Self, UnboundedReceiver<Evenement>) {
         let (envoi, recus) = unbounded_channel();
         (Self { dossier, envoi, trousseau: Trousseau::Memoire(Mutex::new(None)), navigateur: false }, recus)
