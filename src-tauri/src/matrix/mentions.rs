@@ -114,8 +114,10 @@ impl MatrixService {
     pub(super) async fn backfill_mentions(self: Arc<Self>) {
         // Le temps que la première synchronisation fasse connaître les salons.
         tokio::time::sleep(BACKFILL_DELAY).await;
-        if let Err(e) = self.backfill_once().await {
-            tracing::warn!("historique des mentions pas repris : {e:#}");
+        match self.backfill_once().await {
+            // Dans le journal du démarrage (#703).
+            Ok(()) => super::startup::step("historique des mentions repris", ""),
+            Err(e) => tracing::warn!("historique des mentions pas repris : {e:#}"),
         }
     }
 

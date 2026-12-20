@@ -1,7 +1,7 @@
 // Recherche dans les messages (#178) : filtres du panneau, état de l’index, passages
 // trouvés, ouverture d’un résultat.
 
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { fold } from "../lib/format";
 import {
   DATES,
@@ -16,7 +16,7 @@ import {
   withoutTyped,
   type Hit,
 } from "../lib/search";
-import { getState, goToMessage, openChannel, openThread, useStore, type SearchFilters } from "../lib/store";
+import { getState, goToMessage, openChannel, openThread, refreshIndexState, useStore, type SearchFilters } from "../lib/store";
 import { IconAt, IconChevron, IconClose, IconLock } from "./icons";
 import { channelName, isolated } from "./ui";
 
@@ -142,6 +142,10 @@ export function openHit({ roomId, threadRoot, m }: Hit) {
 export function IndexNote() {
   const index = useStore((s) => s.searchIndex);
   const demo = useStore((s) => s.mode === "demo");
+  // L’état de l’index a pu changer avant l’ouverture du panneau (#672).
+  useEffect(() => {
+    if (!demo) refreshIndexState();
+  }, [demo]);
   return (
     <div className="rhs-note">
       <IconLock size={12} />
