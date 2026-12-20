@@ -4,7 +4,7 @@
 // pour tout le fichier.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getState, NO_FILTERS, onSession, openSearch, setDraft, toggleSection } from "./store";
+import { getState, NO_FILTERS, onSession, openSearch, setDraft, setState, toggleSection } from "./store";
 
 /** Sections repliées d'un compte, déjà sur le disque au chargement du store. */
 const COLLAPSED = JSON.stringify({ channels: true });
@@ -98,5 +98,24 @@ describe("mémoire de l'interface", () => {
     expect(getState().drafts).toEqual({});
     expect(getState().collapsed).toEqual({});
     expect(getState().search).toEqual(NO_FILTERS);
+  });
+});
+
+describe("clé de récupération d'une session vérifiée (#551)", () => {
+  const ready = (keysMissing: boolean) =>
+    onSession({ kind: "ready", userId: "@vous:demo", displayName: "Vous", avatar: null, verified: true, keysMissing });
+
+  it("la fenêtre de la clé reste ouverte quand la sauvegarde des clés manque à l'appareil", () => {
+    ready(true);
+    setState({ showRecovery: true });
+    ready(true);
+    expect(getState().showRecovery).toBe(true);
+  });
+
+  it("elle se ferme une fois la sauvegarde ouverte", () => {
+    ready(true);
+    setState({ showRecovery: true });
+    ready(false);
+    expect(getState().showRecovery).toBe(false);
   });
 });

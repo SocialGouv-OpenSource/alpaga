@@ -649,7 +649,7 @@ function resetThreads() {
 export function onSession(session: SessionState) {
   setState((s) => ({
     session,
-    showRecovery: session.kind === "ready" && !session.verified ? s.showRecovery : false,
+    showRecovery: session.kind === "ready" && (!session.verified || session.keysMissing) ? s.showRecovery : false,
     verification:
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
