@@ -102,6 +102,7 @@ version = "0.1.0"
 dependencies = [
  "alpaga-moteur",
  "anyhow",
+ "chrono",
  "crossterm",
  "dirs",
  "futures-util",
