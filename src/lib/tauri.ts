@@ -58,6 +58,7 @@ export function createTauriBackend(): Backend {
     verificationMismatch: () => invoke("verification_mismatch"),
     verificationCancel: () => invoke("verification_cancel"),
     logout: () => invoke("logout"),
+    quit: () => invoke("quit"),
     timelineOpen: (roomId, threadRoot) => invoke("timeline_open", { roomId, threadRoot }),
     timelineClose: (roomId, threadRoot) => invoke("timeline_close", { roomId, threadRoot }),
     timelinePaginate: (roomId, threadRoot) => invoke<boolean>("timeline_paginate", { roomId, threadRoot }),

@@ -9,11 +9,20 @@ import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrow
 import { pageTitle, sessionScreen } from "./lib/a11y";
 import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
 import { useHoverBarEscape } from "./lib/hoverbar";
-import { boot, closeModal, closeRhs, getState, mainLabel, markCurrentRead, openModal, useStore } from "./lib/store";
+import { boot, closeModal, closeRhs, getState, mainLabel, markCurrentRead, openModal, quitApp, useStore } from "./lib/store";
+
+/** Mac : ⌘Q passe par le menu de l’app ; Ctrl+Q n’y quitte rien. */
+const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform || navigator.userAgent);
 
 function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Ctrl+Q quitte Alpaga sous Windows et Linux, comme ⌘Q sur Mac par le menu (#557).
+      if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "q" && !IS_MAC) {
+        e.preventDefault();
+        quitApp();
+        return;
+      }
       const s = getState();
       if (s.session.kind !== "ready") return;
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {

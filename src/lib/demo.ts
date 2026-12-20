@@ -773,6 +773,8 @@ export function createDemoBackend(): Backend {
       });
     },
     verificationCancel: async () => stopVerify(),
+    // Un onglet de navigateur ne se ferme pas d'ici.
+    quit: async () => {},
     logout: async () => {
       session = { kind: "loggedOut", error: null };
       later(() => handlers?.session(session));
