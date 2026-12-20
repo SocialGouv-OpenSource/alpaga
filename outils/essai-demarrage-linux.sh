@@ -22,6 +22,7 @@ FAUX
 chmod +x "$SORTIE/bin/xdg-open"
 : > "$SORTIE/adresses.txt"
 
+echo "AppImage : [$APPIMAGE]"; ls -la "$APPIMAGE"
 chmod +x "$APPIMAGE"
 export DISPLAY=:99
 Xvfb :99 -screen 0 1280x900x24 >"$SORTIE/xvfb.log" 2>&1 &
