@@ -13,6 +13,16 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.8 — 20 décembre 2026
+
+À essayer sur Mac : fermez le capot puis rouvrez-le, et passez du Wi-Fi au partage de connexion. Alpaga doit reprendre sa synchronisation tout de suite, sans attendre.
+
+- **Reprise.** Sur ordinateur, la synchronisation repart dès la sortie de veille et au changement de réseau. La page montre « Mise à jour des messages… » jusqu’à la réponse du serveur, et les mentions et messages directs reçus pendant la veille ont leur bannière : trois au plus, puis une qui compte les autres.
+- **Menus du Mac.** La barre des menus est en français, avec les raccourcis habituels : Réglages… ⌘,, taille du texte ⌘= ⌘- ⌘0, Aller à… ⌘K, Rechercher ⌘F. « Découvrir Alpaga » est dans le menu Aide.
+- **Fichiers d’un canal.** « Fichiers du canal », dans le menu du canal, ouvre à droite les fichiers de l’historique de l’appareil, les plus récents d’abord, avec les filtres Tout, Images et Documents. Au téléphone, la feuille du canal les ouvre aussi, avec Enregistrer dans Téléchargements (Android) et Partager.
+- **Brouillons.** Un crayon marque dans la liste les canaux qui ont un brouillon.
+- **Mentions récentes.** L’historique reprend aussi les notifications du serveur.
+
 ## 0.4.7 — 20 décembre 2026
 
 Première version reçue par la mise à jour automatique : si vous avez installé la 0.4.6, Alpaga vous la propose de lui-même.
