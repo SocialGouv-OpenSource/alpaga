@@ -18,6 +18,12 @@
 //! sonde TCP de reqwest part au même moment, après 15 s de silence : le ping
 //! ne réveille pas la radio d'un téléphone plus souvent, il y ajoute quelques
 //! octets.
+//!
+//! Téléphone (#393) : la sonde TCP et le ping passent à 45 s, au-delà des 30 s
+//! qu'attend la synchronisation. Une connexion saine reçoit toujours une
+//! réponse avant : plus de réveil de la radio entre deux synchronisations.
+//! Une connexion morte est vue en 55 s au plus (au lieu de 25 s), avant le
+//! délai de 60 s de la synchronisation. Le bureau garde 15 s.
 
 use std::time::Duration;
 
@@ -25,15 +31,26 @@ use anyhow::{Context, Result};
 use matrix_sdk::reqwest;
 
 /// Intervalle des pings HTTP/2, et délai laissé à leur réponse.
+#[cfg(not(mobile))]
 const PING_INTERVAL: Duration = Duration::from_secs(15);
+#[cfg(mobile)]
+const PING_INTERVAL: Duration = Duration::from_secs(45);
 const PING_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Téléphone : silence avant la première sonde TCP (reqwest : 15 s), puis
+/// ses relances, espacées comme celles de reqwest (#393).
+#[cfg(mobile)]
+const TCP_KEEPALIVE: Duration = Duration::from_secs(45);
 
 /// Délai d'une requête sans délai propre : celui de matrix-sdk
 /// (`DEFAULT_REQUEST_TIMEOUT`). La synchronisation a le sien (60 s).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) fn client() -> Result<reqwest::Client> {
-    builder(PING_INTERVAL, PING_TIMEOUT).build().context("client HTTP")
+    let builder = builder(PING_INTERVAL, PING_TIMEOUT);
+    #[cfg(mobile)]
+    let builder = builder.tcp_keepalive(TCP_KEEPALIVE);
+    builder.build().context("client HTTP")
 }
 
 /// Les réglages de matrix-sdk 0.20 (`HttpSettings::make_client`) : son nom,
