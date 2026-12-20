@@ -78,7 +78,7 @@ function SessionBanner() {
         <div className="banner" role="status">
           <IconAlert />
           <span style={{ flex: 1 }}>
-            Session non vérifiée : l’historique chiffré peut rester illisible sur cet appareil.
+            Session non vérifiée : l’historique chiffré peut rester illisible sur cet appareil.
           </span>
           <button type="button" className="btn-link" onClick={() => setState({ showRecovery: true })}>
             Saisir la clé de récupération
