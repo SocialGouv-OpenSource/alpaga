@@ -1568,7 +1568,7 @@ impl MatrixService {
     /// Essais (#703) : la liste des salons calculée une fois, et sa durée,
     /// d'après les salons de la base locale.
     #[cfg(test)]
-    pub(super) async fn time_rooms_build(
+    async fn time_rooms_build(
         &self,
         rows: &mut room_rows::RowCache,
         dirty: &room_rows::Dirty,
