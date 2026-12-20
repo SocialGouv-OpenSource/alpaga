@@ -1,7 +1,7 @@
 # Alpaga dans le terminal (#635). Espace de travail à part de `src-tauri` :
 # l'app ne compile rien d'ici. Ses versions suivent `src-tauri/Cargo.lock`.
 [workspace]
-members = ["moteur", "tauri-tokio"]
+members = ["app", "moteur", "tauri-tokio"]
 resolver = "3"
 
 # Comme l'app (`src-tauri/Cargo.toml`, #348) : sans informations de débogage.

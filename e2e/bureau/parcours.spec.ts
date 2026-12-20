@@ -48,6 +48,10 @@ test("répondre en citant un message, comme dans Tchap (#603)", async ({ page, d
 
   await message.getByRole("button", { name: "Répondre en citant" }).focus();
   await page.keyboard.press("Enter");
+  // La zone de saisie prend le focus juste après le rendu : ce qui serait tapé avant
+  // irait au message, et le début de la réponse se perdrait.
+  await expect(saisie).toBeFocused();
+  await expect(contexte).toContainText("En réponse à");
   const auteur = ((await contexte.locator("strong").textContent()) ?? "").replace("En réponse à", "").trim();
   await page.keyboard.type("Oui, je m’en occupe.");
   await page.keyboard.press("Enter");
@@ -323,6 +327,22 @@ test("fichiers joints : joindre, retirer, envoyer avant le texte, refuser", asyn
     });
     await expect(fichiers.getByRole("listitem").last()).toContainText("capture.png");
   }
+});
+
+test("aller au message depuis un résultat de recherche (#614)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("migration");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const panneau = page.getByRole("complementary", { name: "Recherche" });
+  const resultat = panneau.locator(".result").first();
+  await expect(resultat).toBeVisible();
+  await resultat.click();
+  // Le message s'ouvre au milieu de l'écran, signalé deux secondes.
+  const trouve = page.locator(".msg.found");
+  await expect(trouve).toBeVisible();
+  await expect(trouve).toBeInViewport();
+  await expect(trouve).toHaveCount(0, { timeout: 5000 });
 });
 
 test("« Ne pas déranger » pendant une heure, puis l'arrêter (#645)", async ({ page, depart }) => {

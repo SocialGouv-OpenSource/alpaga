@@ -7,23 +7,29 @@ export interface Permalink {
   kind: "room" | "user";
   /** Identifiant (`!…`, `@…`) ou adresse (`#…`) Matrix. */
   id: string;
+  /** Lien vers un message du salon (`…/!salon/$message`) : son identifiant (#614). */
+  eventId?: string;
 }
 
-// Une adresse de salon commence par `#`, même dans le fragment du lien.
-const PERMALINK = /^https:\/\/(?:matrix\.to\/#|(?:www\.)?tchap\.gouv\.fr\/#\/(?:room|user))\/((?:#|%23)?[^/?#]+)/i;
+// Une adresse de salon commence par `#`, même dans le fragment du lien. Un message suit le
+// salon : `/$identifiant`.
+const PERMALINK =
+  /^https:\/\/(?:matrix\.to\/#|(?:www\.)?tchap\.gouv\.fr\/#\/(?:room|user))\/((?:#|%23)?[^/?#]+)(?:\/((?:\$|%24)[^/?#]+))?/i;
 
 export function parsePermalink(href: string): Permalink | null {
   const match = PERMALINK.exec(href.trim());
   if (!match) return null;
   let id: string;
+  let eventId: string | undefined;
   try {
     id = decodeURIComponent(match[1]);
+    eventId = match[2] ? decodeURIComponent(match[2]) : undefined;
   } catch {
     return null;
   }
   if (!id.includes(":")) return null;
   if (id.startsWith("@")) return { kind: "user", id };
-  if (id.startsWith("!") || id.startsWith("#")) return { kind: "room", id };
+  if (id.startsWith("!") || id.startsWith("#")) return eventId ? { kind: "room", id, eventId } : { kind: "room", id };
   return null;
 }
 

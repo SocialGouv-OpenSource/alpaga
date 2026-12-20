@@ -5,10 +5,10 @@ import { listen } from "@tauri-apps/api/event";
 import { asciiJson } from "./uploads";
 import type {
   Account,
-  DoNotDisturb,
   AvailableUpdate,
   Backend,
   BrowseItem,
+  DoNotDisturb,
   Draft,
   MediaVerdict,
   Members,
@@ -17,7 +17,9 @@ import type {
   ParticipatedUpdate,
   Person,
   PinsUpdate,
+  PusherInfo,
   RoomMeta,
+  RoomFiles,
   RoomRights,
   RoomSettings,
   RoomsUpdate,
@@ -77,6 +79,8 @@ export function createTauriBackend(): Backend {
     timelineOpen: (roomId, threadRoot) => invoke("timeline_open", { roomId, threadRoot }),
     timelineClose: (roomId, threadRoot) => invoke("timeline_close", { roomId, threadRoot }),
     timelinePaginate: (roomId, threadRoot) => invoke<boolean>("timeline_paginate", { roomId, threadRoot }),
+    timelineFocus: (roomId, eventId) => invoke("timeline_focus", { roomId, eventId }),
+    timelinePaginateForward: (roomId) => invoke<boolean>("timeline_paginate_forward", { roomId }),
     sendMessage: (roomId, threadRoot, body, mentions, linkPreviews, replyTo) =>
       invoke("send_message", {
         roomId,
@@ -96,6 +100,7 @@ export function createTauriBackend(): Backend {
       invoke("forward_message", { roomId, threadRoot, eventId, toRoomId }),
     pollVote: (roomId, threadRoot, pollId, answers) => invoke("poll_vote", { roomId, threadRoot, pollId, answers }),
     roomRights: (roomId) => invoke<RoomRights>("room_rights", { roomId }),
+    roomFiles: (roomId, more) => invoke<RoomFiles>("room_files", { roomId, more }),
     savedList: () => invoke<SavedMessage[]>("saved_list"),
     mentionsList: () => invoke<SavedMessage[]>("mentions_list"),
     savedAdd: (message) => invoke<SavedMessage[]>("saved_add", { message }),
@@ -130,6 +135,7 @@ export function createTauriBackend(): Backend {
     roomSettings: (roomId) => invoke<RoomSettings>("room_settings", { roomId }),
     updateRoomSettings: (roomId, name, topic) => invoke("update_room_settings", { roomId, name, topic }),
     notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
+    pushers: () => invoke<PusherInfo[]>("pushers_list"),
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
     doNotDisturb: () => invoke<DoNotDisturb | null>("do_not_disturb"),
     setDoNotDisturb: (quiet) => invoke<DoNotDisturb | null>("set_do_not_disturb", { quiet }),
