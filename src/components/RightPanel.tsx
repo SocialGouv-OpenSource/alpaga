@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { useDrawer } from "../lib/drawer";
 import { usePanelFocus } from "../lib/focus";
 import { formatSize } from "../lib/attachments";
-import { errorText, fold, formatDay, formatTime, plural, quotePreview } from "../lib/format";
+import { errorText, fold, formatDay, formatRelative, formatTime, plural, quotePreview } from "../lib/format";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
 import {
   channelTitle,
@@ -20,6 +20,9 @@ import {
   removeReminder,
   removeSaved,
   askIndex,
+  deleteDraft,
+  draftList,
+  openDraft,
   openReminder,
   reminderWhen,
   openViewer,
@@ -39,7 +42,7 @@ import { Composer } from "./Composer";
 import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
 import { FilterSuggestions, IndexNote, Marked, SearchFilterBar, openHit, pickTypedDay } from "./Search";
 import { DropTarget } from "./Uploads";
-import { IconClose, IconDownload, IconExpand, IconFile, IconImage, IconMore, IconUserPlus } from "./icons";
+import { IconClose, IconDownload, IconExpand, IconFile, IconImage, IconMore, IconTrash, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Avatar, channelName, EmptyState, isolated, MessageTime, sentence } from "./ui";
 
@@ -47,6 +50,7 @@ const TITLES = {
   thread: "Fil de discussion",
   search: "Recherche",
   saved: "Messages enregistrés",
+  drafts: "Brouillons",
   reminders: "Rappels",
   files: "Fichiers",
 } as const;
@@ -428,6 +432,55 @@ function SavedPanel() {
             {IS_MOBILE
               ? "Appuyez longuement sur un message, puis « Enregistrer », pour le retrouver ici."
               : "Survolez un message et cliquez sur le signet pour le retrouver ici."}
+          </EmptyState>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+/** Brouillons (#662) : les messages commencés et pas envoyés, dans tous les canaux. */
+function DraftsPanel() {
+  const drafts = useStore((s) => s.drafts);
+  const times = useStore((s) => s.draftTimes);
+  const channels = useStore((s) => s.channels);
+  const list = useMemo(() => draftList(getState()), [drafts, times, channels]);
+  return (
+    <Panel title={TITLES.drafts} sub="Messages commencés, pas encore envoyés">
+      <div className="rhs-list">
+        {list.length > 0 && (
+          <div role="list">
+            {list.map((d) => {
+              const channel = channels.find((c) => c.id === d.roomId);
+              const name = channel ? channelTitle(channel) : "Canal";
+              return (
+                <div key={d.key} role="listitem" style={{ position: "relative" }}>
+                  <button type="button" className="result" onClick={() => openDraft(d)}>
+                    <span className="result-where">
+                      {channel ? channelName(channel) : name}
+                      {d.threadRoot ? " · dans un fil" : ""}
+                      {d.at ? ` · ${formatRelative(d.at)}` : ""}
+                    </span>
+                    <span className="result-text">{quotePreview(d.text)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ position: "absolute", top: 8, right: 8 }}
+                    aria-label={`Supprimer le brouillon de ${name}`}
+                    title="Supprimer le brouillon"
+                    onClick={() => deleteDraft(d.key)}
+                  >
+                    <IconTrash size={14} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {list.length === 0 && (
+          <EmptyState pose="cafe">
+            Aucun brouillon. Un message commencé et pas envoyé, dans un canal ou un fil, s’ajoute ici.
           </EmptyState>
         )}
       </div>
@@ -850,6 +903,8 @@ export function RightPanel() {
       return <DesktopSearch />;
     case "saved":
       return <SavedPanel />;
+    case "drafts":
+      return <DraftsPanel />;
     case "reminders":
       return <RemindersPanel />;
     case "members":
