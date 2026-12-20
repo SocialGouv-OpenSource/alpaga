@@ -72,9 +72,22 @@ export interface SearchFilters {
   /** Auteur ; null : tout le monde. */
   sender: string | null;
   date: SearchDate;
+  /** Jour (AAAA-MM-JJ, heure de l’appareil) : avant, après, ou ce jour-là (#670). */
+  before: string | null;
+  after: string | null;
+  on: string | null;
 }
 
-export const NO_FILTERS: SearchFilters = { text: "", mentions: false, room: null, sender: null, date: "all" };
+export const NO_FILTERS: SearchFilters = {
+  text: "",
+  mentions: false,
+  room: null,
+  sender: null,
+  date: "all",
+  before: null,
+  after: null,
+  on: null,
+};
 
 export type Modal =
   | null
