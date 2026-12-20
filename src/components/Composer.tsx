@@ -42,7 +42,6 @@ import {
 import { EmojiSuggestions, useEmojiOptions } from "./EmojiSuggestions";
 import { MentionMirror } from "./MentionMirror";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
-import { isolated } from "./ui";
 import { ComposerPreview } from "./LinkPreviews";
 import { ComposerFiles } from "./Uploads";
 import { isolated } from "./ui";
