@@ -7,6 +7,11 @@
 #   touche ce qu'elle vérifie. Sous Linux, clippy compile aussi le code propre à Linux, qu'il
 #   ne voit ni sur Mac ni sous Windows. Les captures de référence (#119) y sont comparées, sur
 #   une image épinglée (ubuntu-24.04, #418) ; le job « Navigateurs sur macOS » les saute.
+# - Partage des vérifications (#693) : la PR a le contrôle rapide pour son auteur (le moteur, et
+#   Chromium si l'interface change : sans WebKit ni clippy Windows) ; la file de fusion a le
+#   complet (WebKit, clippy Windows, Mac), qui seul protège main ; le push sur main ne refait pas
+#   le Linux déjà validé dans la file (même arbre) et ne garde que les jobs Mac. Le contrôle
+#   exigé s'appelle « npm run verifier » dans les trois cas.
 # - Les jobs macOS, « Code de l'iPhone » et « Navigateurs sur macOS », ne tournent pas sur les
 #   PR : ils ne bloquent aucune fusion, et l'organisation n'a que 5 places sur Mac (décision du
 #   14/12). Ils tournent sur main, où un commit plus récent annule ceux du précédent (#367), et
@@ -16,10 +21,10 @@
 #   dans la file de fusion, si l'entrée touche le moteur, sur main et à la demande. Il compte
 #   dans la synthèse « npm run verifier » : une erreur arrête la fusion dans la file.
 # - « Code de Windows » : clippy pour le code propre à Windows, sur un runner Windows (#374).
-#   Sur une PR, seulement hors brouillon, et si elle touche le moteur.
+#   Dans la file de fusion, si l'entrée touche le moteur, et à la demande. Il compte dans la
+#   synthèse « npm run verifier ».
 # - « Android (Kotlin) » : le Kotlin d'Android, compilé dans un APK de débogage (#455). Sur une
-#   PR, brouillons compris, et sur main, seulement si le projet Android change ; à la demande,
-#   toujours. Il compte dans la synthèse « npm run verifier ».
+#   PR et dans la file, seulement si le projet Android change ; à la demande, toujours. Il compte dans la synthèse « npm run verifier ».
 # - « iPhone (réglages) » : la syntaxe des réglages du projet de l'iPhone (Info.plist, droits,
 #   project.yml, catalogues d'images), lue sous Linux, sans Mac (#455), dans les mêmes conditions
 #   qu'Android. Il compte aussi dans la synthèse. Le build reste sur Mac, sur main et à la demande.
@@ -238,8 +243,8 @@ jobs:
     name: Code de Windows (clippy)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
-      (!github.event.pull_request.draft && needs.changements.outputs.moteur != 'false')) }}
+      ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'merge_group' && needs.changements.outputs.moteur != 'false')) }}
     runs-on: windows-latest
     permissions:
       contents: read # la copie du dépôt
@@ -279,8 +284,8 @@ jobs:
     name: Moteur (Linux)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
-      needs.changements.outputs.moteur != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
+      (github.event_name != 'pull_request' || needs.changements.outputs.moteur != 'false') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -320,18 +325,13 @@ jobs:
     name: ${{ matrix.nom }}
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
-      needs.changements.outputs.interface != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
+      (github.event_name != 'pull_request' || needs.changements.outputs.interface != 'false') }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - navigateur: chromium
-            parties: interface chromium
-            nom: Interface et Chromium (Linux)
-          - navigateur: webkit
-            parties: webkit
-            nom: WebKit (Linux)
+        # Sur une PR, Chromium seul : WebKit passe dans la file de fusion, avant main (#693).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"navigateur":"chromium","parties":"interface chromium","nom":"Interface et Chromium (Linux)"}]' || '[{"navigateur":"chromium","parties":"interface chromium","nom":"Interface et Chromium (Linux)"},{"navigateur":"webkit","parties":"webkit","nom":"WebKit (Linux)"}]') }}
     # Image épinglée : les captures de référence dépendent de ses polices (#418).
     runs-on: ubuntu-24.04
     permissions:
@@ -385,8 +385,8 @@ jobs:
     name: Android (Kotlin)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' ||
-      needs.changements.outputs.android != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
+      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.android != 'false') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -449,8 +449,8 @@ jobs:
     name: iPhone (réglages)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' ||
-      needs.changements.outputs.iphone != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
+      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.iphone != 'false') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -467,7 +467,7 @@ jobs:
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
   verifier:
     name: npm run verifier
-    needs: [moteur, navigateurs, android, iphone-reglages, mac]
+    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -480,9 +480,10 @@ jobs:
           ANDROID: ${{ needs.android.result }}
           IPHONE: ${{ needs.iphone-reglages.result }}
           MAC: ${{ needs.mac.result }}
+          WINDOWS: ${{ needs.windows.result }}
         run: |
-          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC"
-          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC"; do
+          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS"
+          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS"; do
             case "$resultat" in
               success | skipped) ;;
               *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;
