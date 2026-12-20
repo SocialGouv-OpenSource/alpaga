@@ -93,3 +93,11 @@
   max-width: none;
   height: 100%;
 }
+
+/* Avatars de ceux qui ont réagi (#377), au-dessus de la phrase de l’infobulle. */
+.reaction-tip-avatars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-bottom: 4px;
+}

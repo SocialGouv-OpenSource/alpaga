@@ -62,7 +62,7 @@ function PreviewImage({ src }: { src?: string }) {
       alt=""
       width={36}
       height={36}
-      style={{ width: 36, height: 36, objectFit: "cover", borderRadius: 6, flexShrink: 0 }}
+      className="link-card-image"
       onError={() => setBroken(true)}
     />
   );
