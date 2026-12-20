@@ -598,7 +598,7 @@ impl MatrixService {
     async fn resume(self: Arc<Self>, stored: StoredSession) -> Result<()> {
         let dir = self.stores_root()?.join(&stored.store_id);
         let client = Self::build_client(&stored.homeserver, &dir, &stored.passphrase).await?;
-        startup::step("base locale ouverte", "");
+        startup::step("base locale ouverte", &startup::stores_label(&dir));
         client.restore_session(stored.session.clone()).await.context("restauration de la session")?;
         startup::step("session rouverte", "");
         self.start(client, dir, stored.passphrase).await
@@ -832,7 +832,7 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
-            tauri::async_runtime::spawn(self.clone().startup_task(sync.clone())),
+            tauri::async_runtime::spawn(self.clone().startup_task(sync.clone(), store_dir.clone())),
         ];
         // Bureau : sortie de veille et changement de réseau (#700). Pas dans les
         // essais, où l'horloge et le réseau sont ceux de la machine.
@@ -1593,8 +1593,8 @@ impl MatrixService {
     }
 
     /// Mesures de la session (#703) : la première réponse du serveur, puis la
-    /// mémoire et le nombre de salons toutes les 30 min.
-    async fn startup_task(self: Arc<Self>, sync: Arc<SyncService>) {
+    /// mémoire, le nombre de salons et la taille des bases toutes les 30 min.
+    async fn startup_task(self: Arc<Self>, sync: Arc<SyncService>, store_dir: PathBuf) {
         let mut states = sync.room_list_service().state();
         // L'état de la liste ne change qu'après une réponse du serveur.
         while let Some(state) = states.next().await {
@@ -1606,7 +1606,8 @@ impl MatrixService {
         loop {
             tokio::time::sleep(startup::REPORT_EVERY).await;
             let rooms = self.rooms.lock().unwrap().channels.len();
-            tracing::info!("session : {}, {rooms} salons dans la liste", startup::memory_label());
+            let stores = startup::stores_label(&store_dir);
+            tracing::info!("session : {}, {rooms} salons dans la liste, {stores}", startup::memory_label());
         }
     }
 
