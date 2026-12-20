@@ -181,6 +181,16 @@ export interface Poll {
   ended: boolean;
 }
 
+/** Fichiers d’un canal (#671). */
+export interface RoomFiles {
+  roomId: string;
+  files: { message: Message; threadRoot: string | null }[];
+  /** Tout l’historique a été parcouru. */
+  atStart: boolean;
+  /** Date du plus ancien message parcouru : la recherche est allée jusque-là. */
+  searchedSince: number | null;
+}
+
 export interface PollAnswer {
   id: string;
   text: string;
@@ -266,6 +276,15 @@ export interface TimelineUpdate {
    * Absent ou null si tout est lu, ou si cette position n’est pas parmi les messages chargés.
    */
   readMarker?: string | null;
+  /** Canal ouvert sur un message (#614) : le message visé ; absent pour le direct. */
+  focus?: TimelineFocus;
+}
+
+/** Canal ouvert sur un message (#614). Les nouveaux messages n’y arrivent pas. */
+export interface TimelineFocus {
+  eventId: string;
+  /** La suite est chargée jusqu’au dernier message. */
+  atEnd: boolean;
 }
 
 export interface RoomMeta {
@@ -511,6 +530,19 @@ export interface DoNotDisturb {
   until: number | null;
 }
 
+/** Un abonnement push du compte (#681), tel que le serveur Tchap le connaît. */
+export interface PusherInfo {
+  appId: string;
+  appName: string;
+  deviceName: string;
+  /** `http`, `email`, ou un autre genre. */
+  kind: string;
+  url: string | null;
+  format: string | null;
+  /** Fin du jeton de l’appareil, « …ab12cd » ; jamais le jeton entier. */
+  pushkeyEnd: string;
+}
+
 /** « Me le rappeler » (#661) : le message, et l’heure du rappel (ms). */
 export interface Reminder {
   key: string;
@@ -579,6 +611,10 @@ export interface Backend {
   timelineOpen(roomId: string, threadRoot: string | null): Promise<void>;
   timelineClose(roomId: string, threadRoot: string | null): Promise<void>;
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
+  /** Ouvre le canal sur un message (#614) : une timeline centrée, sans les nouveaux messages. */
+  timelineFocus(roomId: string, eventId: string): Promise<void>;
+  /** Canal ouvert sur un message : la suite, vers le dernier ; vrai quand elle est entière. */
+  timelinePaginateForward(roomId: string): Promise<boolean>;
   /** `body` est du Markdown ; avec des mentions, il porte leurs liens et `mentions` le texte brut. */
   sendMessage(
     roomId: string,
@@ -607,6 +643,11 @@ export interface Backend {
   /** Vote à un sondage (#627), ou change son vote : `answers` remplace le vote précédent. */
   pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
   roomRights(roomId: string): Promise<RoomRights>;
+  /**
+   * Fichiers du canal (#671), les plus récents d’abord, trouvés en remontant son historique sur
+   * l’appareil ; `more` : une page d’historique de plus. Sans lui, la liste déjà trouvée.
+   */
+  roomFiles(roomId: string, more: boolean): Promise<RoomFiles>;
   /**
    * Messages enregistrés du compte, des plus récents aux plus anciens : la liste
    * suit le compte sur tous ses appareils, le texte reste chiffré sur chacun (la
@@ -662,6 +703,8 @@ export interface Backend {
   roomSettings(roomId: string): Promise<RoomSettings>;
   updateRoomSettings(roomId: string, name: string, topic: string): Promise<void>;
   notificationPrefs(): Promise<NotificationPrefs>;
+  /** Diagnostic (#681) : les abonnements push du compte, en lecture seule, sans jeton entier. */
+  pushers(): Promise<PusherInfo[]>;
   /** « Ne pas déranger » en cours sur cet appareil (#645), ou null. */
   doNotDisturb(): Promise<DoNotDisturb | null>;
   /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */

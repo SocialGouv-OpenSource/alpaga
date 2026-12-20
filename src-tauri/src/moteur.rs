@@ -37,7 +37,7 @@ mod sans_tauri {
 
     use matrix_sdk::{Room, sync::Notification};
 
-    use crate::model::RoomsUpdate;
+    use crate::{model::RoomsUpdate, notifications::DoNotDisturb};
 
     /// Les alertes de l'app (bannières, pastille, icône de la barre) : sans
     /// valeur possible. Le champ `alerts` du moteur reste `None`, et ses appels
@@ -66,6 +66,15 @@ mod sans_tauri {
         }
 
         pub async fn on_notification(&self, _notification: Notification, _room: Room) -> bool {
+            match *self {}
+        }
+
+        /// Rappels (#667) : jamais en « Ne pas déranger », jamais de bannière.
+        pub fn do_not_disturb(&self) -> Option<DoNotDisturb> {
+            match *self {}
+        }
+
+        pub fn remind(&self, _title: &str, _body: &str, _room_id: &str) -> bool {
             match *self {}
         }
     }

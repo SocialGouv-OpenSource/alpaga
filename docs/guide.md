@@ -71,6 +71,7 @@ Les nouveautés de chaque version sont décrites dans les [notes de version](../
    - **Vérifier avec un autre appareil.** Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur, et acceptez la demande de vérification. Les deux appareils affichent alors une suite d’emojis : s’ils sont les mêmes, dans le même ordre, confirmez.
    - **Saisir ma clé de récupération.** Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par « Es ».
    - **Plus tard.** Vous pourrez vérifier la session ensuite, depuis le menu de votre compte : « Vérifier cette session ».
+4. Sur ordinateur, à la première connexion, un court accueil en trois écrans vous montre où trouver vos canaux, les raccourcis utiles et les réglages de notification. Passez-le si vous voulez : il ne revient pas, et vous le retrouvez dans le menu de votre compte, sous « Découvrir Alpaga ».
 
 ### Essayer sans compte
 
@@ -102,6 +103,8 @@ Sur l’écran de connexion, « Mode démo » ouvre Alpaga avec des données fic
 La recherche ne porte que sur les messages déjà chargés sur votre appareil.
 
 Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour revenir aux canaux ouverts juste avant.
+
+**Passer d’un canal à l’autre au clavier.** ⌥ ↓ et ⌥ ↑ (Alt ↓ et Alt ↑ sous Windows et Linux) ouvrent le canal suivant ou précédent de la liste. Avec Maj en plus, ils vont au prochain canal non lu, mentions comprises. Depuis la zone de saisie, ils ne marchent que si elle est vide : sinon, ⌥ ↑ y déplace le curseur.
 
 ## Écrire et lire des messages
 

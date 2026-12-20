@@ -1,0 +1,83 @@
+//! Fichiers d'un canal (#671) : ce que le panneau « Fichiers » reçoit de
+//! l'historique chargé sur l'appareil. Sur le banc d'essai de `session_tests` :
+//! faux serveur Matrix, faux hôte, sans réseau.
+
+use matrix_sdk::{
+    config::SyncSettings,
+    test_utils::{
+        mocks::MatrixMockServer,
+        wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path},
+        },
+    },
+};
+use serde_json::json;
+
+use super::session_tests::{Bench, open_for, user_id};
+
+const ROOM: &str = "!salon-fichiers:localhost";
+const OTHER: &str = "@autre:localhost";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fichiers_du_canal_sans_les_messages() {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    server.mock_room_state_encryption().plain().mount().await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base");
+    bench.add_store("base");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+
+    let member = |user: &str, id: &str| {
+        json!({
+            "type": "m.room.member", "state_key": user, "sender": user, "event_id": id, "origin_server_ts": 2,
+            "content": { "membership": "join" },
+        })
+    };
+    let sync = json!({
+        "next_batch": "s1",
+        "rooms": { "join": { ROOM: {
+            "state": { "events": [
+                {
+                    "type": "m.room.create", "state_key": "", "sender": OTHER, "event_id": "$creation",
+                    "origin_server_ts": 1, "content": { "creator": OTHER, "room_version": "10" },
+                },
+                member(OTHER, "$arrivee-autre"),
+                member(&user_id(), "$arrivee-moi"),
+            ] },
+            "timeline": {
+                "events": [
+                    {
+                        "type": "m.room.message", "sender": OTHER, "event_id": "$texte", "origin_server_ts": 4,
+                        "content": { "msgtype": "m.text", "body": "Voici le plan" },
+                    },
+                    {
+                        "type": "m.room.message", "sender": OTHER, "event_id": "$plan", "origin_server_ts": 5,
+                        "content": {
+                            "msgtype": "m.image", "body": "plan.png", "url": "mxc://localhost/plan",
+                            "info": { "mimetype": "image/png", "size": 1234, "w": 800, "h": 600 },
+                        },
+                    },
+                ],
+                "limited": false,
+                "prev_batch": "p0",
+            },
+        } } },
+    });
+    let client = bench.service.client().await.unwrap();
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sync))
+        .mount_as_scoped(server.server())
+        .await;
+    client.sync_once(SyncSettings::default()).await.unwrap();
+
+    let found = bench.service.clone().room_files(ROOM.into(), false).await.unwrap();
+    let files: Vec<_> = found.files.iter().map(|f| (f.message.event_id.clone(), f.message.kind)).collect();
+    assert_eq!(files, [(Some("$plan".to_owned()), "image")], "seule l'image est un fichier");
+    let attachment = found.files[0].message.attachment.as_ref().unwrap();
+    assert_eq!(attachment.name, "plan.png");
+    assert_eq!(found.searched_since, Some(4), "le plus ancien message parcouru");
+}

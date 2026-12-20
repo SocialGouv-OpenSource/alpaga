@@ -27,6 +27,7 @@ import {
   loadAccount,
   loadMembers,
   loadNotificationPrefs,
+  loadPushers,
   loadRoomSettings,
   markAllRead,
   soleAdmin,
@@ -59,6 +60,7 @@ import {
   setEmoticons,
   addReminder,
   setLinkPreviews,
+  setUnreadFirst,
   startDoNotDisturb,
   setSendTyping,
   setTestVersions,
@@ -84,6 +86,7 @@ import type {
   NotificationPrefs,
   NotifyMode,
   Person,
+  PusherInfo,
   RoomSettings,
   Team,
 } from "../lib/types";
@@ -1149,6 +1152,7 @@ export function AppearanceDialog() {
   const emoticons = useStore((s) => s.emoticons);
   const linkPreviews = useStore((s) => s.linkPreviews);
   const sendTyping = useStore((s) => s.sendTyping);
+  const unreadFirst = useStore((s) => s.unreadFirst);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1199,6 +1203,16 @@ export function AppearanceDialog() {
               <span className="choice-desc">
                 Quand vous écrivez un lien, Alpaga lit la page pour joindre son titre et sa description au message.
                 Les destinataires voient l’aperçu sans contacter le site. Coupés, Alpaga ne lit aucune page.
+              </span>
+            </span>
+          </label>
+          <label className={`choice${unreadFirst ? " on" : ""}`}>
+            <input type="checkbox" checked={unreadFirst} onChange={(e) => setUnreadFirst(e.target.checked)} />
+            <span>
+              <span className="choice-title">Regrouper les non-lus en tête</span>
+              <span className="choice-desc">
+                Les canaux et conversations non lus de l’équipe passent dans une section « Non lus », sous les
+                Favoris, mentions en premier. Lus, ils retrouvent leur section. Les sections de Tchap ne changent pas.
               </span>
             </span>
           </label>
@@ -1373,7 +1387,7 @@ export function NotificationsDialog() {
           )}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" disabled={off} onClick={test}>
-              {tested ? "Notification envoyée ✓" : "Envoyer une notification d’essai"}
+              {tested ? "Notification envoyée ✓" : "Essayer une notification"}
             </button>
             <span className="grow" />
             <button type="button" className="btn btn-primary" onClick={closeModal}>
@@ -1864,6 +1878,7 @@ export function Modals() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "welcome") return <WelcomeDialog />;
   if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
@@ -1916,6 +1931,122 @@ function DoNotDisturbDialog() {
               </button>
             ))}
           </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+// ---------------------------------------------------------------- accueil
+
+/** Une touche, pour le Mac ou pour Windows et Linux. */
+const keyOf = (mac: string, other: string) => (IS_MAC ? mac : other);
+
+/** Les trois écrans de l’accueil (#676) : se repérer, le clavier, rester tranquille. */
+const WELCOME_STEPS: { title: string; body: ReactNode }[] = [
+  {
+    title: "Bienvenue dans Alpaga",
+    body: (
+      <ul className="welcome-tour-list">
+        <li>
+          <strong>À gauche, vos équipes</strong> : ce sont les espaces de Tchap.
+        </li>
+        <li>
+          <strong>Puis vos canaux et vos conversations</strong>, rangés dans les mêmes sections que dans Tchap : Favoris,
+          Canaux, Messages directs, et les vôtres.
+        </li>
+        <li>
+          <strong>En haut de la liste</strong>, « Fils de discussion » rassemble vos fils, et « Mentions » les messages qui
+          vous citent.
+        </li>
+        <li>
+          <strong>À droite</strong>, le fil d’un message s’ouvre sans quitter le canal.
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: "Le clavier, pour aller vite",
+    body: (
+      <ul className="welcome-tour-list">
+        <li>
+          <kbd>{keyOf("⌘ K", "Ctrl K")}</kbd> va à un canal, une personne ou un message.
+        </li>
+        <li>
+          <kbd>{keyOf("⌥ ↓", "Alt ↓")}</kbd> et <kbd>{keyOf("⌥ ↑", "Alt ↑")}</kbd> passent au canal suivant ou précédent ;
+          avec Maj, au prochain non lu.
+        </li>
+        <li>
+          <kbd>{keyOf("⌘ /", "Ctrl /")}</kbd> donne tous les raccourcis.
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: "Être prévenu, ou pas",
+    body: (
+      <ul className="welcome-tour-list">
+        <li>
+          <strong>Canal par canal</strong>, le menu du canal (son nom, en haut) règle ses notifications : tous les messages,
+          les mentions, ou rien.
+        </li>
+        <li>
+          <strong>« Ne pas déranger »</strong>, dans le menu de votre compte (en bas à gauche), coupe les bannières et les
+          sons pendant une réunion.
+        </li>
+        <li>
+          Cet accueil reste dans le même menu, sous « Découvrir Alpaga ».
+        </li>
+      </ul>
+    ),
+  },
+];
+
+/** Accueil du premier lancement (#676) : trois écrans, qu’on peut passer. */
+function WelcomeDialog() {
+  const [step, setStep] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Le focus va au titre de l’écran : le lecteur d’écran lit le nouvel écran.
+  useEffect(() => {
+    if (step > 0) heading.current?.focus();
+  }, [step]);
+  const last = step === WELCOME_STEPS.length - 1;
+  const current = WELCOME_STEPS[step];
+  return (
+    <Overlay label="Bienvenue dans Alpaga" top={72}>
+      <div className="dialog welcome-tour">
+        <div className="dialog-body">
+          <p className="welcome-tour-count">
+            Étape {step + 1} sur {WELCOME_STEPS.length}
+          </p>
+          <h2 ref={heading} tabIndex={-1}>
+            {current.title}
+          </h2>
+          {current.body}
+          <div className="welcome-tour-dots" aria-hidden="true">
+            {WELCOME_STEPS.map((_, i) => (
+              <span key={i} className={i === step ? "on" : undefined} />
+            ))}
+          </div>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" onClick={closeModal}>
+            {last ? "Fermer" : "Passer"}
+          </button>
+          <span className="grow" />
+          {step > 0 && (
+            <button type="button" className="btn btn-secondary" onClick={() => setStep(step - 1)}>
+              Précédent
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            autoFocus={step === 0}
+            onClick={() => (last ? closeModal() : setStep(step + 1))}
+          >
+            {last ? "C’est parti" : "Suivant"}
+          </button>
         </div>
       </div>
     </Overlay>
@@ -2028,8 +2159,60 @@ function AboutDialog() {
           </button>
         </div>
         {!IS_MOBILE && isTauri() && <AboutUpdates />}
+        {isTauri() && <AboutPushers />}
       </div>
     </Overlay>
+  );
+}
+
+/**
+ * Diagnostic des notifications push (#681, pour #203) : les abonnements que le compte a
+ * déclarés au serveur Tchap, en lecture seule. Le jeton de l’appareil n’est jamais montré
+ * en entier.
+ */
+function AboutPushers() {
+  const [pushers, setPushers] = useState<PusherInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadPushers().then(
+      (list) => live && setPushers(list),
+      (e) => live && setError(errorText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return (
+    <details className="about-pushers">
+      <summary>Notifications push : diagnostic</summary>
+      {error ? (
+        <p className="about-update-status">Abonnements illisibles : {error}</p>
+      ) : pushers === null ? (
+        <p className="about-update-status">Lecture des abonnements…</p>
+      ) : pushers.length === 0 ? (
+        <p className="about-update-status">Aucun abonnement push sur ce compte : le serveur Tchap n’en préviendra aucun appareil.</p>
+      ) : (
+        <ul>
+          {pushers.map((p, i) => (
+            <li key={`${p.appId}-${p.pushkeyEnd}-${i}`}>
+              <strong>{p.deviceName || "Appareil sans nom"}</strong> · {p.appName} ({p.appId})
+              <br />
+              {p.kind === "http" ? (
+                <>
+                  Passerelle : <code>{p.url}</code>
+                  {p.format ? ` · format ${p.format}` : ""}
+                </>
+              ) : (
+                `Genre : ${p.kind}`
+              )}
+              <br />
+              Jeton de l’appareil : {p.pushkeyEnd}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }
 
