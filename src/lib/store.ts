@@ -98,6 +98,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Quitter le canal `modalRoom` : confirmation (#604). */
+  | "leave-channel"
   /** Photos ou vidéos que le moteur n’a pas pu nettoyer de leur position : les envoyer quand même ? (#450) */
   | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
@@ -1905,6 +1907,40 @@ export async function declineInvite(roomId: string) {
   } catch (e) {
     notify(errorText(e));
   }
+}
+
+/**
+ * Vous êtes le seul administrateur du canal (#604) : en partant, personne ne pourra
+ * plus changer ses réglages. Faux en cas de doute : l’avertissement n’est qu’un conseil.
+ */
+export async function soleAdmin(roomId: string): Promise<boolean> {
+  const me = state.session.kind === "ready" ? state.session.userId : null;
+  try {
+    const { myRole, members } = await backend.members(roomId);
+    return myRole === "admin" && !members.some((m) => m.role === "admin" && !m.invited && m.userId !== me);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Quitte un canal rejoint, après confirmation (#604) ; rend l’erreur à afficher, ou null.
+ * Ouvert, il se ferme : le bureau passe au premier canal de l’équipe, le téléphone revient à la liste.
+ */
+export async function leaveChannel(roomId: string): Promise<string | null> {
+  try {
+    await backend.leave(roomId);
+  } catch (e) {
+    return errorText(e);
+  }
+  setState({ modal: null, modalRoom: null });
+  if (state.channelId === roomId) {
+    closeChannel();
+    const rest = state.channels.filter((c) => c.id !== roomId);
+    const next = autoOpen ? firstChannel(rest, state.teamId) : undefined;
+    if (next) void openChannel(next.id);
+  }
+  return null;
 }
 
 export const canCreateChannels = () => typeof backend.createChannel === "function";
