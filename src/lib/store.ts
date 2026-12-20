@@ -40,6 +40,7 @@ import type {
   Section,
   SendOutcome,
   SessionState,
+  SyncResuming,
   Team,
   ThreadInfo,
   TimelineFocus,
@@ -282,6 +283,8 @@ export interface State {
   doNotDisturb: DoNotDisturb | null;
   /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563) : un bandeau le dit. */
   syncDown: boolean;
+  /** Bureau (#700) : mise à jour après la veille ou un changement de réseau, jusqu’à la réponse du serveur. */
+  syncResuming: SyncResuming | null;
   /** Phrase dite aux lecteurs d’écran sans rien afficher : voir `announce`. */
   spoken: string | null;
   /** Panneau de recherche du bureau, et onglet Rechercher du téléphone. */
@@ -501,6 +504,7 @@ let state: State = {
   membersVersion: 0,
   toast: null,
   syncDown: false,
+  syncResuming: null,
   doNotDisturb: null,
   spoken: null,
   search: NO_FILTERS,
@@ -1200,6 +1204,7 @@ async function bind() {
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
+    syncResuming: onSyncResuming,
     menu: onMenu,
     typing: ({ roomId, names }) => setState((s) => ({ typing: { ...s.typing, [roomId]: names } })),
   });
@@ -1274,6 +1279,24 @@ export function onSyncStatus(online: boolean) {
     return;
   }
   syncDownTimer = window.setTimeout(() => setState({ syncDown: true }), SYNC_DOWN_DELAY);
+}
+
+/**
+ * Bureau (#700) : le bandeau de reprise n’arrive qu’après `SYNC_RESUMING_DELAY`. Après un
+ * changement de réseau, le serveur répond souvent avant : pas de bandeau qui clignote, ni
+ * d’annonce pour rien (remarque de DESIGN sur #704).
+ */
+export const SYNC_RESUMING_DELAY = 1_000;
+let syncResumingTimer: number | undefined;
+
+export function onSyncResuming(reason: SyncResuming | null) {
+  window.clearTimeout(syncResumingTimer);
+  syncResumingTimer = undefined;
+  if (!reason) {
+    if (state.syncResuming) setState({ syncResuming: null });
+    return;
+  }
+  syncResumingTimer = window.setTimeout(() => setState({ syncResuming: reason }), SYNC_RESUMING_DELAY);
 }
 
 /** Clic sur une notification : le canal s’ouvre, dès qu’il est connu. */
