@@ -11,9 +11,10 @@ export type SessionState =
   /**
    * `kept` : une session reste rangée dans le trousseau, illisible pour l’instant
    * (accès refusé) ; elle reprendra au lancement suivant. Rien de ce que
-   * l’interface garde pour elle n’est effacé.
+   * l’interface garde pour elle n’est effacé. `notice` : une information, pas
+   * une erreur, comme l’absence de trousseau (#589).
    */
-  | { kind: "loggedOut"; error?: string | null; kept?: boolean }
+  | { kind: "loggedOut"; error?: string | null; kept?: boolean; notice?: string | null }
   /** `url` : la page de connexion, dès qu’elle est connue, à copier si le navigateur ne s’ouvre pas (#501). */
   | { kind: "loggingIn"; homeserver: string; url?: string | null }
   | { kind: "syncing"; userId: string }

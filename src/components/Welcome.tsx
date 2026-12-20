@@ -21,7 +21,7 @@ import {
   useStore,
 } from "../lib/store";
 import type { VerificationUpdate } from "../lib/types";
-import { IconAlert } from "./icons";
+import { IconAlert, IconInfo } from "./icons";
 import aguets from "../mobile/mascotte/aguets.webp";
 import icone from "../mobile/mascotte/icone.webp";
 
@@ -74,7 +74,7 @@ export function LoadingScreen({ text = "Ouverture de votre session…" }: { text
   );
 }
 
-export function LoginScreen({ error }: { error?: string | null }) {
+export function LoginScreen({ error, notice }: { error?: string | null; notice?: string | null }) {
   const [server, setServer] = useState(() => localStorage.getItem(SERVER_KEY) ?? DEFAULT_SERVER);
   const desktop = isTauri();
   return (
@@ -102,6 +102,13 @@ export function LoginScreen({ error }: { error?: string | null }) {
           </select>
         </div>
         <ErrorBox text={error} />
+        {notice && (
+          // Une information avec un conseil, pas une alerte : ni rouge ni role="alert" (#589).
+          <div className="note">
+            <IconInfo />
+            <span>{notice}</span>
+          </div>
+        )}
         {!desktop && (
           <div className="note warn">
             <IconAlert />
