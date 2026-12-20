@@ -1,0 +1,5 @@
+# Lignes de 120 caractères au plus, et heuristiques larges : c'est le style
+# d'origine du moteur, que le formatage change ainsi très peu.
+# Lancer `cargo fmt` avant chaque commit : la CI le vérifie (checks.yml).
+max_width = 120
+use_small_heuristics = "Max"

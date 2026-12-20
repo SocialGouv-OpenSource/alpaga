@@ -69,6 +69,7 @@ pub struct RoomRights {
     pub can_redact_others: bool,
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn message_edit(
     service: tauri::State<'_, Arc<MatrixService>>,
@@ -81,6 +82,7 @@ pub async fn message_edit(
     service.inner().clone().edit_message(room_id, thread_root, event_id, body, mentions).await.map_err(crate::fail)
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn message_redact(
     service: tauri::State<'_, Arc<MatrixService>>,
@@ -91,6 +93,7 @@ pub async fn message_redact(
     service.inner().clone().redact_message(room_id, thread_root, event_id).await.map_err(crate::fail)
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn room_rights(service: tauri::State<'_, Arc<MatrixService>>, room_id: String) -> Result<RoomRights, String> {
     service.inner().clone().room_rights(room_id).await.map_err(crate::fail)
