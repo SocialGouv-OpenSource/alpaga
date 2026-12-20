@@ -13,7 +13,10 @@
 //! la synchronisation, lui, s'affiche aussitôt : la copie locale de l'état
 //! l'emporte sur la règle gardée.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use futures_util::{StreamExt, stream};
 use matrix_sdk::{Client, Room};
@@ -47,17 +50,42 @@ impl MatrixService {
             // La liste se recalcule avec elles : la colonne EXT, sans attendre le réseau.
             self.rooms_refresh.notify_one();
         }
-        let (unknown, recheck): (Vec<Room>, Vec<Room>) = {
+        let recheck: Vec<Room> =
+            client.joined_rooms().into_iter().filter(|room| kept.contains_key(room.room_id().as_str())).collect();
+        // Désormais, les salons jamais lus le sont dès leur arrivée (#734).
+        *self.access_asked.lock().unwrap() = Some(HashSet::new());
+        self.clone().fetch_new_access_rules(client).await;
+        // La relecture en fond suit la session : elle s'arrête à sa fin.
+        if !recheck.is_empty()
+            && let Some(active) = self.active.lock().await.as_mut()
+        {
+            active.tasks.push(tauri::async_runtime::spawn(self.clone().recheck_access_rules(recheck)));
+        }
+    }
+
+    /// Règle des salons jamais lus : à la première liste, puis à l'arrivée de
+    /// chaque salon dans la liste (#734). Avant, seuls ceux de la première
+    /// liste étaient lus, et ceux arrivés ensuite attendaient d'être ouverts.
+    /// Chaque salon n'est demandé qu'une fois par session. Rien avant que les
+    /// règles gardées soient chargées : elles évitent la plupart des requêtes.
+    pub(super) async fn fetch_new_access_rules(self: Arc<Self>, client: Client) {
+        let rooms: Vec<Room> = {
+            let mut asked = self.access_asked.lock().unwrap();
+            let Some(asked) = asked.as_mut() else { return };
             let known = self.access_rules.lock().unwrap();
             client
                 .joined_rooms()
                 .into_iter()
                 .filter(|room| {
-                    !known.contains_key(room.room_id().as_str()) || kept.contains_key(room.room_id().as_str())
+                    let id = room.room_id().as_str();
+                    !known.contains_key(id) && asked.insert(id.to_owned())
                 })
-                .partition(|room| !kept.contains_key(room.room_id().as_str()))
+                .collect()
         };
-        stream::iter(unknown)
+        if rooms.is_empty() {
+            return;
+        }
+        stream::iter(rooms)
             .for_each_concurrent(4, |room| {
                 let this = self.clone();
                 async move {
@@ -68,12 +96,6 @@ impl MatrixService {
             })
             .await;
         self.keep_access_rules().await;
-        // La relecture en fond suit la session : elle s'arrête à sa fin.
-        if !recheck.is_empty()
-            && let Some(active) = self.active.lock().await.as_mut()
-        {
-            active.tasks.push(tauri::async_runtime::spawn(self.clone().recheck_access_rules(recheck)));
-        }
     }
 
     /// Relit en fond les règles gardées, un salon à la fois. Seul un

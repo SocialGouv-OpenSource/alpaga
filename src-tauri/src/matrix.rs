@@ -337,6 +337,9 @@ pub struct MatrixService {
     /// son verrou fait passer les opérations sur la liste une à une.
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
     access_rules: StdMutex<HashMap<String, Option<bool>>>,
+    /// Salons dont la règle d'accès a été demandée pendant la session (#734) :
+    /// `None` tant que les règles gardées ne sont pas chargées.
+    access_asked: StdMutex<Option<HashSet<String>>>,
     stop_asking_recovery: AtomicBool,
     /// Le compte a une sauvegarde des clés sur le serveur, que cet appareil ne
     /// sait pas ouvrir (#551) : vérifié ou non, il ne déchiffre pas l'ancien
@@ -417,6 +420,7 @@ impl MatrixService {
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
+            access_asked: StdMutex::new(None),
             stop_asking_recovery: AtomicBool::new(false),
             keys_missing: AtomicBool::new(false),
             session_kept: AtomicBool::new(false),
@@ -1339,6 +1343,7 @@ impl MatrixService {
         *self.me.lock().unwrap() = None;
         *self.rooms.lock().unwrap() = RoomsUpdate::default();
         self.access_rules.lock().unwrap().clear();
+        *self.access_asked.lock().unwrap() = None;
         self.names.lock().unwrap().clear();
         self.avatars.lock().unwrap().clear();
         self.names_asked.lock().unwrap().clear();
@@ -1553,6 +1558,10 @@ impl MatrixService {
             let update =
                 self.build_rooms_update(&client, &spaces, &notification_settings, &rooms, &mut rows, &dirty).await;
             let took = built.elapsed();
+            if !first_build {
+                // Un salon arrivé dans la liste : sa règle d'accès, s'il n'en a pas (#734).
+                tauri::async_runtime::spawn(self.clone().fetch_new_access_rules(client.clone()));
+            }
             if first_build {
                 first_build = false;
                 startup::step(

@@ -12,7 +12,7 @@ use matrix_sdk::{
         mocks::MatrixMockServer,
         wiremock::{
             Mock, ResponseTemplate,
-            matchers::{method, path},
+            matchers::{method, path, path_regex},
         },
     },
 };
@@ -459,4 +459,68 @@ async fn liste_de_500_salons_mesuree() {
     ));
     assert!(entire < Duration::from_secs(5), "liste de {SALONS} salons recalculée en {entire:?}");
     assert!(one <= entire, "un salon changé ({one:?}) plus long qu'un calcul entier ({entire:?})");
+}
+
+/// Règles d'accès (#734) : un salon arrivé après la première liste a sa règle
+/// lue sans qu'on l'ouvre. Avant, seuls les salons de la première liste
+/// étaient lus.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_regle_d_acces_d_un_salon_arrive_apres_la_premiere_liste() {
+    const FIRST: &str = "!premier:localhost";
+    const LATER: &str = "!arrive-ensuite:localhost";
+    let server = MatrixMockServer::new().await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v3/rooms/[^/]+/state/im\.vector\.room\.access_rules/?$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rule": "unrestricted" })))
+        .mount(server.server())
+        .await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    let room = |tag: &str, rule: Option<&str>| {
+        let mut events = vec![
+            state(
+                "m.room.create",
+                "",
+                OTHER,
+                &format!("$creation-{tag}"),
+                1,
+                json!({ "creator": OTHER, "room_version": "10" }),
+            ),
+            state("m.room.member", me, me, &format!("$arrivee-{tag}"), 2, json!({ "membership": "join" })),
+        ];
+        if let Some(rule) = rule {
+            events.push(state(
+                "im.vector.room.access_rules",
+                "",
+                OTHER,
+                &format!("$acces-{tag}"),
+                3,
+                json!({ "rule": rule }),
+            ));
+        }
+        joined(events, vec![])
+    };
+
+    // La première liste : un salon dont la règle est déjà dans la base.
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s1", "rooms": { "join": { FIRST: room("premier", Some("restricted")) } } }),
+    )
+    .await;
+    rooms_when(&bench, "première liste", |rooms| channel(rooms, FIRST).is_some()).await;
+
+    // Un salon arrive ensuite, sans règle dans la base : elle est lue sur le serveur.
+    sync(&bench, &server, json!({ "next_batch": "s2", "rooms": { "join": { LATER: room("ensuite", None) } } })).await;
+    bench
+        .until_emitted(|| {
+            let metas = bench.emitted("room-meta");
+            if metas.iter().any(|meta| meta["roomId"] == LATER && meta["external"] == true) {
+                Ok(())
+            } else {
+                Err(format!("règles reçues : {metas:?}"))
+            }
+        })
+        .await;
 }
