@@ -1592,6 +1592,27 @@ impl MatrixService {
         (update, start.elapsed())
     }
 
+    /// Essais (#703) : fermeture de l'app, sans déconnexion. La session et sa
+    /// base restent pour le moteur suivant.
+    #[cfg(test)]
+    pub(super) async fn close_for_relaunch(&self) {
+        if let Some(active) = self.active.lock().await.take() {
+            for task in &active.tasks {
+                task.abort();
+            }
+            for handle in active.timelines.values() {
+                handle.abort();
+            }
+            active.sync.stop().await;
+        }
+    }
+
+    /// Essais (#703) : nombre de tâches de fond de la session.
+    #[cfg(test)]
+    pub(super) async fn session_tasks(&self) -> usize {
+        self.active.lock().await.as_ref().map_or(0, |active| active.tasks.len())
+    }
+
     /// Mesures de la session (#703) : la première réponse du serveur, puis la
     /// mémoire, le nombre de salons et la taille des bases toutes les 30 min.
     async fn startup_task(self: Arc<Self>, sync: Arc<SyncService>, store_dir: PathBuf) {
