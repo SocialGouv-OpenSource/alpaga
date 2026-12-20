@@ -15,7 +15,8 @@ import type { Options } from "./e2e/outils";
 // (32768 et au-delà sous Linux, 49152 sous macOS et Windows) : une connexion
 // sortante ne peut pas l'occuper au moment où les essais démarrent (#310).
 let empreinte = 5381;
-for (const c of process.cwd()) empreinte = (empreinte * 33 + c.charCodeAt(0)) >>> 0;
+for (const c of process.cwd())
+  empreinte = (empreinte * 33 + c.charCodeAt(0)) >>> 0;
 const PORT = 30000 + (empreinte % 2000);
 
 const BUREAU = ["bureau/**/*.spec.ts", "commun/**/*.spec.ts"];
@@ -33,7 +34,14 @@ export default defineConfig<Options>({
   // voit un fond éclairci de 6 niveaux. Celui de Playwright, 0,2, laisserait passer
   // un gris éclairci de 50 niveaux.
   expect: {
-    toHaveScreenshot: { pathTemplate: "{testDir}/captures/{projectName}/{arg}{ext}", scale: "css", threshold: 0.02 },
+    // Sous Linux, d'un runner à l'autre, un pixel isolé peut différer (#418) : jusqu'à 30
+    // pixels (0,003 % d'une capture de bureau) sont tolérés, très en dessous d'un vrai changement.
+    toHaveScreenshot: {
+      pathTemplate: "{testDir}/captures/{projectName}/{arg}{ext}",
+      scale: "css",
+      threshold: 0.02,
+      maxDiffPixels: 30,
+    },
   },
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
@@ -44,12 +52,28 @@ export default defineConfig<Options>({
   },
   projects: [
     // Windows : WebView2, sans la barre du haut.
-    { name: "bureau-chromium", testMatch: BUREAU, use: { ...devices["Desktop Chrome"] } },
+    {
+      name: "bureau-chromium",
+      testMatch: BUREAU,
+      use: { ...devices["Desktop Chrome"] },
+    },
     // Mac : WKWebView, avec la barre du haut d'Alpaga (`?mac` la montre dans un navigateur).
-    { name: "bureau-webkit", testMatch: BUREAU, use: { ...devices["Desktop Safari"], depart: "/?mac" } },
+    {
+      name: "bureau-webkit",
+      testMatch: BUREAU,
+      use: { ...devices["Desktop Safari"], depart: "/?mac" },
+    },
     // Téléphone : l'interface mobile, choisie d'après le navigateur.
-    { name: "iphone-webkit", testMatch: TELEPHONE, use: { ...devices["iPhone 15"] } },
-    { name: "android-chromium", testMatch: TELEPHONE, use: { ...devices["Pixel 7"] } },
+    {
+      name: "iphone-webkit",
+      testMatch: TELEPHONE,
+      use: { ...devices["iPhone 15"] },
+    },
+    {
+      name: "android-chromium",
+      testMatch: TELEPHONE,
+      use: { ...devices["Pixel 7"] },
+    },
   ],
   // Sert le build de `dist/` : `npm run test:navigateurs` le refait avant.
   webServer: {
