@@ -80,8 +80,8 @@ use matrix_sdk_ui::{
     sync_service::SyncService,
     timeline::{
         EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange, MsgLikeKind, Profile, ReactionInfo,
-        RoomExt, Timeline, TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent,
-        TimelineReadReceiptTracking, VirtualTimelineItem,
+        RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus,
+        TimelineItem, TimelineItemContent, TimelineReadReceiptTracking, VirtualTimelineItem,
     },
 };
 use sha2::{Digest, Sha256};
@@ -207,6 +207,17 @@ struct TimelineHandle {
     task: tauri::async_runtime::JoinHandle<()>,
 }
 
+/// Canal ouvert sur un message (#614), avec la timeline centrée qui le montre :
+/// une timeline remplacée entre-temps n'en hérite pas.
+struct Focused {
+    /// Adresse de la timeline centrée : elle sert à la reconnaître, jamais à la lire.
+    timeline: usize,
+    focus: Focus,
+}
+
+/// Messages chargés autour du message visé (#614), de chaque côté.
+const FOCUS_CONTEXT: u16 = 20;
+
 struct Active {
     client: Client,
     sync: Arc<SyncService>,
@@ -317,6 +328,8 @@ pub struct MatrixService {
     /// Fils relevés dans les événements de chaque salon (racines) : le SDK
     /// compte leurs non-lus à part, sans savoir les lister.
     known_threads: StdMutex<HashMap<String, HashSet<OwnedEventId>>>,
+    /// Canaux ouverts sur un message (#614), par clé de timeline.
+    focused: StdMutex<HashMap<String, Focused>>,
     /// Événements demandés au serveur pour ranger ce qui les vise, dans un fil
     /// ou dans la conversation principale (voir `receipts`).
     fetched_targets: receipts::Fetched,
@@ -365,6 +378,7 @@ impl MatrixService {
             threads_due: StdMutex::new(HashSet::new()),
             emitting: StdMutex::new(()),
             known_threads: StdMutex::new(HashMap::new()),
+            focused: StdMutex::new(HashMap::new()),
             fetched_targets: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
@@ -1227,6 +1241,7 @@ impl MatrixService {
         self.thread_marks.lock().unwrap().clear();
         self.threads_due.lock().unwrap().clear();
         self.known_threads.lock().unwrap().clear();
+        self.focused.lock().unwrap().clear();
         self.fetched_targets.lock().unwrap().clear();
         self.participated.clear();
         self.antivirus.clear();
@@ -2548,6 +2563,7 @@ impl MatrixService {
                 .timelines
                 .iter()
                 .filter(|(key, _)| !key.contains('|') && !key.ends_with("#pins"))
+                .filter(|(key, _)| !self.is_focused(key))
                 .map(|(_, handle)| handle.timeline.clone())
                 .collect(),
             None => return,
@@ -2559,6 +2575,9 @@ impl MatrixService {
 
     pub async fn timeline_close(&self, room_id: String, thread_root: Option<String>) {
         let key = Self::key(&room_id, thread_root.as_deref());
+        // Canal ouvert sur un ancien message (#614) : la dernière position lue
+        // n'avance pas jusqu'à lui, ce qui la ferait reculer.
+        let focused = self.focused.lock().unwrap().remove(&key).is_some();
         if let Some(active) = self.active.lock().await.as_mut() {
             let pins = thread_root.is_none().then(|| active.timelines.remove(&Self::pins_key(&room_id))).flatten();
             let main = active.timelines.remove(&key);
@@ -2567,6 +2586,7 @@ impl MatrixService {
             // dans Element X (#366) : le repère « Nouveaux messages » reste en
             // place pendant la visite, et la suivante repart d'ici.
             if thread_root.is_none()
+                && !focused
                 && let Some(handle) = &main
             {
                 let timeline = handle.timeline.clone();
@@ -2864,6 +2884,7 @@ impl MatrixService {
                 items: messages,
                 at_start,
                 read_marker,
+                focus: self.focus_of(&Self::key(room_id, thread), timeline),
             },
         );
 
@@ -3046,6 +3067,75 @@ impl MatrixService {
         }
     }
 
+    /// Ouvre un canal sur un message (#614) : résultat de recherche, lien ou
+    /// citation. Sa timeline est remplacée par une timeline centrée sur ce
+    /// message, chargée vers le haut (`timeline_paginate`) et vers le bas
+    /// (`timeline_paginate_forward`). Elle ne reçoit pas les nouveaux messages :
+    /// `timeline_close` puis `timeline_open` reviennent au direct.
+    pub async fn timeline_focus(self: Arc<Self>, room_id: String, event_id: String) -> Result<()> {
+        let key = Self::key(&room_id, None);
+        let target = EventId::parse(&event_id)?;
+        let room = {
+            let guard = self.active.lock().await;
+            let active = guard.as_ref().context("non connecté")?;
+            active.client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?
+        };
+        // Un message d'un fil montre son fil ; sinon, le canal sans les réponses des fils.
+        let focus = TimelineFocus::Event {
+            target,
+            num_context_events: FOCUS_CONTEXT,
+            thread_mode: TimelineEventFocusThreadMode::Automatic { hide_threaded_events: true },
+        };
+        let timeline = Arc::new(
+            room.timeline_builder()
+                .with_focus(focus)
+                .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+                .build()
+                .await
+                .context("message introuvable")?,
+        );
+        let mut guard = self.active.lock().await;
+        let active = guard.as_mut().context("non connecté")?;
+        if let Some(old) = active.timelines.remove(&key) {
+            old.task.abort();
+        }
+        self.focused.lock().unwrap().insert(
+            key.clone(),
+            Focused { timeline: Arc::as_ptr(&timeline) as usize, focus: Focus { event_id, at_end: false } },
+        );
+        let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), None));
+        active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task });
+        tauri::async_runtime::spawn(self.clone().load_names(timeline, None));
+        Ok(())
+    }
+
+    /// Canal ouvert sur un message (#614) : charge la suite, vers le dernier
+    /// message. Vrai quand la suite est entière ; la timeline reste centrée.
+    pub async fn timeline_paginate_forward(self: Arc<Self>, room_id: String) -> Result<bool> {
+        let timeline = self.timeline(&room_id, None).await?;
+        let at_end = timeline.paginate_forwards(40).await.context("chargement des messages suivants")?;
+        if at_end {
+            let key = Self::key(&room_id, None);
+            if let Some(focused) = self.focused.lock().unwrap().get_mut(&key) {
+                focused.focus.at_end = true;
+            }
+            self.reemit(&room_id, None).await;
+        }
+        Ok(at_end)
+    }
+
+    /// La timeline de `key` est centrée sur un message (#614).
+    fn is_focused(&self, key: &str) -> bool {
+        self.focused.lock().unwrap().contains_key(key)
+    }
+
+    /// Ce que l'interface sait du message visé, si `timeline` est bien celle
+    /// qui le montre.
+    fn focus_of(&self, key: &str, timeline: &Arc<Timeline>) -> Option<Focus> {
+        let focused = self.focused.lock().unwrap();
+        focused.get(key).filter(|f| f.timeline == Arc::as_ptr(timeline) as usize).map(|f| f.focus.clone())
+    }
+
     pub async fn timeline_paginate(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<bool> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         timeline.paginate_backwards(40).await.context("chargement de l'historique")
@@ -3093,6 +3183,12 @@ impl MatrixService {
     /// Accusé de lecture du canal ou d'un de ses fils. Comme dans Element,
     /// chaque fil a le sien : lire le canal ne lit pas ses fils.
     pub async fn mark_read(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<()> {
+        // Canal ouvert sur un ancien message (#614) : lire autour de lui ne lit
+        // pas les derniers messages.
+        let key = Self::key(&room_id, thread_root.as_deref());
+        if self.focused.lock().unwrap().get(&key).is_some_and(|f| !f.focus.at_end) {
+            return Ok(());
+        }
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         let room = timeline.room();
         let Some(root) = thread_root else {
