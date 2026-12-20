@@ -47,7 +47,7 @@ import {
   IconMore,
   IconPen,
   IconPin,
-  IconQuote,
+  IconQuoteReply,
   IconReply,
   IconSmile,
   IconTrash,
@@ -177,7 +177,8 @@ function ReplyQuote({ reply }: { reply: ReplyTo }) {
       ) : (
         <span className="sr-only">{"En réponse à un message\u00a0: "}</span>
       )}
-      <span className="msg-reply-text">{isolated(text)}</span>
+      {/* « Recherche… » et « introuvable » : un état, pas un extrait du message cité. */}
+      <span className={`msg-reply-text${reply.state === "ready" ? "" : " msg-reply-state"}`}>{isolated(text)}</span>
     </blockquote>
   );
 }
@@ -500,7 +501,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
               title="Répondre en citant, comme dans Tchap"
               onClick={() => startReply(roomId, threadRoot, m)}
             >
-              <IconQuote />
+              <IconQuoteReply />
             </button>
           )}
           {onOpenThread && (

@@ -197,6 +197,14 @@ export const IconQuote = ({ size }: P) => (
   </Icon>
 );
 
+/** Répondre en citant (#603) : des guillemets, distincts de la citation de mise en forme et de la flèche des fils. */
+export const IconQuoteReply = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M10 9a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0c0 4-2 7-5 8" />
+    <path d="M19 9a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0c0 4-2 7-5 8" />
+  </Icon>
+);
+
 export const IconList = ({ size }: P) => (
   <Icon size={size}>
     <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />

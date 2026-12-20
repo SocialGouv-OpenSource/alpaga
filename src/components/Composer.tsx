@@ -33,6 +33,7 @@ import {
   IconListOrdered,
   IconPen,
   IconQuote,
+  IconQuoteReply,
   IconSend,
   IconSmile,
 } from "./icons";
@@ -657,7 +658,7 @@ export function Composer({
         {!editing && <ComposerPreview draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
         {replying && !editing && (
           <div className="composer-context">
-            <IconQuote size={16} />
+            <IconQuoteReply size={16} />
             <strong>En réponse à {isolated(replying.senderName)}</strong>
             <span className="ellipsis">{replying.excerpt}</span>
             <button

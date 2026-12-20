@@ -16,7 +16,7 @@ import {
   IconMessage,
   IconPen,
   IconPlus,
-  IconQuote,
+  IconQuoteReply,
   IconReply,
   IconSettings,
   IconSmile,
@@ -191,7 +191,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
       )}
       {canReply(m) && (
         <Action
-          icon={<IconQuote size={20} />}
+          icon={<IconQuoteReply size={20} />}
           label="Répondre en citant"
           onClick={() => startReply(sheet.roomId, threadRoot, m)}
         />
