@@ -1,16 +1,22 @@
 #!/bin/bash
-# Essai de démarrage de l'AppImage d'Alpaga sous xvfb (#525, #501) : l'app démarre, puis
-# « Se connecter » demande bien d'ouvrir un navigateur. Un faux `xdg-open`, en tête du PATH,
-# enregistre l'adresse demandée : le crate `open` lance xdg-open détaché, un échec passerait
-# sans erreur ni journal.
+# Essai de démarrage d'Alpaga sous xvfb (#525, #501), d'une AppImage ou d'un .deb : l'app démarre,
+# « Se connecter » demande bien d'ouvrir un navigateur, puis le retour de la connexion arrive.
+# Un faux `xdg-open`, dans l'environnement de l'app seulement, enregistre l'adresse demandée :
+# le crate `open` lance xdg-open détaché, un échec passerait sans erreur ni journal.
+# Le retour : le lien fr.gouv.social.alpaga:// est déclaré comme ouvert par le .desktop d'Alpaga
+# (xdg-mime), et le VRAI xdg-open l'envoie à l'app déjà ouverte (greffon deep-link et
+# single-instance) : avec un faux jeton, l'app répond « lien de connexion ignoré » dans son
+# journal, ce qui prouve qu'il est arrivé. S'il casse, personne ne peut se connecter sous Linux.
 #
-# Usage : outils/essai-demarrage-linux.sh chemin/de/l.AppImage [dossier de sortie]
-# Prérequis : xvfb, xdotool, imagemagick (captures), libfuse2 non requis (extraction).
+# Usage : outils/essai-demarrage-linux.sh chemin/de/l.AppImage|le.deb [dossier de sortie]
+# Prérequis : xvfb, xdotool, imagemagick (captures), xdg-utils, dbus-x11 ; libfuse2 non requis
+# (extraction). Un .deb s'installe avec sudo apt-get (le runner de GitHub).
 # Sortie : journal de l'app, captures et adresses reçues, dans le dossier de sortie.
 set -uo pipefail
 
 [ -n "${1:-}" ] && [ -f "$1" ] || { echo "il faut une AppImage existante : [${1:-}]" >&2; find . -maxdepth 3 | head -30 >&2; exit 2; }
 APPIMAGE=$(realpath "$1")
+SCHEMA=fr.gouv.social.alpaga
 SORTIE=$(mkdir -p "${2:-essai-demarrage}" && realpath "${2:-essai-demarrage}")
 mkdir -p "$SORTIE/bin"
 HOME_ESSAI=$(mktemp -d)
@@ -23,8 +29,21 @@ FAUX
 chmod +x "$SORTIE/bin/xdg-open"
 : > "$SORTIE/adresses.txt"
 
-echo "AppImage : [$APPIMAGE]"; ls -la "$APPIMAGE"
-chmod +x "$APPIMAGE"
+echo "Paquet : [$APPIMAGE]"; ls -la "$APPIMAGE"
+case "$APPIMAGE" in
+  *.deb)
+    # Installé par apt, avec ses dépendances : la liste du paquet est elle aussi essayée.
+    sudo apt-get install -y --no-install-recommends "$APPIMAGE" || { echo "ÉCHEC : apt n'a pas installé le .deb"; exit 1; }
+    paquet=$(dpkg-deb --field "$APPIMAGE" Package)
+    desktop=$(dpkg -L "$paquet" | grep -m1 '\.desktop$')
+    LANCEUR=$(grep -m1 '^Exec=' "$desktop" | cut -d= -f2- | awk '{print $1}')
+    command -v "$LANCEUR" >/dev/null || { echo "ÉCHEC : lanceur introuvable après l'installation : $LANCEUR"; exit 1; }
+    ;;
+  *)
+    chmod +x "$APPIMAGE"
+    LANCEUR="$APPIMAGE"
+    ;;
+esac
 export DISPLAY=:99
 Xvfb :99 -screen 0 1280x900x24 >"$SORTIE/xvfb.log" 2>&1 &
 XVFB=$!
@@ -41,7 +60,7 @@ eval "$(dbus-launch --sh-syntax)"
 # FUSE n'existe pas sur les runners : l'AppImage s'extrait seule. Pas de GPU : rendu logiciel.
 HOME="$HOME_ESSAI" PATH="$SORTIE/bin:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 \
   WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 \
-  RUST_LOG=info NO_AT_BRIDGE=1 "$APPIMAGE" >"$SORTIE/app.log" 2>&1 &
+  RUST_LOG=info NO_AT_BRIDGE=1 "$LANCEUR" >"$SORTIE/app.log" 2>&1 &
 APP=$!
 
 echo "1. L'app ouvre une fenêtre"
@@ -73,4 +92,32 @@ capture apres-clic
 echo "Adresse reçue par xdg-open :"
 cat "$SORTIE/adresses.txt"
 head -n1 "$SORTIE/adresses.txt" | grep -Eq '^https://' || echec "l'adresse reçue n'est pas un lien https"
+
+echo "3. Le lien $SCHEMA:// est déclaré comme ouvert par Alpaga"
+gestionnaire=$(HOME="$HOME_ESSAI" xdg-mime query default "x-scheme-handler/$SCHEMA")
+echo "xdg-mime : [$gestionnaire]"
+grep -Eqi '^[^ ]*alpaga[^ ]*\.desktop$' <<<"$gestionnaire" || echec "xdg-mime ne donne pas le .desktop d'Alpaga pour $SCHEMA:// : [$gestionnaire]"
+
+echo "4. Le retour de la connexion arrive à l'app ouverte (vrai xdg-open, faux jeton)"
+# Le PATH d'ici n'a pas le faux xdg-open : il n'est que dans l'environnement de l'app.
+lien="$SCHEMA://sso?state=00000000000000000000000000000000&loginToken=faux-jeton"
+HOME="$HOME_ESSAI" APPIMAGE_EXTRACT_AND_RUN=1 timeout 60 xdg-open "$lien" >"$SORTIE/xdg-open.log" 2>&1 \
+  || echo "xdg-open a rendu le code $? : $(cat "$SORTIE/xdg-open.log")"
+recu=""
+for _ in $(seq 1 30); do
+  if grep -q "lien de connexion ignoré" "$SORTIE/app.log"; then recu=oui; break; fi
+  sleep 1
+done
+capture apres-lien
+if [ -z "$recu" ]; then
+  # Un second essai, par gio : même gestionnaire, autre chemin.
+  HOME="$HOME_ESSAI" APPIMAGE_EXTRACT_AND_RUN=1 timeout 60 gio open "$lien" >>"$SORTIE/xdg-open.log" 2>&1 || true
+  for _ in $(seq 1 15); do
+    if grep -q "lien de connexion ignoré" "$SORTIE/app.log"; then recu=oui; echo "reçu par gio open, pas par xdg-open"; break; fi
+    sleep 1
+  done
+fi
+[ -n "$recu" ] || echec "l'app déjà ouverte n'a pas reçu le lien de retour $SCHEMA:// (journal de xdg-open : $(cat "$SORTIE/xdg-open.log"))"
+kill -0 "$APP" 2>/dev/null || echec "l'app s'est arrêtée à la réception du lien"
+grep "lien de connexion ignoré" "$SORTIE/app.log" | head -1
 echo "OK"
