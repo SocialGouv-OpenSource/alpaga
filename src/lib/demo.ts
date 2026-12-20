@@ -829,6 +829,9 @@ export function createDemoBackend(): Backend {
       if (!threadRoot) delete firstNew[roomId];
     },
     timelinePaginate: async () => true,
+    // Tout l’historique de la démo est chargé : le message visé y est déjà (#614).
+    timelineFocus: async () => {},
+    timelinePaginateForward: async () => true,
     uploadLimit: async () => 20 * 1024 * 1024,
     sendFile: (file, bytes) =>
       new Promise<SendOutcome>((resolve, reject) => {
