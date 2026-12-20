@@ -115,6 +115,7 @@ mod messages_tests;
 #[cfg(test)]
 mod notify_tests;
 mod photos;
+mod previews;
 #[cfg(test)]
 mod reactions_tests;
 mod receipts;
@@ -3593,6 +3594,7 @@ fn map_event(
     let mut edited = false;
     let mut html = None;
     let mut attachment = None;
+    let mut link_previews = Vec::new();
     let (kind, body): (&'static str, String) = match event.content() {
         TimelineItemContent::MsgLike(msg) => {
             // Le plus grand des trois comptes : celui du SDK (réponses vues
@@ -3629,6 +3631,13 @@ fn map_event(
                     };
                     html = formatted.and_then(html_body);
                     attachment = attachment_of(message.msgtype());
+                    // Aperçus joints par l'expéditeur (#16), lus dans le contenu brut.
+                    if let Some(content) = event
+                        .original_json()
+                        .and_then(|raw| raw.get_field::<serde_json::Value>("content").ok().flatten())
+                    {
+                        link_previews = previews::link_previews(&content, message.body());
+                    }
                     let kind = match message.msgtype() {
                         MessageType::Notice(_) => "notice",
                         MessageType::Emote(_) => "emote",
@@ -3708,6 +3717,7 @@ fn map_event(
         html,
         kind,
         attachment,
+        link_previews,
         own: event.is_own(),
         highlighted: event.is_highlighted(),
         edited,

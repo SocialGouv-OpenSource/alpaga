@@ -230,6 +230,9 @@ pub struct Message {
     /// Pièce jointe d'une image, d'un fichier, d'une vidéo ou d'un son. Le
     /// corps du message est alors sa légende s'il diffère du nom du fichier.
     pub attachment: Option<Attachment>,
+    /// Aperçus de liens joints par l'expéditeur (#16, MSC4095) ; absents sinon.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub link_previews: Vec<LinkPreview>,
     pub own: bool,
     pub highlighted: bool,
     pub edited: bool,
@@ -242,6 +245,17 @@ pub struct Message {
     pub readers: Vec<Reader>,
     /// Nombre total de ces lecteurs.
     pub readers_count: usize,
+}
+
+/// Aperçu d'un lien du message, préparé par l'expéditeur (#16) : le
+/// destinataire l'affiche sans contacter le site.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPreview {
+    /// Le lien, tel qu'il est écrit dans le message.
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
 }
 
 /// Ce que l'envoyeur dit d'une pièce jointe. Le fichier lui-même reste dans

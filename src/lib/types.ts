@@ -115,6 +115,13 @@ export interface RoomsUpdate {
 }
 
 /** Une personne qui a réagi à un message. */
+/** Aperçu d’un lien du message, préparé par l’expéditeur (#16, MSC4095). */
+export interface LinkPreview {
+  url: string;
+  title: string | null;
+  description: string | null;
+}
+
 export interface ReactionSender {
   userId: string;
   name: string;
@@ -187,6 +194,8 @@ export interface Message {
   kind: MessageKind;
   /** Pièce jointe ; le corps est alors sa légende, s’il diffère du nom du fichier. */
   attachment: Attachment | null;
+  /** Aperçus de liens joints par l’expéditeur (#16) ; absents sinon. */
+  linkPreviews?: LinkPreview[];
   own: boolean;
   highlighted: boolean;
   edited: boolean;
