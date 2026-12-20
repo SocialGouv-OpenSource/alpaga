@@ -255,6 +255,35 @@ pub struct Message {
     /// absent pour un message qui ne répond à rien.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<ReplyTo>,
+    /// Sondage de Tchap ou d'Element (#627), avec ses votes : absent sinon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
+}
+
+/// Sondage (MSC3381, comme Tchap et Element) et ses votes, tels que le SDK
+/// les compte : un vote par personne, le dernier, avant la clôture.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poll {
+    pub question: String,
+    /// Votes visibles pendant le sondage (`m.disclosed`) ; sinon, à la clôture.
+    pub disclosed: bool,
+    /// Nombre de réponses qu'on peut cocher (1 : choix unique).
+    pub max_selections: u64,
+    pub answers: Vec<PollAnswer>,
+    /// Personnes qui ont voté.
+    pub voters: usize,
+    pub ended: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PollAnswer {
+    pub id: String,
+    pub text: String,
+    pub votes: usize,
+    /// L'utilisateur a choisi cette réponse.
+    pub mine: bool,
 }
 
 /// Message cité par une réponse (#602). Les clients récents n'en recopient

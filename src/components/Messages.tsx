@@ -35,6 +35,7 @@ import { IS_MOBILE } from "../mobile/platform";
 import { MessageAttachment } from "./Attachments";
 import { Composer } from "./Composer";
 import { LinkPreviews } from "./LinkPreviews";
+import { PollCard } from "./Polls";
 import {
   IconArrowDown,
   IconBookmark,
@@ -81,7 +82,7 @@ const cards = (links: MessageLink[]) => <LinkCards links={links} />;
 /** Messages qu’on peut épingler : du texte ou un fichier, pas un message supprimé ou illisible. */
 const PINNABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
 
-function MessageContent({ m }: { m: Message }) {
+function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string; threadRoot: string | null }) {
   // Sous le texte : les cartes de la Suite numérique, puis les aperçus joints par l’expéditeur (#16).
   const after = (links: MessageLink[]) => (
     <>
@@ -92,6 +93,9 @@ function MessageContent({ m }: { m: Message }) {
   // Vérifiée et avec la sauvegarde des clés (#551) : la clé de récupération n'apporterait rien.
   const verified = useStore((s) => s.session.kind !== "ready" || (s.session.verified && !s.session.keysMissing));
   switch (m.kind) {
+    case "poll":
+      if (m.poll) return <PollCard m={m} roomId={roomId} threadRoot={threadRoot} />;
+      return <RichBody body={m.body} html={null} after={after} />;
     case "utd":
       return (
         <div className="msg-notice">
@@ -449,7 +453,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         ) : (
           <div id={`${id}-text`}>
             {m.replyTo && <ReplyQuote reply={m.replyTo} />}
-            <MessageContent m={m} />
+            <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
           </div>
         )}
         {m.sendState && (
