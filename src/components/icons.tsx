@@ -123,6 +123,13 @@ export const IconPoll = ({ size }: P) => (
     <path d="M5 20v-6M12 20V5M19 20v-9M3 20h18" />
   </Icon>
 );
+/** Raccourcis clavier (#651). */
+export const IconKeyboard = ({ size }: P) => (
+  <Icon size={size}>
+    <rect x="3" y="6" width="18" height="12" rx="2" />
+    <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
+  </Icon>
+);
 export const IconCode = ({ size }: P) => (
   <Icon size={size}>
     <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />

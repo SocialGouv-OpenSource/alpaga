@@ -99,6 +99,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** La liste des raccourcis clavier (#651), ⌘/ ou Ctrl+/. */
+  | "shortcuts"
   /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
   | "forward-message"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
