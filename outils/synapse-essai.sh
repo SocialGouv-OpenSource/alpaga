@@ -31,6 +31,7 @@ DONNEES=$(mktemp -d)
 chmod 777 "$DONNEES" # le conteneur écrit avec son propre utilisateur
 docker run --rm -e SYNAPSE_SERVER_NAME=localhost -e SYNAPSE_REPORT_STATS=no \
   -v "$DONNEES:/data" "$IMAGE" generate >/dev/null
+sudo chmod -R a+rwX "$DONNEES" # fichiers créés par le conteneur, sous son utilisateur
 SECRET=$(openssl rand -hex 16)
 echo "registration_shared_secret: \"$SECRET\"" >> "$DONNEES/homeserver.yaml"
 cat >> "$DONNEES/homeserver.yaml" <<'YAML'
@@ -50,7 +51,7 @@ experimental_features:
   msc3575_enabled: true
   msc4186_enabled: true
 YAML
-chmod -R a+rwX "$DONNEES"
+sudo chmod -R a+rwX "$DONNEES"
 
 docker run -d --name "$NOM" -p "127.0.0.1:$PORT:8008" -v "$DONNEES:/data" "$IMAGE" >/dev/null
 for _ in $(seq 1 60); do
