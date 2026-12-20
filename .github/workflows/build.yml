@@ -456,10 +456,10 @@ jobs:
       # tire les siennes : seuls les outils de l'essai s'installent avant.
       - name: Bibliothèques d'exécution et outils d'essai
         if: matrix.forme == 'AppImage'
-        run: outils/bibliotheques-tauri.sh xvfb xdotool imagemagick dbus-x11 xdg-utils
+        run: outils/bibliotheques-tauri.sh xvfb xdotool imagemagick dbus-x11 xdg-utils desktop-file-utils
       - name: Outils d'essai
         if: matrix.forme == 'deb'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick dbus-x11 xdg-utils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick dbus-x11 xdg-utils desktop-file-utils
 
       - name: Démarrer, « Se connecter », puis le retour de la connexion
         env:
