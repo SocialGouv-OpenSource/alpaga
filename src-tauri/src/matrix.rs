@@ -3140,15 +3140,21 @@ impl MatrixService {
         );
         let mut guard = self.active.lock().await;
         let active = guard.as_mut().context("non connecté")?;
-        if let Some(old) = active.timelines.remove(&key) {
-            old.task.abort();
-        }
+        // Qui écrit (#605) se suit toujours avec le canal : la timeline remplacée
+        // passe son suivi à la timeline centrée.
+        let typing = match active.timelines.remove(&key) {
+            Some(old) => {
+                old.task.abort();
+                old.typing
+            }
+            None => Some(tauri::async_runtime::spawn(self.clone().typing_task(room.clone()))),
+        };
         self.focused.lock().unwrap().insert(
             key.clone(),
             Focused { timeline: Arc::as_ptr(&timeline) as usize, focus: Focus { event_id, at_end: false } },
         );
         let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), None));
-        active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task });
+        active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task, typing });
         tauri::async_runtime::spawn(self.clone().load_names(timeline, None));
         Ok(())
     }
