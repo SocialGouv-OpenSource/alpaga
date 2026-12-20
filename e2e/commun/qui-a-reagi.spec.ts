@@ -106,9 +106,21 @@ test("téléphone : l'appui long sur une réaction montre qui a réagi, sans la 
   // appui posé à une place mesurée pendant que la conversation glisse encore tomberait
   // à côté, sans fenêtre (#446).
   await reaction.hover();
+  await page.evaluate(() => {
+    const w = window as unknown as { __j: string[] };
+    w.__j = [];
+    const t0 = performance.now();
+    for (const n of ["pointerdown", "pointerup", "pointercancel", "pointermove", "contextmenu", "click", "touchstart", "touchcancel", "dragstart", "selectstart"])
+      document.addEventListener(n, (e) => w.__j.push(`${Math.round(performance.now() - t0)} ${n} ${(e.target as HTMLElement).className}`), true);
+  });
   await page.mouse.down();
   const feuille = page.getByRole("dialog", { name: "Qui a réagi" });
-  await expect(feuille).toBeVisible();
+  try {
+    await expect(feuille).toBeVisible();
+  } catch (e) {
+    console.log("SONDE " + JSON.stringify(await page.evaluate(() => (window as unknown as { __j: string[] }).__j)));
+    throw e;
+  }
   await page.mouse.up();
 
   const liste = feuille.getByRole("list", { name: QUI });
