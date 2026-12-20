@@ -203,3 +203,76 @@ async fn reel_message_recu_compte_puis_lu() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
+
+/// Le conteneur de Synapse lancé par `outils/synapse-essai.sh` : `docker stop`
+/// puis `docker start` font une vraie coupure, le serveur injoignable, puis
+/// son retour avec les mêmes comptes et les mêmes salons.
+fn synapse(action: &str) {
+    let nom = std::env::var("ALPAGA_ESSAI_CONTENEUR").unwrap_or_else(|_| "alpaga-synapse-essai".to_owned());
+    let status = std::process::Command::new("docker").args([action, &nom]).status().expect("docker introuvable");
+    assert!(status.success(), "docker {action} {nom}");
+}
+
+/// Attend que le serveur réponde de nouveau (`/versions`), comme le moteur.
+async fn serveur_de_retour(serveur: &Serveur) {
+    let limite = Instant::now() + PATIENCE;
+    let versions = format!("{}/_matrix/client/versions", serveur.adresse);
+    while !std::process::Command::new("curl")
+        .args(["-fsS", "-o", "/dev/null", &versions])
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        assert!(Instant::now() < limite, "Synapse ne revient pas");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Une coupure du réseau, puis son retour (#489, #159) : la synchronisation
+/// reprend seule, sans relancer l'app, et le message écrit après la coupure
+/// arrive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_reprise_apres_une_coupure() {
+    let serveur = serveur();
+    let bench = alpaga(&serveur).await;
+    let alice = bench.service.client().await.unwrap();
+    let bob = bob(&serveur).await;
+
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Coupure {}", random_hex(4).unwrap()));
+    demande.invite = vec![alice.user_id().unwrap().to_owned()];
+    let salon = bob.create_room(demande).await.expect("salon créé par bob");
+    let id = salon.room_id().to_string();
+    salons_quand(&bench, "invitation reçue par alice", |salons| {
+        channel(salons, &id).is_some_and(|c| c["invited"] == true)
+    })
+    .await;
+    alice.join_room_by_id(salon.room_id()).await.expect("alice rejoint le salon");
+    salon.send(RoomMessageEventContent::text_plain("Avant la coupure")).await.expect("premier message de bob");
+    salons_quand(&bench, "premier message reçu", |salons| {
+        channel(salons, &id).is_some_and(|c| c["unreadCount"].as_u64() >= Some(1))
+    })
+    .await;
+
+    // La coupure : le serveur disparaît le temps que la synchronisation tombe.
+    synapse("stop");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    synapse("start");
+    serveur_de_retour(&serveur).await;
+
+    // Bob écrit après la coupure ; son client a pu perdre ses connexions.
+    let limite = Instant::now() + PATIENCE;
+    loop {
+        match salon.send(RoomMessageEventContent::text_plain("Après la coupure")).await {
+            Ok(_) => break,
+            Err(e) => {
+                assert!(Instant::now() < limite, "bob n'écrit plus : {e}");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+    salons_quand(&bench, "message d'après la coupure reçu, sans relancer l'app", |salons| {
+        channel(salons, &id).is_some_and(|c| c["unreadCount"].as_u64() >= Some(2))
+    })
+    .await;
+}
