@@ -14,10 +14,7 @@ pub mod async_runtime {
     fn handle() -> Handle {
         static RUNTIME: OnceLock<Runtime> = OnceLock::new();
         Handle::try_current().unwrap_or_else(|_| {
-            RUNTIME
-                .get_or_init(|| Runtime::new().expect("runtime tokio impossible à créer"))
-                .handle()
-                .clone()
+            RUNTIME.get_or_init(|| Runtime::new().expect("runtime tokio impossible à créer")).handle().clone()
         })
     }
 

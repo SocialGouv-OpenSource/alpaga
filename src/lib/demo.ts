@@ -1270,6 +1270,8 @@ export function createDemoBackend(): Backend {
       later(emitRooms);
     },
     notificationPrefs: async () => ({ ...notificationPrefs }),
+    // La démo n’a pas de serveur : aucun abonnement push.
+    pushers: async () => [],
     doNotDisturb: async () => (quiet && (quiet.until === null || quiet.until > Date.now()) ? quiet : null),
     setDoNotDisturb: async (next) => {
       quiet = next;
