@@ -51,6 +51,8 @@
   --primary-soft: #efe9fb;
   --primary-ring: rgba(112, 68, 200, 0.2);
   --focus: #9070e0;
+  /* Radio et case cochées (#567) : 3:1 au moins sur les fonds des fenêtres. */
+  --control-on: #7044c8;
   --rail-ring: var(--primary);
   --link: #7044c8;
   --link-hover: #5b34ad;
@@ -138,6 +140,7 @@
   --primary-soft: #2a2442;
   --primary-ring: rgba(122, 84, 220, 0.35);
   --focus: #9d80f0;
+  --control-on: #9d80f0;
   --link: #b9a0ff;
   --link-hover: #d5c2ff;
   --accent-line: #5f47a8;
@@ -188,6 +191,69 @@ button:disabled {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+/* Boutons radio et cases à cocher dessinés par l’app (#567) : WebKitGTK, le moteur de
+   l’app sous Linux, les dessine natifs avec un contour à 1,6:1. Ici, le contour des champs
+   (--field-edge, 3:1 au moins, RGAA 3.3) et la couleur de l’app quand ils sont cochés, sur
+   tous les moteurs. L’élément reste natif : clavier et lecteurs d’écran ne changent pas. */
+input[type="radio"],
+input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--field-edge);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--control-on);
+  cursor: pointer;
+}
+input[type="radio"] {
+  border-radius: 50%;
+}
+input[type="radio"]:checked {
+  border-color: var(--control-on);
+}
+/* Le point du bouton radio choisi. */
+input[type="radio"]:checked::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+input[type="checkbox"]:checked {
+  border-color: var(--control-on);
+  background: var(--control-on);
+}
+/* La coche : un coin de deux traits blancs, tourné. */
+input[type="checkbox"]:checked::before {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+input[type="radio"]:disabled,
+input[type="checkbox"]:disabled {
+  cursor: default;
+}
+/* Contraste élevé de Windows : les cases du système, que ses couleurs forcées connaissent. */
+@media (forced-colors: active) {
+  input[type="radio"],
+  input[type="checkbox"] {
+    -webkit-appearance: auto;
+    appearance: auto;
+  }
+  input[type="radio"]::before,
+  input[type="checkbox"]::before {
+    display: none;
+  }
 }
 /* Focus rendu après un choix au doigt, là où focus({ focusVisible: false }) ne suffit pas :
    pas d’anneau jusqu’à la prochaine touche du clavier (#304). Il l’emporte sur les anneaux
