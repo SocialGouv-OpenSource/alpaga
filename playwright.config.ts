@@ -48,7 +48,8 @@ export default defineConfig<Options>({
     locale: "fr-FR",
     screenshot: "off",
     video: "off",
-    trace: "off",
+    // Une trace seulement quand on la demande (« Essai répété » : PLAYWRIGHT_TRACE=1), pour un échec rare.
+    trace: process.env.PLAYWRIGHT_TRACE ? "retain-on-failure" : "off",
   },
   projects: [
     // Windows : WebView2, sans la barre du haut.
