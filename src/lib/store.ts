@@ -1956,7 +1956,7 @@ function loadMentionLog() {
       (mentionLog) => {
         if (target === backend) setState({ mentionLog });
       },
-      (e) => console.warn("mentions récentes indisponibles :", errorText(e)),
+      (e) => console.warn("mentions récentes indisponibles\u00a0:", errorText(e)),
     );
 }
 

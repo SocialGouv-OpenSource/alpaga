@@ -23,7 +23,6 @@ use matrix_sdk::{
     sync::Notification,
 };
 use serde_json::Value;
-use tauri::Emitter;
 
 use super::{Arc, MatrixService, Result, saved::SavedMessage, threads};
 
