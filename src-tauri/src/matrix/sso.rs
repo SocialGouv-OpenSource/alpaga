@@ -21,6 +21,18 @@ pub(crate) fn room_link(room_id: &str) -> String {
     url.to_string()
 }
 
+/// Le lien qui ramène seulement Alpaga au premier plan : la bannière d'essai
+/// sous Windows (#683). Le greffon deep-link montre la fenêtre à chaque lien.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn app_link() -> String {
+    format!("{URL_SCHEME}://ouvrir")
+}
+
+/// Un lien de [`app_link`] : rien d'autre à faire que montrer la fenêtre.
+pub(crate) fn is_app_link(url: &Url) -> bool {
+    url.scheme() == URL_SCHEME && url.host_str() == Some("ouvrir")
+}
+
 /// Le salon d'un lien de [`room_link`], s'il en est un. N'importe quelle page
 /// peut ouvrir ce lien : il ne fait qu'ouvrir un salon déjà connu.
 pub(crate) fn room_of_link(url: &Url) -> Option<String> {
@@ -71,6 +83,9 @@ mod tests {
         assert_eq!(room_of_link(&Url::parse("fr.gouv.social.alpaga://sso?state=x").unwrap()), None);
         assert_eq!(room_of_link(&Url::parse("https://salon?id=!abc:x").unwrap()), None);
         assert_eq!(check(&Url::parse(&link).unwrap(), None), Link::OtherHost);
+        // La bannière d'essai ramène seulement Alpaga.
+        assert!(is_app_link(&Url::parse(&app_link()).unwrap()));
+        assert!(!is_app_link(&Url::parse(&link).unwrap()));
     }
 
     /// Un code comme ceux de `storage::random_hex(16)`.

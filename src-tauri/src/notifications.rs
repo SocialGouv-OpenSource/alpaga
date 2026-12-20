@@ -605,13 +605,12 @@ impl Alerts {
 
     fn show(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool) {
         // Windows : une bannière qui porte le lien de son salon (#683, `toast.rs`), pour
-        // qu'un clic ouvre la conversation, même depuis le centre de notifications.
-        // L'app installée seulement : son identifiant n'est déclaré que par l'installateur.
+        // qu'un clic ouvre la conversation, même depuis le centre de notifications ; sans
+        // salon (l'essai), un lien qui ramène Alpaga. L'app installée seulement : son
+        // identifiant n'est déclaré que par l'installateur.
         #[cfg(windows)]
-        if let Some(room_id) = room_id
-            && !tauri::is_dev()
-        {
-            let link = crate::matrix::room_link(room_id);
+        if !tauri::is_dev() {
+            let link = room_id.map_or_else(crate::matrix::app_link, crate::matrix::room_link);
             match crate::toast::show(&self.app.config().identifier, title, body, &link, sound) {
                 Ok(()) => {
                     self.flash();
@@ -673,7 +672,13 @@ impl Alerts {
     }
 
     pub fn test(&self) {
-        self.show("Alpaga", "Les notifications fonctionnent sur cet ordinateur.", None, self.prefs().sound);
+        // Avec les réglages, son compris ; un clic ramène Alpaga (#683).
+        self.show(
+            "Alpaga",
+            "Les notifications fonctionnent sur cet ordinateur. Un clic ici ramène Alpaga.",
+            None,
+            self.prefs().sound,
+        );
     }
 
     /// La fenêtre a été fermée : Alpaga reste ouvert pour prévenir. Sous

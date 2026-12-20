@@ -155,6 +155,8 @@ pub(crate) mod uploads;
 mod videos;
 
 pub use host::Host;
+#[cfg(windows)]
+pub(crate) use sso::app_link;
 /// Le lien d'un salon, pour la bannière de Windows (#683, `toast.rs`).
 #[cfg(any(windows, test))]
 pub(crate) use sso::room_link;
@@ -648,6 +650,10 @@ impl MatrixService {
             if RoomId::parse(&room_id).is_ok() {
                 let _ = self.app.emit("open-room", room_id);
             }
+            return;
+        }
+        // La bannière d'essai (#683) : la fenêtre est déjà montrée par le greffon.
+        if sso::is_app_link(&url) {
             return;
         }
         let mut wait = self.sso_wait.lock().unwrap();
