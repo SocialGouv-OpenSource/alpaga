@@ -13,6 +13,14 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.5 — 20 décembre 2026
+
+Alpaga sait désormais proposer lui-même ses nouvelles versions.
+
+- **Mises à jour.** Sur Mac, sous Windows et en AppImage, Alpaga cherche une nouvelle version au lancement, puis toutes les 6 heures, et l’installe en un clic, sans tout retélécharger. Le réglage « Recevoir les versions de test » est dans « À propos d’Alpaga ». Cette version apporte le moteur de mise à jour : les versions arriveront toutes seules à partir de la 0.4.6, pour qui a installé la 0.4.5.
+- **Réponses.** Une réponse venue de Tchap montre le message auquel elle répond.
+- **Canaux.** Vous pouvez quitter un canal, sur le bureau comme au téléphone : une confirmation dit comment revenir, et prévient le seul administrateur.
+
 ## 0.4.4 — 20 décembre 2026
 
 - **Android.** L’APK est de nouveau joint à la version.
