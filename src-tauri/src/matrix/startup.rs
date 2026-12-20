@@ -13,12 +13,17 @@
 //! 30 min, la mémoire et le nombre de salons, et le bilan des recalculs de la
 //! liste des salons sur la période (nombre, moyenne, maximum).
 //!
+//! La taille des bases locales s'y ajoute, à l'ouverture de la base puis dans
+//! chaque bilan : le cache d'événements du SDK n'est pas suivi ailleurs.
+//!
 //! La mémoire est celle du processus du moteur (taille résidente). Celle de la
 //! WebView, qui tourne dans ses propres processus, n'y est pas : sur Mac,
 //! « Alpaga Web Content » dans le Moniteur d'activité. Sous Windows, elle n'est
 //! pas encore lue.
 
 use std::{
+    collections::BTreeMap,
+    path::Path,
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -51,6 +56,37 @@ pub(super) fn memory_label() -> String {
         Some(kib) => format!("mémoire du moteur {} Mo", kib / 1024),
         None => "mémoire du moteur non lue".into(),
     }
+}
+
+/// Bases locales du SDK, dans l'ordre du journal, et leur nom dans le journal.
+const STORES: [(&str, &str); 4] =
+    [("state", "état"), ("crypto", "chiffrement"), ("event-cache", "événements"), ("media", "médias")];
+
+/// Taille des bases locales de la session (#703) : « bases état 12 Mo,
+/// chiffrement 8 Mo, événements 33 Mo, médias 16 Mo ». Le cache d'événements
+/// du SDK grossit avec la rétropagination et la remontée de l'index (#672),
+/// sans être suivi ailleurs. Chaque base compte avec son journal (`-wal`).
+pub(super) fn stores_label(dir: &Path) -> String {
+    let mut sizes: BTreeMap<String, u64> = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(store) = name.strip_prefix("matrix-sdk-") else { continue };
+        let store = store.trim_end_matches("-wal").trim_end_matches("-shm");
+        let Some(store) = store.strip_suffix(".sqlite3") else { continue };
+        let len = entry.metadata().map_or(0, |meta| meta.len());
+        *sizes.entry(store.to_owned()).or_default() += len;
+    }
+    if sizes.is_empty() {
+        return "bases non lues".into();
+    }
+    let mut parts = Vec::new();
+    for (store, label) in STORES {
+        if let Some(len) = sizes.remove(store) {
+            parts.push(format!("{label} {} Mo", len / 1024 / 1024));
+        }
+    }
+    parts.extend(sizes.into_iter().map(|(store, len)| format!("{store} {} Mo", len / 1024 / 1024)));
+    format!("bases {}", parts.join(", "))
 }
 
 /// Taille résidente du processus, en Kio. Linux : `/proc/self/status`. Mac :
@@ -129,6 +165,31 @@ mod tests {
         if cfg!(any(target_os = "linux", target_os = "macos")) {
             assert!(resident_kib().is_some_and(|kib| kib > 0));
         }
+    }
+
+    #[test]
+    fn la_taille_des_bases_avec_leur_journal() {
+        let dir = std::env::temp_dir().join(format!(
+            "alpaga-bases-{}-{}",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mo = 1024 * 1024;
+        for (name, len) in [
+            ("matrix-sdk-event-cache.sqlite3", 30 * mo),
+            ("matrix-sdk-event-cache.sqlite3-wal", 4 * mo),
+            ("matrix-sdk-event-cache.sqlite3-shm", 32 * 1024),
+            ("matrix-sdk-state.sqlite3", 12 * mo),
+            ("matrix-sdk-autre.sqlite3", 2 * mo),
+            ("notes.txt", 50 * mo),
+        ] {
+            std::fs::File::create(dir.join(name)).unwrap().set_len(len).unwrap();
+        }
+        let label = stores_label(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(label, "bases état 12 Mo, événements 34 Mo, autre 2 Mo");
+        assert_eq!(stores_label(&dir), "bases non lues");
     }
 
     #[test]

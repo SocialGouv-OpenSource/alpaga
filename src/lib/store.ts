@@ -50,6 +50,7 @@ import type {
   TimelineUpdate,
   VerificationUpdate,
 } from "./types";
+import { trimTimelines, visitedFirst } from "./timelines";
 
 /** Équipe virtuelle pour les salons rangés dans aucun espace. */
 export const OTHER_TEAM = "__autres__";
@@ -315,6 +316,11 @@ export interface State {
   /** Index local de l’historique : rien ne le remplit encore (#25). */
   searchIndex: SearchIndex;
   /**
+   * Derniers résultats de l’index de l’appareil (#672), pour les mots et le canal de `key`
+   * (`indexKey`) : `searchHits` les ajoute aux messages chargés.
+   */
+  indexHits: { key: string; hits: SavedMessage[] } | null;
+  /**
    * Fichiers des canaux (#671), gardés pour la séance : rouvrir le panneau est immédiat.
    * `loading` : une page d’historique est en train de remonter.
    */
@@ -539,6 +545,7 @@ let state: State = {
   search: NO_FILTERS,
   searchAsked: 0,
   searchIndex: { kind: "none" },
+  indexHits: null,
   roomFiles: {},
   seenThreads: {},
   participated: [],
@@ -1052,6 +1059,7 @@ function emptyAccount(): Partial<State> {
     threadsRead: {},
     search: NO_FILTERS,
     searchIndex: { kind: "none" },
+    indexHits: null,
     roomFiles: {},
   };
 }
@@ -1241,6 +1249,7 @@ async function bind() {
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
     recentMentions: (mentionLog) => setState({ mentionLog }),
+    searchIndex: (searchIndex) => setState({ searchIndex }),
     reminders: (reminders) => setState({ reminders }),
     reminderDue: onReminderDue,
     notice: notify,
@@ -1592,6 +1601,24 @@ export function selectTeam(teamId: string) {
 
 const EMPTY_TIMELINE: TimelineState = { items: [], atStart: false, loading: false };
 
+/** Fils ouverts dans la page, du plus récent au plus ancien (#703). */
+let visited: string[] = [];
+
+/**
+ * Un fil s’ouvre : il passe en tête des visites, et les fils quittés depuis longtemps sont
+ * raccourcis à leurs derniers messages (#703).
+ */
+function visitTimeline(key: string) {
+  visited = visitedFirst(visited, key);
+  const { channelId, rhs } = state;
+  const open = [
+    ...(channelId ? [tlKey(channelId, null)] : []),
+    ...(rhs?.kind === "thread" ? [tlKey(rhs.roomId, rhs.rootId)] : []),
+  ];
+  const trimmed = trimTimelines(state.timelines, [...open, ...visited]);
+  if (trimmed) setState({ timelines: trimmed });
+}
+
 function setTimeline(key: string, patch: Partial<TimelineState>) {
   setState((s) => {
     const current: TimelineState | undefined = s.timelines[key];
@@ -1628,6 +1655,7 @@ export async function openChannel(roomId: string, byUser = false) {
   if (!channel || channel.invited) return;
   const key = tlKey(roomId, null);
   restoreDraft(roomId, null);
+  visitTimeline(key);
   if (!state.timelines[key]) setTimeline(key, { loading: true });
   try {
     await backend.timelineOpen(roomId, null);
@@ -1647,6 +1675,7 @@ export async function openThread(roomId: string, rootId: string) {
   setState({ rhs: { kind: "thread", roomId, rootId } });
   restoreDraft(roomId, rootId);
   const key = tlKey(roomId, rootId);
+  visitTimeline(key);
   if (!state.timelines[key]) setTimeline(key, { loading: true });
   try {
     await backend.timelineOpen(roomId, rootId);
@@ -1736,6 +1765,46 @@ export function openSearch(filters: Partial<SearchFilters> = {}) {
 }
 
 /** Change le texte ou un filtre de la recherche. */
+/** Pause de la frappe avant de demander l’index au moteur (#672). */
+export const INDEX_DELAY = 300;
+let indexTimer: number | undefined;
+let indexTurn = 0;
+
+/** Clé d’une recherche dans l’index : ses mots (sans filtres) et son canal. */
+export const indexKey = (text: string, roomId: string | null) => `${roomId ?? ""}|${text}`;
+
+/**
+ * Recherche dans l’index de l’appareil (#672), quand la frappe se pose : `text`, les mots
+ * sans les filtres tapés. La réponse arrivée trop tard pour la frappe en cours est laissée.
+ */
+export function askIndex(text: string, roomId: string | null) {
+  window.clearTimeout(indexTimer);
+  const key = indexKey(text, roomId);
+  if (state.indexHits?.key === key) return;
+  const turn = ++indexTurn;
+  if (text.trim().length < 2) {
+    if (state.indexHits) setState({ indexHits: null });
+    return;
+  }
+  indexTimer = window.setTimeout(() => {
+    backend.searchMessages(text, roomId).then(
+      (hits) => {
+        if (turn === indexTurn) setState({ indexHits: { key, hits } });
+      },
+      // Index indisponible : la recherche garde les messages chargés.
+      () => {},
+    );
+  }, INDEX_DELAY);
+}
+
+/** L’état de l’index, demandé quand le panneau s’ouvre : l’événement a pu passer avant. */
+export function refreshIndexState() {
+  backend.searchIndexState().then(
+    (searchIndex) => setState({ searchIndex }),
+    () => {},
+  );
+}
+
 export const setSearch = (patch: Partial<SearchFilters>) => setState((st) => ({ search: { ...st.search, ...patch } }));
 
 /** « Mentions » : le panneau de recherche, « Mentions de moi » allumé ; un second clic le ferme. */
