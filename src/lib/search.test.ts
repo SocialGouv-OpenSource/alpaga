@@ -5,6 +5,7 @@ import {
   countLabel,
   filterBeingTyped,
   hasQuery,
+  indexLabel,
   mentionsOnly,
   nameScore,
   parseDay,
@@ -237,5 +238,13 @@ describe("extraits et noms", () => {
     expect(nameScore("migration-tchap", "tch")).toBe(2);
     expect(nameScore("migration-tchap", "rat")).toBe(1);
     expect(nameScore("migration-tchap", "xyz")).toBe(0);
+  });
+});
+
+describe("note de l'index (#672, #736)", () => {
+  it("un index impossible sur le disque est dit indisponible, sans avancement", () => {
+    const label = indexLabel({ kind: "unavailable" }, false);
+    expect(label).toMatch(/^Index de l’historique indisponible/);
+    expect(label).not.toMatch(/Indexation/);
   });
 });

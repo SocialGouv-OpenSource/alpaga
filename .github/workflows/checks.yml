@@ -280,6 +280,12 @@ jobs:
         shell: bash
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
 
+      # L'index de recherche sous Windows (#736) : la sonde des dossiers de salons, et un message
+      # indexé puis retrouvé, l'index étant gardé en mémoire.
+      - name: essais de la recherche sous Windows
+        shell: bash
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib search
+
   # `npm run verifier`, coupé en parties parallèles (outils/verifier.sh <partie>) : le moteur
   # n'a pas besoin de Node, ni les navigateurs de Rust. Sur une PR, chaque partie ne tourne que
   # si la PR touche ce qu'elle vérifie, d'après « Fichiers changés » ; ailleurs, toujours.

@@ -112,6 +112,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Une réponse du second compte dans ce fil met le canal en gras et le fil en tête, avec « Nouvelles réponses ».
 - [ ] Ouvrir le fil le marque comme lu, aussi dans Tchap web.
 - [ ] Bureau, recherche dans l’index (#672) : au premier lancement de cette version, la note du panneau de recherche dit « Indexation de l’historique en cours », puis, quelques minutes plus tard, « Recherche dans l’index de cet appareil ». Un mot d’un message d’il y a plusieurs semaines, dans un canal chiffré jamais ouvert pendant la séance, le trouve ; un clic l’ouvre à sa place. « reunion » trouve aussi « réunion ».
+- [ ] Windows, index de recherche (#736) : après la mise à jour, la note du panneau de recherche dit « Index de l’historique indisponible sur cet appareil ». Le journal ne contient plus de ligne « Recreating the search index », et le dossier `recherche` de la base locale n’existe plus. Un message reçu pendant la séance se retrouve par la recherche.
 - [ ] Bureau : le panneau de droite (fil, recherche, membres) s’ouvre plus large ; son bord gauche se glisse à la souris, et au clavier (Tab, puis ← et →) ; la largeur est gardée après une relance (#344).
 - [ ] Bureau, au clavier : Maj + Tab depuis la zone de saisie va au dernier message ; ↑ et ↓ passent d’un message à l’autre ; Tab entre dans ses actions ; Échap revient à la zone de saisie (#133).
 

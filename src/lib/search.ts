@@ -266,6 +266,8 @@ export function indexLabel(index: SearchIndex, demo: boolean): string {
     const done = index.progress === undefined ? "en cours" : `${index.progress} %`;
     return `Indexation de l’historique ${done}. En attendant, la recherche porte sur les messages déjà indexés ou chargés.`;
   }
+  if (index.kind === "unavailable")
+    return "Index de l’historique indisponible sur cet appareil : la recherche porte sur les messages chargés ou reçus depuis l’ouverture d’Alpaga, salons chiffrés compris.";
   return demo
     ? "Recherche locale sur cet appareil, salons chiffrés compris."
     : "Recherche dans les messages déjà chargés sur cet appareil, salons chiffrés compris.";

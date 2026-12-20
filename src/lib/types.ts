@@ -8,7 +8,12 @@
  * Index de l’appareil (#672) : aucun hors du bureau, la remontée de l’historique en cours
  * (sans avancement connu, sauf `progress`), puis à jour.
  */
-export type SearchIndex = { kind: "none" } | { kind: "building"; progress?: number } | { kind: "ready" };
+/** `unavailable` : l’index ne peut pas être gardé sur le disque, comme sous Windows pour l’instant (#736). */
+export type SearchIndex =
+  | { kind: "none" }
+  | { kind: "building"; progress?: number }
+  | { kind: "ready" }
+  | { kind: "unavailable" };
 
 export type SessionState =
   | { kind: "loading" }

@@ -30,13 +30,16 @@ use serde::Serialize;
 use super::{Arc, MatrixService, Result, saved::SavedMessage};
 
 /// Où en est l'index, pour la note du panneau de recherche : rien hors du
-/// bureau, la remontée de l'historique en cours, puis à jour.
+/// bureau, la remontée de l'historique en cours, puis à jour. Ou impossible à
+/// garder sur le disque (#736) : la page le dit, au lieu d'un avancement qui
+/// n'arrive jamais.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum IndexState {
     None,
     Building,
     Ready,
+    Unavailable,
 }
 
 /// L'état de l'index, pour une page qui le demande après l'événement.
@@ -201,7 +204,10 @@ pub(super) fn accent_variants(word: &str) -> Vec<String> {
 
 #[cfg(desktop)]
 mod desktop {
-    use std::path::Path;
+    use std::{
+        path::Path,
+        sync::atomic::{AtomicBool, Ordering},
+    };
 
     use anyhow::Context;
     use futures_util::StreamExt;
@@ -215,12 +221,59 @@ mod desktop {
     use super::{Arc, IndexState, MAX_RESULTS, MatrixService, Result, SavedMessage};
     use crate::matrix::threads;
 
+    /// L'index de la session est sur le disque : la remontée de l'historique
+    /// le remplit. Sinon, il est en mémoire (#736) : voir [`index_store`].
+    static ON_DISK: AtomicBool = AtomicBool::new(true);
+
+    pub fn index_on_disk() -> bool {
+        ON_DISK.load(Ordering::Relaxed)
+    }
+
+    /// Un dossier nommé comme celui que le SDK donne à l'index d'un salon.
+    const PROBE: &str = "!sonde:alpaga";
+
     /// L'index chiffré, dans le dossier de la base de la session : il part avec
     /// elle à la déconnexion. Sa clé, de haute entropie, est tirée de la phrase de
     /// passe de la session (trousseau), qui ne sert pas telle quelle.
+    ///
+    /// Le SDK nomme le dossier de chaque salon d'après son identifiant
+    /// (`!salon:serveur`). Windows refuse le « : » dans un nom de dossier
+    /// (#736) : chaque ouverture échouait, et le SDK recréait l'index en
+    /// boucle, sans jamais rien indexer. Un dossier de sonde, nommé comme ceux
+    /// du SDK, est donc créé d'abord. S'il ne peut pas l'être, l'index reste en
+    /// mémoire : il ne garde que les messages reçus pendant la séance, sans
+    /// remontée de l'historique, et la page dit que l'index est indisponible.
+    /// Le dossier laissé par la 0.4.9 est supprimé.
     pub fn index_store(store_dir: &Path, passphrase: &str) -> SearchIndexStoreKind {
+        let dir = store_dir.join("recherche");
+        let on_disk = room_dirs_allowed(&dir);
+        ON_DISK.store(on_disk, Ordering::Relaxed);
+        if !on_disk {
+            if dir.exists()
+                && let Err(e) = std::fs::remove_dir_all(&dir)
+            {
+                tracing::warn!("recherche : ancien index impossible à supprimer : {e}");
+            }
+            return SearchIndexStoreKind::InMemory;
+        }
         let key = hex(&Sha256::digest(format!("alpaga-recherche:{passphrase}").as_bytes()));
-        SearchIndexStoreKind::EncryptedDirectory(store_dir.join("recherche"), key)
+        SearchIndexStoreKind::EncryptedDirectory(dir, key)
+    }
+
+    /// Le dossier de l'index peut-il recevoir ceux des salons ? La sonde est
+    /// créée puis supprimée.
+    pub(crate) fn room_dirs_allowed(dir: &Path) -> bool {
+        let probe = dir.join(PROBE);
+        match std::fs::create_dir_all(&probe) {
+            Ok(()) => {
+                let _ = std::fs::remove_dir(&probe);
+                true
+            }
+            Err(e) => {
+                tracing::warn!("recherche : index impossible sur le disque, gardé en mémoire (#736) : {e}");
+                false
+            }
+        }
     }
 
     fn hex(bytes: &[u8]) -> String {
@@ -232,6 +285,10 @@ mod desktop {
     /// dans les essais (`start`). La page en suit l'état (`IndexState`).
     #[cfg_attr(test, allow(dead_code))]
     pub async fn backfill(service: Arc<MatrixService>, client: Client) {
+        if !index_on_disk() {
+            service.set_index_state(IndexState::Unavailable);
+            return;
+        }
         let Some(event_cache) = client.event_cache() else {
             tracing::warn!("recherche : pas de cache d'événements, pas de remontée de l'historique");
             return;
@@ -313,7 +370,7 @@ mod desktop {
 
 #[cfg(desktop)]
 #[cfg_attr(test, allow(unused_imports))]
-pub(super) use desktop::{backfill, index_store};
+pub(super) use desktop::{backfill, index_on_disk, index_store};
 
 #[cfg(test)]
 mod tests {
@@ -349,5 +406,22 @@ mod tests {
     fn la_syntaxe_de_tantivy_ne_passe_pas() {
         let query = tantivy_query("de:karim (urgent) -test*").unwrap();
         assert!(!query.contains(':') && !query.contains('*') && !query.contains('-'), "{query}");
+    }
+}
+
+#[cfg(all(test, desktop))]
+mod index_dir_tests {
+    /// La sonde (#736) : Windows refuse le « : » des identifiants de salon dans
+    /// un nom de dossier, Linux et Mac l'acceptent. Essai lancé aussi dans le
+    /// job Windows de la CI.
+    #[test]
+    fn la_sonde_dit_si_le_disque_accepte_les_dossiers_des_salons() {
+        let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("alpaga-index-{}-{nanos}", std::process::id()));
+        let allowed = super::desktop::room_dirs_allowed(&dir);
+        let probe_left = dir.join("!sonde:alpaga").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(allowed, cfg!(not(windows)));
+        assert!(!probe_left, "sonde restée sur le disque");
     }
 }
