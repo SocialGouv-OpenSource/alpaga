@@ -22,6 +22,7 @@ import {
   loadOlder,
   mainLabel,
   NOTIFY_CHOICES,
+  openFiles,
   openMembers,
   openModal,
   openThread,
@@ -42,6 +43,7 @@ import {
   IconAlert,
   IconBell,
   IconCheck,
+  IconFile,
   IconChevron,
   IconDownload,
   IconLink,
@@ -476,6 +478,10 @@ function ChannelMenu({ c }: { c: Channel }) {
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openMembers("channel", false))}>
             <IconUsers />
             Membres du canal
+          </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openFiles(c.id))}>
+            <IconFile />
+            Fichiers du canal
           </button>
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("settings", c.id))}>
             <IconSettings />
