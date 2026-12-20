@@ -28,7 +28,7 @@ Les parcours du bureau (#116) et du téléphone (#117) et la non-régression des
 
 Les essais du moteur (`cargo test`, #42) passent par un faux serveur Matrix, sans réseau. Ils couvrent la connexion par le lien de retour, son annulation, la reprise et la fin de la session, le jeton refusé, la clé de récupération (#316), le nombre de réponses des fils (#288), les non-lus et la dernière position lue (#366), l’envoi, la modification et la suppression des messages, l’envoi après une coupure, la liste des salons et les sections, « Mes fils » et les accusés de lecture, les règles des bannières, les non-lus et la pastille. Ils ne voient ni Tchap, ni le système : trousseau, notifications, navigateur, réseau. Une case à la main où seule la logique du moteur est en jeu se passe donc sur une seule plateforme, au choix : elle porte la mention « une plateforme ».
 
-Dans la CI, sous macOS (#260), les essais dans les navigateurs comparent aussi les vues principales à des captures de référence (#119) : canal, fils de discussion et fenêtre « Notifications de #canal » sur le bureau, liste des canaux et canal sur le téléphone, en clair et en sombre. Ils repèrent un changement de l’aspect de ces vues, voulu ou non, sans dire s’il est réussi : ils ne retirent aucune case de la partie manuelle.
+Dans la CI, sous Linux (#418), les essais dans les navigateurs comparent aussi les vues principales à des captures de référence (#119) : canal, fils de discussion et fenêtre « Notifications de #canal » sur le bureau, liste des canaux et canal sur le téléphone, en clair et en sombre. Ils repèrent un changement de l’aspect de ces vues, voulu ou non, sans dire s’il est réussi : ils ne retirent aucune case de la partie manuelle.
 
 ## Ce qui reste à faire à la main
 
@@ -149,7 +149,9 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 ### Téléphone
 
+- [ ] Aperçus de liens (#582) : un message envoyé depuis Element ou Tchap web avec un lien qui a un aperçu montre sa carte sous le texte : titre et description sur deux lignes au plus, puis le site. Le bouton de la carte, assez grand pour le doigt, ouvre le lien dans le navigateur ; un appui long sur la carte ouvre les actions du message.
 - [ ] Connexion perdue (#572) : Alpaga ouvert, passer en mode avion. Au bout d’environ 15 s, un bandeau jaune « Connexion au serveur Tchap perdue… » apparaît en haut de la liste des canaux, et sous l’en-tête d’un canal ouvert. VoiceOver et TalkBack l’annoncent. Le réseau revenu, il disparaît.
+- [ ] Marquer comme non lu (#537) : appui long sur un canal lu de la liste, puis « Marquer comme non lu » : il passe en gras avec un point, ici et dans Tchap web. Sur un canal non lu, l’entrée dit « Marquer comme lu », et le canal perd sa pastille. Même chose depuis le titre d’un canal ouvert ; il ne se relit qu’en le quittant puis en y revenant.
 - [ ] Le bouton de l’équipe, à gauche de l’en-tête, ou un glissement du doigt vers la droite sur la liste des canaux, ouvre le tiroir des équipes ; choisir une équipe le referme (#269).
 - [ ] Android : le bouton Retour ferme la page du dessus, puis met Alpaga en arrière-plan sans le quitter.
 - [ ] Les boutons de la zone de saisie, répartis sur sa largeur, et les catégories du sélecteur d’emoji se touchent sans erreur (#321).

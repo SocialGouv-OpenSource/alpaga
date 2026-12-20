@@ -41,6 +41,33 @@
   font-size: 12px;
   color: var(--muted);
 }
+/* Téléphone (#582) : le bouton d’une carte (ouvrir l’aperçu ou la Suite numérique, ou retirer
+   l’aperçu au-dessus de la zone de saisie, #585) fait 44 px, comme les autres cibles au doigt (#321). */
+/* Vignette d’un aperçu reçu (#580), avant ses textes. */
+.link-card-image {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+html.mobile .link-card .btn-icon,
+html.mobile .link-card .icon-btn {
+  width: 44px;
+  height: 44px;
+}
+/* Téléphone (#582) : sur un écran étroit, une ligne coupait le titre au premier mot. Le titre
+   et la description d’un aperçu prennent deux lignes avant les points de suspension ; le
+   site, la dernière ligne, en garde une. */
+html.mobile .link-card-title.ellipsis,
+html.mobile .link-card-sub.ellipsis:not(:last-child) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* Visio du canal : rejoindre d’un clic ; la flèche la change ou la retire. */
 .head-visio {
   flex: none;
