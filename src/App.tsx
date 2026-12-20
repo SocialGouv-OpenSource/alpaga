@@ -9,7 +9,18 @@ import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrow
 import { pageTitle, sessionScreen } from "./lib/a11y";
 import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
 import { useHoverBarEscape } from "./lib/hoverbar";
-import { boot, closeModal, closeRhs, getState, mainLabel, markCurrentRead, openModal, quitApp, useStore } from "./lib/store";
+import {
+  boot,
+  closeModal,
+  closeRhs,
+  getState,
+  mainLabel,
+  markCurrentRead,
+  openModal,
+  quitApp,
+  startUpdateChecks,
+  useStore,
+} from "./lib/store";
 
 /** Mac : ⌘Q passe par le menu de l’app ; Ctrl+Q n’y quitte rien. */
 const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform || navigator.userAgent);
@@ -79,6 +90,8 @@ export default function App() {
   usePageTitle();
   useEffect(() => {
     void boot();
+    // Mise à jour de l’app (#10) : au lancement, puis toutes les 6 heures.
+    startUpdateChecks();
   }, []);
 
   switch (session.kind) {

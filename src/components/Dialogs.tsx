@@ -12,12 +12,14 @@ import {
   canCreateChannels,
   changeAvatar,
   channelTitle,
+  checkForUpdate,
   closeModal,
   confirmDelete,
   createChannel,
   createSection,
   deleteSection,
   getState,
+  installUpdate,
   invitePerson,
   joinChannel,
   loadAccount,
@@ -51,15 +53,17 @@ import {
   sendTestNotification,
   setEmoticons,
   setLinkPreviews,
+  setTestVersions,
   setNotifyMode,
   setRoomMentionIgnored,
   setPinned,
   shareLink,
   teamLabel,
+  type UpdateStatus,
   useStore,
 } from "../lib/store";
 import { copyRich, copyText } from "../lib/clipboard";
-import { openExternal } from "../lib/links";
+import { isTauri, openExternal } from "../lib/links";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
@@ -1886,8 +1890,67 @@ function AboutDialog() {
             <IconExternal size={14} />
           </button>
         </div>
+        {!IS_MOBILE && isTauri() && <AboutUpdates />}
       </div>
     </Overlay>
+  );
+}
+
+/** Où en est la mise à jour (#10), en une phrase. */
+function updateLine(update: UpdateStatus): string {
+  switch (update.kind) {
+    case "idle":
+      return "Alpaga cherche une nouvelle version au lancement, puis toutes les 6\u00a0heures.";
+    case "checking":
+      return "Recherche d’une nouvelle version…";
+    case "current":
+      return "Alpaga est à jour.";
+    case "available":
+      return `Alpaga ${update.version} est disponible.`;
+    case "installing":
+      return update.percent === null
+        ? `Installation d’Alpaga ${update.version}…`
+        : `Installation d’Alpaga ${update.version}\u00a0: ${update.percent}\u00a0%`;
+    case "failed":
+      return `Échec de la mise à jour\u00a0: ${update.message}`;
+  }
+}
+
+/** Bureau : la mise à jour de l’app et le canal des versions de test (#10). */
+function AboutUpdates() {
+  const update = useStore((s) => s.update);
+  const testVersions = useStore((s) => s.testVersions);
+  const canInstall = update.kind === "available" || (update.kind === "failed" && update.version !== null);
+  return (
+    <div className="about-updates">
+      <p className="about-update-status" role="status">
+        {updateLine(update)}
+      </p>
+      {canInstall ? (
+        <button type="button" className="btn btn-primary" onClick={() => void installUpdate()}>
+          {update.kind === "failed" ? "Réessayer l’installation" : "Installer et redémarrer"}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={update.kind === "checking" || update.kind === "installing"}
+          onClick={() => void checkForUpdate(true)}
+        >
+          Rechercher une mise à jour
+        </button>
+      )}
+      <label className={`choice${testVersions ? " on" : ""}`}>
+        <input type="checkbox" checked={testVersions} onChange={(e) => setTestVersions(e.target.checked)} />
+        <span>
+          <span className="choice-title">Recevoir les versions de test</span>
+          <span className="choice-desc">
+            Alpaga propose aussi les pré-versions, avant leur publication aux agents. Elles peuvent contenir des
+            défauts.
+          </span>
+        </span>
+      </label>
+    </div>
   );
 }
 

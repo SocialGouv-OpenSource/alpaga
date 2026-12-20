@@ -441,6 +441,19 @@ export interface OutgoingFile {
 /** Issue d’un envoi : parti, ou retenu, sans rien envoyer, parce que le moteur n’a pas pu le nettoyer de sa position (#450). */
 export type SendOutcome = "sent" | "uncleaned";
 
+/** Version plus récente de l’app de bureau, trouvée par le moteur (#10). */
+export interface AvailableUpdate {
+  version: string;
+  /** Notes de version de `latest.json`, s’il y en a. */
+  notes: string | null;
+}
+
+/** Avancée du téléchargement d’une mise à jour, en octets. */
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
+}
+
 /** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
 export interface UploadProgress {
   id: string;
