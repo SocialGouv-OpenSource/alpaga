@@ -1528,7 +1528,7 @@ export async function loadFiles(roomId: string, more: boolean) {
     setState((s) => ({ roomFiles: { ...s.roomFiles, [roomId]: { ...found, loading: false } } }));
   } catch (e) {
     setState((s) => ({ roomFiles: { ...s.roomFiles, [roomId]: { ...(known ?? placeholder), loading: false } } }));
-    notify(`Fichiers du canal : ${errorText(e)}`);
+    notify(`Fichiers du canal : ${errorText(e)}`);
   }
 }
 
