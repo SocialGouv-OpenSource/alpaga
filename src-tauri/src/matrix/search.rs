@@ -23,7 +23,43 @@
 // Hors du bureau, seules la commande et la requête servent.
 #![cfg_attr(not(desktop), allow(dead_code))]
 
+use std::sync::Mutex;
+
+use serde::Serialize;
+
 use super::{Arc, MatrixService, Result, saved::SavedMessage};
+
+/// Où en est l'index, pour la note du panneau de recherche : rien hors du
+/// bureau, la remontée de l'historique en cours, puis à jour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum IndexState {
+    None,
+    Building,
+    Ready,
+}
+
+/// L'état de l'index, pour une page qui le demande après l'événement.
+static INDEX_STATE: Mutex<IndexState> = Mutex::new(IndexState::None);
+
+/// Événement de la page : l'état de l'index a changé.
+const INDEX_EVENT: &str = "search-index";
+
+impl MatrixService {
+    /// L'index change d'état : retenu, et dit à la page.
+    #[cfg_attr(not(all(desktop, not(sans_tauri))), allow(dead_code))]
+    fn set_index_state(&self, state: IndexState) {
+        *INDEX_STATE.lock().unwrap() = state;
+        let _ = self.app.emit(INDEX_EVENT, state);
+    }
+}
+
+/// Où en est l'index de l'appareil.
+#[cfg(not(sans_tauri))]
+#[tauri::command]
+pub fn search_index_state() -> IndexState {
+    *INDEX_STATE.lock().unwrap()
+}
 
 /// Résultats rendus au plus, les plus récents.
 const MAX_RESULTS: usize = 100;
@@ -176,7 +212,7 @@ mod desktop {
     use serde_json::Value;
     use sha2::{Digest, Sha256};
 
-    use super::{MAX_RESULTS, MatrixService, Result, SavedMessage};
+    use super::{Arc, IndexState, MAX_RESULTS, MatrixService, Result, SavedMessage};
     use crate::matrix::threads;
 
     /// L'index chiffré, dans le dossier de la base de la session : il part avec
@@ -193,16 +229,18 @@ mod desktop {
 
     /// La remontée de l'historique pour l'index : environ trois mois de chaque
     /// salon, en priorité la plus basse, une seconde entre deux salons. Pas
-    /// dans les essais (`start`).
+    /// dans les essais (`start`). La page en suit l'état (`IndexState`).
     #[cfg_attr(test, allow(dead_code))]
-    pub async fn backfill(client: Client) {
+    pub async fn backfill(service: Arc<MatrixService>, client: Client) {
         let Some(event_cache) = client.event_cache() else {
             tracing::warn!("recherche : pas de cache d'événements, pas de remontée de l'historique");
             return;
         };
         tracing::info!("recherche : remontée de l'historique commencée");
+        service.set_index_state(IndexState::Building);
         event_cache.run_search_backfill(SearchBackfillStrategy::Foreground).await;
-        tracing::info!("recherche : remontée de l'historique finie");
+        service.set_index_state(IndexState::Ready);
+        crate::matrix::startup::step("index de recherche à jour", "");
     }
 
     pub async fn search(service: &MatrixService, query: &str, room_id: Option<&str>) -> Result<Vec<SavedMessage>> {

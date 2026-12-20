@@ -2,7 +2,7 @@
 // L’index local de tout l’historique viendra de #25 ; la recherche ne dépend pas de lui.
 
 import { fold, plural } from "./format";
-import { channelTitle, loadedMessages, teamLabel, type SearchDate, type SearchFilters, type State } from "./store";
+import { channelTitle, indexKey, loadedMessages, teamLabel, type SearchDate, type SearchFilters, type State } from "./store";
 import type { Message, SavedMessage, SearchIndex } from "./types";
 
 export interface Hit {
@@ -188,8 +188,11 @@ export const DATES: { value: SearchDate; label: string }[] = [
   { value: "year", label: "12 derniers mois" },
 ];
 
-/** Une mention du journal de l’appareil (#629), comme un message chargé. */
-function fromJournal(x: SavedMessage): Hit {
+/**
+ * Un message gardé sur l’appareil, comme un message chargé : une mention du journal (#629),
+ * ou un résultat de l’index (#672).
+ */
+function fromSaved(x: SavedMessage, highlighted: boolean): Hit {
   return {
     roomId: x.roomId,
     threadRoot: x.threadRoot,
@@ -205,7 +208,7 @@ function fromJournal(x: SavedMessage): Hit {
       kind: "text",
       attachment: null,
       own: false,
-      highlighted: true,
+      highlighted,
       edited: false,
       reactions: [],
       thread: null,
@@ -217,8 +220,10 @@ function fromJournal(x: SavedMessage): Hit {
 }
 
 /**
- * Les messages qui répondent aux filtres, du plus récent au plus ancien. « Mentions de moi »
- * ajoute aux messages chargés le journal des mentions de l’appareil (#629), tous canaux confondus.
+ * Les messages qui répondent aux filtres, du plus récent au plus ancien. Aux messages chargés
+ * s’ajoutent, sans doublon, les résultats de l’index de l’appareil pour ces mots (#672), et
+ * pour « Mentions de moi » le journal des mentions de l’appareil (#629), tous canaux confondus.
+ * Les filtres valent pour tous.
  */
 export function searchHits(s: State, f: SearchFilters, limit = HIT_LIMIT, now = Date.now()): Hit[] {
   if (!hasQuery(f)) return [];
@@ -226,8 +231,11 @@ export function searchHits(s: State, f: SearchFilters, limit = HIT_LIMIT, now = 
   const c = criteria(s, f, now);
   const loaded = loadedMessages(s);
   const known = new Set(loaded.map(({ m }) => m.eventId ?? m.id));
-  const journal = f.mentions ? (s.mentionLog ?? []).filter((x) => !known.has(x.key)).map(fromJournal) : [];
-  return [...loaded, ...journal]
+  const journal = f.mentions ? (s.mentionLog ?? []).filter((x) => !known.has(x.key)) : [];
+  journal.forEach((x) => known.add(x.key));
+  const indexed = s.indexHits?.key === indexKey(queryText(f.text), f.room) ? s.indexHits.hits : [];
+  const fromIndex = indexed.filter((x) => !known.has(x.key));
+  return [...loaded, ...journal.map((x) => fromSaved(x, true)), ...fromIndex.map((x) => fromSaved(x, false))]
     .filter(({ roomId, m }) => {
       if (!searchable(m) || (f.mentions && !(m.highlighted && !m.own))) return false;
       if (m.ts < c.from || m.ts >= c.until) return false;
@@ -250,14 +258,17 @@ export function countLabel(f: SearchFilters, n: number): string {
   return plural(n, "message", "messages");
 }
 
-/** Ce que la recherche couvre, selon l’état de l’index (#25). */
+/** Ce que la recherche couvre, selon l’état de l’index de l’appareil (#25, #672). */
 export function indexLabel(index: SearchIndex, demo: boolean): string {
-  if (index.kind === "ready") return "Tout l’historique, salons chiffrés compris, est indexé sur cet appareil.";
-  if (index.kind === "building")
-    return `Indexation de l’historique : ${index.progress} %. En attendant, la recherche porte sur les messages déjà chargés.`;
+  if (index.kind === "ready")
+    return "Recherche dans l’index de cet appareil : environ trois mois d’historique, plus tout ce qu’il a reçu, salons chiffrés compris.";
+  if (index.kind === "building") {
+    const done = index.progress === undefined ? "en cours" : `${index.progress} %`;
+    return `Indexation de l’historique ${done}. En attendant, la recherche porte sur les messages déjà indexés ou chargés.`;
+  }
   return demo
     ? "Recherche locale sur cet appareil, salons chiffrés compris."
-    : "Recherche locale dans les messages déjà chargés sur cet appareil, salons chiffrés compris. L’index de tout l’historique arrive bientôt.";
+    : "Recherche dans les messages déjà chargés sur cet appareil, salons chiffrés compris.";
 }
 
 /** Un extrait d’au plus `room` caractères autour du premier passage trouvé. */

@@ -4,7 +4,11 @@
  * Index local de tout l’historique, salons chiffrés compris (#25) : absent (la recherche
  * ne voit que les messages chargés sur l’appareil), en cours (`progress` : 0 à 100) ou à jour.
  */
-export type SearchIndex = { kind: "none" } | { kind: "building"; progress: number } | { kind: "ready" };
+/**
+ * Index de l’appareil (#672) : aucun hors du bureau, la remontée de l’historique en cours
+ * (sans avancement connu, sauf `progress`), puis à jour.
+ */
+export type SearchIndex = { kind: "none" } | { kind: "building"; progress?: number } | { kind: "ready" };
 
 export type SessionState =
   | { kind: "loading" }
@@ -481,6 +485,8 @@ export interface BackendEvents {
   savedMessages(list: SavedMessage[]): void;
   /** Mentions récentes (#629) : le journal de l’appareil a changé. */
   recentMentions(list: SavedMessage[]): void;
+  /** Index de l’appareil (#672) : la remontée de l’historique commence, ou finit. */
+  searchIndex(index: SearchIndex): void;
   /** Rappels (#661) : la liste a changé (un rappel ajouté, annulé ou échu). */
   reminders(list: Reminder[]): void;
   /** Un rappel vient d’échoir : sa bannière est montrée ; un clic ouvrira son salon. */
@@ -675,6 +681,13 @@ export interface Backend {
    * chiffrés sur l’appareil depuis cette version, des plus récents aux plus anciens.
    */
   mentionsList(): Promise<SavedMessage[]>;
+  /**
+   * Recherche dans l’index de l’appareil (#672), dans un canal ou partout : des messages de
+   * tout l’historique indexé, des plus récents aux plus anciens. Vide hors du bureau.
+   */
+  searchMessages(text: string, roomId: string | null): Promise<SavedMessage[]>;
+  /** Où en est l’index de l’appareil. */
+  searchIndexState(): Promise<SearchIndex>;
   /** Rappels à venir (#661), du plus proche au plus lointain, gardés chiffrés sur l’appareil. */
   remindersList(): Promise<Reminder[]>;
   /** Ajoute un rappel (un par message, le dernier choisi) ; rend la liste. */

@@ -825,6 +825,7 @@ pub fn run() {
             matrix::edits::message_redact,
             matrix::edits::room_rights,
             matrix::search::search_messages,
+            matrix::search::search_index_state,
             matrix::mentions::mentions_list,
             matrix::pushers::pushers_list,
             matrix::reminders::reminders_list,

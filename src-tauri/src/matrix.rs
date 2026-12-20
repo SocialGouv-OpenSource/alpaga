@@ -860,7 +860,7 @@ impl MatrixService {
         active.tasks.push(tauri::async_runtime::spawn(self.clone().reminders_task()));
         // Recherche (#672) : la remontée de l'historique pour l'index, au bureau.
         #[cfg(all(desktop, not(test)))]
-        active.tasks.push(tauri::async_runtime::spawn(search::backfill(active.client.clone())));
+        active.tasks.push(tauri::async_runtime::spawn(search::backfill(self.clone(), active.client.clone())));
         Ok(())
     }
 
