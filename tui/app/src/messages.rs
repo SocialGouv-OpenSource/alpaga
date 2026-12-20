@@ -1,0 +1,295 @@
+//! Les messages d'un canal ou d'un fil, comme le moteur les envoie
+//! (`TimelineUpdate`, événement `timeline`), et leur mise en lignes pour
+//! l'écran.
+
+use chrono::{DateTime, Local, TimeZone};
+use ratatui::{
+    style::Stylize,
+    text::{Line, Span},
+};
+use serde::Deserialize;
+
+/// Les messages d'un canal (`thread_root` absent) ou d'un fil.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Timeline {
+    pub room_id: String,
+    pub thread_root: Option<String>,
+    pub items: Vec<Message>,
+    /// Le début de l'historique est chargé.
+    pub at_start: bool,
+    /// Canal : le premier message non lu.
+    pub read_marker: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Message {
+    pub id: String,
+    pub event_id: Option<String>,
+    pub sender: String,
+    pub sender_name: String,
+    /// Millisecondes depuis 1970.
+    pub ts: u64,
+    pub body: String,
+    /// `text`, `notice`, `emote`, `image`, `file`, `video`, `audio`, `utd`,
+    /// `redacted`, `membership` ou `other`.
+    pub kind: String,
+    pub attachment: Option<PieceJointe>,
+    pub own: bool,
+    /// Le message mentionne l'utilisateur.
+    pub highlighted: bool,
+    pub edited: bool,
+    pub reactions: Vec<Reaction>,
+    pub thread: Option<Fil>,
+    /// `sending` ou `failed` tant que le message n'est pas parti.
+    pub send_state: Option<String>,
+    pub reply_to: Option<Citation>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PieceJointe {
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Reaction {
+    pub key: String,
+    pub count: usize,
+    pub mine: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Fil {
+    pub count: u32,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Citation {
+    pub sender_name: Option<String>,
+    pub excerpt: Option<String>,
+}
+
+impl Message {
+    /// Un message qu'on peut lire : ni arrivée ni départ, ni autre événement du canal.
+    pub fn est_un_message(&self) -> bool {
+        !matches!(self.kind.as_str(), "membership" | "other")
+    }
+}
+
+/// L'heure d'un message : « 14:05 », ou « 18/12 14:05 » s'il n'est pas d'aujourd'hui.
+pub fn heure(ts: u64, maintenant: DateTime<Local>) -> String {
+    let Some(quand) = i64::try_from(ts).ok().and_then(|ms| Local.timestamp_millis_opt(ms).single()) else {
+        return String::new();
+    };
+    if quand.date_naive() == maintenant.date_naive() {
+        quand.format("%H:%M").to_string()
+    } else {
+        quand.format("%d/%m %H:%M").to_string()
+    }
+}
+
+/// Coupe un texte en lignes d'au plus `largeur` caractères, aux espaces si
+/// possible. Les retours à la ligne du message sont gardés.
+pub fn couper(texte: &str, largeur: usize) -> Vec<String> {
+    let largeur = largeur.max(8);
+    let mut lignes = Vec::new();
+    for paragraphe in texte.split('\n') {
+        let mut ligne = String::new();
+        for mot in paragraphe.split(' ') {
+            let mut mot = mot.to_owned();
+            // Un mot plus long que la ligne (un lien) est coupé où il faut.
+            while mot.chars().count() > largeur {
+                if !ligne.is_empty() {
+                    lignes.push(std::mem::take(&mut ligne));
+                }
+                let coupe: String = mot.chars().take(largeur).collect();
+                mot = mot.chars().skip(largeur).collect();
+                lignes.push(coupe);
+            }
+            let besoin =
+                if ligne.is_empty() { mot.chars().count() } else { ligne.chars().count() + 1 + mot.chars().count() };
+            if besoin > largeur && !ligne.is_empty() {
+                lignes.push(std::mem::take(&mut ligne));
+            }
+            if !ligne.is_empty() {
+                ligne.push(' ');
+            }
+            ligne.push_str(&mot);
+        }
+        lignes.push(ligne);
+    }
+    lignes
+}
+
+/// Les lignes d'un message à l'écran, sur `largeur` colonnes.
+pub fn lignes(message: &Message, largeur: usize, maintenant: DateTime<Local>, dans_un_fil: bool) -> Vec<Line<'static>> {
+    let retrait = "  ";
+    let texte_largeur = largeur.saturating_sub(retrait.len());
+    let heure = heure(message.ts, maintenant);
+    if !message.est_un_message() {
+        return couper(&format!("{heure}  {}", message.body), largeur)
+            .into_iter()
+            .map(|l| Line::from(l.dim()))
+            .collect();
+    }
+    let mut auteur = Span::raw(message.sender_name.clone()).bold();
+    if message.own {
+        auteur = auteur.cyan();
+    }
+    let mut tete = vec![Span::raw(format!("{heure}  ")).dim(), auteur];
+    if message.highlighted {
+        tete.push(Span::raw("  vous mentionne").yellow());
+    }
+    if message.edited {
+        tete.push(Span::raw("  (modifié)").dim());
+    }
+    let mut sortie = vec![Line::from(tete)];
+
+    if let Some(citation) = &message.reply_to {
+        let qui = citation.sender_name.clone().unwrap_or_default();
+        let quoi = citation.excerpt.clone().unwrap_or_else(|| "…".to_owned());
+        let cite = format!("↪ {qui} : {quoi}");
+        sortie.push(Line::from(format!("{retrait}{}", couper(&cite, texte_largeur)[0]).dim()));
+    }
+
+    let corps: Vec<Line<'static>> = match message.kind.as_str() {
+        "utd" => {
+            vec![Line::from(format!("{retrait}Message chiffré, pas encore lisible sur cette session").italic().dim())]
+        }
+        "redacted" => vec![Line::from(format!("{retrait}Message supprimé").italic().dim())],
+        "image" | "file" | "video" | "audio" => {
+            let nom = message.attachment.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+            let mut l = vec![Line::from(format!("{retrait}[pièce jointe : {nom}]").italic())];
+            if !message.body.is_empty() && message.body != nom {
+                l.extend(couper(&message.body, texte_largeur).into_iter().map(|t| Line::from(format!("{retrait}{t}"))));
+            }
+            l
+        }
+        "emote" => couper(&format!("* {} {}", message.sender_name, message.body), texte_largeur)
+            .into_iter()
+            .map(|t| Line::from(format!("{retrait}{t}").italic()))
+            .collect(),
+        _ => couper(&message.body, texte_largeur).into_iter().map(|t| Line::from(format!("{retrait}{t}"))).collect(),
+    };
+    sortie.extend(corps);
+
+    if !message.reactions.is_empty() {
+        let reactions: Vec<String> = message.reactions.iter().map(|r| format!("{} {}", r.key, r.count)).collect();
+        sortie.push(Line::from(format!("{retrait}{}", reactions.join("   ")).dim()));
+    }
+    if !dans_un_fil && let Some(fil) = message.thread.as_ref().filter(|f| f.count > 0) {
+        let n = fil.count;
+        let reponses = if n > 1 { "réponses" } else { "réponse" };
+        sortie.push(Line::from(format!("{retrait}↳ {n} {reponses} dans le fil").cyan()));
+    }
+    match message.send_state.as_deref() {
+        Some("failed") => sortie.push(Line::from(format!("{retrait}Échec de l’envoi").red())),
+        Some("sending") => sortie.push(Line::from(format!("{retrait}Envoi…").dim())),
+        _ => {}
+    }
+    sortie
+}
+
+#[cfg(test)]
+mod tests {
+    use alpaga_moteur::model;
+
+    use super::*;
+
+    /// La TUI lit les messages tels que le moteur les écrit : un champ renommé
+    /// dans le modèle casse cet essai, ou sa compilation.
+    #[test]
+    fn messages_du_moteur() {
+        let envoye = model::TimelineUpdate {
+            room_id: "!salon".into(),
+            thread_root: None,
+            items: vec![model::Message {
+                id: "id1".into(),
+                event_id: Some("$evenement".into()),
+                sender: "@autre:serveur".into(),
+                sender_name: "Autre".into(),
+                sender_avatar: None,
+                ts: 1_766_000_000_000,
+                body: "Bonjour".into(),
+                html: None,
+                kind: "text",
+                attachment: None,
+                link_previews: Vec::new(),
+                own: false,
+                highlighted: true,
+                edited: true,
+                reactions: vec![model::Reaction { key: "👍".into(), count: 2, mine: true, senders: Vec::new() }],
+                thread: Some(model::ThreadInfo { count: 3, latest_ts: None, latest_sender: None }),
+                send_state: Some("failed"),
+                readers: Vec::new(),
+                readers_count: 0,
+                reply_to: Some(model::ReplyTo {
+                    event_id: "$cite".into(),
+                    sender: None,
+                    sender_name: Some("Camille".into()),
+                    excerpt: Some("La réunion".into()),
+                    state: "ready",
+                }),
+            }],
+            at_start: true,
+            read_marker: Some("id1".into()),
+            focus: None,
+        };
+        let lu: Timeline = serde_json::from_str(&serde_json::to_string(&envoye).unwrap()).unwrap();
+        assert_eq!(lu.room_id, "!salon");
+        assert!(lu.at_start);
+        assert_eq!(lu.read_marker.as_deref(), Some("id1"));
+        let m = &lu.items[0];
+        assert_eq!(
+            (m.id.as_str(), m.event_id.as_deref(), m.sender_name.as_str()),
+            ("id1", Some("$evenement"), "Autre")
+        );
+        assert_eq!((m.kind.as_str(), m.body.as_str(), m.ts), ("text", "Bonjour", 1_766_000_000_000));
+        assert!(m.highlighted && m.edited && !m.own);
+        assert_eq!(m.reactions, [Reaction { key: "👍".into(), count: 2, mine: true }]);
+        assert_eq!(m.thread, Some(Fil { count: 3 }));
+        assert_eq!(m.send_state.as_deref(), Some("failed"));
+        assert_eq!(
+            m.reply_to,
+            Some(Citation { sender_name: Some("Camille".into()), excerpt: Some("La réunion".into()) })
+        );
+    }
+
+    fn texte(lignes: &[Line]) -> Vec<String> {
+        lignes.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect()
+    }
+
+    #[test]
+    fn mise_en_lignes() {
+        let message = Message {
+            sender_name: "Camille".into(),
+            body: "Un message assez long pour être coupé".into(),
+            kind: "text".into(),
+            reactions: vec![Reaction { key: "👍".into(), count: 2, mine: false }],
+            thread: Some(Fil { count: 2 }),
+            ..Default::default()
+        };
+        let maintenant = Local::now();
+        let lignes = texte(&lignes(&message, 24, maintenant, false));
+        assert!(lignes[0].ends_with("Camille"), "{lignes:?}");
+        assert_eq!(&lignes[1..4], ["  Un message assez long", "  pour être coupé", "  👍 2"]);
+        assert_eq!(lignes[4], "  ↳ 2 réponses dans le fil");
+        // Dans le fil, pas de renvoi vers lui-même.
+        assert_eq!(texte(&lignes(&message, 24, maintenant, true)).len(), 4);
+    }
+
+    #[test]
+    fn coupure() {
+        assert_eq!(couper("a b c", 80), ["a b c"]);
+        assert_eq!(couper("deux\nlignes", 80), ["deux", "lignes"]);
+        assert_eq!(
+            couper("https://exemple.fr/un/lien/tres/long", 10),
+            ["https://ex", "emple.fr/u", "n/lien/tre", "s/long"]
+        );
+    }
+}

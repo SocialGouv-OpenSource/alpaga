@@ -11,7 +11,8 @@ use ratatui::{
 
 use crate::{
     canaux::Canal,
-    etat::{Appli, Session},
+    etat::{Appli, Session, Vue, Zone},
+    messages,
     serveurs::SERVEURS,
 };
 
@@ -52,7 +53,15 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         }
         Session::Ready { user_id, display_name, verified, .. } => {
             pret(frame, corps, appli, user_id, display_name, *verified);
-            "↑ ↓ : canal   Tab : équipe   d : se déconnecter   q : quitter"
+            match appli.zone {
+                Zone::Liste => "↑ ↓ : canal   Entrée : ouvrir   Tab : équipe   d : se déconnecter   q : quitter",
+                Zone::Canal => {
+                    "Entrée : envoyer   ↑ ↓ : choisir un message, puis Entrée : son fil   PgPréc : plus anciens   Échap : retour   Ctrl+Q : quitter"
+                }
+                Zone::Fil => {
+                    "Entrée : répondre dans le fil   ↑ ↓ : choisir   PgPréc : plus anciens   Échap : fermer le fil"
+                }
+            }
         }
     };
     frame.render_widget(Line::from(touches.dim()), aide);
@@ -137,6 +146,20 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
     let mut etat = ListState::default().with_selected(choisi);
     frame.render_stateful_widget(liste, gauche, &mut etat);
 
+    match (&appli.canal_ouvert, &appli.fil_ouvert) {
+        (Some(canal), Some(fil)) => {
+            let [gauche, droite] =
+                Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(droite);
+            panneau(frame, gauche, appli, canal, appli.zone == Zone::Canal);
+            panneau(frame, droite, appli, fil, appli.zone == Zone::Fil);
+        }
+        (Some(canal), None) => panneau(frame, droite, appli, canal, appli.zone == Zone::Canal),
+        _ => accueil(frame, droite, appli, user_id, nom, verifiee),
+    }
+}
+
+/// Aucun canal ouvert : qui est connecté, et le canal choisi.
+fn accueil(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, verifiee: bool) {
     let mut lignes = vec![Line::from(vec![
         Span::raw("Connecté : "),
         Span::raw(nom.to_owned()).bold(),
@@ -148,8 +171,7 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
     lignes.push(Line::from(""));
     match appli.canaux().into_iter().find(|c| appli.canal.as_deref() == Some(c.id.as_str())) {
         Some(canal) => {
-            lignes.push(Line::from(canal.name.clone().bold()));
-            lignes.push(Line::from("La lecture des messages arrive bientôt dans le terminal."));
+            lignes.push(Line::from(vec![Span::raw(canal.name.clone()).bold(), Span::raw("  Entrée pour l’ouvrir")]));
         }
         None => lignes.push(Line::from("Aucun canal dans cette équipe.")),
     }
@@ -157,7 +179,76 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
         lignes.push(Line::from(""));
         lignes.push(Line::from("Se déconnecter ? o : oui, autre touche : non".bold()));
     }
-    frame.render_widget(Paragraph::new(Text::from(lignes)).wrap(Wrap { trim: false }).block(cadre("Canal")), droite);
+    frame.render_widget(Paragraph::new(Text::from(lignes)).wrap(Wrap { trim: false }).block(cadre("Alpaga")), zone);
+}
+
+/// Un canal ou un fil ouvert : ses messages, du plus ancien au plus récent, et
+/// la zone de saisie. Les derniers messages restent en bas ; un message choisi
+/// au-dessus reste visible.
+fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool) {
+    let titre = match &vue.thread_root {
+        Some(_) => "Fil".to_owned(),
+        None => appli
+            .salons
+            .channels
+            .iter()
+            .find(|c| c.id == vue.room_id)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "Canal".to_owned()),
+    };
+    let mut bloc = cadre(&titre);
+    if actif {
+        bloc = bloc.border_style(Style::default().add_modifier(Modifier::BOLD));
+    }
+    let interieur = bloc.inner(zone);
+    frame.render_widget(bloc, zone);
+    let [haut, bas] = Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).areas(interieur);
+
+    let largeur = usize::from(haut.width.saturating_sub(1));
+    let maintenant = chrono::Local::now();
+    let mut lignes: Vec<Line<'static>> = vec![if vue.timeline.at_start {
+        Line::from("Début de la conversation".dim())
+    } else {
+        Line::from("PgPréc : messages plus anciens".dim())
+    }];
+    let marque = vue.timeline.read_marker.as_deref();
+    let mut debut_du_choisi = None;
+    for message in &vue.timeline.items {
+        if vue.thread_root.is_none()
+            && marque.is_some()
+            && (marque == Some(message.id.as_str()) || marque == message.event_id.as_deref())
+        {
+            lignes.push(Line::from("── Nouveaux messages ──".red()));
+        }
+        let mut les_siennes = messages::lignes(message, largeur, maintenant, vue.thread_root.is_some());
+        if vue.choisi.as_deref() == Some(message.id.as_str()) {
+            debut_du_choisi = Some(lignes.len());
+            if let Some(premiere) = les_siennes.first_mut() {
+                *premiere = premiere.clone().reversed();
+            }
+        }
+        lignes.extend(les_siennes);
+    }
+    // Le bas de la conversation, sauf si le message choisi est plus haut.
+    let hauteur = usize::from(haut.height);
+    let en_bas = lignes.len().saturating_sub(hauteur);
+    let depart = debut_du_choisi.map_or(en_bas, |debut| debut.min(en_bas));
+    let visibles: Vec<Line<'static>> = lignes.into_iter().skip(depart).take(hauteur).collect();
+    frame.render_widget(Paragraph::new(Text::from(visibles)), haut);
+
+    let consigne = if vue.thread_root.is_some() { "Répondre dans le fil" } else { "Message" };
+    let saisie = Block::default().borders(Borders::TOP).title(format!(" {consigne} "));
+    let zone_saisie = saisie.inner(bas);
+    frame.render_widget(saisie, bas);
+    if actif {
+        // La fin du brouillon, s'il dépasse la largeur.
+        let place = usize::from(zone_saisie.width.saturating_sub(1)).max(1);
+        let total = appli.brouillon.chars().count();
+        let visible: String = appli.brouillon.chars().skip(total.saturating_sub(place)).collect();
+        let colonne = u16::try_from(visible.chars().count()).unwrap_or(0);
+        frame.render_widget(Paragraph::new(visible), zone_saisie);
+        frame.set_cursor_position((zone_saisie.x + colonne, zone_saisie.y));
+    }
 }
 
 /// Un canal dans la liste : en gras s'il a du non-lu, ses mentions en rouge,
