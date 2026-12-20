@@ -1914,9 +1914,7 @@ function updateLine(update: UpdateStatus): string {
     case "available":
       return `Alpaga ${update.version} est disponible.`;
     case "installing":
-      return update.percent === null
-        ? `Installation d’Alpaga ${update.version}…`
-        : `Installation d’Alpaga ${update.version}\u00a0: ${update.percent}\u00a0%`;
+      return `Installation d’Alpaga ${update.version}…`;
     case "failed":
       return `Échec de la mise à jour\u00a0: ${update.message}`;
   }
@@ -1931,6 +1929,10 @@ function AboutUpdates() {
     <div className="about-updates">
       <p className="about-update-status" role="status">
         {updateLine(update)}
+        {/* Le pourcentage se voit, sans être annoncé à chaque pas. */}
+        {update.kind === "installing" && update.percent !== null && (
+          <span aria-hidden="true">{` ${update.percent}\u00a0%`}</span>
+        )}
       </p>
       {canInstall ? (
         <button type="button" className="btn btn-primary" onClick={() => void installUpdate()}>
