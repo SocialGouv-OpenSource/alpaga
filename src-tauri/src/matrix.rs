@@ -2628,13 +2628,28 @@ impl MatrixService {
             // de son cache, parfois limité aux réponses vues par la
             // synchronisation. Et le panneau du fil ne demande pas la suite
             // quand on remonte.
+            // Une page refusée laissait le panneau vide sans rien dire (#549) :
+            // elle est écrite au journal, et le bandeau le dit.
             let timeline = timeline.clone();
+            let this = self.clone();
             tauri::async_runtime::spawn(async move {
-                for _ in 0..THREAD_PAGES {
-                    if !matches!(timeline.paginate_backwards(50).await, Ok(false)) {
-                        break;
+                let mut pages = 0;
+                let outcome = loop {
+                    if pages == THREAD_PAGES {
+                        break "pages épuisées".to_owned();
                     }
-                }
+                    match timeline.paginate_backwards(50).await {
+                        Ok(false) => pages += 1,
+                        Ok(true) => break "racine atteinte".to_owned(),
+                        Err(e) => {
+                            tracing::warn!("fil\u{a0}: page {} refusée : {e:#}", pages + 1);
+                            this.notice(&format!("Les réponses de ce fil n’ont pas pu être chargées\u{a0}: {e}"));
+                            break format!("erreur à la page {}", pages + 1);
+                        }
+                    }
+                };
+                let events = timeline.items().await.iter().filter(|item| item.as_event().is_some()).count();
+                tracing::info!("fil ouvert : {events} événements, {pages} page(s) chargée(s), {outcome}");
             });
         } else if items.len() < 30 {
             let timeline = timeline.clone();
