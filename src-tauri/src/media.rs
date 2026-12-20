@@ -12,8 +12,17 @@
 //!   l'événement>`, qui commence par `$` (`%24`), ce qu'un nom de serveur ne
 //!   fait jamais. Le moteur ne la sert qu'après le feu vert de l'antivirus :
 //!   sa vignette, ou l'image entière avec `?full` (visionneuse).
+//!
+//! Une image qui échoue trois fois de suite n'est plus demandée au serveur
+//! pendant 30 minutes (#564) : la page garde les initiales, ou la carte du
+//! fichier. Une vignette refusée par le pare-feu de Tchap était redemandée
+//! toutes les 60 s, sans fin.
 
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
+};
 
 use tauri::{
     Manager, Runtime, UriSchemeContext, UriSchemeResponder,
@@ -31,6 +40,11 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
         return;
     };
     let target = target(request.uri().path(), request.uri().query());
+    let key = format!("{}?{}", request.uri().path(), request.uri().query().unwrap_or_default());
+    if given_up(&mut FAILURES.lock().unwrap(), &key, Instant::now()) {
+        responder.respond(empty(StatusCode::NOT_FOUND));
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         let response = match target {
             None => empty(StatusCode::BAD_REQUEST),
@@ -49,8 +63,43 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>
                 }
             },
         };
+        let mut failures = FAILURES.lock().unwrap();
+        if response.status() == StatusCode::NOT_FOUND {
+            failed(&mut failures, key, Instant::now());
+        } else {
+            failures.remove(&key);
+        }
+        drop(failures);
         responder.respond(response);
     });
+}
+
+/// Échecs d'affilée avant d'abandonner une image (#564).
+const GIVE_UP_AFTER: u32 = 3;
+/// Durée de l'abandon : un serveur rétabli resservira l'image ensuite.
+const GIVE_UP_FOR: Duration = Duration::from_secs(30 * 60);
+
+/// Images en échec : adresse demandée → échecs d'affilée et dernier échec.
+static FAILURES: LazyLock<Mutex<HashMap<String, (u32, Instant)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// L'image a échoué `GIVE_UP_AFTER` fois, la dernière il y a moins de `GIVE_UP_FOR`.
+fn given_up(failures: &mut HashMap<String, (u32, Instant)>, key: &str, now: Instant) -> bool {
+    match failures.get(key) {
+        Some(&(count, last)) if count >= GIVE_UP_AFTER => {
+            if now.duration_since(last) < GIVE_UP_FOR {
+                return true;
+            }
+            // Abandon fini : un nouvel essai, puis trois échecs de nouveau.
+            failures.remove(key);
+            false
+        }
+        _ => false,
+    }
+}
+
+fn failed(failures: &mut HashMap<String, (u32, Instant)>, key: String, now: Instant) {
+    let entry = failures.entry(key).or_insert((0, now));
+    *entry = (entry.0 + 1, now);
 }
 
 /// Image pour la page : la WebView ne la garde pas sur le disque, le cache est
@@ -139,6 +188,23 @@ fn image_type(bytes: &[u8]) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn une_image_en_echec_est_abandonnee_apres_trois_essais_pour_un_temps() {
+        let mut failures = HashMap::new();
+        let start = Instant::now();
+        let key = "/tchap.example/vignette?";
+        for i in 0..GIVE_UP_AFTER {
+            assert!(!given_up(&mut failures, key, start), "essai {}", i + 1);
+            failed(&mut failures, key.to_owned(), start);
+        }
+        assert!(given_up(&mut failures, key, start + Duration::from_secs(60)));
+        // Une autre image n'est pas touchée.
+        assert!(!given_up(&mut failures, "/tchap.example/autre?", start));
+        // Après l'abandon, un nouvel essai.
+        assert!(!given_up(&mut failures, key, start + GIVE_UP_FOR));
+        assert!(!failures.contains_key(key));
+    }
 
     fn avatar(server: &str, media_id: &str) -> Option<Target> {
         Some(Target::Avatar { server: server.to_owned(), media_id: media_id.to_owned() })

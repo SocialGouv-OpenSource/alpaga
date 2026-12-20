@@ -120,6 +120,9 @@ mod reactions_tests;
 mod receipts;
 #[cfg(test)]
 mod receipts_tests;
+// Contre un vrai Synapse (#489) : `#[ignore]`, lancés par bout-en-bout.yml.
+#[cfg(test)]
+mod reel_tests;
 #[cfg(test)]
 mod room_mention_tests;
 pub(crate) mod room_mentions;
@@ -178,6 +181,8 @@ const THREADS_FETCHED: u32 = 50;
 /// Pages de 50 messages chargées au plus à l'ouverture d'un fil : 2000
 /// réponses, bien au-delà des fils de Tchap.
 const THREAD_PAGES: usize = 40;
+/// Nouveaux essais d'une page de fil refusée, sur tout le chargement (#549).
+const THREAD_PAGE_RETRIES: usize = 3;
 
 /// Serveur d'identité de Tchap, celui du client web officiel (`config.json`) :
 /// il relie une adresse e-mail à un compte et envoie les invitations par e-mail.
@@ -263,6 +268,10 @@ pub struct MatrixService {
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
     access_rules: StdMutex<HashMap<String, Option<bool>>>,
     stop_asking_recovery: AtomicBool,
+    /// Le compte a une sauvegarde des clés sur le serveur, que cet appareil ne
+    /// sait pas ouvrir (#551) : vérifié ou non, il ne déchiffre pas l'ancien
+    /// historique. La page propose alors la clé de récupération.
+    keys_missing: AtomicBool,
     /// Une session est rangée dans le trousseau, qui n'a pas pu être lu au
     /// lancement : elle n'est ni ouverte ni effacée (voir `logged_out`).
     session_kept: AtomicBool,
@@ -333,6 +342,7 @@ impl MatrixService {
             saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
             stop_asking_recovery: AtomicBool::new(false),
+            keys_missing: AtomicBool::new(false),
             session_kept: AtomicBool::new(false),
             verified_here: AtomicBool::new(false),
             verifying: StdMutex::new(Verifying::default()),
@@ -447,6 +457,14 @@ impl MatrixService {
                 self.logged_out(None);
                 return;
             }
+            // Pas de trousseau du tout (#540) : rien à reprendre, on se reconnecte.
+            // Les bases locales restent : un trousseau qui démarre en retard
+            // rendra la sienne à la session.
+            Err(e) if storage::missing_keyring(&e) => {
+                tracing::warn!("pas de trousseau : {e:#}");
+                self.logged_out(Some(storage::NO_KEYRING.into()));
+                return;
+            }
             Err(e) => {
                 tracing::warn!("trousseau illisible : {e:#}");
                 // La session et sa base restent : elles reprendront quand l'accès sera accordé.
@@ -514,9 +532,15 @@ impl MatrixService {
             return Err(e);
         }
         let session = client.matrix_auth().session().context("session absente après la connexion")?;
-        self.app
-            .save_session(&StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id })
-            .context("enregistrement de la session dans le trousseau")?;
+        let stored = StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id };
+        match self.app.save_session(&stored) {
+            Ok(()) => {}
+            // Sans trousseau (#540), la session ne dure que le temps du lancement.
+            Err(e) if storage::missing_keyring(&e) => {
+                tracing::warn!("pas de trousseau, session gardée jusqu'à la fermeture : {e:#}");
+            }
+            Err(e) => return Err(e.context("enregistrement de la session dans le trousseau")),
+        }
         self.session_kept.store(false, Ordering::Relaxed);
         self.start(client, dir, passphrase).await
     }
@@ -739,16 +763,30 @@ impl MatrixService {
         encryption.wait_for_e2ee_initialization_tasks().await;
         let mut verification = encryption.verification_state();
         let recovery_states = encryption.recovery().state_stream();
-        pin_mut!(recovery_states);
+        let backup_states = encryption.backups().state_stream();
+        pin_mut!(recovery_states, backup_states);
         if verification.get() == VerificationState::Unknown {
             let _ = tokio::time::timeout(Duration::from_secs(10), verification.next()).await;
         }
         loop {
+            self.check_keys_missing(&client).await;
             self.apply_verification(verification.get(), encryption.recovery().state());
             tokio::select! {
                 next = verification.next() => if next.is_none() { break },
                 next = recovery_states.next() => if next.is_none() { break },
+                next = backup_states.next() => if next.is_none() { break },
             }
+        }
+    }
+
+    /// Sauvegarde des clés présente sur le serveur, mais pas ouverte ici
+    /// (#551) : session reprise d'une version qui ne la demandait pas, ou
+    /// vérifiée par un appareil qui n'a pas envoyé sa clé.
+    async fn check_keys_missing(&self, client: &Client) {
+        let backups = client.encryption().backups();
+        let missing = !backups.are_enabled().await && backups.exists_on_server().await.unwrap_or(false);
+        if self.keys_missing.swap(missing, Ordering::Relaxed) != missing {
+            tracing::info!("sauvegarde des clés {}", if missing { "absente de cet appareil" } else { "ouverte" });
         }
     }
 
@@ -776,6 +814,7 @@ impl MatrixService {
                 user_id: me.user_id,
                 display_name: me.display_name,
                 avatar: me.avatar,
+                keys_missing: self.keys_missing.load(Ordering::Relaxed),
                 verified: verification == VerificationState::Verified || self.verified_here.load(Ordering::Relaxed),
             });
         }
@@ -822,10 +861,13 @@ impl MatrixService {
                 // même si l'état de vérification met un instant à se mettre à jour.
                 self.stop_asking_recovery.store(true, Ordering::Relaxed);
                 self.verified_here.store(signed, Ordering::Relaxed);
+                // La clé ouvre aussi la sauvegarde des clés (#551).
+                self.keys_missing.store(false, Ordering::Relaxed);
                 self.set_state(SessionState::Ready {
                     user_id: me.user_id,
                     display_name: me.display_name,
                     avatar: me.avatar,
+                    keys_missing: self.keys_missing.load(Ordering::Relaxed),
                     verified: signed,
                 });
                 Ok(())
@@ -851,6 +893,7 @@ impl MatrixService {
             user_id: me.user_id,
             display_name: me.display_name,
             avatar: me.avatar,
+            keys_missing: self.keys_missing.load(Ordering::Relaxed),
             verified: false,
         });
     }
@@ -1077,6 +1120,7 @@ impl MatrixService {
                 user_id: me.user_id,
                 display_name: me.display_name,
                 avatar: me.avatar,
+                keys_missing: self.keys_missing.load(Ordering::Relaxed),
                 verified: true,
             });
         }
@@ -1161,6 +1205,7 @@ impl MatrixService {
         self.antivirus.clear();
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
+        self.keys_missing.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
         // Le journal du bureau part avec la session (#345) : il note des
         // identifiants de salons, parfois de personnes.
@@ -1291,6 +1336,7 @@ impl MatrixService {
             user_id: me.user_id,
             display_name: me.display_name,
             avatar: me.avatar,
+            keys_missing: self.keys_missing.load(Ordering::Relaxed),
             verified,
         });
     }
@@ -2360,6 +2406,22 @@ impl MatrixService {
         found
     }
 
+    /// Marque un salon comme non lu, ou le rend lu, à la main (#498) : le
+    /// drapeau `m.marked_unread` du compte, que Tchap web et Element montrent
+    /// aussi. Un accusé ne peut pas reculer : c'est le salon entier qui est
+    /// marqué, pas un message.
+    pub async fn set_marked_unread(&self, room_id: String, unread: bool) -> Result<()> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+        room.set_unread_flag(unread).await.context(if unread {
+            "impossible de marquer le canal comme non lu"
+        } else {
+            "impossible de marquer le canal comme lu"
+        })?;
+        self.rooms_refresh.notify_one();
+        Ok(())
+    }
+
     /// Adresse e-mail d'une personne, pour sa fiche (#503). Sur Tchap, l'identifiant
     /// reprend l'adresse, « @ » devenu « - » ; comme un domaine peut aussi avoir des
     /// tirets, chaque adresse possible est vérifiée auprès du serveur d'identité.
@@ -2628,13 +2690,37 @@ impl MatrixService {
             // de son cache, parfois limité aux réponses vues par la
             // synchronisation. Et le panneau du fil ne demande pas la suite
             // quand on remonte.
+            // Une page refusée laissait le panneau vide sans rien dire (#549).
+            // Le cache d'événements repris d'une ancienne version peut échouer
+            // une fois (« FOREIGN KEY constraint failed ») ; le SDK vide alors
+            // le morceau du fil, et une nouvelle demande passe. On réessaie un
+            // peu plus tard ; au-delà, l'erreur va au journal et au bandeau.
             let timeline = timeline.clone();
+            let this = self.clone();
             tauri::async_runtime::spawn(async move {
-                for _ in 0..THREAD_PAGES {
-                    if !matches!(timeline.paginate_backwards(50).await, Ok(false)) {
-                        break;
+                let mut pages = 0;
+                let mut failures = 0;
+                let outcome = loop {
+                    if pages == THREAD_PAGES {
+                        break "pages épuisées".to_owned();
                     }
-                }
+                    match timeline.paginate_backwards(50).await {
+                        Ok(false) => pages += 1,
+                        Ok(true) => break "racine atteinte".to_owned(),
+                        Err(e) if failures < THREAD_PAGE_RETRIES => {
+                            failures += 1;
+                            tracing::warn!("fil : page {} refusée, nouvel essai ({failures}) : {e:#}", pages + 1);
+                            tokio::time::sleep(Duration::from_millis(500 * failures as u64)).await;
+                        }
+                        Err(e) => {
+                            tracing::warn!("fil : page {} refusée : {e:#}", pages + 1);
+                            this.notice(&format!("Les réponses de ce fil n’ont pas pu être chargées\u{a0}: {e}"));
+                            break format!("erreur à la page {}", pages + 1);
+                        }
+                    }
+                };
+                let events = timeline.items().await.iter().filter(|item| item.as_event().is_some()).count();
+                tracing::info!("fil ouvert : {events} événements, {pages} page(s) chargée(s), {outcome}");
             });
         } else if items.len() < 30 {
             let timeline = timeline.clone();
@@ -2963,6 +3049,10 @@ impl MatrixService {
                 None => timeline.mark_as_read(ReceiptType::Read).await,
             }
             .context("accusé de lecture")?;
+            // Salon marqué non lu à la main (#498) : le SDK n'enlève le drapeau
+            // que s'il envoie un accusé, et il n'en envoie pas pour un message
+            // déjà lu.
+            room.set_unread_flag(false).await.context("drapeau «\u{a0}non lu\u{a0}» du salon")?;
             return Ok(());
         };
         // Fil : l'accusé va à son dernier événement, la modification de la
@@ -3030,6 +3120,11 @@ const THREAD_RECEIPT_TRIES: usize = 5;
 
 /// La dernière position lue (m.fully_read) avance jusqu'au dernier message.
 async fn advance_read_marker(timeline: &Timeline) {
+    // Marqué non lu à la main (#498) : la position avancerait, et le SDK
+    // enlèverait le drapeau avec elle. Elle avancera à la prochaine lecture.
+    if timeline.room().is_marked_unread() {
+        return;
+    }
     if let Err(e) = timeline.mark_as_read(ReceiptType::FullyRead).await {
         tracing::warn!("dernière position lue non enregistrée : {e:#}");
     }
@@ -3604,6 +3699,7 @@ fn map_event(
                     .map(|user| ReactionSender {
                         user_id: user.to_string(),
                         name: names.get(user.as_str()).cloned().unwrap_or_else(|| fallback_name(user.as_str())),
+                        avatar: known.avatars.get(user.as_str()).cloned(),
                     })
                     .collect(),
             })

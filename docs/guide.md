@@ -45,7 +45,7 @@ Alpaga demande un ordinateur 64 bits (x86-64), avec Ubuntu 22.04 ou une distribu
 - Sous Debian, Ubuntu et leurs dérivées : téléchargez `Alpaga-Linux-x64.deb`, puis installez-le depuis le dossier du téléchargement avec `sudo apt install ./Alpaga-Linux-x64.deb`. Alpaga rejoint la liste de vos applications.
 - Sur une autre distribution : téléchargez `Alpaga-Linux-x64.AppImage`, rendez-la exécutable (`chmod +x Alpaga-Linux-x64.AppImage`), puis lancez-la.
 
-Votre session est gardée dans le trousseau de votre bureau (« Mots de passe et clés » sous GNOME).
+Votre session est gardée dans le trousseau de votre bureau (« Mots de passe et clés » sous GNOME). Sans trousseau (bureau léger, WSL), Alpaga vous le dit à l’ouverture et vous demande de vous reconnecter à chaque lancement : installez et démarrez gnome-keyring, ou KeePassXC avec son intégration Secret Service, pour qu’il garde votre session.
 
 ### Sur Android
 
@@ -128,7 +128,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 - **Joindre un fichier.** Touchez ou cliquez le trombone de la zone de saisie, glissez des fichiers sur la conversation, ou collez une image (Ctrl V, ⌘ V sur Mac). Chaque fichier s’affiche au-dessus de la zone de saisie, avec un bouton pour le retirer, et part quand vous envoyez le message. Un fichier peut faire 20 Mio au plus. Une photo part sans sa position ni le nom de l’appareil qui l’a prise.
 - **Recevoir une image ou un fichier.** L’antivirus de Tchap l’analyse d’abord : « Analyse antivirus… » s’affiche en attendant sa réponse. Ensuite, une image s’affiche dans le message, et un fichier apparaît en carte, avec son nom, son type et sa taille. Un fichier refusé par l’antivirus apparaît en rouge, sans aperçu : Alpaga ne le télécharge jamais. Cliquez une image pour l’ouvrir en grand et la copier ; « Télécharger » enregistre une pièce jointe dans votre dossier Téléchargements.
 
-**Nouveaux messages.** Un canal qui a des messages non lus s’affiche en gras, avec leur nombre dans une pastille grise ; les canaux déjà lus passent en gris. Une pastille rouge passe avant la grise : elle compte les messages qui vous mentionnent et, pour une conversation privée, à deux ou à plusieurs, tous ses messages non lus. Un canal réglé sur « Tous les messages » garde la pastille grise : le rouge est pour les mentions. Une conversation privée marquée non lue depuis une autre application, sans nouveau message, montre un point, sans nombre. Dans la colonne des équipes, la pastille rouge d’une équipe donne le total des mentions de ses canaux. Dans le canal, une ligne « Nouveaux messages » marque l’endroit où reprendre la lecture. Si d’autres messages arrivent pendant que vous lisez plus haut, le bouton « ↓ nouveaux messages » vous ramène en bas.
+**Nouveaux messages.** Un canal qui a des messages non lus s’affiche en gras, avec leur nombre dans une pastille grise ; les canaux déjà lus passent en gris. Une pastille rouge passe avant la grise : elle compte les messages qui vous mentionnent et, pour une conversation privée, à deux ou à plusieurs, tous ses messages non lus. Un canal réglé sur « Tous les messages » garde la pastille grise : le rouge est pour les mentions. Une conversation privée marquée non lue depuis une autre application, sans nouveau message, montre un point, sans nombre. Pour ne pas oublier un canal, faites un clic droit sur son nom puis « Marquer comme non lu » : il reste en gras jusqu’à ce que vous y reveniez, ou que vous choisissiez « Marquer comme lu ». Tchap web voit la même marque. Dans la colonne des équipes, la pastille rouge d’une équipe donne le total des mentions de ses canaux. Dans le canal, une ligne « Nouveaux messages » marque l’endroit où reprendre la lecture. Si d’autres messages arrivent pendant que vous lisez plus haut, le bouton « ↓ nouveaux messages » vous ramène en bas.
 
 ## Fils de discussion
 
@@ -148,7 +148,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 
 - Pour écrire à quelqu’un, cliquez sur « Nouveau message », dans la section Messages directs, et cherchez la personne dans l’annuaire de Tchap.
 - Si vous avez déjà une conversation avec elle, cette conversation s’ouvre. Sinon, elle n’est créée qu’à votre premier message.
-- Sur l’ordinateur, cliquez sur le nom ou la photo de l’auteur d’un message : sa fiche s’ouvre, avec son adresse e-mail à copier et un bouton « Envoyer un message ».
+- Cliquez sur le nom ou la photo de l’auteur d’un message (au téléphone, touchez-les) : sa fiche s’ouvre, avec son adresse e-mail à copier et un bouton « Envoyer un message ».
 
 ## Canaux
 
@@ -186,6 +186,8 @@ Dans cette fenêtre, « Ignorer les mentions de tout le canal (@room) » fait d�
 - une pastille s’affiche sur son icône ;
 - son icône reste dans la barre des menus (Mac) ou près de l’horloge (Windows) ;
 - s’il n’y a que des messages ordinaires non lus, sans mention, la pastille montre un point (« • » dans le Dock, point sur le bouton de la barre des tâches, alpaga à point dans la barre des menus). Pour ne compter que les mentions et les messages privés, choisissez « Mentions et messages privés seulement » dans « Notifications ».
+
+Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre compte, Ctrl+Q sous Windows et Linux, ⌘Q sur Mac, ou le clic droit sur son icône près de l’horloge.
 
 **Sur iPhone**, l’icône d’Alpaga porte le nombre de messages qui vous attendent : ceux qui vous mentionnent, et les messages privés non lus. Ce nombre se met à jour quand Alpaga est ouvert, ou quand iOS le réveille en arrière-plan ; il demande d’avoir autorisé les notifications.
 

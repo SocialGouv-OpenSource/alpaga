@@ -1,0 +1,117 @@
+// « Marquer comme non lu » (#498) : un canal marqué non lu pendant qu'on y est ne redevient
+// pas lu tout seul (message qui arrive, retour sur la fenêtre). En sortir puis y revenir le lit.
+// Ici, un faux moteur note les appels du store.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Backend, BackendEvents, Channel } from "./types";
+
+const ROOM = "!canal:exemple.org";
+const OTHER = "!autre:exemple.org";
+
+let events: BackendEvents | null = null;
+let channels: Channel[] = [];
+/** Appels du store au moteur : « lu » ou « non lu », avec le salon. */
+const calls: string[] = [];
+
+vi.mock("./demo", () => ({
+  createDemoBackend: (): Backend =>
+    new Proxy(
+      {
+        mode: "demo",
+        on: async (next: BackendEvents) => {
+          events = next;
+          return () => {};
+        },
+        sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
+        roomsSnapshot: async () => ({ teams: [], channels, sections: [], sectionOrder: [] }),
+        threadsParticipated: async () => ({ items: [], loading: false }),
+        savedMessages: async () => [],
+        markRead: async (roomId: string, threadRoot?: string | null) => {
+          if (!threadRoot) calls.push(`lu ${roomId}`);
+        },
+        setMarkedUnread: async (roomId: string, unread: boolean) => {
+          calls.push(`${unread ? "non lu" : "lu"} ${roomId}`);
+        },
+      } as Record<string, unknown>,
+      { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
+    ) as unknown as Backend,
+}));
+
+const { enterDemo, getState, markCurrentRead, openChannel, setChannelUnread } = await import("./store");
+
+const channel = (id: string, over: Partial<Channel> = {}): Channel => ({
+  id,
+  teamIds: [],
+  name: id,
+  avatar: null,
+  kind: "team",
+  peer: null,
+  external: null,
+  encrypted: true,
+  topic: "",
+  memberCount: 2,
+  unread: false,
+  mentions: 0,
+  unreadThreads: [],
+  favourite: false,
+  lowPriority: false,
+  notify: null,
+  invited: false,
+  order: 0,
+  section: null,
+  aliases: [],
+  ...over,
+});
+
+/** Le moteur renvoie la liste des salons, `ROOM` marqué non lu ou non. */
+const rooms = (unread: boolean) =>
+  events?.rooms({ teams: [], channels: [channel(ROOM, { unread }), channel(OTHER)], sections: [], sectionOrder: [] });
+
+describe("marquer un canal comme non lu (#498)", () => {
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("document", { hasFocus: () => true });
+    channels = [channel(ROOM), channel(OTHER)];
+    calls.length = 0;
+    const started = enterDemo();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await started;
+    await openChannel(ROOM);
+    calls.length = 0;
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("le canal ouvert, marqué non lu, le reste tant qu'on y est", async () => {
+    await setChannelUnread(ROOM, true);
+    expect(calls).toEqual([`non lu ${ROOM}`]);
+    expect(getState().channels.find((c) => c.id === ROOM)?.unread).toBe(true);
+
+    // Le moteur confirme ; un message arrive, la fenêtre reprend le focus : rien n'est lu.
+    rooms(true);
+    markCurrentRead();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toEqual([`non lu ${ROOM}`]);
+  });
+
+  it("en sortir puis y revenir le lit", async () => {
+    await setChannelUnread(ROOM, true);
+    rooms(true);
+    await openChannel(OTHER);
+    await openChannel(ROOM);
+    expect(calls).toEqual([`non lu ${ROOM}`, `lu ${ROOM}`]);
+  });
+
+  it("« Marquer comme lu » le lit tout de suite et lève la garde", async () => {
+    await setChannelUnread(ROOM, true);
+    rooms(true);
+    await setChannelUnread(ROOM, false);
+    expect(calls).toEqual([`non lu ${ROOM}`, `lu ${ROOM}`]);
+    expect(getState().channels.find((c) => c.id === ROOM)?.unread).toBe(false);
+  });
+});

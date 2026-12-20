@@ -21,6 +21,7 @@ import {
   IconUserPlus,
   IconUsers,
 } from "../components/icons";
+import { PersonDetails, usePersonEmail, type PersonRef } from "../components/PersonCard";
 import { Avatar, channelName } from "../components/ui";
 import { knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
@@ -259,7 +260,7 @@ function ReactionsSheet({ sheet }: { sheet: Extract<Sheet, { kind: "reactions" }
       <ul className="m-sheet-people" aria-label={reactorsText(r, me)}>
         {others.map((p) => (
           <li key={p.userId} className="m-sheet-person">
-            <Avatar id={p.userId} name={p.name} size={32} />
+            <Avatar id={p.userId} name={p.name} size={32} avatar={p.avatar} />
             <span className="ellipsis">{p.name}</span>
           </li>
         ))}
@@ -525,6 +526,17 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   );
 }
 
+/** Fiche d’une personne (#531) : le contenu de celle du bureau, dans la feuille. */
+function PersonSheet({ person }: { person: PersonRef }) {
+  const email = usePersonEmail(person.userId);
+  const titleId = useId();
+  return (
+    <div className="person-card m-person">
+      <PersonDetails person={person} email={email} titleId={titleId} onWrite={closeSheet} />
+    </div>
+  );
+}
+
 function TeamSheet({ teamId }: { teamId: string }) {
   const team = useStore((s) => s.teams.find((t) => t.id === teamId));
   if (!team) return null;
@@ -551,6 +563,7 @@ const SHEET_LABEL: Record<Sheet["kind"], string> = {
   channel: "Options du canal",
   team: "Options de l’équipe",
   link: "Adresse du lien",
+  person: "Fiche de la personne",
 };
 
 /** Feuille ouverte : fenêtre modale, comme sur le bureau (focus gardé, Échap la ferme). */
@@ -589,8 +602,9 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
           ))}
         {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
         {sheet.kind === "link" && <LinkSheet href={sheet.href} text={sheet.text} />}
+        {sheet.kind === "person" && <PersonSheet person={sheet} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
-          {sheet.kind === "reactions" || notifications ? "Fermer" : "Annuler"}
+          {sheet.kind === "reactions" || sheet.kind === "person" || notifications ? "Fermer" : "Annuler"}
         </button>
       </div>
     </div>

@@ -219,6 +219,8 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563) : un bandeau le dit. */
+  syncDown: boolean;
   /** Phrase dite aux lecteurs d’écran sans rien afficher : voir `announce`. */
   spoken: string | null;
   /** Panneau de recherche du bureau, et onglet Rechercher du téléphone. */
@@ -380,6 +382,7 @@ let state: State = {
   verification: null,
   membersVersion: 0,
   toast: null,
+  syncDown: false,
   spoken: null,
   search: NO_FILTERS,
   searchAsked: 0,
@@ -649,7 +652,7 @@ function resetThreads() {
 export function onSession(session: SessionState) {
   setState((s) => ({
     session,
-    showRecovery: session.kind === "ready" && !session.verified ? s.showRecovery : false,
+    showRecovery: session.kind === "ready" && (!session.verified || session.keysMissing) ? s.showRecovery : false,
     verification:
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
@@ -741,9 +744,28 @@ function onRooms(update: RoomsUpdate) {
   ensureSelection();
 }
 
+/**
+ * Canal marqué non lu à la main (#498) pendant qu’on y est : il ne redevient pas lu tout seul
+ * (message qui arrive, retour sur la fenêtre). En sortir lève la garde ; y revenir le lit.
+ */
+let heldUnread: string | null = null;
+
+/** « Marquer comme non lu » ou « Marquer comme lu », depuis le menu d’un canal (#498). */
+export async function setChannelUnread(roomId: string, unread: boolean) {
+  if (unread) heldUnread = roomId;
+  else if (heldUnread === roomId) heldUnread = null;
+  setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? { ...c, unread } : c)) }));
+  try {
+    await (unread ? backend.setMarkedUnread(roomId, true) : backend.markRead(roomId));
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
 const markTimers = new Map<string, number>();
 /** Accusé de lecture du canal (`threadRoot` nul) ou d'un de ses fils. */
 function markReadSoon(roomId: string, threadRoot: string | null = null) {
+  if (!threadRoot && roomId === heldUnread) return;
   const key = tlKey(roomId, threadRoot);
   window.clearTimeout(markTimers.get(key));
   markTimers.set(
@@ -850,7 +872,23 @@ async function bind() {
     savedMessages: onSavedMessages,
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
+    syncStatus: onSyncStatus,
   });
+}
+
+/** Une coupure plus courte ne fait pas de bandeau : la synchronisation repart seule. */
+export const SYNC_DOWN_DELAY = 15_000;
+let syncDownTimer: number | undefined;
+
+/** La synchronisation marche, ou tombe (#563) : le bandeau vient après `SYNC_DOWN_DELAY`. */
+export function onSyncStatus(online: boolean) {
+  window.clearTimeout(syncDownTimer);
+  syncDownTimer = undefined;
+  if (online) {
+    if (state.syncDown) setState({ syncDown: false });
+    return;
+  }
+  syncDownTimer = window.setTimeout(() => setState({ syncDown: true }), SYNC_DOWN_DELAY);
 }
 
 /** Clic sur une notification : le canal s’ouvre, dès qu’il est connu. */
@@ -974,6 +1012,9 @@ export function cancelVerification() {
   if (running) void backend.verificationCancel().catch(() => {});
 }
 
+/** « Quitter Alpaga » (#557), depuis le menu du compte ou Ctrl+Q sous Windows et Linux. */
+export const quitApp = () => void backend.quit().catch(() => {});
+
 export async function logout() {
   if (state.mode === "demo") {
     if (isTauri()) {
@@ -1013,6 +1054,7 @@ export async function openChannel(roomId: string, byUser = false) {
   const channel = s.channels.find((c) => c.id === roomId);
   const teamId = channel && !inTeam(channel, s.teamId) ? (channel.teamIds[0] ?? OTHER_TEAM) : s.teamId;
   const previous = s.channelId;
+  if (heldUnread !== roomId) heldUnread = null;
   const staleThread = s.rhs?.kind === "thread" && s.rhs.roomId !== roomId ? s.rhs : null;
   if (staleThread) void backend.timelineClose(staleThread.roomId, staleThread.rootId).catch(() => {});
   setState((st) => ({
@@ -1040,7 +1082,7 @@ export async function openChannel(roomId: string, byUser = false) {
     setTimeline(key, { loading: false, error: errorText(e) });
   }
   void loadRights(roomId);
-  if (channel.unread || channel.mentions) void backend.markRead(roomId).catch(() => {});
+  if ((channel.unread || channel.mentions) && roomId !== heldUnread) void backend.markRead(roomId).catch(() => {});
 }
 
 export async function openThread(roomId: string, rootId: string) {

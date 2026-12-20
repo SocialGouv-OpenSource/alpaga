@@ -773,6 +773,8 @@ export function createDemoBackend(): Backend {
       });
     },
     verificationCancel: async () => stopVerify(),
+    // Un onglet de navigateur ne se ferme pas d'ici.
+    quit: async () => {},
     logout: async () => {
       session = { kind: "loggedOut", error: null };
       later(() => handlers?.session(session));
@@ -983,6 +985,13 @@ export function createDemoBackend(): Backend {
       if (index >= 0) {
         channels.push({ ...browseOnly[index], memberCount: browseOnly[index].memberCount + 1 });
         browseOnly.splice(index, 1);
+        later(emitRooms);
+      }
+    },
+    setMarkedUnread: async (roomId, unread) => {
+      const target = channels.find((c) => c.id === roomId);
+      if (target) {
+        target.unread = unread;
         later(emitRooms);
       }
     },

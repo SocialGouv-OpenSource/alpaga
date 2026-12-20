@@ -58,6 +58,7 @@ export function createTauriBackend(): Backend {
     verificationMismatch: () => invoke("verification_mismatch"),
     verificationCancel: () => invoke("verification_cancel"),
     logout: () => invoke("logout"),
+    quit: () => invoke("quit"),
     timelineOpen: (roomId, threadRoot) => invoke("timeline_open", { roomId, threadRoot }),
     timelineClose: (roomId, threadRoot) => invoke("timeline_close", { roomId, threadRoot }),
     timelinePaginate: (roomId, threadRoot) => invoke<boolean>("timeline_paginate", { roomId, threadRoot }),
@@ -78,6 +79,7 @@ export function createTauriBackend(): Backend {
     markRead: (roomId, threadRoot) => invoke("mark_read", { roomId, threadRoot: threadRoot ?? null }),
     browse: (spaceId) => invoke<BrowseItem[]>("browse", { spaceId }),
     join: (roomId, via) => invoke("join", { roomId, via }),
+    setMarkedUnread: (roomId, unread) => invoke("set_marked_unread", { roomId, unread }),
     leave: (roomId) => invoke("leave", { roomId }),
     createChannel: (input) => invoke<string>("create_channel", { input }),
     directRoom: (userId) => invoke<string | null>("direct_room", { userId }),
@@ -125,6 +127,7 @@ export function createTauriBackend(): Backend {
         listen<SavedMessage[]>("saved-messages", (e) => handlers.savedMessages(e.payload)),
         listen<string>("notice", (e) => handlers.notice(e.payload)),
         listen<UploadProgress>("upload-progress", (e) => handlers.uploadProgress(e.payload)),
+        listen<boolean>("sync-status", (e) => handlers.syncStatus(e.payload)),
       ]);
       return () => unlisten.forEach((stop) => stop());
     },

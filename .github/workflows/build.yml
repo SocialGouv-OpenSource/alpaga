@@ -84,6 +84,22 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/*.exe
 
+      # Le fabricant que l'installateur affiche (#544) : sans `bundle.publisher`, Tauri le tire
+      # de l'identifiant (« gouv »).
+      - name: Vérifier le fabricant du MSI
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1).FullName
+          $attendu = (Get-Content src-tauri/tauri.conf.json -Raw -Encoding UTF8 | ConvertFrom-Json).bundle.publisher
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $base = $installer.GetType().InvokeMember("OpenDatabase", "InvokeMethod", $null, $installer, @($msi, 0))
+          $vue = $base.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $base, "SELECT Value FROM Property WHERE Property='Manufacturer'")
+          $vue.GetType().InvokeMember("Execute", "InvokeMethod", $null, $vue, $null)
+          $ligne = $vue.GetType().InvokeMember("Fetch", "InvokeMethod", $null, $vue, $null)
+          $fabricant = $ligne.GetType().InvokeMember("StringData", "GetProperty", $null, $ligne, 1)
+          Write-Host "Fabricant du MSI : $fabricant"
+          if ($fabricant -ne $attendu) { throw "Fabricant du MSI : $fabricant, attendu : $attendu" }
+
   macos:
     if: github.event_name == 'push' || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes'
     runs-on: macos-latest

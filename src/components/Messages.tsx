@@ -1,7 +1,7 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { arrivedBelow, lastSeen } from "../lib/arrived";
+import { arrivedBelow, lastSeen, type Seen } from "../lib/arrived";
 import { captionOf } from "../lib/attachments";
 import {
   formatDay,
@@ -81,7 +81,8 @@ const cards = (links: MessageLink[]) => <LinkCards links={links} />;
 const PINNABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
 
 function MessageContent({ m }: { m: Message }) {
-  const verified = useStore((s) => s.session.kind !== "ready" || s.session.verified);
+  // Vérifiée et avec la sauvegarde des clés (#551) : la clé de récupération n'apporterait rien.
+  const verified = useStore((s) => s.session.kind !== "ready" || (s.session.verified && !s.session.keysMissing));
   switch (m.kind) {
     case "utd":
       return (
@@ -297,7 +298,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   const canAct = !!m.eventId && m.kind !== "redacted";
   const editingThis = useStore((s) => !!m.eventId && s.editing[tlKey(roomId, threadRoot)]?.eventId === m.eventId);
   const menu = useMenu();
-  // Fiche de l’auteur (#503) : au bureau, son nom et son avatar l’ouvrent.
+  // Fiche de l’auteur (#503, #531) : son nom et son avatar l’ouvrent.
   const author = usePersonCard({ userId: m.sender, name: m.senderName, avatar: m.senderAvatar });
   /** Sélecteur d’emoji ouvert pour réagir (#299) : la barre reste visible, comme pour le menu. */
   const [picking, setPicking] = useState(false);
@@ -363,8 +364,6 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
       <div className="msg-gutter" style={{ width: avatarSize }}>
         {grouped ? (
           <MessageTime id={`${id}-when`} ts={m.ts} />
-        ) : IS_MOBILE ? (
-          <Avatar id={m.sender} name={m.senderName} size={avatarSize} avatar={m.senderAvatar} />
         ) : (
           // Doublon du nom pour la souris : hors du clavier et des lecteurs d’écran.
           <button type="button" className="person-avatar" tabIndex={-1} aria-hidden="true" {...author.trigger}>
@@ -381,13 +380,9 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         )}
         {!grouped && (
           <div className="msg-meta" id={`${id}-meta`}>
-            {IS_MOBILE ? (
-              <span className="msg-name">{m.senderName}</span>
-            ) : (
-              <button type="button" ref={author.nameRef} className="msg-name person-name" {...author.trigger}>
-                {m.senderName}
-              </button>
-            )}
+            <button type="button" ref={author.nameRef} className="msg-name person-name" {...author.trigger}>
+              {m.senderName}
+            </button>
             <MessageTime className="msg-time" ts={m.ts} />
             {m.edited && <span className="msg-time">(modifié)</span>}
             {pinned && (
@@ -661,7 +656,7 @@ export function FollowScroller({
  * arrive juste avant que le défilement ne soit pris en compte compte quand même.
  */
 export function useArrivedBelow(items: Message[]) {
-  const [since, setSince] = useState<number | null>(null);
+  const [since, setSince] = useState<Seen | null>(null);
   const latest = useRef(items);
   latest.current = items;
   const seen = useRef(lastSeen(items));
