@@ -406,6 +406,32 @@ export function buildSections(channels: Channel[], teamId: string, sections: Sec
   ].filter((section) => section.items.length > 0 || section.add || section.custom);
 }
 
+/**
+ * Canal précédent ou suivant de la liste affichée (#648), comme ⌥↑ / ⌥↓ dans Mattermost ;
+ * `unreadOnly` : le non-lu précédent ou suivant (⌥⇧). Mêmes lignes qu’à l’écran : une
+ * section repliée n’y garde que ses non-lus et le canal ouvert. On boucle aux deux bouts.
+ * Rend faux s’il n’y a nulle part où aller.
+ */
+export function stepChannel(step: 1 | -1, unreadOnly: boolean): boolean {
+  const s = getState();
+  const rows = buildSections(s.channels, s.teamId, s.sections, sectionOrderOf(s), s.teams).flatMap((section) =>
+    s.collapsed[section.id]
+      ? section.items.filter((c) => c.id === s.channelId || c.unread || c.mentions || c.invited)
+      : section.items,
+  );
+  const n = rows.length;
+  const here = s.view === "channel" ? rows.findIndex((c) => c.id === s.channelId) : -1;
+  const start = here >= 0 ? here : step > 0 ? -1 : n;
+  for (let k = 1; k <= n; k++) {
+    const next = rows[(((start + step * k) % n) + n) % n];
+    if (next.id === s.channelId && s.view === "channel") continue;
+    if (unreadOnly && (next.invited || !(next.unread || next.mentions > 0))) continue;
+    void openChannel(next.id, true);
+    return true;
+  }
+  return false;
+}
+
 /** Menu « … » d’un canal, ou clic droit : où le ranger. */
 interface RowMenu {
   channelId: string;
