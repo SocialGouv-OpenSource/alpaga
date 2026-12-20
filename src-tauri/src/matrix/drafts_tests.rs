@@ -61,21 +61,46 @@ async fn le_brouillon_est_chiffre_dans_la_base() {
     bench.service.clone().draft_save(ROOM.to_owned(), None, Some(draft(text, None))).await.unwrap();
     assert_eq!(bench.service.clone().draft_load(ROOM.to_owned(), None).await.unwrap(), Some(draft(text, None)));
 
-    // Aucun fichier de la base, journal compris, ne contient le texte en clair.
+    // Aucun fichier de la base, journal et index de recherche compris, ne
+    // contient le texte en clair. L'index (#677) écrit et retire des fichiers
+    // temporaires à tout moment, SQLite ses journaux : un fichier disparu
+    // entre la liste et sa lecture n'avait plus rien à montrer (#722). Les
+    // bases SQLite elles-mêmes doivent avoir été lues.
     let store_dir = bench.service.active.lock().await.as_ref().unwrap().store_dir.clone();
     let files = files_in(&store_dir);
     assert!(!files.is_empty(), "base vide : {store_dir:?}");
+    let mut sqlite_read = 0;
     for file in files {
-        let bytes = fs::read(&file).unwrap();
+        let bytes = match fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => panic!("{file:?} illisible : {e}"),
+        };
+        if is_sqlite(&file) {
+            sqlite_read += 1;
+        }
         assert!(!bytes.windows(text.len()).any(|part| part == text.as_bytes()), "texte en clair dans {file:?}");
     }
+    assert!(sqlite_read > 0, "aucune base SQLite lue dans {store_dir:?}");
 }
 
-/// Fichiers du dossier, sous-dossiers compris.
+/// Une base SQLite du SDK (`matrix-sdk-state.sqlite3`…), sans ses journaux.
+fn is_sqlite(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(".sqlite3"))
+}
+
+/// Fichiers du dossier, sous-dossiers compris. Un sous-dossier ou une entrée
+/// disparus pendant la lecture (fichiers temporaires de l'index) sont passés.
 fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return found,
+        Err(e) => panic!("{dir:?} illisible : {e}"),
+    };
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
         if path.is_dir() {
             found.extend(files_in(&path));
         } else {
