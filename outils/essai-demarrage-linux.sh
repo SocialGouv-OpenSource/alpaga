@@ -9,7 +9,8 @@
 # Sortie : journal de l'app, captures et adresses reçues, dans le dossier de sortie.
 set -uo pipefail
 
-APPIMAGE=$(realpath "${1:?il faut une AppImage}")
+[ -n "${1:-}" ] && [ -f "$1" ] || { echo "il faut une AppImage existante : [${1:-}]" >&2; find . -maxdepth 3 | head -30 >&2; exit 2; }
+APPIMAGE=$(realpath "$1")
 SORTIE=$(mkdir -p "${2:-essai-demarrage}" && realpath "${2:-essai-demarrage}")
 mkdir -p "$SORTIE/bin"
 HOME_ESSAI=$(mktemp -d)
@@ -22,21 +23,25 @@ FAUX
 chmod +x "$SORTIE/bin/xdg-open"
 : > "$SORTIE/adresses.txt"
 
+echo "AppImage : [$APPIMAGE]"; ls -la "$APPIMAGE"
 chmod +x "$APPIMAGE"
 export DISPLAY=:99
 Xvfb :99 -screen 0 1280x900x24 >"$SORTIE/xvfb.log" 2>&1 &
 XVFB=$!
 sleep 2
 
-cleanup() { kill "$APP" "$XVFB" 2>/dev/null; wait 2>/dev/null; }
+cleanup() { kill "$APP" "$XVFB" "${DBUS_SESSION_BUS_PID:-}" 2>/dev/null; wait 2>/dev/null; }
 trap cleanup EXIT
 capture() { import -window root "$SORTIE/$1.png" 2>/dev/null || true; }
 echec() { echo "ÉCHEC : $*"; capture echec; echo "--- fin du journal de l'app"; tail -n 40 "$SORTIE/app.log"; exit 1; }
 
+# Un bus de session, pour le trousseau et les notifications.
+eval "$(dbus-launch --sh-syntax)"
+
 # FUSE n'existe pas sur les runners : l'AppImage s'extrait seule. Pas de GPU : rendu logiciel.
 HOME="$HOME_ESSAI" PATH="$SORTIE/bin:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 \
   WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 \
-  RUST_LOG=info NO_AT_BRIDGE=1 dbus-run-session -- "$APPIMAGE" >"$SORTIE/app.log" 2>&1 &
+  RUST_LOG=info NO_AT_BRIDGE=1 "$APPIMAGE" >"$SORTIE/app.log" 2>&1 &
 APP=$!
 
 echo "1. L'app ouvre une fenêtre"

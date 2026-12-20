@@ -14,10 +14,22 @@ export type SessionState =
    * l’interface garde pour elle n’est effacé.
    */
   | { kind: "loggedOut"; error?: string | null; kept?: boolean }
-  | { kind: "loggingIn"; homeserver: string }
+  /** `url` : la page de connexion, dès qu’elle est connue, à copier si le navigateur ne s’ouvre pas (#501). */
+  | { kind: "loggingIn"; homeserver: string; url?: string | null }
   | { kind: "syncing"; userId: string }
   | { kind: "needsRecovery"; userId: string; error?: string | null }
-  | { kind: "ready"; userId: string; displayName: string; avatar: string | null; verified: boolean };
+  /**
+   * `keysMissing` : le compte a une sauvegarde des clés que cet appareil ne sait pas ouvrir (#551) ;
+   * même vérifié, il ne déchiffre pas l’ancien historique sans la clé de récupération.
+   */
+  | {
+      kind: "ready";
+      userId: string;
+      displayName: string;
+      avatar: string | null;
+      verified: boolean;
+      keysMissing?: boolean;
+    };
 
 export interface Team {
   id: string;
@@ -500,6 +512,8 @@ export interface Backend {
   members(roomId: string): Promise<Members>;
   /** Annuaire Tchap (par nom) ou recherche par adresse e-mail. */
   searchPeople(term: string): Promise<Person[]>;
+  /** Adresse e-mail d'une personne, vérifiée par le serveur d'identité de Tchap ; null si inconnue (#503). */
+  personEmail(userId: string): Promise<string | null>;
   invite(roomId: string, person: Person): Promise<void>;
   /** Ouvre le canal aux externes : définitif. */
   openToExternals(roomId: string): Promise<void>;

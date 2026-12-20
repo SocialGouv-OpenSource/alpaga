@@ -12,14 +12,18 @@ pub enum SessionState {
     /// rangée dans le trousseau, illisible pour l'instant (accès refusé). Elle
     /// reprendra au lancement suivant : l'interface garde ce qu'elle a pour elle.
     LoggedOut { error: Option<String>, kept: bool },
-    /// Connexion en cours dans le navigateur.
-    LoggingIn { homeserver: String },
+    /// Connexion en cours dans le navigateur. `url` : la page de connexion, dès
+    /// qu'elle est connue. L'écran d'attente propose de la copier, pour le cas
+    /// où le navigateur ne s'ouvre pas (#501).
+    LoggingIn { homeserver: String, url: Option<String> },
     /// Connecté, première synchronisation en cours.
     Syncing { user_id: String },
     /// Cette session doit être déverrouillée avec la clé de récupération.
     NeedsRecovery { user_id: String, error: Option<String> },
     /// Prêt.
-    Ready { user_id: String, display_name: String, avatar: Option<String>, verified: bool },
+    /// `keys_missing` : le compte a une sauvegarde des clés que cet appareil
+    /// ne sait pas ouvrir (#551) ; la clé de récupération y donne accès.
+    Ready { user_id: String, display_name: String, avatar: Option<String>, verified: bool, keys_missing: bool },
 }
 
 /// Un emoji de la comparaison, lors de la vérification depuis un autre appareil.

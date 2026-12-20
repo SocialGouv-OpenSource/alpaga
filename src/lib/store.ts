@@ -649,7 +649,7 @@ function resetThreads() {
 export function onSession(session: SessionState) {
   setState((s) => ({
     session,
-    showRecovery: session.kind === "ready" && !session.verified ? s.showRecovery : false,
+    showRecovery: session.kind === "ready" && (!session.verified || session.keysMissing) ? s.showRecovery : false,
     verification:
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
@@ -2229,6 +2229,20 @@ export async function messagePerson(person: Person) {
     // Le panneau d’un canal (fil, membres) ne concerne pas ce brouillon.
     rhs: rhs?.kind === "thread" || rhs?.kind === "members" ? null : rhs,
   });
+}
+
+/** Adresses e-mail déjà demandées, pour la fiche d’une personne (#503). */
+const emails = new Map<string, Promise<string | null>>();
+
+/** Adresse e-mail d’une personne, demandée une fois par session ; un échec se redemande. */
+export function personEmail(userId: string): Promise<string | null> {
+  let found = emails.get(userId);
+  if (!found) {
+    found = backend.personEmail(userId);
+    found.catch(() => emails.delete(userId));
+    emails.set(userId, found);
+  }
+  return found;
 }
 
 /** Premier message : crée la conversation (ou retrouve celle qui existe), puis l’ouvre. */

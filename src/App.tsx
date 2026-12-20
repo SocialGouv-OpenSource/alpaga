@@ -78,7 +78,7 @@ export default function App() {
     case "loggedOut":
       return <LoginScreen error={session.error} />;
     case "loggingIn":
-      return <WaitingBrowser homeserver={session.homeserver} />;
+      return <WaitingBrowser homeserver={session.homeserver} url={session.url} />;
     case "syncing":
       return <LoadingScreen text="Synchronisation de vos salons…" />;
     case "needsRecovery":

@@ -263,6 +263,10 @@ pub struct MatrixService {
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
     access_rules: StdMutex<HashMap<String, Option<bool>>>,
     stop_asking_recovery: AtomicBool,
+    /// Le compte a une sauvegarde des clés sur le serveur, que cet appareil ne
+    /// sait pas ouvrir (#551) : vérifié ou non, il ne déchiffre pas l'ancien
+    /// historique. La page propose alors la clé de récupération.
+    keys_missing: AtomicBool,
     /// Une session est rangée dans le trousseau, qui n'a pas pu être lu au
     /// lancement : elle n'est ni ouverte ni effacée (voir `logged_out`).
     session_kept: AtomicBool,
@@ -333,6 +337,7 @@ impl MatrixService {
             saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
             stop_asking_recovery: AtomicBool::new(false),
+            keys_missing: AtomicBool::new(false),
             session_kept: AtomicBool::new(false),
             verified_here: AtomicBool::new(false),
             verifying: StdMutex::new(Verifying::default()),
@@ -489,7 +494,7 @@ impl MatrixService {
         if self.active.lock().await.is_some() {
             return Err(anyhow!("Une session est déjà ouverte."));
         }
-        self.set_state(SessionState::LoggingIn { homeserver: homeserver.clone() });
+        self.set_state(SessionState::LoggingIn { homeserver: homeserver.clone(), url: None });
         let cancel = Arc::new(Notify::new());
         *self.login_cancel.lock().unwrap() = Some(cancel.clone());
         let result = self.clone().login_inner(homeserver, cancel).await;
@@ -506,7 +511,7 @@ impl MatrixService {
         let passphrase = storage::random_hex(32)?;
         let dir = self.stores_root()?.join(&store_id);
         let client = Self::build_client(&homeserver, &dir, &passphrase).await?;
-        let outcome = self.sso_login(&client, &cancel).await;
+        let outcome = self.sso_login(&client, &homeserver, &cancel).await;
         *self.sso_wait.lock().unwrap() = None;
         if let Err(e) = outcome {
             drop(client);
@@ -521,14 +526,19 @@ impl MatrixService {
         self.start(client, dir, passphrase).await
     }
 
-    async fn sso_login(&self, client: &Client, cancel: &Notify) -> Result<()> {
+    async fn sso_login(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<()> {
         let state = storage::random_hex(16)?;
         let redirect = format!("{URL_SCHEME}://sso?state={state}");
         let url =
             client.matrix_auth().get_sso_login_url(&redirect, None).await.context("adresse de la page de connexion")?;
         let (callback, received) = oneshot::channel();
         *self.sso_wait.lock().unwrap() = Some(SsoWait { state, callback });
-        self.app.open_browser(&url)?;
+        self.set_state(SessionState::LoggingIn { homeserver: homeserver.to_owned(), url: Some(url.clone()) });
+        // Sans navigateur, la connexion attend quand même : l'écran d'attente
+        // donne le lien à copier, et le retour arrive par le même lien (#501).
+        if let Err(e) = self.app.open_browser(&url) {
+            tracing::warn!("navigateur non ouvert, le lien de connexion reste à copier : {e:#}");
+        }
         let callback = tokio::select! {
             res = received => res.map_err(|_| anyhow!("Connexion interrompue."))?,
             _ = cancel.notified() => return Err(anyhow!("Connexion annulée.")),
@@ -734,16 +744,30 @@ impl MatrixService {
         encryption.wait_for_e2ee_initialization_tasks().await;
         let mut verification = encryption.verification_state();
         let recovery_states = encryption.recovery().state_stream();
-        pin_mut!(recovery_states);
+        let backup_states = encryption.backups().state_stream();
+        pin_mut!(recovery_states, backup_states);
         if verification.get() == VerificationState::Unknown {
             let _ = tokio::time::timeout(Duration::from_secs(10), verification.next()).await;
         }
         loop {
+            self.check_keys_missing(&client).await;
             self.apply_verification(verification.get(), encryption.recovery().state());
             tokio::select! {
                 next = verification.next() => if next.is_none() { break },
                 next = recovery_states.next() => if next.is_none() { break },
+                next = backup_states.next() => if next.is_none() { break },
             }
+        }
+    }
+
+    /// Sauvegarde des clés présente sur le serveur, mais pas ouverte ici
+    /// (#551) : session reprise d'une version qui ne la demandait pas, ou
+    /// vérifiée par un appareil qui n'a pas envoyé sa clé.
+    async fn check_keys_missing(&self, client: &Client) {
+        let backups = client.encryption().backups();
+        let missing = !backups.are_enabled().await && backups.exists_on_server().await.unwrap_or(false);
+        if self.keys_missing.swap(missing, Ordering::Relaxed) != missing {
+            tracing::info!("sauvegarde des clés {}", if missing { "absente de cet appareil" } else { "ouverte" });
         }
     }
 
@@ -771,6 +795,7 @@ impl MatrixService {
                 user_id: me.user_id,
                 display_name: me.display_name,
                 avatar: me.avatar,
+                keys_missing: self.keys_missing.load(Ordering::Relaxed),
                 verified: verification == VerificationState::Verified || self.verified_here.load(Ordering::Relaxed),
             });
         }
@@ -817,10 +842,13 @@ impl MatrixService {
                 // même si l'état de vérification met un instant à se mettre à jour.
                 self.stop_asking_recovery.store(true, Ordering::Relaxed);
                 self.verified_here.store(signed, Ordering::Relaxed);
+                // La clé ouvre aussi la sauvegarde des clés (#551).
+                self.keys_missing.store(false, Ordering::Relaxed);
                 self.set_state(SessionState::Ready {
                     user_id: me.user_id,
                     display_name: me.display_name,
                     avatar: me.avatar,
+                    keys_missing: self.keys_missing.load(Ordering::Relaxed),
                     verified: signed,
                 });
                 Ok(())
@@ -846,6 +874,7 @@ impl MatrixService {
             user_id: me.user_id,
             display_name: me.display_name,
             avatar: me.avatar,
+            keys_missing: self.keys_missing.load(Ordering::Relaxed),
             verified: false,
         });
     }
@@ -1072,6 +1101,7 @@ impl MatrixService {
                 user_id: me.user_id,
                 display_name: me.display_name,
                 avatar: me.avatar,
+                keys_missing: self.keys_missing.load(Ordering::Relaxed),
                 verified: true,
             });
         }
@@ -1156,6 +1186,7 @@ impl MatrixService {
         self.antivirus.clear();
         *self.identity.lock().await = None;
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
+        self.keys_missing.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
         // Le journal du bureau part avec la session (#345) : il note des
         // identifiants de salons, parfois de personnes.
@@ -1286,6 +1317,7 @@ impl MatrixService {
             user_id: me.user_id,
             display_name: me.display_name,
             avatar: me.avatar,
+            keys_missing: self.keys_missing.load(Ordering::Relaxed),
             verified,
         });
     }
@@ -2313,6 +2345,12 @@ impl MatrixService {
     /// Compte Tchap d'une adresse e-mail. L'adresse ne part pas en clair : le
     /// serveur d'identité reçoit son empreinte SHA-256, salée par lui.
     async fn lookup_email(&self, client: &Client, email: &str) -> Result<Option<OwnedUserId>> {
+        Ok(self.lookup_emails(client, &[email.to_owned()]).await?.remove(email))
+    }
+
+    /// Comptes Tchap de plusieurs adresses, en un seul appel au serveur d'identité :
+    /// seules les adresses qui ont un compte figurent dans la réponse.
+    async fn lookup_emails(&self, client: &Client, emails: &[String]) -> Result<HashMap<String, OwnedUserId>> {
         let token = self.identity_token(client).await?;
         let found = async {
             let details = identity_call(client, "/hash_details", Some(&token), None).await?;
@@ -2320,16 +2358,25 @@ impl MatrixService {
                 .get("lookup_pepper")
                 .and_then(|p| p.as_str())
                 .context("réponse inattendue du serveur d'identité")?;
-            let digest = Sha256::digest(format!("{email} email {pepper}").as_bytes());
-            let hash = Base64::<UrlSafe, _>::new(digest.to_vec()).encode();
-            let body = serde_json::json!({ "addresses": [hash.clone()], "algorithm": "sha256", "pepper": pepper });
+            let hashes: Vec<(&String, String)> = emails
+                .iter()
+                .map(|email| {
+                    let digest = Sha256::digest(format!("{email} email {pepper}").as_bytes());
+                    (email, Base64::<UrlSafe, _>::new(digest.to_vec()).encode())
+                })
+                .collect();
+            let addresses: Vec<&str> = hashes.iter().map(|(_, hash)| hash.as_str()).collect();
+            let body = serde_json::json!({ "addresses": addresses, "algorithm": "sha256", "pepper": pepper });
             let result = identity_call(client, "/lookup", Some(&token), Some(body)).await?;
+            let mappings = result.get("mappings");
             Ok::<_, anyhow::Error>(
-                result
-                    .get("mappings")
-                    .and_then(|m| m.get(&hash))
-                    .and_then(|id| id.as_str())
-                    .and_then(|id| UserId::parse(id).ok()),
+                hashes
+                    .into_iter()
+                    .filter_map(|(email, hash)| {
+                        let id = mappings?.get(&hash)?.as_str()?;
+                        Some((email.clone(), UserId::parse(id).ok()?))
+                    })
+                    .collect(),
             )
         }
         .await;
@@ -2338,6 +2385,21 @@ impl MatrixService {
             *self.identity.lock().await = None;
         }
         found
+    }
+
+    /// Adresse e-mail d'une personne, pour sa fiche (#503). Sur Tchap, l'identifiant
+    /// reprend l'adresse, « @ » devenu « - » ; comme un domaine peut aussi avoir des
+    /// tirets, chaque adresse possible est vérifiée auprès du serveur d'identité.
+    /// `None` quand aucune ne mène à ce compte (externe, autre serveur Matrix).
+    pub async fn person_email(&self, user_id: String) -> Result<Option<String>> {
+        let user_id = UserId::parse(&user_id)?;
+        let candidates = email_candidates(user_id.localpart());
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        let client = self.client().await?;
+        let found = self.lookup_emails(&client, &candidates).await?;
+        Ok(candidates.into_iter().find(|email| found.get(email).is_some_and(|id| *id == user_id)))
     }
 
     pub async fn leave(&self, room_id: String) -> Result<()> {
@@ -2593,13 +2655,28 @@ impl MatrixService {
             // de son cache, parfois limité aux réponses vues par la
             // synchronisation. Et le panneau du fil ne demande pas la suite
             // quand on remonte.
+            // Une page refusée laissait le panneau vide sans rien dire (#549) :
+            // elle est écrite au journal, et le bandeau le dit.
             let timeline = timeline.clone();
+            let this = self.clone();
             tauri::async_runtime::spawn(async move {
-                for _ in 0..THREAD_PAGES {
-                    if !matches!(timeline.paginate_backwards(50).await, Ok(false)) {
-                        break;
+                let mut pages = 0;
+                let outcome = loop {
+                    if pages == THREAD_PAGES {
+                        break "pages épuisées".to_owned();
                     }
-                }
+                    match timeline.paginate_backwards(50).await {
+                        Ok(false) => pages += 1,
+                        Ok(true) => break "racine atteinte".to_owned(),
+                        Err(e) => {
+                            tracing::warn!("fil\u{a0}: page {} refusée : {e:#}", pages + 1);
+                            this.notice(&format!("Les réponses de ce fil n’ont pas pu être chargées\u{a0}: {e}"));
+                            break format!("erreur à la page {}", pages + 1);
+                        }
+                    }
+                };
+                let events = timeline.items().await.iter().filter(|item| item.as_event().is_some()).count();
+                tracing::info!("fil ouvert : {events} événements, {pages} page(s) chargée(s), {outcome}");
             });
         } else if items.len() < 30 {
             let timeline = timeline.clone();
@@ -2941,37 +3018,57 @@ impl MatrixService {
         let client = room.client();
         let from_cache = match client.event_cache() {
             Some(event_cache) => match event_cache.thread(room.room_id(), &root).await {
-                Ok((thread, _drop_handles)) => receipts::latest_thread_event(&thread, &root).await,
-                Err(_) => None,
+                Ok((thread, _drop_handles)) => receipts::thread_receipt_targets(&thread, &root).await,
+                Err(_) => Vec::new(),
             },
-            None => None,
+            None => Vec::new(),
         };
-        let latest = match from_cache {
-            Some(latest) => latest,
-            None => {
-                let last_reply = timeline.items().await.iter().rev().find_map(|item| {
+        let targets = if from_cache.is_empty() {
+            timeline
+                .items()
+                .await
+                .iter()
+                .rev()
+                .filter_map(|item| {
                     let event = item.as_event().filter(|event| !event.content().is_redacted())?;
                     let in_thread = matrix_sdk::serde_helpers::extract_thread_root(event.original_json()?)
                         .is_some_and(|thread| thread == root);
                     in_thread.then(|| event.event_id().map(ToOwned::to_owned)).flatten()
-                });
-                let Some(last_reply) = last_reply else { return Ok(()) };
-                last_reply
-            }
+                })
+                .collect()
+        } else {
+            from_cache
         };
         let thread = matrix_sdk::ruma::events::receipt::ReceiptThread::Thread(root);
         let current = room
             .load_user_receipt(matrix_sdk::ruma::events::receipt::ReceiptType::Read, &thread, room.own_user_id())
             .await
             .ok()
-            .flatten();
-        if current.is_some_and(|(event_id, _)| event_id == latest) {
-            return Ok(());
+            .flatten()
+            .map(|(event_id, _)| event_id);
+        // Une réponse supprimée peut rester intacte dans la vue du fil, que la
+        // suppression n'a pas atteinte (#496). Synapse la sait détachée du fil
+        // et refuse l'accusé (400, « is not related to thread ») : il se pose
+        // alors sur la réponse d'avant. Pas plus loin que l'accusé déjà là.
+        for target in targets.into_iter().take(THREAD_RECEIPT_TRIES) {
+            if current.as_ref() == Some(&target) {
+                return Ok(());
+            }
+            match room.send_single_receipt(ReceiptType::Read, thread.clone(), target).await {
+                Ok(()) => return Ok(()),
+                Err(e) if e.as_client_api_error().is_some_and(|api| api.status_code.as_u16() == 400) => {
+                    tracing::warn!("accusé du fil refusé, reposé sur l'événement d'avant : {e}");
+                }
+                Err(e) => return Err(anyhow::Error::from(e).context("accusé de lecture")),
+            }
         }
-        room.send_single_receipt(ReceiptType::Read, thread, latest).await.context("accusé de lecture")?;
         Ok(())
     }
 }
+
+/// Événements du fil essayés pour son accusé de lecture, quand Synapse
+/// refuse le dernier (#496).
+const THREAD_RECEIPT_TRIES: usize = 5;
 
 /// La dernière position lue (m.fully_read) avance jusqu'au dernier message.
 async fn advance_read_marker(timeline: &Timeline) {
@@ -3063,6 +3160,24 @@ fn role_rank(role: &str) -> u8 {
         "moderator" => 1,
         _ => 2,
     }
+}
+
+/// Adresses possibles derrière la partie locale d'un identifiant Tchap : chaque
+/// tiret suivi d'un nom de domaine peut être l'« @ » de l'adresse
+/// (`jean-pierre.dupont-seine-saint-denis.gouv.fr` en donne plusieurs).
+fn email_candidates(localpart: &str) -> Vec<String> {
+    localpart
+        .match_indices('-')
+        .map(|(at, _)| (&localpart[..at], &localpart[at + 1..]))
+        .filter(|(local, domain)| {
+            !local.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with(['.', '-'])
+                && !domain.ends_with(['.', '-'])
+                && !domain.contains("..")
+        })
+        .map(|(local, domain)| format!("{local}@{domain}"))
+        .collect()
 }
 
 fn looks_like_email(term: &str) -> bool {
@@ -3621,6 +3736,22 @@ mod tests {
             Raw::from_json_string(r#"{"type":"m.room.message","event_id":"$b","unsigned":{"age":12}}"#.to_owned())
                 .unwrap();
         assert_eq!(bundled_thread_count(&plain), None);
+    }
+
+    #[test]
+    fn email_candidates_from_a_tchap_localpart() {
+        assert_eq!(email_candidates("jeanne.dupont-social.gouv.fr"), ["jeanne.dupont@social.gouv.fr"]);
+        assert_eq!(
+            email_candidates("jean-pierre.dupont-seine-saint-denis.gouv.fr"),
+            [
+                "jean@pierre.dupont-seine-saint-denis.gouv.fr",
+                "jean-pierre.dupont@seine-saint-denis.gouv.fr",
+                "jean-pierre.dupont-seine@saint-denis.gouv.fr",
+                "jean-pierre.dupont-seine-saint@denis.gouv.fr",
+            ]
+        );
+        assert!(email_candidates("alice").is_empty());
+        assert!(email_candidates("-social.gouv.fr").is_empty());
     }
 
     #[test]
