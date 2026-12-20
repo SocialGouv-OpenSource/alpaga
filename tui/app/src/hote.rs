@@ -49,7 +49,7 @@ pub struct Hote {
 impl Hote {
     /// L'hôte de la TUI, et les événements du moteur.
     pub fn systeme() -> Result<(Self, UnboundedReceiver<Evenement>)> {
-        let dossier = dirs::data_dir().context("dossier de données introuvable")?.join("alpaga-tui");
+        let dossier = dossier_de_donnees()?;
         let (envoi, recus) = unbounded_channel();
         Ok((Self { dossier, envoi, trousseau: Trousseau::Systeme, navigateur: true }, recus))
     }
@@ -63,6 +63,12 @@ impl Hote {
     pub fn dossier(&self) -> &Path {
         &self.dossier
     }
+}
+
+/// Le dossier de données de la TUI : `~/Library/Application Support/alpaga-tui`
+/// sur Mac, `~/.local/share/alpaga-tui` sous Linux.
+pub fn dossier_de_donnees() -> Result<PathBuf> {
+    Ok(dirs::data_dir().context("dossier de données introuvable")?.join("alpaga-tui"))
 }
 
 /// Ouvre une adresse ou un dossier avec le programme du système, sans attendre.
