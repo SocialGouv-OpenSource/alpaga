@@ -45,7 +45,7 @@ Alpaga demande un ordinateur 64 bits (x86-64), avec Ubuntu 22.04 ou une distribu
 - Sous Debian, Ubuntu et leurs dérivées : téléchargez `Alpaga-Linux-x64.deb`, puis installez-le depuis le dossier du téléchargement avec `sudo apt install ./Alpaga-Linux-x64.deb`. Alpaga rejoint la liste de vos applications.
 - Sur une autre distribution : téléchargez `Alpaga-Linux-x64.AppImage`, rendez-la exécutable (`chmod +x Alpaga-Linux-x64.AppImage`), puis lancez-la.
 
-Votre session est gardée dans le trousseau de votre bureau (« Mots de passe et clés » sous GNOME).
+Votre session est gardée dans le trousseau de votre bureau (« Mots de passe et clés » sous GNOME). Sans trousseau (bureau léger, WSL), Alpaga vous le dit à l’ouverture et vous demande de vous reconnecter à chaque lancement : installez et démarrez gnome-keyring, ou KeePassXC avec son intégration Secret Service, pour qu’il garde votre session.
 
 ### Sur Android
 

@@ -457,6 +457,14 @@ impl MatrixService {
                 self.logged_out(None);
                 return;
             }
+            // Pas de trousseau du tout (#540) : rien à reprendre, on se reconnecte.
+            // Les bases locales restent : un trousseau qui démarre en retard
+            // rendra la sienne à la session.
+            Err(e) if storage::missing_keyring(&e) => {
+                tracing::warn!("pas de trousseau : {e:#}");
+                self.logged_out(Some(storage::NO_KEYRING.into()));
+                return;
+            }
             Err(e) => {
                 tracing::warn!("trousseau illisible : {e:#}");
                 // La session et sa base restent : elles reprendront quand l'accès sera accordé.
@@ -524,9 +532,15 @@ impl MatrixService {
             return Err(e);
         }
         let session = client.matrix_auth().session().context("session absente après la connexion")?;
-        self.app
-            .save_session(&StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id })
-            .context("enregistrement de la session dans le trousseau")?;
+        let stored = StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id };
+        match self.app.save_session(&stored) {
+            Ok(()) => {}
+            // Sans trousseau (#540), la session ne dure que le temps du lancement.
+            Err(e) if storage::missing_keyring(&e) => {
+                tracing::warn!("pas de trousseau, session gardée jusqu'à la fermeture : {e:#}");
+            }
+            Err(e) => return Err(e.context("enregistrement de la session dans le trousseau")),
+        }
         self.session_kept.store(false, Ordering::Relaxed);
         self.start(client, dir, passphrase).await
     }
