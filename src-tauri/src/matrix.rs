@@ -134,6 +134,7 @@ mod reactions_tests;
 mod receipts;
 #[cfg(test)]
 mod receipts_tests;
+mod room_rows;
 // Contre un vrai Synapse (#489) : `#[ignore]`, lancés par bout-en-bout.yml.
 pub(crate) mod mentions;
 #[cfg(test)]
@@ -315,7 +316,8 @@ pub struct MatrixService {
     badge: watch::Sender<notifications::Unread>,
     /// Demande de recalcul de la liste des salons sans changement de la liste
     /// elle-même (sections modifiées dans les réglages du compte).
-    rooms_refresh: Arc<Notify>,
+    /// Recalcul de la liste des salons : de tous, ou de quelques-uns (#702).
+    rooms_refresh: Arc<room_rows::RoomsRefresh>,
     /// Un changement des règles de notification d'un canal à la fois : le
     /// niveau et « ignorer @room » se lisent l'un l'autre (#500).
     rule_changes: AsyncMutex<()>,
@@ -401,7 +403,7 @@ impl MatrixService {
             sso_wait: StdMutex::new(None),
             rooms: StdMutex::new(RoomsUpdate::default()),
             badge: watch::Sender::new(notifications::Unread::default()),
-            rooms_refresh: Arc::new(Notify::new()),
+            rooms_refresh: Arc::new(room_rows::RoomsRefresh::default()),
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
@@ -1506,6 +1508,8 @@ impl MatrixService {
         // Durée des recalculs, dans le journal (#703).
         let mut first_build = true;
         let mut rebuilds = startup::Rebuilds::default();
+        // Les lignes du dernier calcul : seules celles des salons qui changent sont refaites (#702).
+        let mut rows = room_rows::RowCache::default();
         loop {
             tokio::select! {
                 more = stream.next() => match more {
@@ -1536,7 +1540,9 @@ impl MatrixService {
                 }
             }
             let built = Instant::now();
-            let update = self.build_rooms_update(&client, &spaces, &notification_settings, &rooms).await;
+            let dirty = refresh.take();
+            let update =
+                self.build_rooms_update(&client, &spaces, &notification_settings, &rooms, &mut rows, &dirty).await;
             let took = built.elapsed();
             if first_build {
                 first_build = false;
@@ -1562,7 +1568,11 @@ impl MatrixService {
     /// Essais (#703) : la liste des salons calculée une fois, et sa durée,
     /// d'après les salons de la base locale.
     #[cfg(test)]
-    pub(super) async fn time_rooms_build(&self) -> (RoomsUpdate, Duration) {
+    pub(super) async fn time_rooms_build(
+        &self,
+        rows: &mut room_rows::RowCache,
+        dirty: &room_rows::Dirty,
+    ) -> (RoomsUpdate, Duration) {
         let (client, spaces, settings) = {
             let active = self.active.lock().await;
             let active = active.as_ref().expect("session ouverte");
@@ -1570,7 +1580,7 @@ impl MatrixService {
         };
         let rooms: Vector<RoomListItem> = client.rooms().into_iter().map(RoomListItem::from).collect();
         let start = Instant::now();
-        let update = self.build_rooms_update(&client, &spaces, &settings, &rooms).await;
+        let update = self.build_rooms_update(&client, &spaces, &settings, &rooms, rows, dirty).await;
         (update, start.elapsed())
     }
 
@@ -1639,8 +1649,12 @@ impl MatrixService {
                         let counted = client
                             .get_room(&update.room_id)
                             .is_some_and(|room| room.unread_notification_counts().notification_count > 0);
+                        // Ce salon seul est à recalculer (#702) : tout de suite s'il
+                        // a des fils ou un compte du serveur, sinon au prochain passage.
                         if has_threads || counted {
-                            self.rooms_refresh.notify_one();
+                            self.rooms_refresh.room(update.room_id.as_str());
+                        } else {
+                            self.rooms_refresh.mark(update.room_id.as_str());
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => self.rooms_refresh.notify_one(),
@@ -1733,6 +1747,8 @@ impl MatrixService {
         spaces: &SpaceService,
         notification_settings: &NotificationSettings,
         rooms: &Vector<RoomListItem>,
+        rows: &mut room_rows::RowCache,
+        dirty: &room_rows::Dirty,
     ) -> RoomsUpdate {
         let filters = spaces.space_filters().await;
         let mut teams = Vec::new();
@@ -1773,12 +1789,32 @@ impl MatrixService {
         let mut channels = Vec::new();
         // Les règles du compte, pour les canaux où @room est ignoré (#500).
         let ruleset = notification_settings.ruleset().await;
+        let mut present = HashSet::new();
         for (order, item) in rooms.iter().enumerate() {
             let room: &Room = item;
             if room.is_space() {
                 continue;
             }
             let id = room.room_id().to_string();
+            present.insert(id.clone());
+            // Salon inchangé (#702) : sa ligne d'avant, avec ce qui dépend de
+            // toute la liste refait sans lecture de la base.
+            let fingerprint = room_rows::fingerprint(room);
+            if let Some(row) = rows.reusable(&id, fingerprint, dirty) {
+                let mut channel = row.channel.clone();
+                channel.order = order as u32;
+                channel.team_ids = membership.get(&id).cloned().unwrap_or_default();
+                channel.external = row.local_rule.or_else(|| access.get(&id).copied()).flatten();
+                channel.ignore_room_mention = room_mentions::is_ignored(&ruleset, room.room_id());
+                // L'avatar d'une personne connu depuis, sans changement du salon.
+                if channel.avatar.is_none()
+                    && let Some(peer) = &channel.peer
+                {
+                    channel.avatar = self.avatars.lock().unwrap().get(peer).cloned();
+                }
+                channels.push(channel);
+                continue;
+            }
             let targets = room.direct_targets();
             let kind = if !targets.is_empty() {
                 if targets.len() > 1 { "group" } else { "dm" }
@@ -1861,12 +1897,13 @@ impl MatrixService {
                 && unread_threads.is_empty()
                 && counts.notification_count > 0
                 && counts.notification_count > receipts::unread_state_notifications(client, room).await;
-            channels.push(Channel {
+            let local_rule = local_access_rule(room).await;
+            let channel = Channel {
                 section,
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
-                external: local_access_rule(room).await.or_else(|| access.get(&id).copied()).flatten(),
+                external: local_rule.or_else(|| access.get(&id).copied()).flatten(),
                 name,
                 kind,
                 encrypted: room.encryption_state().is_encrypted(),
@@ -1899,9 +1936,12 @@ impl MatrixService {
                     .chain(room.alt_aliases())
                     .map(|alias| alias.to_string())
                     .collect(),
-                id,
-            });
+                id: id.clone(),
+            };
+            rows.keep(id, fingerprint, local_rule, channel.clone());
+            channels.push(channel);
         }
+        rows.retain(&present);
         RoomsUpdate { teams, channels, sections: layout.sections, section_order: layout.order }
     }
 

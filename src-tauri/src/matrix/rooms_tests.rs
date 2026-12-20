@@ -373,12 +373,27 @@ async fn noms_sans_caractere_visible() {
     assert_eq!(channel(&rooms, GROUP).unwrap()["name"], "Conversation sans nom", "{rooms:#}");
 }
 
-/// Mesure (#703) : la liste d'un compte de 500 salons, calculée comme à chaque
-/// message reçu. La durée s'écrit dans la sortie de l'essai
-/// (`cargo test liste_de_500_salons -- --nocapture`) ; le plafond, large, ne
-/// prend que les dérives grossières. Le budget viendra des chiffres des postes.
+/// Une ligne de mesure : dans la sortie de l'essai (`--nocapture`), et dans le
+/// résumé du lancement sur GitHub, où un essai réussi ne montre pas sa sortie.
+fn report(line: &str) {
+    println!("{line}");
+    if let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY")
+        && let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path)
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "- {line}");
+    }
+}
+
+/// Mesure (#703, #702) : la liste d'un compte de 500 salons, calculée en
+/// entier comme avant #702 à chaque message reçu, puis comme maintenant :
+/// rien de changé, puis un seul salon changé. Le calcul partiel doit rendre
+/// exactement la liste du calcul entier. Le plafond, large, ne prend que les
+/// dérives grossières ; le budget viendra des chiffres des postes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn liste_de_500_salons_mesuree() {
+    use super::room_rows::{Dirty, RowCache};
+
     const SALONS: usize = 500;
     let server = MatrixMockServer::new().await;
     let bench = open_session(&server).await;
@@ -403,19 +418,45 @@ async fn liste_de_500_salons_mesuree() {
         join.insert(id, joined(events, vec![]));
     }
     sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": join } })).await;
+    let json = |update: &crate::model::RoomsUpdate| serde_json::to_value(update).unwrap();
+
     // Le premier calcul lit la base ; les suivants, comme ceux de l'app en
     // cours de journée, trouvent les salons déjà chargés.
-    let (update, first) = bench.service.time_rooms_build().await;
-    assert_eq!(update.channels.len(), SALONS);
-    let mut next = Vec::new();
+    let mut rows = RowCache::default();
+    let (full, first) = bench.service.time_rooms_build(&mut rows, &Dirty::all()).await;
+    assert_eq!(full.channels.len(), SALONS);
+    let mut entire = Vec::new();
     for _ in 0..3 {
-        next.push(bench.service.time_rooms_build().await.1);
+        entire.push(bench.service.time_rooms_build(&mut RowCache::default(), &Dirty::all()).await.1);
     }
-    let longest = *next.iter().max().unwrap();
-    println!(
-        "#703 : liste de {SALONS} salons calculée en {} ms la première fois, puis {} ms au plus",
+    let entire = *entire.iter().max().unwrap();
+
+    // Rien de changé : toutes les lignes sont reprises.
+    let (same, unchanged) = bench.service.time_rooms_build(&mut rows, &Dirty::none()).await;
+    assert_eq!(json(&same), json(&full));
+
+    // Un salon renommé, comme à l'arrivée d'un message : lui seul est refait.
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s2", "rooms": { "join": { "!salon-7:localhost": { "timeline": { "events": [
+            state("m.room.name", "", OTHER, "$nom-7-bis", 5, json!({ "name": "salon sept" })),
+        ], "limited": false } } } } }),
+    )
+    .await;
+    let (partial, one) = bench.service.time_rooms_build(&mut rows, &Dirty::none()).await;
+    let (expected, _) = bench.service.time_rooms_build(&mut RowCache::default(), &Dirty::all()).await;
+    assert_eq!(json(&partial), json(&expected));
+    assert!(channel(&json(&partial), "!salon-7:localhost").is_some_and(|c| c["name"] == "salon sept"));
+
+    report(&format!(
+        "#702 : liste de {SALONS} salons : premier calcul {} ms ; calcul entier (avant #702) {} ms ; \
+         rien de changé {} ms ; un salon changé {} ms",
         first.as_millis(),
-        longest.as_millis()
-    );
-    assert!(longest < Duration::from_secs(5), "liste de {SALONS} salons recalculée en {longest:?}");
+        entire.as_millis(),
+        unchanged.as_millis(),
+        one.as_millis()
+    ));
+    assert!(entire < Duration::from_secs(5), "liste de {SALONS} salons recalculée en {entire:?}");
+    assert!(one <= entire, "un salon changé ({one:?}) plus long qu'un calcul entier ({entire:?})");
 }
