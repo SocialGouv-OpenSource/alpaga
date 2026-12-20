@@ -272,6 +272,8 @@ export interface State {
   sendTyping: boolean;
   /** Aperçu proposé dans chaque zone de saisie (clé du brouillon), avant l’envoi. */
   composerPreviews: Record<string, PagePreview>;
+  /** Aperçu retiré, par zone de saisie (#628) : il n’est pas reproposé, mais peut être remis. */
+  removedPreviews: Record<string, PagePreview>;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
   /**
@@ -454,6 +456,7 @@ let state: State = {
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
+  removedPreviews: {},
   threadsRead: {},
   testVersions: load<boolean>(TEST_VERSIONS_KEY, true) !== false,
   update: { kind: "idle" },
@@ -730,8 +733,6 @@ export async function installUpdate() {
 /** Délai après la dernière frappe avant de lire la page d’un lien. */
 const PREVIEW_DELAY = 800;
 const previewTimers = new Map<string, number>();
-/** Lien dont l’aperçu a été retiré, par zone de saisie : il n’est pas reproposé. */
-const previewsRemoved = new Map<string, string>();
 
 /** Après une frappe : propose l’aperçu du premier lien, s’il a changé. */
 function schedulePreview(key: string, text: string) {
@@ -739,7 +740,7 @@ function schedulePreview(key: string, text: string) {
   const url = state.linkPreviews ? firstLink(text) : null;
   const current = state.composerPreviews[key];
   if (current && current.url !== url) dropPreview(key);
-  if (!url || current?.url === url || previewsRemoved.get(key) === url) return;
+  if (!url || current?.url === url || state.removedPreviews[key]?.url === url) return;
   previewTimers.set(
     key,
     window.setTimeout(() => {
@@ -763,11 +764,21 @@ function dropPreview(key: string) {
   });
 }
 
-/** « Retirer l’aperçu » : ce lien n’en aura plus dans cette zone de saisie. */
+/** « Retirer l’aperçu » : ce lien n’en aura plus dans cette zone de saisie, sauf s’il est remis. */
 export function removeComposerPreview(key: string) {
   const preview = state.composerPreviews[key];
-  if (preview) previewsRemoved.set(key, preview.url);
+  if (preview) setState((s) => ({ removedPreviews: { ...s.removedPreviews, [key]: preview } }));
   dropPreview(key);
+}
+
+/** « Remettre l’aperçu » (#628) : celui qui vient d’être retiré revient, sans relire la page. */
+export function restoreComposerPreview(key: string) {
+  const preview = state.removedPreviews[key];
+  if (!preview) return;
+  setState((s) => {
+    const { [key]: _gone, ...rest } = s.removedPreviews;
+    return { removedPreviews: rest, composerPreviews: { ...s.composerPreviews, [key]: preview } };
+  });
 }
 
 /**
@@ -941,8 +952,11 @@ let heldUnread: string | null = null;
 
 /** « Marquer comme non lu » ou « Marquer comme lu », depuis le menu d’un canal (#498). */
 export async function setChannelUnread(roomId: string, unread: boolean) {
-  if (unread) heldUnread = roomId;
-  else if (heldUnread === roomId) heldUnread = null;
+  // La garde ne vaut que pour le canal où l’on est : marqué depuis la liste, un autre canal
+  // redevient lu dès qu’on l’ouvre (#621).
+  if (unread) {
+    if (roomId === state.channelId && state.view === "channel") heldUnread = roomId;
+  } else if (heldUnread === roomId) heldUnread = null;
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? { ...c, unread } : c)) }));
   try {
     await (unread ? backend.setMarkedUnread(roomId, true) : backend.markRead(roomId));
@@ -1505,7 +1519,11 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   // L’aperçu proposé part avec le message, si son lien y est encore (#16).
   const preview = state.composerPreviews[key];
   const previews = preview && text.includes(preview.url) ? [preview] : null;
-  previewsRemoved.delete(key);
+  if (state.removedPreviews[key])
+    setState((s) => {
+      const { [key]: _gone, ...rest } = s.removedPreviews;
+      return { removedPreviews: rest };
+    });
   setDraft(key, "");
   setMentionRefs(key, []);
   // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
