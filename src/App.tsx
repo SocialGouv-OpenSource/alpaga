@@ -41,6 +41,7 @@ function useShortcuts() {
       // La liste des raccourcis (#651) : ⌘/ (Ctrl+/ ailleurs), comme dans Mattermost.
       if ((IS_MAC ? e.metaKey : e.ctrlKey) && !e.altKey && e.key === "/") {
         e.preventDefault();
+        noteShortcut();
         if (s.modal === "shortcuts") closeModal();
         else openModal("shortcuts");
         return;

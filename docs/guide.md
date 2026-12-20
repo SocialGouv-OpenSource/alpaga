@@ -214,7 +214,7 @@ Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre com
 - **Les menus du Mac.** La barre des menus d’Alpaga est en français : « Réglages… » (⌘ ,) ouvre « Apparence », Édition propose « Aller à… » (⌘ K) et « Rechercher dans le canal… » (⌘ F), Présentation la taille du texte et le plein écran, Fenêtre les fenêtres ouvertes, Aide l’accueil (« Découvrir Alpaga ») et le guide. Sous Windows et Linux, Ctrl , ouvre aussi « Apparence ».
 - **Petite fenêtre.** Dans une fenêtre étroite ou très agrandie, la liste des canaux se range dans un tiroir. Ouvrez-la avec le bouton ☰ en haut à gauche. Refermez-la avec Échap, ou d’un clic à côté.
 - **Clavier et lecteurs d’écran.** À la première pression sur Tab, des liens mènent directement à la zone de saisie ou à la liste des canaux. Les menus se parcourent avec les flèches, et Échap les referme. Sur ordinateur, depuis la zone de saisie, Maj + Tab va au dernier message. ↑ et ↓ passent d’un message à l’autre, Tab entre dans ses actions, et Échap revient à la zone de saisie.
-- **Tous les raccourcis.** ⌘ / (Ctrl / sous Windows et Linux), ou « Raccourcis clavier » dans le menu de votre compte, en donne la liste.
+- **Tous les raccourcis.** ⌘ / (Ctrl / sous Windows et Linux), ou « Raccourcis clavier » dans le menu de votre compte, et sur Mac dans le menu Aide, en donne la liste.
 
 ## Votre compte
 
