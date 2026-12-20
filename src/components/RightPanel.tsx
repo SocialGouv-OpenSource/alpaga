@@ -29,6 +29,7 @@ import {
   type State,
 } from "../lib/store";
 import type { Member, MemberRole, Members, Message } from "../lib/types";
+import { KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
@@ -749,15 +750,20 @@ function FileRow({ m }: { m: Message }) {
           <IconExpand />
         </button>
       )}
-      <button
-        type="button"
-        className="icon-btn"
-        aria-label={`Télécharger ${a.name}`}
-        title="Télécharger"
-        onClick={() => void saveAttachment(eventId)}
-      >
-        <IconDownload />
-      </button>
+      {IS_MOBILE ? (
+        // Téléphone (#698) : comme sur la carte d’un fichier, Téléchargements et Partager.
+        <KeepButtons eventId={eventId} name={a.name} />
+      ) : (
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={`Télécharger ${a.name}`}
+          title="Télécharger"
+          onClick={() => void saveAttachment(eventId)}
+        >
+          <IconDownload />
+        </button>
+      )}
     </li>
   );
 }
