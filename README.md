@@ -120,6 +120,27 @@ La session Tchap est gardée dans le trousseau du bureau, par Secret Service (GN
 
 Une nouvelle version s’installe de la même façon, par-dessus la précédente : la session Tchap est gardée.
 
+### Les mises à jour
+
+L’app de bureau propose elle-même ses nouvelles versions : au lancement, puis toutes les 6 heures, elle interroge GitHub et affiche un bandeau « Installer et redémarrer ». Rien ne s’installe sans ce clic. Cela vaut pour le Mac, pour Windows (l’installateur `.exe` met à jour sans droits d’administrateur ; le `.msi` se met à jour par lui-même) et pour l’AppImage. Le `.deb` se met à jour par le système, le téléphone par son installation habituelle, et une version construite pour le développement ne cherche rien.
+
+L’app ne vérifie que les versions dont la signature correspond à la clé publique de `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Par défaut, elle suit les versions « Latest ». Le réglage « Recevoir les versions de test », dans « À propos d’Alpaga », lui fait suivre aussi les pré-versions. Les versions jusqu’à la 0.4.4 n’ont pas ce moteur : elles s’installent à la main une dernière fois.
+
+### Dans le terminal (aperçu)
+
+`alpaga-tui` est Alpaga dans le terminal, pour Mac et Linux. Il tourne sur le même moteur que l’app, sans interface graphique : sous Linux, il n’exige ni GTK ni WebKit.
+
+Ce qu’il fait :
+
+- connexion à Tchap par le navigateur ;
+- canaux par équipe, avec les non-lus et les mentions ;
+- lecture des canaux et des fils, et envoi de messages ;
+- clé de récupération, ou vérification par emojis.
+
+C’est un appareil à part de l’app de bureau : sa session est séparée, et sa base locale est chiffrée de la même façon.
+
+Les binaires sont construits par le workflow « TUI » sur `main` (artefacts `alpaga-tui-macos`, pour Apple Silicon, et `alpaga-tui-linux`). Installation, première connexion et touches : [`tui/README.md`](tui/README.md).
+
 ## Lancer en développement
 
 Prérequis : Node 20 ou plus, Rust stable (`rustup`). Sur Mac, les outils en ligne de commande Xcode.
@@ -393,7 +414,7 @@ Sur demande, ou sans ce certificat, l’app Mac est signée « ad hoc » (`APPLE
 
 ## Publier une version
 
-Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` lance la construction pour toutes les plateformes, et le workflow « Version » (`.github/workflows/version.yml`) le pose seul : dès qu’un commit de `main` change le numéro dans `package.json` et `src-tauri/tauri.conf.json` (les deux doivent s’accorder, sinon il échoue), il pose le tag sur ce commit et lance `build.yml` dessus. Si les jobs de Windows, de Mac et de Linux réussissent, le job `publication` publie la version en **pré-version**, jamais « Latest », avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Seul l’utilisateur désigne « Latest ». Rien ne se construit sur un Mac.
+Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` lance la construction pour toutes les plateformes, et le workflow « Version » (`.github/workflows/version.yml`) le pose seul : dès qu’un commit de `main` change le numéro dans `package.json` et `src-tauri/tauri.conf.json` (les deux doivent s’accorder, sinon il échoue), il pose le tag sur ce commit et lance `build.yml` dessus. Si les jobs de Windows, de Mac et de Linux réussissent, le job `publication` publie la version en **pré-version**, jamais « Latest », avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Elle joint aussi `latest.json` et les fichiers `.sig` des archives de mise à jour (Mac, Windows, AppImage), que lit la mise à jour automatique (voir « Les mises à jour »). Si un de ces fichiers manque, la version part sans `latest.json`, avec un avertissement : elle n’est jamais bloquée par eux, mais les installations ne la reçoivent pas toutes seules. Seul l’utilisateur désigne « Latest ». Rien ne se construit sur un Mac.
 
 ### Le droit de publier
 
@@ -415,6 +436,7 @@ Les jobs `macos`, `ios` et `android` de `build.yml` signent les versions avec de
 | `APPLE_CERTIFICATE_PASSWORD` | mot de passe de ce `.p12` | choisi à l’export |
 | `ANDROID_KEYSTORE` | la clé Android (voir « Android : version de test signée »), en base64 | `~/.alpaga/signature-android.p12` |
 | `ANDROID_KEYSTORE_PASSWORD` | son mot de passe | le trousseau de macOS (« Alpaga Android ») |
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | clé qui signe les archives de mise à jour (créée le 20 décembre ; sa partie publique est `plugins.updater.pubkey`, dans `src-tauri/tauri.conf.json`) et son mot de passe | rangés par l’utilisateur ; les jobs `windows`, `macos` et `linux` les lisent dans l’environnement `versions` |
 
 Chaque commande lit la valeur sur l’entrée standard, ou la demande sans l’afficher :
 
