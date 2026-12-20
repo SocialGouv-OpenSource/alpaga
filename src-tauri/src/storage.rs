@@ -464,10 +464,9 @@ pub use android::set_dir;
 mod tests {
     use serde_json::json;
 
-    use super::{StoredSession, random_hex};
+    use super::{StoredSession, missing_keyring, random_hex};
 
-    /// Le code de la connexion (16 octets) et la phrase de passe de la base
-    /// (32 octets) : deux chiffres hexadécimaux minuscules par octet (#56).
+    /// Sans trousseau sous Linux (#540) : à part du trousseau verrouillé.
     #[test]
     fn trousseau_absent_ou_verrouille() {
         let absent = anyhow::Error::from(keyring::Error::PlatformFailure("DBus error: service not provided".into()));
@@ -478,6 +477,8 @@ mod tests {
         assert!(!missing_keyring(&anyhow::anyhow!("accès refusé")));
     }
 
+    /// Le code de la connexion (16 octets) et la phrase de passe de la base
+    /// (32 octets) : deux chiffres hexadécimaux minuscules par octet (#56).
     #[test]
     fn random_hex_longueur_et_caracteres() {
         for bytes in [0, 1, 16, 32] {
