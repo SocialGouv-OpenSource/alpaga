@@ -21,6 +21,7 @@ pub struct Draft {
     pub html: Option<String>,
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn draft_load(
     service: tauri::State<'_, Arc<MatrixService>>,
@@ -30,6 +31,7 @@ pub async fn draft_load(
     service.inner().clone().draft_load(room_id, thread_root).await.map_err(crate::fail)
 }
 
+#[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn draft_save(
     service: tauri::State<'_, Arc<MatrixService>>,
