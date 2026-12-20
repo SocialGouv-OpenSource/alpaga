@@ -264,11 +264,13 @@ mod tests {
                 url: "https://docs.exemple.fr/cr-jeudi".into(),
                 title: Some("Compte rendu\nde jeudi".into()),
                 description: None,
+                image: None,
             },
             OutgoingPreview {
                 url: "https://ailleurs.exemple/".into(),
                 title: Some("Absent du message".into()),
                 description: None,
+                image: None,
             },
         ];
         let content = Value::Object(outgoing(&previews, BODY).expect("un aperçu"));
