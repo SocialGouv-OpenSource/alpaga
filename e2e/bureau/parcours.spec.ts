@@ -329,6 +329,26 @@ test("fichiers joints : joindre, retirer, envoyer avant le texte, refuser", asyn
   }
 });
 
+test("⌘ Entrée envoie, Entrée passe à la ligne, avec le réglage (#650)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("button", { name: /^Mon compte/ }).click();
+  await page.getByRole("menuitem", { name: "Apparence" }).click();
+  const fenetre = page.getByRole("dialog", { name: "Apparence" });
+  await fenetre.getByRole("checkbox", { name: /^Envoyer avec (⌘|Ctrl) \+ Entrée/ }).check();
+  await fenetre.getByRole("button", { name: "Terminé" }).click();
+
+  const saisie = page.getByRole("textbox", { name: /^Message dans / });
+  await saisie.click();
+  await page.keyboard.type("Compte rendu");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("- point un");
+  await expect(saisie).toHaveValue("Compte rendu\n- point un");
+  await expect(page.getByRole("main").locator(".hint")).toHaveText(/^(⌘|Ctrl) \+ Entrée\s: envoyer$/);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(saisie).toHaveValue("");
+  await expect(derniereLigne(page)).toContainText("point un");
+});
+
 test("aller au message depuis un résultat de recherche (#614)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await page.keyboard.press("ControlOrMeta+k");

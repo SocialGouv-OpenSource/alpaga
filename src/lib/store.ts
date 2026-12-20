@@ -296,6 +296,8 @@ export interface State {
    * pour joindre son titre et sa description au message. Coupé, Alpaga ne contacte aucun site.
    */
   linkPreviews: boolean;
+  /** « ⌘ Entrée envoie le message » (#650) : Entrée passe alors à la ligne. Bureau seulement. */
+  sendWithModifier: boolean;
   /** « Regrouper les non-lus en tête » (#649) : une section « Non lus » sous les Favoris. */
   unreadFirst: boolean;
   /**
@@ -346,6 +348,7 @@ const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
+const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
 const TEST_VERSIONS_KEY = "alpaga.testVersions";
@@ -496,6 +499,7 @@ let state: State = {
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
   emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
+  sendWithModifier: load<boolean>(SEND_WITH_MODIFIER_KEY, false) === true,
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, false) === true,
   unreadKept: null,
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
@@ -696,6 +700,12 @@ export const loadPushers = () => backend.pushers();
 export function setEmoticons(emoticons: boolean) {
   setState({ emoticons });
   persist(EMOTICONS_KEY, emoticons);
+}
+
+/** « ⌘ Entrée envoie le message » (#650), propre à l’appareil. */
+export function setSendWithModifier(sendWithModifier: boolean) {
+  setState({ sendWithModifier });
+  persist(SEND_WITH_MODIFIER_KEY, sendWithModifier);
 }
 
 /** « Regrouper les non-lus en tête » (#649), propre à l’appareil. */
