@@ -117,6 +117,8 @@ export function Composer({
   // Raccourcis d’emoji (#258) : « :) » devient 🙂 dès le blanc tapé après lui, ou à l’envoi
   // s’il finit le message. Retour arrière juste après rend le texte tapé, qui reste tel quel.
   const emoticons = useStore((s) => s.emoticons);
+  // « ⌘ Entrée envoie le message » (#650) : Entrée seule passe alors à la ligne.
+  const sendWithModifier = useStore((s) => s.sendWithModifier);
   /** La dernière transformation, que Retour arrière peut défaire. */
   const converted = useRef<{ at: number; emoji: string; text: string } | null>(null);
   /** Le raccourci rendu par Retour arrière : l’envoi ne le transforme pas. */
@@ -542,6 +544,9 @@ export function Composer({
       return;
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !TOUCH) {
+      // Les listes de suggestions ont déjà pris Entrée plus haut.
+      const modifier = e.metaKey || e.ctrlKey;
+      if (sendWithModifier && !modifier) return;
       e.preventDefault();
       send();
       return;
@@ -871,7 +876,9 @@ export function Composer({
           ) : (
             <>
               <span className="bar-grow" />
-              <span className="hint">Maj + Entrée : nouvelle ligne</span>
+              <span className="hint">
+                {sendWithModifier ? `${keys("⌘", "Ctrl")} + Entrée : envoyer` : "Maj + Entrée : nouvelle ligne"}
+              </span>
               <button
                 type="button"
                 className="btn btn-primary btn-sm btn-icon"

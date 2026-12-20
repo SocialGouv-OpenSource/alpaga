@@ -123,6 +123,27 @@ export const IconPoll = ({ size }: P) => (
     <path d="M5 20v-6M12 20V5M19 20v-9M3 20h18" />
   </Icon>
 );
+/** Raccourcis clavier (#651). */
+export const IconKeyboard = ({ size }: P) => (
+  <Icon size={size}>
+    <rect x="3" y="6" width="18" height="12" rx="2" />
+    <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
+  </Icon>
+);
+/** Image (#671). */
+export const IconImage = ({ size }: P) => (
+  <Icon size={size}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <circle cx="9" cy="10" r="1.5" />
+    <path d="m21 16-5-5-9 9" />
+  </Icon>
+);
+/** Voir en grand (#671). */
+export const IconExpand = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+  </Icon>
+);
 export const IconCode = ({ size }: P) => (
   <Icon size={size}>
     <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />
@@ -176,6 +197,13 @@ export const IconBell = ({ size }: P) => (
   <Icon size={size}>
     <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
     <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+  </Icon>
+);
+/** Horloge : un rappel (#661). */
+export const IconClock = ({ size }: P) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
   </Icon>
 );
 /** Cloche barrée : notifications coupées. */

@@ -89,7 +89,7 @@ use matrix_sdk::{
 };
 use matrix_sdk_ui::{
     eyeball_im::{Vector, VectorDiff},
-    room_list_service::{RoomListItem, filters::new_filter_non_left},
+    room_list_service::{RoomListItem, State as RoomListState, filters::new_filter_non_left},
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
     sync_service::SyncService,
     timeline::{
@@ -148,16 +148,23 @@ pub(crate) mod mentions;
 mod mentions_tests;
 #[cfg(test)]
 mod reel_tests;
+pub(crate) mod reminders;
+#[cfg(test)]
+mod reminders_tests;
 #[cfg(test)]
 mod room_mention_tests;
 pub(crate) mod room_mentions;
 #[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;
+pub(crate) mod search;
+#[cfg(all(test, desktop, not(sans_tauri)))]
+mod search_tests;
 mod sending;
 #[cfg(test)]
 mod session_tests;
 mod sso;
+pub(crate) mod startup;
 #[cfg(test)]
 mod state_messages_tests;
 pub(crate) mod threads;
@@ -167,6 +174,8 @@ mod threads_tests;
 mod unread_tests;
 pub(crate) mod uploads;
 mod videos;
+#[cfg(desktop)]
+mod wake;
 
 pub use host::Host;
 #[cfg(windows)]
@@ -495,7 +504,15 @@ impl MatrixService {
         }
         // Verrou entre processus : ce client tient la base sous le nom « main »
         // (valeur par défaut du SDK) ; l'extension de notification prend le sien.
-        Client::builder()
+        let builder = Client::builder();
+        // Bureau : l'index chiffré de tout l'historique (#672), et la remontée
+        // automatique de l'historique qui le remplit. Pas de remontée dans les
+        // essais : les faux serveurs ne répondent qu'à ce que chaque essai attend.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        let builder = builder
+            .search_index_store(search::index_store(dir, passphrase))
+            .with_enable_automatic_back_pagination(cfg!(not(test)));
+        builder
             .homeserver_url(homeserver)
             // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
             .http_client(http::client()?)
@@ -543,6 +560,7 @@ impl MatrixService {
                 return;
             }
         };
+        startup::step("trousseau lu", "");
         self.cleanup_stores(Some(&stored.store_id));
         if let Err(e) = self.clone().resume(stored).await {
             tracing::warn!("reprise de session impossible : {e:#}");
@@ -578,7 +596,9 @@ impl MatrixService {
     async fn resume(self: Arc<Self>, stored: StoredSession) -> Result<()> {
         let dir = self.stores_root()?.join(&stored.store_id);
         let client = Self::build_client(&stored.homeserver, &dir, &stored.passphrase).await?;
+        startup::step("base locale ouverte", "");
         client.restore_session(stored.session.clone()).await.context("restauration de la session")?;
+        startup::step("session rouverte", "");
         self.start(client, dir, stored.passphrase).await
     }
 
@@ -793,7 +813,8 @@ impl MatrixService {
         let refresh = self.rooms_refresh.clone();
         // Abonnée avant la liste des salons : aucun compte de la pastille ne se perd.
         let badge_counts = self.badge.subscribe();
-        let tasks = vec![
+        #[cfg_attr(not(all(desktop, not(test))), allow(unused_mut))]
+        let mut tasks = vec![
             tauri::async_runtime::spawn(self.clone().badge_task(badge_counts)),
             tauri::async_runtime::spawn(self.clone().rooms_task(
                 client.clone(),
@@ -809,7 +830,12 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
+            tauri::async_runtime::spawn(self.clone().startup_task(sync.clone())),
         ];
+        // Bureau : sortie de veille et changement de réseau (#700). Pas dans les
+        // essais, où l'horloge et le réseau sont ceux de la machine.
+        #[cfg(all(desktop, not(test)))]
+        tasks.push(tauri::async_runtime::spawn(self.clone().wake_task(sync.clone())));
         // La surveillance du jeton part une fois la session rangée, verrou tenu :
         // un refus déjà reçu lance aussitôt `teardown`, qui doit trouver la
         // session à fermer. Sinon elle continuerait en arrière-plan.
@@ -826,6 +852,13 @@ impl MatrixService {
             passphrase,
         });
         active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
+        // Mentions récentes (#629) : l'historique notifié par le serveur, une fois.
+        active.tasks.push(tauri::async_runtime::spawn(self.clone().backfill_mentions()));
+        // Rappels (#661) : la bannière à l'heure dite.
+        active.tasks.push(tauri::async_runtime::spawn(self.clone().reminders_task()));
+        // Recherche (#672) : la remontée de l'historique pour l'index, au bureau.
+        #[cfg(all(desktop, not(test), not(sans_tauri)))]
+        active.tasks.push(tauri::async_runtime::spawn(search::backfill(active.client.clone())));
         Ok(())
     }
 
@@ -1478,6 +1511,9 @@ impl MatrixService {
         let refresh = self.rooms_refresh.clone();
         // Les demandes de recalcul n'attendent que la première liste.
         let mut listed = false;
+        // Durée des recalculs, dans le journal (#703).
+        let mut first_build = true;
+        let mut rebuilds = startup::Rebuilds::default();
         loop {
             tokio::select! {
                 more = stream.next() => match more {
@@ -1509,6 +1545,16 @@ impl MatrixService {
             }
             let built = Instant::now();
             let update = self.build_rooms_update(&client, &spaces, &notification_settings, &rooms).await;
+            let took = built.elapsed();
+            if first_build {
+                first_build = false;
+                startup::step(
+                    "liste des salons",
+                    &format!("{} salons, calculée en {} ms", rooms.len(), took.as_millis()),
+                );
+            } else if let Some(report) = rebuilds.add(took, rooms.len(), Instant::now()) {
+                tracing::info!("{report}");
+            }
             // La pastille peut attendre le fil principal : la liste ne l'attend pas (#253).
             self.badge.send_replace(notifications::unread(&update));
             // Android : les notifications des salons lus quittent l'écran (#491).
@@ -1519,6 +1565,39 @@ impl MatrixService {
             let _ = self.app.emit("rooms", update);
         }
         drop(controller);
+    }
+
+    /// Essais (#703) : la liste des salons calculée une fois, et sa durée,
+    /// d'après les salons de la base locale.
+    #[cfg(test)]
+    pub(super) async fn time_rooms_build(&self) -> (RoomsUpdate, Duration) {
+        let (client, spaces, settings) = {
+            let active = self.active.lock().await;
+            let active = active.as_ref().expect("session ouverte");
+            (active.client.clone(), active.spaces.clone(), active.notification_settings.clone())
+        };
+        let rooms: Vector<RoomListItem> = client.rooms().into_iter().map(RoomListItem::from).collect();
+        let start = Instant::now();
+        let update = self.build_rooms_update(&client, &spaces, &settings, &rooms).await;
+        (update, start.elapsed())
+    }
+
+    /// Mesures de la session (#703) : la première réponse du serveur, puis la
+    /// mémoire et le nombre de salons toutes les 30 min.
+    async fn startup_task(self: Arc<Self>, sync: Arc<SyncService>) {
+        let mut states = sync.room_list_service().state();
+        // L'état de la liste ne change qu'après une réponse du serveur.
+        while let Some(state) = states.next().await {
+            if !matches!(state, RoomListState::Init | RoomListState::Error { .. } | RoomListState::Terminated { .. }) {
+                startup::step("première synchronisation", "");
+                break;
+            }
+        }
+        loop {
+            tokio::time::sleep(startup::REPORT_EVERY).await;
+            let rooms = self.rooms.lock().unwrap().channels.len();
+            tracing::info!("session : {}, {rooms} salons dans la liste", startup::memory_label());
+        }
     }
 
     /// Pastille de l'app, hors de la liste des salons (#253). Sur le bureau,

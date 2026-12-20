@@ -3,15 +3,15 @@
 import type {
   Account,
   Attachment,
-  DoNotDisturb,
   Backend,
   BackendEvents,
   BrowseItem,
   Channel,
+  DoNotDisturb,
   Draft,
+  MediaVerdict,
   Member,
   MemberRole,
-  MediaVerdict,
   Members,
   Message,
   NewChannel,
@@ -20,6 +20,7 @@ import type {
   Person,
   Placement,
   ReactionSender,
+  Reminder,
   RoomSettings,
   SavedMessage,
   Section,
@@ -610,6 +611,7 @@ export function createDemoBackend(): Backend {
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true, badge: "all" };
   // « Ne pas déranger » (#645), en mémoire.
   let quiet: DoNotDisturb | null = null;
+  let reminders: Reminder[] = [];
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
   let redList = false;
@@ -1023,6 +1025,16 @@ export function createDemoBackend(): Backend {
     savedList: async () => saved,
     // La démo garde tout son historique chargé : ses mentions s’y trouvent déjà.
     mentionsList: async () => [],
+    // Rappels (#661), en mémoire : la démo n’en montre pas la bannière.
+    remindersList: async () => [...reminders],
+    reminderAdd: async (reminder) => {
+      reminders = [...reminders.filter((r) => r.key !== reminder.key), reminder].sort((a, b) => a.at - b.at);
+      return [...reminders];
+    },
+    reminderRemove: async (key) => {
+      reminders = reminders.filter((r) => r.key !== key);
+      return [...reminders];
+    },
     savedAdd: async (entry) => {
       saved = [entry, ...saved.filter((x) => x.key !== entry.key)];
       return saved;

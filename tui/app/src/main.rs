@@ -5,8 +5,8 @@ use std::{fs::OpenOptions, io, path::Path, sync::Arc, sync::Mutex};
 use alpaga_moteur::MatrixService;
 use alpaga_tui::{
     etat::{Appli, executer},
-    hote::{Evenement, Hote},
-    vue,
+    hote::{self, Evenement, Hote},
+    liens, vue,
 };
 use anyhow::{Context, Result};
 use crossterm::{
@@ -16,12 +16,58 @@ use crossterm::{
 use futures_util::StreamExt;
 use tokio::sync::mpsc::UnboundedReceiver;
 
+const AIDE: &str = "alpaga-tui : Alpaga, client Tchap, dans le terminal.
+
+Usage :
+  alpaga-tui                  ouvre Alpaga
+  alpaga-tui lien <url>       passe le lien de retour de la connexion à Alpaga ouvert
+  alpaga-tui installer-lien   (Linux) le navigateur renvoie la connexion à alpaga-tui
+  alpaga-tui --version";
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] => ouvrir().await,
+        ["lien", lien] => {
+            #[cfg(unix)]
+            liens::envoyer(&hote::dossier_de_donnees()?, lien).await?;
+            #[cfg(not(unix))]
+            let _ = lien;
+            Ok(())
+        }
+        #[cfg(target_os = "linux")]
+        ["installer-lien"] => {
+            println!("{}", liens::installer()?);
+            Ok(())
+        }
+        ["--version" | "-V"] => {
+            println!("alpaga-tui {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        _ => {
+            println!("{AIDE}");
+            Ok(())
+        }
+    }
+}
+
+async fn ouvrir() -> Result<()> {
     let (hote, mut evenements) = Hote::systeme()?;
     journal(hote.dossier())?;
+    let dossier = hote.dossier().to_owned();
     let service = Arc::new(MatrixService::with_host(Box::new(hote), None));
     tokio::spawn(service.clone().restore());
+    // Le lien de retour de la connexion, par `alpaga-tui lien` (Linux).
+    #[cfg(unix)]
+    {
+        let recepteur = service.clone();
+        tokio::spawn(async move {
+            if let Err(e) = liens::ecouter(dossier, move |lien| recepteur.open_url(lien)).await {
+                tracing::warn!("liens de retour : {e:#}");
+            }
+        });
+    }
 
     let mut terminal = ratatui::init();
     // Un lien collé arrive d'un bloc, et non touche par touche.
@@ -42,10 +88,7 @@ async fn boucle(
     while !appli.quitter {
         terminal.draw(|frame| vue::dessiner(frame, &appli))?;
         let action = tokio::select! {
-            Some(evenement) = evenements.recv() => {
-                appli.recevoir(&evenement.nom, &evenement.json);
-                None
-            }
+            Some(evenement) = evenements.recv() => appli.recevoir(&evenement.nom, &evenement.json),
             Some(lu) = touches.next() => match lu? {
                 Event::Key(cle) if cle.kind == KeyEventKind::Press => appli.touche(cle),
                 Event::Paste(texte) => appli.coller(&texte),

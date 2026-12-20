@@ -1,6 +1,6 @@
 [package]
 name = "alpaga"
-version = "0.4.6"
+version = "0.4.8"
 description = "Alpaga, client de bureau pour Tchap"
 license = "MIT"
 edition = "2024"
@@ -62,6 +62,10 @@ strip = true
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+# Recherche dans tout l'historique (#672) : l'index chiffré du SDK, bâti sur
+# tantivy. Bureau seulement : sa compression (zstd-sys) n'est pas vérifiée pour
+# iOS et Android. Décision ALPAGA du 2026-12-20 ; tout passe par matrix/search.rs.
+matrix-sdk = { version = "0.20", features = ["experimental-search"] }
 # Mise à jour de l'app (#10) : le moteur lit latest.json, vérifie la signature
 # avec la clé publique de tauri.conf.json, installe et redémarre. Décision
 # ALPAGA du 2026-12-20. Le redémarrage est dans Tauri : pas de tauri-plugin-process.

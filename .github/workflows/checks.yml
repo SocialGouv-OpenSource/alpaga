@@ -8,7 +8,7 @@
 #   ne voit ni sur Mac ni sous Windows. Les captures de référence (#119) y sont comparées, sur
 #   une image épinglée (ubuntu-24.04, #418) ; le job « Navigateurs sur macOS » les saute.
 # - Partage des vérifications (#693) : la PR a le contrôle rapide pour son auteur (le moteur, et
-#   Chromium si l'interface change : sans WebKit ni clippy Windows) ; la file de fusion a le
+#   Chromium si l'interface change, plus WebKit si elle change l'aspect : sans clippy Windows) ; la file de fusion a le
 #   complet (WebKit, clippy Windows, Mac), qui seul protège main ; le push sur main ne refait pas
 #   le Linux déjà validé dans la file (même arbre) et ne garde que les jobs Mac. Le contrôle
 #   exigé s'appelle « npm run verifier » dans les trois cas.
@@ -115,6 +115,7 @@ jobs:
       interface: ${{ steps.liste.outputs.interface }}
       android: ${{ steps.liste.outputs.android }}
       iphone: ${{ steps.liste.outputs.iphone }}
+      aspect: ${{ steps.liste.outputs.aspect }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,7 +128,7 @@ jobs:
         run: |
           if ! fichiers=$(git diff --name-only HEAD^1 HEAD); then
             echo "::warning::Fichiers changés illisibles : tous les jobs sont lancés."
-            printf 'moteur=true\ninterface=true\nandroid=true\niphone=true\n' >> "$GITHUB_OUTPUT"
+            printf 'moteur=true\ninterface=true\nandroid=true\niphone=true\naspect=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           printf '%s\n' "$fichiers"
@@ -138,6 +139,9 @@ jobs:
             echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$')"
             # .cargo/config.toml greffe du Kotlin au client de la WebView que génère wry (#297).
             echo "android=$(touche '^src-tauri/gen/android/|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
+            # L'aspect : les styles, les composants et les captures de référence. Une PR qui les
+            # change passe aussi par WebKit (Safari), pour refaire ses captures avant la file (#707).
+            echo "aspect=$(touche '^src/.*\.css$|^src/(components|mobile)/|^e2e/captures')"
             echo "iphone=$(touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -330,8 +334,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Sur une PR, Chromium seul : WebKit passe dans la file de fusion, avant main (#693).
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"navigateur":"chromium","parties":"interface chromium","nom":"Interface et Chromium (Linux)"}]' || '[{"navigateur":"chromium","parties":"interface chromium","nom":"Interface et Chromium (Linux)"},{"navigateur":"webkit","parties":"webkit","nom":"WebKit (Linux)"}]') }}
+        # Sur une PR, Chromium seul, et WebKit si elle change l'aspect (#707) : sinon WebKit passe
+        # dans la file de fusion, avant main (#693).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && needs.changements.outputs.aspect == 'false' && '[{"navigateur":"chromium","parties":"interface chromium","nom":"Interface et Chromium (Linux)"}]' || '[{"navigateur":"chromium","parties":"interface chromium","nom":"Interface et Chromium (Linux)"},{"navigateur":"webkit","parties":"webkit","nom":"WebKit (Linux)"}]') }}
     # Image épinglée : les captures de référence dépendent de ses polices (#418).
     runs-on: ubuntu-24.04
     permissions:

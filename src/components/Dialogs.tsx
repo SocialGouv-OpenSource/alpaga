@@ -59,7 +59,9 @@ import {
   selectTeam,
   sendTestNotification,
   setEmoticons,
+  addReminder,
   setLinkPreviews,
+  setSendWithModifier,
   setUnreadFirst,
   startDoNotDisturb,
   setSendTyping,
@@ -1152,6 +1154,7 @@ export function AppearanceDialog() {
   const emoticons = useStore((s) => s.emoticons);
   const linkPreviews = useStore((s) => s.linkPreviews);
   const sendTyping = useStore((s) => s.sendTyping);
+  const sendWithModifier = useStore((s) => s.sendWithModifier);
   const unreadFirst = useStore((s) => s.unreadFirst);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
@@ -1206,6 +1209,22 @@ export function AppearanceDialog() {
               </span>
             </span>
           </label>
+          {!IS_MOBILE && (
+            <label className={`choice${sendWithModifier ? " on" : ""}`}>
+              <input
+                type="checkbox"
+                checked={sendWithModifier}
+                onChange={(e) => setSendWithModifier(e.target.checked)}
+              />
+              <span>
+                <span className="choice-title">Envoyer avec {IS_MAC ? "⌘" : "Ctrl"} + Entrée</span>
+                <span className="choice-desc">
+                  Entrée passe à la ligne, pour écrire de longs messages sans les envoyer trop tôt. Sinon, Entrée
+                  envoie et Maj + Entrée passe à la ligne.
+                </span>
+              </span>
+            </label>
+          )}
           <label className={`choice${unreadFirst ? " on" : ""}`}>
             <input type="checkbox" checked={unreadFirst} onChange={(e) => setUnreadFirst(e.target.checked)} />
             <span>
@@ -1879,6 +1898,7 @@ export function Modals() {
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
   if (modal === "poll-create") return <PollCreateDialog />;
+  if (modal === "shortcuts") return <ShortcutsDialog />;
   if (modal === "welcome") return <WelcomeDialog />;
   if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
@@ -1887,6 +1907,7 @@ export function Modals() {
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "remind") return <RemindDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
@@ -2047,6 +2068,74 @@ function WelcomeDialog() {
           >
             {last ? "C’est parti" : "Suivant"}
           </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+// ---------------------------------------------------------------- rappels (#661)
+
+/** Heures proposées pour un rappel, comme dans Mattermost. */
+const REMIND_CHOICES: { label: string; at: () => number }[] = [
+  { label: "Dans 30 minutes", at: () => Date.now() + 30 * 60_000 },
+  { label: "Dans 1 heure", at: () => Date.now() + 60 * 60_000 },
+  { label: "Dans 2 heures", at: () => Date.now() + 120 * 60_000 },
+  { label: "Demain à 9 h", at: () => tomorrowAtNine() },
+];
+
+/** Valeur d’un champ `datetime-local` : l’heure de l’appareil, à la minute. */
+function localInput(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** « Me le rappeler » : l’heure, d’un clic, ou une heure choisie. */
+function RemindDialog() {
+  const target = useStore((s) => s.remindTarget);
+  const [custom, setCustom] = useState(() => localInput(Date.now() + 60 * 60_000));
+  const id = useId();
+  if (!target) return null;
+  const chosen = new Date(custom).getTime();
+  const valid = Number.isFinite(chosen) && chosen > Date.now();
+  return (
+    <Overlay label="Me le rappeler" top={56}>
+      <div className="dialog">
+        <DialogHead
+          title="Me le rappeler"
+          sub={sentence`Une bannière vous ramènera au message de ${target.m.senderName}.`}
+        />
+        <div className="dialog-body">
+          <div className="quiet-choices" role="group" aria-label="Quand">
+            {REMIND_CHOICES.map((choice, i) => (
+              <button
+                key={choice.label}
+                type="button"
+                className="btn btn-secondary"
+                autoFocus={i === 0}
+                onClick={() => void addReminder(choice.at())}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </div>
+          <label className="label" htmlFor={`${id}-at`}>
+            Une autre heure
+          </label>
+          <div className="remind-custom">
+            <input
+              id={`${id}-at`}
+              className="field"
+              type="datetime-local"
+              value={custom}
+              min={localInput(Date.now())}
+              onChange={(e) => setCustom(e.target.value)}
+            />
+            <button type="button" className="btn btn-primary" disabled={!valid} onClick={() => void addReminder(chosen)}>
+              Programmer
+            </button>
+          </div>
         </div>
       </div>
     </Overlay>
@@ -2919,6 +3008,89 @@ function ForwardDialog() {
             {busy ? "Transfert…" : <span className="row-error">{error}</span>}
           </div>
         )}
+      </div>
+    </Overlay>
+  );
+}
+
+/** Une touche ou une suite de touches, pour le Mac ou pour Windows et Linux. */
+const key = (mac: string, other: string) => (IS_MAC ? mac : other);
+
+/** Les raccourcis d’Alpaga (#651), par thème, comme la liste de Mattermost (⌘/). */
+const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = [
+  {
+    title: "Se déplacer",
+    items: [
+      [[key("⌘ K", "Ctrl K")], "Aller à un canal, une personne ou un message"],
+      [[key("⌘ F", "Ctrl F")], "Chercher dans le canal ouvert"],
+      [[key("⌘ ⇧ M", "Ctrl Maj M")], "Mentions récentes"],
+      [[key("⌥ ↓", "Alt ↓"), key("⌥ ↑", "Alt ↑")], "Canal suivant, canal précédent"],
+      [[key("⌥ ⇧ ↓", "Alt Maj ↓"), key("⌥ ⇧ ↑", "Alt Maj ↑")], "Canal non lu suivant, précédent"],
+      [["Tab"], "À la première pression : aller à la zone de saisie ou à la liste des canaux"],
+      [["Échap"], "Fermer une fenêtre, un menu ou le panneau de droite"],
+    ],
+  },
+  {
+    title: "Écrire",
+    items: [
+      [["Entrée"], "Envoyer le message"],
+      [["Maj Entrée"], "Passer à la ligne"],
+      [["↑"], "Dans une zone de saisie vide : modifier votre dernier message"],
+      [[key("⌘ B", "Ctrl B"), key("⌘ I", "Ctrl I")], "Gras, italique"],
+      [[key("⌘ ⇧ X", "Ctrl Maj X")], "Barré"],
+      [[key("⌥ ⌘ K", "Ctrl Alt K")], "Lien"],
+      [["@"], "Mentionner quelqu’un"],
+      [[":pou"], "Proposer des emojis, ici 👍"],
+    ],
+  },
+  {
+    title: "Lire",
+    items: [
+      [["Maj Tab"], "Depuis la zone de saisie : aller au dernier message"],
+      [["↑", "↓"], "Passer d’un message à l’autre"],
+      [["Tab"], "Entrer dans les actions du message"],
+      [["Échap"], "Revenir à la zone de saisie"],
+    ],
+  },
+  {
+    title: "Alpaga",
+    items: [
+      [[key("⌘ +", "Ctrl +"), key("⌘ −", "Ctrl −"), key("⌘ 0", "Ctrl 0")], "Agrandir, réduire le texte, taille réelle"],
+      [[key("⌘ ,", "Ctrl ,")], "Réglages d’apparence"],
+      [[key("⌘ /", "Ctrl /")], "Cette liste des raccourcis"],
+      [[key("⌘ Q", "Ctrl Q")], "Quitter Alpaga"],
+    ],
+  },
+];
+
+/** La liste des raccourcis clavier (#651) : ⌘/ (Ctrl+/), menu du compte. */
+function ShortcutsDialog() {
+  return (
+    <Overlay label="Raccourcis clavier" top={56}>
+      <div className="dialog dialog-shortcuts">
+        <DialogHead title="Raccourcis clavier" sub={IS_MAC ? "Sur Mac" : "Sous Windows et Linux"} />
+        <div className="dialog-body">
+          {SHORTCUTS.map((group) => (
+            <section key={group.title} className="shortcut-group">
+              <h3>{group.title}</h3>
+              <dl>
+                {group.items.map(([keys, what]) => (
+                  <div key={what} className="shortcut">
+                    <dt>
+                      {keys.map((k, i) => (
+                        <span key={k}>
+                          {i > 0 && " "}
+                          <kbd>{k}</kbd>
+                        </span>
+                      ))}
+                    </dt>
+                    <dd>{what}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
       </div>
     </Overlay>
   );
