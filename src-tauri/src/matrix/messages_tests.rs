@@ -223,10 +223,15 @@ async fn envoi_avec_et_sans_mention() {
     server.mock_room_send().ok(event_id!("$envoi")).mount().await;
     let bench = session_with_room(&server).await;
 
-    bench.service.clone().send_message(ROOM.into(), None, "**Réunion** à 10 h".into(), None, Vec::new()).await.unwrap();
+    bench
+        .service
+        .clone()
+        .send_message(ROOM.into(), None, "**Réunion** à 10 h".into(), None, Vec::new(), None)
+        .await
+        .unwrap();
     let markdown = format!("{} tu peux relire ?", mention_link());
     let mentions = Some(mention("@Autre Membre tu peux relire ?"));
-    bench.service.clone().send_message(ROOM.into(), None, markdown, mentions, Vec::new()).await.unwrap();
+    bench.service.clone().send_message(ROOM.into(), None, markdown, mentions, Vec::new(), None).await.unwrap();
     let sent = received(&server, "/send/m.room.message/", 2).await;
     assert_eq!(sent.len(), 2, "{sent:?}");
 
@@ -243,6 +248,27 @@ async fn envoi_avec_et_sans_mention() {
     let link = format!(r#"<a href="https://matrix.to/#/{OTHER}">Autre Membre</a> tu peux relire ?"#);
     assert_eq!(with["formatted_body"], link, "{with}");
     assert_eq!(with["m.mentions"], json!({ "user_ids": [OTHER] }), "{with}");
+}
+
+/// Répondre en citant (#603) : la réponse porte `m.in_reply_to`, comme dans
+/// Tchap, et l'auteur cité est mentionné, donc prévenu.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reponse_citee() {
+    let server = MatrixMockServer::new().await;
+    server.mock_room_send().ok(event_id!("$reponse")).mount().await;
+    let bench = session_with_room(&server).await;
+
+    bench
+        .service
+        .clone()
+        .send_message(ROOM.into(), None, "D'accord".into(), None, Vec::new(), Some(THEIRS.into()))
+        .await
+        .unwrap();
+    let sent = received(&server, "/send/m.room.message/", 1).await;
+    let reply = &sent[0].1;
+    assert_eq!(reply["m.relates_to"], json!({ "m.in_reply_to": { "event_id": THEIRS } }), "{reply}");
+    assert_eq!(reply["m.mentions"], json!({ "user_ids": [OTHER] }), "{reply}");
+    assert_eq!(reply["body"], "D'accord", "{reply}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -276,7 +302,12 @@ async fn envoi_apres_une_coupure() {
     server.mock_room_send().ok(event_id!("$envoi")).mount().await;
     let bench = session_with_room(&server).await;
 
-    bench.service.clone().send_message(ROOM.into(), None, "Pendant la coupure".into(), None, Vec::new()).await.unwrap();
+    bench
+        .service
+        .clone()
+        .send_message(ROOM.into(), None, "Pendant la coupure".into(), None, Vec::new(), None)
+        .await
+        .unwrap();
     let timeline = bench.service.timeline(ROOM, None).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -293,7 +324,12 @@ async fn envoi_apres_une_coupure() {
     }
 
     // Le serveur répond de nouveau : le message suivant doit partir.
-    bench.service.clone().send_message(ROOM.into(), None, "Après la coupure".into(), None, Vec::new()).await.unwrap();
+    bench
+        .service
+        .clone()
+        .send_message(ROOM.into(), None, "Après la coupure".into(), None, Vec::new(), None)
+        .await
+        .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let sent = received(&server, "/send/m.room.message/", 0).await;

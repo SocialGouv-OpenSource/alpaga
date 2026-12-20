@@ -110,7 +110,7 @@ L’abonnement demande au serveur le format `event_id_only`. Le serveur n’envo
   - Selon ses réglages, le système (macOS, Windows, iOS, Android) peut envoyer ses propres rapports de plantage. Alpaga n’en envoie aucun.
 - **Des aperçus de liens lus par l’app, jamais par le serveur Tchap (#16).**
   - Quand l’agent écrit un lien, le moteur d’Alpaga lit lui-même la page, dès la saisie, même si le message ne part pas. À l’envoi, il télécharge aussi son image. Le serveur Tchap ne va chercher aucune page.
-  - Le site voit l’adresse IP du poste, l’heure, l’adresse de la page et un en-tête générique (`Mozilla/5.0 (compatible; link-preview)`). Il ne reçoit ni cookie, ni page d’origine, ni rien du compte Tchap. La connexion est directe, sans le proxy du système.
+  - Le site voit l’adresse IP du poste, l’heure, l’adresse de la page et un en-tête qui dit qui lit : `Alpaga/<version> (link preview; +https://github.com/SocialGouv-OpenSource/alpaga)` (#622). Il ne reçoit ni cookie, ni page d’origine, ni rien du compte Tchap. La connexion est directe, sans le proxy du système.
   - Seuls les sites publics sont lus, jamais une adresse du réseau local : 256 Kio de page au plus, 1 Mio d’image.
   - Le titre, la description et l’image partent avec le message, chiffrés dans un salon chiffré. Les destinataires voient l’aperçu sans contacter le site.
   - Le réglage « Aperçus de liens », dans la fenêtre Apparence, les coupe : Alpaga ne lit alors aucune page.

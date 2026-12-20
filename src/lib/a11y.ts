@@ -132,6 +132,8 @@ export function arrivalText(m: Message, place: string): string {
       return `${intro} : fichier ${attachmentName(m.attachment?.name ?? m.body)}`;
     case "utd":
       return `${intro} : message chiffré, illisible pour l’instant`;
+    case "poll":
+      return `${intro} : sondage, ${preview(m.body)}`;
     case "emote":
       return `${who} ${preview(m.body)}${where ? ` (${place})` : ""}`;
     default:

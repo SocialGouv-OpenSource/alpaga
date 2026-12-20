@@ -320,6 +320,7 @@ impl MatrixService {
                 readers: Vec::new(),
                 readers_count: 0,
                 reply_to: None,
+                poll: None,
             },
         };
         Some((thread, latest))
@@ -507,6 +508,7 @@ mod tests {
                 readers: Vec::new(),
                 readers_count: 0,
                 reply_to: None,
+                poll: None,
             },
         }
     }
