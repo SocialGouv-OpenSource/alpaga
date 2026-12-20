@@ -12,10 +12,10 @@
 #   complet (WebKit, clippy Windows, Mac), qui seul protège main ; le push sur main ne refait pas
 #   le Linux déjà validé dans la file (même arbre) et ne garde que les jobs Mac. Le contrôle
 #   exigé s'appelle « npm run verifier » dans les trois cas.
-# - Les jobs macOS, « Code de l'iPhone » et « Navigateurs sur macOS », ne tournent pas sur les
-#   PR : ils ne bloquent aucune fusion, et l'organisation n'a que 5 places sur Mac (décision du
-#   14/12). Ils tournent sur main, où un commit plus récent annule ceux du précédent (#367), et
-#   à la demande, branches comprises (« Run workflow »). L'après-midi, GitHub manque de Mac
+# - Les jobs macOS ne tournent pas sur les PR (l'organisation n'a que 5 places sur Mac, décision
+#   du 14/12). « Code de l'iPhone » tourne sur main, où un commit plus récent annule celui du
+#   précédent (#367), et à la demande, branches comprises (« Run workflow »). « Navigateurs sur
+#   macOS » tourne dans la file de fusion, si l'entrée touche l'interface (#725), et à la demande. L'après-midi, GitHub manque de Mac
 #   arm64 : tous deux tournent donc sur un Mac Intel, un autre réservoir (#367, #417).
 # - « Code du Mac (clippy) » (#647) : le code propre au Mac. Pas sur les PR (les 5 places Mac) :
 #   dans la file de fusion, si l'entrée touche le moteur, sur main et à la demande. Il compte
@@ -472,7 +472,7 @@ jobs:
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
   verifier:
     name: npm run verifier
-    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows]
+    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -486,9 +486,10 @@ jobs:
           IPHONE: ${{ needs.iphone-reglages.result }}
           MAC: ${{ needs.mac.result }}
           WINDOWS: ${{ needs.windows.result }}
+          NAVIGATEURS_MAC: ${{ needs.navigateurs-mac.result }}
         run: |
-          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS"
-          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS"; do
+          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC"
+          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC"; do
             case "$resultat" in
               success | skipped) ;;
               *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;
@@ -499,14 +500,18 @@ jobs:
   # l'iPhone (WKWebView), et les essais du réglage clavier du Mac, que Linux saute. Les captures
   # de référence n'y sont plus comparées : elles le sont sous Linux (#418). macOS 26 sur un Mac
   # Intel (#417) : l'après-midi, GitHub manque de Mac arm64.
-  # Pas sur les PR : sur main et à la demande seulement (voir en tête).
+  # Pas sur les PR (les 5 places Mac). Dans la file de fusion, si l'entrée touche l'interface :
+  # une régression propre au Mac y arrête la fusion, au lieu de rougir main en silence (#725).
+  # Plus sur main : l'arbre y est celui que la file vient de valider. À la demande aussi.
   navigateurs-mac:
     name: Navigateurs sur macOS
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    # Sur main, seul le dernier commit compte, comme pour « Code de l'iPhone » (#367).
+    needs: changements
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'merge_group' && needs.changements.outputs.interface != 'false')) }}
     concurrency:
-      group: ${{ github.workflow }}-navigateurs-${{ github.event_name == 'push' && github.ref || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'push' }}
+      group: ${{ github.workflow }}-navigateurs-${{ github.run_id }}
+      cancel-in-progress: false
     runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
