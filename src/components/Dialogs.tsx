@@ -1374,7 +1374,7 @@ export function NotificationsDialog() {
           )}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" disabled={off} onClick={test}>
-              {tested ? "Notification envoyée ✓" : "Envoyer une notification d’essai"}
+              {tested ? "Notification envoyée ✓" : "Essayer une notification"}
             </button>
             <span className="grow" />
             <button type="button" className="btn btn-primary" onClick={closeModal}>

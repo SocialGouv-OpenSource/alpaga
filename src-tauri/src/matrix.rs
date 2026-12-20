@@ -156,6 +156,11 @@ pub(crate) mod uploads;
 mod videos;
 
 pub use host::Host;
+#[cfg(windows)]
+pub(crate) use sso::app_link;
+/// Le lien d'un salon, pour la bannière de Windows (#683, `toast.rs`).
+#[cfg(any(windows, test))]
+pub(crate) use sso::room_link;
 
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
 /// renvoie vers `fr.gouv.social.alpaga://sso?…`, comme l'appli Tchap de
@@ -641,6 +646,17 @@ impl MatrixService {
     /// retour du navigateur à la fin de la connexion. Le contrôle, et ses
     /// essais, sont dans `sso.rs` (#56).
     pub fn open_url(&self, url: Url) {
+        // Clic sur une bannière sous Windows (#683, `toast.rs`) : son salon s'ouvre.
+        if let Some(room_id) = sso::room_of_link(&url) {
+            if RoomId::parse(&room_id).is_ok() {
+                let _ = self.app.emit("open-room", room_id);
+            }
+            return;
+        }
+        // La bannière d'essai (#683) : la fenêtre est déjà montrée par le greffon.
+        if sso::is_app_link(&url) {
+            return;
+        }
         let mut wait = self.sso_wait.lock().unwrap();
         let link = sso::check(&url, wait.as_ref().map(|w| w.state.as_str()));
         match link {
