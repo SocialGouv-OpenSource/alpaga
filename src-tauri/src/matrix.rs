@@ -120,6 +120,9 @@ mod reactions_tests;
 mod receipts;
 #[cfg(test)]
 mod receipts_tests;
+// Contre un vrai Synapse (#489) : `#[ignore]`, lancés par bout-en-bout.yml.
+#[cfg(test)]
+mod reel_tests;
 #[cfg(test)]
 mod room_mention_tests;
 pub(crate) mod room_mentions;
