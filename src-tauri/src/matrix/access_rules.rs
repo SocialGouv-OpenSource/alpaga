@@ -129,7 +129,7 @@ impl MatrixService {
     }
 
     /// Les règles gardées dans la base locale ; aucune si elle est illisible.
-    async fn kept_access_rules(&self) -> Rules {
+    pub(super) async fn kept_access_rules(&self) -> Rules {
         let kept = match self.saved_store().await {
             Ok(store) => store.read_value::<Rules>(RULES_KEY).await,
             Err(e) => Err(e),

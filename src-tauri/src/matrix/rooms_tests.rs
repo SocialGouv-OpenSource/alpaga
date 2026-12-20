@@ -461,6 +461,136 @@ async fn liste_de_500_salons_mesuree() {
     assert!(one <= entire, "un salon changé ({one:?}) plus long qu'un calcul entier ({entire:?})");
 }
 
+/// Le chemin d'une requête, sans les identifiants : « GET v3/rooms/{salon}/state/… ».
+fn endpoint(path: &str) -> String {
+    let path = path.strip_prefix("/_matrix/client/").unwrap_or(path);
+    let id = |part: &str, sigil: &str, encoded: &str| part.starts_with(sigil) || part.starts_with(encoded);
+    path.split('/')
+        .map(|part| {
+            if id(part, "!", "%21") {
+                "{salon}"
+            } else if id(part, "$", "%24") {
+                "{événement}"
+            } else if id(part, "@", "%40") {
+                "{personne}"
+            } else {
+                part
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Nombre de requêtes reçues par le faux serveur.
+async fn requests_seen(server: &MatrixMockServer) -> usize {
+    server.server().received_requests().await.map_or(0, |requests| requests.len())
+}
+
+/// Attend que le faux serveur ne reçoive plus rien pendant une demi-seconde
+/// (20 s au plus) : les travaux d'une session fermée sont finis.
+async fn server_quiet(server: &MatrixMockServer) {
+    let mut last = usize::MAX;
+    for _ in 0..40 {
+        let seen = requests_seen(server).await;
+        if seen == last {
+            return;
+        }
+        last = seen;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Mesure (#703) : la relance de l'app avec 500 salons dans la base locale.
+/// Le temps jusqu'à la liste envoyée à l'interface, les tâches de fond
+/// lancées, et ce que le moteur demande au serveur dans les premières
+/// secondes. Les salons n'ont pas de règle d'accès en base, comme avec la
+/// synchronisation glissante de l'app, qui ne la demande pas (#485). Le
+/// plafond, large, ne prend que les dérives grossières ; le budget viendra des
+/// chiffres des postes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relance_avec_500_salons_mesuree() {
+    use std::collections::BTreeMap;
+
+    const SALONS: usize = 500;
+    const FENETRE: Duration = Duration::from_secs(3);
+    let server = MatrixMockServer::new().await;
+    let mut bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    let mut join = serde_json::Map::new();
+    for i in 0..SALONS {
+        let events = vec![
+            state(
+                "m.room.create",
+                "",
+                OTHER,
+                &format!("$creation-{i}"),
+                1,
+                json!({ "creator": OTHER, "room_version": "10" }),
+            ),
+            state("m.room.member", me, me, &format!("$arrivee-{i}"), 2, json!({ "membership": "join" })),
+            state("m.room.name", "", OTHER, &format!("$nom-{i}"), 3, json!({ "name": format!("salon {i}") })),
+        ];
+        join.insert(format!("!salon-{i}:localhost"), joined(events, vec![]));
+    }
+    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": join } })).await;
+
+    // L'app se ferme ; ce que la session avait lancé se termine.
+    bench.close_app().await;
+    server_quiet(&server).await;
+
+    // Relance : la session reprend, sur la base remplie.
+    bench.reopen_app();
+    let asked_before = requests_seen(&server).await;
+    let listed_before = bench.emitted("rooms").len();
+    let start = Instant::now();
+    bench.service.clone().restore().await;
+    let reopened = start.elapsed();
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    let tasks = bench.service.session_tasks().await;
+    bench
+        .until_emitted(|| {
+            let rooms = bench.emitted("rooms");
+            let sizes: Vec<usize> =
+                rooms[listed_before..].iter().map(|update| update["channels"].as_array().map_or(0, Vec::len)).collect();
+            if sizes.contains(&SALONS) { Ok(()) } else { Err(format!("listes reçues : {sizes:?}")) }
+        })
+        .await;
+    let listed = start.elapsed();
+
+    // Ce que le moteur demande au serveur dans les premières secondes.
+    tokio::time::sleep_until((start + FENETRE).into()).await;
+    let requests = server.server().received_requests().await.unwrap_or_default();
+    let mut asked: BTreeMap<String, usize> = BTreeMap::new();
+    for request in requests.iter().skip(asked_before) {
+        *asked.entry(format!("{} {}", request.method, endpoint(request.url.path()))).or_default() += 1;
+    }
+    let total: usize = asked.values().sum();
+    let mut asked: Vec<(String, usize)> = asked.into_iter().collect();
+    asked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let detail: Vec<String> = asked.iter().take(8).map(|(what, n)| format!("{n} × {what}")).collect();
+
+    report(&format!(
+        "#703 : relance avec {SALONS} salons en base : session rouverte en {} ms, {tasks} tâches de fond ; \
+         liste envoyée à l'interface à {} ms ; {total} requêtes au serveur dans les {} premières secondes : {}",
+        reopened.as_millis(),
+        listed.as_millis(),
+        FENETRE.as_secs(),
+        detail.join(", ")
+    ));
+    assert!(listed < Duration::from_secs(30), "liste de {SALONS} salons envoyée en {listed:?} après la relance");
+}
+
+#[test]
+fn le_chemin_d_une_requete_sans_identifiants() {
+    assert_eq!(
+        endpoint("/_matrix/client/v3/rooms/%21salon-1%3Alocalhost/state/im.vector.room.access_rules/"),
+        "v3/rooms/{salon}/state/im.vector.room.access_rules/"
+    );
+    assert_eq!(endpoint("/_matrix/client/v3/profile/@moi:localhost"), "v3/profile/{personne}");
+    assert_eq!(endpoint("/_matrix/client/versions"), "versions");
+}
+
 /// Règles d'accès (#734) : un salon arrivé après la première liste a sa règle
 /// lue sans qu'on l'ouvre. Avant, seuls les salons de la première liste
 /// étaient lus.
@@ -523,4 +653,48 @@ async fn la_regle_d_acces_d_un_salon_arrive_apres_la_premiere_liste() {
             }
         })
         .await;
+}
+
+/// Règles d'accès gardées (#733) : lue une fois sur le serveur, la règle d'un
+/// salon est gardée dans la base locale, et s'affiche à la relance de l'app
+/// sans nouvelle requête.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_regle_d_acces_lue_est_gardee_pour_la_relance() {
+    const ROOM: &str = "!garde:localhost";
+    const RULES: &str = "im.vector.room.access_rules";
+    let server = MatrixMockServer::new().await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v3/rooms/[^/]+/state/im\.vector\.room\.access_rules/?$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rule": "unrestricted" })))
+        .mount(server.server())
+        .await;
+    let mut bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    let events = vec![
+        state("m.room.create", "", OTHER, "$creation", 1, json!({ "creator": OTHER, "room_version": "10" })),
+        state("m.room.member", me, me, "$arrivee", 2, json!({ "membership": "join" })),
+    ];
+    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: joined(events, vec![]) } } })).await;
+
+    // Lue sur le serveur, puis gardée dans la base.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !bench.service.kept_access_rules().await.contains_key(ROOM) {
+        assert!(Instant::now() < deadline, "règle jamais gardée : {:?}", bench.emitted("room-meta"));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // Relance : la règle s'affiche dans la liste, sans requête au serveur.
+    bench.close_app().await;
+    server_quiet(&server).await;
+    bench.reopen_app();
+    let asked_before = requests_seen(&server).await;
+    bench.service.clone().restore().await;
+    rooms_when(&bench, "règle gardée affichée", |rooms| {
+        channel(rooms, ROOM).is_some_and(|room| room["external"] == json!(true))
+    })
+    .await;
+    let requests = server.server().received_requests().await.unwrap_or_default();
+    let asked = requests.iter().skip(asked_before).filter(|request| request.url.path().contains(RULES)).count();
+    assert_eq!(asked, 0, "règle d'accès redemandée à la relance");
 }

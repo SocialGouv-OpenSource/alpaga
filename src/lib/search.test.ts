@@ -9,11 +9,12 @@ import {
   nameScore,
   parseDay,
   parseQuery,
+  queryText,
   searchHits,
   since,
   snippet,
 } from "./search";
-import { NO_FILTERS, type State } from "./store";
+import { indexKey, NO_FILTERS, type State } from "./store";
 import type { Message } from "./types";
 
 const NOW = Date.UTC(2026, 11, 13, 9, 0);
@@ -163,6 +164,41 @@ describe("Mentions récentes (#629)", () => {
     expect(found({ mentions: true, text: "migration" })).toEqual(["$2"]);
     // Sans « Mentions de moi », seuls les messages chargés : pas « @moi $6 » du journal.
     expect(found({ text: "moi" })).toEqual(["$3"]);
+  });
+});
+
+describe("Index de l’appareil (#672)", () => {
+  const saved = (key: string, ts: number, body: string, roomId = "!c:exemple.fr") => ({
+    key,
+    roomId,
+    threadRoot: null,
+    sender: "@lea:exemple.fr",
+    senderName: "Léa",
+    senderAvatar: null,
+    body,
+    ts,
+  });
+  // Ce que l'index a répondu pour ces mots : un vieux message, et un déjà chargé.
+  const withIndex = (text: string) =>
+    ({
+      ...state,
+      indexHits: {
+        key: indexKey(queryText(text), null),
+        hits: [saved("$7", NOW - 60 * DAY, "Ancienne migration"), saved("$2", NOW - DAY, "La MIGRATION avance", "!a:exemple.fr")],
+      },
+    }) as State;
+  const found = (s: State, f: Partial<typeof NO_FILTERS>) =>
+    searchHits(s, { ...NO_FILTERS, ...f }, 100, NOW).map((h) => h.m.eventId);
+
+  it("ajoute aux messages chargés ceux de l’index, sans doublon", () => {
+    expect(found(withIndex("migration"), { text: "migration" })).toEqual(["$3", "$2", "$1", "$7"]);
+  });
+
+  it("seulement pour les mots demandés, et sous les mêmes filtres", () => {
+    // Une réponse pour d'autres mots, arrivée trop tard : laissée.
+    expect(found(withIndex("réunion"), { text: "migration" })).toEqual(["$3", "$2", "$1"]);
+    expect(found(withIndex("migration"), { text: "migration de:lea" })).toEqual(["$7"]);
+    expect(found(withIndex("migration"), { text: "migration", date: "month" })).toEqual(["$3", "$2", "$1"]);
   });
 });
 

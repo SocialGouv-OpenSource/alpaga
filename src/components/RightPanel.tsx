@@ -19,6 +19,7 @@ import {
   openThread,
   removeReminder,
   removeSaved,
+  askIndex,
   deleteDraft,
   draftList,
   openDraft,
@@ -271,12 +272,17 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
   const channels = useStore((s) => s.channels);
   const asked = useStore((s) => s.searchAsked);
   const input = useRef<HTMLInputElement>(null);
+  const indexHits = useStore((s) => s.indexHits);
   const hits = useMemo(
     () => searchHits(getState(), filters),
-    // timelines : relance la recherche quand de nouveaux messages arrivent.
+    // timelines : relance la recherche quand de nouveaux messages arrivent ; indexHits :
+    // quand l’index de l’appareil répond.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [filters, timelines],
+    [filters, timelines, indexHits],
   );
+  // L’index de l’appareil (#672) : ses résultats pour ces mots et ce canal, à la pause de la frappe.
+  const indexText = queryText(filters.text);
+  useEffect(() => askIndex(indexText, filters.room), [indexText, filters.room]);
   // Demandée d’ailleurs (« Aller à… », ⌘ Entrée) : le champ reprend le focus.
   useEffect(() => {
     if (asked) input.current?.focus();
