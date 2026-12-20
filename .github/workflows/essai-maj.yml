@@ -37,11 +37,12 @@ jobs:
           npm run tauri signer generate -- -w "$RUNNER_TEMP/k.key" --password essai --ci
           echo "TAURI_SIGNING_PRIVATE_KEY=$(cat $RUNNER_TEMP/k.key)" >> "$GITHUB_ENV"
           echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=essai" >> "$GITHUB_ENV"
+          node -e "const f=require('fs'),c=JSON.parse(f.readFileSync('src-tauri/tauri.conf.json'));c.plugins.updater={pubkey:f.readFileSync(process.env.RUNNER_TEMP+'/k.key.pub','utf8').trim()};f.writeFileSync('src-tauri/tauri.conf.json',JSON.stringify(c))"
       - name: build
         id: maj
         run: |
-          GITHUB_REF=refs/tags/vessai outils/preparer-mise-a-jour.sh
+          export GITHUB_REF=refs/tags/vessai GITHUB_OUTPUT=$RUNNER_TEMP/o; outils/preparer-mise-a-jour.sh
           cat maj-updater.json
           if [ "$RUNNER_OS" = Linux ]; then b=appimage; else b=nsis,msi; fi
-          npm run tauri build -- --bundles $b --config maj-updater.json
+          outils/preparer-mise-a-jour.sh >/dev/null; npm run tauri build -- --bundles $b --config maj-updater.json
           find src-tauri/target/release/bundle -type f \( -name '*.sig' -o -name '*.AppImage' -o -name '*.msi' -o -name '*.exe' \) -print -exec ls -l {} \;

@@ -8,7 +8,14 @@
 # que si la clé est là.
 set -euo pipefail
 
-if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+# Tauri exige aussi la clé publique (plugins.updater.pubkey de src-tauri/tauri.conf.json, ajoutée
+# avec le greffon, #10) : sans elle, il refuse de construire avec createUpdaterArtifacts.
+pubkey=$(node -p "require('./src-tauri/tauri.conf.json').plugins?.updater?.pubkey ?? ''")
+
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && [ -z "$pubkey" ]; then
+  echo "args=" >> "${GITHUB_OUTPUT:?}"
+  echo "::warning::Pas de plugins.updater.pubkey dans src-tauri/tauri.conf.json (le greffon de mise à jour, #10, n'est pas encore là) : pas de fichiers de mise à jour signés."
+elif [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
   printf '%s\n' '{"bundle":{"createUpdaterArtifacts":true}}' > maj-updater.json
   echo "args=--config maj-updater.json" >> "${GITHUB_OUTPUT:?}"
 else
