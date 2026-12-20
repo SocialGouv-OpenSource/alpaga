@@ -279,8 +279,7 @@ mod tests {
         let subscriber = tracing_subscriber::registry()
             .with(RequestErrors::new(sink).with_filter(Targets::new().with_target(TARGET, Level::INFO)));
         tracing::subscriber::with_default(subscriber, emit);
-        let seen = seen.lock().unwrap().clone();
-        seen
+        seen.lock().unwrap().clone()
     }
 
     fn request(uri: &str) -> tracing::Span {
