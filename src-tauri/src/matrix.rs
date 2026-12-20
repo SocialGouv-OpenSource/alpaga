@@ -79,8 +79,8 @@ use matrix_sdk_ui::{
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
     sync_service::SyncService,
     timeline::{
-        EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, Profile, ReactionInfo, RoomExt, Timeline,
-        TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent,
+        EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange, MsgLikeKind, Profile, ReactionInfo,
+        RoomExt, Timeline, TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent,
         TimelineReadReceiptTracking, VirtualTimelineItem,
     },
 };
@@ -314,6 +314,8 @@ pub struct MatrixService {
     thread_counts: StdMutex<HashMap<String, u32>>,
     /// Racines dont le nombre de réponses a été demandé une à une.
     thread_roots_asked: StdMutex<HashSet<String>>,
+    /// Réponses dont le message cité a été demandé (#602), une fois chacune.
+    replies_asked: StdMutex<HashSet<String>>,
     /// Empreinte des fils vus par le SDK dans chaque canal : quand elle change
     /// (nouvelle réponse), on redemande les nombres au serveur.
     thread_marks: StdMutex<HashMap<String, u64>>,
@@ -369,6 +371,7 @@ impl MatrixService {
             names_asked: StdMutex::new(HashSet::new()),
             thread_counts: StdMutex::new(HashMap::new()),
             thread_roots_asked: StdMutex::new(HashSet::new()),
+            replies_asked: StdMutex::new(HashSet::new()),
             thread_marks: StdMutex::new(HashMap::new()),
             threads_due: StdMutex::new(HashSet::new()),
             emitting: StdMutex::new(()),
@@ -1231,6 +1234,7 @@ impl MatrixService {
         self.names_asked.lock().unwrap().clear();
         self.thread_counts.lock().unwrap().clear();
         self.thread_roots_asked.lock().unwrap().clear();
+        self.replies_asked.lock().unwrap().clear();
         self.thread_marks.lock().unwrap().clear();
         self.threads_due.lock().unwrap().clear();
         self.known_threads.lock().unwrap().clear();
@@ -2807,7 +2811,12 @@ impl MatrixService {
         }
     }
 
-    fn emit_timeline(self: &Arc<Self>, timeline: &Timeline, thread: Option<&str>, items: &Vector<Arc<TimelineItem>>) {
+    fn emit_timeline(
+        self: &Arc<Self>,
+        timeline: &Arc<Timeline>,
+        thread: Option<&str>,
+        items: &Vector<Arc<TimelineItem>>,
+    ) {
         // Deux envois calculés en même temps, sur deux fils d'exécution, pouvaient
         // partir dans le désordre : le dernier reçu par la page restait alors sans
         // le nombre de réponses que le serveur venait de donner.
@@ -2843,6 +2852,8 @@ impl MatrixService {
         let mut read_marker = None;
         let mut unknown = HashSet::new();
         let mut empty_roots = Vec::new();
+        // Réponses dont le message cité n'est pas dans la timeline (#602).
+        let mut replies = Vec::new();
         let mut mark = DefaultHasher::new();
         {
             let names = self.names.lock().unwrap();
@@ -2865,6 +2876,12 @@ impl MatrixService {
                     read_marker = Some(message.id.clone());
                 }
                 self.antivirus.remember(event);
+                if let TimelineItemContent::MsgLike(msg) = event.content()
+                    && msg.in_reply_to.as_ref().is_some_and(|reply| reply.event.is_unavailable())
+                    && let Some(event_id) = event.event_id()
+                {
+                    replies.push(event_id.to_owned());
+                }
                 if big && !names.contains_key(event.sender().as_str()) {
                     unknown.insert(event.sender().to_owned());
                 }
@@ -2905,6 +2922,22 @@ impl MatrixService {
         };
         if !empty_roots.is_empty() {
             tauri::async_runtime::spawn(self.clone().ask_thread_roots(room.clone(), empty_roots));
+        }
+        // Messages cités hors de la timeline : le SDK les cherche dans son cache,
+        // puis auprès du serveur, et met la réponse à jour ; la timeline repart.
+        let replies: Vec<OwnedEventId> = {
+            let mut asked = self.replies_asked.lock().unwrap();
+            replies.into_iter().filter(|reply| asked.insert(reply.to_string())).collect()
+        };
+        if !replies.is_empty() {
+            let timeline = timeline.clone();
+            tauri::async_runtime::spawn(async move {
+                for reply in replies {
+                    if let Err(e) = timeline.fetch_details_for_event(&reply).await {
+                        tracing::debug!("message cité introuvable pour {reply}\u{a0}: {e}");
+                    }
+                }
+            });
         }
         // Nouvelle réponse dans un fil : le SDK ne compte que ce qu'il a vu
         // passer, on redemande les nombres au serveur (une fois pour plusieurs).
@@ -3646,8 +3679,10 @@ fn map_event(
     let mut html = None;
     let mut attachment = None;
     let mut link_previews = Vec::new();
+    let mut reply_to = None;
     let (kind, body): (&'static str, String) = match event.content() {
         TimelineItemContent::MsgLike(msg) => {
+            reply_to = msg.in_reply_to.as_ref().map(|reply| quoted(reply, names));
             // Le plus grand des trois comptes : celui du SDK (réponses vues
             // passer), celui du serveur demandé à l'ouverture, celui joint à
             // la racine quand elle a été chargée.
@@ -3792,12 +3827,101 @@ fn map_event(
         send_state,
         readers,
         readers_count,
+        reply_to,
     })
+}
+
+/// Le message cité par une réponse (#602), tel que le SDK le connaît.
+fn quoted(reply: &InReplyToDetails, names: &HashMap<String, String>) -> ReplyTo {
+    let mut quoted = ReplyTo {
+        event_id: reply.event_id.to_string(),
+        sender: None,
+        sender_name: None,
+        excerpt: None,
+        state: "loading",
+    };
+    match &reply.event {
+        TimelineDetails::Ready(event) => {
+            quoted.sender = Some(event.sender.to_string());
+            quoted.sender_name = Some(profile_name(&event.sender_profile, &event.sender, names));
+            quoted.excerpt = quoted_excerpt(&event.content);
+            quoted.state = "ready";
+        }
+        TimelineDetails::Error(_) => quoted.state = "missing",
+        TimelineDetails::Unavailable | TimelineDetails::Pending => {}
+    }
+    quoted
+}
+
+/// Longueur de l'extrait cité, en caractères : l'interface en montre deux lignes.
+const EXCERPT_CHARS: usize = 200;
+
+/// Début du message cité, sur une ligne : son texte, sans la citation que les
+/// anciens clients recopiaient en tête, ou ce qu'il est.
+fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
+    let TimelineItemContent::MsgLike(msg) = content else { return None };
+    let text = match &msg.kind {
+        MsgLikeKind::Message(message) => match message.msgtype() {
+            MessageType::Image(_) => "Image",
+            MessageType::Video(_) => "Vidéo",
+            MessageType::Audio(_) => "Message audio",
+            MessageType::File(file) => file.filename(),
+            _ => strip_reply_fallback(message.body()),
+        },
+        MsgLikeKind::Redacted => "Message supprimé",
+        MsgLikeKind::UnableToDecrypt(_) => "Message chiffré",
+        MsgLikeKind::Sticker(_) => "Autocollant",
+        MsgLikeKind::Poll(_) => "Sondage",
+        _ => return None,
+    };
+    excerpt(text)
+}
+
+/// Un texte sur une ligne, coupé après `EXCERPT_CHARS` caractères.
+fn excerpt(text: &str) -> Option<String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    let cut = line.char_indices().nth(EXCERPT_CHARS).map(|(end, _)| end);
+    Some(match cut {
+        Some(end) => format!("{}…", line[..end].trim_end()),
+        None => line,
+    })
+}
+
+/// Corps d'une réponse sans la citation de repli des anciens clients
+/// (« > <@auteur> texte », puis une ligne vide), comme `stripReplyFallback`.
+fn strip_reply_fallback(body: &str) -> &str {
+    if !body.starts_with("> <") {
+        return body;
+    }
+    let mut rest = body;
+    while rest.starts_with('>') {
+        rest = rest.split_once('\n').map_or("", |(_, after)| after);
+    }
+    rest.trim_start_matches('\n')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Réponses citées (#602) : l'extrait tient sur une ligne, sans la
+    /// citation de repli que les anciens clients recopiaient en tête.
+    #[test]
+    fn extrait_du_message_cite() {
+        assert_eq!(strip_reply_fallback("> <@a:exemple.fr> Question ?\n> suite\n\nRéponse"), "Réponse");
+        assert_eq!(strip_reply_fallback("> une citation écrite à la main"), "> une citation écrite à la main");
+        assert_eq!(
+            excerpt("Bonjour,\n\n  la réunion   est à 10 h."),
+            Some("Bonjour, la réunion est à 10 h.".to_owned())
+        );
+        assert_eq!(excerpt(" \n "), None);
+        let long = "é".repeat(EXCERPT_CHARS + 5);
+        assert_eq!(excerpt(&long), Some(format!("{}…", "é".repeat(EXCERPT_CHARS))));
+        assert_eq!(excerpt(&"é".repeat(EXCERPT_CHARS)), Some("é".repeat(EXCERPT_CHARS)));
+    }
 
     /// Messages d'état (#359) : le nom est isolé, sans ses propres contrôles
     /// du sens d'écriture ; les lettres arabes et hébraïques restent.

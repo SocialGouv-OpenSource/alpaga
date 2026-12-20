@@ -647,6 +647,26 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
         </span>
         Notifications…
       </button>
+      {/* Après une confirmation, qui dit comment revenir (#604). */}
+      {!c.invited && (
+        <>
+          <div className="menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item menu-danger"
+            onClick={() => {
+              onClose();
+              openModal("leave-channel", c.id);
+            }}
+          >
+            <span className="menu-check">
+              <IconLogout />
+            </span>
+            {isDirect(c) ? "Quitter la conversation…" : "Quitter le canal…"}
+          </button>
+        </>
+      )}
     </div>
   );
 }

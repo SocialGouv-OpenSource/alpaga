@@ -94,6 +94,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Une plateforme : un message enregistré sur l’ordinateur apparaît dans « Enregistrés » sur le téléphone, et inversement (#26).
 - [ ] Qui a réagi : au survol d’une réaction (bureau) ou à l’appui long (téléphone), le second compte est nommé, et « vous » quand on a réagi aussi.
 - [ ] Qui écrit (#605) : le second compte, dans Tchap web, écrit sans envoyer dans un canal ouvert dans Alpaga : « … écrit… » s’affiche sous la zone de saisie (au téléphone, juste au-dessus), puis disparaît quand il envoie ou efface. Dans l’autre sens, Tchap web montre qu’Alpaga écrit, et plus rien après l’envoi.
+- [ ] Quitter un canal (#604) : dans un canal de test sur invitation, « Quitter le canal… » (menu du canal ou clic droit ; au téléphone, feuille du canal) demande confirmation et dit qu’il faudra une invitation pour revenir. Seul administrateur du canal, l’avertissement le dit. Après « Quitter le canal », il sort de la liste, sur Tchap web aussi ; le bureau ouvre un autre canal, le téléphone revient à la liste. Annuler ou Échap ne change rien.
 
 ### Fils
 
