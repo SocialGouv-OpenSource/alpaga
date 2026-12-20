@@ -149,6 +149,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 ### Téléphone
 
+- [ ] Aperçus de liens (#582) : un message envoyé depuis Element ou Tchap web avec un lien qui a un aperçu montre sa carte sous le texte : titre et description sur deux lignes au plus, puis le site. Le bouton de la carte, assez grand pour le doigt, ouvre le lien dans le navigateur ; un appui long sur la carte ouvre les actions du message.
 - [ ] Connexion perdue (#572) : Alpaga ouvert, passer en mode avion. Au bout d’environ 15 s, un bandeau jaune « Connexion au serveur Tchap perdue… » apparaît en haut de la liste des canaux, et sous l’en-tête d’un canal ouvert. VoiceOver et TalkBack l’annoncent. Le réseau revenu, il disparaît.
 - [ ] Le bouton de l’équipe, à gauche de l’en-tête, ou un glissement du doigt vers la droite sur la liste des canaux, ouvre le tiroir des équipes ; choisir une équipe le referme (#269).
 - [ ] Android : le bouton Retour ferme la page du dessus, puis met Alpaga en arrière-plan sans le quitter.
