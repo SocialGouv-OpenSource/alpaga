@@ -47,6 +47,7 @@ import {
   IconBellOff,
   IconContrast,
   IconBookmark,
+  IconClock,
   IconCheck,
   IconChevron,
   IconClose,
@@ -1024,6 +1025,15 @@ export function Sidebar() {
       unread: "",
       active: s.rhs?.kind === "saved",
       onClick: () => openPanel("saved"),
+    },
+    {
+      key: "reminders",
+      label: "Rappels",
+      icon: <IconClock />,
+      count: 0,
+      unread: "",
+      active: s.rhs?.kind === "reminders",
+      onClick: () => openPanel("reminders"),
     },
   ];
 

@@ -368,6 +368,17 @@ impl Alerts {
         self.do_not_disturb()
     }
 
+    /// Rappel d'un message (#661) : la bannière que l'agent a demandée, même
+    /// quand celles des messages sont coupées, avec le son s'il est réglé. Faux
+    /// pendant « Ne pas déranger » : le rappel attend sa fin.
+    pub fn remind(&self, title: &str, body: &str, room_id: &str) -> bool {
+        if self.do_not_disturb().is_some() {
+            return false;
+        }
+        self.show(title, body, Some(room_id), self.prefs().sound);
+        true
+    }
+
     pub fn set_prefs(&self, prefs: NotificationPrefs) {
         self.saved.lock().unwrap().notifications = prefs;
         self.save();

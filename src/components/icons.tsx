@@ -199,6 +199,13 @@ export const IconBell = ({ size }: P) => (
     <path d="M13.73 21a2 2 0 0 1-3.46 0" />
   </Icon>
 );
+/** Horloge : un rappel (#661). */
+export const IconClock = ({ size }: P) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  </Icon>
+);
 /** Cloche barrée : notifications coupées. */
 export const IconBellOff = ({ size }: P) => (
   <Icon size={size}>
