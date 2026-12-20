@@ -1001,6 +1001,7 @@ export function createDemoBackend(): Backend {
         later(emitRooms);
       }
     },
+    typing: async () => {},
     leave: async (roomId) => {
       const index = channels.findIndex((c) => c.id === roomId);
       if (index >= 0) {

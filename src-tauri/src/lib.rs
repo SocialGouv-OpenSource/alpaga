@@ -444,6 +444,11 @@ async fn leave(service: Service<'_>, room_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn typing(service: Service<'_>, room_id: String, typing: bool) -> Result<(), String> {
+    service.typing(room_id, typing).await.map_err(fail)
+}
+
+#[tauri::command]
 fn notification_prefs(alerts: Notifications<'_>) -> NotificationPrefs {
     alerts.prefs()
 }
@@ -713,6 +718,7 @@ pub fn run() {
             room_settings,
             update_room_settings,
             leave,
+            typing,
             account,
             set_avatar,
             remove_avatar,

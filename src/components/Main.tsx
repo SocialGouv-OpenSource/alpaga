@@ -107,7 +107,7 @@ function UpdateBanner() {
   if (update.kind === "available" && dismissed !== update.version) {
     body = (
       <>
-        <span style={{ flex: 1 }}>Alpaga {update.version} est disponible.</span>
+        <span className="grow">Alpaga {update.version} est disponible.</span>
         <button type="button" className="btn-link" onClick={() => void installUpdate()}>
           Installer et redémarrer
         </button>
@@ -118,15 +118,23 @@ function UpdateBanner() {
     );
   } else if (update.kind === "installing") {
     body = (
-      <span style={{ flex: 1 }}>
+      // Le pourcentage change sans cesse : il se voit, mais la zone d’annonce ne dit l’installation qu’une fois.
+      <span className="grow">
         Installation d’Alpaga {update.version}
-        {update.percent === null ? "…" : `\u00a0: ${update.percent}\u00a0%.`} Alpaga redémarrera de lui-même.
+        {update.percent === null ? (
+          "…"
+        ) : (
+          <>
+            <span aria-hidden="true">{`\u00a0: ${update.percent}\u00a0%`}</span>.
+          </>
+        )}{" "}
+        Alpaga redémarrera de lui-même.
       </span>
     );
   } else if (update.kind === "failed" && update.version && dismissed !== update.version) {
     body = (
       <>
-        <span style={{ flex: 1 }}>La mise à jour vers Alpaga {update.version} a échoué{"\u00a0"}: {update.message}</span>
+        <span className="grow">La mise à jour vers Alpaga {update.version} a échoué{"\u00a0"}: {update.message}</span>
         <button type="button" className="btn-link" onClick={() => void installUpdate()}>
           Réessayer
         </button>
@@ -140,7 +148,7 @@ function UpdateBanner() {
   return (
     <div role="status">
       {body && (
-        <div className="banner">
+        <div className="banner banner-info">
           <IconDownload />
           {body}
         </div>

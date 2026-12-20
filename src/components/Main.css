@@ -146,6 +146,16 @@ button.head-members.on {
   color: var(--warn-text);
   text-decoration: underline;
 }
+/* Une bonne nouvelle, pas une alerte : la nouvelle version de l’app (#10). */
+.banner.banner-info {
+  background: var(--primary-soft);
+  color: var(--text);
+  border-bottom-color: var(--accent-line);
+}
+.banner.banner-info .icon,
+.banner.banner-info .btn-link {
+  color: var(--link);
+}
 
 /* Invitation */
 .invite {

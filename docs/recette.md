@@ -58,6 +58,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Linux, avec l’AppImage : la connexion ouvre la page de Tchap dans le navigateur par défaut (#501).
 - [ ] Bureau, une plateforme : sur l’écran « Connexion en cours », « Copier le lien », puis le lien collé dans un navigateur mène à la page de Tchap, et la connexion revient dans l’app (#501).
 - [ ] Linux : la session est dans le trousseau du bureau (« Mots de passe et clés » sous GNOME) ; le lien de retour rouvre l’app installée par le `.deb` comme l’AppImage déjà lancée une fois.
+- [ ] Linux sans trousseau (bureau léger, WSL) : à l’ouverture, l’écran de connexion explique pourquoi la session ne sera pas gardée et comment y remédier, dans un encadré d’information gris avec une icône « i », pas dans le cadre rouge des erreurs (#589).
 
 ### Messages
 
@@ -93,6 +94,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Bureau : un canal de test au nom écrit en arabe, où le second compte écrit. La ligne « Début de #… », le titre de la fenêtre et la bannière restent dans l’ordre, et la date d’un résultat de recherche reste à droite du nom (#333, #334, #360).
 - [ ] Une plateforme : un message enregistré sur l’ordinateur apparaît dans « Enregistrés » sur le téléphone, et inversement (#26).
 - [ ] Qui a réagi : au survol d’une réaction (bureau) ou à l’appui long (téléphone), le second compte est nommé, et « vous » quand on a réagi aussi.
+- [ ] Qui écrit (#605) : le second compte, dans Tchap web, écrit sans envoyer dans un canal ouvert dans Alpaga : « … écrit… » s’affiche sous la zone de saisie (au téléphone, juste au-dessus), puis disparaît quand il envoie ou efface. Dans l’autre sens, Tchap web montre qu’Alpaga écrit, et plus rien après l’envoi.
 - [ ] Quitter un canal (#604) : dans un canal de test sur invitation, « Quitter le canal… » (menu du canal ou clic droit ; au téléphone, feuille du canal) demande confirmation et dit qu’il faudra une invitation pour revenir. Seul administrateur du canal, l’avertissement le dit. Après « Quitter le canal », il sort de la liste, sur Tchap web aussi ; le bureau ouvre un autre canal, le téléphone revient à la liste. Annuler ou Échap ne change rien.
 
 ### Fils
@@ -121,6 +123,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Android, même sujet : conversation ouverte dans Tchap web, le second compte y écrit ; la notification du téléphone s’affiche puis disparaît en quelques secondes. Une conversation lue à moitié dans Tchap web (un nouveau message arrive ensuite) garde ses notifications. Processus d’Alpaga arrêté en gardant ses notifications affichées (`adb shell am crash fr.gouv.social.alpaga` ; « Forcer l’arrêt » ne convient pas, il les retire), lire le salon dans Tchap web, rouvrir Alpaga par son icône : la notification restée affichée disparaît. Se déconnecter avec des notifications affichées : elles disparaissent toutes.
 - [ ] Mac et Windows, avec les installateurs de la version : la pastille de l’icône (Dock, barre des menus, barre des tâches) suit les non-lus sans se figer. Elle monte à l’arrivée d’un message du second compte, et baisse quand on le lit, aussi dans Tchap web. Après une déconnexion, elle revient à zéro et ne réapparaît pas (#372).
 - [ ] Bureau : après une mise en veille d’une demi-heure, un message du second compte apparaît dans la liste et dans le canal ouvert, sans relancer Alpaga (#253).
+- [ ] Tout marquer comme lu (#606) : avec plusieurs canaux non lus dans une équipe, « Tout marquer comme lu… » (menu de l’équipe ; au téléphone, options de l’équipe) donne leur nombre, puis les fait passer en lus, sur Tchap web aussi. Les fils non lus et les messages directs gardent leur pastille. Même chose depuis le menu d’une section personnelle. Sans canal non lu, la fenêtre le dit.
 
 ### Notifications
 

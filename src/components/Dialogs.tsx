@@ -27,10 +27,12 @@ import {
   loadMembers,
   loadNotificationPrefs,
   loadRoomSettings,
+  markAllRead,
   soleAdmin,
   isDirect,
   messagePerson,
   NO_FILTERS,
+  unreadIn,
   notifyLevels,
   notifySaved,
   notifyScope,
@@ -1847,6 +1849,7 @@ export function Modals() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
   if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;
@@ -1911,9 +1914,7 @@ function updateLine(update: UpdateStatus): string {
     case "available":
       return `Alpaga ${update.version} est disponible.`;
     case "installing":
-      return update.percent === null
-        ? `Installation d’Alpaga ${update.version}…`
-        : `Installation d’Alpaga ${update.version}\u00a0: ${update.percent}\u00a0%`;
+      return `Installation d’Alpaga ${update.version}…`;
     case "failed":
       return `Échec de la mise à jour\u00a0: ${update.message}`;
   }
@@ -1928,6 +1929,10 @@ function AboutUpdates() {
     <div className="about-updates">
       <p className="about-update-status" role="status">
         {updateLine(update)}
+        {/* Le pourcentage se voit, sans être annoncé à chaque pas. */}
+        {update.kind === "installing" && update.percent !== null && (
+          <span aria-hidden="true">{` ${update.percent}\u00a0%`}</span>
+        )}
       </p>
       {canInstall ? (
         <button type="button" className="btn btn-primary" onClick={() => void installUpdate()}>
@@ -2330,6 +2335,60 @@ export function LeaveChannelDialog() {
           <button type="button" className="btn btn-danger" disabled={busy || alone === null} onClick={() => void leave()}>
             {busy ? "Départ…" : direct ? "Quitter la conversation" : "Quitter le canal"}
           </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * Tout marquer comme lu (#606) : les canaux non lus d’une équipe ou d’une section, après
+ * confirmation, car un accusé de lecture ne recule pas. Le nombre de canaux est dit.
+ */
+function MarkAllReadDialog() {
+  const scope = useStore((s) => s.modalRoom);
+  const team = useStore((s) => s.teams.find((t) => t.id === s.modalRoom));
+  const section = useStore((s) => s.sections.find((x) => x.id === s.modalRoom));
+  const count = useStore((s) => (s.modalRoom ? unreadIn(s, s.modalRoom).length : 0));
+  const id = useId();
+  if (!scope || (!team && !section)) return null;
+  const where = team ? sentence`de ${team.name}` : sentence`de la section ${section!.name}`;
+  return (
+    <Overlay label="Tout marquer comme lu" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>
+              {count === 0
+                ? "Rien à marquer comme lu"
+                : count === 1
+                  ? "Marquer 1 canal comme lu ?"
+                  : `Marquer ${count} canaux comme lus ?`}
+            </h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            {count === 0 ? (
+              <>Tous les canaux {where} sont déjà lus.</>
+            ) : (
+              <>
+                Les canaux non lus {where} passeront en lus, ici et dans Tchap, et leurs mentions ne seront plus
+                comptées. Vous ne pourrez pas revenir en arrière d’un coup. Les fils
+                {team ? " et les messages directs ne changent pas." : " ne changent pas."}
+              </>
+            )}
+          </p>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            {count === 0 ? "Fermer" : "Annuler"}
+          </button>
+          {count > 0 && (
+            <button type="button" className="btn btn-primary" onClick={() => void markAllRead(scope)}>
+              Marquer comme lus
+            </button>
+          )}
         </div>
       </div>
     </Overlay>
