@@ -10,7 +10,9 @@ import {
   copyChannelLink,
   declineInvite,
   directKey,
+  dismissUpdate,
   getState,
+  installUpdate,
   isDirect,
   isExternal,
   joinChannel,
@@ -39,6 +41,7 @@ import {
   IconBell,
   IconCheck,
   IconChevron,
+  IconDownload,
   IconLink,
   IconLock,
   IconMenu,
@@ -74,6 +77,7 @@ function SessionBanner() {
   return (
     <>
       {sync}
+      <UpdateBanner />
       {unverified && !syncDown && (
         <div className="banner" role="status">
           <IconAlert />
@@ -86,6 +90,59 @@ function SessionBanner() {
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * Nouvelle version de l’app de bureau (#10) : proposée, jamais imposée. « Plus tard » ferme
+ * l’avis jusqu’au prochain lancement ; la mise à jour reste dans « À propos d’Alpaga ».
+ */
+function UpdateBanner() {
+  const update = useStore((s) => s.update);
+  const dismissed = useStore((s) => s.updateDismissed);
+  let body = null;
+  if (update.kind === "available" && dismissed !== update.version) {
+    body = (
+      <>
+        <span style={{ flex: 1 }}>Alpaga {update.version} est disponible.</span>
+        <button type="button" className="btn-link" onClick={() => void installUpdate()}>
+          Installer et redémarrer
+        </button>
+        <button type="button" className="btn-link" onClick={dismissUpdate}>
+          Plus tard
+        </button>
+      </>
+    );
+  } else if (update.kind === "installing") {
+    body = (
+      <span style={{ flex: 1 }}>
+        Installation d’Alpaga {update.version}
+        {update.percent === null ? "…" : `\u00a0: ${update.percent}\u00a0%.`} Alpaga redémarrera de lui-même.
+      </span>
+    );
+  } else if (update.kind === "failed" && update.version && dismissed !== update.version) {
+    body = (
+      <>
+        <span style={{ flex: 1 }}>La mise à jour vers Alpaga {update.version} a échoué{"\u00a0"}: {update.message}</span>
+        <button type="button" className="btn-link" onClick={() => void installUpdate()}>
+          Réessayer
+        </button>
+        <button type="button" className="btn-link" onClick={dismissUpdate}>
+          Plus tard
+        </button>
+      </>
+    );
+  }
+  // Zone d’annonce toujours en place, comme celle de la synchronisation.
+  return (
+    <div role="status">
+      {body && (
+        <div className="banner">
+          <IconDownload />
+          {body}
+        </div>
+      )}
+    </div>
   );
 }
 
