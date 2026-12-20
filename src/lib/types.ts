@@ -397,6 +397,8 @@ export interface BackendEvents {
   notice(message: string): void;
   /** Avancée de l’envoi d’un fichier joint. */
   uploadProgress(progress: UploadProgress): void;
+  /** La synchronisation marche (`true`) ou est en panne (#563). */
+  syncStatus(online: boolean): void;
 }
 
 /** Fichier joint à envoyer, décrit pour le moteur. */

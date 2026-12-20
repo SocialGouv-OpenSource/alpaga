@@ -219,6 +219,8 @@ export interface State {
   /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
   membersVersion: number;
   toast: string | null;
+  /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563) : un bandeau le dit. */
+  syncDown: boolean;
   /** Phrase dite aux lecteurs d’écran sans rien afficher : voir `announce`. */
   spoken: string | null;
   /** Panneau de recherche du bureau, et onglet Rechercher du téléphone. */
@@ -380,6 +382,7 @@ let state: State = {
   verification: null,
   membersVersion: 0,
   toast: null,
+  syncDown: false,
   spoken: null,
   search: NO_FILTERS,
   searchAsked: 0,
@@ -850,7 +853,23 @@ async function bind() {
     savedMessages: onSavedMessages,
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
+    syncStatus: onSyncStatus,
   });
+}
+
+/** Une coupure plus courte ne fait pas de bandeau : la synchronisation repart seule. */
+export const SYNC_DOWN_DELAY = 15_000;
+let syncDownTimer: number | undefined;
+
+/** La synchronisation marche, ou tombe (#563) : le bandeau vient après `SYNC_DOWN_DELAY`. */
+export function onSyncStatus(online: boolean) {
+  window.clearTimeout(syncDownTimer);
+  syncDownTimer = undefined;
+  if (online) {
+    if (state.syncDown) setState({ syncDown: false });
+    return;
+  }
+  syncDownTimer = window.setTimeout(() => setState({ syncDown: true }), SYNC_DOWN_DELAY);
 }
 
 /** Clic sur une notification : le canal s’ouvre, dès qu’il est connu. */

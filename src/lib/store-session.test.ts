@@ -119,3 +119,35 @@ describe("clé de récupération d'une session vérifiée (#551)", () => {
     expect(getState().showRecovery).toBe(false);
   });
 });
+
+describe("synchronisation en panne (#563)", () => {
+  it("le bandeau vient après une panne qui dure, et part au retour", async () => {
+    const { onSyncStatus, SYNC_DOWN_DELAY } = await import("./store");
+    vi.useFakeTimers();
+    try {
+      onSyncStatus(false);
+      vi.advanceTimersByTime(SYNC_DOWN_DELAY - 1);
+      expect(getState().syncDown).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(getState().syncDown).toBe(true);
+      onSyncStatus(true);
+      expect(getState().syncDown).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("une coupure courte ne fait pas de bandeau", async () => {
+    const { onSyncStatus, SYNC_DOWN_DELAY } = await import("./store");
+    vi.useFakeTimers();
+    try {
+      onSyncStatus(false);
+      vi.advanceTimersByTime(SYNC_DOWN_DELAY / 2);
+      onSyncStatus(true);
+      vi.advanceTimersByTime(SYNC_DOWN_DELAY);
+      expect(getState().syncDown).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

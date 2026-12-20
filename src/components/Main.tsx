@@ -55,6 +55,18 @@ import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, s
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
+  const syncDown = useStore((s) => s.syncDown);
+  // Synchronisation en panne (#563) : sans bandeau, rien ne disait que les messages n’arrivaient plus.
+  if (syncDown) {
+    return (
+      <div className="banner" role="status">
+        <IconAlert />
+        <span style={{ flex: 1 }}>
+          Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.
+        </span>
+      </div>
+    );
+  }
   if (!unverified) return null;
   return (
     <div className="banner" role="status">

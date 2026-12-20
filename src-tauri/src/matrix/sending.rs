@@ -48,6 +48,11 @@ pub(super) fn wake(room: &Room) {
 }
 
 impl MatrixService {
+    /// La synchronisation marche (`true`) ou est en panne (#563).
+    fn emit_sync_status(&self, online: bool) {
+        let _ = self.app.emit("sync-status", online);
+    }
+
     /// Après une coupure : voir le haut du module.
     pub(super) async fn recovery_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>) {
         let mut errors = client.send_queue().subscribe_errors();
@@ -66,6 +71,12 @@ impl MatrixService {
         loop {
             if let Some(current) = &state {
                 tracing::info!("synchronisation : {}", describe(current));
+                // La page montre un bandeau quand elle reste en panne (#563).
+                match current {
+                    State::Running => self.emit_sync_status(true),
+                    State::Offline | State::Error(_) => self.emit_sync_status(false),
+                    State::Idle | State::Terminated => {}
+                }
             }
             match state.take() {
                 Some(State::Running) => {
