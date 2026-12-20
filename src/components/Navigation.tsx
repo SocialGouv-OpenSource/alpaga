@@ -819,7 +819,7 @@ export function Sidebar() {
             sub={`Espace Tchap · ${plural(team.memberCount, "membre", "membres")}`}
           />
         ) : (
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="grow">
             <h2 className="side-title ellipsis">{team?.name ?? "Alpaga"}</h2>
             <div className="side-sub">Salons rangés dans aucun espace</div>
           </div>

@@ -134,7 +134,7 @@ function Overlay({ children, label, top = 80, alert }: OverlayProps) {
 function DialogHead({ title, sub }: { title: string; sub: ReactNode }) {
   return (
     <div className="dialog-head">
-      <div style={{ flex: 1, minWidth: 0 }}>
+      <div className="dialog-head-text">
         <h2>{title}</h2>
         <p>{sub}</p>
       </div>
@@ -638,7 +638,7 @@ export function BrowseDialog() {
                     {b.kind === "space" ? <IconGrid /> : b.kind === "team" ? <IconHash /> : <IconLock />}
                     <AvatarImage avatar={b.avatar} />
                   </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="grow">
                     <div style={{ fontWeight: 700 }}>
                       {isolated(b.name)}
                       {b.kind === "space" && <span className="msg-time"> · sous-espace</span>}
@@ -967,7 +967,7 @@ export function InviteDialog() {
               return (
                 <div className="browse-row" key={key}>
                   <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="grow">
                     <div className="ellipsis" style={{ fontWeight: 700 }}>
                       {isolated(p.name)}
                       {p.external && (
@@ -1948,7 +1948,7 @@ export function NewMessageDialog() {
               return (
                 <div className="browse-row" key={key}>
                   <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="grow">
                     <div className="ellipsis" style={{ fontWeight: 700 }}>
                       {isolated(p.name)}
                       {p.external && (
@@ -2117,7 +2117,7 @@ export function DeleteMessageDialog() {
     <Overlay label="Supprimer le message" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
       <div className="dialog dialog-confirm">
         <div className="dialog-head">
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="dialog-head-text">
             <h2 id={`${id}-title`}>
               {target.own ? "Supprimer le message ?" : sentence`Supprimer le message de ${target.senderName} ?`}
             </h2>

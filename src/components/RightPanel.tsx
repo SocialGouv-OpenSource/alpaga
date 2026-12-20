@@ -79,7 +79,7 @@ function Panel({ title, sub, status, children }: PanelProps) {
     >
       {!IS_MOBILE && <PanelResizer panel={ref} controls={id} width={size.width} max={size.max} onChange={size.change} />}
       <div className="rhs-head">
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="grow">
           <Title className="rhs-title" tabIndex={-1}>
             {title}
           </Title>
