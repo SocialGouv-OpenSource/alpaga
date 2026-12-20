@@ -1,0 +1,30 @@
+# TEMPORAIRE (#525) : itérer sur l'essai sans reconstruire l'AppImage. À supprimer avant la PR.
+name: Tmp démarrage
+on:
+  push:
+    branches: [devops/essais-ci]
+permissions: {}
+jobs:
+  essai:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: alpaga-linux
+          path: artefact
+          run-id: 50555698108
+          github-token: ${{ github.token }}
+      - run: outils/bibliotheques-tauri.sh xvfb xdotool imagemagick dbus-x11
+      - run: outils/essai-demarrage-linux.sh "$(ls artefact/*.AppImage)" resultat
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: demarrage-linux
+          path: resultat
