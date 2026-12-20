@@ -261,6 +261,18 @@ function UserMenu() {
             className="menu-item"
             onClick={() => {
               setOpen(false);
+              openModal("welcome");
+            }}
+          >
+            <IconHome />
+            Découvrir Alpaga
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false);
               void logout();
             }}
           >
@@ -352,13 +364,40 @@ export interface SidebarSection {
 }
 
 /**
+ * « Regrouper les non-lus en tête » (#649) : la section « Non lus », et le canal ouvert qui y
+ * était, gardé jusqu’à ce qu’on en ouvre un autre (sa ligne ne saute pas sous le pointeur).
+ */
+export interface UnreadFirst {
+  kept: string | null;
+}
+
+/** Non lu, pour la section « Non lus » : un non-lu ou une mention. */
+const isUnread = (c: Channel) => c.unread || c.mentions > 0;
+
+/** Les mentions d’abord, puis le plus récent. */
+const byUrgency = (a: Channel, b: Channel) => Number(b.mentions > 0) - Number(a.mentions > 0) || byRecency(a, b);
+
+/**
  * Sections de la barre latérale, dans l’ordre d’Element : Invitations et
  * Favoris en tête, Basse priorité en bas, et entre les deux, dans l’ordre
- * enregistré, les sections personnelles, Canaux et Messages directs.
+ * enregistré, les sections personnelles, Canaux et Messages directs. Avec
+ * `unreadFirst` (#649), les canaux non lus quittent leur section pour « Non
+ * lus », sous les Favoris ; rien n’est écrit dans le compte.
  */
-export function buildSections(channels: Channel[], teamId: string, sections: Section[], order: string[], teams: Team[]) {
+export function buildSections(
+  channels: Channel[],
+  teamId: string,
+  sections: Section[],
+  order: string[],
+  teams: Team[],
+  unreadFirst: UnreadFirst | null = null,
+) {
   const visible = channels.filter((c) => inTeam(c, teamId));
   const invites = visible.filter((c) => c.invited);
+  const unread = unreadFirst
+    ? visible.filter((c) => !c.invited && (isUnread(c) || c.id === unreadFirst.kept))
+    : [];
+  const apart = new Set(unread.map((c) => c.id));
   const custom = new Map(sections.map((x) => [x.id, x]));
   // Comme Element : les Favoris l’emportent sur la section, la section sur la Basse priorité.
   const placeOf = (c: Channel) =>
@@ -373,7 +412,7 @@ export function buildSections(channels: Channel[], teamId: string, sections: Sec
             : "channels";
   const groups = new Map<string, Channel[]>();
   for (const c of visible) {
-    if (c.invited) continue;
+    if (c.invited || apart.has(c.id)) continue;
     const key = placeOf(c);
     groups.set(key, [...(groups.get(key) ?? []), c]);
   }
@@ -389,9 +428,36 @@ export function buildSections(channels: Channel[], teamId: string, sections: Sec
   return [
     { id: "invites", label: "Invitations", items: invites.sort(byRecency) },
     { id: "fav", label: "Favoris", items: (groups.get("fav") ?? []).sort(byName) },
+    { id: "unread", label: "Non lus", items: unread.sort(byUrgency) },
     ...middle,
     { id: "low", label: "Basse priorité", items: (groups.get("low") ?? []).sort(byName) },
   ].filter((section) => section.items.length > 0 || section.add || section.custom);
+}
+
+/**
+ * Canal précédent ou suivant de la liste affichée (#648), comme ⌥↑ / ⌥↓ dans Mattermost ;
+ * `unreadOnly` : le non-lu précédent ou suivant (⌥⇧). Mêmes lignes qu’à l’écran : une
+ * section repliée n’y garde que ses non-lus et le canal ouvert. On boucle aux deux bouts.
+ * Rend faux s’il n’y a nulle part où aller.
+ */
+export function stepChannel(step: 1 | -1, unreadOnly: boolean): boolean {
+  const s = getState();
+  const rows = buildSections(s.channels, s.teamId, s.sections, sectionOrderOf(s), s.teams).flatMap((section) =>
+    s.collapsed[section.id]
+      ? section.items.filter((c) => c.id === s.channelId || c.unread || c.mentions || c.invited)
+      : section.items,
+  );
+  const n = rows.length;
+  const here = s.view === "channel" ? rows.findIndex((c) => c.id === s.channelId) : -1;
+  const start = here >= 0 ? here : step > 0 ? -1 : n;
+  for (let k = 1; k <= n; k++) {
+    const next = rows[(((start + step * k) % n) + n) % n];
+    if (next.id === s.channelId && s.view === "channel") continue;
+    if (unreadOnly && (next.invited || !(next.unread || next.mentions > 0))) continue;
+    void openChannel(next.id, true);
+    return true;
+  }
+  return false;
 }
 
 /** Menu « … » d’un canal, ou clic droit : où le ranger. */
@@ -874,9 +940,13 @@ export function Sidebar() {
   );
   const rail = useMemo(() => railTeams(teams, channels), [teams, channels]);
   const team = rail.find((t) => t.id === teamId) ?? firstTeam(rail);
+  // « Regrouper les non-lus en tête » (#649).
+  const grouping = useStore((s) => s.unreadFirst);
+  const kept = useStore((s) => s.unreadKept);
+  const unreadFirst = useMemo(() => (grouping ? { kept } : null), [grouping, kept]);
   const sections = useMemo(
-    () => buildSections(channels, teamId, customSections, sectionOrder, teams),
-    [channels, teamId, customSections, sectionOrder, teams],
+    () => buildSections(channels, teamId, customSections, sectionOrder, teams, unreadFirst),
+    [channels, teamId, customSections, sectionOrder, teams, unreadFirst],
   );
   // Sections déplaçables affichées ici, dans l’ordre : « Monter » et « Descendre » s’y repèrent.
   const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);

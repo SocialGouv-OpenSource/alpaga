@@ -194,8 +194,14 @@ async fn equipes_canaux_messages_directs_et_invitations() {
     let server = MatrixMockServer::new().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, first_sync()).await;
-    let rooms = rooms_when(&bench, "salons attendus", |rooms| {
+    // Les équipes viennent du service des espaces, qui suit la liste des salons à
+    // son rythme (#688) : on attend l'état final, équipe et rattachement compris,
+    // pas seulement la présence des salons.
+    let rooms = rooms_when(&bench, "salons et équipe attendus", |rooms| {
         [TEAM_CHANNEL, FORUM, DIRECT, INVITED].iter().all(|id| channel(rooms, id).is_some())
+            && rooms["teams"].as_array().is_some_and(|teams| teams.len() == 1 && teams[0]["id"] == TEAM)
+            && channel(rooms, TEAM_CHANNEL).is_some_and(|room| room["teamIds"] == json!([TEAM]))
+            && channel(rooms, TEAM).is_none()
     })
     .await;
 

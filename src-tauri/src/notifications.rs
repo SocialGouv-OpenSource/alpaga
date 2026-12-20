@@ -604,6 +604,21 @@ impl Alerts {
     }
 
     fn show(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool) {
+        // Windows : une bannière qui porte le lien de son salon (#683, `toast.rs`), pour
+        // qu'un clic ouvre la conversation, même depuis le centre de notifications ; sans
+        // salon (l'essai), un lien qui ramène Alpaga. L'app installée seulement : son
+        // identifiant n'est déclaré que par l'installateur.
+        #[cfg(windows)]
+        if !tauri::is_dev() {
+            let link = room_id.map_or_else(crate::matrix::app_link, crate::matrix::room_link);
+            match crate::toast::show(&self.app.config().identifier, title, body, &link, sound) {
+                Ok(()) => {
+                    self.flash();
+                    return;
+                }
+                Err(e) => tracing::warn!("bannière à lien impossible, bannière simple : {e}"),
+            }
+        }
         #[cfg(target_os = "macos")]
         if mac::available() {
             mac::show(title, body, room_id, sound);
@@ -642,8 +657,13 @@ impl Alerts {
                 tracing::warn!("notification impossible : {e}");
             }
         }
-        // Windows : le bouton de la barre des tâches clignote jusqu'au retour.
         #[cfg(windows)]
+        self.flash();
+    }
+
+    /// Windows : le bouton de la barre des tâches clignote jusqu'au retour.
+    #[cfg(windows)]
+    fn flash(&self) {
         if let Some(window) = self.app.get_webview_window("main")
             && !window.is_focused().unwrap_or(true)
         {
@@ -652,7 +672,13 @@ impl Alerts {
     }
 
     pub fn test(&self) {
-        self.show("Alpaga", "Les notifications fonctionnent sur cet ordinateur.", None, self.prefs().sound);
+        // Avec les réglages, son compris ; un clic ramène Alpaga (#683).
+        self.show(
+            "Alpaga",
+            "Les notifications fonctionnent sur cet ordinateur. Un clic ici ramène Alpaga.",
+            None,
+            self.prefs().sound,
+        );
     }
 
     /// La fenêtre a été fermée : Alpaga reste ouvert pour prévenir. Sous

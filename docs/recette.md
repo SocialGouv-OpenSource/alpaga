@@ -59,6 +59,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Bureau, une plateforme : sur l’écran « Connexion en cours », « Copier le lien », puis le lien collé dans un navigateur mène à la page de Tchap, et la connexion revient dans l’app (#501).
 - [ ] Linux : la session est dans le trousseau du bureau (« Mots de passe et clés » sous GNOME) ; le lien de retour rouvre l’app installée par le `.deb` comme l’AppImage déjà lancée une fois.
 - [ ] Linux sans trousseau (bureau léger, WSL) : à l’ouverture, l’écran de connexion explique pourquoi la session ne sera pas gardée et comment y remédier, dans un encadré d’information gris avec une icône « i », pas dans le cadre rouge des erreurs (#589).
+- [ ] Bureau, première connexion (#676) : après la vérification de la session, l’accueil s’ouvre (« Étape 1 sur 3 »). Suivant, Précédent, Passer et Échap marchent au clavier ; le focus va au titre de chaque écran. Au lancement suivant, il ne revient pas ; « Découvrir Alpaga », dans le menu du compte, le rouvre. En clair et en sombre.
 
 ### Messages
 
@@ -126,6 +127,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Mac et Windows, avec les installateurs de la version : la pastille de l’icône (Dock, barre des menus, barre des tâches) suit les non-lus sans se figer. Elle monte à l’arrivée d’un message du second compte, et baisse quand on le lit, aussi dans Tchap web. Après une déconnexion, elle revient à zéro et ne réapparaît pas (#372).
 - [ ] Bureau : après une mise en veille d’une demi-heure, un message du second compte apparaît dans la liste et dans le canal ouvert, sans relancer Alpaga (#253).
 - [ ] Tout marquer comme lu (#606) : avec plusieurs canaux non lus dans une équipe, « Tout marquer comme lu… » (menu de l’équipe ; au téléphone, options de l’équipe) donne leur nombre, puis les fait passer en lus, sur Tchap web aussi. Les fils non lus et les messages directs gardent leur pastille. Même chose depuis le menu d’une section personnelle. Sans canal non lu, la fenêtre le dit.
+- [ ] Bureau, canal suivant au clavier (#648) : ⌥ ↓ et ⌥ ↑ (Alt sous Windows et Linux) ouvrent le canal suivant et précédent de la liste, en bouclant ; avec Maj, le prochain non lu, en sautant les canaux lus. Dans la zone de saisie avec du texte, ⌥ ↑ déplace le curseur et ne change pas de canal.
 
 ### Notifications
 
@@ -152,6 +154,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Thème clair, sombre et celui du système (menu du compte, Apparence) : textes lisibles, pas de couleur oubliée.
 - [ ] Mascotte sur la page de connexion et dans les listes vides (Mentions, « Mes fils »), et icône de l’app à jour (Dock ou barre des tâches, écran d’accueil du téléphone).
 - [ ] Bureau : le titre de la fenêtre nomme l’écran affiché, par exemple « #général – Alpaga », dans le menu Fenêtre du Mac et dans Alt+Tab sous Windows (#231).
+- [ ] Mac, la barre des menus (#636) : tout est en français. « À propos d’Alpaga » et « Réglages… » (⌘ ,) ouvrent leur fenêtre ; ⌘ H masque Alpaga ; ⌘ Q le quitte. Édition : copier, coller et annuler marchent dans la zone de saisie ; ⌘ K et ⌘ F ouvrent « Aller à… » une seule fois. Présentation : ⌘ =, ⌘ − et ⌘ 0 changent la taille du texte d’un seul cran ; plein écran. Fenêtre : ⌘ W ferme la fenêtre sans quitter, ⌘ M la réduit. Aide : le guide s’ouvre dans le navigateur. Windows et Linux : Ctrl , ouvre « Apparence ».
 
 ### Téléphone
 
