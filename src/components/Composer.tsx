@@ -665,7 +665,7 @@ export function Composer({
         {canAttach && <ComposerFiles draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
         {!editing && <ComposerPreview draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
         {replying && !editing && (
-          <div className="composer-context">
+          <div className="composer-context" id={`${id}-context`}>
             <IconQuoteReply size={16} />
             <strong>En réponse à {isolated(replying.senderName)}</strong>
             <span className="ellipsis">{replying.excerpt}</span>
@@ -685,7 +685,7 @@ export function Composer({
           </div>
         )}
         {editing && !inPlace && (
-          <div className="composer-context">
+          <div className="composer-context" id={`${id}-context`}>
             <IconPen size={16} />
             <strong>Modifier le message</strong>
             <span className="ellipsis">{quotePreview(editing.original)}</span>
@@ -710,6 +710,9 @@ export function Composer({
         <textarea
           id={id}
           ref={ref}
+          // Réponse citée ou modification (#666) : le lecteur d’écran entend à quoi on répond, ou
+          // ce qu’on modifie, en arrivant dans la zone de saisie.
+          aria-describedby={(replying && !editing) || (editing && !inPlace) ? `${id}-context` : undefined}
           rows={2}
           value={value}
           title={editing ? "Modifier le message" : label}

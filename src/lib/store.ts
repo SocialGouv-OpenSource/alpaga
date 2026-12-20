@@ -257,6 +257,8 @@ export interface State {
   /** Membres mentionnables par canal, lus à la première « @ ». */
   mentionable: Record<string, Mentionable>;
   saved: SavedMessage[];
+  /** Mentions récentes (#629) : le journal de l’appareil, avec ce qui n’est pas chargé. */
+  mentionLog: SavedMessage[];
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
   verification: VerificationUpdate | null;
@@ -294,6 +296,13 @@ export interface State {
    * pour joindre son titre et sa description au message. Coupé, Alpaga ne contacte aucun site.
    */
   linkPreviews: boolean;
+  /** « Regrouper les non-lus en tête » (#649) : une section « Non lus » sous les Favoris. */
+  unreadFirst: boolean;
+  /**
+   * Canal ouvert alors qu’il était non lu (#649) : il reste dans « Non lus » jusqu’à ce qu’on en
+   * ouvre un autre, pour que sa ligne ne saute pas pendant qu’on le lit.
+   */
+  unreadKept: string | null;
   /**
    * « Signaler quand j’écris » (#605) : la zone de saisie envoie `m.typing`, comme Tchap.
    * Coupé, rien ne part ; qui écrit chez les autres s’affiche toujours.
@@ -337,6 +346,7 @@ const COLLAPSED_KEY = "alpaga.collapsed";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
+const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
 const TEST_VERSIONS_KEY = "alpaga.testVersions";
 
@@ -469,6 +479,7 @@ let state: State = {
   mentionRefs: {},
   mentionable: {},
   saved: [],
+  mentionLog: [],
   showRecovery: false,
   verification: null,
   membersVersion: 0,
@@ -485,6 +496,8 @@ let state: State = {
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
   emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
+  unreadFirst: load<boolean>(UNREAD_FIRST_KEY, false) === true,
+  unreadKept: null,
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
   removedPreviews: {},
@@ -683,6 +696,12 @@ export const loadPushers = () => backend.pushers();
 export function setEmoticons(emoticons: boolean) {
   setState({ emoticons });
   persist(EMOTICONS_KEY, emoticons);
+}
+
+/** « Regrouper les non-lus en tête » (#649), propre à l’appareil. */
+export function setUnreadFirst(unreadFirst: boolean) {
+  setState({ unreadFirst });
+  persist(UNREAD_FIRST_KEY, unreadFirst);
 }
 
 /** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */
@@ -889,6 +908,7 @@ export function onSession(session: SessionState) {
       session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
+  if (session.kind === "ready") loadMentionLog();
   if (session.kind === "ready") loadDoNotDisturb();
   if (session.kind === "ready") maybeWelcome();
   if (session.kind === "loggedOut") {
@@ -959,6 +979,7 @@ function emptyAccount(): Partial<State> {
     mentionRefs: {},
     mentionable: {},
     saved: [],
+    mentionLog: [],
     showRecovery: false,
     verification: null,
     seenThreads: {},
@@ -1152,6 +1173,7 @@ async function bind() {
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
+    recentMentions: (mentionLog) => setState({ mentionLog }),
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
@@ -1383,6 +1405,8 @@ export async function openChannel(roomId: string, byUser = false) {
     modal: null,
     lastChannel: { ...st.lastChannel, [teamId]: roomId },
     rhs: staleThread ? null : st.rhs,
+    // « Non lus » (#649) : le canal ouvert y reste le temps de la lecture ; le précédent rejoint sa section.
+    unreadKept: channel && (channel.unread || channel.mentions > 0) ? roomId : st.unreadKept === roomId ? roomId : null,
   }));
   // Quitter un canal : le moteur avance sa position lue (#366). La démo fait de même.
   if (previous && previous !== roomId) {
@@ -2181,7 +2205,19 @@ export function removeSaved(key: string) {
   writeSaved((target) => target.savedRemove(key));
 }
 
-/** Lit la liste de la session ouverte, une fois ; après un échec, nouvel essai au prochain changement d’état. */
+/** Le journal des mentions de l’appareil (#629), lu à l’ouverture de la session. */
+function loadMentionLog() {
+  const target = backend;
+  Promise.resolve()
+    .then(() => target.mentionsList())
+    .then(
+      (mentionLog) => {
+        if (target === backend) setState({ mentionLog });
+      },
+      (e) => console.warn("mentions récentes indisponibles\u00a0:", errorText(e)),
+    );
+}
+
 // ---------------------------------------------------------------- ne pas déranger (#645)
 
 let doNotDisturbEnd: number | undefined;
@@ -2227,6 +2263,7 @@ export async function stopDoNotDisturb() {
   }
 }
 
+/** Lit la liste de la session ouverte, une fois ; après un échec, nouvel essai au prochain changement d’état. */
 function loadSaved() {
   if (savedLoad !== "idle") return;
   savedLoad = "loading";
