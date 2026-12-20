@@ -1,6 +1,7 @@
 //! Le dessin de l'écran, d'après l'état ([`Appli`]). Rien n'y change l'état :
 //! les essais dessinent sur un faux terminal et lisent le texte.
 
+use chrono::Local;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -11,7 +12,7 @@ use ratatui::{
 
 use crate::{
     canaux::Canal,
-    etat::{Appli, Session, Verification, Vue, Zone},
+    etat::{Appli, Recherche, Session, Verification, Vue, Zone},
     messages, sas,
     serveurs::SERVEURS,
 };
@@ -55,7 +56,12 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         Session::Ready { user_id, display_name, verified, .. } => {
             pret(frame, corps, appli, user_id, display_name, *verified);
             match appli.zone {
-                Zone::Liste => "↑ ↓ : canal   Entrée : ouvrir   Tab : équipe   d : se déconnecter   q : quitter",
+                _ if appli.recherche.is_some() => {
+                    "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
+                }
+                Zone::Liste => {
+                    "↑ ↓ : canal   Entrée : ouvrir   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
+                }
                 Zone::Canal => {
                     "Entrée : envoyer   ↑ ↓ : choisir un message, puis Entrée : son fil   PgPréc : plus anciens   Échap : retour   Ctrl+Q : quitter"
                 }
@@ -226,6 +232,10 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
     let mut etat = ListState::default().with_selected(choisi);
     frame.render_stateful_widget(liste, gauche, &mut etat);
 
+    if let Some(r) = &appli.recherche {
+        recherche(frame, droite, appli, r);
+        return;
+    }
     match (&appli.canal_ouvert, &appli.fil_ouvert) {
         (Some(canal), Some(fil)) => {
             let [gauche, droite] =
@@ -236,6 +246,69 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
         (Some(canal), None) => panneau(frame, droite, appli, canal, appli.zone == Zone::Canal),
         _ => accueil(frame, droite, appli, user_id, nom, verifiee),
     }
+}
+
+/// La recherche dans tout l'historique : le champ, puis les messages trouvés,
+/// les plus récents d'abord, avec leur canal.
+fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
+    let [champ, liste] = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(zone);
+    let saisie = Line::from(vec![Span::raw(r.texte.clone()), Span::raw("▏")]);
+    frame.render_widget(Paragraph::new(saisie).block(cadre("Rechercher dans tous les canaux")), champ);
+
+    let etat = if r.en_cours {
+        Some("Recherche…".to_owned())
+    } else if r.erreur {
+        Some("La recherche a échoué. Réessayez avec Entrée.".to_owned())
+    } else if r.cherche.is_none() {
+        Some("Tapez un ou plusieurs mots, puis Entrée. Seuls les messages déjà lus ou remontés par cet appareil sont trouvés.".to_owned())
+    } else if r.resultats.is_empty() {
+        Some("Aucun message trouvé.".to_owned())
+    } else {
+        None
+    };
+    if let Some(etat) = etat {
+        let lignes = vec![Line::from(etat.dim())];
+        frame.render_widget(
+            Paragraph::new(Text::from(lignes)).wrap(Wrap { trim: false }).block(cadre("Résultats")),
+            liste,
+        );
+        return;
+    }
+
+    let largeur = usize::from(liste.width.saturating_sub(6)).max(10);
+    let maintenant = Local::now();
+    let elements: Vec<ListItem> = r
+        .resultats
+        .iter()
+        .map(|m| {
+            let canal = appli
+                .salons
+                .channels
+                .iter()
+                .find(|c| c.id == m.room_id)
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| "Canal inconnu".to_owned());
+            let lieu = if m.thread_root.is_some() { format!("{canal} · fil") } else { canal };
+            let extrait: String =
+                m.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(largeur).collect();
+            ListItem::new(vec![
+                Line::from(vec![
+                    Span::raw(messages::heure(m.ts, maintenant)).dim(),
+                    Span::raw("  "),
+                    Span::raw(m.sender_name.clone()).bold(),
+                    Span::raw(format!("  {lieu}")).dim(),
+                ]),
+                Line::from(format!("  {extrait}")),
+            ])
+        })
+        .collect();
+    let titre = format!("{} résultat{}", r.resultats.len(), if r.resultats.len() > 1 { "s" } else { "" });
+    let liste_w = List::new(elements)
+        .block(cadre(&titre))
+        .highlight_symbol("› ")
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+    let mut choix = ListState::default().with_selected(Some(r.choisi));
+    frame.render_stateful_widget(liste_w, liste, &mut choix);
 }
 
 /// Aucun canal ouvert : qui est connecté, et le canal choisi.

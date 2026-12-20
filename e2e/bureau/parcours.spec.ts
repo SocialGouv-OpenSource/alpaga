@@ -444,3 +444,19 @@ test("filtres de recherche tapés : de:, avec suggestions et pastille (#670)", a
   await pastille.click();
   await expect(pastille).toHaveCount(0);
 });
+
+test("vue « Brouillons » : retrouver un message commencé, puis le supprimer (#662)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const saisie = page.getByRole("textbox", { name: /^Message dans / });
+  await saisie.click();
+  await page.keyboard.type("Brouillon à reprendre");
+  await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: "café", exact: true }).click();
+
+  await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Brouillons/ }).click();
+  const panneau = page.getByRole("complementary", { name: "Brouillons" });
+  const brouillon = panneau.getByRole("listitem").filter({ hasText: "Brouillon à reprendre" });
+  await expect(brouillon).toHaveCount(1);
+  await brouillon.getByRole("button", { name: /^Supprimer le brouillon/ }).click();
+  await expect(panneau.getByRole("listitem")).toHaveCount(0);
+  await expect(panneau).toContainText("Aucun brouillon");
+});
