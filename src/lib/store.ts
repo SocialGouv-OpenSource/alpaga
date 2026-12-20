@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { takeCameraPhotos } from "../mobile/camera";
+import { IS_MOBILE } from "../mobile/platform";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { createDemoBackend } from "./demo";
@@ -99,6 +100,10 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Accueil du premier lancement (#676), qu’on retrouve dans le menu du compte. */
+  | "welcome"
+  /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
+  | "forward-message"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
   /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
@@ -142,6 +147,21 @@ export interface Mentionable {
 }
 
 /** Message à supprimer, en attente de confirmation. */
+/** Message à transférer (#616), avec ce que la fenêtre en montre. */
+export interface Forwarding {
+  roomId: string;
+  threadRoot: string | null;
+  eventId: string;
+  sender: string;
+  senderName: string;
+  senderAvatar: string | null;
+  ts: number;
+  /** Texte montré : le message, ou le nom de sa pièce jointe. */
+  body: string;
+  /** Pièce jointe d’un canal chiffré : sa clé part avec elle, seulement vers un canal chiffré. */
+  encryptedFile: boolean;
+}
+
 export interface Deleting {
   roomId: string;
   threadRoot: string | null;
@@ -217,6 +237,7 @@ export interface State {
   /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
   replying: Record<string, Replying>;
   deleting: Deleting | null;
+  forwarding: Forwarding | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
@@ -435,6 +456,7 @@ let state: State = {
   editing: {},
   replying: {},
   deleting: null,
+  forwarding: null,
   viewing: null,
   downloaded: {},
   composerFiles: {},
@@ -652,6 +674,9 @@ export function setThreadsFilter(threadsFilter: ThreadsFilter) {
   persist(THREADS_FILTER_KEY, threadsFilter);
 }
 
+/** Diagnostic des notifications push (#681) : les abonnements du compte. */
+export const loadPushers = () => backend.pushers();
+
 export function setEmoticons(emoticons: boolean) {
   setState({ emoticons });
   persist(EMOTICONS_KEY, emoticons);
@@ -862,6 +887,7 @@ export function onSession(session: SessionState) {
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "ready") loadDoNotDisturb();
+  if (session.kind === "ready") maybeWelcome();
   if (session.kind === "loggedOut") {
     forgetAccount();
     // Ce que l'interface garde sur le disque pour le compte : sections repliées,
@@ -873,6 +899,22 @@ export function onSession(session: SessionState) {
     }
     setState(emptyAccount());
   }
+}
+
+/** L’accueil du premier lancement a été montré (#676) : il ne revient pas. */
+const WELCOME_KEY = "alpaga.welcomeSeen";
+
+/**
+ * Premier lancement (#676) : l’accueil, une fois, dans l’app (jamais dans la démo, ni sur le
+ * téléphone pour l’instant), une fois la session vérifiée et rien d’autre à l’écran. Il est
+ * noté vu dès qu’il s’ouvre : Échap ou un clic à côté ne le font pas revenir.
+ */
+function maybeWelcome() {
+  const s = state;
+  if (backend.mode !== "tauri" || IS_MOBILE || load(WELCOME_KEY, false)) return;
+  if (s.session.kind !== "ready" || !s.session.verified || s.session.keysMissing || s.showRecovery || s.modal) return;
+  persist(WELCOME_KEY, true);
+  openModal("welcome");
 }
 
 /**
@@ -904,6 +946,7 @@ function emptyAccount(): Partial<State> {
     editing: {},
     replying: {},
     deleting: null,
+    forwarding: null,
     viewing: null,
     downloaded: {},
     composerFiles: {},
@@ -1928,6 +1971,43 @@ export async function saveEdit(key: string) {
     setState((s) => ({ editing: { ...s.editing, [key]: { ...edit, text } } }));
     notify(`Modification non enregistrée : ${errorText(e)}`);
   }
+}
+
+const FORWARDABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
+
+/** Un message déjà parti, avec un contenu qu’on peut renvoyer (#616). */
+export const canForward = (m: Message) => !!m.eventId && !m.sendState && FORWARDABLE.has(m.kind);
+
+export function askForward(roomId: string, threadRoot: string | null, m: Message) {
+  if (!m.eventId) return;
+  const encrypted = state.channels.find((c) => c.id === roomId)?.encrypted ?? true;
+  const forwarding: Forwarding = {
+    roomId,
+    threadRoot,
+    eventId: m.eventId,
+    sender: m.sender,
+    senderName: m.senderName,
+    senderAvatar: m.senderAvatar,
+    ts: m.ts,
+    body: stripReplyFallback(m.body) || m.attachment?.name || "",
+    encryptedFile: !!m.attachment && encrypted,
+  };
+  setState({ forwarding, modal: "forward-message", modalRoom: roomId });
+}
+
+/** Transfère le message choisi vers `toRoomId` (#616) ; rend l’erreur à afficher, ou null. */
+export async function forwardTo(toRoomId: string): Promise<string | null> {
+  const target = state.forwarding;
+  if (!target) return null;
+  try {
+    await backend.forwardMessage(target.roomId, target.threadRoot, target.eventId, toRoomId);
+  } catch (e) {
+    return errorText(e);
+  }
+  setState({ forwarding: null, modal: null, modalRoom: null });
+  const to = state.channels.find((c) => c.id === toRoomId);
+  notify(!to ? "Message transféré." : isDirect(to) ? `Message transféré à ${to.name}.` : `Message transféré dans ${channelTitle(to)}.`);
+  return null;
 }
 
 export function askDelete(roomId: string, threadRoot: string | null, m: Message) {
