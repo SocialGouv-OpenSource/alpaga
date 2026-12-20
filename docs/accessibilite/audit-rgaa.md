@@ -10,6 +10,13 @@ Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nom
 
 **0.3.0** (14 décembre 2026, `main` à e76f469) : relecture des écrans arrivés depuis (#138). Elle porte sur les pièces jointes reçues et envoyées, l’image en grand, les nouveaux messages, « qui a réagi », les notifications par canal et la liste des salons. Les lignes changées sont 1.3, 3.2, 7.1, 7.5, 10.13 et 12.8. Puis #452 : l’erreur d’un fichier joint est annoncée, et 7.5 redevient conforme.
 
+**20 décembre 2026** : revue au clavier et au lecteur d’écran des nouveautés du jour (#666), dans la démo et dans le code. Les critères regardés sont 7.1 (composants et leur nom), 7.3 (clavier), 7.5 (messages de statut), 11.1 et 11.10 (formulaires), 12.8 (ordre et perte du focus) et 3.2 (contrastes).
+- Conformes, sans changement : « Transférer » (combobox et liste, destinations non chiffrées en `aria-disabled`, état d’envoi en `role="status"`) ; « Quitter le canal » et « Tout marquer comme lu » (fenêtres de confirmation, focus sur Annuler) ; « Ne pas déranger » (choix au clavier ; le nom du bouton du compte dit l’heure de fin, et le focus y revient) ; le bandeau de mise à jour (#617 : le pourcentage n’est plus réannoncé) ; « Remettre l’aperçu » ; la liste des raccourcis (titre par thème, liste de définitions, `kbd`) ; ⌥↑ / ⌥↓ (le titre de la page dit le canal ouvert).
+- Sondages : réponses en `fieldset` nommé par la question, boutons radio ou cases à cocher natifs, nombre de votes dans le nom de chaque réponse, barres masquées aux lecteurs d’écran. Corrigé dans #656 : retirer une réponse de « Créer un sondage » rendait le focus au document (12.8) ; le second clic de « Clore le sondage » n’était pas annoncé (7.5).
+- Réponse citée : en commençant une réponse, la zone de saisie ne disait pas à quoi elle répondait (7.1). Elle est maintenant décrite (`aria-describedby`) par le bandeau « En réponse à … », comme pendant une modification au téléphone.
+- « … écrit » : la ligne n’est volontairement pas une zone d’annonce. Elle se dirait à chaque frappe des autres. Elle reste lisible en parcourant la page (3.2 : 5,9:1 en clair, 7:1 en sombre).
+- Signalé à son auteur, dans des PR encore ouvertes : « Aller au message » (#620) met le message en vue sans y porter le focus (12.8), et le bouton de la citation ne dit pas son action ; les brouillons (#659) et les mentions récentes (#633, #644) n’appellent pas de remarque.
+
 C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle sert à suivre les corrections et à préparer la [déclaration d’accessibilité](declaration.md). Les passages avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)) la confirmeront ou la corrigeront.
 
 ## Résultat

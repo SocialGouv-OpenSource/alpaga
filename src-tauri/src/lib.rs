@@ -24,6 +24,7 @@ mod sections;
 mod share;
 mod storage;
 mod texte;
+mod toast;
 #[cfg(test)]
 mod typographie_tests;
 mod updates;
@@ -184,6 +185,12 @@ async fn poll_vote(
     answers: Vec<String>,
 ) -> Result<(), String> {
     service.inner().clone().poll_vote(room_id, thread_root, poll_id, answers).await.map_err(fail)
+}
+
+/// Fichiers d'un canal (#671) ; `more` : remonter une page d'historique de plus.
+#[tauri::command]
+async fn room_files(service: Service<'_>, room_id: String, more: bool) -> Result<model::RoomFiles, String> {
+    service.inner().clone().room_files(room_id, more).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -742,6 +749,7 @@ pub fn run() {
             timeline_focus,
             timeline_paginate_forward,
             send_message,
+            room_files,
             forward_message,
             poll_vote,
             poll_create,
@@ -803,6 +811,7 @@ pub fn run() {
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
+            matrix::mentions::mentions_list,
             matrix::pushers::pushers_list,
             matrix::saved::saved_list,
             matrix::saved::saved_add,

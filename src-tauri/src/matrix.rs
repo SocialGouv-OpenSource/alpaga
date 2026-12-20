@@ -121,6 +121,8 @@ pub(crate) mod drafts;
 #[cfg(test)]
 mod drafts_tests;
 pub(crate) mod edits;
+#[cfg(test)]
+mod files_tests;
 mod host;
 mod http;
 #[cfg(test)]
@@ -141,6 +143,9 @@ mod receipts;
 #[cfg(test)]
 mod receipts_tests;
 // Contre un vrai Synapse (#489) : `#[ignore]`, lancés par bout-en-bout.yml.
+pub(crate) mod mentions;
+#[cfg(test)]
+mod mentions_tests;
 #[cfg(test)]
 mod reel_tests;
 #[cfg(test)]
@@ -164,6 +169,11 @@ pub(crate) mod uploads;
 mod videos;
 
 pub use host::Host;
+#[cfg(windows)]
+pub(crate) use sso::app_link;
+/// Le lien d'un salon, pour la bannière de Windows (#683, `toast.rs`).
+#[cfg(any(windows, test))]
+pub(crate) use sso::room_link;
 
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
 /// renvoie vers `fr.gouv.social.alpaga://sso?…`, comme l'appli Tchap de
@@ -256,6 +266,9 @@ struct Active {
     notification_settings: NotificationSettings,
     tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
     timelines: HashMap<String, TimelineHandle>,
+    /// Fichiers des canaux (#671) : un Timeline à part, fils compris, que le
+    /// panneau « Fichiers » fait remonter. Gardé pour la séance.
+    files: HashMap<String, Arc<Timeline>>,
     store_dir: PathBuf,
     /// Phrase de passe de la base, pour la clé des messages enregistrés (voir `saved`).
     passphrase: String,
@@ -649,6 +662,17 @@ impl MatrixService {
     /// retour du navigateur à la fin de la connexion. Le contrôle, et ses
     /// essais, sont dans `sso.rs` (#56).
     pub fn open_url(&self, url: Url) {
+        // Clic sur une bannière sous Windows (#683, `toast.rs`) : son salon s'ouvre.
+        if let Some(room_id) = sso::room_of_link(&url) {
+            if RoomId::parse(&room_id).is_ok() {
+                let _ = self.app.emit("open-room", room_id);
+            }
+            return;
+        }
+        // La bannière d'essai (#683) : la fenêtre est déjà montrée par le greffon.
+        if sso::is_app_link(&url) {
+            return;
+        }
         let mut wait = self.sso_wait.lock().unwrap();
         let link = sso::check(&url, wait.as_ref().map(|w| w.state.as_str()));
         match link {
@@ -715,6 +739,19 @@ impl MatrixService {
                 })
                 .await;
         }
+        // Mentions récentes (#629) : chaque message que le SDK juge « highlight »
+        // (mention, mot-clé, @room), déchiffré, rejoint le journal de l'appareil.
+        let journal = Arc::downgrade(&self);
+        client
+            .register_notification_handler(move |notification, room, _| {
+                let journal = journal.clone();
+                async move {
+                    if let Some(service) = journal.upgrade() {
+                        tauri::async_runtime::spawn(service.record_mention(notification, room));
+                    }
+                }
+            })
+            .await;
         // Sections de la barre latérale : Tchap web les change dans les réglages
         // du compte et dans les étiquettes des salons. Messages enregistrés : un
         // autre appareil en ajoute ou en retire dans les données du compte (#26).
@@ -784,6 +821,7 @@ impl MatrixService {
             notification_settings,
             tasks,
             timelines: HashMap::new(),
+            files: HashMap::new(),
             store_dir,
             passphrase,
         });
@@ -3345,6 +3383,64 @@ impl MatrixService {
         Ok(())
     }
 
+    /// Fichiers d'un canal (#671) : les images, fichiers, vidéos et sons de son
+    /// historique, fils compris, les plus récents d'abord. Le serveur ne voit pas
+    /// les fichiers d'un salon chiffré : on remonte l'historique sur l'appareil,
+    /// déchiffré par le SDK, une page par appel `more`, seulement quand le
+    /// panneau le demande. Sans `more`, la liste déjà trouvée, avec les fichiers
+    /// arrivés depuis.
+    pub async fn room_files(self: Arc<Self>, room_id: String, more: bool) -> Result<RoomFiles> {
+        let timeline = {
+            let mut guard = self.active.lock().await;
+            let active = guard.as_mut().context("non connecté")?;
+            match active.files.get(&room_id) {
+                Some(timeline) => timeline.clone(),
+                None => {
+                    let room = active.client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+                    let timeline = Arc::new(
+                        room.timeline_builder()
+                            .with_focus(TimelineFocus::Live { hide_threaded_events: false })
+                            .build()
+                            .await
+                            .context("fichiers du canal")?,
+                    );
+                    active.files.insert(room_id.clone(), timeline.clone());
+                    timeline
+                }
+            }
+        };
+        let mut at_start = more && timeline.paginate_backwards(FILES_PAGE).await.context("historique du canal")?;
+        let items = timeline.items().await;
+        let room = timeline.room();
+        let own = room.own_user_id();
+        let names = self.names.lock().unwrap();
+        let avatars = self.avatars.lock().unwrap();
+        let counts = self.thread_counts.lock().unwrap();
+        let known = Known { names: &names, avatars: &avatars };
+        let mut files = Vec::new();
+        let mut searched_since = None;
+        for item in items.iter() {
+            if let Some(VirtualTimelineItem::TimelineStart) = item.as_virtual() {
+                at_start = true;
+                continue;
+            }
+            let Some(event) = item.as_event() else { continue };
+            let ts = u64::from(event.timestamp().0);
+            searched_since = Some(searched_since.map_or(ts, |since: u64| since.min(ts)));
+            let TimelineItemContent::MsgLike(msg) = event.content() else { continue };
+            let MsgLikeKind::Message(message) = &msg.kind else { continue };
+            if attachment_of(message.msgtype()).is_none() {
+                continue;
+            }
+            let Some(mapped) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
+            // L'antivirus doit connaître le fichier pour le montrer ou le télécharger.
+            self.antivirus.remember(event);
+            files.push(RoomFile { message: mapped, thread_root: msg.thread_root.as_ref().map(|id| id.to_string()) });
+        }
+        files.reverse();
+        Ok(RoomFiles { room_id, files, at_start, searched_since })
+    }
+
     pub async fn toggle_reaction(
         self: Arc<Self>,
         room_id: String,
@@ -3778,6 +3874,9 @@ fn hides_profile(json: &str) -> bool {
 fn isolated(name: &str) -> String {
     format!("\u{2068}{}\u{2069}", notifications::without_direction_controls(name))
 }
+
+/// Messages remontés à chaque « Chercher plus loin » du panneau « Fichiers » (#671).
+const FILES_PAGE: u16 = 200;
 
 /// Fichier chiffré de bout en bout : son contenu porte la clé pour le lire (#616).
 fn encrypted_media(msgtype: &MessageType) -> bool {

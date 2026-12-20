@@ -104,6 +104,8 @@ La recherche ne porte que sur les messages déjà chargés sur votre appareil.
 
 Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour revenir aux canaux ouverts juste avant.
 
+**Passer d’un canal à l’autre au clavier.** ⌥ ↓ et ⌥ ↑ (Alt ↓ et Alt ↑ sous Windows et Linux) ouvrent le canal suivant ou précédent de la liste. Avec Maj en plus, ils vont au prochain canal non lu, mentions comprises. Depuis la zone de saisie, ils ne marchent que si elle est vide : sinon, ⌥ ↑ y déplace le curseur.
+
 ## Écrire et lire des messages
 
 - **Envoyer.** Entrée envoie le message. Maj + Entrée passe à la ligne.

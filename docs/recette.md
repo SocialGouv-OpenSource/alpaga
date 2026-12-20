@@ -128,6 +128,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Mac et Windows, avec les installateurs de la version : la pastille de l’icône (Dock, barre des menus, barre des tâches) suit les non-lus sans se figer. Elle monte à l’arrivée d’un message du second compte, et baisse quand on le lit, aussi dans Tchap web. Après une déconnexion, elle revient à zéro et ne réapparaît pas (#372).
 - [ ] Bureau : après une mise en veille d’une demi-heure, un message du second compte apparaît dans la liste et dans le canal ouvert, sans relancer Alpaga (#253).
 - [ ] Tout marquer comme lu (#606) : avec plusieurs canaux non lus dans une équipe, « Tout marquer comme lu… » (menu de l’équipe ; au téléphone, options de l’équipe) donne leur nombre, puis les fait passer en lus, sur Tchap web aussi. Les fils non lus et les messages directs gardent leur pastille. Même chose depuis le menu d’une section personnelle. Sans canal non lu, la fenêtre le dit.
+- [ ] Bureau, canal suivant au clavier (#648) : ⌥ ↓ et ⌥ ↑ (Alt sous Windows et Linux) ouvrent le canal suivant et précédent de la liste, en bouclant ; avec Maj, le prochain non lu, en sautant les canaux lus. Dans la zone de saisie avec du texte, ⌥ ↑ déplace le curseur et ne change pas de canal.
 
 ### Notifications
 
