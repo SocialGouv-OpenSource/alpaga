@@ -136,5 +136,6 @@ Pour plus de détails sur une version installée, il faut la quitter, puis la re
 
 ## Pour aller plus loin
 
+- [`carte-du-code.md`](carte-du-code.md) : pour la maintenance, où chercher un bug, les zones sensibles, les essais par zone et les pièges déjà rencontrés.
 - [`securite.md`](securite.md) : modèle de menace, configuration Tauri, constats des revues de sécurité.
 - Le README : installation, développement, version mobile, construction et publication.
