@@ -135,6 +135,8 @@ export type Modal =
   | "forward-message"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
+  /** Ignorer la personne `ignoring` : confirmation (#783). */
+  | "ignore-person"
   /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
   | "mark-all-read"
   /** Photos ou vidéos que le moteur n’a pas pu nettoyer de leur position : les envoyer quand même ? (#450) */
@@ -277,6 +279,10 @@ export interface State {
   /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
   replying: Record<string, Replying>;
   deleting: Deleting | null;
+  /** Personnes ignorées par le compte (#783) : leurs identifiants. Lue à l’ouverture d’une fiche ou de « Mon compte ». */
+  ignoredUsers: string[];
+  /** La personne de la confirmation « Ignorer » (fenêtre `ignore-person`). */
+  ignoring: { userId: string; name: string } | null;
   forwarding: Forwarding | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
@@ -527,6 +533,8 @@ let state: State = {
   editing: {},
   replying: {},
   deleting: null,
+  ignoredUsers: [],
+  ignoring: null,
   forwarding: null,
   viewing: null,
   downloaded: {},
@@ -1046,6 +1054,8 @@ function emptyAccount(): Partial<State> {
     editing: {},
     replying: {},
     deleting: null,
+    ignoredUsers: [],
+    ignoring: null,
     forwarding: null,
     viewing: null,
     downloaded: {},
@@ -2874,6 +2884,33 @@ export async function leaveChannel(roomId: string): Promise<string | null> {
     const next = autoOpen ? firstChannel(rest, state.teamId) : undefined;
     if (next) void openChannel(next.id);
   }
+  return null;
+}
+
+// ---------------------------------------------------------------- personnes ignorées (#783)
+
+/** Relit la liste du compte ; en cas d’échec, celle déjà connue reste. */
+export async function loadIgnoredUsers() {
+  try {
+    setState({ ignoredUsers: await backend.ignoredUsers() });
+  } catch (e) {
+    console.warn("personnes ignorées illisibles :", errorText(e));
+  }
+}
+
+/** Ouvre la confirmation « Ignorer cette personne ». */
+export const askIgnore = (person: { userId: string; name: string }) =>
+  setState({ ignoring: { userId: person.userId, name: person.name }, modal: "ignore-person", modalRoom: null });
+
+/** Ignore une personne, ou cesse de l’ignorer. Rend le message d’erreur, ou null. */
+export async function setUserIgnored(userId: string, name: string, ignored: boolean): Promise<string | null> {
+  try {
+    setState({ ignoredUsers: await backend.setUserIgnored(userId, ignored) });
+  } catch (e) {
+    return errorText(e);
+  }
+  const done = ignored ? `${name} est ignoré ·e.` : `${name} n’est plus ignoré ·e.`;
+  notify(done);
   return null;
 }
 

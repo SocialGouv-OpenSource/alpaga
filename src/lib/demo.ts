@@ -609,6 +609,8 @@ export function createDemoBackend(): Backend {
   let saved: SavedMessage[] = [];
   const drafts = demoDrafts();
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true, badge: "all" };
+  /** Personnes ignorées par le compte de démo (#783). */
+  const ignoredUsers = new Set<string>();
   // « Ne pas déranger » (#645), en mémoire.
   let quiet: DoNotDisturb | null = null;
   let reminders: Reminder[] = [];
@@ -1117,6 +1119,12 @@ export function createDemoBackend(): Backend {
       }
     },
     typing: async () => {},
+    ignoredUsers: async () => [...ignoredUsers].sort(),
+    setUserIgnored: async (userId, ignored) => {
+      if (ignored) ignoredUsers.add(userId);
+      else ignoredUsers.delete(userId);
+      return [...ignoredUsers].sort();
+    },
     leave: async (roomId) => {
       const index = channels.findIndex((c) => c.id === roomId);
       if (index >= 0) {

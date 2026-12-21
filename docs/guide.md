@@ -133,6 +133,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 - **Partager un message.** Le menu « Plus d’actions » propose aussi « Copier le texte » et « Copier le lien ». Le lien se colle dans un document.
 - **Transférer un message.** « Transférer… », dans le même menu (au téléphone, dans les actions du message), ouvre la liste de vos canaux et conversations : tapez quelques lettres, puis choisissez la destination. Le message y part de votre part, tel quel, avec sa mise en forme ou son fichier, sans prévenir de nouveau les personnes qu’il mentionnait. Un fichier d’un canal chiffré ne se transfère que vers un canal ou une conversation chiffrés.
 - **Répondre à un sondage.** Un sondage créé dans Tchap s’affiche avec sa question et ses réponses. Cochez votre réponse : votre vote part aussitôt, et vous pouvez en changer jusqu’à la clôture. Selon le sondage, les votes se voient tout de suite, ou seulement une fois clos ; « Sondage clos » met la réponse gagnante en gras. Pour créer un sondage sur ordinateur, cliquez sur le bouton « Créer un sondage » de la zone de saisie : une question, de 2 à 20 réponses, des votes visibles tout de suite ou à la clôture, une ou plusieurs réponses possibles. Vous seul pouvez le clore, avec « Clore le sondage », sous ses réponses. Sur le téléphone, passez encore par Tchap.
+- **Ignorer une personne.** Cliquez sur son nom dans une conversation : sa fiche propose « Ignorer cette personne… ». Après confirmation, vous ne voyez plus ses messages ni ses invitations, dans Alpaga comme dans Tchap, sur tous vos appareils ; elle n’en est pas prévenue. Pour revenir en arrière, rouvrez sa fiche, ou « Mon compte », puis « Personnes ignorées ».
 - **Savoir qui a lu.** Les avatars des personnes qui ont lu un message s’affichent à droite de sa dernière ligne.
 - **Savoir qui écrit.** Sous la zone de saisie d’un canal, « Marie écrit… » signale qu’une personne est en train d’écrire. Les autres voient de même quand vous écrivez, mais pas ce que vous écrivez. Pour ne plus le signaler, décochez « Signaler quand j’écris », dans « Apparence ».
 - **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Vous les retrouvez sur tous vos appareils connectés à votre compte, le bureau comme le téléphone, et vous seul les voyez. Un message en cours d’envoi s’enregistre une fois parti.
@@ -228,6 +229,7 @@ Le menu de votre compte, en bas de la barre des équipes, ouvre :
   - choisir d’être ou non sur liste rouge dans l’annuaire ;
   - ouvrir votre page de compte Tchap (mot de passe, appareils connectés) ;
   - copier une signature mail « Me contacter sur Tchap » ;
+  - retrouver les personnes que vous ignorez, et cesser de les ignorer ;
 - **Notifications** et **Apparence**, décrits plus haut ;
 - **À propos d’Alpaga**, qui donne la version installée, et mène au site d’Alpaga et à la page de toutes ses versions ;
 - **Se déconnecter.** Alpaga efface alors de cet appareil votre session et la copie de vos conversations. Vos messages enregistrés restent dans votre compte : vous les retrouvez à la connexion suivante.
