@@ -15,7 +15,11 @@ de description à la version publiée.
 
 ## 0.4.13 — 22 décembre 2026
 
-- **Linux.** Alpaga ne gèle plus pendant la saisie sur les ordinateurs à carte graphique NVIDIA. La fenêtre se figeait après quelques phrases tapées, jusqu’au redémarrage de l’app.
+- **Commandes « / ».** Tapez « / » dans la zone de saisie : Alpaga propose ses commandes, comme Mattermost. Une commande inconnue ou impossible ne part pas : la raison s’affiche, et votre texte reste.
+- **Démarrage.** Les règles d’accès des salons sont gardées sur l’appareil : au lancement, Alpaga fait beaucoup moins de requêtes au serveur.
+- **Accessibilité.** Les vues Mentions, Enregistrés, Brouillons et Rappels annoncent qu’elles sont ouvertes. Après une suppression, le focus passe à l’entrée voisine. ⌥ clic (Alt clic sous Windows et Linux) figure dans la liste des raccourcis.
+- **Windows.** Les installateurs des mises à jour précédentes ne s’accumulent plus dans le dossier temporaire.
+- **À propos.** La case « Recevoir les versions de test » disparaît : chaque version publiée est stable, et Alpaga vous propose toujours la dernière.
 
 ## 0.4.12 — 21 décembre 2026
 
