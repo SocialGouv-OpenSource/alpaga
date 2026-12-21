@@ -2618,7 +2618,7 @@ export function ReportMessageDialog() {
             {target.encrypted
               ? "Ce canal est chiffré : elle ne peut pas lire le message. Dites dans le motif ce qu’il contient."
               : "Elle pourra lire le message."}{" "}
-            {sentence`${target.senderName} n’en est pas prévenu ·e.`}
+            L’auteur du message n’en est pas prévenu.
           </p>
           <blockquote className="confirm-quote">
             <Avatar id={target.sender} name={target.senderName} size={24} avatar={target.senderAvatar} />
