@@ -380,7 +380,7 @@ function FileCard({
                 Chargement…
               </>
             ) : playback.kind === "unsupported" ? (
-              "Format illisible ici : téléchargez le fichier"
+              "Format illisible ici : téléchargez le fichier"
             ) : playback.kind === "failed" ? (
               <>
                 Lecture impossible ·{" "}
