@@ -32,9 +32,9 @@ function useCallState(roomId: string, enabled: boolean): CallState | null {
 }
 
 /**
- * En-tête du canal. Un appel est en cours : « Rejoindre l'appel ». Sinon, un
- * bouton discret ouvre quand même Element Call, pour le cas où l'essai ne
- * verrait pas un appel pourtant lancé depuis Tchap.
+ * En-tête du canal. Un appel est en cours : « Rejoindre l'appel ». Sinon rien :
+ * ouvrir Element Call sans appel en cours en lancerait un, et préviendrait les
+ * membres du salon. Le moteur le refuse aussi.
  */
 export function CallButton({ c }: { c: Channel }) {
   const real = useStore((s) => s.mode === "tauri");
@@ -54,21 +54,11 @@ export function CallButton({ c }: { c: Channel }) {
   const active = state?.enCours ?? false;
   return (
     <div className="head-call">
-      {active ? (
+      {active && (
         <button type="button" className="btn btn-primary head-call-join" disabled={opening} onClick={join}>
           <IconVideo size={16} />
           Rejoindre l’appel
           {state && state.participants > 0 && <span className="head-call-count">{state.participants}</span>}
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="btn-link head-call-open"
-          disabled={opening}
-          title="Essai : ouvrir Element Call même si aucun appel n’est détecté dans ce canal"
-          onClick={join}
-        >
-          Appel (essai)
         </button>
       )}
       {/* Toujours en place, pour que le lecteur d’écran annonce l’erreur. */}

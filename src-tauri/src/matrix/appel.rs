@@ -68,6 +68,12 @@ impl MatrixService {
     /// quelle app l'embarque.
     pub async fn call_prepare(&self, room_id: &str, page: &str, client_id: &str, dark: bool) -> Result<PreparedCall> {
         let room = self.call_room(room_id).await?;
+        // Rejoindre seulement. Sans appel en cours, Element Call en lancerait
+        // un et préviendrait tout le salon (`rtc.notification`) : au premier
+        // essai, un bouton de secours l'a fait dans une conversation directe.
+        if !room.has_active_room_call() {
+            anyhow::bail!("Aucun appel en cours dans cette conversation.");
+        }
         let client = room.client();
         let user_id = client.user_id().context("non connecté")?.to_owned();
 
