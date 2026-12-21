@@ -528,11 +528,11 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
           </div>
         )}
-        {m.sendState && (
-          <div className={`msg-state ${m.sendState}`}>
-            {m.sendState === "sending" ? "Envoi…" : "Échec de l’envoi"}
-          </div>
-        )}
+        {/* Pendant l’envoi, la couleur atténuée (.pending) suffit : une ligne qui
+            apparaît puis disparaît fait bouger le message (#765). Les lecteurs
+            d’écran gardent l’état, sans place prise à l’écran. */}
+        {m.sendState === "sending" && <span className="sr-only">Envoi…</span>}
+        {m.sendState === "failed" && <div className="msg-state failed">Échec de l’envoi</div>}
         {threadLink && reactions}
         {(threadLink || reactions || readers) && (
           <div className="msg-foot">
