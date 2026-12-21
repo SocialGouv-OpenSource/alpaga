@@ -13,6 +13,8 @@ import {
   imageBox,
   imageMeta,
   knownVerdict,
+  PLAY_LIMIT,
+  playableType,
   scanAttachment,
 } from "../lib/attachments";
 import { useDialogFocus } from "../lib/focus";
@@ -157,7 +159,7 @@ function usePlayback(eventId: string | null, mimetype: string | null) {
     setPlayback({ kind: "loading" });
     try {
       const bytes = await mediaPlay(eventId);
-      setPlayback({ kind: "ready", url: URL.createObjectURL(new Blob([bytes], { type: mimetype ?? "" })) });
+      setPlayback({ kind: "ready", url: URL.createObjectURL(new Blob([bytes], { type: playableType(mimetype) })) });
     } catch {
       setPlayback({ kind: "failed" });
     }
@@ -356,7 +358,12 @@ function FileCard({
   const { playback, play, unsupported } = usePlayback(eventId, attachment.mimetype);
   const name = attachmentName(attachment.name);
   const type = fileType(name);
-  const canPlay = !!playable && scan === "clean" && !!eventId && (playback.kind === "idle" || playback.kind === "loading");
+  const canPlay =
+    !!playable &&
+    scan === "clean" &&
+    !!eventId &&
+    (attachment.size === null || attachment.size <= PLAY_LIMIT) &&
+    (playback.kind === "idle" || playback.kind === "loading");
   return (
     <>
       <div className={`attachment${blocked ? " blocked" : ""}`}>
