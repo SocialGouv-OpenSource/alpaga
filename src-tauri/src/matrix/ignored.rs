@@ -81,12 +81,14 @@ impl MatrixService {
 
 #[cfg(test)]
 mod tests {
-    use matrix_sdk::test_utils::mocks::MatrixMockServer;
-    use serde_json::{Value, json};
-    use wiremock::{
-        Mock, ResponseTemplate,
-        matchers::{method, path_regex},
+    use matrix_sdk::test_utils::{
+        mocks::MatrixMockServer,
+        wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path_regex},
+        },
     };
+    use serde_json::{Value, json};
 
     use super::super::{
         rooms_tests::{open_session, sync},

@@ -590,6 +590,8 @@ export function createDemoBackend(): Backend {
   const channels = joinedChannels();
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
   const browseOnly = browseOnlyChannels();
+  /** Personnes ignorées par le compte de démo (#783). */
+  const ignoredUsers = new Set<string>();
   const messages = withDemoReaders(seedMessages());
   const replies = seedReplies();
   // Dernière position lue de chaque canal, comme le moteur (#366) : ici, le premier message
@@ -609,8 +611,6 @@ export function createDemoBackend(): Backend {
   let saved: SavedMessage[] = [];
   const drafts = demoDrafts();
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true, badge: "all" };
-  /** Personnes ignorées par le compte de démo (#783). */
-  const ignoredUsers = new Set<string>();
   // « Ne pas déranger » (#645), en mémoire.
   let quiet: DoNotDisturb | null = null;
   let reminders: Reminder[] = [];
