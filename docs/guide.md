@@ -196,6 +196,8 @@ Dans cette fenêtre, « Ignorer les mentions de tout le canal (@room) » fait d�
 
 **Sur Mac et sur le téléphone**, le système vous demande une fois d’autoriser les notifications d’Alpaga. Toucher ou cliquer une notification ouvre Alpaga ; sur ordinateur, directement sur le canal du message.
 
+**Sur Mac**, le centre de notifications range les notifications d’Alpaga par canal et par conversation. Celles d’un canal en partent quand vous l’avez lu, dans Alpaga ou ailleurs (Tchap, téléphone), et toutes à la déconnexion.
+
 **Quand vous fermez la fenêtre**, Alpaga reste ouvert pour vous prévenir :
 - une pastille s’affiche sur son icône ;
 - son icône reste dans la barre des menus (Mac) ou près de l’horloge (Windows) ;

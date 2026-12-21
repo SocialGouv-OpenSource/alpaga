@@ -755,10 +755,10 @@ impl MatrixService {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
                         tauri::async_runtime::spawn(async move {
                             let shown = alerts.on_notification(notification, room).await;
-                            // Android : la notification sera retirée quand son salon sera lu
-                            // (#491). La liste est recalculée une fois les compteurs du salon
+                            // Android et Mac : la notification sera retirée quand son salon sera
+                            // lu (#491, #787). La liste est recalculée une fois les compteurs du salon
                             // à jour : s'il est déjà lu ailleurs, rien d'autre ne la recalculerait.
-                            if shown && cfg!(target_os = "android") {
+                            if shown && cfg!(any(target_os = "android", target_os = "macos")) {
                                 tokio::time::sleep(notifications::SETTLE).await;
                                 refresh.notify_one();
                             }
