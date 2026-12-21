@@ -280,6 +280,16 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
   const [at, count] = place.split("/").map(Number) as [number, number];
   const position = count > 1 && at >= 0 ? `Image ${at + 1} sur ${count}` : null;
   const zoom = useViewerZoom(shell, !IS_MOBILE, eventId);
+  // Au bout de la liste, la flèche qui avait le focus disparaît : il passe à l’autre, sinon à
+  // « Fermer », plutôt que de rester sur un bouton caché (RGAA 12.8).
+  useEffect(() => {
+    const root = shell.current;
+    const active = document.activeElement;
+    // Chromium ôte le focus d’un bouton désactivé (il va à la page) ; WebKit le lui laisse.
+    if (!root || (active && root.contains(active) && !(active instanceof HTMLButtonElement && active.disabled))) return;
+    const other = root.querySelector<HTMLButtonElement>(".viewer-nav:not(:disabled)");
+    (other ?? root.querySelector<HTMLButtonElement>(".viewer-close"))?.focus();
+  }, [at, count]);
   useEffect(() => {
     if (IS_MOBILE) return;
     const onKey = (e: KeyboardEvent) => {
@@ -369,7 +379,14 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
         >
           <IconCopy size={20} />
         </button>
-        <button type="button" className="icon-btn" aria-label="Fermer" title="Fermer (Échap)" onClick={closeModal} autoFocus>
+        <button
+          type="button"
+          className="icon-btn viewer-close"
+          aria-label="Fermer"
+          title="Fermer (Échap)"
+          onClick={closeModal}
+          autoFocus
+        >
           <IconClose size={20} />
         </button>
       </div>

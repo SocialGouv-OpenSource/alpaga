@@ -44,6 +44,9 @@ test("passer d'une image à l'autre et zoomer, sans refermer la vue", async ({ p
   await expect(page.getByRole("status").filter({ hasText: /^rouge\.png, image \d+ sur \d+$/ })).toBeAttached();
   await rouge.getByRole("button", { name: "Image suivante" }).click();
   await expect(page.getByRole("dialog", { name: "bleu.png" })).toBeVisible();
+  // La dernière : « Image suivante » disparaît, le focus passe à l'autre flèche (RGAA 12.8).
+  await expect(vue.getByRole("button", { name: "Image suivante" })).toBeHidden();
+  await expect(vue.getByRole("button", { name: "Image précédente" })).toBeFocused();
 
   // Zoom : un cran de 1,5, puis 0 rend l'image entière. Il se mesure sur l'image chargée.
   await expect
