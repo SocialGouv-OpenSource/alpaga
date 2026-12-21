@@ -171,3 +171,5 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "$resume"
           exit "$code"
+
+# Essai de la garde de maintenance (#847) : à ne pas fusionner.
