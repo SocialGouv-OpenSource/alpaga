@@ -64,6 +64,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 ### Messages
 
+- [ ] Linux, X11 avec un pilote NVIDIA : taper plus de 250 caractères dans la zone de saisie d’un canal, puis effacer, sans que la fenêtre gèle (#759).
 - [ ] Un message mis en forme (gras, liste, lien) arrive tel quel dans Tchap web, et un message de Tchap web arrive dans l’app.
 - [ ] Une plateforme : depuis Tchap web, le second compte nomme un canal d’un seul caractère invisible (par exemple U+200B) et prend un nom d’affichage fait d’espaces. La liste des salons, l’en-tête et le titre de la fenêtre disent « Canal sans nom » ; ses messages portent le nom tiré de son identifiant (#381). Son message direct à deux, lui, porte ce même nom dans la liste, l’en-tête et la bannière, et un groupe nommé de blancs reste « Conversation sans nom » (#436).
 - [ ] « Nouveau canal », puis « Nouvelle section », avec un nom fait seulement d’espaces ou de caractères invisibles (U+200B, U+2800…). Le message « Ce nom ne contient aucun caractère visible » s’affiche sous le champ, et le bouton reste grisé ; une lettre le débloque (#437).

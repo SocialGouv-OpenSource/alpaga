@@ -7,6 +7,8 @@
 # (xdg-mime), et le VRAI xdg-open l'envoie à l'app déjà ouverte (greffon deep-link et
 # single-instance) : avec un faux jeton, l'app répond « lien de connexion ignoré » dans son
 # journal, ce qui prouve qu'il est arrivé. S'il casse, personne ne peut se connecter sous Linux.
+# Le processus WebKit reçoit le rendu DMA-BUF désactivé sans que l'essai le pose (#759), et la
+# saisie dans le mode démo s'affiche.
 #
 # Usage : outils/essai-demarrage-linux.sh chemin/de/l.AppImage|le.deb [dossier de sortie]
 # Prérequis : xvfb, xdotool, imagemagick (captures), xdg-utils, dbus-x11 ; libfuse2 non requis
@@ -57,15 +59,15 @@ sleep 2
 cleanup() { kill "$APP" "$XVFB" "${DBUS_SESSION_BUS_PID:-}" 2>/dev/null; wait 2>/dev/null; }
 trap cleanup EXIT
 capture() { import -window root "$SORTIE/$1.png" 2>/dev/null || true; }
-echec() { echo "ÉCHEC : $*"; capture echec; echo "--- fin du journal de l'app"; tail -n 40 "$SORTIE/app.log"; exit 1; }
+echec() { echo "ÉCHEC : $*"; capture echec; echo "--- fin du journal de l'app"; tail -n 40 "${JOURNAL:-$SORTIE/app.log}"; exit 1; }
 
 # Un bus de session, pour le trousseau et les notifications.
 eval "$(dbus-launch --sh-syntax)"
 
 # FUSE n'existe pas sur les runners : l'AppImage s'extrait seule. Pas de GPU : rendu logiciel.
+# Le rendu DMA-BUF de WebKit est coupé par l'app elle-même (#759), vérifié juste après.
 HOME="$HOME_ESSAI" PATH="$SORTIE/bin:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 \
-  WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 \
-  RUST_LOG=info NO_AT_BRIDGE=1 "$LANCEUR" >"$SORTIE/app.log" 2>&1 &
+  LIBGL_ALWAYS_SOFTWARE=1 RUST_LOG=info NO_AT_BRIDGE=1 "$LANCEUR" >"$SORTIE/app.log" 2>&1 &
 APP=$!
 
 echo "1. L'app ouvre une fenêtre"
@@ -81,7 +83,24 @@ sleep 8 # l'interface se charge
 capture demarrage
 kill -0 "$APP" 2>/dev/null || echec "l'app s'est arrêtée après l'ouverture de la fenêtre"
 
-echo "2. « Se connecter » demande d'ouvrir un navigateur"
+echo "2. Le processus WebKit reçoit le rendu sans DMA-BUF (#759)"
+webkit=""
+for _ in $(seq 1 30); do
+  for environ in /proc/[0-9]*/environ; do
+    [ -r "$environ" ] || continue
+    pid=${environ#/proc/}; pid=${pid%/environ}
+    grep -qa 'WebKitWebProcess' "/proc/$pid/cmdline" 2>/dev/null || continue
+    if ! contenu=$(tr '\0' '\n' <"$environ" 2>/dev/null); then continue; fi
+    grep -Fqx "HOME=$HOME_ESSAI" <<<"$contenu" || continue
+    if grep -Fqx 'WEBKIT_DISABLE_DMABUF_RENDERER=1' <<<"$contenu"; then webkit=$pid; break; fi
+  done
+  [ -n "$webkit" ] && break
+  sleep 1
+done
+[ -n "$webkit" ] || echec "aucun processus WebKit d'Alpaga avec WEBKIT_DISABLE_DMABUF_RENDERER=1 dans son environnement"
+echo "WebKitWebProcess $webkit : WEBKIT_DISABLE_DMABUF_RENDERER=1"
+
+echo "3. « Se connecter » demande d'ouvrir un navigateur"
 xdotool windowfocus "$fenetre" 2>/dev/null || true
 # Écran de connexion : la liste des serveurs, puis le bouton. Quelques essais, de plus en plus
 # de Tab, car le focus de départ dépend de l'écran.
@@ -98,7 +117,7 @@ echo "Adresse reçue par xdg-open :"
 cat "$SORTIE/adresses.txt"
 head -n1 "$SORTIE/adresses.txt" | grep -Eq '^https://' || echec "l'adresse reçue n'est pas un lien https"
 
-echo "3. Le lien $SCHEMA:// est déclaré comme ouvert par Alpaga"
+echo "4. Le lien $SCHEMA:// est déclaré comme ouvert par Alpaga"
 gestionnaire=$(HOME="$HOME_ESSAI" xdg-mime query default "x-scheme-handler/$SCHEMA")
 echo "xdg-mime : [$gestionnaire]"
 if ! grep -Eqi '^[^ ]*alpaga[^ ]*\.desktop$' <<<"$gestionnaire"; then
@@ -112,7 +131,7 @@ if ! grep -Eqi '^[^ ]*alpaga[^ ]*\.desktop$' <<<"$gestionnaire"; then
   echec "xdg-mime ne donne pas le .desktop d'Alpaga pour $SCHEMA:// : [$gestionnaire]"
 fi
 
-echo "4. Le retour de la connexion arrive à l'app ouverte (vrai xdg-open, faux jeton)"
+echo "5. Le retour de la connexion arrive à l'app ouverte (vrai xdg-open, faux jeton)"
 # Le PATH d'ici n'a pas le faux xdg-open : il n'est que dans l'environnement de l'app.
 lien="$SCHEMA://sso?state=00000000000000000000000000000000&loginToken=faux-jeton"
 # Sans bureau (xvfb seul), xdg-open ne sait pas lancer un gestionnaire : on lui dit GNOME, où il passe par `gio open`.
@@ -135,4 +154,50 @@ fi
 [ -n "$recu" ] || echec "l'app déjà ouverte n'a pas reçu le lien de retour $SCHEMA:// (journal de xdg-open : $(cat "$SORTIE/xdg-open.log"))"
 kill -0 "$APP" 2>/dev/null || echec "l'app s'est arrêtée à la réception du lien"
 grep "lien de connexion ignoré" "$SORTIE/app.log" | head -1
+
+echo "6. La saisie dans le mode démo (#759)"
+kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null || true
+HOME_DEMO=$(mktemp -d)
+JOURNAL="$SORTIE/app-demo.log"
+HOME="$HOME_DEMO" PATH="$SORTIE/bin:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 \
+  LIBGL_ALWAYS_SOFTWARE=1 RUST_LOG=info NO_AT_BRIDGE=1 "$LANCEUR" >"$JOURNAL" 2>&1 &
+APP=$!
+fenetre=""
+for _ in $(seq 1 60); do
+  kill -0 "$APP" 2>/dev/null || echec "l'app s'est arrêtée au second lancement"
+  fenetre=$(xdotool search --onlyvisible --name "Connexion" 2>/dev/null | head -1)
+  [ -n "$fenetre" ] && break
+  sleep 1
+done
+[ -n "$fenetre" ] || echec "aucune fenêtre « Connexion » au second lancement"
+sleep 8
+xdotool windowfocus "$fenetre" 2>/dev/null || true
+# Le focus part du document : Tab passe la liste des serveurs, « Se connecter », puis
+# « Mode démo » (troisième arrêt).
+xdotool key --clearmodifiers Tab Tab Tab space
+demo=""
+for _ in $(seq 1 20); do
+  case "$(xdotool getwindowname "$fenetre" 2>/dev/null)" in
+    "#général – Alpaga") demo=oui; break ;;
+  esac
+  sleep 1
+done
+[ -n "$demo" ] || echec "le mode démo ne s'est pas ouvert : titre [$(xdotool getwindowname "$fenetre" 2>/dev/null)]"
+eval "$(xdotool getwindowgeometry --shell "$fenetre")"
+# La zone de saisie est en bas de la fenêtre.
+xdotool mousemove --window "$fenetre" $((WIDTH / 2)) $((HEIGHT - 90)) click 1
+sleep 1
+capture saisie-avant
+xdotool type --delay 65 "Alpaga essai de saisie"
+sleep 1
+capture saisie-apres
+kill -0 "$APP" 2>/dev/null || echec "l'app s'est arrêtée pendant la saisie"
+cadre="900x140+$((X + WIDTH / 4))+$((Y + HEIGHT - 150))"
+convert "$SORTIE/saisie-avant.png" -crop "$cadre" +repage "$SORTIE/saisie-avant-crop.png"
+convert "$SORTIE/saisie-apres.png" -crop "$cadre" +repage "$SORTIE/saisie-apres-crop.png"
+pixels=$(compare -metric AE "$SORTIE/saisie-avant-crop.png" "$SORTIE/saisie-apres-crop.png" null: 2>&1 || true)
+pixels=${pixels%% *}
+[[ "$pixels" =~ ^[0-9]+$ ]] && [ "$pixels" -gt 200 ] ||
+  echec "le texte saisi n'apparaît pas dans la zone de saisie (pixels changés : ${pixels:-inconnu})"
+echo "Saisie affichée : $pixels pixels changés"
 echo "OK"
