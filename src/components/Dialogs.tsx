@@ -78,6 +78,7 @@ import {
 } from "../lib/store";
 import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal } from "../lib/links";
+import { autostartEnabled, setAutostart } from "../lib/tauri";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
@@ -1247,6 +1248,7 @@ export function AppearanceDialog() {
               </span>
             </span>
           </label>
+          {!IS_MOBILE && isTauri() && <LaunchAtLogin />}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-primary" onClick={closeModal}>
               Terminé
@@ -1367,6 +1369,61 @@ function NotifyKeywords() {
         </p>
       )}
     </fieldset>
+  );
+}
+
+/**
+ * « Ouvrir Alpaga à l’ouverture de session » (#778), décochée par défaut. L’état est celui
+ * que le système a enregistré, relu à chaque ouverture du dialogue.
+ */
+function LaunchAtLogin() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    autostartEnabled().then(
+      (on) => live && setEnabled(on),
+      () => live && setEnabled(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const toggle = async (on: boolean) => {
+    setEnabled(on);
+    setError(null);
+    try {
+      await setAutostart(on);
+    } catch (e) {
+      setEnabled(!on);
+      setError(`Réglage non enregistré : ${errorText(e)}`);
+    }
+  };
+  const on = enabled === true;
+  return (
+    <>
+      <label className={`choice${on ? " on" : ""}`}>
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={enabled === null}
+          onChange={(e) => void toggle(e.target.checked)}
+        />
+        <span>
+          <span className="choice-title">Ouvrir Alpaga à l’ouverture de session</span>
+          <span className="choice-desc">
+            Alpaga s’ouvre seul quand vous ouvrez votre session {IS_MAC ? "sur le Mac" : "sur l’ordinateur"}, fenêtre
+            fermée, dans la barre {IS_MAC ? "des menus" : "des tâches"} : il vous prévient des nouveaux messages sans
+            que vous ayez à le lancer.
+          </span>
+        </span>
+      </label>
+      {error && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {error}
+        </p>
+      )}
+    </>
   );
 }
 
