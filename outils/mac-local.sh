@@ -45,6 +45,36 @@ nombre=${2:-1}
 
 jeton() { gh api -X POST "repos/$DEPOT/actions/runners/$1-token" -q .token; }
 
+# Le LaunchDaemon d'un runner, à root, qui porte aussi les variables des hooks. Il lance
+# Runner.Listener en direct : run.sh recopie run-helper.sh dans le dossier du runner à chaque
+# démarrage, et ce dossier est à root. launchd relance le runner s'il s'arrête (KeepAlive).
+lancer() {
+  local n=$1 ici="$DOSSIER/runner-$1"
+  sudo launchctl bootout system "$PLIST.$n.plist" 2>/dev/null || true
+    sudo tee "$PLIST.$n.plist" >/dev/null <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>fr.gouv.social.alpaga.runner.$n</string>
+  <key>UserName</key><string>$COMPTE</string>
+  <key>WorkingDirectory</key><string>$ici</string>
+  <key>ProgramArguments</key><array><string>$ici/bin/Runner.Listener</string><string>run</string><string>--startuptype</string><string>service</string></array>
+  <key>EnvironmentVariables</key><dict>
+    <key>ACTIONS_RUNNER_HOOK_JOB_STARTED</key><string>$GARDE</string>
+    <key>ACTIONS_RUNNER_HOOK_JOB_COMPLETED</key><string>$GARDE.fin</string>
+    <key>PATH</key><string>$CHEMIN</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>Nice</key><integer>5</integer>
+  <key>StandardOutPath</key><string>$ici/runner.log</string>
+  <key>StandardErrorPath</key><string>$ici/runner.log</string>
+</dict></plist>
+PL
+    sudo launchctl bootstrap system "$PLIST.$n.plist"
+}
+
 installer() {
   gh auth status >/dev/null || { echo "Il faut gh connecté au compte qui administre $DEPOT." >&2; exit 1; }
   sudo -v
@@ -127,28 +157,7 @@ ENV
     sudo chown -R "$COMPTE" "$ici/_diag" "$ici/_travail"
     sudo touch "$ici/runner.log"
     sudo chown "$COMPTE" "$ici/runner.log"
-    sudo tee "$PLIST.$n.plist" >/dev/null <<PL
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>fr.gouv.social.alpaga.runner.$n</string>
-  <key>UserName</key><string>$COMPTE</string>
-  <key>WorkingDirectory</key><string>$ici</string>
-  <key>ProgramArguments</key><array><string>$ici/run.sh</string></array>
-  <key>EnvironmentVariables</key><dict>
-    <key>ACTIONS_RUNNER_HOOK_JOB_STARTED</key><string>$GARDE</string>
-    <key>ACTIONS_RUNNER_HOOK_JOB_COMPLETED</key><string>$GARDE.fin</string>
-    <key>PATH</key><string>$CHEMIN</string>
-  </dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ProcessType</key><string>Background</string>
-  <key>Nice</key><integer>5</integer>
-  <key>StandardOutPath</key><string>$ici/runner.log</string>
-  <key>StandardErrorPath</key><string>$ici/runner.log</string>
-</dict></plist>
-PL
-    sudo launchctl bootstrap system "$PLIST.$n.plist"
+    lancer "$n"
   done
   rm -rf "$depot_archive"
 
@@ -232,9 +241,22 @@ etat() {
   echo "MAC_LOCAL : $(gh variable get MAC_LOCAL -R "$DEPOT" 2>/dev/null || echo absente) (maintenant : $(date +%s))"
 }
 
+# relancer : réécrit et recharge les LaunchDaemons des runners déjà installés.
+relancer() {
+  sudo -v
+  cd /
+  for p in "$PLIST".*.plist; do
+    [ -e "$p" ] || continue
+    n=${p%.plist}; n=${n##*.}
+    lancer "$n"
+  done
+  echo "Relancé."
+}
+
 case "$action" in
   installer) installer ;;
+  relancer) relancer ;;
   retirer) retirer ;;
   etat) etat ;;
-  *) echo "usage : outils/mac-local.sh installer [1|2] | retirer | etat" >&2; exit 2 ;;
+  *) echo "usage : outils/mac-local.sh installer [1|2] | relancer | retirer | etat" >&2; exit 2 ;;
 esac
