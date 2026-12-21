@@ -494,6 +494,28 @@ export function openViewer(message: Message) {
   if (!message.eventId || !message.attachment) return;
   setState({ viewing: { message, attachment: message.attachment }, modal: "viewer", modalRoom: null });
 }
+
+/**
+ * Image en grand (#781) : les images du fil ou du canal où est celle-ci, de la plus ancienne
+ * à la plus récente, parmi les messages chargés. Vide si elle n’y est plus.
+ */
+export function viewerImages(s: State, eventId: string): Message[] {
+  for (const timeline of Object.values(s.timelines)) {
+    const images = timeline.items.filter((m) => m.kind === "image" && m.attachment && m.eventId);
+    if (images.some((m) => m.eventId === eventId)) return images;
+  }
+  return [];
+}
+
+/** ← et → dans l’image en grand (#781) : l’image précédente (-1) ou suivante (1) du canal. */
+export function viewNeighbor(step: -1 | 1) {
+  const current = state.viewing?.message.eventId;
+  if (!current) return;
+  const images = viewerImages(state, current);
+  const at = images.findIndex((m) => m.eventId === current);
+  const next = at < 0 ? undefined : images[at + step];
+  if (next?.attachment) setState({ viewing: { message: next, attachment: next.attachment } });
+}
 let unbind: (() => void) | null = null;
 let pendingOpen: string | null = null;
 /** Bureau : un canal est toujours ouvert. Mobile : l’accueil est la liste des canaux. */

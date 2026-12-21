@@ -85,6 +85,12 @@ export const IconPlus = ({ size }: P) => (
     <path d="M12 5v14M5 12h14" />
   </Icon>
 );
+/** Dézoomer (#781) : le trait seul. */
+export const IconMinus = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M5 12h14" />
+  </Icon>
+);
 export const IconPen = ({ size }: P) => (
   <Icon size={size}>
     <path d="M12 20h9" />
