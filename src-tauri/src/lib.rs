@@ -687,6 +687,12 @@ pub fn run() {
             // journaux de l'app, connu seulement ici (#345, `logs.rs`).
             #[cfg(desktop)]
             logs::init(filter, app.path().app_log_dir().ok());
+            // Les installateurs des mises à jour précédentes, laissés dans le dossier temporaire (#747).
+            #[cfg(desktop)]
+            {
+                let name = app.package_info().name.clone();
+                std::thread::spawn(move || updates::clear_leftovers(&name));
+            }
             main_window(app.handle())?;
             let alerts = Arc::new(Alerts::new(app.handle().clone()));
             app.manage(alerts.clone());
