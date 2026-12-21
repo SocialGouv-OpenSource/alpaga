@@ -36,6 +36,12 @@ import type {
   VerificationUpdate,
 } from "./types";
 
+// Essai de démarrage (#816, #817) : l’app est lancée par la CI pour vérifier qu’elle s’ouvre.
+export const startupProbe = () => invoke<boolean>("startup_probe");
+/** La démo est affichée : le moteur écrit le résultat et ferme l’app. */
+export const startupProbeDone = (channels: number, messages: number) =>
+  invoke<void>("startup_probe_done", { channels, messages });
+
 // Mise à jour de l’app de bureau (#10) : hors du moteur commun, la démo n’en a pas.
 export const updateCheck = (testVersions: boolean) =>
   invoke<AvailableUpdate | null>("update_check", { testVersions });
