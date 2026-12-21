@@ -111,6 +111,7 @@ use crate::{
     storage::{self, StoredSession},
 };
 
+mod access_rules;
 #[cfg(test)]
 mod alerts_tests;
 pub(crate) mod antivirus;
@@ -336,6 +337,9 @@ pub struct MatrixService {
     /// son verrou fait passer les opérations sur la liste une à une.
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
     access_rules: StdMutex<HashMap<String, Option<bool>>>,
+    /// Salons dont la règle d'accès a été demandée pendant la session (#734) :
+    /// `None` tant que les règles gardées ne sont pas chargées.
+    access_asked: StdMutex<Option<HashSet<String>>>,
     stop_asking_recovery: AtomicBool,
     /// Le compte a une sauvegarde des clés sur le serveur, que cet appareil ne
     /// sait pas ouvrir (#551) : vérifié ou non, il ne déchiffre pas l'ancien
@@ -416,6 +420,7 @@ impl MatrixService {
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
+            access_asked: StdMutex::new(None),
             stop_asking_recovery: AtomicBool::new(false),
             keys_missing: AtomicBool::new(false),
             session_kept: AtomicBool::new(false),
@@ -656,7 +661,7 @@ impl MatrixService {
 
     async fn sso_login(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<()> {
         let state = storage::random_hex(16)?;
-        let redirect = format!("{URL_SCHEME}://sso?state={state}");
+        let redirect = self.app.sso_redirect(&state)?;
         let url =
             client.matrix_auth().get_sso_login_url(&redirect, None).await.context("adresse de la page de connexion")?;
         let (callback, received) = oneshot::channel();
@@ -1339,6 +1344,7 @@ impl MatrixService {
         *self.me.lock().unwrap() = None;
         *self.rooms.lock().unwrap() = RoomsUpdate::default();
         self.access_rules.lock().unwrap().clear();
+        *self.access_asked.lock().unwrap() = None;
         self.names.lock().unwrap().clear();
         self.avatars.lock().unwrap().clear();
         self.names_asked.lock().unwrap().clear();
@@ -1553,6 +1559,10 @@ impl MatrixService {
             let update =
                 self.build_rooms_update(&client, &spaces, &notification_settings, &rooms, &mut rows, &dirty).await;
             let took = built.elapsed();
+            // Un salon arrivé dans la liste : sa règle d'accès, s'il n'en a pas (#734). La
+            // première liste comprise : la lecture des règles gardées, lancée au premier
+            // changement, a pu passer avant qu'il soit rejoint. Rien tant qu'elle n'est pas finie.
+            tauri::async_runtime::spawn(self.clone().fetch_new_access_rules(client.clone()));
             if first_build {
                 first_build = false;
                 startup::step(
@@ -2156,36 +2166,6 @@ impl MatrixService {
         }
         self.rooms_refresh.notify_one();
         Ok(())
-    }
-
-    /// Règle d'accès de chaque salon rejoint, demandée dès la première liste
-    /// (#485) : l'étiquette EXT s'affiche sans ouvrir le salon. La liste du
-    /// SDK ne laisse pas ajouter cet état à la synchronisation.
-    async fn fetch_access_rules(self: Arc<Self>, client: Client) {
-        let rooms: Vec<Room> = {
-            let known = self.access_rules.lock().unwrap();
-            client.joined_rooms().into_iter().filter(|room| !known.contains_key(room.room_id().as_str())).collect()
-        };
-        futures_util::stream::iter(rooms)
-            .for_each_concurrent(4, |room| {
-                let this = self.clone();
-                async move {
-                    if local_access_rule(&room).await.is_none() {
-                        this.fetch_access_rule(room).await;
-                    }
-                }
-            })
-            .await;
-    }
-
-    /// Lit la règle d'accès Tchap d'un salon (externes autorisés ou non).
-    async fn fetch_access_rule(self: Arc<Self>, room: Room) {
-        let room_id = room.room_id().to_string();
-        let external = access_rules_content(&room.client(), room.room_id())
-            .await
-            .and_then(|v| v.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"));
-        self.access_rules.lock().unwrap().insert(room_id.clone(), external);
-        let _ = self.app.emit("room-meta", RoomMeta { room_id, external });
     }
 
     pub async fn browse(&self, space_id: String) -> Result<Vec<BrowseItem>> {

@@ -397,9 +397,10 @@ const byUrgency = (a: Channel, b: Channel) => Number(b.mentions > 0) - Number(a.
 /**
  * Sections de la barre latérale, dans l’ordre d’Element : Invitations et
  * Favoris en tête, Basse priorité en bas, et entre les deux, dans l’ordre
- * enregistré, les sections personnelles, Canaux et Messages directs. Avec
- * `unreadFirst` (#649), les canaux non lus quittent leur section pour « Non
- * lus », sous les Favoris ; rien n’est écrit dans le compte.
+ * enregistré, les sections personnelles, Canaux (le Général d’abord, voir
+ * `byName`) et Messages directs. Avec `unreadFirst` (#649, activé par défaut
+ * depuis #766), les canaux non lus quittent leur section pour « Non lus », sous
+ * les Invitations et au-dessus des Favoris ; rien n’est écrit dans le compte.
  */
 export function buildSections(
   channels: Channel[],
@@ -444,8 +445,8 @@ export function buildSections(
   });
   return [
     { id: "invites", label: "Invitations", items: invites.sort(byRecency) },
-    { id: "fav", label: "Favoris", items: (groups.get("fav") ?? []).sort(byName) },
     { id: "unread", label: "Non lus", items: unread.sort(byUrgency) },
+    { id: "fav", label: "Favoris", items: (groups.get("fav") ?? []).sort(byName) },
     ...middle,
     { id: "low", label: "Basse priorité", items: (groups.get("low") ?? []).sort(byName) },
   ].filter((section) => section.items.length > 0 || section.add || section.custom);
@@ -459,7 +460,8 @@ export function buildSections(
  */
 export function stepChannel(step: 1 | -1, unreadOnly: boolean): boolean {
   const s = getState();
-  const rows = buildSections(s.channels, s.teamId, s.sections, sectionOrderOf(s), s.teams).flatMap((section) =>
+  const unreadFirst = s.unreadFirst ? { kept: s.unreadKept } : null;
+  const rows = buildSections(s.channels, s.teamId, s.sections, sectionOrderOf(s), s.teams, unreadFirst).flatMap((section) =>
     s.collapsed[section.id]
       ? section.items.filter((c) => c.id === s.channelId || c.unread || c.mentions || c.invited)
       : section.items,

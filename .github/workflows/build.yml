@@ -1,6 +1,7 @@
 # Construit les versions d'Alpaga, jointes à chaque exécution (onglet « Artifacts ») : Windows
 # (.msi et .exe), macOS universel (Apple Silicon et Intel, .dmg), Linux (.deb et AppImage,
-# x86-64), Android (.apk, téléphones 64 bits) et iPhone (.ipa).
+# x86-64), Android (.apk, téléphones 64 bits), iPhone (.ipa) et alpaga-tui, Alpaga dans le
+# terminal (Linux x86-64 et Mac Apple Silicon, #760).
 # Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Le workflow tourne :
 # - pour une version (tag v*) : toutes les plateformes. Le tag est posé par version.yml quand un
 #   commit de main change le numéro de version : un tag posé avec le jeton du workflow ne lance
@@ -33,7 +34,7 @@ on:
       plateforme:
         description: Plateforme à construire
         type: choice
-        options: [windows, macos, linux, android, ios, toutes, essai-publication]
+        options: [windows, macos, linux, android, ios, tui, toutes, essai-publication]
         default: windows
   # Réchauffe le cache de Rust du Mac sur main (#690) : un tag ne relit que les caches de main.
   # Deux fois par semaine, le matin (avant 14 h UTC, règle des Mac) ; un cache non relu pendant 7
@@ -729,9 +730,67 @@ jobs:
   # échoue, « Re-run failed jobs » ne relance que lui.
   # Windows, Mac et Linux sont indispensables. L'APK n'est joint que si le job « android » a
   # réussi : signé, puis vérifié. Sinon, la version part sans lui, avec un avertissement.
+  # alpaga-tui, Alpaga dans le terminal (tui/), joint aux versions pour s'installer en une ligne
+  # par tui/installer.sh (#760). Linux x86-64 sous Ubuntu 22.04, comme l'AppImage (glibc) ; Mac
+  # Apple Silicon compilé depuis un Mac Intel, un autre réservoir que les Mac arm64, qui manquent
+  # l'après-midi. Un échec ici ne bloque pas la version : elle part sans la TUI.
+  tui:
+    name: TUI (${{ matrix.nom }})
+    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'tui' || inputs.plateforme == 'toutes' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nom: alpaga-tui-linux-x64
+            machine: ubuntu-22.04
+            cible: x86_64-unknown-linux-gnu
+          - nom: alpaga-tui-macos-arm64
+            machine: macos-26-intel
+            cible: aarch64-apple-darwin
+    runs-on: ${{ matrix.machine }}
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          targets: ${{ matrix.cible }}
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tui -> target
+          key: ${{ matrix.cible }}
+          save-if: false
+
+      # Le trousseau du bureau (Secret Service) passe par D-Bus.
+      - name: Bibliothèques du système
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+
+      - name: Compilation
+        env:
+          CIBLE: ${{ matrix.cible }}
+          NOM: ${{ matrix.nom }}
+        run: |
+          cargo build --manifest-path tui/Cargo.toml --locked --release -p alpaga-tui --target "$CIBLE"
+          mkdir -p sortie
+          cp "tui/target/$CIBLE/release/alpaga-tui" "sortie/$NOM"
+          file "sortie/$NOM"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.nom }}
+          if-no-files-found: error
+          path: sortie/${{ matrix.nom }}
+
   publication:
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' }}
-    needs: [windows, macos, linux, android]
+    needs: [windows, macos, linux, android, tui]
     runs-on: ubuntu-latest
     # Écrire dans les versions du dépôt : créer la pré-version et y déposer les installateurs. Les
     # artefacts de cette exécution se téléchargent sans ce droit.
@@ -755,6 +814,7 @@ jobs:
       - name: Donner aux installateurs leurs noms stables
         env:
           ANDROID: ${{ needs.android.result }}
+          TUI: ${{ needs.tui.result }}
         run: |
           mkdir publication
           copier() { # copier <motif> <nom stable> : un seul fichier des artefacts doit correspondre
@@ -775,6 +835,13 @@ jobs:
             copier Alpaga-Android.apk Alpaga-Android.apk
           else
             echo "::warning::Version sans APK : le job android n'a pas réussi ($ANDROID). Sur un tag, il lui faut les secrets ANDROID_KEYSTORE et ANDROID_KEYSTORE_PASSWORD (README, « Publier une version »). Un APK non signé n'est jamais publié."
+          fi
+          # alpaga-tui (#760) : les deux binaires, ou aucun. tui/installer.sh les prend ici.
+          if [ "$TUI" = success ]; then
+            copier alpaga-tui-linux-x64 alpaga-tui-linux-x64
+            copier alpaga-tui-macos-arm64 alpaga-tui-macos-arm64
+          else
+            echo "::warning::Version sans alpaga-tui : le job tui n'a pas réussi ($TUI)."
           fi
           # Mises à jour signées (#598). Une version n'est jamais bloquée par elles : sans aucune
           # signature (la clé manquait au build, qui l'a dit par un avertissement), ou s'il manque
@@ -817,6 +884,8 @@ jobs:
             - **Windows** (10 ou 11, 64 bits) : `Alpaga-Windows-x64-setup.exe`, qui s’installe sans droits d’administrateur (le `.msi` installe Alpaga pour tout le poste et demande ces droits). L’installateur n’est pas signé : dans l’avertissement de SmartScreen, cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
             - **Linux** (x86-64, Ubuntu 22.04 ou une distribution aussi récente) : `Alpaga-Linux-x64.deb` pour Debian et Ubuntu, à installer avec `sudo apt install ./Alpaga-Linux-x64.deb` ; sinon `Alpaga-Linux-x64.AppImage`, à rendre exécutable (`chmod +x Alpaga-Linux-x64.AppImage`), puis à lancer. La session est gardée dans le trousseau du bureau (Secret Service, par exemple GNOME Keyring).
             ${{ needs.android.result == 'success' && '- **Android** (8.0 ou plus, téléphones 64 bits) : `Alpaga-Android.apk`, à télécharger depuis le téléphone, puis à ouvrir. Android demande d’autoriser l’installation depuis le navigateur : l’accepter, puis installer. Si Play Protect avertit, choisir « Plus de détails », puis « Installer quand même ».' || '' }}
+
+            ${{ needs.tui.result == 'success' && '- **Dans le terminal** (aperçu ; Mac Apple Silicon et Linux x86-64) : `curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/tui/installer.sh | sh`, puis `alpaga-tui`. Première connexion et touches : https://github.com/SocialGouv-OpenSource/alpaga/blob/main/tui/README.md' || '' }}
 
             Site : https://socialgouv-opensource.github.io/alpaga-website/
         run: |

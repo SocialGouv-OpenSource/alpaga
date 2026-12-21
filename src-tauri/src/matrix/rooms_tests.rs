@@ -12,13 +12,13 @@ use matrix_sdk::{
         mocks::MatrixMockServer,
         wiremock::{
             Mock, ResponseTemplate,
-            matchers::{method, path},
+            matchers::{method, path, path_regex},
         },
     },
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, open_for, user_id};
+use super::session_tests::{Bench, PATIENCE, open_for, user_id};
 
 /// L'équipe : un espace, et le canal qu'il contient.
 const TEAM: &str = "!equipe:localhost";
@@ -589,4 +589,134 @@ fn le_chemin_d_une_requete_sans_identifiants() {
     );
     assert_eq!(endpoint("/_matrix/client/v3/profile/@moi:localhost"), "v3/profile/{personne}");
     assert_eq!(endpoint("/_matrix/client/versions"), "versions");
+}
+
+/// Règles d'accès (#734) : un salon arrivé après la première liste a sa règle
+/// lue sans qu'on l'ouvre. Avant, seuls les salons de la première liste
+/// étaient lus.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_regle_d_acces_d_un_salon_arrive_apres_la_premiere_liste() {
+    const FIRST: &str = "!premier:localhost";
+    const LATER: &str = "!arrive-ensuite:localhost";
+    let server = MatrixMockServer::new().await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v3/rooms/[^/]+/state/im\.vector\.room\.access_rules/?$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rule": "unrestricted" })))
+        .mount(server.server())
+        .await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    let room = |tag: &str, rule: Option<&str>| {
+        let mut events = vec![
+            state(
+                "m.room.create",
+                "",
+                OTHER,
+                &format!("$creation-{tag}"),
+                1,
+                json!({ "creator": OTHER, "room_version": "10" }),
+            ),
+            state("m.room.member", me, me, &format!("$arrivee-{tag}"), 2, json!({ "membership": "join" })),
+        ];
+        if let Some(rule) = rule {
+            events.push(state(
+                "im.vector.room.access_rules",
+                "",
+                OTHER,
+                &format!("$acces-{tag}"),
+                3,
+                json!({ "rule": rule }),
+            ));
+        }
+        joined(events, vec![])
+    };
+
+    // La première liste : un salon dont la règle est déjà dans la base.
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s1", "rooms": { "join": { FIRST: room("premier", Some("restricted")) } } }),
+    )
+    .await;
+    rooms_when(&bench, "première liste", |rooms| channel(rooms, FIRST).is_some()).await;
+
+    // Un salon arrive ensuite, sans règle dans la base : elle est lue sur le serveur.
+    sync(&bench, &server, json!({ "next_batch": "s2", "rooms": { "join": { LATER: room("ensuite", None) } } })).await;
+    bench
+        .until_emitted(|| {
+            let metas = bench.emitted("room-meta");
+            if metas.iter().any(|meta| meta["roomId"] == LATER && meta["external"] == true) {
+                Ok(())
+            } else {
+                Err(format!("règles reçues : {metas:?}"))
+            }
+        })
+        .await;
+}
+
+/// Règles d'accès gardées (#733) : lue une fois sur le serveur, la règle d'un
+/// salon est gardée dans la base locale, et s'affiche à la relance de l'app
+/// sans nouvelle requête.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_regle_d_acces_lue_est_gardee_pour_la_relance() {
+    const ROOM: &str = "!garde:localhost";
+    const RULES: &str = "im.vector.room.access_rules";
+    let server = MatrixMockServer::new().await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v3/rooms/[^/]+/state/im\.vector\.room\.access_rules/?$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rule": "unrestricted" })))
+        .mount(server.server())
+        .await;
+    let mut bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    let events = vec![
+        state("m.room.create", "", OTHER, "$creation", 1, json!({ "creator": OTHER, "room_version": "10" })),
+        state("m.room.member", me, me, "$arrivee", 2, json!({ "membership": "join" })),
+    ];
+    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: joined(events, vec![]) } } })).await;
+
+    // Lue sur le serveur : l'interface en est prévenue. Au rythme des événements, avec la
+    // patience des essais : une machine de CI chargée met parfois des secondes (#405).
+    bench
+        .until_emitted(|| {
+            let metas = bench.emitted("room-meta");
+            if metas.iter().any(|meta| meta["roomId"] == ROOM && meta["external"] == true) {
+                Ok(())
+            } else {
+                Err(format!("règle jamais lue : {metas:?}"))
+            }
+        })
+        .await;
+    // Puis gardée dans la base, juste après.
+    let deadline = Instant::now() + PATIENCE;
+    while !bench.service.kept_access_rules().await.contains_key(ROOM) {
+        assert!(Instant::now() < deadline, "règle lue mais jamais gardée dans la base");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    // Relance : la règle s'affiche dans la liste, sans requête au serveur.
+    bench.close_app().await;
+    server_quiet(&server).await;
+    bench.reopen_app();
+    let asked_before = requests_seen(&server).await;
+    let listed_before = bench.emitted("rooms").len();
+    bench.service.clone().restore().await;
+    bench
+        .until_emitted(|| {
+            let rooms = bench.emitted("rooms");
+            let shown = rooms[listed_before..]
+                .iter()
+                .any(|update| channel(update, ROOM).is_some_and(|room| room["external"] == json!(true)));
+            if shown {
+                Ok(())
+            } else {
+                Err(format!("listes reçues après la relance : {}", rooms.len() - listed_before))
+            }
+        })
+        .await;
+    let requests = server.server().received_requests().await.unwrap_or_default();
+    let asked = requests.iter().skip(asked_before).filter(|request| request.url.path().contains(RULES)).count();
+    assert_eq!(asked, 0, "règle d'accès redemandée à la relance");
 }

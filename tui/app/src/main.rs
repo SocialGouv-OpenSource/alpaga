@@ -57,9 +57,19 @@ async fn ouvrir() -> Result<()> {
     journal(hote.dossier())?;
     let dossier = hote.dossier().to_owned();
     let retour = hote.emetteur();
+    let mut retours = hote.retours();
     let service = Arc::new(MatrixService::with_host(Box::new(hote), None));
     tokio::spawn(service.clone().restore());
-    // Le lien de retour de la connexion, par `alpaga-tui lien` (Linux).
+    // Le retour de la connexion, reçu à l'adresse locale (#762).
+    {
+        let recepteur = service.clone();
+        tokio::spawn(async move {
+            while let Some(lien) = retours.recv().await {
+                recepteur.open_url(lien);
+            }
+        });
+    }
+    // En secours, le lien de l'app, par `alpaga-tui lien` (Linux).
     #[cfg(unix)]
     {
         let recepteur = service.clone();

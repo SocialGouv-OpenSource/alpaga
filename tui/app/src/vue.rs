@@ -80,10 +80,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
             Line::from("Tapez ou collez votre clé de récupération, puis appuyez sur Entrée."),
             Line::from(""),
             ligne_de_cle(appli),
-            Line::from(""),
-            Line::from("Échap : annuler".dim()),
         ];
-        fenetre(frame, "Clé de récupération", lignes);
+        fenetre(frame, "Clé de récupération", lignes, Line::from("Échap : annuler".dim()));
     }
 }
 
@@ -93,11 +91,16 @@ fn ligne_de_cle(appli: &Appli) -> Line<'static> {
     Line::from(vec![Span::raw("Clé : "), Span::raw(points).bold(), Span::raw("▏")])
 }
 
-/// Une fenêtre au milieu de l'écran, par-dessus le reste.
-fn fenetre(frame: &mut Frame, titre: &str, lignes: Vec<Line<'static>>) {
+/// Une fenêtre au milieu de l'écran, par-dessus le reste. Sa hauteur compte
+/// les lignes une fois repliées à sa largeur, et la consigne des touches a sa
+/// place réservée en bas : elle reste visible même si le texte est coupé (#769).
+fn fenetre(frame: &mut Frame, titre: &str, lignes: Vec<Line<'static>>, consigne: Line<'static>) {
     let ecran = frame.area();
     let largeur = ecran.width.saturating_sub(4).min(76);
-    let hauteur = u16::try_from(lignes.len()).unwrap_or(u16::MAX).saturating_add(2).min(ecran.height);
+    let interieur = largeur.saturating_sub(2);
+    let corps: u16 = lignes.iter().map(|l| repliees(l, interieur)).sum();
+    let bas = repliees(&consigne, interieur);
+    let hauteur = corps.saturating_add(1 + bas + 2).min(ecran.height);
     let zone = Rect {
         x: ecran.x + (ecran.width - largeur) / 2,
         y: ecran.y + (ecran.height - hauteur) / 2,
@@ -105,7 +108,40 @@ fn fenetre(frame: &mut Frame, titre: &str, lignes: Vec<Line<'static>>) {
         height: hauteur,
     };
     frame.render_widget(Clear, zone);
-    frame.render_widget(Paragraph::new(Text::from(lignes)).wrap(Wrap { trim: false }).block(cadre(titre)), zone);
+    let bloc = cadre(titre);
+    let dedans = bloc.inner(zone);
+    frame.render_widget(bloc, zone);
+    let [haut, touches] = Layout::vertical([Constraint::Min(0), Constraint::Length(bas)]).areas(dedans);
+    frame.render_widget(Paragraph::new(Text::from(lignes)).wrap(Wrap { trim: false }), haut);
+    frame.render_widget(Paragraph::new(consigne).wrap(Wrap { trim: false }), touches);
+}
+
+/// Une consigne de touches dont chaque groupe (« Échap : annuler ») ne se
+/// coupe jamais en fin de ligne : ses espaces sont insécables (#769).
+fn groupes(touches: &[&str]) -> String {
+    touches.iter().map(|g| g.replace(' ', "\u{a0}")).collect::<Vec<_>>().join("   ")
+}
+
+/// Le nombre de lignes qu'occupe `ligne` repliée mot à mot à `largeur`.
+fn repliees(ligne: &Line, largeur: u16) -> u16 {
+    let largeur = usize::from(largeur.max(1));
+    let texte: String = ligne.spans.iter().map(|s| s.content.as_ref()).collect();
+    let (mut lignes, mut courante) = (1usize, 0usize);
+    for mot in texte.split(' ') {
+        let mot = Line::from(mot).width();
+        let place = if courante == 0 { mot } else { courante + 1 + mot };
+        if place <= largeur {
+            courante = place;
+        } else {
+            if courante > 0 {
+                lignes += 1;
+            }
+            // Un mot plus large que la fenêtre est coupé.
+            lignes += mot.saturating_sub(1) / largeur;
+            courante = (mot.saturating_sub(1) % largeur) + 1;
+        }
+    }
+    u16::try_from(lignes).unwrap_or(u16::MAX)
 }
 
 /// La vérification de cette session depuis un autre appareil.
@@ -114,14 +150,8 @@ fn fenetre_verification(frame: &mut Frame, etape: &Verification) {
         Verification::Requested => vec![
             Line::from("Demande envoyée. Acceptez-la sur un autre appareil connecté à votre compte"),
             Line::from("(Alpaga, Tchap sur votre téléphone ou dans le navigateur)."),
-            Line::from(""),
-            Line::from("Échap : annuler".dim()),
         ],
-        Verification::Accepted => vec![
-            Line::from("Demande acceptée : la comparaison se prépare…"),
-            Line::from(""),
-            Line::from("Échap : annuler".dim()),
-        ],
+        Verification::Accepted => vec![Line::from("Demande acceptée : la comparaison se prépare…")],
         Verification::Emojis { emojis } => {
             let mut l = vec![
                 Line::from("Vérifiez que l’autre appareil affiche les mêmes emojis, dans le même ordre :"),
@@ -130,27 +160,20 @@ fn fenetre_verification(frame: &mut Frame, etape: &Verification) {
             for emoji in emojis {
                 l.push(Line::from(format!("  {}  {}", emoji.symbol, sas::nom(emoji.index, &emoji.description))));
             }
-            l.push(Line::from(""));
-            l.push(Line::from("o : ils sont identiques   n : ils diffèrent   Échap : annuler".bold()));
             l
         }
-        Verification::Confirmed => vec![
-            Line::from("Confirmé ici. En attente de l’autre appareil…"),
-            Line::from(""),
-            Line::from("Échap : annuler".dim()),
-        ],
-        Verification::Done => vec![
-            Line::from("Session vérifiée. Les clés de l’historique arrivent.".green()),
-            Line::from(""),
-            Line::from("Une touche pour continuer".dim()),
-        ],
-        Verification::Cancelled { reason } => vec![
-            Line::from(format!("Vérification arrêtée : {reason}").red()),
-            Line::from(""),
-            Line::from("Une touche pour continuer".dim()),
-        ],
+        Verification::Confirmed => vec![Line::from("Confirmé ici. En attente de l’autre appareil…")],
+        Verification::Done => vec![Line::from("Session vérifiée. Les clés de l’historique arrivent.".green())],
+        Verification::Cancelled { reason } => vec![Line::from(format!("Vérification arrêtée : {reason}").red())],
     };
-    fenetre(frame, "Vérification de cette session", lignes);
+    let consigne = match etape {
+        Verification::Emojis { .. } => {
+            Line::from(groupes(&["o : ils sont identiques", "n : ils diffèrent", "Échap : annuler"]).bold())
+        }
+        Verification::Done | Verification::Cancelled { .. } => Line::from("Une touche pour continuer".dim()),
+        _ => Line::from("Échap : annuler".dim()),
+    };
+    fenetre(frame, "Vérification de cette session", lignes, consigne);
 }
 
 fn cadre(titre: &str) -> Block<'_> {
@@ -192,9 +215,9 @@ fn attente(frame: &mut Frame, zone: Rect, appli: &Appli, page: Option<&str>) {
     }
     lignes.extend([
         Line::from(""),
-        Line::from("Une fois connecté, la page du serveur propose de continuer vers l’app."),
-        Line::from("Copiez ce lien de retour (clic droit sur « Continuer », « Copier l’adresse du lien »),"),
-        Line::from("puis collez-le ici :"),
+        Line::from("À la fin, cliquez sur « Continuer » si la page du serveur le demande."),
+        Line::from("Le navigateur affiche « Connexion reçue » : la suite se fait ici."),
+        Line::from("En secours, collez ici le lien de retour (fr.gouv.social.alpaga://…) :"),
         Line::from(""),
         Line::from(vec![Span::raw("› "), Span::raw(appli.saisie.clone())]),
     ]);
@@ -428,4 +451,45 @@ fn ligne_de_canal(canal: &Canal) -> Line<'static> {
         morceaux.push(Span::raw("  fils").dim());
     }
     Line::from(morceaux)
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    use super::*;
+    use crate::etat::Emoji;
+
+    /// Un terminal étroit (#769) : l'en-tête se replie, la consigne des
+    /// touches reste dans la fenêtre.
+    #[test]
+    fn consigne_visible_en_largeur_etroite() {
+        let mut appli = Appli::new();
+        let emojis = (0..7).map(|i| Emoji { index: i, symbol: "🐶".into(), description: "Dog".into() }).collect();
+        appli.verification = Some(Verification::Emojis { emojis });
+        for (largeur, hauteur) in [(60, 24), (44, 24), (30, 24), (80, 16)] {
+            let mut terminal = Terminal::new(TestBackend::new(largeur, hauteur)).unwrap();
+            terminal.draw(|frame| dessiner(frame, &appli)).unwrap();
+            let tampon = terminal.backend().buffer();
+            let cases: Vec<&str> = tampon.content().iter().map(|case| case.symbol()).collect();
+            let ecran = cases.chunks(usize::from(largeur)).map(|l| l.concat()).collect::<Vec<_>>().join("\n");
+            let ecran = ecran.replace('\u{a0}', " ");
+            for groupe in ["o : ils sont identiques", "n : ils diffèrent", "Échap : annuler"] {
+                assert!(ecran.contains(groupe), "« {groupe} » absent ou coupé en {largeur}×{hauteur} :\n{ecran}");
+            }
+        }
+    }
+
+    #[test]
+    fn lignes_repliees() {
+        assert_eq!(repliees(&Line::from("abc def"), 10), 1);
+        assert_eq!(repliees(&Line::from("abc def"), 5), 2);
+        assert_eq!(repliees(&Line::from(""), 5), 1);
+        assert_eq!(repliees(&Line::from("abcdefghij"), 4), 3);
+        assert_eq!(repliees(&Line::from("ab abcdefghij"), 4), 4);
+        // Les groupes d'une consigne passent à la ligne d'un bloc.
+        let consigne = Line::from(groupes(&["o : ils sont identiques", "n : ils diffèrent", "Échap : annuler"]));
+        assert_eq!(repliees(&consigne, 54), 2);
+        assert_eq!(repliees(&consigne, 30), 3);
+    }
 }

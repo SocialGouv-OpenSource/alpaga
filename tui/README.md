@@ -8,9 +8,17 @@ Ce qu'il fait :
 - lecture d'un canal et de ses fils, et envoi de messages ;
 - clé de récupération, ou vérification par emojis depuis un autre appareil.
 
-## L'obtenir
+## L'installer
 
-Les binaires sont construits par GitHub, sur `main` et à la demande (workflow « TUI »). Ils sont gardés 30 jours :
+Dans un terminal, sur un Mac Apple Silicon ou sous Linux x86-64 :
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/tui/installer.sh | sh
+```
+
+Le script prend le binaire de la dernière version publiée et le met dans `~/.local/bin`, ou dans le dossier donné par `ALPAGA_TUI_DOSSIER`. Le relancer met alpaga-tui à jour. Le binaire n'est pas signé, mais téléchargé ainsi, il se lance sans l'avertissement de macOS, que déclencherait un téléchargement par le navigateur.
+
+Les binaires de `main`, plus récents que la dernière version, sont construits par le workflow « TUI » et gardés 30 jours :
 
 ```bash
 gh run list --workflow tui.yml --branch main --limit 1
@@ -18,16 +26,13 @@ gh run download <numéro du lancement> -n alpaga-tui-macos   # ou alpaga-tui-lin
 chmod +x alpaga-tui
 ```
 
-Le binaire pour Mac vise les Mac Apple Silicon. Il n'est pas signé : téléchargé par `gh`, il se lance sans l'avertissement de macOS, que déclencherait un téléchargement par le navigateur.
-
 ## La première connexion
 
-1. Lancez `./alpaga-tui` dans un terminal.
+1. Lancez `alpaga-tui` dans un terminal (ou `./alpaga-tui`, pour un binaire de `main`).
 2. Choisissez votre serveur Tchap avec ↑ et ↓, puis appuyez sur Entrée. La page de connexion de Tchap s'ouvre dans votre navigateur. Si elle ne s'ouvre pas, copiez le lien affiché dans votre navigateur.
 3. Connectez-vous comme d'habitude.
-4. À la fin, la page du serveur propose de continuer vers l'app. **Ne cliquez pas** sur « Continuer » : faites un clic droit dessus, puis « Copier l'adresse du lien ». Collez ce lien dans le terminal. Il commence par `fr.gouv.social.alpaga://`.
-   - Si vous avez cliqué et que l'app de bureau Alpaga s'est ouverte, rien n'est perdu : elle ignore ce lien. Fermez-la, puis recommencez au point 2.
-   - Sous Linux, sans l'app de bureau, `./alpaga-tui installer-lien` fait le collage pour vous : le lien arrive tout seul dans la TUI ouverte.
+4. À la fin, si la page du serveur demande de continuer, cliquez sur « Continuer ». Le navigateur affiche « Connexion reçue, vous pouvez revenir au terminal » : revenez au terminal.
+   - En secours, si la TUI n'a rien reçu, collez-y le lien de retour, qui commence par `fr.gouv.social.alpaga://`. Sous Linux, `./alpaga-tui installer-lien` peut aussi le faire passer à la TUI ouverte.
 5. La TUI est un **nouvel appareil** de votre compte, à part de l'app de bureau. Pour lire l'historique chiffré, déverrouillez-la avec votre clé de récupération, tapée ou collée, puis Entrée. Elle s'affiche en points. Vous pouvez aussi la vérifier depuis un autre appareil déjà connecté (Ctrl+E), en comparant les emojis.
 
 Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa session : acceptez (« Toujours autoriser »).
