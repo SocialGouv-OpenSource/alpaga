@@ -232,6 +232,9 @@ jobs:
           mkdir -p src-tauri/target/universal-apple-darwin/release
           lipo -create -output src-tauri/target/universal-apple-darwin/release/alpaga \
             binaires/binaire-mac-aarch64-apple-darwin/alpaga binaires/binaire-mac-x86_64-apple-darwin/alpaga
+          # Les artefacts ne gardent pas les droits des fichiers. Sans ce chmod, le binaire n'est pas
+          # exécutable, et macOS refuse d'ouvrir l'app (« Permission denied ») : 0.4.7 à 0.4.10 (#756).
+          chmod 755 src-tauri/target/universal-apple-darwin/release/alpaga
           lipo -info src-tauri/target/universal-apple-darwin/release/alpaga
 
       # Sur un tag, avec le certificat « Developer ID Application » de l'environnement « versions » :
@@ -345,6 +348,19 @@ jobs:
         env:
           SIGNATURE: ${{ steps.mac.outputs.signature }}
         run: outils/verifier-dmg.sh --signature "$SIGNATURE" src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+      # L'archive de la mise à jour automatique, faite sur un tag : le binaire doit y être
+      # exécutable, sinon l'app mise à jour ne s'ouvre plus et ne peut plus se mettre à jour (#756).
+      - name: Vérifier l'archive de mise à jour
+        run: |
+          for archive in src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz; do
+            [ -f "$archive" ] || continue
+            droits=$(tar -tvzf "$archive" Alpaga.app/Contents/MacOS/alpaga | awk '{print $1}')
+            case "$droits" in
+              -rwx*) echo "Vérifié : $archive, binaire exécutable ($droits)" ;;
+              *) echo "::error::Dans $archive, le binaire n'est pas exécutable (${droits:-absent})."; exit 1 ;;
+            esac
+          done
 
   # Linux (x86-64) : paquet .deb et AppImage, sans signature. Ubuntu 22.04, car une AppImage ne
   # tourne que sur une glibc égale ou plus récente que celle de son build.

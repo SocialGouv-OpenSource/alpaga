@@ -1,7 +1,7 @@
 #!/bin/bash
 # Vérifie le .dmg Mac d'Alpaga, comme le fait le job « macos » de build.yml après chaque build :
-# somme de contrôle, signature valide sur les deux architectures (Apple Silicon et Intel),
-# version de src-tauri/tauri.conf.json, macOS 11 au minimum. Signature attendue :
+# somme de contrôle, binaires exécutables, signature valide sur les deux architectures (Apple
+# Silicon et Intel), version de src-tauri/tauri.conf.json, macOS 11 au minimum. Signature attendue :
 # - adhoc (par défaut) : signature ad hoc, celle d'un build lancé à la main ;
 # - developer-id : certificat « Developer ID Application » de l'équipe d'Alpaga, horodaté par
 #   Apple, pour l'app (avec le « hardened runtime ») et pour le .dmg ;
@@ -71,6 +71,11 @@ if [ "$SIGNATURE" = notarisee ]; then
   gatekeeper --type execute "$app" || { echo "Gatekeeper refuse de lancer l'app" >&2; ok=0; }
   gatekeeper --type open --context context:primary-signature "$DMG" || { echo "Gatekeeper refuse d'ouvrir le .dmg" >&2; ok=0; }
 fi
+# Un binaire sans droit d'exécution : macOS refuse d'ouvrir l'app (« Permission denied »), comme de
+# la 0.4.7 à la 0.4.10 (#756).
+for fichier in "$app"/Contents/MacOS/*; do
+  [ -x "$fichier" ] || { echo "l'app : $(basename "$fichier") n'est pas exécutable ($(stat -f %Sp "$fichier"))" >&2; ok=0; }
+done
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
 [ "$version" = "$VERSION" ] || { echo "version de l'app : $version, attendue : $VERSION" >&2; ok=0; }
 # lipo -verify_arch n'accepte qu'une architecture à la fois.
