@@ -1,0 +1,76 @@
+# Chemins sensibles d'Alpaga (#820).
+#
+# Une version qui touche l'un d'eux change la connexion, la session, le chiffrement, les
+# données gardées sur l'appareil ou la mise à jour automatique. `outils/chemins-sensibles.sh`
+# lit cette liste et dit ce qui a changé depuis le dernier tag ; le workflow « Chemins
+# sensibles » l'écrit dans la PR de version.
+#
+# Une ligne par règle, sous le titre de sa famille, entre crochets. Cinq formes :
+#
+#   chemin               tout changement du fichier compte (« * » permis, comme dans git)
+#   chemin fn motif      fichier Rust : seules comptent les fonctions changées dont le nom
+#                        porte le motif (en minuscules)
+#   chemin ~ motif       seules comptent les lignes changées où le motif se trouve
+#   chemin ! motif       toutes les lignes changées comptent, sauf celles où le motif se trouve
+#   chemin @ motif       pour un Cargo.lock : les paquets dont le nom porte le motif, quand
+#                        leur version change, qu'ils arrivent ou qu'ils partent
+#
+# Le motif est une expression régulière étendue, sans égard à la casse. Les formes « fn »,
+# « ~ » et « ! » servent aux fichiers que presque chaque version touche : `matrix.rs` et
+# `lib.rs`, où le mot « session » est partout, et ceux qui portent le numéro de version.
+# Mesuré sur les versions 0.4.0 à 0.4.12 : avec des mots cherchés dans toutes les lignes de
+# `matrix.rs`, 11 versions sur 13 étaient signalées, souvent pour un commentaire.
+#
+# Un chemin qui ne désigne plus aucun fichier fait échouer `chemins-sensibles.sh --verifier` :
+# un fichier renommé ne sort pas de la liste en silence.
+
+[Connexion et SSO]
+src-tauri/src/matrix/sso.rs
+src-tauri/src/matrix/host.rs
+src-tauri/src/matrix/http.rs
+src-tauri/src/navigation.rs
+src/lib/servers.ts
+src/components/Welcome.tsx
+src-tauri/src/matrix.rs fn login|logout|sso|homeserver|identity_token|device_name
+src-tauri/src/lib.rs fn login|logout|sso
+
+[Session et trousseau]
+src-tauri/src/storage.rs
+src-tauri/src/app_group.rs
+src-tauri/gen/android/app/src/main/java/fr/gouv/social/alpaga/SessionCipher.kt
+src-tauri/gen/apple/alpaga_iOS/alpaga_iOS.entitlements
+src-tauri/src/matrix.rs fn ^restore|session_state|session_watch
+src-tauri/src/matrix.rs ~ access_token|refresh_token|keyring
+src-tauri/src/lib.rs fn session_state
+
+[Chiffrement et clés]
+src/lib/sas.ts
+src-tauri/src/matrix.rs fn recover|verification|check_keys|^key$|pins_key
+src-tauri/src/matrix.rs ~ cross_signing|secret_storage|recovery_key
+src-tauri/src/lib.rs fn recover|verification
+src-tauri/Cargo.toml ~ matrix-sdk|keyring
+src-tauri/Cargo.lock @ ^(matrix-sdk|vodozemac|ruma|keyring|rustls|ring$|aws-lc|security-framework)
+
+[Stockage et migrations]
+src-tauri/src/backup.rs
+src-tauri/gen/android/app/src/main/res/xml/backup_rules.xml
+src-tauri/gen/android/app/src/main/res/xml/data_extraction_rules.xml
+src-tauri/src/matrix.rs fn stores_root|cleanup_stores|cleanup_unsaved_stores|share_stores
+src-tauri/src/matrix.rs ~ passphrase|sqlite_store
+src-tauri/src/matrix/search.rs ~ passphrase|store_key|keyring|sqlite
+src-tauri/src/matrix/saved.rs ~ passphrase|store_key|keyring
+src-tauri/src/matrix/drafts.rs ~ passphrase|store_key|keyring
+src-tauri/Cargo.lock @ ^(rusqlite|libsqlite3-sys)
+
+[Mise à jour automatique et droits de la page]
+src-tauri/src/updates.rs
+src-tauri/capabilities/*
+src-tauri/tauri.conf.json ~ csp|pubkey|endpoints|latest\.json|updater|installMode|capabilit|dangerous|assetProtocol|schemes|identifier
+src-tauri/tauri.ios.conf.json ! "(version|bundleVersion)":
+src-tauri/tauri.android.conf.json ! "version":
+src-tauri/Cargo.toml ~ updater
+src-tauri/Cargo.lock @ ^(tauri-plugin-updater|minisign-verify)
+outils/preparer-mise-a-jour.sh
+outils/assembler-latest-json.sh
+.github/workflows/version.yml
+.github/workflows/build.yml ~ sign|secrets\.|latest\.json|gh release|prerelease|notar
