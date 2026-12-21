@@ -32,6 +32,10 @@
 # - « iPhone (réglages) » : la syntaxe des réglages du projet de l'iPhone (Info.plist, droits,
 #   project.yml, catalogues d'images), lue sous Linux, sans Mac (#455), dans les mêmes conditions
 #   qu'Android. Il compte aussi dans la synthèse. Le build reste sur Mac, sur main et à la demande.
+# - Dans la file de fusion, quand l'entrée touche le moteur, « Moteur (Linux) » joue aussi les
+#   essais contre un vrai Synapse (#845) : chiffrement de bout en bout, vraies réponses du
+#   serveur. Jusqu'au 29/12/2026, ils signalent sans bloquer. bout-en-bout.yml les joue aussi
+#   sur chaque tag, et à la demande sur une branche.
 # - Chaque lundi, et à la demande : les dépendances connues comme vulnérables (npm audit,
 #   cargo audit). Pas sur les PR : une alerte publiée le jour même ferait échouer une PR qui
 #   n'y est pour rien.
@@ -342,6 +346,46 @@ jobs:
       # embarquée, ni npm ni le build de Vite ne sont nécessaires.
       - name: Moteur
         run: outils/verifier.sh moteur
+
+      # Essais contre un vrai Synapse (#845) : le chiffrement de bout en bout et les vraies
+      # réponses du serveur, que le faux serveur des autres essais ne montre pas (essais
+      # `reel_*`, `src-tauri/src/matrix/reel_tests.rs`). Dans la file de fusion seulement, et
+      # seulement quand l'entrée touche le moteur. Le binaire d'essais vient d'être compilé par
+      # l'étape précédente : il ne reste qu'à lancer Synapse (outils/synapse-essai.sh, image
+      # épinglée) et les essais, un à la fois.
+      #
+      # Jusqu'au 29/12/2026, ces étapes signalent sans bloquer (`continue-on-error`, et une
+      # annotation sur le lancement) : le temps de voir si un vrai serveur rend ces essais
+      # instables sur les machines de GitHub. Ensuite, retirer `continue-on-error` des deux
+      # étapes : un échec sortira l'entrée de la file.
+      - name: Synapse jetable et deux comptes
+        id: synapse
+        if: github.event_name == 'merge_group' && needs.changements.outputs.moteur == 'true'
+        continue-on-error: true
+        run: outils/synapse-essai.sh demarrer "$RUNNER_TEMP/essai.env"
+
+      - name: Moteur contre un vrai Synapse
+        id: reel
+        if: steps.synapse.outcome == 'success'
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/essai.env"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored reel_ --test-threads=1
+
+      - name: Signaler un échec contre Synapse
+        if: >-
+          ${{ !cancelled() && steps.synapse.outcome != 'skipped' &&
+          (steps.synapse.outcome != 'success' || steps.reel.outcome != 'success') }}
+        run: |
+          echo "::warning title=Essais contre un vrai Synapse::Échec (Synapse : ${SYNAPSE}, essais : ${ESSAIS}). Non bloquant jusqu'au 29/12/2026 (#845) : lire le journal de ce job."
+          docker logs alpaga-synapse-essai 2>&1 | tail -n 100 || true
+        env:
+          SYNAPSE: ${{ steps.synapse.outcome }}
+          ESSAIS: ${{ steps.reel.outcome }}
+
+      - name: Arrêter Synapse
+        if: ${{ always() && steps.synapse.outcome != 'skipped' }}
+        run: outils/synapse-essai.sh arreter
 
   # Un job par navigateur, en parallèle : chacun n'installe que le sien. Celui de Chromium, le
   # plus court, fait aussi la partie « interface » (types, Vitest) : un job de moins, sans
