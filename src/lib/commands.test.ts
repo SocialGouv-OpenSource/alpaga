@@ -39,7 +39,7 @@ describe("liste à la frappe de « / »", () => {
   });
 
   it("filtre par le début du nom", () => {
-    expect(commandOptions("").length).toBe(9);
+    expect(commandOptions("").length).toBe(10);
     expect(commandOptions("m").map((c) => c.name)).toEqual(["me", "msg", "mute"]);
     expect(commandOptions("x")).toEqual([]);
   });
