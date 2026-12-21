@@ -98,9 +98,10 @@ jobs:
             echo "_Liste : \`outils/chemins-sensibles.txt\`. Calculé de \`$tag\` à \`${TETE:0:8}\`._"
           } > "$RUNNER_TEMP/commentaire.md"
           cat "$RUNNER_TEMP/commentaire.md" >> "$GITHUB_STEP_SUMMARY"
-          # Un seul commentaire par PR, mis à jour à chaque poussée.
+          # Un seul commentaire par PR, mis à jour à chaque poussée : celui du robot, reconnu à son
+          # marqueur. Le commentaire de quelqu'un d'autre n'est jamais réécrit.
           ancien=$(gh api "repos/$DEPOT/issues/$PR/comments" --paginate \
-            --jq '[.[] | select(.body | startswith("<!-- chemins-sensibles -->"))][0].id // empty' | head -1)
+            --jq '[.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- chemins-sensibles -->")))][0].id // empty' | head -1)
           if [ -n "$ancien" ]; then
             gh api -X PATCH "repos/$DEPOT/issues/comments/$ancien" -F "body=@$RUNNER_TEMP/commentaire.md" --jq .html_url
           else

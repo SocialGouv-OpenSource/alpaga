@@ -24,6 +24,8 @@ src/moteur.rs ~ passphrase
 conf.json ! "version":
 [Paquets]
 Cargo.lock @ ^matrix-sdk
+[Jamais]
+LISEZMOI ~ ce-mot-n-y-est-pas
 LISTE
 printf 'fn lire() {}\n' > src/trousseau.rs
 printf 'fn login() {\n    un();\n}\n\nfn afficher() {\n    deux();\n}\n' > src/moteur.rs
@@ -33,8 +35,10 @@ printf 'rien\n' > LISEZMOI
 git add . && git commit -qm un && git tag v1.0.0
 
 attendre() { # titre, texte attendu ou « ! texte » pour un texte qui ne doit pas y être
-  local sortie
-  sortie=$(LISTE=liste.txt "$SCRIPT" v1.0.0 HEAD)
+  local sortie code=0
+  # Le script réussit toujours, même quand la dernière famille de la liste n'a rien à dire.
+  sortie=$(LISTE=liste.txt "$SCRIPT" v1.0.0 HEAD) || code=$?
+  if [ "$code" -ne 0 ]; then echo "ÉCHEC ($1) : le script sort avec le code $code"; echo "$sortie"; exit 1; fi
   shift
   for t in "$@"; do
     if [ "${t#! }" != "$t" ]; then
@@ -64,6 +68,12 @@ attendre "chaque forme" \
   '`src/moteur.rs` : 1 ligne(s)' \
   '`conf.json` : 2 ligne(s)' \
   '`Cargo.lock` : paquets matrix-sdk' '! serde'
+
+# Dans un workflow : la réponse va aussi dans $GITHUB_OUTPUT.
+GITHUB_OUTPUT=$D/sortie.txt LISTE=liste.txt "$SCRIPT" v1.0.0 HEAD > /dev/null
+grep -qx "sensibles=oui" "$D/sortie.txt" || { echo "ÉCHEC : sensibles=oui attendu dans GITHUB_OUTPUT"; exit 1; }
+GITHUB_OUTPUT=$D/sortie.txt LISTE=liste.txt "$SCRIPT" v1.0.0 v1.0.0 > /dev/null
+[ "$(tail -1 "$D/sortie.txt")" = "sensibles=non" ] || { echo "ÉCHEC : sensibles=non attendu dans GITHUB_OUTPUT"; exit 1; }
 
 # La liste se vérifie : un chemin sans fichier est une erreur.
 LISTE=liste.txt "$SCRIPT" --verifier > /dev/null

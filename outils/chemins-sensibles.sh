@@ -126,7 +126,8 @@ else
   # Dans l'ordre des familles de la liste.
   grep -E '^\[.*\]$' "$LISTE" | tr -d '[]' | while IFS= read -r famille; do
     lignes=$(printf '%s\n' "$trouves" | awk -F'\t' -v f="$famille" '$1 == f {print $2}')
-    [ -n "$lignes" ] && printf '\n**%s**\n%s\n' "$famille" "$lignes"
+    # Un « if », pas « && » : une dernière famille sans ligne ferait échouer la boucle, et le script.
+    if [ -n "$lignes" ]; then printf '\n**%s**\n%s\n' "$famille" "$lignes"; fi
   done
   sensibles=oui
 fi
