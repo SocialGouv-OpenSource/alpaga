@@ -40,6 +40,8 @@ test("un son envoyé s'écoute dans la conversation", async ({ page, depart }) =
   await expect(lecteur).toBeVisible();
   await expect(lecteur).toHaveAttribute("src", /^blob:/);
   await expect(ecouter).toHaveCount(0);
+  // Le bouton parti, le focus passe au lecteur (RGAA 12.8).
+  await expect(lecteur).toBeFocused();
   // Le fichier reste aussi à télécharger.
   await expect(zone.getByRole("button", { name: "Télécharger note-vocale.wav" })).toBeVisible();
 });

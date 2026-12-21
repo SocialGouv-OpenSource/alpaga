@@ -364,6 +364,22 @@ function FileCard({
     !!eventId &&
     (attachment.size === null || attachment.size <= PLAY_LIMIT) &&
     (playback.kind === "idle" || playback.kind === "loading");
+  // Le bouton « Écouter » part une fois le son prêt : le focus suit (RGAA 12.8), vers le
+  // lecteur, « Réessayer » ou « Télécharger ». Seulement après un clic de la personne.
+  const asked = useRef(false);
+  const player = useRef<HTMLMediaElement | null>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const downloadButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!asked.current) return;
+    if (playback.kind === "ready") player.current?.focus();
+    else if (playback.kind === "failed") retryButton.current?.focus();
+    else if (playback.kind === "unsupported") downloadButton.current?.focus();
+  }, [playback.kind]);
+  const start = () => {
+    asked.current = true;
+    void play();
+  };
   return (
     <>
       <div className={`attachment${blocked ? " blocked" : ""}`}>
@@ -391,7 +407,7 @@ function FileCard({
             ) : playback.kind === "failed" ? (
               <>
                 Lecture impossible ·{" "}
-                <button type="button" className="btn-link" onClick={() => void play()}>
+                <button ref={retryButton} type="button" className="btn-link" onClick={start}>
                   Réessayer
                 </button>
               </>
@@ -410,8 +426,9 @@ function FileCard({
             className="icon-btn"
             aria-label={`${playable === "video" ? "Regarder" : "Écouter"} ${name}`}
             title={playable === "video" ? "Regarder" : "Écouter"}
-            disabled={playback.kind === "loading"}
-            onClick={() => void play()}
+            // Pendant le chargement, le bouton garde le focus : aria-disabled, pas disabled.
+            aria-disabled={playback.kind === "loading" || undefined}
+            onClick={start}
           >
             <IconPlay />
           </button>
@@ -419,6 +436,7 @@ function FileCard({
         {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} />}
         {scan === "clean" && !IS_MOBILE && (
           <button
+            ref={downloadButton}
             type="button"
             className="icon-btn"
             aria-label={`Télécharger ${name}`}
@@ -433,6 +451,9 @@ function FileCard({
       {playback.kind === "ready" &&
         (playable === "video" ? (
           <video
+            ref={(el) => {
+              player.current = el;
+            }}
             className="attachment-player video"
             src={playback.url}
             controls
@@ -442,6 +463,9 @@ function FileCard({
           />
         ) : (
           <audio
+            ref={(el) => {
+              player.current = el;
+            }}
             className="attachment-player"
             src={playback.url}
             controls
