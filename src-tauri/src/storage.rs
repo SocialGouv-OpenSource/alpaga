@@ -19,7 +19,13 @@ use keyring::Entry;
 use matrix_sdk::authentication::matrix::MatrixSession;
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(feature = "essai-ia"))]
 const SERVICE: &str = "fr.gouv.social.alpaga";
+/// Version d'essai de l'IA (option `essai-ia`, prototype hors tronc) : son
+/// propre service dans le trousseau. Elle ne lit ni ne remplace jamais la
+/// session Tchap de l'app installée.
+#[cfg(feature = "essai-ia")]
+const SERVICE: &str = "fr.gouv.social.alpaga.essai-ia";
 const ACCOUNT: &str = "session";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -111,6 +117,42 @@ pub fn clear() {
     }
 }
 
+/// Un autre secret que la session, sous le même service : la clé d'API d'un
+/// fournisseur d'IA (prototype « Résumer les non-lus », `ia.rs`). Bureau seulement.
+pub fn secret_save(account: &str, value: &str) -> Result<()> {
+    // macOS : comme pour la session, l'élément doit appartenir à cette app.
+    #[cfg(target_os = "macos")]
+    mac::delete(SERVICE, account)?;
+    Entry::new(SERVICE, account)?.set_password(value)?;
+    Ok(())
+}
+
+pub fn secret_load(account: &str) -> Result<Option<String>> {
+    match Entry::new(SERVICE, account)?.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Le secret existe-t-il ? macOS : sans le lire, donc sans fenêtre.
+pub fn secret_exists(account: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::exists(SERVICE, account);
+    #[cfg(not(target_os = "macos"))]
+    secret_load(account).is_ok_and(|value| value.is_some())
+}
+
+pub fn secret_clear(account: &str) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    return mac::delete(SERVICE, account);
+    #[cfg(not(target_os = "macos"))]
+    match Entry::new(SERVICE, account)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Accès direct au Trousseau macOS, pour ce que `keyring` ne sait pas faire :
 /// lire sans fenêtre et supprimer un élément sans lire son contenu.
 #[cfg(target_os = "macos")]
@@ -160,6 +202,30 @@ mod mac {
             // SAFETY: idem.
             unsafe { SecKeychainSetUserInteractionAllowed(1) };
         }
+    }
+
+    /// L'élément existe-t-il ? Rien n'est déchiffré, donc aucune fenêtre.
+    pub fn exists(service: &str, account: &str) -> bool {
+        let mut item: *mut c_void = ptr::null_mut();
+        // SAFETY: comme dans `delete` : chaînes vivantes, longueurs exactes,
+        // pas de tampon pour le mot de passe ; l'élément est libéré une fois.
+        unsafe {
+            let status = SecKeychainFindGenericPassword(
+                ptr::null(),
+                service.len() as u32,
+                service.as_ptr(),
+                account.len() as u32,
+                account.as_ptr(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                &mut item,
+            );
+            if status == ERR_SEC_SUCCESS && !item.is_null() {
+                CFRelease(item);
+                return true;
+            }
+        }
+        false
     }
 
     /// Supprime l'élément sans demander son contenu : rien n'est déchiffré,

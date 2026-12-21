@@ -10,6 +10,8 @@ mod appearance;
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
 mod browser;
+// Prototype « Résumer les non-lus » (hors tronc) : inerte sans l'option `essai-ia`.
+mod ia;
 #[cfg(desktop)]
 mod icons;
 #[cfg(desktop)]
@@ -58,6 +60,10 @@ fn rooms_snapshot(service: Service<'_>) -> RoomsUpdate {
 
 #[tauri::command]
 async fn login(service: Service<'_>, homeserver: String) -> Result<(), String> {
+    // Version d'essai de l'IA : jamais de session Tchap, donc jamais de message réel.
+    if ia::ESSAI {
+        return Err(ia::CONNEXION_FERMEE.into());
+    }
     service.inner().clone().login(homeserver).await.map_err(fail)
 }
 
@@ -710,6 +716,7 @@ pub fn run() {
             }
             let service = Arc::new(MatrixService::new(app.handle().clone(), alerts));
             app.manage(service.clone());
+            app.manage(ia::Demandes::default());
             // Téléphone : une copie partagée avant ce lancement ne sert plus (#336).
             if let Ok(dir) = export_dir(app.handle()) {
                 matrix::antivirus::clear_exports(&dir);
@@ -853,6 +860,13 @@ pub fn run() {
             matrix::saved::saved_add,
             matrix::saved::saved_remove,
             matrix::saved::saved_import,
+            ia::commandes::ia_etat,
+            ia::commandes::ia_regler,
+            ia::commandes::ia_saisir_cle,
+            ia::commandes::ia_effacer_cle,
+            ia::commandes::ia_apercu,
+            ia::commandes::ia_resumer,
+            ia::commandes::ia_annuler,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")

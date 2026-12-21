@@ -143,7 +143,8 @@ mod desktop {
     /// Faux dans une compilation de développement, et sous Linux hors d'une
     /// AppImage : le paquet `.deb` se met à jour par le système.
     fn supported() -> bool {
-        if cfg!(debug_assertions) {
+        // La version d'essai de l'IA ne se remplace pas par une version publiée.
+        if cfg!(debug_assertions) || crate::ia::ESSAI {
             return false;
         }
         if cfg!(target_os = "linux") {

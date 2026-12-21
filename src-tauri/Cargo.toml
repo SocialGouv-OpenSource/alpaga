@@ -14,6 +14,13 @@ edition = "2024"
 name = "alpaga_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# Prototype « Résumer les non-lus » (branche hors tronc, jamais fusionnée telle
+# quelle) : la version d'essai. Sans cette option, le moteur refuse tout appel à
+# un modèle ; avec elle, la connexion à Tchap est fermée et le trousseau a son
+# propre service (`storage.rs`). Voir `src/ia.rs`.
+[features]
+essai-ia = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
