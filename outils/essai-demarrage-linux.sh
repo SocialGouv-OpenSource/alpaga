@@ -65,8 +65,10 @@ echec() { echo "ÉCHEC : $*"; capture echec; echo "--- fin du journal de l'app";
 eval "$(dbus-launch --sh-syntax)"
 
 # FUSE n'existe pas sur les runners : l'AppImage s'extrait seule. Pas de GPU : rendu logiciel.
-# Le rendu DMA-BUF de WebKit est coupé par l'app elle-même (#759), vérifié juste après.
-HOME="$HOME_ESSAI" PATH="$SORTIE/bin:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 \
+# Les variables WebKit de l'environnement appelant sont retirées : seul l'app peut poser la
+# sienne, vérifiée juste après (#759).
+env -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE \
+  HOME="$HOME_ESSAI" PATH="$SORTIE/bin:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 \
   LIBGL_ALWAYS_SOFTWARE=1 RUST_LOG=info NO_AT_BRIDGE=1 "$LANCEUR" >"$SORTIE/app.log" 2>&1 &
 APP=$!
 
@@ -159,7 +161,8 @@ echo "6. La saisie dans le mode démo (#759)"
 kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null || true
 HOME_DEMO=$(mktemp -d)
 JOURNAL="$SORTIE/app-demo.log"
-HOME="$HOME_DEMO" PATH="$SORTIE/bin:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 \
+env -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE \
+  HOME="$HOME_DEMO" PATH="$SORTIE/bin:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 \
   LIBGL_ALWAYS_SOFTWARE=1 RUST_LOG=info NO_AT_BRIDGE=1 "$LANCEUR" >"$JOURNAL" 2>&1 &
 APP=$!
 fenetre=""
@@ -184,19 +187,39 @@ for _ in $(seq 1 20); do
 done
 [ -n "$demo" ] || echec "le mode démo ne s'est pas ouvert : titre [$(xdotool getwindowname "$fenetre" 2>/dev/null)]"
 eval "$(xdotool getwindowgeometry --shell "$fenetre")"
-# La zone de saisie est en bas de la fenêtre.
+# La zone de saisie est en bas de la fenêtre ; le pointeur sort de la zone pour ne pas y
+# laisser de bulle. Seule la ligne de saisie est comparée : la zone des messages au-dessus
+# change encore pendant le chargement de l'historique, et la barre d'outils en dessous aussi.
 xdotool mousemove --window "$fenetre" $((WIDTH / 2)) $((HEIGHT - 90)) click 1
-sleep 1
-capture saisie-avant
+xdotool mousemove --window "$fenetre" 5 5
+cadre="600x30+$((X + WIDTH / 4 + 20))+$((Y + HEIGHT - 105))"
+stable=""
+for _ in $(seq 1 20); do
+  capture saisie-stable-1
+  convert "$SORTIE/saisie-stable-1.png" -crop "$cadre" +repage "$SORTIE/saisie-stable-1-crop.png"
+  sleep 1
+  capture saisie-stable-2
+  convert "$SORTIE/saisie-stable-2.png" -crop "$cadre" +repage "$SORTIE/saisie-stable-2-crop.png"
+  if [ "$(compare -metric AE "$SORTIE/saisie-stable-1-crop.png" "$SORTIE/saisie-stable-2-crop.png" null: 2>&1 || true)" = "0" ]; then
+    stable=oui
+    break
+  fi
+done
+[ -n "$stable" ] || echec "la ligne de saisie ne se stabilise pas avant la frappe"
+convert "$SORTIE/saisie-stable-2.png" -crop "$cadre" +repage "$SORTIE/saisie-avant-crop.png"
 xdotool type --delay 65 "Alpaga essai de saisie"
-sleep 1
-capture saisie-apres
+pixels=""
+for _ in $(seq 1 20); do
+  sleep 0.25
+  capture saisie-apres
+  convert "$SORTIE/saisie-apres.png" -crop "$cadre" +repage "$SORTIE/saisie-apres-crop.png"
+  pixels=$(compare -metric AE "$SORTIE/saisie-avant-crop.png" "$SORTIE/saisie-apres-crop.png" null: 2>&1 || true)
+  pixels=${pixels%% *}
+  if [[ "$pixels" =~ ^[0-9]+$ ]] && [ "$pixels" -gt 200 ]; then
+    break
+  fi
+done
 kill -0 "$APP" 2>/dev/null || echec "l'app s'est arrêtée pendant la saisie"
-cadre="900x140+$((X + WIDTH / 4))+$((Y + HEIGHT - 150))"
-convert "$SORTIE/saisie-avant.png" -crop "$cadre" +repage "$SORTIE/saisie-avant-crop.png"
-convert "$SORTIE/saisie-apres.png" -crop "$cadre" +repage "$SORTIE/saisie-apres-crop.png"
-pixels=$(compare -metric AE "$SORTIE/saisie-avant-crop.png" "$SORTIE/saisie-apres-crop.png" null: 2>&1 || true)
-pixels=${pixels%% *}
 [[ "$pixels" =~ ^[0-9]+$ ]] && [ "$pixels" -gt 200 ] ||
   echec "le texte saisi n'apparaît pas dans la zone de saisie (pixels changés : ${pixels:-inconnu})"
 echo "Saisie affichée : $pixels pixels changés"
