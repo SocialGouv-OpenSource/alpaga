@@ -78,6 +78,9 @@ PL
 installer() {
   gh auth status >/dev/null || { echo "Il faut gh connecté au compte qui administre $DEPOT." >&2; exit 1; }
   sudo -v
+  # Les commandes du compte se lancent depuis / : il ne peut pas entrer dans le dossier de
+  # l'utilisateur (chmod 700), d'où ce script est lancé.
+  cd /
 
   if ! id "$COMPTE" >/dev/null 2>&1; then
     echo "→ Compte macOS caché $COMPTE"
@@ -91,9 +94,6 @@ installer() {
 
   # Rust pour ce compte (les actions de la CI choisissent ensuite la version et les cibles) ; Node,
   # lui, est posé par actions/setup-node dans le cache d'outils du runner. Xcode est celui du Mac.
-  # Les commandes du compte se lancent depuis / : il ne peut pas entrer dans le dossier de
-  # l'utilisateur (chmod 700), d'où ce script est lancé.
-  cd /
   if ! sudo -u "$COMPTE" test -x "$DOSSIER/.cargo/bin/rustup"; then
     echo "→ rustup pour $COMPTE"
     sudo -u "$COMPTE" -H bash -c 'curl --proto =https --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path' >/dev/null
