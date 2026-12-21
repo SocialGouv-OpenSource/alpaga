@@ -24,6 +24,11 @@ interface Clavier {
 }
 
 export const test = base.extend<Options & Clavier>({
+  // Tout `tap` attend d'abord l'écran immobile (#796), dès la première page de chaque essai.
+  page: async ({ page }, use) => {
+    tapImmobile(page);
+    await use(page);
+  },
   depart: ["/", { option: true }],
   suivant: async ({ browserName }, use) => {
     await use(browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab");
@@ -65,6 +70,28 @@ export async function immobile(page: Page) {
         .map((a) => a.finished.catch(() => undefined)),
     ),
   );
+}
+
+let tapAttend = false;
+/**
+ * Fait attendre à chaque `locator.tap()` la fin des animations de la page (#796). Dans
+ * WebKit, sous charge, Playwright croit arrêtée une rangée d'une feuille qui monte encore :
+ * le doigt la touche, mais le clic, émis quelques millisecondes après, est visé de nouveau
+ * et tombe sur la rangée du dessous, ou entre deux rangées. Un seul endroit plutôt qu'un
+ * `immobile` avant chaque appui : `Locator` n'a qu'un prototype, retouché une fois par
+ * processus d'essai. Les gestes à une place mesurée (`page.mouse`, `page.touchscreen`)
+ * n'y passent pas : `immobile` et `appuiLong` sont là pour eux.
+ */
+function tapImmobile(page: Page) {
+  if (tapAttend) return;
+  tapAttend = true;
+  const locator = Object.getPrototypeOf(page.locator("html")) as Locator;
+  const tap = locator.tap;
+  locator.tap = async function (this: Locator, ...options: Parameters<Locator["tap"]>) {
+    // Page qui se recharge ou se ferme : `tap` attend ou dit lui-même ce qui ne va pas.
+    await immobile(this.page()).catch(() => undefined);
+    return tap.apply(this, options);
+  };
 }
 
 /**
