@@ -1,0 +1,133 @@
+#!/bin/bash
+# Chemins sensibles changés entre deux états du dépôt (#820) : connexion, session, chiffrement,
+# données gardées sur l'appareil, mise à jour automatique. La liste et ses règles sont dans
+# `outils/chemins-sensibles.txt`.
+#
+#   outils/chemins-sensibles.sh                    depuis le dernier tag vX.Y.Z jusqu'à HEAD
+#   outils/chemins-sensibles.sh v0.4.11 v0.4.12    entre deux états (tags, branches, commits)
+#   outils/chemins-sensibles.sh --verifier         chaque règle désigne encore un fichier
+#
+# Les formes des règles (fichier entier, lignes changées, fonctions Rust changées, paquets d'un
+# Cargo.lock) sont décrites en tête de la liste.
+#
+# Il écrit, en Markdown, les fichiers sensibles changés, rangés par famille, ou dit qu'il n'y en
+# a pas. Il réussit dans les deux cas : c'est un signalement, pas un refus. Dans un workflow,
+# il écrit aussi « sensibles=oui » ou « sensibles=non » dans $GITHUB_OUTPUT.
+# LISTE=<fichier> lit une autre liste (essais : `outils/chemins-sensibles.essai.sh`).
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+LISTE=${LISTE:-outils/chemins-sensibles.txt}
+
+# Appelle `$1 famille chemin forme motif` pour chaque règle de la liste.
+regles() {
+  local suite=$1 famille="" ligne chemin forme motif
+  while IFS= read -r ligne || [ -n "$ligne" ]; do
+    case "$ligne" in
+      "" | "#"*) continue ;;
+      "["*"]")
+        famille=${ligne#\[}
+        famille=${famille%\]}
+        continue
+        ;;
+    esac
+    forme="" motif="" chemin=$ligne
+    for f in "~" "!" "@" "fn"; do
+      case "$ligne" in
+        *" $f "*) forme=$f chemin=${ligne%% "$f" *} motif=${ligne#* "$f" } && break ;;
+      esac
+    done
+    "$suite" "$famille" "$chemin" "$forme" "$motif"
+  done < "$LISTE"
+}
+
+# --verifier : une règle sans fichier, ou au motif invalide, est une erreur.
+verifier_regle() {
+  local chemin=$2 motif=$4 etat=0
+  if [ -z "$(git ls-files -- "$chemin")" ]; then
+    echo "Aucun fichier pour « $chemin » ($1) : renommé ou supprimé ? Mettre $LISTE à jour." >&2
+    FAUTES=$((FAUTES + 1))
+  fi
+  if [ -n "$motif" ]; then
+    echo "" | grep -Eiq -- "$motif" || etat=$?
+    if [ "$etat" -gt 1 ]; then
+      echo "Motif invalide pour « $chemin » ($1) : $motif" >&2
+      FAUTES=$((FAUTES + 1))
+    fi
+  fi
+}
+
+# Paquets d'un Cargo.lock à un état donné : « nom version », un par ligne.
+paquets() {
+  git show "$1:$2" 2>/dev/null |
+    awk -F'"' '/^name = /{nom=$2} /^version = /{if (nom != "") print nom, $2; nom=""}' | sort -u
+}
+
+# Une règle : écrit « famille<TAB>ligne de liste Markdown » pour chaque fichier qu'elle signale.
+signaler_regle() {
+  local famille=$1 chemin=$2 forme=$3 motif=$4 fichier n
+  while IFS= read -r fichier; do
+    [ -n "$fichier" ] || continue
+    case "$forme" in
+      "")
+        printf '%s\t- `%s`\n' "$famille" "$fichier"
+        ;;
+      "~" | "!")
+        local inverse=""
+        [ "$forme" = "!" ] && inverse="-v"
+        n=$(git diff -U0 "$DEPUIS" "$JUSQUA" -- "$fichier" | grep -E '^[+-]' | grep -Ev '^(\+\+\+|---) ' |
+          grep -Eic $inverse -- "$motif" || true)
+        [ "${n:-0}" -gt 0 ] && printf '%s\t- `%s` : %s\n' "$famille" "$fichier" "$n ligne(s) changée(s)"
+        ;;
+      "fn")
+        n=$(git -c core.attributesFile="$ATTRIBUTS" diff -U0 "$DEPUIS" "$JUSQUA" -- "$fichier" |
+          awk -v motif="$motif" '
+            function nom_de(ligne) { return match(ligne, /fn [A-Za-z_0-9]+/) ? substr(ligne, RSTART + 3, RLENGTH - 3) : "" }
+            /^(\+\+\+|---) / { next }
+            /^@@/ { nom = nom_de($0); next }
+            /^[+-]/ { if (nom_de($0) != "") nom = nom_de($0); if (nom != "" && tolower(nom) ~ motif) vus[nom] = 1 }
+            END { for (n in vus) print n }' | sort | tr '\n' ' ' | sed 's/ $//')
+        [ -n "$n" ] && printf '%s\t- `%s` : fonctions %s\n' "$famille" "$fichier" "$n"
+        ;;
+      "@")
+        n=$(diff <(paquets "$DEPUIS" "$fichier") <(paquets "$JUSQUA" "$fichier") | grep -E '^[<>] ' |
+          cut -d' ' -f2 | grep -Ei -- "$motif" | sort -u | tr '\n' ' ' | sed 's/ $//' || true)
+        [ -n "$n" ] && printf '%s\t- `%s` : paquets %s\n' "$famille" "$fichier" "$n"
+        ;;
+    esac
+  done < <(git diff --name-only "$DEPUIS" "$JUSQUA" -- "$chemin")
+  return 0
+}
+
+if [ "${1:-}" = "--verifier" ]; then
+  FAUTES=0
+  regles verifier_regle
+  [ "$FAUTES" -eq 0 ] || exit 1
+  echo "Liste des chemins sensibles : chaque règle désigne un fichier."
+  exit 0
+fi
+
+# Pour la forme « fn » : avec ce pilote, git nomme la fonction Rust qui entoure chaque morceau.
+ATTRIBUTS=$(mktemp)
+trap 'rm -f "$ATTRIBUTS"' EXIT
+echo '*.rs diff=rust' > "$ATTRIBUTS"
+
+DEPUIS=${1:-$(git describe --tags --abbrev=0 --match 'v[0-9]*')}
+JUSQUA=${2:-HEAD}
+git rev-parse --verify --quiet "$DEPUIS^{commit}" > /dev/null || { echo "État inconnu : $DEPUIS" >&2; exit 2; }
+git rev-parse --verify --quiet "$JUSQUA^{commit}" > /dev/null || { echo "État inconnu : $JUSQUA" >&2; exit 2; }
+
+trouves=$(regles signaler_regle | sort -u)
+if [ -z "$trouves" ]; then
+  echo "Aucun chemin sensible n'a changé depuis \`$DEPUIS\`."
+  sensibles=non
+else
+  echo "Des chemins sensibles ont changé depuis \`$DEPUIS\` :"
+  # Dans l'ordre des familles de la liste.
+  grep -E '^\[.*\]$' "$LISTE" | tr -d '[]' | while IFS= read -r famille; do
+    lignes=$(printf '%s\n' "$trouves" | awk -F'\t' -v f="$famille" '$1 == f {print $2}')
+    [ -n "$lignes" ] && printf '\n**%s**\n%s\n' "$famille" "$lignes"
+  done
+  sensibles=oui
+fi
+if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "sensibles=$sensibles" >> "$GITHUB_OUTPUT"; fi

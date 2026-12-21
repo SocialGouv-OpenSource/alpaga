@@ -1,0 +1,108 @@
+# Chemins sensibles (#820) : la PR de version dit elle-même si la version touche la connexion,
+# la session, le chiffrement, les données gardées sur l'appareil ou la mise à jour automatique.
+# La liste est dans outils/chemins-sensibles.txt, et le calcul dans outils/chemins-sensibles.sh.
+#
+# Deux jobs, aux droits séparés :
+# - « Essai de la liste » lance le code de la PR, avec la seule lecture du dépôt ;
+# - « Signalement » écrit un commentaire dans la PR de version. Il a le droit d'écrire dans les
+#   PR, et ne lance donc jamais le code de la PR : la liste et le script viennent de main. Une
+#   PR ne peut pas alléger la liste pour elle-même.
+# Ce workflow n'est pas exigé pour fusionner, et ne tourne pas dans la file de fusion : il
+# signale, il ne refuse pas. Mêmes règles que checks.yml : aucun droit par défaut, jeton non
+# gardé dans la copie du dépôt, aucun secret, actions épinglées par SHA, et les valeurs de
+# l'événement passent par des variables, jamais par le texte d'une commande.
+name: Chemins sensibles
+
+on:
+  pull_request:
+    paths:
+      - package.json
+      - src-tauri/tauri.conf.json
+      - outils/chemins-sensibles.*
+      - .github/workflows/chemins-sensibles.yml
+
+permissions: {}
+
+concurrency:
+  group: chemins-sensibles-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  essai:
+    name: Essai de la liste
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Chaque règle désigne encore un fichier
+        run: outils/chemins-sensibles.sh --verifier
+      - name: Essais du script
+        run: outils/chemins-sensibles.essai.sh
+
+  signaler:
+    name: Signalement dans la PR de version
+    # Une PR venue d'une autre copie du dépôt n'a qu'un jeton en lecture : pas de commentaire.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+      pull-requests: write # le commentaire dans la PR
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPOT: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BASE: ${{ github.event.pull_request.base.sha }}
+      TETE: ${{ github.event.pull_request.head.sha }}
+    steps:
+      # main, pas la PR : le script et la liste qui tournent ici sont ceux déjà fusionnés.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Est-ce une PR de version ?
+        id: version
+        run: |
+          git fetch --quiet --tags origin
+          git fetch --quiet origin "$TETE"
+          avant=$(git show "$BASE:package.json" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version")
+          apres=$(git show "$TETE:package.json" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version")
+          if [ "$avant" = "$apres" ]; then
+            echo "Le numéro de version ne change pas ($apres) : rien à signaler."
+            echo "version=non" >> "$GITHUB_OUTPUT"
+          else
+            echo "PR de version : $avant -> $apres"
+            echo "version=oui" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Chemins sensibles changés depuis le dernier tag
+        if: steps.version.outputs.version == 'oui'
+        run: |
+          if [ ! -x outils/chemins-sensibles.sh ]; then
+            echo "Le script n'est pas encore dans main : rien à signaler."
+            exit 0
+          fi
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$BASE")
+          {
+            echo "<!-- chemins-sensibles -->"
+            echo "### Chemins sensibles"
+            echo
+            outils/chemins-sensibles.sh "$tag" "$TETE"
+            echo
+            echo "_Liste : \`outils/chemins-sensibles.txt\`. Calculé de \`$tag\` à \`${TETE:0:8}\`._"
+          } > "$RUNNER_TEMP/commentaire.md"
+          cat "$RUNNER_TEMP/commentaire.md" >> "$GITHUB_STEP_SUMMARY"
+          # Un seul commentaire par PR, mis à jour à chaque poussée.
+          ancien=$(gh api "repos/$DEPOT/issues/$PR/comments" --paginate \
+            --jq '[.[] | select(.body | startswith("<!-- chemins-sensibles -->"))][0].id // empty' | head -1)
+          if [ -n "$ancien" ]; then
+            gh api -X PATCH "repos/$DEPOT/issues/comments/$ancien" -F "body=@$RUNNER_TEMP/commentaire.md" --jq .html_url
+          else
+            gh api -X POST "repos/$DEPOT/issues/$PR/comments" -F "body=@$RUNNER_TEMP/commentaire.md" --jq .html_url
+          fi
