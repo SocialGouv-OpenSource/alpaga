@@ -519,7 +519,7 @@ jobs:
             esac
           done
 
-  # Tous les essais des navigateurs, sous macOS (#260) : les vrais moteurs de l'app Mac et de
+  # Les essais de WebKit, sous macOS (#260) : les vrais moteurs de l'app Mac et de
   # l'iPhone (WKWebView), et les essais du réglage clavier du Mac, que Linux saute. Les captures
   # de référence n'y sont plus comparées : elles le sont sous Linux (#418). macOS 26 sur un Mac
   # Intel (#417) : l'après-midi, GitHub manque de Mac arm64.
@@ -553,7 +553,10 @@ jobs:
 
       # Sous macOS, les navigateurs n'ont besoin d'aucune bibliothèque système en plus.
       - name: Navigateurs de Playwright
-        run: npx playwright install --only-shell chromium webkit
+        run: npx playwright install webkit
 
-      - name: npm run test:navigateurs
-        run: npm run test:navigateurs
+      # WebKit seulement, le moteur de l'app Mac et de l'iPhone. Chromium sur macOS ne
+      # correspond à aucune app (Windows : WebView2, Android : la WebView d'Android) et Linux
+      # l'essaie déjà : la moitié des 10 minutes de ce job, le plus long de la file.
+      - name: npm run test:navigateurs (WebKit)
+        run: npm run test:navigateurs -- --project=bureau-webkit --project=iphone-webkit
