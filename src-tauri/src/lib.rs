@@ -250,6 +250,13 @@ async fn media_image(service: Service<'_>, event_id: String) -> Result<tauri::ip
     service.inner().clone().message_image(&event_id, true).await.map(tauri::ipc::Response::new).map_err(fail)
 }
 
+/// Son ou vidéo d'un message (#779), après le feu vert de l'antivirus, pour le
+/// lire dans la conversation. Octets bruts : la page en fait un Blob, en mémoire.
+#[tauri::command]
+async fn media_play(service: Service<'_>, event_id: String) -> Result<tauri::ipc::Response, String> {
+    service.inner().clone().media_play(event_id).await.map(tauri::ipc::Response::new).map_err(fail)
+}
+
 /// Enregistre la pièce jointe d'un message dans Téléchargements, après le feu
 /// vert de l'antivirus ; rend le nom du fichier écrit.
 #[tauri::command]
@@ -820,6 +827,7 @@ pub fn run() {
             toggle_reaction,
             media_scan,
             media_image,
+            media_play,
             media_save,
             media_export,
             media_share,

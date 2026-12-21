@@ -302,7 +302,7 @@ function attached(
   id: string,
   who: string,
   at: string,
-  kind: "image" | "file",
+  kind: "image" | "file" | "audio" | "video",
   attachment: Partial<Attachment> & { name: string },
   caption?: string,
 ): Message {
@@ -365,6 +365,8 @@ const DEMO_FILES: Record<string, string> = {
 const demoSaves: Record<string, number> = {};
 /** Pièces jointes envoyées dans la démo : l’adresse d’une image et les octets. */
 const demoSent: Record<string, { url: string | null; bytes: ArrayBuffer }> = {};
+/** Envoyés comme son ou vidéo (#779) : la démo les rend à la lecture. */
+const demoPlayable: Record<string, boolean> = {};
 
 /**
  * Accusés de lecture fictifs : la plupart des membres ont lu jusqu’au dernier
@@ -765,6 +767,11 @@ export function createDemoBackend(): Backend {
     mediaShare: async (eventId) => {
       if (!DEMO_FILES[eventId]) throw new Error("fichier bloqué par l’antivirus de Tchap");
     },
+    mediaPlay: async (eventId) => {
+      const sent = demoSent[eventId];
+      if (!sent || !demoPlayable[eventId]) throw new Error("ni un son ni une vidéo");
+      return sent.bytes;
+    },
     mediaImage: async (eventId) => {
       const sent = demoSent[eventId];
       if (sent?.url) return sent.bytes;
@@ -852,8 +859,16 @@ export function createDemoBackend(): Backend {
           if (/^eicar/i.test(file.name)) return reject(new Error("fichier refusé par le serveur"));
           // Comme le moteur (`sent_type`) : seules les images que la page sait montrer partent en image.
           const image = PREVIEWABLE.has(file.mimetype);
+          // Le SDK envoie un son ou une vidéo en `m.audio` ou `m.video` (#779).
+          const kind = image
+            ? "image"
+            : file.mimetype.startsWith("audio/")
+              ? "audio"
+              : file.mimetype.startsWith("video/")
+                ? "video"
+                : "file";
           const sent: Message = {
-            ...attached(`me${++counter}`, "me", "00:00", image ? "image" : "file", {
+            ...attached(`me${++counter}`, "me", "00:00", kind, {
               name: file.name,
               size: bytes.byteLength,
               mimetype: file.mimetype || null,
@@ -866,6 +881,7 @@ export function createDemoBackend(): Backend {
           const eventId = `$me${counter}`;
           DEMO_SCANS[eventId] = ["clean", 300];
           DEMO_FILES[eventId] = file.name;
+          demoPlayable[eventId] = kind === "audio" || kind === "video";
           demoSent[eventId] = { url: image ? URL.createObjectURL(new Blob([bytes], { type: file.mimetype })) : null, bytes };
           if (file.threadRoot) (replies[file.threadRoot] ??= []).push(sent);
           else (messages[file.roomId] ??= []).push(sent);

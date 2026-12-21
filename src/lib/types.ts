@@ -602,6 +602,8 @@ export interface Backend {
   mediaScan(eventId: string): Promise<MediaVerdict>;
   /** Image entière d’un message, après le feu vert de l’antivirus (copie). */
   mediaImage(eventId: string): Promise<ArrayBuffer>;
+  /** Son ou vidéo d’un message, après le feu vert de l’antivirus, à lire en mémoire (#779). */
+  mediaPlay(eventId: string): Promise<ArrayBuffer>;
   /** Enregistre la pièce jointe d’un message dans Téléchargements ; rend le nom du fichier écrit. */
   mediaSave(eventId: string): Promise<string>;
   /** Montre dans son dossier le fichier enregistré pour ce message. */

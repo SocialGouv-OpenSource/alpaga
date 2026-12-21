@@ -60,6 +60,7 @@ export function createTauriBackend(): Backend {
       eventId.startsWith("$") ? `${convertFileSrc(eventId, "alpaga-media")}?apercu=${index}` : null,
     mediaScan: (eventId) => invoke<MediaVerdict>("media_scan", { eventId }),
     mediaImage: (eventId) => invoke<ArrayBuffer>("media_image", { eventId }),
+    mediaPlay: (eventId) => invoke<ArrayBuffer>("media_play", { eventId }),
     mediaSave: (eventId) => invoke<string>("media_save", { eventId }),
     mediaReveal: (eventId) => invoke<void>("media_reveal", { eventId }),
     uploadLimit: () => invoke<number>("media_upload_limit"),

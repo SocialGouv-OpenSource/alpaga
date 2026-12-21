@@ -677,6 +677,8 @@ async fn piece_jointe_enregistree_dans_telechargements() {
         false,
     );
     service.antivirus.remember_file("$virus:example.org", "mxc://example.org/virus", "facture.pdf", false);
+    service.antivirus.remember_playable("$vocal:example.org", "mxc://example.org/rapport", "vocal.ogg");
+    service.antivirus.remember_playable("$video-virus:example.org", "mxc://example.org/virus", "video.mp4");
     let downloads = bench.root.join("Téléchargements");
 
     // Le nom perd son chemin ; le second enregistrement n'écrase pas le premier
@@ -693,6 +695,12 @@ async fn piece_jointe_enregistree_dans_telechargements() {
     service.media_reveal("$rapport:example.org".to_owned()).unwrap();
     assert_eq!(*bench.seen.revealed.lock().unwrap(), vec![downloads.join("Rapport annuel (1).pdf")]);
     assert!(service.media_reveal("$virus:example.org".to_owned()).is_err());
+
+    // Son ou vidéo à lire dans la conversation (#779) : servi à la page après
+    // l'antivirus, depuis le cache du SDK ici ; un autre fichier, jamais.
+    assert_eq!(service.media_play("$vocal:example.org".to_owned()).await.unwrap(), b"%PDF-1.7 rapport");
+    assert!(service.media_play("$rapport:example.org".to_owned()).await.is_err(), "fichier servi comme son");
+    assert!(service.media_play("$video-virus:example.org".to_owned()).await.is_err(), "vidéo refusée servie");
 
     // Téléphone (#336) : la copie à partager perd son chemin, elle aussi, et
     // remplace la précédente : une seule à la fois dans le dossier.

@@ -79,6 +79,9 @@ pub(super) struct MediaFiles {
     /// Pièce jointe envoyée comme image (`m.image`) : la seule que le moteur
     /// serve à la page pour l'afficher.
     image: bool,
+    /// Son ou vidéo (`m.audio`, `m.video`) : le moteur le sert à la page pour
+    /// le lire dans la conversation (#779).
+    playable: bool,
 }
 
 #[derive(Default)]
@@ -108,7 +111,8 @@ impl Antivirus {
         // Vignettes des aperçus de liens (#16), à part : clé `<événement>|<rang>`.
         for (index, source) in preview_sources(event).into_iter().enumerate() {
             if let Some(source) = source {
-                let files = MediaFiles { source, thumbnail: None, name: "apercu".to_owned(), image: true };
+                let files =
+                    MediaFiles { source, thumbnail: None, name: "apercu".to_owned(), image: true, playable: false };
                 self.files.lock().unwrap().insert(preview_key(event_id.as_str(), index), files);
             }
         }
@@ -138,7 +142,15 @@ impl Antivirus {
     #[cfg(test)]
     pub(super) fn remember_file(&self, event_id: &str, mxc: &str, name: &str, image: bool) {
         let source = MediaSource::Plain(mxc.into());
-        let files = MediaFiles { source, thumbnail: None, name: name.to_owned(), image };
+        let files = MediaFiles { source, thumbnail: None, name: name.to_owned(), image, playable: false };
+        self.files.lock().unwrap().insert(event_id.to_owned(), files);
+    }
+
+    /// Essais : un son ou une vidéo d'un message (#779).
+    #[cfg(test)]
+    pub(super) fn remember_playable(&self, event_id: &str, mxc: &str, name: &str) {
+        let source = MediaSource::Plain(mxc.into());
+        let files = MediaFiles { source, thumbnail: None, name: name.to_owned(), image: false, playable: true };
         self.files.lock().unwrap().insert(event_id.to_owned(), files);
     }
 
@@ -247,6 +259,18 @@ impl MatrixService {
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         self.antivirus.saved.lock().unwrap().insert(event_id.to_string(), path);
         Ok(name)
+    }
+
+    /// Son ou vidéo d'un message (#779), déchiffré, après le feu vert de
+    /// l'antivirus. La page le lit depuis sa mémoire : aucune copie en clair
+    /// sur le disque.
+    pub async fn media_play(&self, event_id: String) -> Result<Vec<u8>> {
+        let event_id = EventId::parse(&event_id)?;
+        if !self.antivirus.files(event_id.as_str())?.playable {
+            return Err(anyhow!("cette pièce jointe n'est ni un son ni une vidéo"));
+        }
+        let (_, bytes) = self.clean_file(&event_id).await?;
+        Ok(bytes)
     }
 
     /// Téléphone : copie déchiffrée de la pièce jointe d'un message, que le
@@ -428,17 +452,17 @@ fn preview_sources(event: &EventTimelineItem) -> Vec<Option<MediaSource>> {
 fn files_of(event: &EventTimelineItem) -> Option<MediaFiles> {
     let TimelineItemContent::MsgLike(msg) = event.content() else { return None };
     let MsgLikeKind::Message(message) = &msg.kind else { return None };
-    let (source, thumbnail, name, image) = match message.msgtype() {
+    let (source, thumbnail, name, image, playable) = match message.msgtype() {
         MessageType::Image(content) => {
             let thumbnail = content.info.as_ref().and_then(|info| info.thumbnail_source.clone());
-            (&content.source, thumbnail, content.filename(), true)
+            (&content.source, thumbnail, content.filename(), true, false)
         }
-        MessageType::File(content) => (&content.source, None, content.filename(), false),
-        MessageType::Video(content) => (&content.source, None, content.filename(), false),
-        MessageType::Audio(content) => (&content.source, None, content.filename(), false),
+        MessageType::File(content) => (&content.source, None, content.filename(), false, false),
+        MessageType::Video(content) => (&content.source, None, content.filename(), false, true),
+        MessageType::Audio(content) => (&content.source, None, content.filename(), false, true),
         _ => return None,
     };
-    Some(MediaFiles { source: source.clone(), thumbnail, name: name.to_owned(), image })
+    Some(MediaFiles { source: source.clone(), thumbnail, name: name.to_owned(), image, playable })
 }
 
 /// Ce que la page affiche d'une image : la vignette de l'envoyeur ; à défaut,
@@ -692,11 +716,11 @@ mod tests {
     }
 
     fn file(source: MediaSource) -> MediaFiles {
-        MediaFiles { source, thumbnail: None, name: "fichier.pdf".to_owned(), image: false }
+        MediaFiles { source, thumbnail: None, name: "fichier.pdf".to_owned(), image: false, playable: false }
     }
 
     fn image(source: MediaSource, thumbnail: Option<MediaSource>) -> MediaFiles {
-        MediaFiles { source, thumbnail, name: "image.png".to_owned(), image: true }
+        MediaFiles { source, thumbnail, name: "image.png".to_owned(), image: true, playable: false }
     }
 
     #[test]
