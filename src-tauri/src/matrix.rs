@@ -1558,10 +1558,10 @@ impl MatrixService {
             let update =
                 self.build_rooms_update(&client, &spaces, &notification_settings, &rooms, &mut rows, &dirty).await;
             let took = built.elapsed();
-            if !first_build {
-                // Un salon arrivé dans la liste : sa règle d'accès, s'il n'en a pas (#734).
-                tauri::async_runtime::spawn(self.clone().fetch_new_access_rules(client.clone()));
-            }
+            // Un salon arrivé dans la liste : sa règle d'accès, s'il n'en a pas (#734). La
+            // première liste comprise : la lecture des règles gardées, lancée au premier
+            // changement, a pu passer avant qu'il soit rejoint. Rien tant qu'elle n'est pas finie.
+            tauri::async_runtime::spawn(self.clone().fetch_new_access_rules(client.clone()));
             if first_build {
                 first_build = false;
                 startup::step(
