@@ -37,8 +37,7 @@ import type {
 } from "./types";
 
 // Mise à jour de l’app de bureau (#10) : hors du moteur commun, la démo n’en a pas.
-export const updateCheck = (testVersions: boolean) =>
-  invoke<AvailableUpdate | null>("update_check", { testVersions });
+export const updateCheck = () => invoke<AvailableUpdate | null>("update_check");
 /** Mac et Linux : Alpaga redémarre et la promesse ne se résout jamais. Windows : l’installateur le ferme. */
 export const updateInstall = () => invoke<void>("update_install");
 export const onUpdateProgress = (handler: (progress: UpdateProgress) => void) =>
