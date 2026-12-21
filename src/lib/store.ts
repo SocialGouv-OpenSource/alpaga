@@ -1182,6 +1182,8 @@ function markReadSoon(roomId: string, threadRoot: string | null = null) {
     key,
     window.setTimeout(() => {
       markTimers.delete(key);
+      // Marqué non lu entre-temps (#498, #741) : l'accusé prévu avant ne part plus.
+      if (!threadRoot && roomId === heldUnread) return;
       // Fil lu ici : sa pastille s'efface sans attendre la prochaine liste du serveur.
       if (threadRoot) setState((s) => ({ threadsRead: { ...s.threadsRead, [threadRoot]: Date.now() } }));
       void backend.markRead(roomId, threadRoot).catch(() => {});
