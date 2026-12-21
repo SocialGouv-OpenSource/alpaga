@@ -49,6 +49,11 @@
     "macOS": {
       "minimumSystemVersion": "11.0"
     },
+    "linux": {
+      "deb": {
+        "depends": ["desktop-file-utils"]
+      }
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

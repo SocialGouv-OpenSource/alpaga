@@ -459,7 +459,12 @@ jobs:
         run: outils/bibliotheques-tauri.sh xvfb xdotool imagemagick dbus-x11 xdg-utils desktop-file-utils
       - name: Outils d'essai
         if: matrix.forme == 'deb'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick dbus-x11 xdg-utils desktop-file-utils
+        # Sans desktop-file-utils : c'est le .deb qui doit l'amener (Depends, #754).
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick dbus-x11 xdg-utils
+          sudo apt-get purge -y desktop-file-utils || true
+          ! dpkg -s desktop-file-utils >/dev/null 2>&1
 
       - name: Démarrer, « Se connecter », puis le retour de la connexion
         env:
