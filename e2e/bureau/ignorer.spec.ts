@@ -27,7 +27,7 @@ test("ignorer une personne depuis sa fiche, puis ne plus l'ignorer depuis « Mon
   await expect(confirmation.getByRole("button", { name: "Annuler" })).toBeFocused();
   await confirmation.getByRole("button", { name: "Ignorer", exact: true }).click();
   await expect(confirmation).toBeHidden();
-  await expect(page.locator(".toast")).toContainText(`${PERSONNE} est ignoré`);
+  await expect(page.locator(".toast")).toContainText(`Vous ignorez maintenant ${PERSONNE}.`);
 
   // Sa fiche le dit, et propose de revenir en arrière.
   await ouvrirFiche(page);

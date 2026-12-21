@@ -2909,8 +2909,7 @@ export async function setUserIgnored(userId: string, name: string, ignored: bool
   } catch (e) {
     return errorText(e);
   }
-  const done = ignored ? `${name} est ignoré ·e.` : `${name} n’est plus ignoré ·e.`;
-  notify(done);
+  notify(ignored ? `Vous ignorez maintenant ${name}.` : `Vous n’ignorez plus ${name}.`);
   return null;
 }
 
