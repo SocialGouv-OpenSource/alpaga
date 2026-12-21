@@ -1396,7 +1396,7 @@ function LaunchAtLogin() {
       await setAutostart(on);
     } catch (e) {
       setEnabled(!on);
-      setError(`Réglage non enregistré : ${errorText(e)}`);
+      setError(`Réglage non enregistré : ${errorText(e)}`);
     }
   };
   const on = enabled === true;
@@ -1413,7 +1413,7 @@ function LaunchAtLogin() {
           <span className="choice-title">Ouvrir Alpaga à l’ouverture de session</span>
           <span className="choice-desc">
             Alpaga s’ouvre seul quand vous ouvrez votre session {IS_MAC ? "sur le Mac" : "sur l’ordinateur"}, fenêtre
-            fermée, dans la barre {IS_MAC ? "des menus" : "des tâches"} : il vous prévient des nouveaux messages sans
+            fermée, dans la barre {IS_MAC ? "des menus" : "des tâches"} : il vous prévient des nouveaux messages sans
             que vous ayez à le lancer.
           </span>
         </span>
