@@ -1777,10 +1777,6 @@ export function replyToLast(roomId: string): boolean {
 }
 
 /**
- * Panneau « Fichiers » d’un canal (#671). Déjà parcouru pendant la séance : la liste est là
- * tout de suite, et se complète des fichiers arrivés depuis ; sinon, une première page.
- */
-/**
  * « Messages épinglés » (#780), comme dans Mattermost : le panneau de droite liste ceux du
  * canal, déjà chargés avec lui. Un second appel le referme.
  */
@@ -1790,6 +1786,10 @@ export function openPins(roomId: string) {
   setState({ rhs: { kind: "pins", roomId } });
 }
 
+/**
+ * Panneau « Fichiers » d’un canal (#671). Déjà parcouru pendant la séance : la liste est là
+ * tout de suite, et se complète des fichiers arrivés depuis ; sinon, une première page.
+ */
 export function openFiles(roomId: string) {
   if (state.rhs?.kind === "files" && state.rhs.roomId === roomId) return closeRhs();
   closeRhs();

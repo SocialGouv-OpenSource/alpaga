@@ -141,6 +141,8 @@ interface ResultProps {
   note?: string;
   /** Autre ouverture que le canal ou le fil (un résultat de recherche : jusqu’au message). */
   onOpen?: () => void;
+  /** Taire la ligne du canal, dans une liste d’un seul canal (épinglés, #780). */
+  sameChannel?: boolean;
 }
 
 function Result({
@@ -155,6 +157,7 @@ function Result({
   extra,
   note,
   onOpen,
+  sameChannel = false,
 }: ResultProps) {
   const channel = useStore((s) => s.channels.find((x) => x.id === roomId));
   const team = useStore((s) => (channel ? teamLabel(s, channel) : ""));
@@ -163,11 +166,13 @@ function Result({
   return (
     <div role="listitem" style={{ position: "relative" }}>
       <button type="button" className="result" onClick={open}>
-        <span className="result-where">
-          {channel ? sentence`${channelName(channel)} · ${team}` : "Canal quitté"}
-          {threadRoot ? " · dans un fil" : ""}
-          {note ? ` · ${note}` : ""}
-        </span>
+        {!sameChannel && (
+          <span className="result-where">
+            {channel ? sentence`${channelName(channel)} · ${team}` : "Canal quitté"}
+            {threadRoot ? " · dans un fil" : ""}
+            {note ? ` · ${note}` : ""}
+          </span>
+        )}
         <span className="result-row">
           <Avatar id={senderId} name={senderName} size={28} avatar={senderAvatar} />
           <span style={{ display: "block", minWidth: 0 }}>
@@ -864,7 +869,11 @@ function PinsPanel({ roomId }: { roomId: string }) {
   const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
   const pins = useStore((s) => s.pins[roomId]);
   const items = useMemo(() => [...(pins?.items ?? [])].sort((a, b) => b.ts - a.ts), [pins]);
-  const status = pins ? plural(items.length, "message épinglé", "messages épinglés") : "Chargement des messages épinglés…";
+  // Le sous-titre (le canal) est caché aux lecteurs d’écran par la région status : elle le dit.
+  const where = channel ? ` dans ${channelTitle(channel)}` : "";
+  const status = pins
+    ? `${plural(items.length, "message épinglé", "messages épinglés")}${where}`
+    : "Chargement des messages épinglés…";
   return (
     <Panel title={TITLES.pins} sub={channel ? channelName(channel) : ""} status={status}>
       <div className="rhs-list">
@@ -883,6 +892,7 @@ function PinsPanel({ roomId }: { roomId: string }) {
                   ts={m.ts}
                   body={m.body || m.attachment?.name || ""}
                   onOpen={eventId ? () => void goToMessage(roomId, eventId) : undefined}
+                  sameChannel
                   extra={
                     pins?.canPin &&
                     eventId && (
@@ -909,7 +919,7 @@ function PinsPanel({ roomId }: { roomId: string }) {
             {pins.canPin &&
               (IS_MOBILE
                 ? " Appuyez longuement sur un message, puis « Épingler », pour le retrouver ici."
-                : " Survolez un message et cliquez sur la punaise pour le retrouver ici.")}
+                : " Survolez un message et cliquez sur la punaise, ou choisissez « Épingler au canal » dans ses actions, pour le retrouver ici.")}
           </EmptyState>
         )}
       </div>
