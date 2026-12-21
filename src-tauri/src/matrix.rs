@@ -3830,13 +3830,25 @@ async fn local_access_rule(room: &Room) -> Option<Option<bool>> {
 
 /// Contenu de la règle d'accès Tchap d'un salon (`im.vector.room.access_rules`).
 async fn access_rules_content(client: &Client, room_id: &RoomId) -> Option<serde_json::Value> {
+    access_rules_state(client, room_id).await.ok().flatten()
+}
+
+/// La même, en distinguant le salon qui n'a pas cet événement (`Ok(None)` : le
+/// serveur répond 404, une réponse ordinaire) de la lecture qui échoue (#735).
+async fn access_rules_state(
+    client: &Client,
+    room_id: &RoomId,
+) -> std::result::Result<Option<serde_json::Value>, matrix_sdk::HttpError> {
     let request = get_state_event_for_key::v3::Request::new(
         room_id.to_owned(),
         StateEventType::from(ACCESS_RULES_EVENT),
         String::new(),
     );
-    let response = client.send(request).await.ok()?;
-    serde_json::from_str(response.event_or_content.get()).ok()
+    match client.send(request).await {
+        Ok(response) => Ok(serde_json::from_str(response.event_or_content.get()).ok()),
+        Err(e) if e.as_client_api_error().is_some_and(|api| api.status_code.as_u16() == 404) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Appel au serveur d'identité de Tchap (API v2), avec le client HTTP du SDK.
