@@ -33,7 +33,12 @@ echo "Paquet : [$APPIMAGE]"; ls -la "$APPIMAGE"
 case "$APPIMAGE" in
   *.deb)
     # Installé par apt, avec ses dépendances : la liste du paquet est elle aussi essayée.
+    # Départ sans desktop-file-utils : le .deb doit l'amener (Depends), sinon xdg-mime ne voit pas
+    # le lien de retour de la connexion.
+    if dpkg -s desktop-file-utils >/dev/null 2>&1; then echo "ÉCHEC : desktop-file-utils est déjà là, l'essai ne prouverait rien"; exit 1; fi
     sudo apt-get install -y --no-install-recommends "$APPIMAGE" || { echo "ÉCHEC : apt n'a pas installé le .deb"; exit 1; }
+    dpkg -s desktop-file-utils >/dev/null 2>&1 || { echo "ÉCHEC : apt install du .deb n'a pas installé desktop-file-utils (Depends manquant)"; exit 1; }
+    echo "desktop-file-utils installé par le .deb"
     paquet=$(dpkg-deb --field "$APPIMAGE" Package)
     desktop=$(dpkg -L "$paquet" | grep -m1 '\.desktop$')
     LANCEUR=$(grep -m1 '^Exec=' "$desktop" | cut -d= -f2- | awk '{print $1}')
