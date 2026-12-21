@@ -2,7 +2,8 @@
 # (package.json ou src-tauri/tauri.conf.json), ce workflow pose le tag vX.Y.Z sur ce commit, puis
 # lance build.yml sur ce tag : un tag posé avec le jeton du workflow ne déclenche aucun autre
 # workflow, mais un lancement à la demande le peut. À la fin du build, si Windows, Mac et Linux
-# ont réussi, build.yml publie la version en pré-version (jamais « Latest »).
+# ont réussi, build.yml publie la version, stable et marquée « Latest » (#751), puis y joint
+# alpaga-tui dès qu'il est prêt (#801).
 # Il ne fait rien si les deux numéros ne s'accordent pas (il échoue alors) ou si le tag existe.
 name: Version
 
