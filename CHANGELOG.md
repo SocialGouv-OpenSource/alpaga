@@ -13,6 +13,13 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.11 — 21 décembre 2026
+
+- **Mac.** Alpaga s’ouvre de nouveau sur Mac. Depuis la 0.4.7, l’app installée ou mise à jour refusait de s’ouvrir (« L’application ne peut pas être ouverte »). Si c’est votre cas, réinstallez Alpaga depuis le site : la mise à jour automatique ne peut pas le faire à votre place.
+- **Raccourcis.** De nouveaux raccourcis, comme dans Mattermost. Maj ↑ pour répondre dans le fil du dernier message, ⌘[ et ⌘] pour revenir au canal d’avant, ⌘. pour le panneau de droite, ⌘⇧L pour la zone de saisie. « +:+1: » envoyé seul réagit au dernier message.
+- **Non lu.** Sur un message, « Marquer comme non lu », dans le menu ⋯ ou par ⌥ clic (Alt clic sous Windows et Linux) : le canal repasse en gras, et la ligne « Nouveaux messages » se pose au-dessus de ce message.
+- **Linux.** Le paquet .deb installe aussi desktop-file-utils, nécessaire au retour de la connexion dans Alpaga.
+
 ## 0.4.10 — 20 décembre 2026
 
 - **Recherche.** Sur ordinateur, la recherche trouve aussi les messages anciens, environ trois mois d’historique, salons chiffrés compris, même dans les canaux pas ouverts depuis le lancement. Le premier lancement indexe l’historique en tâche de fond pendant quelques minutes. Après avoir choisi une personne, un canal ou un jour dans les suggestions, on continue d’écrire sans recliquer dans le champ.
