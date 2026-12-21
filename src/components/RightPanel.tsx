@@ -911,7 +911,10 @@ function PinsPanel({ roomId }: { roomId: string }) {
                         style={{ position: "absolute", top: 8, right: 8 }}
                         aria-label={`Retirer des épinglés le message de ${m.senderName}`}
                         title="Retirer des épinglés"
-                        onClick={() => void setPinned(roomId, eventId, false)}
+                        onClick={(e) => {
+                          focusBeforeRemoval(e.currentTarget);
+                          void setPinned(roomId, eventId, false);
+                        }}
                       >
                         <IconClose size={14} />
                       </button>

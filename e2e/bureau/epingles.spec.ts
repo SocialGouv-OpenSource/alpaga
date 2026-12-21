@@ -41,5 +41,7 @@ test("« Messages épinglés » dans le menu du canal ; retirer un épinglé", a
   await expect(panneau.getByRole("listitem")).toHaveCount(2);
   await panneau.getByRole("button", { name: /^Retirer des épinglés le message de / }).first().click();
   await expect(panneau.getByRole("listitem")).toHaveCount(1);
+  // Le focus passe à l'entrée restante, pas à la page (RGAA 12.8).
+  await expect(panneau.getByRole("listitem").first().getByRole("button").first()).toBeFocused();
   await expect(page.getByRole("button", { name: "Messages épinglés : 1 message épinglé" })).toBeVisible();
 });
