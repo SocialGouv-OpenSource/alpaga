@@ -3066,6 +3066,23 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+
+/** Mots-clés de notification du compte (#785) : ceux de Tchap, sur tous les appareils. */
+export const loadNotifyKeywords = (): Promise<string[]> => backend.notifyKeywords();
+
+/** Ajoute un mot-clé ; rend la liste à jour. L’erreur dit pourquoi il est refusé. */
+export async function addNotifyKeyword(keyword: string): Promise<string[]> {
+  const list = await backend.addNotifyKeyword(keyword);
+  announce(`Mot-clé « ${keyword.trim()} » ajouté.`);
+  return list;
+}
+
+/** Retire un mot-clé ; rend la liste à jour. */
+export async function removeNotifyKeyword(keyword: string): Promise<string[]> {
+  const list = await backend.removeNotifyKeyword(keyword);
+  announce(`Mot-clé « ${keyword} » retiré.`);
+  return list;
+}
 export const sendTestNotification = (): Promise<void> => backend.testNotification();
 
 export const loadAccount = (): Promise<Account> => backend.account();
