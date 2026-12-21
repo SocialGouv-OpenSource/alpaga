@@ -146,9 +146,12 @@ jobs:
           # Les Mac des agents sont des Mac Apple Silicon : compilé pour eux depuis le Mac Intel.
           targets: aarch64-apple-darwin
 
+      # La même clé que le job « tui » de build.yml, qui relit ce cache au build d'une version :
+      # sans lui, la compilation croisée avec LTO y prenait une heure (0.4.12).
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tui -> target
+          shared-key: tui-aarch64-apple-darwin
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Le binaire optimisé, à télécharger (`gh run download <lancement> -n alpaga-tui-macos`).

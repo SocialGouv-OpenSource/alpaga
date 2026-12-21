@@ -348,7 +348,6 @@ function MessageMenu({
               type="button"
               role="menuitem"
               className="menu-item"
-              aria-keyshortcuts="Alt+Click"
               title="Aussi ⌥ clic sur le message (Alt clic sous Windows et Linux)"
               onClick={pick(() => void markUnreadFrom(roomId, m))}
             >

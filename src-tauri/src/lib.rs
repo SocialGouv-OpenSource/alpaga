@@ -195,6 +195,17 @@ async fn room_files(service: Service<'_>, room_id: String, more: bool) -> Result
     service.inner().clone().room_files(room_id, more).await.map_err(fail)
 }
 
+/// « /me » (#742) : une action, à la troisième personne.
+#[tauri::command]
+async fn send_emote(
+    service: Service<'_>,
+    room_id: String,
+    thread_root: Option<String>,
+    body: String,
+) -> Result<(), String> {
+    service.inner().clone().send_emote(room_id, thread_root, body).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn send_message(
     service: Service<'_>,
@@ -676,6 +687,12 @@ pub fn run() {
             // journaux de l'app, connu seulement ici (#345, `logs.rs`).
             #[cfg(desktop)]
             logs::init(filter, app.path().app_log_dir().ok());
+            // Les installateurs des mises à jour précédentes, laissés dans le dossier temporaire (#747).
+            #[cfg(desktop)]
+            {
+                let name = app.package_info().name.clone();
+                std::thread::spawn(move || updates::clear_leftovers(&name));
+            }
             main_window(app.handle())?;
             let alerts = Arc::new(Alerts::new(app.handle().clone()));
             app.manage(alerts.clone());
@@ -762,6 +779,7 @@ pub fn run() {
             timeline_focus,
             timeline_paginate_forward,
             send_message,
+            send_emote,
             room_files,
             forward_message,
             poll_vote,

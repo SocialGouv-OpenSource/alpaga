@@ -5,11 +5,20 @@ import { takeCameraPhotos } from "../mobile/camera";
 import { IS_MOBILE } from "../mobile/platform";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
+import { parseCommand, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
-import { isExternalUser, isPermalinkTo, messagePermalink, nameFromId, roomPermalink, type Permalink } from "./permalinks";
+import {
+  isExternalUser,
+  isPermalinkTo,
+  messagePermalink,
+  nameFromId,
+  parsePermalink,
+  roomPermalink,
+  type Permalink,
+} from "./permalinks";
 import { createTauriBackend, onUpdateProgress, updateCheck, updateInstall } from "./tauri";
 import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploads";
 import type {
@@ -369,11 +378,6 @@ export interface State {
   removedPreviews: Record<string, PagePreview>;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
-  /**
-   * « Recevoir les versions de test » (#10) : les pré-versions sont proposées aussi. Activé par
-   * défaut tant qu’aucune version n’est publiée aux agents.
-   */
-  testVersions: boolean;
   /** Mise à jour de l’app de bureau (#10). */
   update: UpdateStatus;
   /** Version dont l’avis a été fermé (« Plus tard ») : il revient au prochain lancement. */
@@ -404,7 +408,6 @@ const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
-const TEST_VERSIONS_KEY = "alpaga.testVersions";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -567,7 +570,6 @@ let state: State = {
   composerPreviews: {},
   removedPreviews: {},
   threadsRead: {},
-  testVersions: load<boolean>(TEST_VERSIONS_KEY, true) !== false,
   update: { kind: "idle" },
   updateDismissed: null,
 };
@@ -805,7 +807,7 @@ export async function checkForUpdate(asked = false) {
   if (state.update.kind === "installing" || state.update.kind === "checking") return;
   if (asked) setState({ update: { kind: "checking" } });
   try {
-    const found = await updateCheck(state.testVersions);
+    const found = await updateCheck(false);
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
     setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
@@ -815,13 +817,6 @@ export async function checkForUpdate(asked = false) {
 }
 
 const installing = () => state.update.kind === "installing";
-
-/** « Recevoir les versions de test » : le canal change, et la recherche repart. */
-export function setTestVersions(testVersions: boolean) {
-  setState({ testVersions });
-  persist(TEST_VERSIONS_KEY, testVersions);
-  void checkForUpdate();
-}
 
 /** « Plus tard » : l’avis de cette version se ferme jusqu’au prochain lancement. */
 export function dismissUpdate() {
@@ -1092,10 +1087,13 @@ function onRooms(update: RoomsUpdate) {
   for (const c of update.channels) if (!c.invited) restoreDraft(c.id, null);
   followThreads(update);
   markOpenThreadRead();
-  if (pendingOpen && update.channels.some((c) => c.id === pendingOpen && !c.invited)) {
-    const id = pendingOpen;
+  // Rejoint par son adresse (/join #canal:serveur, #742) : on le reconnaît à ses adresses.
+  const joined = pendingOpen
+    ? update.channels.find((c) => (c.id === pendingOpen || c.aliases.includes(pendingOpen ?? "")) && !c.invited)
+    : undefined;
+  if (joined) {
     pendingOpen = null;
-    void openChannel(id, true);
+    void openChannel(joined.id, true);
     return;
   }
   ensureSelection();
@@ -2025,10 +2023,27 @@ const setMentionRefs = (key: string, refs: MentionRef[]) =>
   setState((s) => ({ mentionRefs: { ...s.mentionRefs, [key]: refs } }));
 
 export async function send(roomId: string, threadRoot: string | null, body: string) {
-  const text = body.trim();
+  let text = body.trim();
   const key = tlKey(roomId, threadRoot);
   const files = (state.composerFiles[key] ?? []).some((f) => f.state === "ready");
   if (!text && !files) return;
+  // Commandes « / » (#742) : jamais envoyées comme texte par erreur.
+  const parsed = parseCommand(text);
+  if (parsed.kind === "unknown") return notify(unknownCommand(parsed.name));
+  if (parsed.kind === "text") text = parsed.text;
+  else if (parsed.command.name === "shrug") text = parsed.arg ? `${parsed.arg} ${SHRUG}` : SHRUG;
+  else {
+    const refs = state.mentionRefs[key] ?? [];
+    setDraft(key, "");
+    setMentionRefs(key, []);
+    const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs);
+    if (failure !== null) {
+      setDraft(key, body);
+      setMentionRefs(key, refs);
+      if (failure) notify(failure);
+    }
+    return;
+  }
   // Canal ouvert sur un ancien message (#614) : le message envoyé se verra au direct.
   if (!threadRoot && state.timelines[key]?.focus) void backToLive(roomId);
   const refs = state.mentionRefs[key] ?? [];
@@ -2058,6 +2073,119 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     setMentionRefs(key, refs);
     if (reply) setState((s) => ({ replying: { ...s.replying, [key]: reply } }));
     notify(`Message non envoyé : ${errorText(e)}`);
+  }
+}
+
+// ---------------------------------------------------------------- commandes « / » (#742)
+
+/** La personne nommée au début de `arg` : une mention choisie dans la liste, ou un identifiant Matrix. */
+function personArg(arg: string, refs: MentionRef[]): { person: Person; rest: string } | null {
+  const person = (userId: string, name: string): Person => ({
+    userId,
+    name,
+    avatar: null,
+    email: null,
+    external: isExternalUser(userId),
+  });
+  const ref = refs.find((r) => arg.startsWith(r.label));
+  if (ref) return { person: person(ref.userId, ref.label.replace(/^@/, "")), rest: arg.slice(ref.label.length).trim() };
+  const match = /^(@[^\s:]+:\S+)\s*([\s\S]*)$/.exec(arg);
+  return match ? { person: person(match[1], personName(state, match[1])), rest: match[2].trim() } : null;
+}
+
+/** Rejoint ou ouvre un canal : par son lien, son adresse (#…:serveur), son identifiant, ou son nom dans l’équipe. */
+async function joinCommand(arg: string): Promise<string | null> {
+  const name = arg.replace(/^[#~]/, "");
+  if (!name) return "Nommez le canal après /join, par exemple « /join annonces ».";
+  const link = parsePermalink(arg);
+  const id = link?.kind === "room" ? link.id : /^[#!][^\s:]+:\S+$/.test(arg) ? arg : null;
+  if (link?.kind === "user") return "Ce lien mène à une personne : utilisez /msg.";
+  const known = state.channels.find((c) =>
+    id ? isPermalinkTo(c, { kind: "room", id }) : inTeam(c, state.teamId) && fold(c.name) === fold(name),
+  );
+  if (known && !known.invited) {
+    await openChannel(known.id, true);
+    return null;
+  }
+  if (id) return (await joinChannel(id, [])) ? null : "";
+  let found: BrowseItem | undefined;
+  try {
+    found = (await browseTeam(state.teamId)).find((c) => fold(c.name) === fold(name));
+  } catch (e) {
+    return errorText(e);
+  }
+  if (!found) return `Aucun canal « ${name} » dans cette équipe.`;
+  return (await joinChannel(found.id, [])) ? null : "";
+}
+
+/**
+ * Exécute une commande de la zone de saisie. Rend le message à afficher si elle ne peut pas
+ * se faire, le texte restant alors dans la zone ; une chaîne vide si l’erreur est déjà affichée.
+ */
+async function runCommand(
+  name: string,
+  arg: string,
+  roomId: string,
+  threadRoot: string | null,
+  refs: MentionRef[],
+): Promise<string | null> {
+  const channel = state.channels.find((c) => c.id === roomId);
+  switch (name) {
+    case "me":
+      if (!arg) return "Écrivez l’action après /me, par exemple « /me arrive dans 5 minutes ».";
+      try {
+        await backend.sendEmote(roomId, threadRoot, arg);
+        return null;
+      } catch (e) {
+        return `Message non envoyé : ${errorText(e)}`;
+      }
+    case "msg": {
+      const target = personArg(arg, refs);
+      if (!target) return "Nommez la personne après /msg : tapez « @ » puis choisissez-la dans la liste.";
+      await messagePerson(target.person);
+      if (target.rest) {
+        if (state.view === "direct") await sendFirstMessage(target.rest);
+        else if (state.channelId) await send(state.channelId, null, target.rest);
+      }
+      return null;
+    }
+    case "join":
+      return joinCommand(arg);
+    case "leave":
+      if (!channel || channel.invited) return "Ce canal ne peut pas être quitté d’ici.";
+      openModal("leave-channel", roomId);
+      return null;
+    case "mute": {
+      if (!channel) return "Ce canal n’a pas de notifications à couper.";
+      const muted = channel.notify === "mute";
+      const refusal = await setNotifyMode(roomId, muted ? null : "mute");
+      return refusal === null ? null : "";
+    }
+    case "invite": {
+      const target = personArg(arg, refs);
+      if (!target) return "Nommez la personne après /invite : tapez « @ » puis choisissez-la dans la liste.";
+      const refusal = await invitePerson(roomId, target.person);
+      if (refusal) return refusal;
+      notify(`${target.person.name} est invité ·e dans ce canal.`);
+      return null;
+    }
+    case "header": {
+      if (!channel) return "Ce canal n’a pas de description à changer.";
+      const refusal = await saveRoomSettings(roomId, channel.name, arg);
+      if (refusal) return refusal;
+      notify(arg ? "Description du canal changée." : "Description du canal effacée.");
+      return null;
+    }
+    case "dnd": {
+      const quiet = !!state.doNotDisturb;
+      await (quiet ? stopDoNotDisturb() : startDoNotDisturb(null));
+      // Refusé : l’erreur est déjà affichée.
+      if (!!state.doNotDisturb === quiet) return "";
+      notify(state.doNotDisturb ? "« Ne pas déranger » activé." : "« Ne pas déranger » arrêté.");
+      return null;
+    }
+    default:
+      return unknownCommand(name);
   }
 }
 
@@ -3331,7 +3459,17 @@ export function personEmail(userId: string): Promise<string | null> {
 /** Premier message : crée la conversation (ou retrouve celle qui existe), puis l’ouvre. */
 export async function sendFirstMessage(body: string) {
   const person = state.directDraft;
-  const text = body.trim();
+  const parsed = parseCommand(body);
+  // Avant la conversation, pas de commande (#742) ; « // » envoie le texte tel quel.
+  if (parsed.kind !== "text") {
+    notify(
+      parsed.kind === "unknown"
+        ? unknownCommand(parsed.name)
+        : `Les commandes s’utilisent dans un canal. Pour envoyer ce texte tel quel, commencez-le par « // ».`,
+    );
+    return;
+  }
+  const text = parsed.text;
   if (!person?.userId || !text || state.directSending) return;
   const key = directKey(person.userId);
   setDraft(key, "");
