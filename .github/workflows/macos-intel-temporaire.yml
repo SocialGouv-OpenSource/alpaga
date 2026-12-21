@@ -1,0 +1,207 @@
+# TEMPORAIRE (#775, #816) : le job « macos » de build.yml sur Mac Intel, avec les binaires de la
+# 0.4.12, puis l'essai de démarrage de l'app produite. À retirer avant la fusion.
+name: Assemblage Mac Intel (temporaire)
+on:
+  push:
+    branches: [gary/devops-775-mac-intel]
+    paths: [".github/workflows/macos-intel-temporaire.yml"]
+permissions: {}
+jobs:
+  macos:
+    runs-on: macos-26-intel
+    # Mac Intel (#775) : lipo, paquets et notarisation ne compilent rien, et ce réservoir sert sans
+    # attendre l'après-midi (à la 0.4.11, ce job d'une minute a attendu 25 min un Mac arm64).
+    runs-on: macos-26-intel
+    permissions:
+      contents: read
+      actions: read # les binaires de la 0.4.12
+    # Les secrets de signature ne servent qu'aux tags (README, « Publier une version »).
+    # Le binaire universel (lipo des deux de « macos-binaire »), les paquets, puis la notarisation
+    # de l'app et du .dmg par Apple.
+    timeout-minutes: 120
+    outputs:
+      # adhoc, developer-id ou notarisee : lu par « publication », pour les notes de version.
+      signature: ${{ steps.mac.outputs.signature }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Vérifier que le tag correspond à la version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version de src-tauri/tauri.conf.json ($version)."
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - run: npm ci
+
+      - name: Binaires de la 0.4.12
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 50834718988 -R "$GITHUB_REPOSITORY" -n binaire-mac-aarch64-apple-darwin -D binaires/binaire-mac-aarch64-apple-darwin
+          gh run download 50834718988 -R "$GITHUB_REPOSITORY" -n binaire-mac-x86_64-apple-darwin -D binaires/binaire-mac-x86_64-apple-darwin
+
+      # Le binaire universel, à la place où `tauri build --target universal-apple-darwin` le met.
+      - name: Assembler le binaire universel
+        run: |
+          mkdir -p src-tauri/target/universal-apple-darwin/release
+          lipo -create -output src-tauri/target/universal-apple-darwin/release/alpaga \
+            binaires/binaire-mac-aarch64-apple-darwin/alpaga binaires/binaire-mac-x86_64-apple-darwin/alpaga
+          # Les artefacts ne gardent pas les droits des fichiers. Sans ce chmod, le binaire n'est pas
+          # exécutable, et macOS refuse d'ouvrir l'app (« Permission denied ») : 0.4.7 à 0.4.10 (#756).
+          chmod 755 src-tauri/target/universal-apple-darwin/release/alpaga
+          lipo -info src-tauri/target/universal-apple-darwin/release/alpaga
+
+      # Sur un tag, avec le certificat « Developer ID Application » de l'environnement « versions » :
+      # signature Apple, puis, avec la clé d'API App Store Connect, notarisation de l'app et du
+      # .dmg. S'il manque un de ces secrets, le build continue, avec un avertissement qui le dit.
+      # Sur demande, ou sans ce certificat : signature ad hoc de tout le bundle. Sans elle, un Mac
+      # Apple Silicon dit l'app téléchargée « endommagée », sans bouton « Ouvrir quand même ».
+      # Fichiers de mise à jour signés (#598) : sur un tag, avec la clé de l'environnement
+      # « versions ». Hors tag, ou sans la clé, le build n'en produit pas, sans échouer ; sur un
+      # tag, un avertissement le dit, et la version part sans latest.json.
+      - name: Préparer les fichiers de mise à jour
+        id: maj
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: outils/preparer-mise-a-jour.sh
+
+      - name: Construire et signer l'app Mac
+        id: mac
+        env:
+          ARGS_MAJ: ${{ steps.maj.outputs.args }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          APPLE_CERTIFICATE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_ISSUER: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_API_PRIVATE_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.APPLE_API_PRIVATE_KEY || '' }}
+        run: |
+          cle="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY.p8"
+          trap 'rm -f "$cle" "$RUNNER_TEMP/certificat.p12"' EXIT
+          signature=adhoc
+          if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_CERTIFICATE_PASSWORD" ]; then
+            # Le nom de l'identité de signature contient celui du titulaire du compte Apple. Il est
+            # lu dans le certificat, puis masqué dans les journaux, publics, avant que Tauri
+            # l'affiche.
+            trousseau="$RUNNER_TEMP/lecture.keychain-db"
+            printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificat.p12"
+            mdp=$(uuidgen)
+            security create-keychain -p "$mdp" "$trousseau"
+            security unlock-keychain -p "$mdp" "$trousseau"
+            security import "$RUNNER_TEMP/certificat.p12" -k "$trousseau" -P "$APPLE_CERTIFICATE_PASSWORD" >/dev/null
+            pem=$(security find-certificate -a -p -c "Developer ID Application:" "$trousseau" || true)
+            security delete-keychain "$trousseau"
+            if [ "$(grep -c -- '-----BEGIN CERTIFICATE-----' <<<"$pem")" -ne 1 ]; then
+              echo "::error::APPLE_CERTIFICATE doit contenir un seul certificat « Developer ID Application », avec sa clé privée."
+              exit 1
+            fi
+            sujet=$(/usr/bin/openssl x509 -noout -subject -nameopt multiline,-esc_msb,utf8 <<<"$pem")
+            identite=$(sed -n 's/^ *commonName *= //p' <<<"$sujet")
+            organisation=$(sed -n 's/^ *organizationName *= //p' <<<"$sujet")
+            titulaire=${identite#*: }
+            titulaire=${titulaire% (*}
+            for nom in "$identite" "$organisation" "$titulaire"; do
+              if [ -n "$nom" ]; then echo "::add-mask::$nom"; fi
+            done
+            signature=developer-id
+            if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_ISSUER" ] && [ -n "$APPLE_API_PRIVATE_KEY" ]; then
+              (umask 077 && printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$cle")
+              export APPLE_API_KEY_PATH="$cle"
+              signature=notarisee
+            else
+              unset APPLE_API_KEY APPLE_API_ISSUER
+              echo "::warning::Sans la clé d'API App Store Connect (APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_PRIVATE_KEY), l'app Mac est signée par Apple mais pas notarisée : macOS demandera une confirmation à son premier lancement."
+            fi
+          else
+            # Vides, Tauri les lirait quand même : il chercherait à importer un certificat vide.
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY APPLE_API_ISSUER
+            export APPLE_SIGNING_IDENTITY=-
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::warning::Sans le certificat Developer ID (APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD), l'app Mac est signée ad hoc : macOS demandera une confirmation à son premier lancement, et l'accès au trousseau à chaque mise à jour."
+            fi
+          fi
+          unset APPLE_API_PRIVATE_KEY
+          echo "signature=$signature" >> "$GITHUB_OUTPUT"
+
+          npm run tauri bundle -- --target universal-apple-darwin $ARGS_MAJ
+
+          # Tauri notarise l'app, mais pas le .dmg, qu'il signe : Gatekeeper refuse un .dmg signé
+          # qui n'est pas notarisé.
+          if [ "$signature" = notarisee ]; then
+            dmg=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+            if [ "${#dmg[@]}" -ne 1 ] || [ ! -f "${dmg[0]}" ]; then
+              echo "::error::Il faut un seul .dmg : ${dmg[*]}"
+              exit 1
+            fi
+            notaire=(--key "$cle" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+            reponse=$(xcrun notarytool submit "${dmg[0]}" "${notaire[@]}" --wait --timeout 45m --output-format json) || true
+            statut=$(jq -r '.status // empty' <<<"$reponse" || true)
+            if [ "$statut" != Accepted ]; then
+              echo "::error::Apple n'a pas notarisé le .dmg (statut : ${statut:-inconnu})."
+              id=$(jq -r '.id // empty' <<<"$reponse" || true)
+              if [ -n "$id" ]; then xcrun notarytool log "$id" "${notaire[@]}" || true; fi
+              exit 1
+            fi
+            xcrun stapler staple "${dmg[0]}"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alpaga-macos
+          if-no-files-found: error
+          path: |
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+
+      # Après l'envoi de l'artefact, pour pouvoir examiner un .dmg refusé. Un échec ici empêche la
+      # publication.
+      - name: Vérifier le .dmg
+        env:
+          SIGNATURE: ${{ steps.mac.outputs.signature }}
+        run: outils/verifier-dmg.sh --signature "$SIGNATURE" src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+      # L'archive de la mise à jour automatique, faite sur un tag : le binaire doit y être
+      # exécutable, sinon l'app mise à jour ne s'ouvre plus et ne peut plus se mettre à jour (#756).
+      - name: Vérifier l'archive de mise à jour
+        run: |
+          for archive in src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz; do
+            [ -f "$archive" ] || continue
+            droits=$(tar -tvzf "$archive" Alpaga.app/Contents/MacOS/alpaga | awk '{print $1}')
+            case "$droits" in
+              -rwx*) echo "Vérifié : $archive, binaire exécutable ($droits)" ;;
+              *) echo "::error::Dans $archive, le binaire n'est pas exécutable (${droits:-absent})."; exit 1 ;;
+            esac
+          done
+
+      - name: Essai de démarrage (#816)
+        if: ${{ !cancelled() }}
+        run: |
+          git fetch -q origin gary/devops-816-essais-demarrage
+          git show FETCH_HEAD:outils/essai-demarrage-mac.sh > "$RUNNER_TEMP/essai.sh"
+          chmod +x "$RUNNER_TEMP/essai.sh"
+          "$RUNNER_TEMP/essai.sh" resultat src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: demarrage-mac
+          path: resultat
