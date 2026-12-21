@@ -133,6 +133,8 @@ export type Modal =
   | "welcome"
   /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
   | "forward-message"
+  /** Signaler le message `reporting` à la modération (#784) : motif et confirmation. */
+  | "report-message"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
   /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
@@ -191,6 +193,19 @@ export interface Forwarding {
   body: string;
   /** Pièce jointe d’un canal chiffré : sa clé part avec elle, seulement vers un canal chiffré. */
   encryptedFile: boolean;
+}
+
+/** Le message de la fenêtre « Signaler » (#784). */
+export interface Reporting {
+  roomId: string;
+  eventId: string;
+  sender: string;
+  senderName: string;
+  senderAvatar: string | null;
+  ts: number;
+  body: string;
+  /** Canal chiffré : la modération ne peut pas lire le message, seulement le motif. */
+  encrypted: boolean;
 }
 
 export interface Deleting {
@@ -278,6 +293,7 @@ export interface State {
   replying: Record<string, Replying>;
   deleting: Deleting | null;
   forwarding: Forwarding | null;
+  reporting: Reporting | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
@@ -528,6 +544,7 @@ let state: State = {
   replying: {},
   deleting: null,
   forwarding: null,
+  reporting: null,
   viewing: null,
   downloaded: {},
   composerFiles: {},
@@ -1047,6 +1064,7 @@ function emptyAccount(): Partial<State> {
     replying: {},
     deleting: null,
     forwarding: null,
+    reporting: null,
     viewing: null,
     downloaded: {},
     composerFiles: {},
@@ -2473,6 +2491,38 @@ export async function forwardTo(toRoomId: string): Promise<string | null> {
   setState({ forwarding: null, modal: null, modalRoom: null });
   const to = state.channels.find((c) => c.id === toRoomId);
   notify(!to ? "Message transféré." : isDirect(to) ? `Message transféré à ${to.name}.` : `Message transféré dans ${channelTitle(to)}.`);
+  return null;
+}
+
+/** Un message d’un autre, déjà parti : il peut se signaler à la modération (#784). */
+export const canReport = (m: Message) => !!m.eventId && !m.sendState && !m.own && FORWARDABLE.has(m.kind);
+
+export function askReport(roomId: string, m: Message) {
+  if (!m.eventId) return;
+  const reporting: Reporting = {
+    roomId,
+    eventId: m.eventId,
+    sender: m.sender,
+    senderName: m.senderName,
+    senderAvatar: m.senderAvatar,
+    ts: m.ts,
+    body: stripReplyFallback(m.body) || m.attachment?.name || "",
+    encrypted: state.channels.find((c) => c.id === roomId)?.encrypted ?? true,
+  };
+  setState({ reporting, modal: "report-message", modalRoom: roomId });
+}
+
+/** Envoie le signalement à la modération de Tchap ; rend l’erreur à afficher, ou null. */
+export async function confirmReport(reason: string): Promise<string | null> {
+  const target = state.reporting;
+  if (!target) return null;
+  try {
+    await backend.reportMessage(target.roomId, target.eventId, reason);
+  } catch (e) {
+    return errorText(e);
+  }
+  setState({ reporting: null, modal: null, modalRoom: null });
+  notify("Message signalé à la modération de Tchap.");
   return null;
 }
 

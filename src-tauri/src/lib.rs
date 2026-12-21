@@ -178,6 +178,12 @@ async fn forward_message(
     service.inner().clone().forward_message(room_id, thread_root, event_id, to_room_id).await.map_err(fail)
 }
 
+/// Signale un message à la modération du serveur (#784).
+#[tauri::command]
+async fn report_message(service: Service<'_>, room_id: String, event_id: String, reason: String) -> Result<(), String> {
+    service.report_message(room_id, event_id, reason).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn poll_vote(
     service: Service<'_>,
@@ -764,6 +770,7 @@ pub fn run() {
             send_message,
             room_files,
             forward_message,
+            report_message,
             poll_vote,
             poll_create,
             poll_end,

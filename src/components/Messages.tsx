@@ -18,6 +18,8 @@ import {
   askDelete,
   askReminder,
   askForward,
+  askReport,
+  canReport,
   canForward,
   canDelete,
   canEdit,
@@ -44,6 +46,7 @@ import { Composer } from "./Composer";
 import { LinkPreviews } from "./LinkPreviews";
 import { PollCard } from "./Polls";
 import {
+  IconAlert,
   IconArrowDown,
   IconBookmark,
   IconClock,
@@ -258,6 +261,7 @@ function MessageMenu({
   /** Ouvert au clavier : le focus va sur la première entrée. */
   const byKeyboard = useRef(false);
   const forwardable = canForward(m);
+  const reportable = canReport(m);
   // « Marquer comme non lu » à partir de ce message (#741) : dans le canal, pas dans un fil.
   const unreadable = !threadRoot && !!m.eventId && !m.sendState;
   const items =
@@ -266,6 +270,7 @@ function MessageMenu({
     (m.eventId ? 2 : 0) +
     (unreadable ? 1 : 0) +
     (forwardable ? 1 : 0) +
+    (reportable ? 1 : 0) +
     (deletable ? 1 : 0);
   const height = items * 36 + (deletable ? 9 : 0) + 14;
 
@@ -360,6 +365,12 @@ function MessageMenu({
             <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askForward(roomId, threadRoot, m))}>
               <IconForward />
               Transférer…
+            </button>
+          )}
+          {reportable && (
+            <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askReport(roomId, m))}>
+              <IconAlert />
+              Signaler…
             </button>
           )}
           {deletable && (

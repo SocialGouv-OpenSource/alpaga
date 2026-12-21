@@ -15,6 +15,7 @@ import {
   checkForUpdate,
   closeModal,
   confirmDelete,
+  confirmReport,
   createChannel,
   createPoll,
   createSection,
@@ -1903,6 +1904,7 @@ export function Modals() {
   if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
+  if (modal === "report-message") return <ReportMessageDialog />;
   if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
@@ -2571,6 +2573,94 @@ export function DeleteMessageDialog() {
           </button>
         </div>
       </div>
+    </Overlay>
+  );
+}
+
+/**
+ * Signaler un message à la modération de Tchap (#784), comme « Signaler le contenu » dans Tchap
+ * et Element : un motif facultatif, et une confirmation qui dit qui reçoit le signalement.
+ */
+export function ReportMessageDialog() {
+  const target = useStore((s) => s.reporting);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+  if (!target) return null;
+
+  const report = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const failure = await confirmReport(reason);
+    setBusy(false);
+    if (failure) setError(failure);
+  };
+
+  return (
+    <Overlay label="Signaler le message" top={56}>
+      <form
+        className="dialog dialog-confirm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void report();
+        }}
+      >
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2>{sentence`Signaler le message de ${target.senderName} ?`}</h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            Le signalement part à l’équipe de modération de Tchap, avec votre motif.{" "}
+            {target.encrypted
+              ? "Ce canal est chiffré : elle ne peut pas lire le message. Dites dans le motif ce qu’il contient."
+              : "Elle pourra lire le message."}{" "}
+            {sentence`${target.senderName} n’en est pas prévenu ·e.`}
+          </p>
+          <blockquote className="confirm-quote">
+            <Avatar id={target.sender} name={target.senderName} size={24} avatar={target.senderAvatar} />
+            <div className="confirm-quote-body">
+              <div className="confirm-quote-meta">
+                <strong>{target.senderName}</strong>
+                <MessageTime ts={target.ts} />
+              </div>
+              <div className="confirm-quote-text">{quotePreview(target.body)}</div>
+            </div>
+          </blockquote>
+          <div>
+            <label htmlFor={`${id}-motif`} className="label">
+              Motif <small>(facultatif)</small>
+            </label>
+            <textarea
+              id={`${id}-motif`}
+              className="field field-area"
+              rows={3}
+              value={reason}
+              maxLength={1000}
+              autoFocus
+              aria-describedby={`${id}-text`}
+              placeholder="ex. : hameçonnage, propos injurieux"
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </div>
+          {error && (
+            <div className="row-error" role="alert">
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="submit" className="btn btn-danger" disabled={busy}>
+            {busy ? "Envoi…" : "Signaler"}
+          </button>
+        </div>
+      </form>
     </Overlay>
   );
 }
