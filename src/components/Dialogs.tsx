@@ -65,7 +65,6 @@ import {
   setUnreadFirst,
   startDoNotDisturb,
   setSendTyping,
-  setTestVersions,
   setNotifyMode,
   setRoomMentionIgnored,
   setPinned,
@@ -2255,10 +2254,9 @@ function updateLine(update: UpdateStatus): string {
   }
 }
 
-/** Bureau : la mise à jour de l’app et le canal des versions de test (#10). */
+/** Bureau : la mise à jour de l’app (#10). */
 function AboutUpdates() {
   const update = useStore((s) => s.update);
-  const testVersions = useStore((s) => s.testVersions);
   const canInstall = update.kind === "available" || (update.kind === "failed" && update.version !== null);
   return (
     <div className="about-updates">
@@ -2283,16 +2281,6 @@ function AboutUpdates() {
           Rechercher une mise à jour
         </button>
       )}
-      <label className={`choice${testVersions ? " on" : ""}`}>
-        <input type="checkbox" checked={testVersions} onChange={(e) => setTestVersions(e.target.checked)} />
-        <span>
-          <span className="choice-title">Recevoir les versions de test</span>
-          <span className="choice-desc">
-            Alpaga propose aussi les pré-versions, avant leur publication aux agents. Elles peuvent contenir des
-            défauts.
-          </span>
-        </span>
-      </label>
     </div>
   );
 }

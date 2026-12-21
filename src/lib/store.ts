@@ -378,11 +378,6 @@ export interface State {
   removedPreviews: Record<string, PagePreview>;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
-  /**
-   * « Recevoir les versions de test » (#10) : les pré-versions sont proposées aussi. Activé par
-   * défaut tant qu’aucune version n’est publiée aux agents.
-   */
-  testVersions: boolean;
   /** Mise à jour de l’app de bureau (#10). */
   update: UpdateStatus;
   /** Version dont l’avis a été fermé (« Plus tard ») : il revient au prochain lancement. */
@@ -413,7 +408,6 @@ const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
-const TEST_VERSIONS_KEY = "alpaga.testVersions";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -576,7 +570,6 @@ let state: State = {
   composerPreviews: {},
   removedPreviews: {},
   threadsRead: {},
-  testVersions: load<boolean>(TEST_VERSIONS_KEY, true) !== false,
   update: { kind: "idle" },
   updateDismissed: null,
 };
@@ -814,7 +807,7 @@ export async function checkForUpdate(asked = false) {
   if (state.update.kind === "installing" || state.update.kind === "checking") return;
   if (asked) setState({ update: { kind: "checking" } });
   try {
-    const found = await updateCheck(state.testVersions);
+    const found = await updateCheck(false);
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
     setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
@@ -824,13 +817,6 @@ export async function checkForUpdate(asked = false) {
 }
 
 const installing = () => state.update.kind === "installing";
-
-/** « Recevoir les versions de test » : le canal change, et la recherche repart. */
-export function setTestVersions(testVersions: boolean) {
-  setState({ testVersions });
-  persist(TEST_VERSIONS_KEY, testVersions);
-  void checkForUpdate();
-}
 
 /** « Plus tard » : l’avis de cette version se ferme jusqu’au prochain lancement. */
 export function dismissUpdate() {
