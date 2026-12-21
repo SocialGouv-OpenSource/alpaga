@@ -18,7 +18,7 @@
 #   Avec « essai-publication », un essai de publication, sans rien construire ni publier.
 #   Règle de l'équipe (#367) : un build d'essai seulement pour une PR qui change le job
 #   concerné. Pour macos, ios et toutes : le matin, avant 14 h UTC. L'après-midi, GitHub
-#   manque de Mac arm64, et un build macos en occupe un 45 à 54 minutes.
+#   manque de Mac arm64 ; seul l'assemblage du Mac (« macos ») tourne sur un Mac Intel (#775).
 # - le lundi et le jeudi matin, sur main : seulement le moteur du Mac, pour réchauffer le cache de
 #   Rust que les versions relisent (#690).
 # Ni les PR ni les envois sur main ne lancent ce workflow.
@@ -136,6 +136,9 @@ jobs:
   # un lien LTO d'une quinzaine de minutes). « macos » assemble ensuite les deux binaires. Le cache
   # de Rust n'est enregistré que par main (le lancement du lundi et du jeudi, ou à la demande) :
   # un tag ne relit que celui de main, et ne laisse plus 1 Go de cache par version.
+  # Sur un Mac arm64, malgré leur manque l'après-midi (#775) : mesuré le 21/12, un Mac Intel met
+  # 47 min à froid pour x86_64, dont 27 min pour le seul lien LTO, contre 17 min en tout sur arm64
+  # avec le cache. Ce serait plus de 10 min de plus à chaque version.
   macos-binaire:
     name: macos-binaire (${{ matrix.cible }})
     if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' || github.event_name == 'schedule' }}
@@ -183,7 +186,9 @@ jobs:
 
   macos:
     if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' }}
-    runs-on: macos-latest
+    # Mac Intel (#775) : lipo, paquets et notarisation ne compilent rien, et ce réservoir sert sans
+    # attendre l'après-midi (à la 0.4.11, ce job d'une minute a attendu 25 min un Mac arm64).
+    runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
     # Les secrets de signature ne servent qu'aux tags (README, « Publier une version »).
