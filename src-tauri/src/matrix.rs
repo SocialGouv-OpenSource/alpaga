@@ -3860,13 +3860,30 @@ async fn first_sync(sync: &SyncService) -> bool {
 
 /// Contenu de la règle d'accès Tchap d'un salon (`im.vector.room.access_rules`).
 async fn access_rules_content(client: &Client, room_id: &RoomId) -> Option<serde_json::Value> {
+    access_rules_state(client, room_id).await.ok().flatten()
+}
+
+/// La même, en distinguant le salon qui n'a pas cet événement (`Ok(None)` : le
+/// serveur Matrix répond `M_NOT_FOUND`, une réponse ordinaire) de la lecture
+/// qui échoue (#735). Un 404 qui n'est pas du Matrix, comme la page d'un
+/// pare-feu, est un échec : le garder ferait passer le salon pour « sans
+/// règle », pour toujours.
+async fn access_rules_state(
+    client: &Client,
+    room_id: &RoomId,
+) -> std::result::Result<Option<serde_json::Value>, matrix_sdk::HttpError> {
     let request = get_state_event_for_key::v3::Request::new(
         room_id.to_owned(),
         StateEventType::from(ACCESS_RULES_EVENT),
         String::new(),
     );
-    let response = client.send(request).await.ok()?;
-    serde_json::from_str(response.event_or_content.get()).ok()
+    match client.send(request).await {
+        Ok(response) => Ok(serde_json::from_str(response.event_or_content.get()).ok()),
+        Err(e) if matches!(e.client_api_error_kind(), Some(matrix_sdk::ruma::api::error::ErrorKind::NotFound)) => {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Appel au serveur d'identité de Tchap (API v2), avec le client HTTP du SDK.
