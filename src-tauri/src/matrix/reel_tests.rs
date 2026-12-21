@@ -417,10 +417,18 @@ async fn reel_regle_d_acces_posee_puis_absente() {
         external: true,
     };
     let ouvert = bench.service.create_channel(canal).await.expect("canal créé par le moteur");
-    salons_quand(&bench, "canal ouvert aux externes, d'après sa règle d'accès", |salons| {
-        channel(salons, &ouvert).is_some_and(|c| c["external"] == true)
-    })
-    .await;
+    // La règle se lit sur le serveur, puis l'interface en est prévenue (`room-meta`) : la
+    // liste des salons, elle, ne la porte qu'à son prochain calcul.
+    bench
+        .until_emitted(|| {
+            let metas = bench.emitted("room-meta");
+            if metas.iter().any(|meta| meta["roomId"] == ouvert.as_str() && meta["external"] == true) {
+                Ok(())
+            } else {
+                Err(format!("règle du canal ouvert aux externes jamais lue : {metas:?}"))
+            }
+        })
+        .await;
 
     // Absente : un salon créé par bob, qui n'écrit pas de règle d'accès.
     let mut demande = NewRoom::new();
@@ -444,8 +452,4 @@ async fn reel_regle_d_acces_posee_puis_absente() {
         assert!(Instant::now() < limite, "règles gardées : {gardees:?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    assert!(
-        channel(&serde_json::to_value(bench.service.rooms_snapshot()).unwrap(), &id)
-            .is_some_and(|c| c["external"].is_null())
-    );
 }
