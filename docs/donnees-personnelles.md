@@ -21,7 +21,7 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 | Apple (APNs, iPhone) | Jeton de l’iPhone, identifiants du salon et du message, nombre de non-lus, texte fixe « Nouveau message » | Selon Apple |
 | Google (FCM) | Rien : Alpaga n’a pas de push sur Android | — |
 | Site d’un lien que l’agent écrit (aperçus de liens, #16) | Adresse IP du poste, heure, adresse de la page et, à l’envoi, de son image. Ni cookie, ni page d’origine, ni compte Tchap | Selon le site |
-| GitHub (ordinateur, #10) | Adresse IP du poste et heure, à chaque recherche de mise à jour (au lancement, puis toutes les 6 heures). Avec les versions de test, la version d’Alpaga. Au téléchargement d’une mise à jour, le système, que dit l’archive demandée | Selon GitHub |
+| GitHub (ordinateur, #10) | Adresse IP du poste et heure, à chaque recherche de mise à jour (au lancement, puis toutes les 6 heures). Au téléchargement d’une mise à jour, le système, que dit l’archive demandée | Selon GitHub |
 
 ## Sur l’appareil
 
@@ -117,7 +117,7 @@ L’abonnement demande au serveur le format `event_id_only`. Le serveur n’envo
   - Le titre, la description et l’image partent avec le message, chiffrés dans un salon chiffré. Les destinataires voient l’aperçu sans contacter le site.
   - Le réglage « Aperçus de liens », dans la fenêtre Apparence, les coupe : Alpaga ne lit alors aucune page.
   - Un lien ne s’ouvre dans le navigateur que si l’agent clique. Les liens de La Suite numérique sont reconnus à leur adresse, sans appel au service.
-- **Une recherche de mise à jour, sans donnée de compte (#10).** Sur ordinateur, Alpaga demande à GitHub, au lancement puis toutes les 6 heures, s’il existe une version plus récente. GitHub voit l’adresse IP du poste et l’heure, jamais le compte Tchap. Avec « Recevoir les versions de test », Alpaga lit aussi la liste des versions par l’API de GitHub, en donnant sa version. Au téléchargement d’une mise à jour, l’archive demandée dit le système. La nouvelle version ne s’installe que sur un clic de l’agent. Le téléphone ne cherche rien : il se met à jour par sa boutique.
+- **Une recherche de mise à jour, sans donnée de compte (#10).** Sur ordinateur, Alpaga demande à GitHub, au lancement puis toutes les 6 heures, s’il existe une version plus récente. GitHub voit l’adresse IP du poste et l’heure, jamais le compte Tchap. Au téléchargement d’une mise à jour, l’archive demandée dit le système. La nouvelle version ne s’installe que sur un clic de l’agent. Le téléphone ne cherche rien : il se met à jour par sa boutique.
 - **Une exception** : le logo de Tchap est chargé depuis `www.tchap.gouv.fr` quand l’agent ouvre l’aperçu de sa signature mail. Ce site voit alors l’adresse IP du poste et l’heure.
 
 ## Limites connues
