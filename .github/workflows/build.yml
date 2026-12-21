@@ -422,13 +422,23 @@ jobs:
       - name: Vérifier les paquets
         run: outils/verifier-linux.sh src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/appimage/*.AppImage
 
-  # Essai de démarrage de l'AppImage sous xvfb (#525, #501) : elle démarre, et « Se connecter »
-  # demande d'ouvrir un navigateur (faux xdg-open). Informatif pour l'instant : il ne bloque pas
-  # la publication tant qu'on ne sait pas s'il est stable.
+  # Essai de démarrage sous xvfb (#525, #501) : l'app démarre, « Se connecter » demande d'ouvrir un
+  # navigateur (faux xdg-open), puis le retour de la connexion arrive : xdg-mime désigne Alpaga et
+  # le vrai xdg-open envoie le lien à l'app ouverte. L'AppImage sous Ubuntu 22.04 et 24.04, et le
+  # .deb installé par apt sous 24.04. Informatif pour l'instant : il ne bloque pas la publication
+  # tant qu'on ne sait pas s'il est stable.
   demarrage-linux:
+    name: Démarrage Linux (${{ matrix.forme }}, ${{ matrix.systeme }})
     if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'linux' || inputs.plateforme == 'toutes' }}
     needs: linux
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { systeme: ubuntu-22.04, forme: AppImage, motif: "*.AppImage" }
+          - { systeme: ubuntu-24.04, forme: AppImage, motif: "*.AppImage" }
+          - { systeme: ubuntu-24.04, forme: deb, motif: "*.deb" }
+    runs-on: ${{ matrix.systeme }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 15
@@ -442,16 +452,24 @@ jobs:
           name: alpaga-linux
           path: artefact
 
+      # L'AppImage embarque ses bibliothèques, mais l'essai garde la liste de Tauri. Le .deb, lui,
+      # tire les siennes : seuls les outils de l'essai s'installent avant.
       - name: Bibliothèques d'exécution et outils d'essai
-        run: outils/bibliotheques-tauri.sh xvfb xdotool imagemagick dbus-x11
+        if: matrix.forme == 'AppImage'
+        run: outils/bibliotheques-tauri.sh xvfb xdotool imagemagick dbus-x11 xdg-utils desktop-file-utils
+      - name: Outils d'essai
+        if: matrix.forme == 'deb'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick dbus-x11 xdg-utils desktop-file-utils
 
-      - name: Démarrer l'AppImage et cliquer « Se connecter »
-        run: outils/essai-demarrage-linux.sh "$(find artefact -name '*.AppImage' | head -1)" resultat
+      - name: Démarrer, « Se connecter », puis le retour de la connexion
+        env:
+          MOTIF: ${{ matrix.motif }}
+        run: outils/essai-demarrage-linux.sh "$(find artefact -name "$MOTIF" | head -1)" resultat
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: demarrage-linux
+          name: demarrage-linux-${{ matrix.forme }}-${{ matrix.systeme }}
           path: resultat
           if-no-files-found: ignore
 
