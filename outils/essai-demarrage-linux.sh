@@ -233,6 +233,7 @@ done
 # la seconde moitié doit modifier une ligne où le texte indicatif a déjà disparu.
 xdotool type --delay 65 "Alpaga essai "
 premier=""
+pixels1=""
 for _ in $(seq 1 20); do
   capture saisie-1
   convert "$SORTIE/saisie-1.png" -crop "$cadre" +repage "$SORTIE/saisie-1-crop.png"
@@ -241,12 +242,15 @@ for _ in $(seq 1 20); do
   convert "$SORTIE/saisie-2.png" -crop "$cadre" +repage "$SORTIE/saisie-2-crop.png"
   ecart=$(compare -metric AE "$SORTIE/saisie-1-crop.png" "$SORTIE/saisie-2-crop.png" null: 2>&1 || true)
   ecart=${ecart%% *}
-  if [[ "$ecart" =~ ^[0-9]+$ ]] && [ "$ecart" -le 20 ]; then
+  pixels1=$(compare -metric AE "$SORTIE/saisie-stable-2-crop.png" "$SORTIE/saisie-2-crop.png" null: 2>&1 || true)
+  pixels1=${pixels1%% *}
+  if [[ "$ecart" =~ ^[0-9]+$ ]] && [ "$ecart" -le 20 ] &&
+    [[ "$pixels1" =~ ^[0-9]+$ ]] && [ "$pixels1" -gt 200 ]; then
     premier=oui
     break
   fi
 done
-[ -n "$premier" ] || echec "la première moitié de la saisie ne se stabilise pas"
+[ -n "$premier" ] || echec "la première moitié de la saisie ne s'affiche pas (pixels changés : ${pixels1:-inconnu})"
 xdotool type --delay 65 "de saisie"
 pixels=""
 for _ in $(seq 1 20); do
