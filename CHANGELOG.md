@@ -13,6 +13,13 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.12 — 21 décembre 2026
+
+- **Liste des salons.** Les salons qui ont des messages à lire passent tout en haut de la liste, au-dessus des Favoris. Pour revenir à l’ancien classement, décochez « Regrouper les non-lus en tête » dans les Préférences.
+- **Non lu.** « Marquer comme non lu » n’est plus annulé quand un message vient d’arriver dans le canal.
+- **Envoi.** Un message en cours d’envoi ne bouge plus : il reste simplement plus pâle jusqu’à ce qu’il soit parti.
+- **Dans le terminal (aperçu).** alpaga-tui s’installe en une ligne, sur Mac Apple Silicon et sous Linux : `curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/tui/installer.sh | sh`. La connexion revient d’elle-même dans le terminal, sans lien à copier.
+
 ## 0.4.11 — 21 décembre 2026
 
 - **Mac.** Alpaga s’ouvre de nouveau sur Mac. Depuis la 0.4.7, l’app installée ou mise à jour refusait de s’ouvrir (« L’application ne peut pas être ouverte »). Si c’est votre cas, réinstallez Alpaga depuis le site : la mise à jour automatique ne peut pas le faire à votre place.
