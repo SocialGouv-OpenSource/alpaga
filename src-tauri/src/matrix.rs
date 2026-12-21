@@ -3834,7 +3834,10 @@ async fn access_rules_content(client: &Client, room_id: &RoomId) -> Option<serde
 }
 
 /// La même, en distinguant le salon qui n'a pas cet événement (`Ok(None)` : le
-/// serveur répond 404, une réponse ordinaire) de la lecture qui échoue (#735).
+/// serveur Matrix répond `M_NOT_FOUND`, une réponse ordinaire) de la lecture
+/// qui échoue (#735). Un 404 qui n'est pas du Matrix, comme la page d'un
+/// pare-feu, est un échec : le garder ferait passer le salon pour « sans
+/// règle », pour toujours.
 async fn access_rules_state(
     client: &Client,
     room_id: &RoomId,
@@ -3846,7 +3849,9 @@ async fn access_rules_state(
     );
     match client.send(request).await {
         Ok(response) => Ok(serde_json::from_str(response.event_or_content.get()).ok()),
-        Err(e) if e.as_client_api_error().is_some_and(|api| api.status_code.as_u16() == 404) => Ok(None),
+        Err(e) if matches!(e.client_api_error_kind(), Some(matrix_sdk::ruma::api::error::ErrorKind::NotFound)) => {
+            Ok(None)
+        }
         Err(e) => Err(e),
     }
 }
