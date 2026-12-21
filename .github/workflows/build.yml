@@ -725,7 +725,81 @@ jobs:
           (umask 077 && printf '%s\n' "$APPLE_API_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_"$APPLE_API_KEY".p8)
           xcrun altool --upload-app --type ios --file "${ipas[0]}" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
 
-  # Sur un tag v*, une fois les builds Windows, Mac et Linux réussis : version en brouillon de ce
+  # Barrières avant la publication (#816, #817) : l'app publiée doit démarrer. De la 0.4.7 à la
+  # 0.4.10, l'app Mac ne s'ouvrait pas (#756), et Windows n'était essayé qu'après coup. Chaque
+  # version part en Latest : un échec ici empêche la publication.
+  # Mac : le .dmg et l'archive de la mise à jour automatique, lancés comme par l'agent, sur un Mac
+  # Intel (le binaire est universel ; ce réservoir sert sans attendre l'après-midi).
+  essai-mac:
+    name: Démarrage de l'app Mac
+    needs: macos
+    if: ${{ !cancelled() && needs.macos.result == 'success' }}
+    runs-on: macos-26-intel
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: alpaga-macos
+          path: artefact
+
+      # L'archive de la mise à jour n'existe que si le build avait la clé de signature (tag).
+      - name: Lancer l'app du .dmg et celle de la mise à jour
+        run: |
+          dmg=$(find artefact -name '*.dmg' | head -1)
+          maj=$(find artefact -name '*.app.tar.gz' | head -1)
+          outils/essai-demarrage-mac.sh resultat "$dmg" ${maj:+"$maj"}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: demarrage-mac
+          path: resultat
+          retention-days: 7
+
+  # Windows : installation silencieuse du setup NSIS (utilisateur courant), lancement, puis
+  # désinstallation.
+  essai-windows:
+    name: Démarrage de l'app Windows
+    needs: windows
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: alpaga-windows
+          path: artefact
+
+      - name: Installer, lancer, désinstaller
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem artefact -Recurse -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Aucun setup NSIS dans les artefacts." }
+          ./outils/essai-demarrage-windows.ps1 -Installateur $setup.FullName -Sortie resultat
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: demarrage-windows
+          path: resultat
+          retention-days: 7
+
+  # Sur un tag v*, une fois les builds Windows, Mac et Linux réussis, et leurs essais de démarrage
+  # (#816, #817) : version en brouillon de ce
   # dépôt, invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job
   # échoue, « Re-run failed jobs » ne relance que lui.
   # Windows, Mac et Linux sont indispensables. L'APK n'est joint que si le job « android » a
@@ -789,8 +863,8 @@ jobs:
           path: sortie/${{ matrix.nom }}
 
   publication:
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' }}
-    needs: [windows, macos, linux, android, tui]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.essai-mac.result == 'success' && needs.essai-windows.result == 'success' }}
+    needs: [windows, macos, linux, android, tui, essai-mac, essai-windows]
     runs-on: ubuntu-latest
     # Écrire dans les versions du dépôt : créer la pré-version et y déposer les installateurs. Les
     # artefacts de cette exécution se téléchargent sans ce droit.

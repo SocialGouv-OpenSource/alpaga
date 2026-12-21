@@ -1,0 +1,54 @@
+# TEMPORAIRE (#816, #817) : les essais de démarrage sur les artefacts de la 0.4.12. À retirer
+# avant la fusion.
+name: Essai de démarrage (temporaire)
+on:
+  push:
+    branches: [gary/devops-816-essais-demarrage]
+    paths: [".github/workflows/essai-demarrage-temporaire.yml", "outils/essai-demarrage-*"]
+permissions: {}
+jobs:
+  mac:
+    runs-on: macos-26-intel
+    permissions:
+      contents: read
+      actions: read # les artefacts du lancement de la 0.4.12
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 50834718988 -R "$GITHUB_REPOSITORY" -n alpaga-macos -D artefact
+          find artefact -type f
+          dmg=$(find artefact -name '*.dmg' | head -1)
+          maj=$(find artefact -name '*.app.tar.gz' | head -1)
+          outils/essai-demarrage-mac.sh resultat "$dmg" ${maj:+"$maj"}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: demarrage-mac
+          path: resultat
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 50834718988 -R "$env:GITHUB_REPOSITORY" -n alpaga-windows -D artefact
+          $setup = Get-ChildItem artefact -Recurse -Filter "*-setup.exe" | Select-Object -First 1
+          ./outils/essai-demarrage-windows.ps1 -Installateur $setup.FullName -Sortie resultat
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: demarrage-windows
+          path: resultat
