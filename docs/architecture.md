@@ -138,10 +138,10 @@ Pour plus de détails sur une version installée, il faut la quitter, puis la re
 
 Avant la publication d’une version, la CI vérifie que l’app s’ouvre (#816 sur Mac, #817 sous Windows), sans capture ni pilotage de fenêtre. Elle lance le binaire avec la variable d’environnement `ALPAGA_ESSAI_DEMARRAGE=<fichier>` :
 
-- l’app s’ouvre, fenêtre comprise, sans relire de session : ni trousseau, ni réseau, ni recherche de mise à jour, et sans passer la main à une instance déjà ouverte ;
+- l’app s’ouvre, fenêtre comprise, sans relire de session : ni trousseau, ni réseau, ni recherche de mise à jour. Elle ne passe pas la main à une instance déjà ouverte, ne redéclare pas le lien de connexion et n’écrit pas de journal dans ses dossiers ;
 - la page passe en mode démo, attend que la liste des canaux et la conversation soient affichées, puis le dit au moteur ;
-- le moteur écrit une ligne JSON dans le fichier, par exemple `{"pret":true,"version":"0.4.13","canaux":12,"messages":2,"ms":1840}`, et sort avec le code 0 ;
-- sans nouvelle de la page au bout de 60 s, il écrit `{"pret":false,"version":"…","raison":"…"}` et sort avec le code 1. Si le fichier ne peut pas s’écrire, le code est 2.
+- le moteur écrit une ligne JSON dans le fichier, par exemple `{"pret":true,"version":"0.4.13","fenetre":true,"canaux":12,"messages":2,"ms":1840}`, et sort avec le code 0 ;
+- sans nouvelle de la page au bout de 60 s, ou si la fenêtre n’est pas à l’écran, il écrit `{"pret":false,"version":"…","raison":"…"}` et sort avec le code 1. Si le fichier ne peut pas s’écrire, le code est 2.
 
 Un binaire qui ne se lance pas ne laisse pas de fichier. L’essai prouve que le binaire se lance, que la WebView charge l’interface embarquée et que la page et le moteur se parlent ; il ne prouve pas la connexion à Tchap. Le code est dans `src-tauri/src/essai_demarrage.rs` et `start()` de `src/lib/store.ts`.
 

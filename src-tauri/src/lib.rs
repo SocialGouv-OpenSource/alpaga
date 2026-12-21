@@ -111,7 +111,9 @@ fn startup_probe() -> bool {
 /// La page de l'essai de démarrage est prête : le résultat s'écrit, l'app se ferme.
 #[tauri::command]
 fn startup_probe_done(app: AppHandle, channels: u32, messages: u32) {
-    essai_demarrage::done(&app.package_info().version.to_string(), channels, messages);
+    // La fenêtre est-elle à l'écran ? Une page prête dans une fenêtre cachée n'est pas un démarrage réussi.
+    let window = app.get_webview_window("main").is_some_and(|window| window.is_visible().unwrap_or(false));
+    essai_demarrage::done(&app.package_info().version.to_string(), channels, messages, window);
 }
 
 #[tauri::command]
@@ -705,11 +707,14 @@ pub fn run() {
         .setup(move |app| {
             // Bureau : la sortie standard, et un fichier dans le dossier des
             // journaux de l'app, connu seulement ici (#345, `logs.rs`).
+            // Essai de démarrage (#816, #817) : rien dans les dossiers de l'app, ni journal
+            // ni ménage ; la sortie standard suffit.
+            let probing = essai_demarrage::marker().is_some();
             #[cfg(desktop)]
-            logs::init(filter, app.path().app_log_dir().ok());
+            logs::init(filter, if probing { None } else { app.path().app_log_dir().ok() });
             // Les installateurs des mises à jour précédentes, laissés dans le dossier temporaire (#747).
             #[cfg(desktop)]
-            {
+            if !probing {
                 let name = app.package_info().name.clone();
                 std::thread::spawn(move || updates::clear_leftovers(&name));
             }
@@ -739,8 +744,9 @@ pub fn run() {
             refresh::register(app.handle());
             // Les installateurs déclarent le lien ; on le redéclare au lancement
             // pour une app copiée à la main ou lancée en développement.
+            // Pas pendant l'essai de démarrage : il ne change rien aux réglages du système.
             #[cfg(any(windows, target_os = "linux"))]
-            if let Err(e) = app.deep_link().register_all() {
+            if !probing && let Err(e) = app.deep_link().register_all() {
                 tracing::warn!("déclaration du lien {}:// impossible : {e}", matrix::URL_SCHEME);
             }
             let links = service.clone();
@@ -753,7 +759,7 @@ pub fn run() {
             });
             // Essai de démarrage (#816, #817) : aucune session relue, ni trousseau ni
             // réseau ; la page passe en démo, et l'app se ferme d'elle-même.
-            if essai_demarrage::marker().is_some() {
+            if probing {
                 tracing::info!("essai de démarrage : mode démo, sans session");
                 essai_demarrage::watch(app.package_info().version.to_string());
                 return Ok(());

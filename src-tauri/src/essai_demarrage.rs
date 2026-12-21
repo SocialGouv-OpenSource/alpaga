@@ -9,11 +9,14 @@
 //! fichier et sort avec le code 0 :
 //!
 //! ```text
-//! {"pret":true,"version":"0.4.13","canaux":12,"messages":2,"ms":1840}
+//! {"pret":true,"version":"0.4.13","fenetre":true,"canaux":12,"messages":2,"ms":1840}
 //! ```
 //!
-//! Sans nouvelle de la page au bout de `WAIT`, il écrit `{"pret":false,…}` et
-//! sort avec le code 1. Un binaire qui ne se lance pas ne laisse pas de
+//! Sans nouvelle de la page au bout de `WAIT`, ou si la fenêtre n'est pas à
+//! l'écran, il écrit `{"pret":false,…}` et sort avec le code 1. Pendant
+//! l'essai, l'app n'écrit rien dans ses dossiers (pas de journal en fichier),
+//! ne redéclare pas le lien de connexion et ne charge pas le greffon
+//! d'instance unique. Un binaire qui ne se lance pas ne laisse pas de
 //! fichier, et son code de sortie n'est pas 0.
 //!
 //! Ce que l'essai prouve : le binaire se lance, la WebView charge l'interface
@@ -48,6 +51,7 @@ fn ready_line(version: &str, channels: u32, messages: u32, elapsed: Duration) ->
     json!({
         "pret": true,
         "version": version,
+        "fenetre": true,
         "canaux": channels,
         "messages": messages,
         "ms": u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
@@ -82,10 +86,13 @@ pub fn watch(version: String) {
 }
 
 /// La page est prête : la démo affiche `channels` canaux et `messages`
-/// messages. Sans effet hors de l'essai.
-pub fn done(version: &str, channels: u32, messages: u32) {
+/// messages ; `window` : la fenêtre est à l'écran. Sans effet hors de l'essai.
+pub fn done(version: &str, channels: u32, messages: u32, window: bool) {
     if marker().is_none() {
         return;
+    }
+    if !window {
+        finish(failed_line(version, "la page est prête, mais la fenêtre n'est pas à l'écran"), 1);
     }
     if channels == 0 || messages == 0 {
         finish(failed_line(version, "la démo s'est ouverte sans canal ou sans message"), 1);
@@ -104,7 +111,10 @@ mod tests {
     fn le_resultat_est_une_ligne_json() {
         let ready: Value =
             serde_json::from_str(&ready_line("0.4.13", 12, 2, Duration::from_millis(1840))).expect("JSON");
-        assert_eq!(ready, json!({ "pret": true, "version": "0.4.13", "canaux": 12, "messages": 2, "ms": 1840 }));
+        assert_eq!(
+            ready,
+            json!({ "pret": true, "version": "0.4.13", "fenetre": true, "canaux": 12, "messages": 2, "ms": 1840 })
+        );
         let failed: Value = serde_json::from_str(&failed_line("0.4.13", "la page n'a rien dit en 60 s")).expect("JSON");
         assert_eq!(failed, json!({ "pret": false, "version": "0.4.13", "raison": "la page n'a rien dit en 60 s" }));
         assert!(!ready_line("0.4.13", 1, 1, Duration::ZERO).contains('\n'));
@@ -115,6 +125,6 @@ mod tests {
         // Les essais tournent sans la variable : `done` rend la main, sans écrire ni quitter.
         assert!(std::env::var_os(VARIABLE).is_none(), "variable de l'essai présente dans les essais");
         assert!(marker().is_none());
-        done("0.4.13", 12, 2);
+        done("0.4.13", 12, 2, true);
     }
 }
