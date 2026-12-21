@@ -9,6 +9,8 @@
 //!   corrompraient.
 //! - Le navigateur s'ouvre par `open` (Mac) ou `xdg-open` (Linux). Sans lui, la
 //!   connexion attend quand même : l'écran donne le lien à copier.
+//! - Le serveur rend la connexion à une adresse locale, que la TUI écoute
+//!   (`liens::RetourLocal`, #762), et non au lien de l'app de bureau.
 
 use std::{
     path::{Path, PathBuf},
@@ -19,6 +21,8 @@ use std::{
 use alpaga_moteur::{Host, notifications::Unread, storage::StoredSession};
 use anyhow::{Context, Result, anyhow};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+use crate::liens::{DELAI_RETOUR, RetourLocal};
 
 /// Entrée du trousseau : le service de l'app, un compte à part.
 const SERVICE: &str = "fr.gouv.social.alpaga";
@@ -44,6 +48,9 @@ pub struct Hote {
     trousseau: Trousseau,
     /// Faux pour les essais : aucune page ne s'ouvre.
     navigateur: bool,
+    /// Où vont les retours de connexion reçus à l'adresse locale. Sans lui
+    /// (les essais), le serveur rend la connexion au lien de l'app.
+    retours: Mutex<Option<UnboundedSender<url::Url>>>,
 }
 
 impl Hote {
@@ -51,7 +58,7 @@ impl Hote {
     pub fn systeme() -> Result<(Self, UnboundedReceiver<Evenement>)> {
         let dossier = dossier_de_donnees()?;
         let (envoi, recus) = unbounded_channel();
-        Ok((Self { dossier, envoi, trousseau: Trousseau::Systeme, navigateur: true }, recus))
+        Ok((Self { dossier, envoi, trousseau: Trousseau::Systeme, navigateur: true, retours: Mutex::new(None) }, recus))
     }
 
     /// Pour les essais : un dossier donné, la session en mémoire, sans navigateur.
@@ -63,7 +70,16 @@ impl Hote {
 
     pub fn essai(dossier: PathBuf) -> (Self, UnboundedReceiver<Evenement>) {
         let (envoi, recus) = unbounded_channel();
-        (Self { dossier, envoi, trousseau: Trousseau::Memoire(Mutex::new(None)), navigateur: false }, recus)
+        let trousseau = Trousseau::Memoire(Mutex::new(None));
+        (Self { dossier, envoi, trousseau, navigateur: false, retours: Mutex::new(None) }, recus)
+    }
+
+    /// Les retours de connexion reçus à l'adresse locale, réécrits en lien
+    /// de l'app : à passer à `MatrixService::open_url`.
+    pub fn retours(&self) -> UnboundedReceiver<url::Url> {
+        let (envoi, recus) = unbounded_channel();
+        *self.retours.lock().unwrap() = Some(envoi);
+        recus
     }
 
     pub fn dossier(&self) -> &Path {
@@ -108,6 +124,28 @@ impl Host for Hote {
             return Err(anyhow!("pas de navigateur dans les essais"));
         }
         ouvrir(url)
+    }
+
+    fn sso_redirect(&self, state: &str) -> Result<String> {
+        let lien_de_l_app = || format!("{}://sso?state={state}", alpaga_moteur::matrix::URL_SCHEME);
+        let Some(envoi) = self.retours.lock().unwrap().clone() else { return Ok(lien_de_l_app()) };
+        let retour = match RetourLocal::ouvrir(state) {
+            Ok(retour) => retour,
+            Err(e) => {
+                tracing::warn!("pas d'adresse locale, retour par le lien de l'app : {e:#}");
+                return Ok(lien_de_l_app());
+            }
+        };
+        let adresse = retour.adresse()?;
+        tokio::spawn(async move {
+            match retour.attendre(DELAI_RETOUR).await {
+                Ok(lien) => {
+                    let _ = envoi.send(lien);
+                }
+                Err(e) => tracing::warn!("retour local de la connexion : {e:#}"),
+            }
+        });
+        Ok(adresse)
     }
 
     fn load_session(&self) -> Result<Option<StoredSession>> {

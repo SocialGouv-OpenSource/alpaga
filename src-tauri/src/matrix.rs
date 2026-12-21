@@ -656,7 +656,7 @@ impl MatrixService {
 
     async fn sso_login(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<()> {
         let state = storage::random_hex(16)?;
-        let redirect = format!("{URL_SCHEME}://sso?state={state}");
+        let redirect = self.app.sso_redirect(&state)?;
         let url =
             client.matrix_auth().get_sso_login_url(&redirect, None).await.context("adresse de la page de connexion")?;
         let (callback, received) = oneshot::channel();

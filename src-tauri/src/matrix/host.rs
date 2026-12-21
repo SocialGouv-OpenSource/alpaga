@@ -16,6 +16,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
+    matrix::URL_SCHEME,
     notifications::{Alerts, Unread},
     storage::{self, StoredSession},
 };
@@ -27,6 +28,13 @@ pub trait Host: Send + Sync {
     fn data_dir(&self) -> Result<PathBuf>;
     /// Ouvre une page dans le navigateur : la page de connexion du serveur.
     fn open_browser(&self, url: &str) -> Result<()>;
+    /// L'adresse où le navigateur rend la connexion, avec son code `state`.
+    /// Dans l'app, le lien `fr.gouv.social.alpaga://sso?…` (voir
+    /// [`URL_SCHEME`]) ; la TUI répond sur une adresse locale, puis passe la
+    /// réponse à `open_url` réécrite en ce lien (#762).
+    fn sso_redirect(&self, state: &str) -> Result<String> {
+        Ok(format!("{URL_SCHEME}://sso?state={state}"))
+    }
     /// Session enregistrée dans le trousseau.
     fn load_session(&self) -> Result<Option<StoredSession>>;
     fn save_session(&self, session: &StoredSession) -> Result<()>;
