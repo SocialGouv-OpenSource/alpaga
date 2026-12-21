@@ -15,7 +15,7 @@ test("le nombre d'épinglés ouvre leur liste, la plus récente d'abord ; un cli
 }) => {
   await ouvrirDemo(page, depart);
   await ouvrirMigration(page);
-  const bouton = page.getByRole("button", { name: "Messages épinglés : 2 messages épinglés" });
+  const bouton = page.getByRole("button", { name: "Messages épinglés : 2 messages épinglés" });
   await expect(bouton).toHaveAttribute("aria-pressed", "false");
   await bouton.click();
   await expect(bouton).toHaveAttribute("aria-pressed", "true");
@@ -41,5 +41,5 @@ test("« Messages épinglés » dans le menu du canal ; retirer un épinglé", a
   await expect(panneau.getByRole("listitem")).toHaveCount(2);
   await panneau.getByRole("button", { name: /^Retirer des épinglés le message de / }).first().click();
   await expect(panneau.getByRole("listitem")).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Messages épinglés : 1 message épinglé" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Messages épinglés : 1 message épinglé" })).toBeVisible();
 });

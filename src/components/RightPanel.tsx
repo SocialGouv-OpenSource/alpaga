@@ -908,7 +908,7 @@ function PinsPanel({ roomId }: { roomId: string }) {
             Aucun message épinglé dans ce canal.
             {pins.canPin &&
               (IS_MOBILE
-                ? " Appuyez longuement sur un message, puis « Épingler », pour le retrouver ici."
+                ? " Appuyez longuement sur un message, puis « Épingler », pour le retrouver ici."
                 : " Survolez un message et cliquez sur la punaise pour le retrouver ici.")}
           </EmptyState>
         )}

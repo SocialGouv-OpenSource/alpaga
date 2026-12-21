@@ -569,7 +569,7 @@ function PinsButton({ roomId }: { roomId: string }) {
       type="button"
       className={`head-members${open ? " on" : ""}`}
       aria-pressed={open}
-      aria-label={`Messages épinglés : ${label}`}
+      aria-label={`Messages épinglés : ${label}`}
       title={`${label} dans ce canal`}
       onClick={() => openPins(roomId)}
     >
