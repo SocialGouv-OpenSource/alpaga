@@ -694,8 +694,22 @@ fn init_android_tls() {
     }
 }
 
+/// Sous Linux, le rendu DMA-BUF de WebKitGTK fuit environ cinq descripteurs `sync_file` par
+/// caractère saisi sous X11 avec un pilote NVIDIA ; vers 190 caractères, le processus WebKit
+/// atteint sa limite de descripteurs et la fenêtre gèle (#759). Le couper avant la création de
+/// la fenêtre, pour l'AppImage comme pour le .deb.
+#[cfg(target_os = "linux")]
+fn desactiver_dmabuf_webkit() {
+    // SAFETY: appelée à l'entrée de `run`, avant la création des fils de Tauri et de WebKit.
+    unsafe {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    desactiver_dmabuf_webkit();
     // Origine des durées du démarrage, dans le journal (#703).
     matrix::startup::launched();
     // Essai de démarrage (#816, #817) : sa durée part d'ici.
