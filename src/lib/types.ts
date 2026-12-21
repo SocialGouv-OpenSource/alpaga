@@ -648,6 +648,8 @@ export interface Backend {
     /** Message cité (#603) : la réponse porte `m.in_reply_to`, comme dans Tchap. */
     replyTo?: string | null,
   ): Promise<void>;
+  /** « /me » (#742) : une action à la troisième personne (`m.emote`), en Markdown. */
+  sendEmote(roomId: string, threadRoot: string | null, body: string): Promise<void>;
   /** Aperçu d’un lien écrit dans la zone de saisie (#16) : la page lue par le moteur. */
   linkPreview(url: string): Promise<PagePreview | null>;
   toggleReaction(roomId: string, threadRoot: string | null, eventId: string, key: string): Promise<void>;
