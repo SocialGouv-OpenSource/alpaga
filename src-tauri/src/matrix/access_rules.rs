@@ -1,0 +1,165 @@
+//! Règles d'accès Tchap des salons (#485), gardées sur l'appareil (#703).
+//!
+//! La synchronisation glissante de l'app ne demande pas l'état
+//! `im.vector.room.access_rules` : sans copie locale, la règle de chaque salon
+//! se lit sur le serveur. Avant #703, à chaque lancement, une requête par
+//! salon, quatre à la fois, pendant la première synchronisation.
+//!
+//! Désormais, les règles lues sont gardées dans la base locale, chiffrées comme
+//! les messages enregistrés : elles s'affichent dès le lancement. Seuls les
+//! salons jamais lus le sont tout de suite. Les autres sont relus en fond, un à
+//! la fois et à petit rythme, une fois le démarrage passé : un changement fait
+//! pendant que l'app était fermée finit par s'afficher. Un changement reçu par
+//! la synchronisation, lui, s'affiche aussitôt : la copie locale de l'état
+//! l'emporte sur la règle gardée.
+
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
+
+use futures_util::{StreamExt, stream};
+use matrix_sdk::{Client, Room};
+
+use super::{Arc, MatrixService, local_access_rule};
+use crate::model::RoomMeta;
+
+/// Les règles lues, par salon : `Some(true)` si les externes sont admis.
+type Rules = HashMap<String, Option<bool>>;
+
+/// Les règles gardées, chiffrées, dans la base locale.
+const RULES_KEY: &[u8] = b"alpaga.access_rules";
+/// Avant la relecture en fond : le démarrage passe d'abord.
+const RECHECK_AFTER: Duration = Duration::from_secs(60);
+/// Entre deux salons relus en fond.
+const RECHECK_PAUSE: Duration = Duration::from_secs(2);
+
+impl MatrixService {
+    /// Règle d'accès de chaque salon rejoint, dès la première liste (#485) :
+    /// l'étiquette EXT s'affiche sans ouvrir le salon. Les règles gardées
+    /// d'abord, puis celles des salons jamais lus, puis la relecture en fond.
+    pub(super) async fn fetch_access_rules(self: Arc<Self>, client: Client) {
+        let kept = self.kept_access_rules().await;
+        if !kept.is_empty() {
+            {
+                let mut rules = self.access_rules.lock().unwrap();
+                for (room_id, rule) in &kept {
+                    rules.entry(room_id.clone()).or_insert(*rule);
+                }
+            }
+            // La liste se recalcule avec elles : la colonne EXT, sans attendre le réseau.
+            self.rooms_refresh.notify_one();
+        }
+        let recheck: Vec<Room> =
+            client.joined_rooms().into_iter().filter(|room| kept.contains_key(room.room_id().as_str())).collect();
+        // Désormais, les salons jamais lus le sont dès leur arrivée (#734).
+        *self.access_asked.lock().unwrap() = Some(HashSet::new());
+        self.clone().fetch_new_access_rules(client).await;
+        // La relecture en fond suit la session : elle s'arrête à sa fin.
+        if !recheck.is_empty()
+            && let Some(active) = self.active.lock().await.as_mut()
+        {
+            active.tasks.push(tauri::async_runtime::spawn(self.clone().recheck_access_rules(recheck)));
+        }
+    }
+
+    /// Règle des salons jamais lus : à la première liste, puis à l'arrivée de
+    /// chaque salon dans la liste (#734). Avant, seuls ceux de la première
+    /// liste étaient lus, et ceux arrivés ensuite attendaient d'être ouverts.
+    /// Chaque salon n'est demandé qu'une fois par session. Rien avant que les
+    /// règles gardées soient chargées : elles évitent la plupart des requêtes.
+    pub(super) async fn fetch_new_access_rules(self: Arc<Self>, client: Client) {
+        let rooms: Vec<Room> = {
+            let mut asked = self.access_asked.lock().unwrap();
+            let Some(asked) = asked.as_mut() else { return };
+            let known = self.access_rules.lock().unwrap();
+            client
+                .joined_rooms()
+                .into_iter()
+                .filter(|room| {
+                    let id = room.room_id().as_str();
+                    !known.contains_key(id) && asked.insert(id.to_owned())
+                })
+                .collect()
+        };
+        if rooms.is_empty() {
+            return;
+        }
+        stream::iter(rooms)
+            .for_each_concurrent(4, |room| {
+                let this = self.clone();
+                async move {
+                    if local_access_rule(&room).await.is_none() {
+                        this.fetch_access_rule(room).await;
+                    }
+                }
+            })
+            .await;
+        self.keep_access_rules().await;
+    }
+
+    /// Relit en fond les règles gardées, un salon à la fois. Seul un
+    /// changement est envoyé à l'interface.
+    async fn recheck_access_rules(self: Arc<Self>, rooms: Vec<Room>) {
+        tokio::time::sleep(RECHECK_AFTER).await;
+        let mut changed = false;
+        for room in rooms {
+            if local_access_rule(&room).await.is_none() {
+                let room_id = room.room_id().to_string();
+                let external = read_access_rule(&room).await;
+                let before = self.access_rules.lock().unwrap().insert(room_id.clone(), external);
+                if before != Some(external) {
+                    changed = true;
+                    let _ = self.app.emit("room-meta", RoomMeta { room_id, external });
+                }
+            }
+            tokio::time::sleep(RECHECK_PAUSE).await;
+        }
+        if changed {
+            self.keep_access_rules().await;
+        }
+    }
+
+    /// Lit la règle d'accès Tchap d'un salon (externes autorisés ou non).
+    pub(super) async fn fetch_access_rule(self: Arc<Self>, room: Room) {
+        let room_id = room.room_id().to_string();
+        let external = read_access_rule(&room).await;
+        self.access_rules.lock().unwrap().insert(room_id.clone(), external);
+        let _ = self.app.emit("room-meta", RoomMeta { room_id, external });
+    }
+
+    /// Les règles gardées dans la base locale ; aucune si elle est illisible.
+    pub(super) async fn kept_access_rules(&self) -> Rules {
+        let kept = match self.saved_store().await {
+            Ok(store) => store.read_value::<Rules>(RULES_KEY).await,
+            Err(e) => Err(e),
+        };
+        kept.unwrap_or_else(|e| {
+            tracing::warn!("règles d'accès gardées illisibles : {e:#}");
+            Rules::new()
+        })
+    }
+
+    /// Garde les règles lues dans la base locale.
+    async fn keep_access_rules(&self) {
+        let rules = self.access_rules.lock().unwrap().clone();
+        if rules.is_empty() {
+            return;
+        }
+        let kept = match self.saved_store().await {
+            Ok(store) => store.write_value(RULES_KEY, &rules).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = kept {
+            tracing::warn!("règles d'accès non gardées : {e:#}");
+        }
+    }
+}
+
+/// La règle d'un salon, lue sur le serveur : `None` sans règle, ou si la
+/// lecture échoue.
+async fn read_access_rule(room: &Room) -> Option<bool> {
+    super::access_rules_content(&room.client(), room.room_id())
+        .await
+        .and_then(|v| v.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"))
+}
