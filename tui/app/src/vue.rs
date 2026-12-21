@@ -116,6 +116,12 @@ fn fenetre(frame: &mut Frame, titre: &str, lignes: Vec<Line<'static>>, consigne:
     frame.render_widget(Paragraph::new(consigne).wrap(Wrap { trim: false }), touches);
 }
 
+/// Une consigne de touches dont chaque groupe (« Échap : annuler ») ne se
+/// coupe jamais en fin de ligne : ses espaces sont insécables (#769).
+fn groupes(touches: &[&str]) -> String {
+    touches.iter().map(|g| g.replace(' ', "\u{a0}")).collect::<Vec<_>>().join("   ")
+}
+
 /// Le nombre de lignes qu'occupe `ligne` repliée mot à mot à `largeur`.
 fn repliees(ligne: &Line, largeur: u16) -> u16 {
     let largeur = usize::from(largeur.max(1));
@@ -127,7 +133,9 @@ fn repliees(ligne: &Line, largeur: u16) -> u16 {
         if place <= largeur {
             courante = place;
         } else {
-            lignes += 1;
+            if courante > 0 {
+                lignes += 1;
+            }
             // Un mot plus large que la fenêtre est coupé.
             lignes += mot.saturating_sub(1) / largeur;
             courante = (mot.saturating_sub(1) % largeur) + 1;
@@ -160,7 +168,7 @@ fn fenetre_verification(frame: &mut Frame, etape: &Verification) {
     };
     let consigne = match etape {
         Verification::Emojis { .. } => {
-            Line::from("o : ils sont identiques   n : ils diffèrent   Échap : annuler".bold())
+            Line::from(groupes(&["o : ils sont identiques", "n : ils diffèrent", "Échap : annuler"]).bold())
         }
         Verification::Done | Verification::Cancelled { .. } => Line::from("Une touche pour continuer".dim()),
         _ => Line::from("Échap : annuler".dim()),
@@ -459,14 +467,16 @@ mod tests {
         let mut appli = Appli::new();
         let emojis = (0..7).map(|i| Emoji { index: i, symbol: "🐶".into(), description: "Dog".into() }).collect();
         appli.verification = Some(Verification::Emojis { emojis });
-        for (largeur, hauteur) in [(60, 24), (44, 24), (80, 16)] {
+        for (largeur, hauteur) in [(60, 24), (44, 24), (30, 24), (80, 16)] {
             let mut terminal = Terminal::new(TestBackend::new(largeur, hauteur)).unwrap();
             terminal.draw(|frame| dessiner(frame, &appli)).unwrap();
             let tampon = terminal.backend().buffer();
             let cases: Vec<&str> = tampon.content().iter().map(|case| case.symbol()).collect();
             let ecran = cases.chunks(usize::from(largeur)).map(|l| l.concat()).collect::<Vec<_>>().join("\n");
-            assert!(ecran.contains("o : ils sont"), "consigne absente en {largeur}×{hauteur} :\n{ecran}");
-            assert!(ecran.contains("Échap : annuler"), "consigne coupée en {largeur}×{hauteur} :\n{ecran}");
+            let ecran = ecran.replace('\u{a0}', " ");
+            for groupe in ["o : ils sont identiques", "n : ils diffèrent", "Échap : annuler"] {
+                assert!(ecran.contains(groupe), "« {groupe} » absent ou coupé en {largeur}×{hauteur} :\n{ecran}");
+            }
         }
     }
 
@@ -476,5 +486,10 @@ mod tests {
         assert_eq!(repliees(&Line::from("abc def"), 5), 2);
         assert_eq!(repliees(&Line::from(""), 5), 1);
         assert_eq!(repliees(&Line::from("abcdefghij"), 4), 3);
+        assert_eq!(repliees(&Line::from("ab abcdefghij"), 4), 4);
+        // Les groupes d'une consigne passent à la ligne d'un bloc.
+        let consigne = Line::from(groupes(&["o : ils sont identiques", "n : ils diffèrent", "Échap : annuler"]));
+        assert_eq!(repliees(&consigne, 54), 2);
+        assert_eq!(repliees(&consigne, 30), 3);
     }
 }
