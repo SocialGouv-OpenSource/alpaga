@@ -614,11 +614,51 @@ jobs:
             outils/verifier-apk.sh --debogage "$sortie/Alpaga-Android-debug.apk"
           fi
 
-  # Sur un tag : archive signée pour l'App Store, puis envoi sur TestFlight. Sur demande : build
-  # pour le simulateur, sans signature, zippé dans l'artefact alpaga-ios-simulateur, à installer
-  # avec `xcrun simctl install` (#445).
+  # Les six secrets de signature de l'iPhone sont-ils là ? Sur un tag seulement, sous Linux : sans
+  # eux, « ios » est sauté, et le résumé du lancement le dit (#746). L'iPhone se construit alors
+  # depuis le Mac (skill de l'équipe), et une version sans autre panne finit en vert. Ce job ne
+  # lit que la présence des secrets, jamais leur valeur, et ne sort qu'un oui ou un non.
+  ios-secrets:
+    name: Secrets de l'iPhone
+    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment: versions
+    timeout-minutes: 5
+    outputs:
+      presents: ${{ steps.verif.outputs.presents }}
+    steps:
+      - name: Vérifier les secrets de signature
+        id: verif
+        env:
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          manquants=""
+          for nom in IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION APPLE_API_KEY APPLE_API_ISSUER APPLE_API_PRIVATE_KEY; do
+            if [ -z "${!nom}" ]; then manquants="$manquants $nom"; fi
+          done
+          if [ -n "$manquants" ]; then
+            echo "presents=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::iPhone sauté : secrets absents :$manquants. Le build iPhone se fait depuis le Mac."
+            echo "**iPhone sauté** : secrets de signature absents de la CI ($manquants). Le build iPhone et TestFlight se font depuis le Mac (skill de l'équipe)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "presents=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Sur un tag : archive signée pour l'App Store, puis envoi sur TestFlight, si ses secrets sont
+  # là (« ios-secrets »). Sur demande : build pour le simulateur, sans signature, zippé dans
+  # l'artefact alpaga-ios-simulateur, à installer avec `xcrun simctl install` (#445).
   ios:
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'ios' || inputs.plateforme == 'toutes' }}
+    needs: ios-secrets
+    if: >-
+      ${{ !cancelled() && (needs.ios-secrets.outputs.presents == 'true' ||
+      (!(startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') &&
+      (inputs.plateforme == 'ios' || inputs.plateforme == 'toutes'))) }}
     runs-on: macos-latest
     permissions:
       contents: read # la copie du dépôt
@@ -641,26 +681,6 @@ jobs:
           version="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
           if [ "$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version de src-tauri/tauri.conf.json ($version)."
-            exit 1
-          fi
-
-      # Avant le build : sans eux, un tag échoue tout de suite.
-      - name: Vérifier les secrets de signature
-        if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') }}
-        env:
-          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
-        run: |
-          manquants=""
-          for nom in IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION APPLE_API_KEY APPLE_API_ISSUER APPLE_API_PRIVATE_KEY; do
-            if [ -z "${!nom}" ]; then manquants="$manquants $nom"; fi
-          done
-          if [ -n "$manquants" ]; then
-            echo "::error::Secrets absents :$manquants (README, « Publier une version »)."
             exit 1
           fi
 
