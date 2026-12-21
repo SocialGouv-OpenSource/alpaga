@@ -56,7 +56,11 @@ Xvfb :99 -screen 0 1280x900x24 >"$SORTIE/xvfb.log" 2>&1 &
 XVFB=$!
 sleep 2
 
-cleanup() { kill "$APP" "$XVFB" "${DBUS_SESSION_BUS_PID:-}" 2>/dev/null; wait 2>/dev/null; }
+cleanup() {
+  kill "$APP" "$XVFB" "${DBUS_SESSION_BUS_PID:-}" 2>/dev/null
+  [ -z "${APP_PID:-}" ] || kill "$APP_PID" 2>/dev/null
+  wait 2>/dev/null
+}
 trap cleanup EXIT
 capture() { import -window root "$SORTIE/$1.png" 2>/dev/null || true; }
 echec() { echo "ÉCHEC : $*"; capture echec; echo "--- fin du journal de l'app"; tail -n 40 "${JOURNAL:-$SORTIE/app.log}"; exit 1; }
@@ -82,6 +86,7 @@ for _ in $(seq 1 60); do
 done
 [ -n "$fenetre" ] || echec "aucune fenêtre « Alpaga » après 60 s"
 sleep 8 # l'interface se charge
+APP_PID=$(xdotool getwindowpid "$fenetre" 2>/dev/null || true)
 capture demarrage
 kill -0 "$APP" 2>/dev/null || echec "l'app s'est arrêtée après l'ouverture de la fenêtre"
 
@@ -158,7 +163,21 @@ kill -0 "$APP" 2>/dev/null || echec "l'app s'est arrêtée à la réception du l
 grep "lien de connexion ignoré" "$SORTIE/app.log" | head -1
 
 echo "6. La saisie dans le mode démo (#759)"
-kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null || true
+# L'AppImage lance l'app dans un processus fils de son runtime : tuer la fenêtre, pas seulement
+# le lanceur, et attendre qu'elle disparaisse avant de relancer.
+app_pid=$(xdotool getwindowpid "$fenetre" 2>/dev/null || true)
+kill "$APP" 2>/dev/null
+[ -z "$app_pid" ] || kill "$app_pid" 2>/dev/null
+wait "$APP" 2>/dev/null || true
+arret=""
+for _ in $(seq 1 20); do
+  if [ -z "$(xdotool search --onlyvisible --name "Connexion" 2>/dev/null || true)" ]; then
+    arret=oui
+    break
+  fi
+  sleep 0.5
+done
+[ -n "$arret" ] || echec "la première instance n'a pas quitté après son arrêt"
 HOME_DEMO=$(mktemp -d)
 JOURNAL="$SORTIE/app-demo.log"
 env -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE \
@@ -174,6 +193,7 @@ for _ in $(seq 1 60); do
 done
 [ -n "$fenetre" ] || echec "aucune fenêtre « Connexion » au second lancement"
 sleep 8
+APP_PID=$(xdotool getwindowpid "$fenetre" 2>/dev/null || true)
 xdotool windowfocus "$fenetre" 2>/dev/null || true
 # Le focus part du document : Tab passe la liste des serveurs, « Se connecter », puis
 # « Mode démo » (troisième arrêt).
@@ -192,7 +212,8 @@ eval "$(xdotool getwindowgeometry --shell "$fenetre")"
 # change encore pendant le chargement de l'historique, et la barre d'outils en dessous aussi.
 xdotool mousemove --window "$fenetre" $((WIDTH / 2)) $((HEIGHT - 90)) click 1
 xdotool mousemove --window "$fenetre" 5 5
-cadre="600x30+$((X + WIDTH / 4 + 20))+$((Y + HEIGHT - 105))"
+cadre="600x40+$((X + WIDTH / 4 + 20))+$((Y + HEIGHT - 110))"
+# Le curseur clignote dans la ligne : 20 pixels d'écart entre deux captures sont tolérés.
 stable=""
 for _ in $(seq 1 20); do
   capture saisie-stable-1
@@ -200,22 +221,46 @@ for _ in $(seq 1 20); do
   sleep 1
   capture saisie-stable-2
   convert "$SORTIE/saisie-stable-2.png" -crop "$cadre" +repage "$SORTIE/saisie-stable-2-crop.png"
-  if [ "$(compare -metric AE "$SORTIE/saisie-stable-1-crop.png" "$SORTIE/saisie-stable-2-crop.png" null: 2>&1 || true)" = "0" ]; then
+  ecart=$(compare -metric AE "$SORTIE/saisie-stable-1-crop.png" "$SORTIE/saisie-stable-2-crop.png" null: 2>&1 || true)
+  ecart=${ecart%% *}
+  if [[ "$ecart" =~ ^[0-9]+$ ]] && [ "$ecart" -le 20 ]; then
     stable=oui
     break
   fi
 done
 [ -n "$stable" ] || echec "la ligne de saisie ne se stabilise pas avant la frappe"
-convert "$SORTIE/saisie-stable-2.png" -crop "$cadre" +repage "$SORTIE/saisie-avant-crop.png"
-xdotool type --delay 65 "Alpaga essai de saisie"
+# Deux morceaux pour ne pas compter la disparition du texte indicatif comme une frappe :
+# la seconde moitié doit modifier une ligne où le texte indicatif a déjà disparu.
+xdotool type --delay 65 "Alpaga essai "
+premier=""
+for _ in $(seq 1 20); do
+  capture saisie-1
+  convert "$SORTIE/saisie-1.png" -crop "$cadre" +repage "$SORTIE/saisie-1-crop.png"
+  sleep 0.25
+  capture saisie-2
+  convert "$SORTIE/saisie-2.png" -crop "$cadre" +repage "$SORTIE/saisie-2-crop.png"
+  ecart=$(compare -metric AE "$SORTIE/saisie-1-crop.png" "$SORTIE/saisie-2-crop.png" null: 2>&1 || true)
+  ecart=${ecart%% *}
+  if [[ "$ecart" =~ ^[0-9]+$ ]] && [ "$ecart" -le 20 ]; then
+    premier=oui
+    break
+  fi
+done
+[ -n "$premier" ] || echec "la première moitié de la saisie ne se stabilise pas"
+xdotool type --delay 65 "de saisie"
 pixels=""
 for _ in $(seq 1 20); do
+  capture saisie-3
+  convert "$SORTIE/saisie-3.png" -crop "$cadre" +repage "$SORTIE/saisie-3-crop.png"
   sleep 0.25
-  capture saisie-apres
-  convert "$SORTIE/saisie-apres.png" -crop "$cadre" +repage "$SORTIE/saisie-apres-crop.png"
-  pixels=$(compare -metric AE "$SORTIE/saisie-avant-crop.png" "$SORTIE/saisie-apres-crop.png" null: 2>&1 || true)
+  capture saisie-4
+  convert "$SORTIE/saisie-4.png" -crop "$cadre" +repage "$SORTIE/saisie-4-crop.png"
+  ecart=$(compare -metric AE "$SORTIE/saisie-3-crop.png" "$SORTIE/saisie-4-crop.png" null: 2>&1 || true)
+  ecart=${ecart%% *}
+  pixels=$(compare -metric AE "$SORTIE/saisie-2-crop.png" "$SORTIE/saisie-4-crop.png" null: 2>&1 || true)
   pixels=${pixels%% *}
-  if [[ "$pixels" =~ ^[0-9]+$ ]] && [ "$pixels" -gt 200 ]; then
+  if [[ "$ecart" =~ ^[0-9]+$ ]] && [ "$ecart" -le 20 ] &&
+    [[ "$pixels" =~ ^[0-9]+$ ]] && [ "$pixels" -gt 200 ]; then
     break
   fi
 done
