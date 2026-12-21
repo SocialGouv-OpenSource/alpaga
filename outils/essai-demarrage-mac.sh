@@ -63,6 +63,29 @@ essayer() { # essayer <forme> <Alpaga.app copiée>
   kill "$pid"
   for _ in $(seq 1 10); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   kill -9 "$pid" 2>/dev/null || true
+
+  # Le mode d'essai de l'app (#836) : lancée en direct avec ALPAGA_ESSAI_DEMARRAGE, elle ouvre la
+  # démo, attend que canaux et messages soient affichés, écrit une ligne JSON et sort (0 si prête,
+  # 1 sinon, 2 si le fichier ne s'écrit pas). Exigé dès qu'un binaire connaît la variable.
+  if grep -aq ALPAGA_ESSAI_DEMARRAGE "$binaire"; then
+    local resultat="$SORTIE/$forme-essai.json" code="" version
+    version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
+    ALPAGA_ESSAI_DEMARRAGE="$resultat" "$binaire" >"$SORTIE/$forme-essai.log" 2>&1 &
+    local essai=$!
+    # 60 s dans l'app, plus une marge.
+    for _ in $(seq 1 90); do kill -0 "$essai" 2>/dev/null || break; sleep 1; done
+    if kill -0 "$essai" 2>/dev/null; then
+      kill -9 "$essai"
+      echo "ÉCHEC ($forme) : le mode d'essai n'a pas fini en 90 s"; tail -n 40 "$SORTIE/$forme-essai.log"; return 1
+    fi
+    wait "$essai"; code=$?
+    echo "Mode d'essai : code $code, $(cat "$resultat" 2>/dev/null || echo 'aucun fichier')"
+    if [ "$code" -ne 0 ] || ! jq -e --arg v "$version" '.pret == true and .version == $v and .canaux > 0 and .messages > 0' "$resultat" >/dev/null 2>&1; then
+      echo "ÉCHEC ($forme) : la démo ne s'est pas affichée (version attendue : $version)"; tail -n 40 "$SORTIE/$forme-essai.log"; return 1
+    fi
+  else
+    echo "Ce binaire n'a pas le mode d'essai (#836) : fenêtre seulement."
+  fi
   echo "OK ($forme)"
 }
 
