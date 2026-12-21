@@ -214,10 +214,11 @@ retirer() {
     sudo launchctl bootout system "$p" 2>/dev/null || true
     sudo rm -f "$p"
   done
-  for ici in "$DOSSIER"/runner-*; do
-    [ -d "$ici" ] || continue
-    sudo -u "$COMPTE" bash -c "cd '$ici' && ./config.sh remove --token '$(jeton remove)'" || true
-  done
+  # Désenregistrés par l'API de GitHub : le dossier du runner est à root, et config.sh remove ne
+  # peut plus y effacer ses identifiants (il le fait avant de les retirer du serveur).
+  hote=$(scutil --get LocalHostName)
+  gh api "repos/$DEPOT/actions/runners" -q ".runners[] | select(.name | startswith(\"$hote-\")) | .id" |
+    while read -r id; do gh api -X DELETE "repos/$DEPOT/actions/runners/$id" && echo "Runner $id désenregistré."; done
   launchctl bootout "gui/$(id -u)" "$SIGNAL_PLIST" 2>/dev/null || true
   rm -rf "$SIGNAL_PLIST" "$SIGNAL_DOSSIER"
   gh variable delete MAC_LOCAL -R "$DEPOT" 2>/dev/null || true
