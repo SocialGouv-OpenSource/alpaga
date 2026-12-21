@@ -71,9 +71,11 @@ if (Select-String -Path $exe -Pattern "ALPAGA_ESSAI_DEMARRAGE" -SimpleMatch -Qui
   Write-Host "=== Mode d'essai"
   $resultat = Join-Path $Sortie "essai.json"
   $env:ALPAGA_ESSAI_DEMARRAGE = $resultat
+  # Le stockage de la WebView dans un dossier jetable, pas dans celui de l'app.
+  $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path ([IO.Path]::GetTempPath()) "alpaga-essai-webview"
   $essai = Start-Process -FilePath $exe -PassThru `
     -RedirectStandardOutput (Join-Path $Sortie "essai.log") -RedirectStandardError (Join-Path $Sortie "essai-erreurs.log")
-  Remove-Item Env:ALPAGA_ESSAI_DEMARRAGE
+  Remove-Item Env:ALPAGA_ESSAI_DEMARRAGE, Env:WEBVIEW2_USER_DATA_FOLDER
   # 60 s dans l'app, plus une marge.
   if (-not $essai.WaitForExit(90000)) { Stop-Process -Id $essai.Id -Force; Echec "le mode d'essai n'a pas fini en 90 s" }
   $ligne = if (Test-Path $resultat) { Get-Content $resultat -Raw } else { "" }
