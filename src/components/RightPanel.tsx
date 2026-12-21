@@ -1,4 +1,5 @@
-// Panneau de droite : fil de discussion, recherche et mentions, messages enregistrés, membres.
+// Panneau de droite : fil de discussion, recherche et mentions, messages enregistrés, membres,
+// fichiers et messages épinglés d’un canal.
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDrawer } from "../lib/drawer";
@@ -10,12 +11,14 @@ import {
   channelTitle,
   closeRhs,
   getState,
+  goToMessage,
   loadFiles,
   loadMembers,
   openChannel,
   openModal,
   removeMember,
   setMemberRole,
+  setPinned,
   openThread,
   removeReminder,
   removeSaved,
@@ -53,6 +56,7 @@ const TITLES = {
   drafts: "Brouillons",
   reminders: "Rappels",
   files: "Fichiers",
+  pins: "Messages épinglés",
 } as const;
 
 /** Titre d'un panneau : son titre à l'écran, et celui de la fenêtre sur le téléphone. */
@@ -772,6 +776,7 @@ function panelKey(rhs: State["rhs"]): string | null {
   if (rhs.kind === "thread") return `thread:${rhs.rootId}`;
   if (rhs.kind === "members") return `members:${rhs.scope}`;
   if (rhs.kind === "files") return `files:${rhs.roomId}`;
+  if (rhs.kind === "pins") return `pins:${rhs.roomId}`;
   return rhs.kind;
 }
 
@@ -851,6 +856,67 @@ function FilesPanel({ roomId }: { roomId: string }) {
   );
 }
 
+/**
+ * Messages épinglés d’un canal (#780), comme dans Mattermost : tous, avec ou sans lien, les
+ * plus récents d’abord. Un clic mène au message ; qui peut épingler peut aussi les retirer.
+ */
+function PinsPanel({ roomId }: { roomId: string }) {
+  const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
+  const pins = useStore((s) => s.pins[roomId]);
+  const items = useMemo(() => [...(pins?.items ?? [])].sort((a, b) => b.ts - a.ts), [pins]);
+  const status = pins ? plural(items.length, "message épinglé", "messages épinglés") : "Chargement des messages épinglés…";
+  return (
+    <Panel title={TITLES.pins} sub={channel ? channelName(channel) : ""} status={status}>
+      <div className="rhs-list">
+        {items.length > 0 && (
+          <div role="list">
+            {items.map((m) => {
+              const eventId = m.eventId;
+              return (
+                <Result
+                  key={eventId ?? m.id}
+                  roomId={roomId}
+                  threadRoot={null}
+                  senderId={m.sender}
+                  senderName={m.senderName}
+                  senderAvatar={m.senderAvatar}
+                  ts={m.ts}
+                  body={m.body || m.attachment?.name || ""}
+                  onOpen={eventId ? () => void goToMessage(roomId, eventId) : undefined}
+                  extra={
+                    pins?.canPin &&
+                    eventId && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ position: "absolute", top: 8, right: 8 }}
+                        aria-label={`Retirer des épinglés le message de ${m.senderName}`}
+                        title="Retirer des épinglés"
+                        onClick={() => void setPinned(roomId, eventId, false)}
+                      >
+                        <IconClose size={14} />
+                      </button>
+                    )
+                  }
+                />
+              );
+            })}
+          </div>
+        )}
+        {pins && items.length === 0 && (
+          <EmptyState pose="cafe">
+            Aucun message épinglé dans ce canal.
+            {pins.canPin &&
+              (IS_MOBILE
+                ? " Appuyez longuement sur un message, puis « Épingler », pour le retrouver ici."
+                : " Survolez un message et cliquez sur la punaise pour le retrouver ici.")}
+          </EmptyState>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
 /** Un fichier du canal : son nom, sa taille, qui l’a envoyé et quand ; l’ouvrir ou le télécharger. */
 function FileRow({ m }: { m: Message }) {
   const a = m.attachment;
@@ -911,5 +977,7 @@ export function RightPanel() {
       return <MembersPanel key={rhs.scope} scope={rhs.scope} />;
     case "files":
       return <FilesPanel key={rhs.roomId} roomId={rhs.roomId} />;
+    case "pins":
+      return <PinsPanel key={rhs.roomId} roomId={rhs.roomId} />;
   }
 }
