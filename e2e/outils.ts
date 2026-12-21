@@ -51,6 +51,34 @@ export async function ouvrirDemo(page: Page, depart: string) {
 }
 
 /**
+ * Attend la fin des animations de la page : l'écran d'un canal qui glisse, une feuille qui
+ * monte. Avant un geste posé à une place mesurée : sous charge, une animation tarde à
+ * partir, Playwright croit sa cible arrêtée à sa place de départ, et le geste tombe à côté
+ * une fois l'écran arrivé (#727). Les animations sans fin (attente) ne comptent pas.
+ */
+export async function immobile(page: Page) {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+}
+
+/**
+ * Appui long, comme au doigt : la souris de Playwright se pose sur `cible`, une fois
+ * l'écran immobile (#727) et la cible bien sous elle (#446), et reste enfoncée. À
+ * l'appelant d'attendre la feuille, puis de lever le doigt par `page.mouse.up()`.
+ */
+export async function appuiLong(page: Page, cible: Locator, position?: { x: number; y: number }) {
+  await immobile(page);
+  await cible.hover({ position });
+  await page.mouse.down();
+}
+
+/**
  * Remet le focus avant le premier élément de la page : le premier contrôle, puis
  * `precedent`, qui sort de la page. La touche suivante repart du début, comme
  * pour une personne qui arrive en haut de la fenêtre.
