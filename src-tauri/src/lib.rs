@@ -10,6 +10,7 @@ mod appearance;
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
 mod browser;
+mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
 #[cfg(desktop)]
@@ -102,6 +103,21 @@ async fn verification_cancel(service: Service<'_>) -> Result<(), String> {
 /// « Quitter Alpaga », depuis le menu du compte ou Ctrl+Q (#557) : comme
 /// l'icône de la zone de notification. Le canal ouvert est lu en sortant
 /// (`RunEvent::Exit`).
+/// Essai de démarrage (#816, #817) : l'app est-elle lancée pour lui ? La page
+/// passe alors en mode démo (`essai_demarrage.rs`).
+#[tauri::command]
+fn startup_probe() -> bool {
+    essai_demarrage::marker().is_some()
+}
+
+/// La page de l'essai de démarrage est prête : le résultat s'écrit, l'app se ferme.
+#[tauri::command]
+fn startup_probe_done(app: AppHandle, channels: u32, messages: u32) {
+    // La fenêtre est-elle à l'écran ? Une page prête dans une fenêtre cachée n'est pas un démarrage réussi.
+    let window = app.get_webview_window("main").is_some_and(|window| window.is_visible().unwrap_or(false));
+    essai_demarrage::done(&app.package_info().version.to_string(), channels, messages, window);
+}
+
 #[tauri::command]
 fn quit(app: AppHandle) {
     app.exit(0);
@@ -682,6 +698,8 @@ fn init_android_tls() {
 pub fn run() {
     // Origine des durées du démarrage, dans le journal (#703).
     matrix::startup::launched();
+    // Essai de démarrage (#816, #817) : sa durée part d'ici.
+    essai_demarrage::marker();
     // Niveau par défaut des journaux, que la variable RUST_LOG remplace.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("alpaga_lib=info,matrix_sdk=warn"));
@@ -702,7 +720,11 @@ pub fn run() {
     // retour de connexion, est transmis à l'instance déjà ouverte.
     #[cfg(desktop)]
     {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show_main(app)));
+        // Pas pendant l'essai de démarrage (#816) : il ne doit jamais se terminer en
+        // ramenant devant une app déjà ouverte.
+        if essai_demarrage::marker().is_none() {
+            builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show_main(app)));
+        }
         // Mise à jour de l'app (#10), par le moteur seulement (`updates.rs`) :
         // aucune permission ne l'ouvre à l'interface.
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updates::Pending::default());
@@ -722,11 +744,14 @@ pub fn run() {
         .setup(move |app| {
             // Bureau : la sortie standard, et un fichier dans le dossier des
             // journaux de l'app, connu seulement ici (#345, `logs.rs`).
+            // Essai de démarrage (#816, #817) : rien dans les dossiers de l'app, ni journal
+            // ni ménage ; la sortie standard suffit.
+            let probing = essai_demarrage::marker().is_some();
             #[cfg(desktop)]
-            logs::init(filter, app.path().app_log_dir().ok());
+            logs::init(filter, if probing { None } else { app.path().app_log_dir().ok() });
             // Les installateurs des mises à jour précédentes, laissés dans le dossier temporaire (#747).
             #[cfg(desktop)]
-            {
+            if !probing {
                 let name = app.package_info().name.clone();
                 std::thread::spawn(move || updates::clear_leftovers(&name));
             }
@@ -756,8 +781,9 @@ pub fn run() {
             refresh::register(app.handle());
             // Les installateurs déclarent le lien ; on le redéclare au lancement
             // pour une app copiée à la main ou lancée en développement.
+            // Pas pendant l'essai de démarrage : il ne change rien aux réglages du système.
             #[cfg(any(windows, target_os = "linux"))]
-            if let Err(e) = app.deep_link().register_all() {
+            if !probing && let Err(e) = app.deep_link().register_all() {
                 tracing::warn!("déclaration du lien {}:// impossible : {e}", matrix::URL_SCHEME);
             }
             let links = service.clone();
@@ -768,6 +794,13 @@ pub fn run() {
                 }
                 show_main(&handle);
             });
+            // Essai de démarrage (#816, #817) : aucune session relue, ni trousseau ni
+            // réseau ; la page passe en démo, et l'app se ferme d'elle-même.
+            if probing {
+                tracing::info!("essai de démarrage : mode démo, sans session");
+                essai_demarrage::watch(app.package_info().version.to_string());
+                return Ok(());
+            }
             tauri::async_runtime::spawn(service.restore());
             Ok(())
         })
@@ -812,6 +845,8 @@ pub fn run() {
             logout,
             link_preview,
             quit,
+            startup_probe,
+            startup_probe_done,
             timeline_open,
             timeline_close,
             timeline_paginate,
