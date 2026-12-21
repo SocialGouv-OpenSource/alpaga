@@ -13,6 +13,10 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.13 — 22 décembre 2026
+
+- **Linux.** Alpaga ne gèle plus pendant la saisie sur les ordinateurs à carte graphique NVIDIA. La fenêtre se figeait après quelques phrases tapées, jusqu’au redémarrage de l’app.
+
 ## 0.4.12 — 21 décembre 2026
 
 - **Liste des salons.** Les salons qui ont des messages à lire passent tout en haut de la liste, au-dessus des Favoris. Pour revenir à l’ancien classement, décochez « Regrouper les non-lus en tête » dans les Préférences.
