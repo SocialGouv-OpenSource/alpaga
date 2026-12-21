@@ -127,6 +127,7 @@ mod host;
 mod http;
 #[cfg(test)]
 mod key_recovery_tests;
+mod keywords;
 #[cfg(test)]
 mod messages_tests;
 #[cfg(test)]

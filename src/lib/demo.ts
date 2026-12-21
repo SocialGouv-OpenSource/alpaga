@@ -609,6 +609,9 @@ export function createDemoBackend(): Backend {
   let saved: SavedMessage[] = [];
   const drafts = demoDrafts();
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true, badge: "all" };
+  /** Mots-clés de notification du compte de démo (#785). */
+  let keywords = ["astreinte", "séminaire"];
+  const sortedKeywords = () => [...keywords].sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
   // « Ne pas déranger » (#645), en mémoire.
   let quiet: DoNotDisturb | null = null;
   let reminders: Reminder[] = [];
@@ -1336,6 +1339,21 @@ export function createDemoBackend(): Backend {
     },
     setNotificationPrefs: async (prefs) => {
       notificationPrefs = { ...prefs };
+    },
+    notifyKeywords: async () => sortedKeywords(),
+    addNotifyKeyword: async (keyword) => {
+      // Les mêmes refus que le moteur (`keywords.rs`).
+      const word = keyword.trim().replace(/\s+/g, " ");
+      if (!word) throw new Error("Écrivez le mot à suivre.");
+      if ([...word].length > 60) throw new Error("Un mot-clé fait 60 caractères au plus.");
+      if (word.startsWith(".")) throw new Error("Un mot-clé ne commence pas par un point.");
+      if (/[/\\]/.test(word)) throw new Error("Un mot-clé ne contient pas de barre oblique.");
+      if (!keywords.includes(word)) keywords.push(word);
+      return sortedKeywords();
+    },
+    removeNotifyKeyword: async (keyword) => {
+      keywords = keywords.filter((k) => k !== keyword);
+      return sortedKeywords();
     },
     // La démo tourne dans un navigateur : pas de notification système.
     testNotification: async () => {},

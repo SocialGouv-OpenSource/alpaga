@@ -405,6 +405,22 @@ async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<Not
     service.set_notify_mode(room_id, mode).await.map_err(fail)
 }
 
+/// Mots-clés de notification du compte (#785).
+#[tauri::command]
+async fn notify_keywords(service: Service<'_>) -> Result<Vec<String>, String> {
+    service.notify_keywords().await.map_err(fail)
+}
+
+#[tauri::command]
+async fn add_notify_keyword(service: Service<'_>, keyword: String) -> Result<Vec<String>, String> {
+    service.add_notify_keyword(keyword).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn remove_notify_keyword(service: Service<'_>, keyword: String) -> Result<Vec<String>, String> {
+    service.remove_notify_keyword(keyword).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn set_room_mention_ignored(service: Service<'_>, room_id: String, ignored: bool) -> Result<(), String> {
     service.set_room_mention_ignored(room_id, ignored).await.map_err(fail)
@@ -792,6 +808,9 @@ pub fn run() {
             set_channel_section,
             set_notify_mode,
             set_room_mention_ignored,
+            notify_keywords,
+            add_notify_keyword,
+            remove_notify_keyword,
             members,
             search_people,
             person_email,

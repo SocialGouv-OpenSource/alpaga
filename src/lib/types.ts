@@ -744,6 +744,13 @@ export interface Backend {
   /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */
   setDoNotDisturb(quiet: DoNotDisturb | null): Promise<DoNotDisturb | null>;
   setNotificationPrefs(prefs: NotificationPrefs): Promise<void>;
+  /**
+   * Mots-clés de notification du compte (#785), par ordre alphabétique : des règles du compte,
+   * les mêmes que dans Tchap. Ajouter et retirer rendent la liste à jour.
+   */
+  notifyKeywords(): Promise<string[]>;
+  addNotifyKeyword(keyword: string): Promise<string[]>;
+  removeNotifyKeyword(keyword: string): Promise<string[]>;
   testNotification(): Promise<void>;
   account(): Promise<Account>;
   /** Photo déjà recadrée ; rend sa nouvelle adresse `mxc://`. */
