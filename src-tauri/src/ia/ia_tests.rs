@@ -384,3 +384,27 @@ fn le_flux_se_lit_quelle_que_soit_la_coupe() {
         assert_eq!(lus, attendu, "blocs de {taille} octets");
     }
 }
+
+/// Le vrai chemin de l'app, de bout en bout, contre le faux serveur de
+/// `outils/faux-serveur-ia.mjs` : fournisseur « local » de la liste fermée,
+/// vrai flux réseau. À lancer à la main, le faux serveur tournant :
+/// `cargo test --lib -- --ignored contre_le_faux_serveur_de_outils`.
+#[tokio::test]
+#[ignore = "demande « node outils/faux-serveur-ia.mjs » sur ce poste"]
+async fn contre_le_faux_serveur_de_outils() {
+    let session = demo();
+    let reglages = Reglages { active: true, fournisseur: "local".into(), modele: "simulation".into() };
+    let cles = FauxTrousseau::default();
+    let acces = Acces { essai: true, session: &session, reglages: &reglages, cles: &cles };
+    let (mut recu, mut morceaux) = (String::new(), 0);
+    resumer(&acces, "ia-14", |texte| {
+        recu.push_str(texte);
+        morceaux += 1;
+    })
+    .await
+    .unwrap();
+    assert!(recu.starts_with("[Simulation"), "{recu}");
+    assert!(recu.contains("Thomas G.") && recu.contains("Échéances"), "{recu}");
+    assert!(morceaux > 20, "réponse reçue en {morceaux} morceaux : pas au fil de l’eau");
+    assert_eq!(cles.lectures.load(Ordering::SeqCst), 0);
+}

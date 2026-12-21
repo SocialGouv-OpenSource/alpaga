@@ -19,8 +19,9 @@ const CONNEXION: Duration = Duration::from_secs(15);
 const TOTAL: Duration = Duration::from_secs(180);
 /// Silence toléré entre deux morceaux de la réponse.
 const SILENCE: Duration = Duration::from_secs(60);
-/// Longueur de la réponse demandée au modèle, en jetons.
-const JETONS: u32 = 900;
+/// Longueur de la réponse demandée au modèle, en jetons : de la marge pour
+/// un modèle qui raisonne avant d'écrire.
+const JETONS: u32 = 2000;
 
 /// Où part la demande. Construite par `ia.rs` à partir de la liste fermée des
 /// fournisseurs, jamais à partir d'une adresse venue de la page.
@@ -33,7 +34,14 @@ pub struct Destination {
 }
 
 fn client(https: bool) -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    let mut client = reqwest::Client::builder();
+    // Le faux serveur de ce poste (seule adresse sans TLS) : jamais par un
+    // proxy. Un vrai fournisseur garde le proxy du système, que le réseau du
+    // ministère peut exiger.
+    if !https {
+        client = client.no_proxy();
+    }
+    client
         // Une redirection renverrait le texte, et peut-être la clé, ailleurs.
         .redirect(redirect::Policy::none())
         .referer(false)
