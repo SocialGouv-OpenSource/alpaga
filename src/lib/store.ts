@@ -560,7 +560,8 @@ let state: State = {
   emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
   sendWithModifier: load<boolean>(SEND_WITH_MODIFIER_KEY, false) === true,
-  unreadFirst: load<boolean>(UNREAD_FIRST_KEY, false) === true,
+  // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
+  unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   unreadKept: null,
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
@@ -1181,6 +1182,8 @@ function markReadSoon(roomId: string, threadRoot: string | null = null) {
     key,
     window.setTimeout(() => {
       markTimers.delete(key);
+      // Marqué non lu entre-temps (#498, #741) : l'accusé prévu avant ne part plus.
+      if (!threadRoot && roomId === heldUnread) return;
       // Fil lu ici : sa pastille s'efface sans attendre la prochaine liste du serveur.
       if (threadRoot) setState((s) => ({ threadsRead: { ...s.threadsRead, [threadRoot]: Date.now() } }));
       void backend.markRead(roomId, threadRoot).catch(() => {});
