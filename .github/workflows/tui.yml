@@ -5,8 +5,11 @@
 #   correctif est presque toujours un `#[cfg(not(sans_tauri))]` (voir `src-tauri/src/moteur.rs`).
 # - Linux : ni GTK ni WebKit dans les dépendances ni dans le binaire, mêmes versions du moteur
 #   que l'app, format, compilation, clippy de la TUI et ses essais sur le faux serveur Matrix.
-# - macOS : sur main et à la demande seulement, comme les autres jobs Mac (5 places pour
-#   l'organisation, décision du 14/12). Mac Intel, comme eux (#367).
+# - macOS : chaque nuit et à la demande seulement. Plus à chaque poussée sur main : presque
+#   toutes touchent le moteur, et chaque fusion relançait ce job, qui tenait en permanence une
+#   des 5 places Mac de l'organisation sans jamais finir, aux dépens de la file de fusion.
+#   Mac Intel, comme les autres (#367). La nuit, il enregistre le cache de Rust que relit le
+#   build des versions.
 # - Sur main et à la demande, les binaires optimisés sont gardés 30 jours : artefacts
 #   alpaga-tui-linux, et alpaga-tui-macos pour les Mac Apple Silicon.
 # Dépôt public : aucun droit par défaut, lecture du dépôt seulement, jeton non gardé. Seul main
@@ -30,12 +33,16 @@ on:
       - "src-tauri/Cargo.lock"
       - ".github/workflows/tui.yml"
   workflow_dispatch:
+  # La TUI du Mac, chaque nuit sur main (3 h 41 UTC).
+  schedule:
+    - cron: "41 3 * * *"
 
 permissions: {}
 
-# Un nouveau commit sur une PR, ou sur main, remplace le lancement en cours.
+# Un nouveau commit sur une PR, ou sur main, remplace le lancement en cours. Le lancement de
+# nuit a son propre groupe : une poussée sur main ne l'annule pas.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: true
 
 env:
@@ -45,6 +52,8 @@ env:
 jobs:
   linux:
     name: TUI sous Linux
+    # La nuit, seul le Mac tourne.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -130,7 +139,7 @@ jobs:
 
   macos:
     name: TUI sur macOS
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
