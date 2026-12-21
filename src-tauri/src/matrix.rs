@@ -866,7 +866,11 @@ impl MatrixService {
         active.tasks.push(tauri::async_runtime::spawn(self.clone().reminders_task()));
         // Recherche (#672) : la remontée de l'historique pour l'index, au bureau.
         #[cfg(all(desktop, not(test)))]
-        active.tasks.push(tauri::async_runtime::spawn(search::backfill(self.clone(), active.client.clone())));
+        active.tasks.push(tauri::async_runtime::spawn(search::backfill(
+            self.clone(),
+            active.client.clone(),
+            active.sync.clone(),
+        )));
         Ok(())
     }
 
@@ -1627,13 +1631,8 @@ impl MatrixService {
     /// Mesures de la session (#703) : la première réponse du serveur, puis la
     /// mémoire, le nombre de salons et la taille des bases toutes les 30 min.
     async fn startup_task(self: Arc<Self>, sync: Arc<SyncService>, store_dir: PathBuf) {
-        let mut states = sync.room_list_service().state();
-        // L'état de la liste ne change qu'après une réponse du serveur.
-        while let Some(state) = states.next().await {
-            if !matches!(state, RoomListState::Init | RoomListState::Error { .. } | RoomListState::Terminated { .. }) {
-                startup::step("première synchronisation", "");
-                break;
-            }
+        if first_sync(&sync).await {
+            startup::step("première synchronisation", "");
         }
         loop {
             tokio::time::sleep(startup::REPORT_EVERY).await;
@@ -3826,6 +3825,25 @@ async fn local_access_rule(room: &Room) -> Option<Option<bool>> {
     }
     .ok()??;
     Some(content.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"))
+}
+
+/// Attend la première réponse du serveur à la synchronisation de la liste des
+/// salons ; faux si la synchronisation s'arrête avant.
+async fn first_sync(sync: &SyncService) -> bool {
+    let synced = |state: &RoomListState| {
+        !matches!(state, RoomListState::Init | RoomListState::Error { .. } | RoomListState::Terminated { .. })
+    };
+    let mut states = sync.room_list_service().state();
+    if synced(&states.get()) {
+        return true;
+    }
+    // L'état de la liste ne change qu'après une réponse du serveur.
+    while let Some(state) = states.next().await {
+        if synced(&state) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Contenu de la règle d'accès Tchap d'un salon (`im.vector.room.access_rules`).
