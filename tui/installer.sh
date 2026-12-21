@@ -33,6 +33,7 @@ if ! curl -fsSL "$adresse" -o "$temporaire" 2>/dev/null; then
     echo "Téléchargement impossible : $DEPOT/releases/latest/download/$fichier" >&2
     exit 1
   fi
+  echo "La dernière version n'a pas encore alpaga-tui : celui de la précédente est installé ($adresse)."
 fi
 chmod 755 "$temporaire"
 mv -f "$temporaire" "$dossier/alpaga-tui"
