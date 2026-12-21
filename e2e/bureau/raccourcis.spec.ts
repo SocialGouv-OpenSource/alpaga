@@ -55,12 +55,18 @@ test("⌘⇧L revient à la zone de saisie (#740)", async ({ page, depart }) => 
 
 test("« +:+1: » envoyé seul réagit au dernier message, sans l'envoyer (#740)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
-  const dernier = derniereLigne(page);
-  const avant = await page.getByRole("main").locator(".msg[data-id]").count();
+  // ouvrirDemo n'attend pas les messages : compter tout de suite donnait 0 quand WebKit ne les
+  // avait pas encore affichés (#786). On note le dernier message une fois affiché.
+  await expect(derniereLigne(page)).toBeVisible();
+  const id = (await derniereLigne(page).getAttribute("data-id")) ?? "";
+  expect(id).not.toBe("");
   await saisie(page).focus();
   await page.keyboard.type("+:+1:");
   await page.keyboard.press("Enter");
-  await expect(dernier.getByRole("button", { name: /^👍.*vous/ })).toBeVisible();
+  const reagi = page.getByRole("main").locator(`.msg[data-id="${id}"]`);
+  await expect(reagi.getByRole("button", { name: /^👍.*vous/ })).toBeVisible();
   await expect(saisie(page)).toHaveValue("");
-  await expect(page.getByRole("main").locator(".msg[data-id]")).toHaveCount(avant);
+  // Rien n'est parti : ce message est toujours le dernier, et aucun ne dit « +:+1: ».
+  await expect(derniereLigne(page)).toHaveAttribute("data-id", id);
+  await expect(page.getByRole("main").locator(".msg").filter({ hasText: "+:+1:" })).toHaveCount(0);
 });

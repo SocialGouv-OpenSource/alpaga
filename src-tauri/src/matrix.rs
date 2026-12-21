@@ -70,7 +70,8 @@ use matrix_sdk::{
                 join_rules::{AllowRule, JoinRule, RoomJoinRulesEventContent},
                 member::MembershipState,
                 message::{
-                    AddMentions, FormattedBody, MessageFormat, MessageType, ReplyWithinThread, RoomMessageEventContent,
+                    AddMentions, EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType,
+                    ReplyWithinThread, RoomMessageEventContent,
                 },
                 pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, UserPowerLevel},
@@ -2207,9 +2208,9 @@ impl MatrixService {
 
     pub async fn join(&self, room_id: String, via: Vec<String>) -> Result<()> {
         let client = self.client().await?;
-        let room_id = RoomId::parse(&room_id)?;
+        // Un identifiant (`!…`) ou une adresse (`#…`, /join #742).
+        let target = <&RoomOrAliasId>::try_from(room_id.as_str()).context("adresse de canal invalide")?;
         let servers: Vec<OwnedServerName> = via.iter().filter_map(|s| ServerName::parse(s).ok()).collect();
-        let target: &RoomOrAliasId = <&RoomOrAliasId>::from(&*room_id);
         client.join_room_by_id_or_alias(target, &servers).await.context("impossible de rejoindre ce canal")?;
         Ok(())
     }
@@ -3408,6 +3409,16 @@ impl MatrixService {
         };
         sending::wake(timeline.room());
         timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
+        Ok(())
+    }
+
+    /// « /me » (#742) : une action à la troisième personne (`m.emote`), comme
+    /// dans Element et Mattermost. En Markdown, sans mention ni aperçu.
+    pub async fn send_emote(self: Arc<Self>, room_id: String, thread_root: Option<String>, body: String) -> Result<()> {
+        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
+        let content = RoomMessageEventContent::new(MessageType::Emote(EmoteMessageEventContent::markdown(body)));
+        sending::wake(timeline.room());
+        timeline.send(content.into()).await.context("envoi du message")?;
         Ok(())
     }
 

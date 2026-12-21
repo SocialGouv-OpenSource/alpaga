@@ -3145,6 +3145,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [["↑", "↓"], "Passer d’un message à l’autre"],
       [["Tab"], "Entrer dans les actions du message"],
       [["Échap"], "Revenir à la zone de saisie"],
+      [[key("⌥ clic", "Alt clic")], "Sur un message : marquer comme non lu à partir de lui"],
     ],
   },
   {
