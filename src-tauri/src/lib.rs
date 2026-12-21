@@ -30,6 +30,8 @@ mod toast;
 #[cfg(test)]
 mod typographie_tests;
 mod updates;
+#[cfg(desktop)]
+mod window_state;
 
 use std::{sync::Arc, time::Duration};
 
@@ -583,7 +585,17 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             tracing::debug!("titre de la fenêtre inchangé : {e}");
         }
     });
-    builder.build()?;
+    // Bureau : créée cachée. Le greffon lui rend sa taille et sa place pendant
+    // `build` (#777, `window_state.rs`) ; elle s'affiche ensuite, sans passer
+    // d'abord par le centre de l'écran.
+    #[cfg(desktop)]
+    let builder = builder.visible(false);
+    let _window = builder.build()?;
+    #[cfg(desktop)]
+    {
+        _window.show()?;
+        let _ = _window.set_focus();
+    }
     Ok(())
 }
 
@@ -671,6 +683,8 @@ pub fn run() {
         // Mise à jour de l'app (#10), par le moteur seulement (`updates.rs`) :
         // aucune permission ne l'ouvre à l'interface.
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updates::Pending::default());
+        // La fenêtre rouvre à sa taille et à sa place (#777).
+        builder = builder.plugin(window_state::plugin());
     }
     // Mac : la barre des menus en français, et ses raccourcis (#636).
     #[cfg(target_os = "macos")]
@@ -741,6 +755,8 @@ pub fn run() {
                 && window.label() == "main"
             {
                 api.prevent_close();
+                #[cfg(desktop)]
+                window_state::save(window.app_handle());
                 let _ = window.hide();
                 window.state::<Arc<Alerts>>().closed_to_background();
                 advance_read_markers(window.app_handle());
