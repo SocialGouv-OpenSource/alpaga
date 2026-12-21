@@ -807,7 +807,10 @@ jobs:
   # alpaga-tui, Alpaga dans le terminal (tui/), joint aux versions pour s'installer en une ligne
   # par tui/installer.sh (#760). Linux x86-64 sous Ubuntu 22.04, comme l'AppImage (glibc) ; Mac
   # Apple Silicon compilé depuis un Mac Intel, un autre réservoir que les Mac arm64, qui manquent
-  # l'après-midi. Un échec ici ne bloque pas la version : elle part sans la TUI.
+  # l'après-midi. La publication ne l'attend pas : « publication-tui » joint ses binaires à la
+  # version déjà publiée. Un échec ici ne bloque pas la version : elle part sans la TUI.
+  # Le cache de Rust du Mac est celui de tui.yml sur main (même clé, mêmes variables) : sans lui,
+  # la compilation croisée avec LTO prenait une heure (0.4.12).
   tui:
     name: TUI (${{ matrix.nom }})
     if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'tui' || inputs.plateforme == 'toutes' }}
@@ -824,7 +827,10 @@ jobs:
     runs-on: ${{ matrix.machine }}
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 60
+    timeout-minutes: 75
+    env:
+      # Comme tui.yml : les variables CARGO_* entrent dans la clé du cache de Rust.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -838,7 +844,7 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tui -> target
-          key: ${{ matrix.cible }}
+          shared-key: tui-${{ matrix.cible }}
           save-if: false
 
       # Le trousseau du bureau (Secret Service) passe par D-Bus.
@@ -864,7 +870,7 @@ jobs:
 
   publication:
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.essai-mac.result == 'success' && needs.essai-windows.result == 'success' }}
-    needs: [windows, macos, linux, android, tui, essai-mac, essai-windows]
+    needs: [windows, macos, linux, android, essai-mac, essai-windows]
     runs-on: ubuntu-latest
     # Écrire dans les versions du dépôt : créer la pré-version et y déposer les installateurs. Les
     # artefacts de cette exécution se téléchargent sans ce droit.
@@ -888,7 +894,6 @@ jobs:
       - name: Donner aux installateurs leurs noms stables
         env:
           ANDROID: ${{ needs.android.result }}
-          TUI: ${{ needs.tui.result }}
         run: |
           mkdir publication
           copier() { # copier <motif> <nom stable> : un seul fichier des artefacts doit correspondre
@@ -910,13 +915,7 @@ jobs:
           else
             echo "::warning::Version sans APK : le job android n'a pas réussi ($ANDROID). Sur un tag, il lui faut les secrets ANDROID_KEYSTORE et ANDROID_KEYSTORE_PASSWORD (README, « Publier une version »). Un APK non signé n'est jamais publié."
           fi
-          # alpaga-tui (#760) : les deux binaires, ou aucun. tui/installer.sh les prend ici.
-          if [ "$TUI" = success ]; then
-            copier alpaga-tui-linux-x64 alpaga-tui-linux-x64
-            copier alpaga-tui-macos-arm64 alpaga-tui-macos-arm64
-          else
-            echo "::warning::Version sans alpaga-tui : le job tui n'a pas réussi ($TUI)."
-          fi
+          # alpaga-tui (#760) n'est pas joint ici : « publication-tui » l'ajoute dès qu'il est prêt.
           # Mises à jour signées (#598). Une version n'est jamais bloquée par elles : sans aucune
           # signature (la clé manquait au build, qui l'a dit par un avertissement), ou s'il manque
           # un des fichiers attendus, ou si latest.json ne s'assemble pas, la version part sans
@@ -958,8 +957,7 @@ jobs:
             - **Windows** (10 ou 11, 64 bits) : `Alpaga-Windows-x64-setup.exe`, qui s’installe sans droits d’administrateur (le `.msi` installe Alpaga pour tout le poste et demande ces droits). L’installateur n’est pas signé : dans l’avertissement de SmartScreen, cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
             - **Linux** (x86-64, Ubuntu 22.04 ou une distribution aussi récente) : `Alpaga-Linux-x64.deb` pour Debian et Ubuntu, à installer avec `sudo apt install ./Alpaga-Linux-x64.deb` ; sinon `Alpaga-Linux-x64.AppImage`, à rendre exécutable (`chmod +x Alpaga-Linux-x64.AppImage`), puis à lancer. La session est gardée dans le trousseau du bureau (Secret Service, par exemple GNOME Keyring).
             ${{ needs.android.result == 'success' && '- **Android** (8.0 ou plus, téléphones 64 bits) : `Alpaga-Android.apk`, à télécharger depuis le téléphone, puis à ouvrir. Android demande d’autoriser l’installation depuis le navigateur : l’accepter, puis installer. Si Play Protect avertit, choisir « Plus de détails », puis « Installer quand même ».' || '' }}
-
-            ${{ needs.tui.result == 'success' && '- **Dans le terminal** (aperçu ; Mac Apple Silicon et Linux x86-64) : `curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/tui/installer.sh | sh`, puis `alpaga-tui`. Première connexion et touches : https://github.com/SocialGouv-OpenSource/alpaga/blob/main/tui/README.md' || '' }}
+            - **Dans le terminal** (aperçu ; Mac Apple Silicon et Linux x86-64) : `curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/tui/installer.sh | sh`, puis `alpaga-tui`. Première connexion et touches : https://github.com/SocialGouv-OpenSource/alpaga/blob/main/tui/README.md
 
             Site : https://socialgouv-opensource.github.io/alpaga-website/
         run: |
@@ -982,6 +980,40 @@ jobs:
             echo "::error::$DEPOT injoignable avec le jeton du workflow : $(tr '\n' ' ' < "$erreur")"
             exit 1
           fi
+
+  # alpaga-tui, joint à la version déjà publiée dès que ses deux binaires sont prêts : la
+  # publication ne l'attend plus (la TUI du Mac a pris une heure à la 0.4.12). Entre les deux,
+  # tui/installer.sh prend les binaires de la version précédente. Relancer ce job remplace les
+  # binaires (--clobber).
+  publication-tui:
+    name: Publier alpaga-tui
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.publication.result == 'success' && needs.tui.result == 'success' }}
+    needs: [publication, tui]
+    runs-on: ubuntu-latest
+    # Joindre les binaires à la version publiée par « publication ».
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: alpaga-tui-*
+          path: tui
+          merge-multiple: true
+
+      - name: Joindre alpaga-tui à la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPOT: ${{ github.repository }}
+        run: |
+          ls -l tui
+          for nom in alpaga-tui-linux-x64 alpaga-tui-macos-arm64; do
+            if [ ! -s "tui/$nom" ]; then
+              echo "::error::Binaire absent des artefacts : $nom."
+              exit 1
+            fi
+          done
+          gh release upload "$GITHUB_REF_NAME" -R "$DEPOT" --clobber tui/alpaga-tui-linux-x64 tui/alpaga-tui-macos-arm64
 
   # Sur demande, plateforme « essai-publication » : vérifie que le jeton du workflow peut créer une
   # version en brouillon dans ce dépôt, puis la supprime. Rien n'est construit ni publié, et aucun
