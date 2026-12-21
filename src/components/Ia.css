@@ -1,0 +1,157 @@
+/* Prototype « Résumer les non-lus » (hors tronc). */
+
+/* Sous l'en-tête du canal : l'offre, discrète. */
+.ia-offer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 20px;
+  background: var(--primary-soft);
+  color: var(--text);
+  font-size: 13px;
+  border-bottom: 1px solid var(--accent-line);
+}
+.ia-offer .icon,
+.ia-summary-head .icon {
+  flex: none;
+  color: var(--link);
+}
+.ia-offer .grow,
+.ia-summary .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Le résumé : au-dessus des messages, jamais plus haut que 55 % de la fenêtre. */
+.ia-summary {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 55vh;
+  padding: 12px 20px;
+  background: var(--selected);
+  border-bottom: 1px solid var(--selected-line);
+}
+.ia-summary-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ia-summary-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ia-badge {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-line);
+  background: var(--surface);
+  color: var(--link);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ia-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* Texte brut du modèle : retours à la ligne gardés, rien d'interprété. */
+.ia-text {
+  flex: 0 1 auto;
+  min-height: 3em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  user-select: text;
+}
+.ia-caret {
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--primary);
+  animation: ia-blink 1s steps(2, start) infinite;
+}
+@keyframes ia-blink {
+  to {
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ia-caret {
+    animation: none;
+  }
+}
+.ia-status,
+.ia-foot {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ia-status:empty {
+  display: none;
+}
+
+/* L'aperçu avant envoi. */
+.ia-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 14px;
+  font-size: 14px;
+}
+.ia-facts dt {
+  color: var(--muted);
+}
+.ia-facts dd {
+  margin: 0;
+}
+.ia-exact summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--link);
+}
+.ia-exact pre {
+  margin: 8px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--code);
+  font: 12px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* Les réglages. */
+.ia-host {
+  margin-left: 6px;
+  font: 400 12px var(--mono);
+  color: var(--muted);
+}
+.ia-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.ia-key .grow {
+  flex: 1;
+  min-width: 0;
+}

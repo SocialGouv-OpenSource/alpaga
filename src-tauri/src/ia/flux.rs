@@ -118,8 +118,8 @@ fn refus(statut: StatusCode, hote: &str) -> Result<()> {
     match statut.as_u16() {
         401 | 403 => bail!("{hote} refuse la clé d’API (réponse {}).", statut.as_u16()),
         404 => bail!("{hote} ne connaît pas ce modèle ou cette adresse (réponse 404)."),
-        429 => bail!("{hote} a reçu trop de demandes : réessayez dans une minute (réponse 429)."),
-        300..=399 => bail!("{hote} renvoie ailleurs : la demande n’a pas été suivie."),
+        429 => bail!("{hote} a reçu trop de demandes\u{a0}: réessayez dans une minute (réponse 429)."),
+        300..=399 => bail!("{hote} renvoie ailleurs\u{a0}: la demande n’a pas été suivie."),
         code => bail!("{hote} a répondu par une erreur {code}."),
     }
 }

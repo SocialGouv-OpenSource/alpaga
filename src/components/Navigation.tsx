@@ -5,6 +5,7 @@ import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
 import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
+import { useIa } from "../lib/ia";
 import {
   byName,
   byRecency,
@@ -40,6 +41,7 @@ import {
 import type { Channel, Section, Team } from "../lib/types";
 import { mentionCount } from "../lib/unread";
 import {
+  IconSparkle,
   IconArrowDown,
   IconArrowUp,
   IconAt,
@@ -131,6 +133,8 @@ export function TeamRail() {
 function UserMenu() {
   const session = useStore((s) => s.session);
   const mode = useStore((s) => s.mode);
+  // Prototype IA : ses réglages, dans la démo d'une version d'essai seulement.
+  const iaEssai = useIa((m) => m.etat?.essai === true) && mode === "demo";
   const quiet = useStore((s) => s.doNotDisturb);
   const { open, setOpen, ref } = useMenu();
 
@@ -260,6 +264,20 @@ function UserMenu() {
             <IconInfo />
             À propos d’Alpaga
           </button>
+          {iaEssai && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                openModal("ia-settings");
+              }}
+            >
+              <IconSparkle />
+              Résumé par IA (essai)
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"

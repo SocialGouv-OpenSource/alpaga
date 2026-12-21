@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Alpaga Essai IA",
+  "identifier": "fr.gouv.social.alpaga.essai-ia",
+  "bundle": {
+    "targets": ["app"],
+    "shortDescription": "Essai du résumé par IA, sur des conversations fictives",
+    "longDescription": "Version d'essai d'Alpaga pour le prototype « Résumer les non-lus ». Elle ne se connecte pas à Tchap : mode démo et conversations fictives seulement."
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["fr.gouv.social.alpaga.essai-ia"]
+      }
+    }
+  }
+}

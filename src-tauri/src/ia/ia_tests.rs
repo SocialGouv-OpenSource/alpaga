@@ -56,7 +56,13 @@ fn sessions_reelles() -> Vec<SessionState> {
         SessionState::LoggingIn { homeserver: "https://serveur.invalid".into(), url: None },
         SessionState::Syncing { user_id: user_id() },
         SessionState::NeedsRecovery { user_id: user_id(), error: None },
-        SessionState::Ready { user_id: user_id(), display_name: "Agent".into(), avatar: None, verified: true, keys_missing: false },
+        SessionState::Ready {
+            user_id: user_id(),
+            display_name: "Agent".into(),
+            avatar: None,
+            verified: true,
+            keys_missing: false,
+        },
     ]
 }
 
@@ -158,11 +164,19 @@ async fn sans_option_sans_reglage_ou_sans_cle_rien_ne_part() {
 }
 
 /// Compilé sans `essai-ia`, comme l'app publiée : la constante que les
-/// commandes passent à la garde est fausse.
+/// commandes passent à la garde est fausse, donc elles refusent. Vérifié à la
+/// compilation.
 #[cfg(not(feature = "essai-ia"))]
+const _: () = assert!(!ESSAI);
+
+/// Sans l'option, la garde refuse avant tout, session ou pas.
 #[test]
-fn sans_l_option_essai_ia_les_commandes_refusent() {
-    assert!(!ESSAI);
+fn sans_l_option_essai_ia_la_garde_refuse_avant_tout() {
+    let (reglages, cles) = (actif(), FauxTrousseau::default());
+    for session in sessions_reelles().into_iter().chain([demo()]) {
+        let acces = Acces { essai: false, session: &session, reglages: &reglages, cles: &cles };
+        assert_eq!(autoriser(&acces, "ia-01").err(), Some(Refus::HorsEssai));
+    }
 }
 
 /// La liste fermée : Scaleway, et le faux serveur de ce poste. Rien d'autre.
@@ -233,7 +247,7 @@ fn l_envoi_ne_porte_que_le_texte_les_prenoms_et_les_heures() {
     // #copil-atlas : le message lu « Noté, j’y serai. » reste sur l'appareil.
     let atlas = preparer(corpus(), corpus().conversation("ia-01").unwrap());
     assert!(!atlas.texte.contains("Noté, j’y serai"));
-    assert!(atlas.texte.contains("[mar. 15/12 10:02] Julie : Point d’étape"));
+    assert!(atlas.texte.contains("[mar. 15/12 10:02] Julie\u{a0}: Point d’étape"));
     assert_eq!((atlas.debut.as_str(), atlas.fin.as_str()), ("2026-12-15T10:02", "2026-12-15T14:03"));
     // Une pièce jointe : son nom ne part pas, le modèle sait seulement qu'il y en avait une.
     let cadran = preparer(corpus(), corpus().conversation("ia-06").unwrap());
@@ -246,12 +260,12 @@ fn l_envoi_ne_porte_que_le_texte_les_prenoms_et_les_heures() {
 #[test]
 fn deux_thomas_gardent_une_initiale() {
     let astreinte = preparer(corpus(), corpus().conversation("ia-14").unwrap());
-    assert!(astreinte.texte.contains("] Thomas G. : Je peux prendre le 24"));
-    assert!(astreinte.texte.contains("] Thomas R. : Je prends le 25"));
-    assert!(astreinte.texte.contains("] Karim : "));
+    assert!(astreinte.texte.contains("] Thomas G.\u{a0}: Je peux prendre le 24"));
+    assert!(astreinte.texte.contains("] Thomas R.\u{a0}: Je prends le 25"));
+    assert!(astreinte.texte.contains("] Karim\u{a0}: "));
     // Un seul Thomas : le prénom suffit.
     let tma = preparer(corpus(), corpus().conversation("ia-05").unwrap());
-    assert!(tma.texte.contains("] Thomas : Sur l’allotissement"));
+    assert!(tma.texte.contains("] Thomas\u{a0}: Sur l’allotissement"));
 }
 
 #[test]
@@ -264,7 +278,8 @@ fn les_identifiants_matrix_du_texte_deviennent_des_prenoms() {
     );
     assert_eq!(sans_identifiants("(@jm:demo, @x:demo)", nom), "(Julie, une personne)");
     // Ni une adresse e-mail, ni « @vous », ni une heure n'ont cette forme.
-    for texte in ["contact@exemple.invalid : à voir", "@vous peux-tu relire ?", "RDV à 10:30 @ la salle 2", "é@è:ù"] {
+    for texte in ["contact@exemple.invalid : à voir", "@vous peux-tu relire ?", "RDV à 10:30 @ la salle 2", "é@è:ù"]
+    {
         assert_eq!(sans_identifiants(texte, nom), texte);
     }
 }
@@ -275,7 +290,9 @@ fn les_identifiants_matrix_du_texte_deviennent_des_prenoms() {
 /// completions », et le résumé revient morceau par morceau.
 #[tokio::test]
 async fn en_mode_demo_le_resume_arrive_au_fil_de_l_eau() {
-    let serveur = faux_serveur(flux_de(&["En bref : la MEP est repor", "tée.\n", "Décisions :\n- MEP le 26 janvier (Julie)."])).await;
+    let serveur =
+        faux_serveur(flux_de(&["En bref : la MEP est repor", "tée.\n", "Décisions :\n- MEP le 26 janvier (Julie)."]))
+            .await;
     let (session, reglages, cles) = (demo(), actif(), FauxTrousseau::default());
     let acces = Acces { essai: true, session: &session, reglages: &reglages, cles: &cles };
     let (resultat, recu) = resumer_sur(&serveur, &acces, "ia-01").await;
@@ -319,7 +336,13 @@ async fn le_faux_serveur_local_ne_recoit_pas_de_cle() {
 async fn un_refus_du_serveur_ne_cite_ni_son_corps_ni_la_cle() {
     let (session, reglages, cles) = (demo(), actif(), FauxTrousseau::default());
     let acces = Acces { essai: true, session: &session, reglages: &reglages, cles: &cles };
-    for (code, attendu) in [(401, "refuse la clé"), (404, "ne connaît pas ce modèle"), (429, "trop de demandes"), (500, "erreur 500"), (307, "renvoie ailleurs")] {
+    for (code, attendu) in [
+        (401, "refuse la clé"),
+        (404, "ne connaît pas ce modèle"),
+        (429, "trop de demandes"),
+        (500, "erreur 500"),
+        (307, "renvoie ailleurs"),
+    ] {
         let reponse = ResponseTemplate::new(code)
             .insert_header("Location", "http://127.0.0.1:9/ailleurs")
             .set_body_string("corps du serveur, qui pourrait reprendre le texte envoyé");

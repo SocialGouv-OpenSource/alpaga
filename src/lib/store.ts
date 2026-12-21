@@ -7,6 +7,7 @@ import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { parseCommand, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
+import { chargerIa, oublierResumes } from "./ia";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
@@ -150,6 +151,10 @@ export type Modal =
   | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
   | "about"
+  /** Prototype IA : réglages du résumé (activation, fournisseur, modèle, clé). */
+  | "ia-settings"
+  /** Prototype IA : aperçu de ce qui va partir pour le canal `modalRoom`, avant confirmation. */
+  | "ia-preview"
   /** « Me le rappeler » (#661) : l’heure du rappel du message `remindTarget`. */
   | "remind"
   /** « Ne pas déranger » (#645) : la durée. */
@@ -1084,6 +1089,8 @@ function emptyAccount(): Partial<State> {
 /** Ce que le module tient de la session : listes à relire, demandes et minuteries en attente. */
 function forgetAccount() {
   forgetVerdicts();
+  // Prototype IA : les résumés ne survivent pas à la session.
+  oublierResumes();
   forgetComposerFiles();
   resetSaved();
   resetDrafts();
@@ -1568,6 +1575,8 @@ function switchBackend(next: Backend) {
 }
 
 export async function enterDemo() {
+  // Prototype IA : le moteur dit s'il sait résumer, avant que la démo ne se crée.
+  await chargerIa();
   switchBackend(createDemoBackend());
   await boot();
 }

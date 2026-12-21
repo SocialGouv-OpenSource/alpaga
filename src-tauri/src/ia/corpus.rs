@@ -54,6 +54,7 @@ impl Corpus {
         self.personnes.get(cle).map(String::as_str)
     }
 
+    #[cfg(test)]
     pub fn personnes(&self) -> impl Iterator<Item = (&str, &str)> {
         self.personnes.iter().map(|(cle, nom)| (cle.as_str(), nom.as_str()))
     }
@@ -71,6 +72,6 @@ pub fn corpus() -> &'static Corpus {
     static CORPUS: OnceLock<Corpus> = OnceLock::new();
     CORPUS.get_or_init(|| {
         serde_json::from_str(include_str!("../../../src/lib/ia-conversations.json"))
-            .expect("src/lib/ia-conversations.json : format inattendu")
+            .expect("src/lib/ia-conversations.json\u{a0}: format inattendu")
     })
 }

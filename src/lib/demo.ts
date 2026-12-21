@@ -30,6 +30,7 @@ import type {
   ThreadInfo,
 } from "./types";
 import { fold } from "./format";
+import { IA_EQUIPE, iaDemo } from "./ia";
 import { isTauri } from "./links";
 import { SAS_EMOJIS } from "./sas";
 import { PREVIEWABLE } from "./uploads";
@@ -584,18 +585,63 @@ function demoDrafts() {
   };
 }
 
+/**
+ * Prototype « Résumer les non-lus » : avec un moteur d'essai, la démo gagne l'équipe
+ * « Essai IA » et ses vingt conversations fictives (`ia-conversations.json`), toutes
+ * non lues. Sans lui, la démo ne change pas.
+ */
+function iaSeed(): { channels: Channel[]; messages: Record<string, Message[]>; firstNew: Record<string, string> } {
+  const ia = iaDemo();
+  if (!ia) return { channels: [], messages: {}, firstNew: {} };
+  Object.assign(PEOPLE, ia.personnes);
+  if (!TEAMS.some((t) => t.id === IA_EQUIPE)) {
+    TEAMS.push({ id: IA_EQUIPE, name: "Essai IA", avatar: null, memberCount: 12, canAddChannels: false });
+  }
+  const seed = { channels: [] as Channel[], messages: {} as Record<string, Message[]>, firstNew: {} as Record<string, string> };
+  for (const c of ia.canaux) {
+    const list = c.messages.map((m, i) => {
+      const id = `${c.id}-${i + 1}`;
+      const base = m.piece
+        ? attached(id, m.de, "00:00", "file", { name: m.piece }, m.texte)
+        : message(id, m.de, "00:00", m.texte);
+      if (m.piece) {
+        DEMO_SCANS[`$${id}`] = ["clean", 400];
+        DEMO_FILES[`$${id}`] = m.piece;
+      }
+      return { ...base, ts: new Date(m.le).getTime() };
+    });
+    const fresh = list.slice(c.nonLusDepuis);
+    seed.messages[c.id] = list;
+    seed.firstNew[c.id] = `$${c.id}-${c.nonLusDepuis + 1}`;
+    seed.channels.push(
+      channel({
+        id: c.id,
+        teamIds: [IA_EQUIPE],
+        name: c.canal,
+        kind: "team",
+        unread: true,
+        mentions: fresh.filter((m) => m.highlighted).length,
+        topic: c.sujet,
+        memberCount: new Set(c.messages.map((m) => m.de)).size,
+      }),
+    );
+  }
+  return seed;
+}
+
 export function createDemoBackend(): Backend {
   let handlers: BackendEvents | null = null;
   let session: SessionState = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
-  const channels = joinedChannels();
+  const ia = iaSeed();
+  const channels = [...joinedChannels(), ...ia.channels];
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
   const browseOnly = browseOnlyChannels();
-  const messages = withDemoReaders(seedMessages());
+  const messages = { ...withDemoReaders(seedMessages()), ...ia.messages };
   const replies = seedReplies();
   // Dernière position lue de chaque canal, comme le moteur (#366) : ici, le premier message
   // qui la suit. Elle ne bouge pas pendant la visite, et passe après le dernier message
   // quand on quitte le canal.
-  const firstNew: Record<string, string> = { ...DEMO_FIRST_NEW };
+  const firstNew: Record<string, string> = { ...DEMO_FIRST_NEW, ...ia.firstNew };
   // Messages des autres à partir du premier nouveau, comme le compteur du moteur.
   for (const c of channels) {
     const list = messages[c.id] ?? [];

@@ -111,6 +111,7 @@ import { IS_MAC } from "./Navigation";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, sentence } from "./ui";
+import { IaPreviewDialog, IaSettingsDialog } from "./Ia";
 import icone from "../mobile/mascotte/icone.webp";
 import { version } from "../../package.json";
 
@@ -122,7 +123,7 @@ interface OverlayProps {
   alert?: { title: string; text: string };
 }
 
-function Overlay({ children, label, top = 80, alert }: OverlayProps) {
+export function Overlay({ children, label, top = 80, alert }: OverlayProps) {
   const shell = useRef<HTMLDivElement>(null);
   useDialogFocus(shell);
   return (
@@ -149,7 +150,7 @@ function Overlay({ children, label, top = 80, alert }: OverlayProps) {
   );
 }
 
-function DialogHead({ title, sub }: { title: string; sub: ReactNode }) {
+export function DialogHead({ title, sub }: { title: string; sub: ReactNode }) {
   return (
     <div className="dialog-head">
       <div className="dialog-head-text">
@@ -1907,6 +1908,8 @@ export function Modals() {
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "ia-settings") return <IaSettingsDialog />;
+  if (modal === "ia-preview") return <IaPreviewDialog />;
   if (modal === "remind") return <RemindDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "viewer") return <ImageViewer />;

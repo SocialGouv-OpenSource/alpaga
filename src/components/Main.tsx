@@ -39,6 +39,7 @@ import {
 } from "../lib/store";
 import type { Channel, Person } from "../lib/types";
 import { Composer } from "./Composer";
+import { IaPanel } from "./Ia";
 import {
   IconAlert,
   IconBell,
@@ -232,6 +233,7 @@ function ChannelView({ c }: { c: Channel }) {
       <ChannelHeader c={c} />
       {!c.invited && <Bookmarks c={c} />}
       <SessionBanner />
+      {!c.invited && <IaPanel c={c} newFrom={newFrom} />}
       {c.invited ? (
         <InviteView c={c} />
       ) : (

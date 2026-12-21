@@ -29,6 +29,13 @@ export const IconSearch = ({ size }: P) => (
     <path d="m20 20-3.5-3.5" />
   </Icon>
 );
+/** Prototype IA : ce qu'un modèle a écrit, ou va écrire. */
+export const IconSparkle = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M10 3 12 9l6 2-6 2-2 6-2-6-6-2 6-2z" />
+    <path d="M19 3v4M17 5h4" />
+  </Icon>
+);
 export const IconMenu = ({ size }: P) => (
   <Icon size={size}>
     <path d="M4 6h16M4 12h16M4 18h16" />
