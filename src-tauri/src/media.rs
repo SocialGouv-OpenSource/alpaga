@@ -36,6 +36,11 @@ use crate::matrix::MatrixService;
 pub const SCHEME: &str = "alpaga-media";
 
 pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
+    // Essai d'appel : la page d'Element Call n'a pas à voir les images du compte.
+    if ctx.webview_label() == crate::appel::WINDOW {
+        responder.respond(empty(StatusCode::FORBIDDEN));
+        return;
+    }
     // Moteur pas encore démarré : la page garde les initiales.
     let Some(service) = ctx.app_handle().try_state::<Arc<MatrixService>>().map(|s| s.inner().clone()) else {
         responder.respond(empty(StatusCode::SERVICE_UNAVAILABLE));

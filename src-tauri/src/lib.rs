@@ -4,12 +4,15 @@
 mod app_group;
 #[cfg(target_os = "macos")]
 mod app_menu;
+// Essai d'appel (jamais fusionné) : la fenêtre d'Element Call et son pont.
+mod appel;
 #[cfg(target_os = "ios")]
 mod appearance;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
 mod browser;
+mod essai;
 #[cfg(desktop)]
 mod icons;
 #[cfg(desktop)]
@@ -632,6 +635,22 @@ fn init_android_tls() {
     }
 }
 
+/// La fenêtre d'appel affiche la page d'un autre éditeur (Element Call) : elle
+/// n'a qu'une commande, celle de son pont. Toutes les autres lui sont refusées
+/// ici, avant d'atteindre le moteur.
+fn appel_guard(
+    commands: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if invoke.message.webview_ref().label() == appel::WINDOW && invoke.message.command() != appel::MESSAGE_COMMAND {
+            tracing::warn!("appel : commande «\u{a0}{}\u{a0}» refusée à la fenêtre d'appel", invoke.message.command());
+            invoke.resolver.reject("commande refusée à la fenêtre d’appel");
+            return true;
+        }
+        commands(invoke)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Origine des durées du démarrage, dans le journal (#703).
@@ -671,7 +690,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
+        // Essai d'appel : Element Call, servi à sa seule fenêtre ; le micro et
+        // la caméra, pour elle seule.
+        .register_asynchronous_uri_scheme_protocol(appel::SCHEME, appel::serve)
+        .on_permission_request(appel::permission)
+        .manage(appel::Calls::default())
         .setup(move |app| {
+            // Avant tout accès au trousseau : la version d'essai et l'app ne se mélangent pas.
+            essai::check(&app.config().identifier)?;
             // Bureau : la sortie standard, et un fichier dans le dossier des
             // journaux de l'app, connu seulement ici (#345, `logs.rs`).
             #[cfg(desktop)]
@@ -720,6 +746,7 @@ pub fn run() {
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.
         // On le quitte par le menu (⌘Q) ou par l'icône de la barre des menus.
         .on_window_event(|window, event| {
+            appel::on_window_event(window, event);
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
             {
@@ -742,7 +769,10 @@ pub fn run() {
                 refresh::schedule();
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(appel_guard(tauri::generate_handler![
+            appel::appel_etat,
+            appel::appel_rejoindre,
+            appel::appel_message,
             session_state,
             rooms_snapshot,
             login,
@@ -835,7 +865,7 @@ pub fn run() {
             matrix::saved::saved_add,
             matrix::saved::saved_remove,
             matrix::saved::saved_import,
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")
         .run(|_app, _event| {

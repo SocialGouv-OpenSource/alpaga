@@ -19,7 +19,10 @@ use keyring::Entry;
 use matrix_sdk::authentication::matrix::MatrixSession;
 use serde::{Deserialize, Serialize};
 
-const SERVICE: &str = "fr.gouv.social.alpaga";
+// La version d'essai des appels a son propre élément : elle ne lit ni n'écrit
+// la session de l'app installée.
+const SERVICE: &str =
+    if cfg!(feature = "essai-appel") { "fr.gouv.social.alpaga.essai-appel" } else { "fr.gouv.social.alpaga" };
 const ACCOUNT: &str = "session";
 
 #[derive(Clone, Serialize, Deserialize)]

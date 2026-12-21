@@ -1,0 +1,22 @@
+{
+  "productName": "Alpaga Essai Appel",
+  "identifier": "fr.gouv.social.alpaga.essai-appel",
+  "bundle": {
+    "targets": ["app"],
+    "createUpdaterArtifacts": false,
+    "resources": {
+      "essai/element-call/": "element-call/"
+    },
+    "macOS": {
+      "signingIdentity": "-",
+      "entitlements": "essai/appel.entitlements"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["fr.gouv.social.alpaga.essai-appel"]
+      }
+    }
+  }
+}

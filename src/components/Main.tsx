@@ -1,6 +1,7 @@
 // Zone principale : un canal (en-tête, messages, saisie) ou la vue « Fils de discussion ».
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CallButton } from "./Appel";
 import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
 import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatRelative, plainPreview, plural } from "../lib/format";
@@ -183,6 +184,7 @@ function ChannelHeader({ c }: { c: Channel }) {
         </div>
         <div className="head-topic ellipsis">{c.topic || (direct ? "Conversation privée" : "Aucun objet défini")}</div>
       </div>
+      {!c.invited && <CallButton c={c} />}
       {!c.invited && <VisioButton c={c} />}
       {!direct && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
     </header>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Essai d'appel (Mac) : les phrases que macOS affiche en demandant le micro et la caméra. Sans elles, macOS arrête l'app à la première demande. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Alpaga utilise le micro pendant vos appels audio et vidéo.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Alpaga utilise la caméra pendant vos appels vidéo.</string>
+</dict>
+</plist>
