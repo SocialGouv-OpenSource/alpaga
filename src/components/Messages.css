@@ -370,6 +370,18 @@
   color: var(--muted);
 }
 
+/* Message très long, replié (#789) : le texte s'efface vers le bas, au-dessus de
+   « Afficher plus ». La hauteur vient de Messages.tsx (FOLD_HEIGHT). */
+.msg-fold.folded {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+.msg-more {
+  margin-top: 4px;
+  font-size: 13px;
+}
+
 /* Texte enrichi */
 .md {
   overflow-wrap: anywhere;

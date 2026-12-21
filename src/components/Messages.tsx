@@ -167,6 +167,69 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
   }
 }
 
+/** Textes qui peuvent se replier (#789) : ni sondage, ni image, ni fichier. */
+const FOLDABLE = new Set<Message["kind"]>(["text", "notice", "emote", "other"]);
+/** Hauteur d'un message replié : une vingtaine de lignes (#789). */
+const FOLD_HEIGHT = 420;
+
+/**
+ * Message très long (#789) : replié au-delà d'une vingtaine de lignes, comme dans Mattermost,
+ * avec « Afficher plus » et « Afficher moins ». Il ne se replie que s'il dépasse nettement,
+ * et se déplie quand le focus arrive sur un lien caché, ou quand « Aller au message » y mène
+ * (`showMessage`, dans le store).
+ */
+function Foldable({ id, children }: { id: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const [long, setLong] = useState(false);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const el = content.current;
+    if (!el) return;
+    const measure = () => setLong(el.offsetHeight > FOLD_HEIGHT * 1.25);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const folded = long && !open;
+  return (
+    <>
+      <div
+        ref={box}
+        id={`${id}-fold`}
+        className={folded ? "msg-fold folded" : "msg-fold"}
+        style={folded ? { maxHeight: FOLD_HEIGHT } : undefined}
+        onFocus={(e) => {
+          // Un lien sous le pli prend le focus : le message se déplie (RGAA 10.2).
+          const shown = box.current?.getBoundingClientRect();
+          if (folded && shown && e.target.getBoundingClientRect().bottom > shown.bottom) setOpen(true);
+        }}
+      >
+        <div ref={content}>{children}</div>
+      </div>
+      {long && (
+        <button
+          ref={more}
+          type="button"
+          className="btn-link msg-more"
+          aria-expanded={open}
+          aria-controls={`${id}-fold`}
+          onClick={() => {
+            setOpen(!open);
+            // Replié de nouveau : le bouton reste en vue, sous le pli.
+            if (open) requestAnimationFrame(() => more.current?.scrollIntoView({ block: "nearest" }));
+          }}
+        >
+          {open ? "Afficher moins" : "Afficher plus"}
+        </button>
+      )}
+    </>
+  );
+}
+
 /**
  * Message auquel celui-ci répond (#602), cité au-dessus du texte comme dans Tchap : son auteur
  * et deux lignes au plus. Les lecteurs d’écran entendent « En réponse à … : … ».
@@ -525,7 +588,13 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         ) : (
           <div id={`${id}-text`}>
             {m.replyTo && <ReplyQuote reply={m.replyTo} roomId={roomId} threadRoot={threadRoot} />}
-            <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+            {FOLDABLE.has(m.kind) ? (
+              <Foldable id={id}>
+                <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+              </Foldable>
+            ) : (
+              <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+            )}
           </div>
         )}
         {/* Pendant l’envoi, la couleur atténuée (.pending) suffit : une ligne qui
