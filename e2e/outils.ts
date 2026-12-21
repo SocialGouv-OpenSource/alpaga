@@ -44,10 +44,16 @@ export function enAttente(ticket: string) {
   test.fixme(!process.env.ESSAIS_EN_ATTENTE, `en attente de ${ticket}`);
 }
 
-/** Ouvre la démo et attend qu'elle soit prête. Sur le bureau, le focus est alors dans la zone de saisie. */
+/**
+ * Ouvre la démo et attend qu'elle soit prête. Sur le bureau, le focus est alors dans la zone
+ * de saisie, et la conversation du canal ouvert est affichée : un essai qui comptait ses
+ * messages aussitôt en trouvait parfois zéro dans WebKit (#786, #855). Au téléphone, la démo
+ * s'ouvre sur la liste des canaux (`.m-app`), sans conversation.
+ */
 export async function ouvrirDemo(page: Page, depart: string) {
   await page.goto(depart);
   await expect(page.getByRole("log", { name: "Messages qui arrivent" })).toBeAttached();
+  await expect(page.locator(".m-app, main .msg[data-id]").first()).toBeVisible();
 }
 
 /**
