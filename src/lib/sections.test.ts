@@ -36,6 +36,7 @@ const channels = [
   channel("c-mention", { unread: true, mentions: 1, order: 3 }),
   channel("d-favori-non-lu", { favourite: true, unread: true, order: 1 }),
   channel("e-invitation", { invited: true, unread: true }),
+  channel("f-favori-lu", { favourite: true }),
 ];
 const ORDER = ["channels", "dms"];
 const ids = (unreadFirst: { kept: string | null } | null) =>
@@ -50,9 +51,10 @@ describe("non-lus en tête (#649)", () => {
     expect(sections.channels).toEqual(["a-lu", "b-non-lu", "c-mention"]);
   });
 
-  it("activé : « Non lus » sous les Favoris, mentions en premier, sans les invitations", () => {
+  it("activé : « Non lus » sous les Invitations, au-dessus des Favoris, mentions en premier (#766)", () => {
     const sections = buildSections(channels, TEAM, [], ORDER, [], { kept: null });
-    expect(sections.map((s) => s.id)).toEqual(["invites", "unread", "channels", "dms"]);
+    expect(sections.map((s) => s.id)).toEqual(["invites", "unread", "fav", "channels", "dms"]);
+    expect(ids({ kept: null }).fav).toEqual(["f-favori-lu"]);
     const byId = ids({ kept: null });
     expect(byId.unread).toEqual(["c-mention", "d-favori-non-lu", "b-non-lu"]);
     expect(byId.channels).toEqual(["a-lu"]);
@@ -62,5 +64,16 @@ describe("non-lus en tête (#649)", () => {
   it("le canal ouvert, lu pendant qu'on le lit, reste dans « Non lus »", () => {
     expect(ids({ kept: "a-lu" }).unread).toContain("a-lu");
     expect(ids({ kept: "a-lu" }).channels).toEqual([]);
+  });
+
+  it("dans « Canaux », le Général de l'équipe d'abord, puis les autres par nom (#766)", () => {
+    const liste = [channel("zeta"), channel("Général", { unread: true }), channel("alpha")];
+    const canaux = (unreadFirst: { kept: string | null } | null) =>
+      buildSections(liste, TEAM, [], ORDER, [], unreadFirst)
+        .find((s) => s.id === "channels")
+        ?.items.map((c) => c.name);
+    expect(canaux(null)).toEqual(["Général", "alpha", "zeta"]);
+    // Lu, il revient en tête de « Canaux » ; non lu, il est dans « Non lus ».
+    expect(canaux({ kept: null })).toEqual(["alpha", "zeta"]);
   });
 });

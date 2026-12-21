@@ -560,7 +560,8 @@ let state: State = {
   emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
   sendWithModifier: load<boolean>(SEND_WITH_MODIFIER_KEY, false) === true,
-  unreadFirst: load<boolean>(UNREAD_FIRST_KEY, false) === true,
+  // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
+  unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   unreadKept: null,
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
