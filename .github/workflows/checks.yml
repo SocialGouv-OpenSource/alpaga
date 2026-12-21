@@ -12,6 +12,10 @@
 #   complet (WebKit, clippy Windows, Mac), qui seul protège main ; le push sur main ne refait pas
 #   le Linux déjà validé dans la file (même arbre) et ne garde que les jobs Mac. Le contrôle
 #   exigé s'appelle « npm run verifier » dans les trois cas.
+# - Dans la file aussi, une partie ne tourne que si l'entrée touche ce qu'elle vérifie : le reste
+#   est l'arbre de l'entrée précédente, déjà essayé. Une PR de version (version.yml), qui ne
+#   change que les numéros et le CHANGELOG (outils/version-seule.sh), ne lance que « iPhone
+#   (réglages) » : elle traverse la file en quelques minutes.
 # - Les jobs macOS ne tournent pas sur les PR (l'organisation n'a que 5 places sur Mac, décision
 #   du 14/12). « Code de l'iPhone » tourne sur main, où un commit plus récent annule celui du
 #   précédent (#367), et à la demande, branches comprises (« Run workflow »). « Navigateurs sur
@@ -116,6 +120,7 @@ jobs:
       android: ${{ steps.liste.outputs.android }}
       iphone: ${{ steps.liste.outputs.iphone }}
       aspect: ${{ steps.liste.outputs.aspect }}
+      version: ${{ steps.liste.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,9 +137,17 @@ jobs:
             exit 0
           fi
           printf '%s\n' "$fichiers"
-          lui='^\.github/workflows/checks\.yml$|^outils/verifier\.sh$'
-          touche() { if grep -Eq "$1|$lui" <<< "$fichiers"; then echo true; else echo false; fi; }
+          # Une PR de version (version.yml) ne change que les numéros et le CHANGELOG : elle
+          # traverse la PR et la file sans les essais lourds, avec les seuls réglages de l'iPhone.
+          version=false
+          if outils/version-seule.sh HEAD^1 HEAD; then version=true; fi
+          lui='^\.github/workflows/checks\.yml$|^outils/verifier\.sh$|^outils/version-seule\.sh$'
+          touche() {
+            if [ "$version" = true ]; then echo false
+            elif grep -Eq "$1|$lui" <<< "$fichiers"; then echo true; else echo false; fi
+          }
           {
+            echo "version=$version"
             echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/bibliotheques-tauri\.sh$')"
             echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$')"
             # .cargo/config.toml greffe du Kotlin au client de la WebView que génère wry (#297).
@@ -142,7 +155,7 @@ jobs:
             # L'aspect : les styles, les composants et les captures de référence. Une PR qui les
             # change passe aussi par WebKit (Safari), pour refaire ses captures avant la file (#707).
             echo "aspect=$(touche '^src/.*\.css$|^src/(components|mobile)/|^e2e/captures')"
-            echo "iphone=$(touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
+            echo "iphone=$(version=false touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
           } | tee -a "$GITHUB_OUTPUT"
 
   # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
@@ -287,15 +300,17 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib search
 
   # `npm run verifier`, coupé en parties parallèles (outils/verifier.sh <partie>) : le moteur
-  # n'a pas besoin de Node, ni les navigateurs de Rust. Sur une PR, chaque partie ne tourne que
-  # si la PR touche ce qu'elle vérifie, d'après « Fichiers changés » ; ailleurs, toujours.
+  # n'a pas besoin de Node, ni les navigateurs de Rust. Sur une PR et dans la file de fusion,
+  # chaque partie ne tourne que si l'entrée touche ce qu'elle vérifie, d'après « Fichiers
+  # changés » : dans la file, ce que l'entrée ne touche pas est celui de l'entrée précédente, qui
+  # a été essayé pour elle. À la demande, toujours.
   # `!cancelled()` : elles partent aussi quand « Fichiers changés », réservé aux PR, est sauté.
   moteur:
     name: Moteur (Linux)
     needs: changements
     if: >-
       ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
-      (github.event_name != 'pull_request' || needs.changements.outputs.moteur != 'false') }}
+      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.moteur != 'false') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -336,7 +351,7 @@ jobs:
     needs: changements
     if: >-
       ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
-      (github.event_name != 'pull_request' || needs.changements.outputs.interface != 'false') }}
+      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.interface != 'false') }}
     strategy:
       fail-fast: false
       matrix:
