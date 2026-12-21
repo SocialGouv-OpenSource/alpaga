@@ -192,9 +192,9 @@ fn attente(frame: &mut Frame, zone: Rect, appli: &Appli, page: Option<&str>) {
     }
     lignes.extend([
         Line::from(""),
-        Line::from("Une fois connecté, la page du serveur propose de continuer vers l’app."),
-        Line::from("Copiez ce lien de retour (clic droit sur « Continuer », « Copier l’adresse du lien »),"),
-        Line::from("puis collez-le ici :"),
+        Line::from("À la fin, cliquez sur « Continuer » si la page du serveur le demande."),
+        Line::from("Le navigateur affiche « Connexion reçue » : la suite se fait ici."),
+        Line::from("En secours, collez ici le lien de retour (fr.gouv.social.alpaga://…) :"),
         Line::from(""),
         Line::from(vec![Span::raw("› "), Span::raw(appli.saisie.clone())]),
     ]);

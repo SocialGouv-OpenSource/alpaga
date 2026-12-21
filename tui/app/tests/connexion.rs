@@ -103,7 +103,7 @@ async fn connexion_par_le_lien_colle_puis_deconnexion() {
     let Session::LoggingIn { url: Some(page), .. } = banc.appli.session.clone() else { unreachable!() };
     assert!(page.starts_with(&serveur.uri()), "{page}");
     let ecran = banc.ecran();
-    assert!(ecran.contains("collez-le ici"), "{ecran}");
+    assert!(ecran.contains("collez ici le lien de retour"), "{ecran}");
     assert!(ecran.contains(&page[..60]), "page absente de l'écran :\n{ecran}");
 
     // Le lien de retour, collé dans le terminal.
