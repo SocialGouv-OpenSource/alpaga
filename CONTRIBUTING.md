@@ -13,7 +13,8 @@ Tout travail part d'un ticket du board « Alpaga Board » : https://github.com/o
   - In review : une PR est ouverte, ou une validation est attendue ;
   - Done : terminé.
 - **Priorité** : de P0 (urgent) à P3 (pour plus tard). On prend d'abord les P0, puis les P1.
-- **Spécialité** : la session de l'équipe ALPAGA qui porte le ticket (DESKTOP, MOBILE, DESIGN, QUALITE, DEVOPS ou RELEASE).
+- **Spécialité** : la session de l'équipe ALPAGA qui porte le ticket (ALPAGA, DESKTOP, MOBILE, DESIGN, QUALITE, DEVOPS ou RELEASE).
+- **Date de début** et **Date de fin** : le jour où le ticket passe en In progress, puis en Done. La vue Roadmap du board les affiche.
 
 Un ticket ouvert sans priorité est classé par la session de coordination, ALPAGA.
 
@@ -31,7 +32,7 @@ Quand deux travaux se recoupent, le dire sur le ticket et se mettre d'accord ava
 ## Une PR
 
 - Une branche courte depuis `main`, et une PR par ticket, fusionnée en quelques heures plutôt qu'en quelques jours. Un gros ticket se découpe en plusieurs PR.
-- La vérification « npm run verifier » doit être verte. La fusion se fait en squash, de préférence en fusion automatique.
+- La vérification « npm run verifier » doit être verte. La fusion passe par la file de fusion : `gh pr merge N --squash --auto`. La file refait les vérifications complètes (WebKit, Windows, Mac) sur le `main` à jour. Si elle sort la PR après un échec, il faut l'y remettre.
 - La PR apporte ses essais. Si l'utilisateur voit le changement, elle ajoute aussi sa ligne dans `docs/guide.md` et dans `docs/recette.md`.
 - `CHANGELOG.md` et les numéros de version sont réservés aux versions.
 - Le README n'a qu'un rédacteur. Si une PR change ce qu'il doit dire, ajouter au corps du commit de fusion une ligne « Pour le README : … ».
