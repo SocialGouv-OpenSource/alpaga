@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDrawer } from "../lib/drawer";
-import { usePanelFocus } from "../lib/focus";
+import { focusBeforeRemoval, usePanelFocus } from "../lib/focus";
 import { formatSize } from "../lib/attachments";
 import { errorText, fold, formatDay, formatRelative, formatTime, plural, quotePreview } from "../lib/format";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
@@ -427,7 +427,10 @@ function SavedPanel() {
                     style={{ position: "absolute", top: 8, right: 8 }}
                     aria-label="Retirer des enregistrés"
                     title="Retirer des enregistrés"
-                    onClick={() => removeSaved(x.key)}
+                    onClick={(e) => {
+                      focusBeforeRemoval(e.currentTarget);
+                      removeSaved(x.key);
+                    }}
                   >
                     <IconClose size={14} />
                   </button>
@@ -478,7 +481,10 @@ function DraftsPanel() {
                     style={{ position: "absolute", top: 8, right: 8 }}
                     aria-label={`Supprimer le brouillon de ${name}`}
                     title="Supprimer le brouillon"
-                    onClick={() => deleteDraft(d.key)}
+                    onClick={(e) => {
+                      focusBeforeRemoval(e.currentTarget);
+                      deleteDraft(d.key);
+                    }}
                   >
                     <IconTrash size={14} />
                   </button>
@@ -524,7 +530,10 @@ function RemindersPanel() {
                     style={{ position: "absolute", top: 8, right: 8 }}
                     aria-label={`Annuler le rappel ${reminderWhen(r.at)}`}
                     title="Annuler le rappel"
-                    onClick={() => void removeReminder(r.key)}
+                    onClick={(e) => {
+                      focusBeforeRemoval(e.currentTarget);
+                      void removeReminder(r.key);
+                    }}
                   >
                     <IconClose size={14} />
                   </button>

@@ -902,6 +902,15 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    sendEmote: async (roomId, threadRoot, body) => {
+      const sent: Message = { ...message(`me${++counter}`, "me", "00:00", body), kind: "emote", ts: Date.now() };
+      if (threadRoot) (replies[threadRoot] ??= []).push(sent);
+      else (messages[roomId] ??= []).push(sent);
+      later(() => {
+        emitTimeline(roomId, null);
+        if (threadRoot) emitTimeline(roomId, threadRoot);
+      });
+    },
     toggleReaction: async (roomId, threadRoot, eventId, key) => {
       const target = findMessage(roomId, eventId);
       if (!target) return;

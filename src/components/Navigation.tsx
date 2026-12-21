@@ -1082,6 +1082,8 @@ export function Sidebar() {
                 className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
                 aria-label={q.count > 0 ? `${q.label}, ${q.unread}` : undefined}
                 aria-current={q.key === "threads" && q.active ? "page" : undefined}
+                // Les autres ouvrent et ferment le panneau de droite : un bouton bascule (RGAA 7.1).
+                aria-pressed={q.key === "threads" ? undefined : q.active}
                 onClick={q.onClick}
               >
                 {q.icon}
