@@ -2198,7 +2198,7 @@ async function runCommand(
       if (!target) return "Nommez la personne après /invite : tapez « @ » puis choisissez-la dans la liste.";
       const refusal = await invitePerson(roomId, target.person);
       if (refusal) return refusal;
-      notify(`${target.person.name} est invité ·e dans ce canal.`);
+      notify(`Invitation envoyée à ${target.person.name}.`);
       return null;
     }
     case "header": {
@@ -2636,8 +2636,14 @@ export async function forwardTo(toRoomId: string): Promise<string | null> {
   return null;
 }
 
+/**
+ * Ce qui se signale : les messages qu’on peut transférer, et aussi un message illisible ou
+ * un sondage. Un message illisible abusif est justement un cas où le motif sert.
+ */
+const REPORTABLE = new Set<string>([...FORWARDABLE, "utd", "poll"]);
+
 /** Un message d’un autre, déjà parti : il peut se signaler à la modération (#784). */
-export const canReport = (m: Message) => !!m.eventId && !m.sendState && !m.own && FORWARDABLE.has(m.kind);
+export const canReport = (m: Message) => !!m.eventId && !m.sendState && !m.own && REPORTABLE.has(m.kind);
 
 export function askReport(roomId: string, m: Message) {
   if (!m.eventId) return;
@@ -2663,7 +2669,13 @@ export async function confirmReport(reason: string): Promise<string | null> {
   } catch (e) {
     return errorText(e);
   }
-  setState({ reporting: null, modal: null, modalRoom: null });
+  // La fenêtre « Signaler » de ce message, si elle est encore là : fermée entre-temps, une
+  // autre fenêtre ouverte depuis reste ouverte.
+  if (state.reporting === target) {
+    setState(
+      state.modal === "report-message" ? { reporting: null, modal: null, modalRoom: null } : { reporting: null },
+    );
+  }
   notify("Message signalé à la modération de Tchap.");
   return null;
 }
