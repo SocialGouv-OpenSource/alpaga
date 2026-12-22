@@ -182,10 +182,15 @@ installer() {
   cat > "$SIGNAL_DOSSIER/signal.sh" <<'SIGNAL'
 #!/bin/bash
 # « <heure en secondes> <machines libres> » dans la variable MAC_LOCAL du dépôt d'Alpaga.
+# Avec le fichier « pause » à côté de ce script (outils/mac-local.sh pause), le Mac s'annonce
+# sans machine libre : les workflows prennent les Mac de GitHub.
 export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
+ici=$(cd "$(dirname "$0")" && pwd)
 en_ligne=$(pgrep -u alpaga-ci -f Runner.Listener | wc -l | tr -d ' ')
 occupes=$(pgrep -u alpaga-ci -f Runner.Worker | wc -l | tr -d ' ')
-gh variable set MAC_LOCAL -R SocialGouv-OpenSource/alpaga -b "$(date +%s) $((en_ligne - occupes))"
+libres=$((en_ligne - occupes))
+[ -e "$ici/pause" ] && libres=0
+gh variable set MAC_LOCAL -R SocialGouv-OpenSource/alpaga -b "$(date +%s) $libres"
 SIGNAL
   chmod 755 "$SIGNAL_DOSSIER/signal.sh"
   cat > "$SIGNAL_PLIST" <<PL
@@ -256,6 +261,8 @@ etat() {
     echo "runner-$n : garde active : $active"
   done 2>/dev/null
   echo "MAC_LOCAL : $(gh variable get MAC_LOCAL -R "$DEPOT" 2>/dev/null || echo absente) (maintenant : $(date +%s))"
+  [ -e "$SIGNAL_DOSSIER/pause" ] && echo "En pause : outils/mac-local.sh reprendre pour la lever."
+  return 0
 }
 
 # relancer : réécrit la garde, le .env et le LaunchDaemon des runners déjà installés, puis les
@@ -273,10 +280,25 @@ relancer() {
   echo "Relancé."
 }
 
+# pause : le Mac s'annonce sans machine libre (MAC_LOCAL « <heure> 0 ») ; tout part chez GitHub,
+# le runner reste installé. reprendre : l'inverse. Sans sudo.
+pause() {
+  touch "$SIGNAL_DOSSIER/pause"
+  "$SIGNAL_DOSSIER/signal.sh"
+  echo "En pause : les jobs Mac partent chez GitHub. Reprendre : outils/mac-local.sh reprendre"
+}
+reprendre() {
+  rm -f "$SIGNAL_DOSSIER/pause"
+  "$SIGNAL_DOSSIER/signal.sh"
+  echo "Repris : les jobs Mac viennent sur ce Mac quand il est libre."
+}
+
 case "$action" in
   installer) installer ;;
+  pause) pause ;;
+  reprendre) reprendre ;;
   relancer) relancer ;;
   retirer) retirer ;;
   etat) etat ;;
-  *) echo "usage : outils/mac-local.sh installer [1|2] | relancer | retirer | etat" >&2; exit 2 ;;
+  *) echo "usage : outils/mac-local.sh installer [1|2] | relancer | pause | reprendre | retirer | etat" >&2; exit 2 ;;
 esac
