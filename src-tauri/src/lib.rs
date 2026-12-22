@@ -150,6 +150,13 @@ async fn timeline_close(service: Service<'_>, room_id: String, thread_root: Opti
     Ok(())
 }
 
+/// Message vocal (#964) : l'agent vient de cliquer sur le micro ; la prochaine
+/// demande de micro de la page passe, une fois (`capture.rs`).
+#[tauri::command]
+fn allow_microphone_once() {
+    capture::allow_microphone_once();
+}
+
 /// Canal ouvert sur un message (#614) : résultat de recherche, lien ou citation.
 #[tauri::command]
 async fn timeline_focus(service: Service<'_>, room_id: String, event_id: String) -> Result<(), String> {
@@ -912,6 +919,7 @@ pub fn run() {
             timeline_close,
             timeline_paginate,
             timeline_focus,
+            allow_microphone_once,
             timeline_paginate_forward,
             send_message,
             send_emote,
