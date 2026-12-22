@@ -52,7 +52,7 @@ test("passer d'une image à l'autre et zoomer, sans refermer la vue", async ({ p
   await expect
     .poll(() => vue.locator("img:not([hidden])").first().evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBeGreaterThan(0);
-  await vue.getByRole("button", { name: "Zoomer" }).click();
+  await vue.getByRole("button", { name: "Zoomer", exact: true }).click();
   await expect(vue).toHaveAttribute("style", /--zoom: 1\.5;/);
   await page.keyboard.press("+");
   await expect(vue).toHaveAttribute("style", /--zoom: 2\.25;/);
