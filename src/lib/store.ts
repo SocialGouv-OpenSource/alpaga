@@ -2684,6 +2684,57 @@ async function sendComposerFile(
   }
 }
 
+// ---------------------------------------------------------------- message vocal (#964)
+
+/** Le micro, demandé juste avant l’enregistrement : le moteur n’accorde que cette demande-là. */
+export const allowMicrophone = (): Promise<void> => backend.allowMicrophone();
+
+/** L’enregistrement est fini : le moteur retire l’accord du micro, quoi qu’ait gardé la WebView. */
+export const microphoneDone = (): Promise<void> => backend.microphoneDone().catch(() => {});
+
+/** Extension du fichier d’un message vocal, selon ce que le navigateur a enregistré. */
+function voiceExtension(mimetype: string): string {
+  if (mimetype.includes("ogg")) return "ogg";
+  if (mimetype.includes("webm")) return "webm";
+  if (mimetype.includes("mp4") || mimetype.includes("aac")) return "m4a";
+  return "audio";
+}
+
+/**
+ * Envoie un message vocal enregistré dans la zone de saisie (#964), comme ceux de Tchap :
+ * le moteur y ajoute la marque des vocaux, la durée (ms) et l’onde (de 0 à 1). Rend l’erreur.
+ */
+export async function sendVoice(
+  roomId: string,
+  threadRoot: string | null,
+  audio: Blob,
+  duration: number,
+  waveform: number[],
+): Promise<string | null> {
+  const limit = await uploadLimitOrFallback();
+  if (audio.size > limit) return `Message vocal trop long : ${formatMib(audio.size)} pour ${formatMib(limit)} au plus.`;
+  const mimetype = audio.type.split(";")[0] || "audio/webm";
+  const file = {
+    id: `vocal-${Date.now()}`,
+    roomId,
+    threadRoot,
+    name: `Message vocal.${voiceExtension(mimetype)}`,
+    mimetype,
+    width: null,
+    height: null,
+    sendUncleaned: false,
+    voice: { duration: Math.round(duration), waveform },
+  };
+  // Canal ouvert sur un ancien message (#614) : le message envoyé se verra au direct.
+  if (!threadRoot && state.timelines[tlKey(roomId, null)]?.focus) void backToLive(roomId);
+  try {
+    await backend.sendFile(file, await audio.arrayBuffer());
+    return null;
+  } catch (e) {
+    return `Message vocal non envoyé : ${errorText(e)}`;
+  }
+}
+
 /** Pose la question, une fois pour tous les fichiers retenus ; la réponse dit s’ils partent. */
 function askUncleaned(names: string[]): Promise<boolean> {
   // Une question restée ouverte : sans réponse, ses fichiers ne partent pas.

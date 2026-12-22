@@ -668,6 +668,10 @@ export interface Backend {
   uploadLimit(): Promise<number>;
   /** Envoie un fichier joint dans le canal ou le fil ; l’avancée arrive par `uploadProgress`. */
   sendFile(file: OutgoingFile, bytes: ArrayBuffer): Promise<SendOutcome>;
+  /** Message vocal (#964) : l’agent vient de cliquer sur le micro, la prochaine demande de micro passe, une fois. */
+  allowMicrophone(): Promise<void>;
+  /** L’enregistrement est fini, envoyé ou jeté : le micro est refusé, et le moteur arrête une capture restée ouverte. */
+  microphoneDone(): Promise<void>;
   /**
    * Téléphone : copie déchiffrée de la pièce jointe d’un message, que le système partage
    * ou enregistre (#336) ; rend son chemin. Elle remplace la précédente.
