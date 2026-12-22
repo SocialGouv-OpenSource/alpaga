@@ -382,9 +382,11 @@ async function demoPlanJpeg(): Promise<ArrayBuffer> {
   canvas.width = 1200;
   canvas.height = 540;
   canvas.getContext("2d")?.drawImage(image, 0, 0, 1200, 540);
-  const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
-  if (!jpeg) throw new Error("image illisible");
-  return jpeg.arrayBuffer();
+  // `toDataURL`, pas `toBlob`, que Chromium encode pendant les temps morts de la page : sur
+  // une machine chargée, l'essai attendait l'image plus longtemps que sa patience (#1034).
+  const [, encoded] = canvas.toDataURL("image/jpeg", 0.9).split(",");
+  if (!encoded) throw new Error("image illisible");
+  return Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)).buffer;
 }
 
 function demoPlan(): string {
