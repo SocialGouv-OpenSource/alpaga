@@ -1,11 +1,13 @@
 # Publier une version sans PR de version (#860, voie courte) : à la demande, sur main (onglet
 # Actions, « Run workflow », ou `gh workflow run publier.yml -f saut=correctif`).
 # 1. Le commit de main doit avoir passé la file de fusion : « npm run verifier » vert sur lui.
-# 2. outils/preparer-version.sh --tag : le numéro suivant (du plus grand du dernier tag et de
+# 2. Les chemins sensibles (#820) depuis la dernière version : s'il y en a, arrêt, sauf case
+#    cochée au lancement.
+# 3. outils/preparer-version.sh --tag : le numéro suivant (du plus grand du dernier tag et de
 #    main), le build de l'iPhone + 1 et la section du CHANGELOG (lignes « Pour les agents » des
-#    PR fusionnées depuis le dernier tag), dans un commit posé seul sous le tag vX.Y.Z, hors de
-#    toute branche. Puis build.yml sur ce tag, qui publie.
-# 3. Ensuite, à la main : outils/preparer-version.sh --rattraper ouvre la PR qui remet main au
+#    PR fusionnées depuis le dernier tag), dans un commit créé et signé par l'API de GitHub,
+#    posé seul sous le tag vX.Y.Z, hors de toute branche. Puis build.yml sur ce tag, qui publie.
+# 4. Ensuite, à la main : outils/preparer-version.sh --rattraper ouvre la PR qui remet main au
 #    numéro. Elle ne publie rien et ne bloque rien.
 # Un tag posé avec le jeton du workflow ne lance aucun workflow : d'où le lancement explicite de
 # build.yml, comme dans version.yml.
@@ -19,6 +21,10 @@ on:
         type: choice
         options: [correctif, mineure, majeure]
         default: correctif
+      sensibles:
+        description: Publier même si la version touche un chemin sensible (connexion, session, chiffrement, données, mise à jour)
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -32,7 +38,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
-      contents: write # pousser le tag (le commit de version, hors de toute branche)
+      contents: write # le commit de version et son tag, par l'API, hors de toute branche
       actions: write # lancer build.yml sur ce tag
       pull-requests: read # les lignes « Pour les agents » des PR
     timeout-minutes: 10
@@ -40,27 +46,46 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       DEPOT: ${{ github.repository }}
       SAUT: ${{ inputs.saut }}
+      SENSIBLES_ACCEPTES: ${{ inputs.sensibles }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # La file de fusion a essayé cet arbre : « npm run verifier » vert sur le commit de main.
-      - name: Le commit de main a passé la file
+      # « npm run verifier » vert sur le commit de main, dans tous ses lancements : celui de la file
+      # de fusion (Linux, Windows, Mac) et celui de main (iPhone, Mac). Un lancement encore en
+      # cours, ou en échec, arrête la publication.
+      - name: Le commit de main est vérifié
         run: |
-          etat=$(gh api "repos/$DEPOT/commits/$GITHUB_SHA/check-runs?check_name=npm%20run%20verifier" \
-            --jq '[.check_runs[] | .conclusion] | if index("success") then "success" else (.[0] // "absent") end')
-          if [ "$etat" != success ]; then
-            echo "::error::« npm run verifier » n'est pas vert sur $GITHUB_SHA ($etat) : attendre la fin de la vérification de main."
+          etats=$(gh api "repos/$DEPOT/commits/$GITHUB_SHA/check-runs?check_name=npm%20run%20verifier" \
+            --jq '[.check_runs[] | "\(.status)/\(.conclusion)"] | join(" ")')
+          echo "« npm run verifier » sur $GITHUB_SHA : ${etats:-aucun}"
+          if [ -z "$etats" ] || grep -qvE '^completed/success$' <<< "$(tr ' ' '\n' <<< "$etats")"; then
+            echo "::error::« npm run verifier » n'est pas vert partout sur $GITHUB_SHA ($etats) : attendre la fin des vérifications de main."
             exit 1
           fi
-          echo "« npm run verifier » vert sur $GITHUB_SHA."
+
+      # Chemins sensibles (#820) : sans PR de version, c'est ici qu'on les voit, avant le tag.
+      # Depuis le plus grand tag par numéro (un tag posé par cette voie n'est pas sur main, et
+      # git describe ne le voit pas). S'il y en a, la publication s'arrête, sauf case cochée.
+      - name: Chemins sensibles depuis la dernière version
+        id: sensibles
+        run: |
+          dernier=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          {
+            echo "### Chemins sensibles depuis $dernier"
+            outils/chemins-sensibles.sh "$dernier" HEAD
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -q '^sensibles=oui$' "$GITHUB_OUTPUT" && [ "$SENSIBLES_ACCEPTES" != true ]; then
+            echo "::error::La version touche des chemins sensibles (résumé du lancement). Relire, puis relancer avec la case « Publier même si… » cochée."
+            exit 1
+          fi
 
       - name: Tag de la version et build
         run: |
+          # Le commit de version et le tag sont créés par l'API de GitHub (commit « Verified ») :
+          # git ne pousse rien. Ce git config ne sert qu'au commit d'essai local du script.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # git push du tag avec le jeton de ce job, sans le garder dans la copie du dépôt.
-          gh auth setup-git
           outils/preparer-version.sh "$SAUT" --tag | tee -a "$GITHUB_STEP_SUMMARY"

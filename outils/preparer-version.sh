@@ -15,9 +15,10 @@
 # --essai : montre la différence et le CHANGELOG, sans rien pousser ni ouvrir.
 #
 # Deux autres façons de finir (#860, voie courte des versions) :
-# --tag : au lieu d'une PR, le commit de version (main + numéros + CHANGELOG) est posé seul sous
-#   le tag vX.Y.Z, hors de toute branche, et build.yml est lancé sur ce tag. La version part
-#   sans attendre la file de fusion. publier.yml le fait dans la CI, à la demande.
+# --tag : au lieu d'une PR, le commit de version (main + numéros + CHANGELOG), créé et signé
+#   par l'API de GitHub, est posé seul sous le tag vX.Y.Z, hors de toute branche, et build.yml
+#   est lancé sur ce tag. La version part sans attendre la file de fusion. Seulement depuis
+#   publier.yml (refusé ailleurs, sauf avec --essai).
 # --rattraper : la PR qui remet main au numéro du dernier tag, avec sa section du CHANGELOG,
 #   quand ce tag a été posé par --tag. Elle ne publie rien (version.yml voit le tag déjà posé)
 #   et traverse la file en quelques minutes (outils/version-seule.sh).
@@ -37,6 +38,12 @@ for a in "$@"; do
     *) echo "usage : outils/preparer-version.sh [correctif|mineure|majeure] [--tag|--rattraper] [--essai]" >&2; exit 2 ;;
   esac
 done
+
+# --tag publie : seulement depuis publier.yml, qui a vérifié main et les chemins sensibles.
+if [ "$fin" = tag ] && [ "$essai" = 0 ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "--tag ne se lance que depuis publier.yml (Actions → Publier) ; ici, --tag --essai pour voir." >&2
+  exit 1
+fi
 
 racine=$(git rev-parse --show-toplevel)
 git -C "$racine" fetch -q origin main --tags
@@ -138,10 +145,24 @@ if [ "$essai" = 1 ]; then
 fi
 if [ "$fin" = tag ]; then
   tag="v$nouvelle"
-  git commit -qam "Version $nouvelle"
-  git tag "$tag"
-  git push -q origin "refs/tags/$tag"
-  echo "Tag $tag posé sur $(git rev-parse --short HEAD) (main + numéros), hors de toute branche."
+  # Le commit de version est créé par l'API de GitHub, qui le signe (« Verified ») : c'est lui
+  # que build.yml construit, signe avec la clé de mise à jour et envoie aux agents. Ses fichiers,
+  # un par un (blobs), sur l'arbre de main ; puis le commit, enfant de main ; puis le tag.
+  base=$(git rev-parse origin/main)
+  entrees="[]"
+  while IFS= read -r f; do
+    sha=$(base64 < "$f" | tr -d '\n' | jq -Rs '{content: ., encoding: "base64"}' |
+      gh api -X POST "repos/$DEPOT/git/blobs" --input - -q .sha)
+    mode=$(git ls-tree origin/main -- "$f" | awk '{print $1}')
+    entrees=$(jq -c --arg p "$f" --arg m "${mode:-100644}" --arg s "$sha" '. + [{path: $p, mode: $m, type: "blob", sha: $s}]' <<<"$entrees")
+  done < <(git diff --name-only origin/main)
+  arbre=$(jq -n --arg b "$(git rev-parse 'origin/main^{tree}')" --argjson e "$entrees" '{base_tree: $b, tree: $e}' |
+    gh api -X POST "repos/$DEPOT/git/trees" --input - -q .sha)
+  commit=$(jq -n --arg m "Version $nouvelle" --arg t "$arbre" --arg p "$base" '{message: $m, tree: $t, parents: [$p]}' |
+    gh api -X POST "repos/$DEPOT/git/commits" --input - -q .sha)
+  echo "Commit de version $commit (signé par GitHub : $(gh api "repos/$DEPOT/git/commits/$commit" -q .verification.verified))."
+  gh api -X POST "repos/$DEPOT/git/refs" -f "ref=refs/tags/$tag" -f "sha=$commit" -q .ref
+  echo "Tag $tag posé sur $commit (main $base + numéros), hors de toute branche."
   gh workflow run build.yml -R "$DEPOT" --ref "$tag" -f plateforme=toutes
   echo "build.yml lancé sur $tag. Ensuite : outils/preparer-version.sh --rattraper, pour remettre main au numéro."
   exit 0
