@@ -1,0 +1,41 @@
+/* Enregistrer un message vocal (#964) : au-dessus de la barre de la zone de saisie. */
+.voice-recorder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 2px;
+  font-size: 13px;
+}
+.voice-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+@keyframes voice-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-dot {
+    animation: none;
+  }
+}
+.voice-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.voice-audio {
+  height: 32px;
+  max-width: 320px;
+}
+.voice-grow {
+  flex: 1;
+}
+.voice-recorder .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

@@ -205,6 +205,13 @@ export const IconBell = ({ size }: P) => (
     <path d="M13.73 21a2 2 0 0 1-3.46 0" />
   </Icon>
 );
+/** Micro : enregistrer un message vocal (#964). */
+export const IconMic = ({ size }: P) => (
+  <Icon size={size}>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+  </Icon>
+);
 /** Horloge : un rappel (#661). */
 export const IconClock = ({ size }: P) => (
   <Icon size={size}>
