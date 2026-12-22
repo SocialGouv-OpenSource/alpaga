@@ -1,16 +1,26 @@
-# Essai de bout en bout contre un vrai serveur Matrix (#489) : un Synapse jetable, deux comptes
+# Essai de bout en bout contre un vrai serveur Matrix (#489) : un Synapse jetable, des comptes
 # créés à chaque lancement (outils/synapse-essai.sh), puis les essais du moteur marqués
 # `#[ignore]` dont le nom commence par `reel_`. Ils lisent le serveur et les comptes dans
-# ALPAGA_ESSAI_SERVEUR, ALPAGA_ESSAI_UTILISATEUR_A et _B, ALPAGA_ESSAI_MOT_DE_PASSE.
+# ALPAGA_ESSAI_SERVEUR, ALPAGA_ESSAI_UTILISATEUR_A à _E, ALPAGA_ESSAI_MOT_DE_PASSE.
 # Il tourne sur un tag v* (exigé avant chaque version) et à la demande (onglet Actions, « Run
 # workflow »). Pas sur les PR : il ne bloque aucune fusion.
 # L'image de Synapse est épinglée par son condensat dans outils/synapse-essai.sh.
+#
+# Mise à jour (#910) : le moteur de la version précédente écrit un profil contre ce Synapse
+# (session, base locale chiffrée, messages chiffrés, brouillon), puis celui de la version
+# candidate le rouvre comme l'app à son lancement. La version précédente est le plus grand tag
+# par numéro, hors celui qui lance le job ; à la demande, « precedente » en choisit une autre.
 name: Bout en bout
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      precedente:
+        description: "Version qui écrit le profil relu par celle-ci (tag ou branche). Vide : la dernière version."
+        required: false
+        default: ""
 
 permissions: {}
 
@@ -50,7 +60,56 @@ jobs:
       - name: Essais du moteur contre Synapse
         run: |
           source "$RUNNER_TEMP/essai.env"
-          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored reel_ --test-threads=1
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored reel_tests::reel_ --test-threads=1
+
+      # Mise à jour (#910). Les deux moteurs se compilent dans le même dossier : leurs
+      # dépendances communes ne se compilent qu'une fois.
+      - name: Quelle version précédente ?
+        id: precedente
+        env:
+          DEMANDEE: ${{ inputs.precedente }}
+        run: |
+          ref=$DEMANDEE
+          if [ -z "$ref" ]; then
+            courant=""
+            if [ "$GITHUB_REF_TYPE" = tag ]; then courant=$GITHUB_REF_NAME; fi
+            ref=$(git ls-remote --tags --refs origin 'v[0-9]*' | sed 's#.*refs/tags/##' |
+              grep -vxF "$courant" | sort -V | tail -n 1)
+          fi
+          [ -n "$ref" ] || { echo "Aucune version précédente trouvée." >&2; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Version précédente : $ref"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.precedente.outputs.ref }}
+          path: precedente
+          persist-credentials: false
+
+      - name: Profil écrit par la version précédente
+        id: ecrit
+        env:
+          PRECEDENTE: ${{ steps.precedente.outputs.ref }}
+        run: |
+          if ! grep -q 'fn profil_precedent_ecrit' precedente/src-tauri/src/matrix/reel_tests.rs; then
+            echo "::notice::$PRECEDENTE n'a pas encore l'essai qui écrit le profil (#910) : rien à relire cette fois."
+            echo "fait=non" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          source "$RUNNER_TEMP/essai.env"
+          export ALPAGA_ESSAI_PROFIL="$RUNNER_TEMP/profil"
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/src-tauri/target"
+          cargo test --manifest-path precedente/src-tauri/Cargo.toml --locked --lib -- \
+            --ignored --exact matrix::reel_tests::profil_precedent_ecrit --test-threads=1
+          echo "fait=oui" >> "$GITHUB_OUTPUT"
+
+      - name: Profil relu par la version candidate
+        if: steps.ecrit.outputs.fait == 'oui'
+        run: |
+          source "$RUNNER_TEMP/essai.env"
+          export ALPAGA_ESSAI_PROFIL="$RUNNER_TEMP/profil"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- \
+            --ignored --exact matrix::reel_tests::profil_precedent_relu --test-threads=1
 
       - name: Journal de Synapse
         if: failure()
