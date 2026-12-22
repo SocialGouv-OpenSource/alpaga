@@ -427,6 +427,11 @@ export interface State {
    * l'heure dans la marge à la place de l'avatar. Bureau seulement.
    */
   compact: boolean;
+  /**
+   * « Largeur de la conversation » (#1007), comme « Affichage du canal » dans Mattermost :
+   * pleine largeur, ou une colonne centrée aux lignes plus courtes. Bureau seulement.
+   */
+  centered: boolean;
   /** « Noms en couleur » (#1008), comme dans Element : le nom de l'auteur à la teinte de son avatar. */
   nameColors: boolean;
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
@@ -480,6 +485,7 @@ const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const COMPACT_KEY = "alpaga.densiteCompacte";
+const CENTERED_KEY = "alpaga.conversationCentree";
 const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
@@ -668,6 +674,7 @@ let state: State = {
   // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
+  centered: !IS_MOBILE && load<boolean>(CENTERED_KEY, false) === true,
   nameColors: load<boolean>(NAME_COLORS_KEY, false) === true,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadHeld: {},
@@ -909,6 +916,12 @@ export function setSectionSort(sectionId: string, sort: SectionSort) {
 export function setCompact(compact: boolean) {
   setState({ compact });
   persist(COMPACT_KEY, compact);
+}
+
+/** « Largeur de la conversation » (#1007) : centrée ou pleine largeur, sur cet ordinateur. */
+export function setCentered(centered: boolean) {
+  setState({ centered });
+  persist(CENTERED_KEY, centered);
 }
 
 /** « Noms en couleur » (#1008), sur cet appareil. */
