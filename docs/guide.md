@@ -57,7 +57,16 @@ L’app pour Android est en test. Depuis la 0.3.0, elle est jointe à chaque ver
 
 ### Mettre à jour
 
-Alpaga ne se met pas à jour tout seul. Téléchargez chaque nouvelle version sur le site, et refaites les étapes de l’installation. Sur Android, la nouvelle version s’installe par-dessus la précédente, et vous restez connecté. Sur iPhone, TestFlight vous propose chaque nouvelle version.
+**Sur Mac, sous Windows et avec l’AppImage de Linux**, Alpaga cherche une nouvelle version à chaque lancement, puis toutes les 6 heures. Quand il en trouve une, un bandeau l’annonce : « Alpaga 0.5.0 est disponible. »
+
+- **Installer et redémarrer.** Alpaga télécharge la nouvelle version, l’installe et se relance seul. Vous restez connecté, et un message commencé vous attend dans la zone de saisie.
+- **Plus tard.** Le bandeau se ferme jusqu’au prochain lancement. La nouvelle version reste proposée dans « À propos d’Alpaga ».
+
+Rien ne s’installe sans votre clic. Dans « À propos d’Alpaga », le bouton « Rechercher une mise à jour » cherche tout de suite.
+
+**Avec le paquet `.deb` de Linux et sur Android**, Alpaga ne se met pas à jour tout seul. Téléchargez chaque nouvelle version sur le site, et refaites les étapes de l’installation. Sur Android, la nouvelle version s’installe par-dessus la précédente, et vous restez connecté.
+
+**Sur iPhone**, TestFlight vous propose chaque nouvelle version.
 
 Sur Mac, au premier lancement d’une nouvelle version, macOS demande l’accès au trousseau, où Alpaga garde votre session. Saisissez le mot de passe de votre session Mac, puis choisissez « Toujours autoriser ».
 
