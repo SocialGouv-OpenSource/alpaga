@@ -9,6 +9,7 @@ import {
   IconBellOff,
   IconBookmark,
   IconCheck,
+  IconClock,
   IconCopy,
   IconForward,
   IconDownload,
@@ -36,6 +37,7 @@ import { errorText, plural, quotePreview } from "../lib/format";
 import {
   askDelete,
   askForward,
+  askReminder,
   askReport,
   canForward,
   canReport,
@@ -245,6 +247,10 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           label={saved ? "Retirer des enregistrés" : "Enregistrer"}
           onClick={() => toggleSaved(sheet.roomId, threadRoot, m)}
         />
+      )}
+      {/* La même fenêtre des heures qu’au bureau (#699) ; le rappel vaut pour ce téléphone. */}
+      {canAct && (
+        <Action icon={<IconClock size={20} />} label="Me le rappeler…" onClick={() => askReminder(sheet.roomId, threadRoot, m)} />
       )}
       {/* Signaler à la modération de Tchap (#825), comme sur ordinateur (#784). */}
       {canReport(m) && (
