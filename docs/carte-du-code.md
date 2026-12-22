@@ -124,7 +124,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Connexion, session, relance | `session_tests.rs`, `key_recovery_tests.rs` | `store-session.test.ts` | `commun/connexion.spec.ts` |
 | Vérification de la session | `reel_tests.rs` (contre un vrai serveur) |  | `commun/verification.spec.ts` (démo ouverte avec `?session-a-verifier`) |
 | Liste des salons, non-lus | `rooms_tests.rs`, `unread_tests.rs`, `notify_tests.rs` | `sections.test.ts`, `unread.test.ts`, `store.unread.test.ts` | `bureau/liste-non-lus.spec.ts`, `bureau/pastille.spec.ts` |
-| Messages, fils, lecture | `messages_tests.rs`, `threads_tests.rs`, `receipts_tests.rs`, `state_messages_tests.rs` | `rows.test.ts`, `readmarker.test.ts`, `store.threads.test.ts` | `bureau/parcours.spec.ts`, `bureau/repere-nouveaux.spec.ts` |
+| Messages, fils, lecture | `messages_tests.rs`, `threads_tests.rs`, `receipts_tests.rs`, `state_messages_tests.rs` | `rows.test.ts`, `readmarker.test.ts`, `store.threads.test.ts` | `bureau/parcours.spec.ts`, `bureau/repere-nouveaux.spec.ts`, `bureau/date-collee.spec.ts` |
 | Envoi, zone de saisie | `messages_tests.rs`, `drafts_tests.rs` | `commands.test.ts`, `store.commands.test.ts`, `mentions.test.ts`, `drafts.test.ts` | `bureau/commandes.spec.ts`, `commun/brouillons.spec.ts`, `commun/emoji.spec.ts` |
 | Pièces jointes | `files_tests.rs`, et les essais de `antivirus.rs`, `photos.rs`, `videos.rs` | `attachments.test.ts`, `store-uploads.test.ts` | `commun/pieces-jointes.spec.ts`, `commun/fichiers-refuses.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
@@ -158,6 +158,7 @@ Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
 - **Un accusé de lecture programmé peut annuler un « non lu ».** `markReadSoon` attend 800 ms avant d’envoyer. Ce qui protège un canal marqué non lu doit être revérifié quand l’accusé part, pas seulement quand il est programmé (#768).
 - **Une réponse tardive ne doit pas fermer la mauvaise fenêtre.** Après un `await`, vérifier que la fenêtre ouverte est encore celle de l’action, avant de la fermer (#822).
 - **Les textes suivent la typographie française.** Une espace insécable devant « : ; ? ! » et dans les guillemets. `typographie.test.ts` et `typographie_tests.rs` refusent le reste : lancez-les après tout changement de texte.
+- **Le jour collé en haut de la conversation peut cacher le focus.** Chromium s’arrête sous lui grâce à `scroll-padding-top`, WebKit l’ignore quand le focus fait défiler : `uncover` dans `messagelist.ts` rattrape (#954).
 - **Démo et moteur doivent rester d’accord.** Une méthode ajoutée à `Backend` sans son pendant dans `demo.ts` casse la démo, donc tous les essais de navigateur.
 - **Pas de nouveau `.css` sans raison.** Une PR qui touche un `.css` fait aussi tourner WebKit, et change souvent les captures de référence, à refaire depuis les artefacts `captures-linux-*` de la CI.
 

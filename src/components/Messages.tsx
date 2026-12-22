@@ -775,7 +775,9 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
   return (
     <>
       {byDay(buildRows(items, after)).map(({ key, day, rows }) => (
-        <Fragment key={key}>
+        // Un bloc par jour : son séparateur reste collé en haut de la liste le temps de ses
+        // messages, puis le jour suivant le pousse (#954).
+        <div key={key} className="day-group">
           {day && (
             <div className="day" role="separator">
               <span>{formatDay(day.ts)}</span>
@@ -807,7 +809,7 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
               })}
             </div>
           )}
-        </Fragment>
+        </div>
       ))}
     </>
   );

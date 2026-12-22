@@ -132,6 +132,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Nouveaux messages
 
 - [ ] Bureau : un canal lu sur Tchap web jusqu’à un message, puis trois messages du second compte. En ouvrant le canal, une ligne « Nouveaux messages » précède le premier des trois ; elle reste jusqu’à ce qu’on quitte le canal, et n’est plus là à la visite suivante (#358).
+- [ ] Jour collé (#954) : dans un canal actif depuis plusieurs jours, remonter. Le jour des messages affichés reste en haut, puis le jour d’avant prend sa place. Au clavier (Maj Tab depuis la zone de saisie, puis ↑), le message choisi n’est jamais caché par lui.
 - [ ] Un canal ouvert, puis Alpaga mis en arrière-plan (téléphone), sa fenêtre fermée ou Alpaga quitté (bureau) : sur Tchap web, la position lue du compte est au dernier message, et à la réouverture, la ligne « Nouveaux messages » ne revient pas au-dessus de messages déjà vus (#390).
 - [ ] Bureau : en lisant plus haut dans un canal, un message du second compte fait apparaître « ↓ 1 nouveau message » au-dessus de la zone de saisie ; le bouton ramène en bas (#358).
 - [ ] Bureau : clic droit sur un canal, « Marquer comme non lu ». Il passe en gras et le reste tant qu’on y est, même si un message arrive. En sortir puis y revenir le rend lu, comme « Marquer comme lu » ; Tchap web montre la même marque (#498).
