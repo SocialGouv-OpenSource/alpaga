@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use url::Url;
 
 use crate::{
-    canaux::{AUTRES, Canal, Salons},
+    canaux::{AUTRES, Canal, Place, Salons, Tenu},
     hote::Evenement,
     messages::Timeline,
     serveurs::SERVEURS,
@@ -229,6 +229,8 @@ pub struct Appli {
     pub zone: Zone,
     pub canal_ouvert: Option<Vue>,
     pub fil_ouvert: Option<Vue>,
+    /// Le dernier canal ouvert garde sa place dans la liste (#857, #928).
+    pub tenu: Option<Tenu>,
     /// Le message en cours d'écriture.
     pub brouillon: String,
     pub verification: Option<Verification>,
@@ -261,6 +263,7 @@ impl Appli {
             canal: None,
             zone: Zone::Liste,
             canal_ouvert: None,
+            tenu: None,
             fil_ouvert: None,
             brouillon: String::new(),
             verification: None,
@@ -335,6 +338,7 @@ impl Appli {
                         self.canal_ouvert = None;
                         self.fil_ouvert = None;
                         self.brouillon.clear();
+                        self.tenu = None;
                         self.recherche = None;
                     }
                     self.session = session;
@@ -615,6 +619,11 @@ impl Appli {
             None => {}
         }
         self.brouillon.clear();
+        // Sa place à l'ouverture : il la garde tant qu'aucun autre canal n'est ouvert.
+        if self.tenu.as_ref().is_none_or(|t| t.room_id != room_id) {
+            let place = self.salons.channels.iter().find(|c| c.id == room_id).map_or(Place::Section, Place::de);
+            self.tenu = Some(Tenu { room_id: room_id.clone(), place });
+        }
         self.canal_ouvert = Some(Vue::new(room_id.clone(), None));
         Some(Action::Ouvrir { room_id, thread_root: None, fermer })
     }
@@ -709,7 +718,12 @@ impl Appli {
     /// Les canaux de l'équipe affichée, dans l'ordre de la liste.
     pub fn canaux(&self) -> Vec<&Canal> {
         let Some(equipe) = &self.equipe else { return Vec::new() };
-        self.salons.sections(equipe).into_iter().flat_map(|section| section.canaux).collect()
+        self.sections(equipe).into_iter().flat_map(|section| section.canaux).collect()
+    }
+
+    /// Les sections de l'équipe, le canal ouvert à sa place gelée (#928).
+    pub fn sections(&self, equipe: &str) -> Vec<crate::canaux::Section<'_>> {
+        self.salons.sections(equipe, self.tenu.as_ref())
     }
 
     /// Après une nouvelle liste ou un changement d'équipe : une équipe qui
@@ -1015,12 +1029,13 @@ mod tests {
         });
         appli.recevoir("rooms", &json.to_string());
         assert_eq!(appli.equipe.as_deref(), Some("!e1"), "le premier vrai espace");
-        assert_eq!(appli.canal.as_deref(), Some("!a"));
-        assert_eq!(appli.canaux()[1].mentions, 2);
-        appli.touche(touche(KeyCode::Down));
+        // « bêta », non lu, est en tête, dans « Non lus » (#928).
         assert_eq!(appli.canal.as_deref(), Some("!b"));
+        assert_eq!(appli.canaux()[0].mentions, 2);
         appli.touche(touche(KeyCode::Down));
-        assert_eq!(appli.canal.as_deref(), Some("!a"), "la liste boucle");
+        assert_eq!(appli.canal.as_deref(), Some("!a"));
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.canal.as_deref(), Some("!b"), "la liste boucle");
         appli.touche(touche(KeyCode::Tab));
         // Équipes : Autres canaux (un canal rangé nulle part), Équipe 1, Équipe 2.
         assert_eq!((appli.equipe.as_deref(), appli.canal.as_deref()), (Some("!e2"), Some("!c")));

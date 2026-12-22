@@ -239,7 +239,7 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
 
     let mut elements = Vec::new();
     let mut choisi = None;
-    for section in appli.equipe.as_deref().map(|id| appli.salons.sections(id)).unwrap_or_default() {
+    for section in appli.equipe.as_deref().map(|id| appli.sections(id)).unwrap_or_default() {
         elements.push(ListItem::new(Line::from(section.titre.to_uppercase().dim())));
         for canal in section.canaux {
             if appli.canal.as_deref() == Some(canal.id.as_str()) {
