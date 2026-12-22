@@ -283,6 +283,7 @@ L’app pour iPhone et Android reprend les mêmes canaux, fils et messages direc
 - **Changer d’équipe.** Touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Dans la liste des équipes, la pastille de chaque équipe donne le total des mentions de ses canaux, et un point signale d’autres messages non lus. Sur l’image de l’équipe, elle signale ce qui attend dans les autres équipes.
 - **Agir sur un message.** Faites un appui long sur le message : réagir, répondre dans le fil, copier le texte, enregistrer, et pour vos messages, modifier ou supprimer. Avec un lecteur d’écran ou un clavier, le bouton « Plus d’actions », après le texte du message, ouvre les mêmes choix.
 - **Sur Android,** le bouton Retour ferme la page ouverte, puis met Alpaga en arrière-plan sans le fermer.
+- **Taille du texte.** Sur iPhone, le texte d’Alpaga suit le réglage « Taille du texte » de l’iPhone (Réglages › Accessibilité › Affichage et taille du texte), jusqu’à deux fois la taille normale. La barre d’onglets du bas garde sa taille, comme dans les autres apps de l’iPhone.
 
 Quand le texte d’un lien ne montre pas le site où il mène, par exemple « Plan de migration », Alpaga vous montre ce site et l’adresse complète avant de l’ouvrir. Un appui long sur un lien montre son adresse sans l’ouvrir, et permet de la copier.
 
