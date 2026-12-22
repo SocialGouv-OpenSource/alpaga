@@ -71,13 +71,15 @@ fn local(url: &Url) -> bool {
 }
 
 /// Ajoute le garde-fou à la fenêtre principale, au lancement comme quand
-/// Android la recrée.
+/// Android la recrée ; avec lui, le refus du micro, de la caméra et du partage
+/// d'écran (#875, [`crate::capture`]).
 pub fn guard<'a>(
     builder: WebviewWindowBuilder<'a, Wry, AppHandle>,
     app: &AppHandle,
 ) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
     let app = app.clone();
     let dev = if cfg!(debug_assertions) { app.config().build.dev_url.clone() } else { None };
+    let builder = builder.on_permission_request(|_, kind| crate::capture::decide(kind));
     builder.on_navigation(move |url| match decide(url, dev.as_ref()) {
         Navigation::App => true,
         Navigation::Outside => {

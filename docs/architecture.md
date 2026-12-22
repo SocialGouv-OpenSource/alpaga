@@ -54,6 +54,7 @@ flowchart LR
 | `share.rs` | iPhone : la feuille de partage d’iOS (`UIActivityViewController`) pour la copie d’une pièce jointe, effacée à sa fermeture (#336). L’interface ne la propose pas encore : elle attend le cycle de vie UIScene (#469). Sous Android, `MainActivity.kt` partage cette copie par le FileProvider, limité au dossier `partage` du cache, ou l’enregistre dans Téléchargements par MediaStore. |
 | `icons.rs` | Petites icônes dessinées à la volée (pastille de la barre des tâches de Windows, icône de la barre des menus du Mac). Bureau seulement. |
 | `logs.rs` | Journal du bureau dans un fichier : dossier des journaux de l’app, deux fichiers de 5 Mo au plus, effacés à la déconnexion (#345). Bureau seulement. |
+| `open_files.rs` | Mac et Linux : relève au lancement la limite douce des fichiers ouverts (256 pour une app lancée depuis le Finder) vers la limite dure, 10 240 au plus (#858). Sans cela, la première connexion d’un compte chargé échoue en « Too many open files ». |
 
 ### Synchronisation
 
@@ -130,11 +131,23 @@ Sur le bureau, ils vont sur la sortie standard, visible en développement, et da
 - **Taille** : au-delà de 5 Mo, au lancement comme en cours de route, le fichier devient `alpaga.1.log` et un nouveau commence. Il reste donc au plus deux fichiers, avec les 5 à 10 derniers Mo.
 - **Effacement** : à la déconnexion, et quand le serveur ferme la session. Une seule ligne reste alors, qui note la fin de session.
 - **Synchronisation** : chaque changement d’état y laisse une ligne d’information (« synchronisation : en marche », « hors ligne, en attente du serveur », « à l’arrêt »…). Un incident comme #253 s’y lit sans relancer l’app.
-- **Requêtes en erreur** (#735) : chaque requête au serveur qui échoue, après les relances du SDK, y laisse une ligne courte. Elle donne la méthode, le chemin sans identifiants (`{salon}`, `{événement}`, `{personne}`), le statut, la cause (erreur Matrix, ou « réponse qui n’est pas du Matrix », comme une page de pare-feu) et le nombre d’essais. Un refus (4xx) s’écrit en information, le reste en avertissement. La ligne du SDK, sans chemin et avec le corps entier de la réponse, n’est plus écrite au niveau par défaut.
+- **Requêtes en erreur** (#735) : chaque requête au serveur qui échoue, après les relances du SDK, y laisse une ligne courte. Elle donne la méthode, le chemin sans identifiants (`{salon}`, `{événement}`, `{personne}`), le statut, la cause (erreur Matrix, ou « réponse qui n’est pas du Matrix », comme une page de pare-feu) et le nombre d’essais. Un refus (4xx) s’écrit en information, le reste en avertissement. La ligne du SDK, sans chemin et avec le corps entier de la réponse, n’est plus écrite au niveau par défaut. Un état de salon absent (404 à la lecture d’un état, par exemple un salon sans règle d’accès Tchap) n’y laisse rien : c’est une réponse ordinaire.
 
 Pour plus de détails sur une version installée, il faut la quitter, puis la relancer depuis un terminal avec `RUST_LOG` : par exemple, sur Mac, `RUST_LOG="alpaga_lib=debug,matrix_sdk_ui::sync_service=debug,matrix_sdk::sliding_sync=debug,matrix_sdk=warn" /Applications/Alpaga.app/Contents/MacOS/alpaga`. Le fichier reçoit alors les mêmes lignes : avec `debug` ou `trace`, il peut contenir des noms de salons et de personnes, des requêtes, voire des contenus d’événements. Se déconnecter ensuite l’efface.
 
+## Essai de démarrage d’une version
+
+Avant la publication d’une version, la CI vérifie que l’app s’ouvre (#816 sur Mac, #817 sous Windows), sans capture ni pilotage de fenêtre. Elle lance le binaire avec la variable d’environnement `ALPAGA_ESSAI_DEMARRAGE=<fichier>` :
+
+- l’app s’ouvre, fenêtre comprise, sans relire de session : ni trousseau, ni réseau, ni recherche de mise à jour. Elle ne passe pas la main à une instance déjà ouverte, ne redéclare pas le lien de connexion et n’écrit pas de journal dans ses dossiers ;
+- la page passe en mode démo, attend que la liste des canaux et la conversation soient affichées, puis le dit au moteur ;
+- le moteur écrit une ligne JSON dans le fichier, par exemple `{"pret":true,"version":"0.4.13","fenetre":true,"canaux":12,"messages":2,"ms":1840}`, et sort avec le code 0 ;
+- sans nouvelle de la page au bout de 60 s, ou si la fenêtre n’est pas à l’écran, il écrit `{"pret":false,"version":"…","raison":"…"}` et sort avec le code 1. Si le fichier ne peut pas s’écrire, le code est 2.
+
+Un binaire qui ne se lance pas ne laisse pas de fichier. L’essai prouve que le binaire se lance, que la WebView charge l’interface embarquée et que la page et le moteur se parlent ; il ne prouve pas la connexion à Tchap. Le code est dans `src-tauri/src/essai_demarrage.rs` et `start()` de `src/lib/store.ts`.
+
 ## Pour aller plus loin
 
+- [`carte-du-code.md`](carte-du-code.md) : pour la maintenance, où chercher un bug, les zones sensibles, les essais par zone et les pièges déjà rencontrés.
 - [`securite.md`](securite.md) : modèle de menace, configuration Tauri, constats des revues de sécurité.
 - Le README : installation, développement, version mobile, construction et publication.

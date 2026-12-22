@@ -6,6 +6,7 @@ import {
   Component,
   createElement,
   Fragment,
+  useEffect,
   useMemo,
   useState,
   type CSSProperties,
@@ -14,9 +15,12 @@ import {
 } from "react";
 import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
+import { IconCheck, IconCopy } from "../components/icons";
+import { copyText } from "./clipboard";
+import { errorText } from "./format";
 import { openExternal, textShowsDestination } from "./links";
 import { isPermalinkTo, parsePermalink } from "./permalinks";
-import { avatarSrc, channelTitle, openPermalink, personName, useStore } from "./store";
+import { avatarSrc, channelTitle, notify, openPermalink, personName, useStore } from "./store";
 
 /** Nœud de l'arbre : du texte, ou une balise connue. */
 export type RichNode = string | RichElement;
@@ -211,6 +215,11 @@ function element(el: Element, raw: boolean): RichNode[] {
       if (color && COLOR.test(color)) attrs.color = color;
       if (bg && COLOR.test(bg)) attrs.bg = bg;
       return Object.keys(attrs).length ? [node("span", children, attrs)] : children;
+    }
+    case "code": {
+      // Langue d'un bloc, comme Element l'écrit : <pre><code class="language-bash"> (#788).
+      const lang = /(?:^|\s)language-([\w+#.-]{1,20})(?:\s|$)/.exec(el.getAttribute("class") ?? "")?.[1];
+      return [node("code", children, lang ? { lang } : undefined)];
     }
     case "ol": {
       const start = el.getAttribute("start") ?? "";
@@ -783,6 +792,46 @@ function Spoiler({ reason, children }: { reason?: string; children: ReactNode })
   );
 }
 
+/**
+ * Bloc de code (#788) : sa langue, s'il en a une, et « Copier », comme dans Mattermost et
+ * Element. Le bouton se montre au survol et au focus ; toujours au doigt. Une annonce dit
+ * « Code copié. ».
+ */
+function CodeBlock({ lang, text, children }: { lang?: string; text: string; children: ReactNode }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const copy = () =>
+    copyText(text).then(
+      () => {
+        setCopied(true);
+        notify("Code copié.");
+      },
+      (e: unknown) => notify(errorText(e)),
+    );
+  return (
+    <div className="md-code">
+      <pre>{children}</pre>
+      <div className="md-code-tools">
+        {lang && <span className="md-code-lang">{lang}</span>}
+        <button
+          type="button"
+          className="md-code-copy"
+          aria-label={lang ? `Copier le code ${lang}` : "Copier le code"}
+          title="Copier le code"
+          onClick={() => void copy()}
+        >
+          {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+          <span aria-hidden="true">{copied ? "Copié" : "Copier"}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------ mentions écrites sans lien
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -885,6 +934,15 @@ function render(nodes: RichNode[], key: string, hl: RegExp | null = null): React
         );
       case "code":
         return <code key={k}>{inner()}</code>;
+      case "pre": {
+        const code = n.children.length === 1 && typeof n.children[0] !== "string" ? n.children[0] : null;
+        const lang = code?.tag === "code" ? code.attrs?.lang : undefined;
+        return (
+          <CodeBlock key={k} lang={lang} text={plainText(n.children)}>
+            {inner()}
+          </CodeBlock>
+        );
+      }
       case "ol":
         return (
           <ol key={k} start={a.start ? Number(a.start) : undefined}>

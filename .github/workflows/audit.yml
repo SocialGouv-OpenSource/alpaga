@@ -1,0 +1,86 @@
+# Les dépendances connues comme vulnérables : npm audit, et cargo audit sur le Cargo.lock de
+# l'app et sur celui de la TUI. Seulement Linux, sans les jobs Mac ni Windows de « Vérifications ».
+# - Chaque jour sur main, et à la demande (onglet Actions, « Run workflow », ou
+#   `gh workflow run audit.yml`). Une faille sur main ouvre un ticket P0 (« Ticket »), ou
+#   complète celui qui est déjà ouvert : six failles de matrix-sdk sont restées sur main faute
+#   d'audit (nuit du 21 au 22/12).
+# - Sur une PR qui touche un Cargo.lock ou package-lock.json : la PR voit tout de suite la faille
+#   qu'elle apporte ou qu'elle laisse. Ce n'est pas une vérification exigée : une alerte publiée
+#   le jour même ne bloque pas une PR qui n'y est pour rien.
+# Dépôt public : aucun droit par défaut ; lecture du dépôt pour l'audit, écriture des tickets pour
+# le seul job « Ticket », qui ne prend pas de copie du dépôt. Actions épinglées par SHA.
+name: Audit des dépendances
+
+on:
+  pull_request:
+    paths:
+      - "**/Cargo.lock"
+      - "package-lock.json"
+      - ".github/workflows/audit.yml"
+  workflow_dispatch:
+  schedule:
+    # Chaque jour à 6 h 23 UTC (7 h 23 à Paris l'hiver), hors de l'affluence des heures rondes.
+    - cron: "23 6 * * *"
+
+permissions: {}
+
+jobs:
+  audit:
+    name: Dépendances vulnérables
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # npm audit lit package-lock.json : inutile d'installer les paquets.
+      - name: npm audit
+        run: npm audit
+
+      # Binaire publié par le projet RustSec, vérifié par l'action : pas de compilation.
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-audit
+
+      - name: cargo audit (app)
+        if: ${{ !cancelled() }}
+        run: cargo audit --file src-tauri/Cargo.lock
+
+      - name: cargo audit (TUI)
+        if: ${{ !cancelled() && hashFiles('tui/Cargo.lock') != '' }}
+        run: cargo audit --file tui/Cargo.lock
+
+  # Une faille sur main : un ticket P0, ou un commentaire sur celui qui est déjà ouvert.
+  ticket:
+    name: Ticket
+    needs: audit
+    if: ${{ failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write # ouvrir ou compléter le ticket
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPOT: ${{ github.repository }}
+      LANCEMENT: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Ouvrir ou compléter le ticket
+        run: |
+          titre="P0 — Dépendances vulnérables sur main"
+          existant=$(gh issue list -R "$DEPOT" --state open --search "\"$titre\" in:title" --json number,title \
+            --jq ".[] | select(.title == \"$titre\") | .number" | head -1)
+          if [ -n "$existant" ]; then
+            gh issue comment "$existant" -R "$DEPOT" --body "Toujours là le $(date -u +%d/%m/%Y) : $LANCEMENT"
+            echo "Ticket #$existant complété."
+          else
+            gh issue create -R "$DEPOT" --title "$titre" --label DEVOPS --body "## Constat
+
+          L'audit de main (npm audit, cargo audit) a trouvé des dépendances connues comme vulnérables : $LANCEMENT
+
+          ## À faire
+
+          Priorité P0 : mettre à jour les dépendances concernées, ou dire pourquoi une faille ne touche pas Alpaga. Ce ticket a été ouvert par audit.yml ; il reçoit un commentaire chaque jour tant que l'audit échoue."
+          fi

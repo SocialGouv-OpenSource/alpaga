@@ -6,6 +6,7 @@ import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
 import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
 import {
+  announce,
   byName,
   byRecency,
   hasDraft,
@@ -30,6 +31,10 @@ import {
   sectionOrderOf,
   selectTeam,
   getState,
+  defaultSectionSort,
+  setSectionSort,
+  type HeldPlace,
+  type SectionSort,
   setChannelUnread,
   setState,
   showThreads,
@@ -37,7 +42,7 @@ import {
   unreadThreadCount,
   useStore,
 } from "../lib/store";
-import type { Channel, Section, Team } from "../lib/types";
+import type { Channel, Placement, Section, Team } from "../lib/types";
 import { mentionCount } from "../lib/unread";
 import {
   IconArrowDown,
@@ -378,21 +383,23 @@ export interface SidebarSection {
   add?: "channel" | "message";
   /** Section personnelle : elle se renomme, se déplace et se supprime. */
   custom?: boolean;
+  /** Son tri se choisit dans son menu « … » (#743) : par nom ou par activité récente. */
+  sortable?: boolean;
 }
 
 /**
- * « Regrouper les non-lus en tête » (#649) : la section « Non lus », et le canal ouvert qui y
- * était, gardé jusqu’à ce qu’on en ouvre un autre (sa ligne ne saute pas sous le pointeur).
+ * « Regrouper les non-lus en tête » (#649) : la section « Non lus ». `held` : les places
+ * gelées jusqu’au prochain canal ouvert (#857), dans « Non lus » (vrai, « mention » en tête)
+ * ou hors (faux), pour qu’une ligne ne saute pas sous le pointeur.
  */
 export interface UnreadFirst {
-  kept: string | null;
+  held: Record<string, HeldPlace>;
 }
 
 /** Non lu, pour la section « Non lus » : un non-lu ou une mention. */
 const isUnread = (c: Channel) => c.unread || c.mentions > 0;
 
 /** Les mentions d’abord, puis le plus récent. */
-const byUrgency = (a: Channel, b: Channel) => Number(b.mentions > 0) - Number(a.mentions > 0) || byRecency(a, b);
 
 /**
  * Sections de la barre latérale, dans l’ordre d’Element : Invitations et
@@ -409,13 +416,19 @@ export function buildSections(
   order: string[],
   teams: Team[],
   unreadFirst: UnreadFirst | null = null,
+  sorts: Record<string, SectionSort> = {},
 ) {
   const visible = channels.filter((c) => inTeam(c, teamId));
   const invites = visible.filter((c) => c.invited);
   const unread = unreadFirst
-    ? visible.filter((c) => !c.invited && (isUnread(c) || c.id === unreadFirst.kept))
+    ? visible.filter((c) => !c.invited && (unreadFirst.held[c.id] ?? isUnread(c)))
     : [];
   const apart = new Set(unread.map((c) => c.id));
+  // Les mentionnés d’abord ; un canal gelé garde le rang qu’il avait (#857) : lu, il ne
+  // descend pas sous le pointeur.
+  const urgent = (c: Channel) =>
+    unreadFirst && c.id in unreadFirst.held ? unreadFirst.held[c.id] === "mention" : c.mentions > 0;
+  const byUrgency = (a: Channel, b: Channel) => Number(urgent(b)) - Number(urgent(a)) || byRecency(a, b);
   const custom = new Map(sections.map((x) => [x.id, x]));
   // Comme Element : les Favoris l’emportent sur la section, la section sur la Basse priorité.
   const placeOf = (c: Channel) =>
@@ -434,22 +447,62 @@ export function buildSections(
     const key = placeOf(c);
     groups.set(key, [...(groups.get(key) ?? []), c]);
   }
+  // Tri choisi par section (#743), sinon celui par défaut : par nom, les messages directs par activité.
+  const sorted = (id: string, items: Channel[]) =>
+    items.sort((sorts[id] ?? defaultSectionSort(id)) === "recent" ? byRecency : byName);
   const middle = order.flatMap((id): SidebarSection[] => {
     const items = groups.get(id) ?? [];
-    if (id === "channels") return [{ id, label: "Canaux", items: items.sort(byName), add: "channel" as const }];
-    if (id === "dms") return [{ id, label: "Messages directs", items: items.sort(byRecency), add: "message" as const }];
+    if (id === "channels")
+      return [{ id, label: "Canaux", items: sorted(id, items), add: "channel" as const, sortable: true }];
+    if (id === "dms")
+      return [{ id, label: "Messages directs", items: sorted(id, items), add: "message" as const, sortable: true }];
     const section = custom.get(id);
     // Vide, une section ne se montre que dans l’équipe où elle a été créée, comme dans Element.
     if (!section || (!items.length && sectionHome(section, teams) !== teamId)) return [];
-    return [{ id, label: section.name, items: items.sort(byName), custom: true }];
+    return [{ id, label: section.name, items: sorted(id, items), custom: true, sortable: true }];
   });
   return [
     { id: "invites", label: "Invitations", items: invites.sort(byRecency) },
     { id: "unread", label: "Non lus", items: unread.sort(byUrgency) },
-    { id: "fav", label: "Favoris", items: (groups.get("fav") ?? []).sort(byName) },
+    { id: "fav", label: "Favoris", items: sorted("fav", groups.get("fav") ?? []), sortable: true },
     ...middle,
-    { id: "low", label: "Basse priorité", items: (groups.get("low") ?? []).sort(byName) },
+    { id: "low", label: "Basse priorité", items: sorted("low", groups.get("low") ?? []), sortable: true },
   ].filter((section) => section.items.length > 0 || section.add || section.custom);
+}
+
+/** Place d’un canal : Favoris, une section personnelle, Basse priorité, ou aucune (`none`). */
+export function placementOf(c: Channel, sections: Section[]): Placement {
+  return c.favourite
+    ? "fav"
+    : c.section && sections.some((x) => x.id === c.section)
+      ? c.section
+      : c.lowPriority
+        ? "low"
+        : "none";
+}
+
+/** Type des données d’un canal glissé (#743) : rien d’autre, ni fichier ni texte, ne se dépose. */
+const DRAG_TYPE = "application/x-alpaga-canal";
+
+/**
+ * Où va un canal glissé sur une section (#743), ou `null` si elle ne le prend pas : ni
+ * Invitations ni Non lus, Canaux sans les messages directs, Messages directs sans les canaux,
+ * et pas la section où il est déjà. Mêmes choix que le menu « Ranger dans ».
+ */
+export function dropPlacement(
+  section: Pick<SidebarSection, "id" | "custom">,
+  c: Channel,
+  sections: Section[],
+): Placement | null {
+  if (c.invited) return null;
+  const target = section.custom
+    ? section.id
+    : section.id === "fav" || section.id === "low"
+      ? section.id
+      : section.id === (isDirect(c) ? "dms" : "channels")
+        ? "none"
+        : null;
+  return target && target !== placementOf(c, sections) ? target : null;
 }
 
 /**
@@ -460,8 +513,16 @@ export function buildSections(
  */
 export function stepChannel(step: 1 | -1, unreadOnly: boolean): boolean {
   const s = getState();
-  const unreadFirst = s.unreadFirst ? { kept: s.unreadKept } : null;
-  const rows = buildSections(s.channels, s.teamId, s.sections, sectionOrderOf(s), s.teams, unreadFirst).flatMap((section) =>
+  const unreadFirst = s.unreadFirst ? { held: s.unreadHeld } : null;
+  const rows = buildSections(
+    s.channels,
+    s.teamId,
+    s.sections,
+    sectionOrderOf(s),
+    s.teams,
+    unreadFirst,
+    s.sectionSort,
+  ).flatMap((section) =>
     s.collapsed[section.id]
       ? section.items.filter((c) => c.id === s.channelId || c.unread || c.mentions || c.invited)
       : section.items,
@@ -493,6 +554,9 @@ interface RowProps {
   active: boolean;
   menuOpen: boolean;
   onMenu: (menu: RowMenu) => void;
+  /** Glisser la rangée vers une section (#743) : son début (le canal), puis sa fin (`null`). */
+  onDrag: (c: Channel | null) => void;
+  dragging: boolean;
 }
 
 /** Le focus est perdu : sur la page, ou nulle part. */
@@ -502,19 +566,27 @@ const focusLost = () => !document.activeElement || document.activeElement === do
  * Rangée dont le bouton « … » doit reprendre le focus après un choix de son menu
  * (#386). Si le canal change de section, sa rangée est recréée ailleurs dans la liste :
  * c'est la nouvelle qui le reprend, en s'affichant. Le vœu ne vaut que quelques secondes.
+ * `main` : le bouton du canal lui-même, après un glisser-déposer (#743).
  */
-let refocusRow: { id: string; until: number } | null = null;
+let refocusRow: { id: string; until: number; main?: boolean } | null = null;
 
-function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
+/**
+ * Glisser une rangée (#743) : à la souris ou au pavé, pas au doigt, où l'appui long d'iOS la
+ * soulèverait. Au clavier comme au doigt, « Ranger dans » fait la même chose.
+ */
+const CAN_DRAG = typeof matchMedia === "function" && matchMedia("(pointer: fine)").matches;
+
+function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps) {
   const external = useStore((s) => isExternal(s, c));
   // Brouillon (#652) : un crayon, sauf sur le canal ouvert, où il se voit dans la zone de saisie.
   const draft = useStore((s) => !active && hasDraft(s, c.id));
   const more = useRef<HTMLButtonElement>(null);
+  const main = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const want = refocusRow;
     if (!want || want.id !== c.id || Date.now() > want.until || !focusLost()) return;
     refocusRow = null;
-    more.current?.focus();
+    (want.main ? main : more).current?.focus();
   }, [c.id]);
   // Canal en sourdine (#391), comme dans Mattermost : en retrait, sans gras, sans nombre ni
   // point, même non lu. Seule la pastille rouge de ses mentions se montre.
@@ -538,7 +610,7 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   const menuAt = (x: number, y: number, toggle = false) => onMenu({ channelId: c.id, x, y, toggle });
   return (
     <div
-      className={`srow-wrap${menuOpen ? " menu-open" : ""}`}
+      className={`srow-wrap${menuOpen ? " menu-open" : ""}${dragging ? " dragging" : ""}`}
       role="listitem"
       onContextMenu={(e) => {
         if (c.invited) return;
@@ -555,6 +627,17 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
         aria-current={active ? "page" : undefined}
         aria-label={channelRowLabel(c, external, draft)}
         onClick={() => openChannel(c.id, true)}
+        // Glisser vers une section (#743), comme dans Mattermost. Au clavier : « Ranger dans »,
+        // dans le menu « … » de la rangée.
+        ref={main}
+        data-row={c.id}
+        draggable={CAN_DRAG && !c.invited}
+        onDragStart={(e) => {
+          e.dataTransfer.setData(DRAG_TYPE, c.id);
+          e.dataTransfer.effectAllowed = "move";
+          onDrag(c);
+        }}
+        onDragEnd={() => onDrag(null)}
         title={c.topic || c.name}
       >
         <ChannelIcon channel={c} />
@@ -696,13 +779,7 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
   }, [onClose, opener, menu.channelId]);
 
   if (!c) return null;
-  const current = c.favourite
-    ? "fav"
-    : c.section && sections.some((x) => x.id === c.section)
-      ? c.section
-      : c.lowPriority
-        ? "low"
-        : "none";
+  const current = placementOf(c, sections);
   const home = isDirect(c) ? "Messages directs" : "Canaux";
   const names = new Map(sections.map((x) => [x.id, x.name]));
   // Dans l’ordre de la barre : Favoris, puis sections et Canaux (ou Messages directs), puis Basse priorité.
@@ -831,15 +908,30 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
 
 /** Largeur des menus flottants (`.menu-pop`). */
 const MENU_WIDTH = 240;
-/** Hauteur du menu d’une section : il s’ouvre au-dessus du bouton s’il n’a pas la place dessous. */
-const SECTION_MENU_HEIGHT = 206;
+/**
+ * Hauteur du menu d’une section : il s’ouvre au-dessus du bouton s’il n’a pas la place dessous.
+ * Le tri (#743), puis, pour une section personnelle, ses actions.
+ */
+const SORT_MENU_HEIGHT = 110;
+const SECTION_MENU_HEIGHT = SORT_MENU_HEIGHT + 214;
 
-/** Menu d’une section personnelle : renommer, déplacer, supprimer. */
-function SectionMenu({ id, name, shown }: { id: string; name: string; shown: string[] }) {
+/** Les tris proposés dans le menu d’une section (#743), comme dans Mattermost. */
+const SORTS: { sort: SectionSort; label: string }[] = [
+  { sort: "name", label: "Par nom" },
+  { sort: "recent", label: "Par activité récente" },
+];
+
+/**
+ * Menu « … » d’une section : son tri (#743) ; une section personnelle se renomme aussi, se
+ * déplace et se supprime.
+ */
+function SectionMenu({ id, name, shown, custom }: { id: string; name: string; shown: string[]; custom: boolean }) {
   const { open, setOpen, ref } = useMenu();
   // Menu fixe, placé sous le bouton : la barre qui défile le couperait.
   const [pos, setPos] = useState({ left: 0, top: 0 });
+  const sort = useStore((s) => s.sectionSort[id] ?? defaultSectionSort(id));
   const at = shown.indexOf(id);
+  const height = custom ? SECTION_MENU_HEIGHT : SORT_MENU_HEIGHT;
   const pick = (action: () => void) => () => {
     setOpen(false);
     action();
@@ -855,8 +947,8 @@ function SectionMenu({ id, name, shown }: { id: string; name: string; shown: str
         title="Options de la section"
         onClick={(e) => {
           const box = e.currentTarget.getBoundingClientRect();
-          const below = box.bottom + 4 + SECTION_MENU_HEIGHT < window.innerHeight;
-          setPos({ left: Math.max(8, box.right - MENU_WIDTH), top: below ? box.bottom + 4 : box.top - 4 - SECTION_MENU_HEIGHT });
+          const below = box.bottom + 4 + height < window.innerHeight;
+          setPos({ left: Math.max(8, box.right - MENU_WIDTH), top: below ? box.bottom + 4 : box.top - 4 - height });
           setOpen(!open);
         }}
       >
@@ -869,6 +961,42 @@ function SectionMenu({ id, name, shown }: { id: string; name: string; shown: str
           aria-label={`Section ${name}`}
           style={{ left: pos.left, top: pos.top }}
         >
+          <div className="menu-label">Trier</div>
+          {SORTS.map((choice) => (
+            <button
+              key={choice.sort}
+              type="button"
+              role="menuitemradio"
+              aria-checked={choice.sort === sort}
+              className="menu-item"
+              onClick={pick(() => setSectionSort(id, choice.sort))}
+            >
+              <span className="menu-check">{choice.sort === sort && <IconCheck />}</span>
+              {choice.label}
+            </button>
+          ))}
+          {custom && <SectionActions id={id} at={at} shown={shown} pick={pick} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Les actions d’une section personnelle : renommer, déplacer, tout lire, supprimer. */
+function SectionActions({
+  id,
+  at,
+  shown,
+  pick,
+}: {
+  id: string;
+  at: number;
+  shown: string[];
+  pick: (action: () => void) => () => void;
+}) {
+  return (
+    <>
+      <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("rename-section", id))}>
             <IconPen />
             Renommer…
@@ -909,9 +1037,7 @@ function SectionMenu({ id, name, shown }: { id: string; name: string; shown: str
             <IconTrash />
             Supprimer la section…
           </button>
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 
@@ -976,6 +1102,16 @@ export function Sidebar() {
   const customSections = useStore((st) => st.sections);
   const sectionOrder = useStore(sectionOrderOf);
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
+  // Canal glissé (#743), et section qu’il survole.
+  const [dragged, setDragged] = useState<Channel | null>(null);
+  const [dropOver, setDropOver] = useState<string | null>(null);
+  const onDrag = useMemo(
+    () => (c: Channel | null) => {
+      setDragged(c);
+      setDropOver(null);
+    },
+    [],
+  );
   const closeRowMenu = useMemo(() => () => setRowMenu(null), []);
   const openRowMenu = useMemo(
     () => (menu: RowMenu) => setRowMenu((cur) => (menu.toggle && cur?.channelId === menu.channelId ? null : menu)),
@@ -985,11 +1121,12 @@ export function Sidebar() {
   const team = rail.find((t) => t.id === teamId) ?? firstTeam(rail);
   // « Regrouper les non-lus en tête » (#649).
   const grouping = useStore((s) => s.unreadFirst);
-  const kept = useStore((s) => s.unreadKept);
-  const unreadFirst = useMemo(() => (grouping ? { kept } : null), [grouping, kept]);
+  const held = useStore((s) => s.unreadHeld);
+  const unreadFirst = useMemo(() => (grouping ? { held } : null), [grouping, held]);
+  const sorts = useStore((s) => s.sectionSort);
   const sections = useMemo(
-    () => buildSections(channels, teamId, customSections, sectionOrder, teams, unreadFirst),
-    [channels, teamId, customSections, sectionOrder, teams, unreadFirst],
+    () => buildSections(channels, teamId, customSections, sectionOrder, teams, unreadFirst, sorts),
+    [channels, teamId, customSections, sectionOrder, teams, unreadFirst, sorts],
   );
   // Sections déplaçables affichées ici, dans l’ordre : « Monter » et « Descendre » s’y repèrent.
   const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);
@@ -1082,6 +1219,8 @@ export function Sidebar() {
                 className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
                 aria-label={q.count > 0 ? `${q.label}, ${q.unread}` : undefined}
                 aria-current={q.key === "threads" && q.active ? "page" : undefined}
+                // Les autres ouvrent et ferment le panneau de droite : un bouton bascule (RGAA 7.1).
+                aria-pressed={q.key === "threads" ? undefined : q.active}
                 onClick={q.onClick}
               >
                 {q.icon}
@@ -1096,8 +1235,38 @@ export function Sidebar() {
           const items = open
             ? section.items
             : section.items.filter((c) => c.id === s.channelId || c.unread || c.mentions || c.invited);
+          // La section prend-elle le canal glissé ? Seulement s’il vient de cette liste.
+          const accepts = (e: React.DragEvent) =>
+            !!dragged && e.dataTransfer.types.includes(DRAG_TYPE) && !!dropPlacement(section, dragged, customSections);
           return (
-            <div className="section" key={section.id}>
+            <div
+              className={`section${dropOver === section.id ? " drop-over" : ""}`}
+              key={section.id}
+              onDragOver={(e) => {
+                if (!accepts(e)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                setDropOver(section.id);
+              }}
+              onDragLeave={(e) => {
+                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                setDropOver((cur) => (cur === section.id ? null : cur));
+              }}
+              onDrop={(e) => {
+                const c = channels.find((x) => x.id === e.dataTransfer.getData(DRAG_TYPE));
+                const target = c && dropPlacement(section, c, customSections);
+                setDragged(null);
+                setDropOver(null);
+                if (!c || !target) return;
+                e.preventDefault();
+                // La rangée est recréée dans sa nouvelle section : si elle avait le focus (un clic le
+                // lui donne sous Windows et Linux), la nouvelle le reprend, au lieu de la page.
+                if (document.activeElement?.getAttribute("data-row") === c.id)
+                  refocusRow = { id: c.id, until: Date.now() + 5000, main: true };
+                void placeChannel(c.id, target);
+                announce(`${c.name} rangé dans ${section.label}`);
+              }}
+            >
               <div className="section-head">
                 <h3 className="section-h">
                   <button
@@ -1121,7 +1290,9 @@ export function Sidebar() {
                     <IconPlus />
                   </button>
                 )}
-                {section.custom && <SectionMenu id={section.id} name={section.label} shown={shown} />}
+                {section.sortable && (
+                  <SectionMenu id={section.id} name={section.label} shown={shown} custom={!!section.custom} />
+                )}
               </div>
               {items.length > 0 && (
                 <div role="list">
@@ -1132,6 +1303,8 @@ export function Sidebar() {
                       active={s.view === "channel" && c.id === s.channelId}
                       menuOpen={rowMenu?.channelId === c.id}
                       onMenu={openRowMenu}
+                      onDrag={onDrag}
+                      dragging={dragged?.id === c.id}
                     />
                   ))}
                 </div>
@@ -1139,7 +1312,7 @@ export function Sidebar() {
               {open && section.items.length === 0 && (
                 <div className="side-empty">
                   {section.custom
-                    ? "Section vide : rangez-y un canal avec son bouton « … »."
+                    ? "Section vide : glissez-y un canal, ou rangez-le avec son bouton « … »."
                     : !s.channels.length
                       ? "Chargement des salons…"
                       : section.add === "message"

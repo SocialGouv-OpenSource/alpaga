@@ -39,6 +39,29 @@ export function focusAfter(el: HTMLElement, skip?: Element | null) {
   (at < 0 ? el : (order[at + 1] ?? el)).focus();
 }
 
+/**
+ * Juste avant de retirer une entrée d'une liste (brouillon, rappel, enregistré)
+ * avec son bouton `el` : le focus passe à l'entrée suivante, sinon à la
+ * précédente, sinon au titre du panneau. Sans cela, il tomberait sur la page
+ * avec le bouton retiré (RGAA 12.8).
+ */
+export function focusBeforeRemoval(el: HTMLElement) {
+  (nearestRow(el) ?? el.closest(".rhs")?.querySelector<HTMLElement>(".rhs-title"))?.focus();
+}
+
+/** Le bouton de l'entrée de liste qui suit celle de `el` ; à défaut, de celle qui la précède. */
+export function nearestRow(el: HTMLElement): HTMLElement | null {
+  const item = el.closest('[role="listitem"], li');
+  const near = item?.nextElementSibling ?? item?.previousElementSibling;
+  return near?.querySelector<HTMLElement>("button") ?? null;
+}
+
+/** Le focus n'est plus nulle part : l'élément qui l'avait vient de disparaître. */
+export function focusIsLost() {
+  const active = document.activeElement;
+  return !active || active === document.body;
+}
+
 // Derniers éléments qui ont eu le focus : hors des fenêtres ; hors des menus
 // aussi (un menu se ferme quand on y choisit une action) ; hors du panneau de
 // droite enfin. C'est là que le focus revient quand une fenêtre ou le panneau se

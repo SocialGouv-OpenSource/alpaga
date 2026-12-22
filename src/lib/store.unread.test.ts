@@ -109,6 +109,18 @@ describe("marquer un canal comme non lu (#498)", () => {
     expect(getState().channels.find((c) => c.id === ROOM)?.unread).toBe(true);
   });
 
+  it("un accusé prévu avant la marque ne part pas non plus une fois le canal quitté (#827)", async () => {
+    rooms(true);
+    markCurrentRead();
+    await vi.advanceTimersByTimeAsync(100);
+    await setChannelUnread(ROOM, true);
+    // Quitté avant l'heure de l'accusé : la garde du canal ouvert ne joue plus.
+    await openChannel(OTHER);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toEqual([`non lu ${ROOM}`]);
+    expect(getState().channels.find((c) => c.id === ROOM)?.unread).toBe(true);
+  });
+
   it("en sortir puis y revenir le lit", async () => {
     await setChannelUnread(ROOM, true);
     rooms(true);
@@ -131,5 +143,15 @@ describe("marquer un canal comme non lu (#498)", () => {
     await setChannelUnread(ROOM, false);
     expect(calls).toEqual([`non lu ${ROOM}`, `lu ${ROOM}`]);
     expect(getState().channels.find((c) => c.id === ROOM)?.unread).toBe(false);
+  });
+
+  it("le canal ouvert et celui marqué depuis la liste gardent leur place jusqu'au prochain canal ouvert (#857)", async () => {
+    // Ouvert lu : il reste dans sa section même si un message le rend non lu.
+    expect(getState().unreadHeld).toEqual({ [ROOM]: false });
+    await setChannelUnread(OTHER, true);
+    expect(getState().unreadHeld).toEqual({ [ROOM]: false, [OTHER]: false });
+    // Rouvrir le canal ouvert libère les autres ; le sien garde sa place.
+    await openChannel(ROOM);
+    expect(getState().unreadHeld).toEqual({ [ROOM]: false });
   });
 });
