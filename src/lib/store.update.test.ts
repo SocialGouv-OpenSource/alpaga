@@ -1,0 +1,218 @@
+// @vitest-environment jsdom
+// Mise à jour de l'app de bureau (#10), côté page : quand Alpaga cherche une version, ce qu'il
+// dit d'un échec, « Plus tard », et l'installation jusqu'au redémarrage. Le moteur est simulé :
+// la recherche et l'installation réelles (`updates.rs`, greffon de Tauri) ne passent pas ici.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Backend, Channel } from "./types";
+
+const ROOM = "!canal:exemple.org";
+
+const engine = vi.hoisted(() => ({
+  /** Recherches en attente de réponse du moteur. */
+  checks: [] as Array<{ resolve: (found: { version: string; notes: string | null } | null) => void; reject: (e: unknown) => void }>,
+  /** Installations en attente : le moteur n'y répond que par un échec, sinon l'app redémarre. */
+  installs: [] as Array<{ reject: (e: unknown) => void }>,
+  /** L'écoute de l'avancement, tant que l'installation dure. */
+  progress: null as ((p: { downloaded: number; total: number | null }) => void) | null,
+  /** Ce que le moteur a reçu, dans l'ordre. */
+  calls: [] as string[],
+}));
+
+vi.mock("./links", async (original) => ({ ...(await original<typeof import("./links")>()), isTauri: () => true }));
+vi.mock("./tauri", () => ({
+  createTauriBackend: (): Backend =>
+    new Proxy(
+      {
+        mode: "tauri",
+        on: async () => () => {},
+        sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
+        roomsSnapshot: async () => ({ teams: [], channels: [{ id: ROOM, aliases: [], encrypted: true } as unknown as Channel], sections: [], sectionOrder: [] }),
+        threadsParticipated: async () => ({ items: [], loading: false }),
+        savedMessages: async () => [],
+        draftLoad: async () => null,
+        draftSave: async (_room: string, _thread: string | null, draft: { text: string } | null) => void engine.calls.push(`brouillon:${draft?.text ?? ""}`),
+      } as Record<string, unknown>,
+      { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
+    ) as unknown as Backend,
+  startupProbe: async () => false,
+  startupProbeDone: async () => {},
+  updateCheck: () =>
+    new Promise((resolve, reject) => {
+      engine.calls.push("recherche");
+      engine.checks.push({ resolve, reject });
+    }),
+  updateInstall: () =>
+    new Promise<void>((_, reject) => {
+      engine.calls.push("installation");
+      engine.installs.push({ reject });
+    }),
+  onUpdateProgress: async (handler: (p: { downloaded: number; total: number | null }) => void) => {
+    engine.progress = handler;
+    return () => {
+      engine.progress = null;
+    };
+  },
+}));
+
+const { UPDATE_INTERVAL, checkForUpdate, dismissUpdate, getState, installUpdate, setDraft, setState, start, startUpdateChecks } = await import("./store");
+
+const update = () => getState().update;
+/** Laisse passer les promesses en cours, sans avancer l'horloge. */
+const settle = () => vi.advanceTimersByTimeAsync(0);
+/** Le moteur répond à la plus ancienne recherche en attente. */
+async function answer(found: { version: string; notes: string | null } | null) {
+  engine.checks.shift()?.resolve(found);
+  await settle();
+}
+async function refuse(reason: unknown) {
+  engine.checks.shift()?.reject(reason);
+  await settle();
+}
+
+describe("mise à jour de l'app de bureau (#10)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    engine.checks.length = 0;
+    engine.installs.length = 0;
+    engine.calls.length = 0;
+    engine.progress = null;
+    setState({ update: { kind: "idle" }, updateDismissed: null });
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it("cherche au lancement, puis toutes les 6 heures, sans doubler la minuterie", async () => {
+    startUpdateChecks();
+    startUpdateChecks();
+    expect(engine.calls).toEqual(["recherche"]);
+    await answer(null);
+    expect(update()).toEqual({ kind: "current" });
+
+    await vi.advanceTimersByTimeAsync(UPDATE_INTERVAL - 1);
+    expect(engine.calls).toEqual(["recherche"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(engine.calls).toEqual(["recherche", "recherche"]);
+    expect(UPDATE_INTERVAL).toBe(6 * 60 * 60 * 1000);
+    await answer({ version: "0.5.0", notes: "Version 0.5.0 d’Alpaga." });
+    expect(update()).toEqual({ kind: "available", version: "0.5.0", notes: "Version 0.5.0 d’Alpaga." });
+  });
+
+  it("une recherche automatique qui échoue ne dit rien, et garde la version déjà trouvée", async () => {
+    void checkForUpdate();
+    expect(update()).toEqual({ kind: "idle" });
+    await refuse("recherche d'une mise à jour: hors ligne");
+    expect(update()).toEqual({ kind: "idle" });
+
+    setState({ update: { kind: "available", version: "0.5.0", notes: null } });
+    void checkForUpdate();
+    await refuse("hors ligne");
+    expect(update()).toEqual({ kind: "available", version: "0.5.0", notes: null });
+  });
+
+  it("« Rechercher une mise à jour » : dit qu'il cherche, puis le résultat ou l'échec", async () => {
+    void checkForUpdate(true);
+    expect(update()).toEqual({ kind: "checking" });
+    // Un second clic pendant la recherche n'en lance pas une autre.
+    void checkForUpdate(true);
+    expect(engine.calls).toEqual(["recherche"]);
+    await answer(null);
+    expect(update()).toEqual({ kind: "current" });
+
+    void checkForUpdate(true);
+    await refuse("recherche d'une mise à jour: hors ligne");
+    expect(update()).toEqual({ kind: "failed", message: "recherche d'une mise à jour: hors ligne", version: null });
+
+    // Après un échec de recherche, rien à installer.
+    await installUpdate();
+    expect(engine.calls).not.toContain("installation");
+
+    void checkForUpdate(true);
+    await answer({ version: "0.5.0", notes: null });
+    expect(update()).toEqual({ kind: "available", version: "0.5.0", notes: null });
+  });
+
+  it("« Plus tard » ferme l'avis de cette version, pas celui de la suivante", () => {
+    dismissUpdate();
+    expect(getState().updateDismissed).toBeNull();
+
+    setState({ update: { kind: "available", version: "0.5.0", notes: null } });
+    dismissUpdate();
+    expect(getState().updateDismissed).toBe("0.5.0");
+    // La version reste proposée dans « À propos ».
+    expect(update()).toEqual({ kind: "available", version: "0.5.0", notes: null });
+
+    setState({ update: { kind: "available", version: "0.5.1", notes: null } });
+    expect(getState().updateDismissed).not.toBe("0.5.1");
+  });
+
+  it("installe : avancement en pour cent, sans dépasser 100, inconnu sans taille", async () => {
+    setState({ update: { kind: "available", version: "0.5.0", notes: null } });
+    void installUpdate();
+    expect(update()).toEqual({ kind: "installing", version: "0.5.0", percent: null });
+    await settle();
+    expect(engine.calls).toEqual(["installation"]);
+
+    engine.progress?.({ downloaded: 512, total: 2048 });
+    expect(update()).toEqual({ kind: "installing", version: "0.5.0", percent: 25 });
+    engine.progress?.({ downloaded: 4096, total: 2048 });
+    expect(update()).toEqual({ kind: "installing", version: "0.5.0", percent: 100 });
+    engine.progress?.({ downloaded: 4096, total: null });
+    expect(update()).toEqual({ kind: "installing", version: "0.5.0", percent: null });
+
+    // Pendant l'installation, ni autre recherche ni autre installation.
+    void checkForUpdate(true);
+    void installUpdate();
+    await settle();
+    expect(engine.calls).toEqual(["installation"]);
+    expect(update().kind).toBe("installing");
+  });
+
+  it("une installation qui échoue se dit, garde la version et se réessaie", async () => {
+    setState({ update: { kind: "available", version: "0.5.0", notes: null } });
+    void installUpdate();
+    await settle();
+    engine.installs.shift()?.reject("installation de la mise à jour: signature invalide");
+    await settle();
+    expect(update()).toEqual({ kind: "failed", message: "installation de la mise à jour: signature invalide", version: "0.5.0" });
+    // L'avancement n'est plus écouté.
+    expect(engine.progress).toBeNull();
+
+    void installUpdate();
+    expect(update()).toEqual({ kind: "installing", version: "0.5.0", percent: null });
+    await settle();
+    expect(engine.calls).toEqual(["installation", "installation"]);
+
+    // « Plus tard » après un échec : l'avis de cette version se ferme aussi.
+    engine.installs.shift()?.reject(new Error("réseau coupé"));
+    await settle();
+    expect(update()).toEqual({ kind: "failed", message: "réseau coupé", version: "0.5.0" });
+    dismissUpdate();
+    expect(getState().updateDismissed).toBe("0.5.0");
+  });
+
+  it("une recherche qui répond pendant l'installation ne la remplace pas", async () => {
+    setState({ update: { kind: "available", version: "0.5.0", notes: null } });
+    void checkForUpdate();
+    void installUpdate();
+    await answer(null);
+    expect(update()).toEqual({ kind: "installing", version: "0.5.0", percent: null });
+  });
+
+  it("range le brouillon en cours avant d'installer, pour le retrouver au redémarrage", async () => {
+    await start();
+    await settle();
+    engine.calls.length = 0;
+    setDraft(ROOM, "Réponse commencée");
+    // Rien n'est encore rangé : l'écriture attend la fin de la frappe.
+    expect(engine.calls).toEqual([]);
+
+    setState({ update: { kind: "available", version: "0.5.0", notes: null } });
+    void installUpdate();
+    await settle();
+    expect(engine.calls).toEqual(["brouillon:Réponse commencée", "installation"]);
+  });
+});

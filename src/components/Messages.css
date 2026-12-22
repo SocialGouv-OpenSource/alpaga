@@ -142,6 +142,27 @@
 .msg:where(:hover, :focus-visible) .msg-gutter time {
   visibility: visible;
 }
+/* Densité compacte (#793), comme « Compact » dans Mattermost : pas d’avatar, l’heure en
+   début de ligne, le nom sur la ligne du texte, des marges réduites. Un nouvel auteur garde
+   un peu d’air au-dessus de lui. */
+.msg.compact {
+  gap: 8px;
+  padding: 1px 20px;
+}
+.msg.compact:not(.grouped) {
+  padding-top: 5px;
+}
+.msg.compact .msg-gutter {
+  width: 44px;
+  padding-top: 1px;
+}
+.msg.compact:not(.grouped) .msg-gutter time {
+  visibility: visible;
+}
+.msg.compact .msg-meta {
+  float: left;
+  margin-right: 8px;
+}
 .msg-body {
   position: relative;
   flex: 1;
@@ -368,6 +389,18 @@
   font-size: 11px;
   font-weight: 600;
   color: var(--muted);
+}
+
+/* Message très long, replié (#789) : le texte s'efface vers le bas, au-dessus de
+   « Afficher plus ». La hauteur vient de Messages.tsx (FOLD_HEIGHT). */
+.msg-fold.folded {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+.msg-more {
+  margin-top: 4px;
+  font-size: 13px;
 }
 
 /* Texte enrichi */

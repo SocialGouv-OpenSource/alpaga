@@ -289,3 +289,36 @@ test("au doigt : les catégories du sélecteur d’emoji font 44 px de haut, san
   expect(Math.abs((personnes?.x ?? 0) - (smileys?.x ?? 0) - (smileys?.width ?? 0))).toBeLessThan(1);
 });
 
+
+test("sélecteur d'emoji : choisir une couleur de peau, retenue à la réouverture (#792)", async ({ page, depart, isMobile }) => {
+  await ouvrirDemo(page, depart);
+  const { zone, saisie } = await saisieDeGeneral(page, isMobile);
+  const bouton = zone.getByRole("button", { name: "Insérer un emoji" });
+  await toucher(bouton, isMobile);
+  const selecteur = page.getByRole("dialog", { name: "Emoji" });
+  const teinte = selecteur.getByRole("button", { name: /^Couleur de peau/ });
+  await expect(teinte).toHaveAccessibleName("Couleur de peau\u00a0: par défaut");
+  await toucher(teinte, isMobile);
+  await expect(teinte).toHaveAttribute("aria-expanded", "true");
+  const rangee = selecteur.getByRole("group", { name: "Couleur de peau" });
+  const mate = rangee.getByRole("button", { name: "Peau légèrement mate" });
+  // Au clavier, le focus entre sur la teinte en cours.
+  if (!isMobile) await expect(rangee.getByRole("button", { name: "Par défaut" })).toBeFocused();
+  await toucher(mate, isMobile);
+  await expect(rangee).toBeHidden();
+  await expect(teinte).toHaveAccessibleName("Couleur de peau\u00a0: peau légèrement mate");
+  if (!isMobile) await expect(teinte).toBeFocused();
+
+  const recherche = selecteur.getByRole("combobox", { name: "Rechercher un emoji" });
+  await toucher(recherche, isMobile);
+  await page.keyboard.type("pouce");
+  await expect(selecteur.getByRole("option").first()).toHaveAccessibleName("pouce vers le haut, peau légèrement mate");
+  await toucher(selecteur.getByRole("option").first(), isMobile);
+  await expect(saisie).toHaveValue("👍🏽");
+
+  // Retenue : à la réouverture, la main est toujours de cette teinte.
+  await toucher(bouton, isMobile);
+  await expect(selecteur.getByRole("button", { name: /^Couleur de peau/ })).toHaveAccessibleName(
+    "Couleur de peau\u00a0: peau légèrement mate",
+  );
+});

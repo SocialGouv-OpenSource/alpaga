@@ -767,6 +767,10 @@ export interface Backend {
   /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */
   setDoNotDisturb(quiet: DoNotDisturb | null): Promise<DoNotDisturb | null>;
   setNotificationPrefs(prefs: NotificationPrefs): Promise<void>;
+  /** « Ouvrir Alpaga à l’ouverture de session » (#778), au bureau : ce que le système a enregistré. */
+  autostartEnabled(): Promise<boolean>;
+  /** Déclare Alpaga au système, ou l’en retire. Rejetée quand le système refuse. */
+  setAutostart(enabled: boolean): Promise<void>;
   /**
    * Mots-clés de notification du compte (#785), par ordre alphabétique : des règles du compte,
    * les mêmes que dans Tchap. Ajouter et retirer rendent la liste à jour.
