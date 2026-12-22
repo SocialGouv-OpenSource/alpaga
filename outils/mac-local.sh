@@ -181,16 +181,22 @@ installer() {
   mkdir -p "$SIGNAL_DOSSIER" "$(dirname "$SIGNAL_PLIST")"
   cat > "$SIGNAL_DOSSIER/signal.sh" <<'SIGNAL'
 #!/bin/bash
-# « <heure en secondes> <machines libres> » dans la variable MAC_LOCAL du dépôt d'Alpaga.
-# Avec le fichier « pause » à côté de ce script (outils/mac-local.sh pause), le Mac s'annonce
-# sans machine libre : les workflows prennent les Mac de GitHub.
+# « <heure en secondes> <machines libres> <raison> » dans la variable MAC_LOCAL du dépôt
+# d'Alpaga ; raison : libre, occupé, hors-ligne, pause ou a-relancer. Avec le fichier « pause » à
+# côté de ce script (outils/mac-local.sh pause), ou sans le script de fin de job au nom que le
+# runner accepte (outils/mac-local.sh relancer), le Mac s'annonce sans machine libre : les
+# workflows prennent les Mac de GitHub, et choix-mac en écrit la raison.
 export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 ici=$(cd "$(dirname "$0")" && pwd)
 en_ligne=$(pgrep -u alpaga-ci -f Runner.Listener | wc -l | tr -d ' ')
 occupes=$(pgrep -u alpaga-ci -f Runner.Worker | wc -l | tr -d ' ')
 libres=$((en_ligne - occupes))
-[ -e "$ici/pause" ] && libres=0
-gh variable set MAC_LOCAL -R SocialGouv-OpenSource/alpaga -b "$(date +%s) $libres"
+if [ -e "$ici/pause" ]; then libres=0; raison=pause
+elif [ ! -x /usr/local/libexec/alpaga-garde-fin.sh ]; then libres=0; raison=a-relancer
+elif [ "$en_ligne" -eq 0 ]; then libres=0; raison=hors-ligne
+elif [ "$libres" -le 0 ]; then libres=0; raison=occupé
+else raison=libre; fi
+gh variable set MAC_LOCAL -R SocialGouv-OpenSource/alpaga -b "$(date +%s) $libres $raison"
 SIGNAL
   chmod 755 "$SIGNAL_DOSSIER/signal.sh"
   cat > "$SIGNAL_PLIST" <<PL
@@ -260,8 +266,36 @@ etat() {
     grep -q "<string>$GARDE</string>" "$PLIST.$n.plist" 2>/dev/null || active="non (LaunchDaemon sans la garde)"
     echo "runner-$n : garde active : $active"
   done 2>/dev/null
-  echo "MAC_LOCAL : $(gh variable get MAC_LOCAL -R "$DEPOT" 2>/dev/null || echo absente) (maintenant : $(date +%s))"
-  [ -e "$SIGNAL_DOSSIER/pause" ] && echo "En pause : outils/mac-local.sh reprendre pour la lever."
+  # Le signal, et ce qu'il devrait dire au vu du runner : tout écart est une ALERTE, car
+  # choix-mac envoie alors les jobs chez GitHub sans que rien ne casse.
+  local signal heure libres raison age gh_libres alertes=0
+  signal=$(gh variable get MAC_LOCAL -R "$DEPOT" 2>/dev/null || true)
+  read -r heure libres raison <<< "${signal:-0 0 absent}"
+  [[ "$heure" =~ ^[0-9]+$ ]] || heure=0
+  age=$(( $(date +%s) - heure ))
+  gh_libres=$(gh api "repos/$DEPOT/actions/runners" \
+    -q "[.runners[] | select(.status == \"online\" and .busy == false and ([.labels[].name] | index(\"$ETIQUETTE\")))] | length")
+  echo "MAC_LOCAL : « ${signal:-absente} », il y a ${age} s : ${libres:-0} machine(s) libre(s) annoncée(s) (${raison:-sans raison}) ; GitHub en voit $gh_libres en ligne et libre(s)."
+  alerte() { echo "ALERTE : $*"; alertes=$((alertes + 1)); }
+  if [ -e "$SIGNAL_DOSSIER/pause" ]; then
+    alerte "en pause, tous les jobs Mac partent chez GitHub. Lever : outils/mac-local.sh reprendre"
+  fi
+  if [ ! -x "$FIN" ] || [ -e "$GARDE.fin" ]; then
+    alerte "script de fin de job absent ou à l'ancien nom (le runner refuse un nom qui ne finit pas par .sh) : outils/mac-local.sh relancer"
+  fi
+  for ici in "$DOSSIER"/runner-*; do
+    [ -d "$ici" ] || continue
+    grep -qx "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$FIN" "$ici/.env" 2>/dev/null \
+      || alerte "${ici##*/} : .env sans ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$FIN : outils/mac-local.sh relancer"
+  done
+  if [ -z "$signal" ]; then
+    alerte "pas de variable MAC_LOCAL : l'agent du signal n'a jamais tourné"
+  elif [ "$age" -ge 300 ]; then
+    alerte "signal périmé (${age} s) : l'agent ne tourne pas (launchctl list | grep alpaga), ou le Mac dormait"
+  elif [ "${libres:-0}" -ne "$gh_libres" ] && [ "$raison" != pause ] && [ "$raison" != a-relancer ]; then
+    alerte "écart : le signal annonce ${libres:-0} machine(s) libre(s), GitHub en voit $gh_libres"
+  fi
+  [ "$alertes" -eq 0 ] && echo "Cohérent : choix-mac enverra les jobs admis sur ce Mac quand il est libre."
   return 0
 }
 

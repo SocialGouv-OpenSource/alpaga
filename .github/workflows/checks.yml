@@ -245,14 +245,33 @@ jobs:
             merge_group:refs/heads/gh-readonly-queue/main/* | push:refs/heads/main | schedule:refs/heads/main | workflow_dispatch:refs/heads/main) admis=oui ;;
             *) admis=non ;;
           esac
-          read -r heure libres <<< "${MAC_LOCAL:-0 0}"
+          # MAC_LOCAL : « <heure> <machines libres> <raison> » (outils/mac-local.sh).
+          read -r heure libres raison <<< "${MAC_LOCAL:-0 0}"
           [[ "$heure" =~ ^[0-9]+$ ]] || heure=0
           [[ "$libres" =~ ^[0-9]+$ ]] || libres=0
           age=$(( $(date +%s) - heure ))
-          if [ "$admis" = oui ] && [ "$age" -ge 0 ] && [ "$age" -lt 300 ] && [ "$libres" -ge 1 ]; then
+          # La raison du choix, dans le résumé du lancement ; un avertissement si le Mac de
+          # l'utilisateur devait servir mais ne le peut pas (sinon rien ne le signale).
+          niveau=notice
+          if [ "$admis" != oui ]; then
+            pourquoi="$EVENEMENT sur $REF n'est pas admis sur le Mac de l'utilisateur"
+          elif [ -z "$MAC_LOCAL" ]; then
+            niveau=warning; pourquoi="pas de signal MAC_LOCAL (outils/mac-local.sh n'est pas installé)"
+          elif [ "$age" -lt 0 ] || [ "$age" -ge 300 ]; then
+            niveau=warning; pourquoi="signal du Mac périmé (il y a ${age} s) : le Mac dort ou son agent ne tourne pas"
+          elif [ "$libres" -lt 1 ]; then
+            case "$raison" in
+              occupé|pause) ;;
+              *) niveau=warning ;;
+            esac
+            pourquoi="aucune machine libre sur le Mac de l'utilisateur (${raison:-raison non donnée})"
+          else
             machine='["self-hosted","alpaga-mac"]'
+            pourquoi="${libres} machine(s) libre(s), signal il y a ${age} s"
           fi
-          echo "Signal du Mac : « ${MAC_LOCAL:-absent} », il y a ${age} s ; $EVENEMENT sur $REF → $machine" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$machine" = '"macos-26-intel"' ]; then lieu="Mac de GitHub"; else lieu="Mac de l'utilisateur"; fi
+          echo "::$niveau title=Choix du Mac::$lieu : $pourquoi"
+          echo "**Choix du Mac : $lieu.** $pourquoi (MAC_LOCAL « ${MAC_LOCAL:-absent} »)." >> "$GITHUB_STEP_SUMMARY"
           echo "machine=$machine" >> "$GITHUB_OUTPUT"
 
   # Le code réservé au Mac (`cfg(target_os = "macos")` : le menu, les réglages du bureau Mac) ne
