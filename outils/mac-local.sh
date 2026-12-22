@@ -34,6 +34,8 @@ COMPTE=alpaga-ci
 DOSSIER=/Users/$COMPTE
 ETIQUETTE=alpaga-mac
 GARDE=/usr/local/libexec/alpaga-garde.sh
+# Le runner n'accepte un hook que s'il finit par .sh.
+FIN=/usr/local/libexec/alpaga-garde-fin.sh
 PLIST=/Library/LaunchDaemons/fr.gouv.social.alpaga.runner
 SIGNAL_DOSSIER="$HOME/Library/Application Support/alpaga-ci"
 SIGNAL_PLIST="$HOME/Library/LaunchAgents/fr.gouv.social.alpaga.signal.plist"
@@ -44,6 +46,42 @@ nombre=${2:-1}
 [[ "$nombre" =~ ^[12]$ ]] || { echo "1 ou 2 machines au plus." >&2; exit 2; }
 
 jeton() { gh api -X POST "repos/$DEPOT/actions/runners/$1-token" -q .token; }
+
+# La garde (avant chaque job) et le nettoyage (après), à root.
+poser_garde() {
+  sudo rm -f /usr/local/libexec/alpaga-garde.sh.fin
+  echo "→ Garde des jobs ($GARDE, à root)"
+  sudo mkdir -p "$(dirname "$GARDE")"
+  sudo tee "$GARDE" >/dev/null <<'GARDE'
+#!/bin/bash
+# Avant chaque job (ACTIONS_RUNNER_HOOK_JOB_STARTED) : seulement le dépôt d'Alpaga, et seulement
+# la file de fusion, main, un tag, la nuit ou un lancement à la demande.
+case "$GITHUB_REPOSITORY:$GITHUB_EVENT_NAME:$GITHUB_REF" in
+  SocialGouv-OpenSource/alpaga:merge_group:refs/heads/gh-readonly-queue/main/*) ;;
+  SocialGouv-OpenSource/alpaga:push:refs/heads/main | SocialGouv-OpenSource/alpaga:push:refs/tags/v*) ;;
+  SocialGouv-OpenSource/alpaga:schedule:refs/heads/main) ;;
+  SocialGouv-OpenSource/alpaga:workflow_dispatch:refs/heads/main | SocialGouv-OpenSource/alpaga:workflow_dispatch:refs/tags/v*) ;;
+  *) echo "Refusé sur ce Mac : $GITHUB_REPOSITORY, $GITHUB_EVENT_NAME, $GITHUB_REF." >&2; exit 1 ;;
+esac
+GARDE
+  sudo tee "$FIN" >/dev/null <<'FIN'
+#!/bin/bash
+# Après chaque job : le dossier de travail vidé (les caches de Rust et npm des actions restent).
+rm -rf "${GITHUB_WORKSPACE:?}"/* "${GITHUB_WORKSPACE:?}"/.[!.]* 2>/dev/null || true
+FIN
+  sudo chown root:wheel "$GARDE" "$FIN"
+  sudo chmod 755 "$GARDE" "$FIN"
+}
+
+# Le .env d'un runner, à root : il active la garde (comme le LaunchDaemon).
+ecrire_env() {
+  local ici=$1
+  sudo tee "$ici/.env" >/dev/null <<ENV
+ACTIONS_RUNNER_HOOK_JOB_STARTED=$GARDE
+ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$FIN
+PATH=$CHEMIN
+ENV
+}
 
 # Le LaunchDaemon d'un runner, à root, qui porte aussi les variables des hooks. Il lance
 # Runner.Listener en direct : run.sh recopie run-helper.sh dans le dossier du runner à chaque
@@ -61,7 +99,7 @@ lancer() {
   <key>ProgramArguments</key><array><string>$ici/bin/Runner.Listener</string><string>run</string><string>--startuptype</string><string>service</string></array>
   <key>EnvironmentVariables</key><dict>
     <key>ACTIONS_RUNNER_HOOK_JOB_STARTED</key><string>$GARDE</string>
-    <key>ACTIONS_RUNNER_HOOK_JOB_COMPLETED</key><string>$GARDE.fin</string>
+    <key>ACTIONS_RUNNER_HOOK_JOB_COMPLETED</key><string>$FIN</string>
     <key>PATH</key><string>$CHEMIN</string>
     <key>HOME</key><string>$DOSSIER</string>
     <key>USER</key><string>$COMPTE</string>
@@ -101,27 +139,7 @@ installer() {
     sudo -u "$COMPTE" -H bash -c 'curl --proto =https --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path' >/dev/null
   fi
 
-  echo "→ Garde des jobs ($GARDE, à root)"
-  sudo mkdir -p "$(dirname "$GARDE")"
-  sudo tee "$GARDE" >/dev/null <<'GARDE'
-#!/bin/bash
-# Avant chaque job (ACTIONS_RUNNER_HOOK_JOB_STARTED) : seulement le dépôt d'Alpaga, et seulement
-# la file de fusion, main, un tag, la nuit ou un lancement à la demande.
-case "$GITHUB_REPOSITORY:$GITHUB_EVENT_NAME:$GITHUB_REF" in
-  SocialGouv-OpenSource/alpaga:merge_group:refs/heads/gh-readonly-queue/main/*) ;;
-  SocialGouv-OpenSource/alpaga:push:refs/heads/main | SocialGouv-OpenSource/alpaga:push:refs/tags/v*) ;;
-  SocialGouv-OpenSource/alpaga:schedule:refs/heads/main) ;;
-  SocialGouv-OpenSource/alpaga:workflow_dispatch:refs/heads/main | SocialGouv-OpenSource/alpaga:workflow_dispatch:refs/tags/v*) ;;
-  *) echo "Refusé sur ce Mac : $GITHUB_REPOSITORY, $GITHUB_EVENT_NAME, $GITHUB_REF." >&2; exit 1 ;;
-esac
-GARDE
-  sudo tee "$GARDE.fin" >/dev/null <<'FIN'
-#!/bin/bash
-# Après chaque job : le dossier de travail vidé (les caches de Rust et npm des actions restent).
-rm -rf "${GITHUB_WORKSPACE:?}"/* "${GITHUB_WORKSPACE:?}"/.[!.]* 2>/dev/null || true
-FIN
-  sudo chown root:wheel "$GARDE" "$GARDE.fin"
-  sudo chmod 755 "$GARDE" "$GARDE.fin"
+  poser_garde
 
   echo "→ Runner officiel de GitHub"
   version=$(gh api repos/actions/runner/releases/latest -q .tag_name)
@@ -147,11 +165,7 @@ FIN
     # Ce qui active la garde, hors de portée des jobs : le dossier du runner (programmes, run.sh,
     # .env, identifiants) passe à root ; le compte n'y écrit plus que ses journaux et son dossier
     # de travail. Les mêmes variables sont aussi dans le LaunchDaemon, à root.
-    sudo tee "$ici/.env" >/dev/null <<ENV
-ACTIONS_RUNNER_HOOK_JOB_STARTED=$GARDE
-ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$GARDE.fin
-PATH=$CHEMIN
-ENV
+    ecrire_env "$ici"
     sudo -u "$COMPTE" mkdir -p "$ici/_diag" "$ici/_travail"
     sudo chown -R root:staff "$ici"
     sudo chmod -R go-w "$ici"
@@ -224,7 +238,7 @@ retirer() {
   launchctl bootout "gui/$(id -u)" "$SIGNAL_PLIST" 2>/dev/null || true
   rm -rf "$SIGNAL_PLIST" "$SIGNAL_DOSSIER"
   gh variable delete MAC_LOCAL -R "$DEPOT" 2>/dev/null || true
-  sudo rm -f "$GARDE" "$GARDE.fin"
+  sudo rm -f "$GARDE" "$FIN" /usr/local/libexec/alpaga-garde.sh.fin
   if id "$COMPTE" >/dev/null 2>&1; then sudo sysadminctl -deleteUser "$COMPTE" >/dev/null; fi
   sudo rm -rf "$DOSSIER"
   echo "Retiré : runner, LaunchDaemon, garde, signal (LaunchAgent et variable MAC_LOCAL) et compte $COMPTE."
@@ -244,13 +258,16 @@ etat() {
   echo "MAC_LOCAL : $(gh variable get MAC_LOCAL -R "$DEPOT" 2>/dev/null || echo absente) (maintenant : $(date +%s))"
 }
 
-# relancer : réécrit et recharge les LaunchDaemons des runners déjà installés.
+# relancer : réécrit la garde, le .env et le LaunchDaemon des runners déjà installés, puis les
+# recharge (après une mise à jour de ce script).
 relancer() {
   sudo -v
   cd /
+  poser_garde
   for p in "$PLIST".*.plist; do
     [ -e "$p" ] || continue
     n=${p%.plist}; n=${n##*.}
+    ecrire_env "$DOSSIER/runner-$n"
     lancer "$n"
   done
   echo "Relancé."
