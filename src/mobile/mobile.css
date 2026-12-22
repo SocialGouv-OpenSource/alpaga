@@ -904,6 +904,15 @@ html.keyboard .poll-form .dialog-foot {
 html.mobile .poll-form-answers .btn-link {
   min-height: 44px;
 }
+/* « Me le rappeler » (#699) : à 375 px, le champ de l’heure poussait « Programmer » hors de
+   l’écran. Le champ prend toute la largeur, le bouton passe dessous. */
+html.mobile .remind-custom {
+  flex-wrap: wrap;
+}
+html.mobile .remind-custom .field {
+  flex-basis: 100%;
+  min-width: 0;
+}
 /* À propos d’Alpaga : plein écran lui aussi, contenu centré. */
 html.mobile .dialog.about {
   width: 100%;
@@ -1519,4 +1528,23 @@ html.mobile .attachment .icon-btn {
 html.mobile .attachment {
   padding-right: 2px;
   gap: 8px;
+}
+
+/* Taille du texte du système (#953) : sur iPhone, textsize.ts fait suivre à tout le texte le
+   réglage Dynamic Type, jusqu'à 200 %. Ce qui est dessiné dans une case de taille fixe garde
+   sa taille, comme dans les apps d'iOS : initiales des avatars, avatars de lecture, « Aa »
+   de la zone de saisie, emojis des réactions proposées et du sélecteur, et la barre
+   d'onglets, qu'iOS ne grossit pas non plus. */
+html.mobile :is(.avatar, .m-team-avatar, .room-image, .readers, .fmt-toggle, .m-tabbar, .m-sheet-reactions, .emoji-cell, .emoji-groups, .emoji-tone) {
+  -webkit-text-size-adjust: 100%;
+}
+/* Les champs à hauteur fixe grandissent avec leur texte au lieu de le rogner. */
+html.mobile .m-jump {
+  height: auto;
+  min-height: 40px;
+  padding-block: 8px;
+}
+/* Grand texte : les trois thèmes d'« Apparence », côte à côte, sortaient de l'écran. */
+html.mobile[data-text-scale="large"] .theme-options {
+  grid-template-columns: 1fr;
 }
