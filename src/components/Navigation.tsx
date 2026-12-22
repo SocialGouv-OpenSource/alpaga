@@ -30,6 +30,9 @@ import {
   sectionOrderOf,
   selectTeam,
   getState,
+  defaultSectionSort,
+  setSectionSort,
+  type SectionSort,
   setChannelUnread,
   setState,
   showThreads,
@@ -378,6 +381,8 @@ export interface SidebarSection {
   add?: "channel" | "message";
   /** Section personnelle : elle se renomme, se déplace et se supprime. */
   custom?: boolean;
+  /** Son tri se choisit dans son menu « … » (#743) : par nom ou par activité récente. */
+  sortable?: boolean;
 }
 
 /**
@@ -409,6 +414,7 @@ export function buildSections(
   order: string[],
   teams: Team[],
   unreadFirst: UnreadFirst | null = null,
+  sorts: Record<string, SectionSort> = {},
 ) {
   const visible = channels.filter((c) => inTeam(c, teamId));
   const invites = visible.filter((c) => c.invited);
@@ -434,21 +440,26 @@ export function buildSections(
     const key = placeOf(c);
     groups.set(key, [...(groups.get(key) ?? []), c]);
   }
+  // Tri choisi par section (#743), sinon celui par défaut : par nom, les messages directs par activité.
+  const sorted = (id: string, items: Channel[]) =>
+    items.sort((sorts[id] ?? defaultSectionSort(id)) === "recent" ? byRecency : byName);
   const middle = order.flatMap((id): SidebarSection[] => {
     const items = groups.get(id) ?? [];
-    if (id === "channels") return [{ id, label: "Canaux", items: items.sort(byName), add: "channel" as const }];
-    if (id === "dms") return [{ id, label: "Messages directs", items: items.sort(byRecency), add: "message" as const }];
+    if (id === "channels")
+      return [{ id, label: "Canaux", items: sorted(id, items), add: "channel" as const, sortable: true }];
+    if (id === "dms")
+      return [{ id, label: "Messages directs", items: sorted(id, items), add: "message" as const, sortable: true }];
     const section = custom.get(id);
     // Vide, une section ne se montre que dans l’équipe où elle a été créée, comme dans Element.
     if (!section || (!items.length && sectionHome(section, teams) !== teamId)) return [];
-    return [{ id, label: section.name, items: items.sort(byName), custom: true }];
+    return [{ id, label: section.name, items: sorted(id, items), custom: true, sortable: true }];
   });
   return [
     { id: "invites", label: "Invitations", items: invites.sort(byRecency) },
     { id: "unread", label: "Non lus", items: unread.sort(byUrgency) },
-    { id: "fav", label: "Favoris", items: (groups.get("fav") ?? []).sort(byName) },
+    { id: "fav", label: "Favoris", items: sorted("fav", groups.get("fav") ?? []), sortable: true },
     ...middle,
-    { id: "low", label: "Basse priorité", items: (groups.get("low") ?? []).sort(byName) },
+    { id: "low", label: "Basse priorité", items: sorted("low", groups.get("low") ?? []), sortable: true },
   ].filter((section) => section.items.length > 0 || section.add || section.custom);
 }
 
@@ -461,7 +472,15 @@ export function buildSections(
 export function stepChannel(step: 1 | -1, unreadOnly: boolean): boolean {
   const s = getState();
   const unreadFirst = s.unreadFirst ? { kept: s.unreadKept } : null;
-  const rows = buildSections(s.channels, s.teamId, s.sections, sectionOrderOf(s), s.teams, unreadFirst).flatMap((section) =>
+  const rows = buildSections(
+    s.channels,
+    s.teamId,
+    s.sections,
+    sectionOrderOf(s),
+    s.teams,
+    unreadFirst,
+    s.sectionSort,
+  ).flatMap((section) =>
     s.collapsed[section.id]
       ? section.items.filter((c) => c.id === s.channelId || c.unread || c.mentions || c.invited)
       : section.items,
@@ -831,15 +850,30 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
 
 /** Largeur des menus flottants (`.menu-pop`). */
 const MENU_WIDTH = 240;
-/** Hauteur du menu d’une section : il s’ouvre au-dessus du bouton s’il n’a pas la place dessous. */
-const SECTION_MENU_HEIGHT = 206;
+/**
+ * Hauteur du menu d’une section : il s’ouvre au-dessus du bouton s’il n’a pas la place dessous.
+ * Le tri (#743), puis, pour une section personnelle, ses actions.
+ */
+const SORT_MENU_HEIGHT = 110;
+const SECTION_MENU_HEIGHT = SORT_MENU_HEIGHT + 214;
 
-/** Menu d’une section personnelle : renommer, déplacer, supprimer. */
-function SectionMenu({ id, name, shown }: { id: string; name: string; shown: string[] }) {
+/** Les tris proposés dans le menu d’une section (#743), comme dans Mattermost. */
+const SORTS: { sort: SectionSort; label: string }[] = [
+  { sort: "name", label: "Par nom" },
+  { sort: "recent", label: "Par activité récente" },
+];
+
+/**
+ * Menu « … » d’une section : son tri (#743) ; une section personnelle se renomme aussi, se
+ * déplace et se supprime.
+ */
+function SectionMenu({ id, name, shown, custom }: { id: string; name: string; shown: string[]; custom: boolean }) {
   const { open, setOpen, ref } = useMenu();
   // Menu fixe, placé sous le bouton : la barre qui défile le couperait.
   const [pos, setPos] = useState({ left: 0, top: 0 });
+  const sort = useStore((s) => s.sectionSort[id] ?? defaultSectionSort(id));
   const at = shown.indexOf(id);
+  const height = custom ? SECTION_MENU_HEIGHT : SORT_MENU_HEIGHT;
   const pick = (action: () => void) => () => {
     setOpen(false);
     action();
@@ -855,8 +889,8 @@ function SectionMenu({ id, name, shown }: { id: string; name: string; shown: str
         title="Options de la section"
         onClick={(e) => {
           const box = e.currentTarget.getBoundingClientRect();
-          const below = box.bottom + 4 + SECTION_MENU_HEIGHT < window.innerHeight;
-          setPos({ left: Math.max(8, box.right - MENU_WIDTH), top: below ? box.bottom + 4 : box.top - 4 - SECTION_MENU_HEIGHT });
+          const below = box.bottom + 4 + height < window.innerHeight;
+          setPos({ left: Math.max(8, box.right - MENU_WIDTH), top: below ? box.bottom + 4 : box.top - 4 - height });
           setOpen(!open);
         }}
       >
@@ -869,6 +903,42 @@ function SectionMenu({ id, name, shown }: { id: string; name: string; shown: str
           aria-label={`Section ${name}`}
           style={{ left: pos.left, top: pos.top }}
         >
+          <div className="menu-label">Trier</div>
+          {SORTS.map((choice) => (
+            <button
+              key={choice.sort}
+              type="button"
+              role="menuitemradio"
+              aria-checked={choice.sort === sort}
+              className="menu-item"
+              onClick={pick(() => setSectionSort(id, choice.sort))}
+            >
+              <span className="menu-check">{choice.sort === sort && <IconCheck />}</span>
+              {choice.label}
+            </button>
+          ))}
+          {custom && <SectionActions id={id} at={at} shown={shown} pick={pick} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Les actions d’une section personnelle : renommer, déplacer, tout lire, supprimer. */
+function SectionActions({
+  id,
+  at,
+  shown,
+  pick,
+}: {
+  id: string;
+  at: number;
+  shown: string[];
+  pick: (action: () => void) => () => void;
+}) {
+  return (
+    <>
+      <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("rename-section", id))}>
             <IconPen />
             Renommer…
@@ -909,9 +979,7 @@ function SectionMenu({ id, name, shown }: { id: string; name: string; shown: str
             <IconTrash />
             Supprimer la section…
           </button>
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 
@@ -987,9 +1055,10 @@ export function Sidebar() {
   const grouping = useStore((s) => s.unreadFirst);
   const kept = useStore((s) => s.unreadKept);
   const unreadFirst = useMemo(() => (grouping ? { kept } : null), [grouping, kept]);
+  const sorts = useStore((s) => s.sectionSort);
   const sections = useMemo(
-    () => buildSections(channels, teamId, customSections, sectionOrder, teams, unreadFirst),
-    [channels, teamId, customSections, sectionOrder, teams, unreadFirst],
+    () => buildSections(channels, teamId, customSections, sectionOrder, teams, unreadFirst, sorts),
+    [channels, teamId, customSections, sectionOrder, teams, unreadFirst, sorts],
   );
   // Sections déplaçables affichées ici, dans l’ordre : « Monter » et « Descendre » s’y repèrent.
   const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);
@@ -1123,7 +1192,9 @@ export function Sidebar() {
                     <IconPlus />
                   </button>
                 )}
-                {section.custom && <SectionMenu id={section.id} name={section.label} shown={shown} />}
+                {section.sortable && (
+                  <SectionMenu id={section.id} name={section.label} shown={shown} custom={!!section.custom} />
+                )}
               </div>
               {items.length > 0 && (
                 <div role="list">

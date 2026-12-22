@@ -19,7 +19,15 @@ import {
   roomPermalink,
   type Permalink,
 } from "./permalinks";
-import { createTauriBackend, onUpdateProgress, updateCheck, updateInstall } from "./tauri";
+import { newVisioUrl } from "./suite";
+import {
+  createTauriBackend,
+  onUpdateProgress,
+  startupProbe,
+  startupProbeDone,
+  updateCheck,
+  updateInstall,
+} from "./tauri";
 import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploads";
 import type {
   Account,
@@ -75,7 +83,9 @@ export type Rhs =
   | { kind: "reminders" }
   | { kind: "members"; scope: "channel" | "team" }
   /** Fichiers d’un canal (#671). */
-  | { kind: "files"; roomId: string };
+  | { kind: "files"; roomId: string }
+  /** Messages épinglés d’un canal (#780). */
+  | { kind: "pins"; roomId: string };
 /** Période d’une recherche, comptée depuis maintenant. */
 export type SearchDate = "all" | "today" | "week" | "month" | "year";
 
@@ -378,6 +388,8 @@ export interface State {
   sendWithModifier: boolean;
   /** « Regrouper les non-lus en tête » (#649) : une section « Non lus » sous les Favoris. */
   unreadFirst: boolean;
+  /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
+  sectionSort: Record<string, SectionSort>;
   /**
    * Canal ouvert alors qu’il était non lu (#649) : il reste dans « Non lus » jusqu’à ce qu’on en
    * ouvre un autre, pour que sa ligne ne saute pas pendant qu’on le lit.
@@ -394,11 +406,6 @@ export interface State {
   removedPreviews: Record<string, PagePreview>;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
-  /**
-   * « Recevoir les versions de test » (#10) : les pré-versions sont proposées aussi. Activé par
-   * défaut tant qu’aucune version n’est publiée aux agents.
-   */
-  testVersions: boolean;
   /** Mise à jour de l’app de bureau (#10). */
   update: UpdateStatus;
   /** Version dont l’avis a été fermé (« Plus tard ») : il revient au prochain lancement. */
@@ -428,8 +435,8 @@ const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
+const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
-const TEST_VERSIONS_KEY = "alpaga.testVersions";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -490,6 +497,7 @@ export function previewSrc(eventId: string, index: number): string | undefined {
 export const mediaScan = (eventId: string) => backend.mediaScan(eventId);
 /** Image entière d’un message, pour la copier. */
 export const mediaImage = (eventId: string) => backend.mediaImage(eventId);
+export const mediaPlay = (eventId: string) => backend.mediaPlay(eventId);
 /** Téléphone : copie à partager, et feuille de partage d’iOS (#336, `mobile/keep.tsx`). */
 export const mediaExport = (eventId: string) => backend.mediaExport(eventId);
 export const mediaShare = (eventId: string) => backend.mediaShare(eventId);
@@ -588,12 +596,12 @@ let state: State = {
   sendWithModifier: load<boolean>(SEND_WITH_MODIFIER_KEY, false) === true,
   // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
+  sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadKept: null,
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
   removedPreviews: {},
   threadsRead: {},
-  testVersions: load<boolean>(TEST_VERSIONS_KEY, true) !== false,
   update: { kind: "idle" },
   updateDismissed: null,
 };
@@ -804,6 +812,21 @@ export function setUnreadFirst(unreadFirst: boolean) {
   persist(UNREAD_FIRST_KEY, unreadFirst);
 }
 
+/**
+ * Tri d’une section de la barre latérale (#743), comme les catégories de Mattermost : par nom,
+ * ou par activité récente. Gardé sur cet appareil.
+ */
+export type SectionSort = "name" | "recent";
+
+/** Le tri par défaut : les messages directs par activité, le reste par nom. */
+export const defaultSectionSort = (sectionId: string): SectionSort => (sectionId === "dms" ? "recent" : "name");
+
+export function setSectionSort(sectionId: string, sort: SectionSort) {
+  const sectionSort = { ...state.sectionSort, [sectionId]: sort };
+  setState({ sectionSort });
+  persist(SECTION_SORT_KEY, sectionSort);
+}
+
 /** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */
 export function setLinkPreviews(linkPreviews: boolean) {
   setState(linkPreviews ? { linkPreviews } : { linkPreviews, composerPreviews: {} });
@@ -824,14 +847,14 @@ export function startUpdateChecks() {
 }
 
 /**
- * Cherche une version plus récente, sur le canal choisi. Une vérification automatique qui
+ * Cherche une version plus récente. Une vérification automatique qui
  * échoue (hors ligne, GitHub injoignable) ne dit rien ; celle demandée dans « À propos » le dit.
  */
 export async function checkForUpdate(asked = false) {
   if (state.update.kind === "installing" || state.update.kind === "checking") return;
   if (asked) setState({ update: { kind: "checking" } });
   try {
-    const found = await updateCheck(state.testVersions);
+    const found = await updateCheck();
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
     setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
@@ -841,13 +864,6 @@ export async function checkForUpdate(asked = false) {
 }
 
 const installing = () => state.update.kind === "installing";
-
-/** « Recevoir les versions de test » : le canal change, et la recherche repart. */
-export function setTestVersions(testVersions: boolean) {
-  setState({ testVersions });
-  persist(TEST_VERSIONS_KEY, testVersions);
-  void checkForUpdate();
-}
 
 /** « Plus tard » : l’avis de cette version se ferme jusqu’au prochain lancement. */
 export function dismissUpdate() {
@@ -1143,6 +1159,11 @@ export async function setChannelUnread(roomId: string, unread: boolean) {
   // redevient lu dès qu’on l’ouvre (#621).
   if (unread) {
     if (roomId === state.channelId && state.view === "channel") heldUnread = roomId;
+    // L'accusé de lecture prévu juste avant ne part plus, même si l'on quitte le canal avant
+    // son heure : la garde ci-dessus tombe en changeant de canal (#827).
+    const key = tlKey(roomId, null);
+    window.clearTimeout(markTimers.get(key));
+    markTimers.delete(key);
   } else {
     if (heldUnread === roomId) heldUnread = null;
     forgetUnreadFrom(roomId);
@@ -1576,6 +1597,37 @@ export async function boot() {
   }
 }
 
+/**
+ * Lancement de l’app de bureau. Pour l’essai de démarrage d’une version (#816, #817), la CI la
+ * lance avec une variable d’environnement : elle passe alors en démo, sans session, et dit au
+ * moteur quand la liste des canaux et la conversation sont affichées. Rend vrai dans ce cas.
+ */
+export async function start(): Promise<boolean> {
+  let probing = false;
+  try {
+    probing = isTauri() && (await startupProbe());
+  } catch {
+    // Moteur sans cette commande : lancement ordinaire.
+  }
+  if (!probing) {
+    await boot();
+    return false;
+  }
+  await enterDemo();
+  const shown = () => ({
+    channels: document.querySelectorAll('nav[aria-label="Canaux"] .srow').length,
+    messages: document.querySelectorAll(".msg[data-id]").length,
+  });
+  // Le moteur se ferme de lui-même si rien ne s’affiche (`essai_demarrage.rs`).
+  const watch = window.setInterval(() => {
+    const { channels, messages } = shown();
+    if (!channels || !messages) return;
+    window.clearInterval(watch);
+    void startupProbeDone(channels, messages);
+  }, 100);
+  return true;
+}
+
 function switchBackend(next: Backend) {
   unbind?.();
   unbind = null;
@@ -1802,6 +1854,16 @@ export function replyToLast(roomId: string): boolean {
   if (!last?.eventId) return false;
   void openThread(roomId, last.eventId);
   return true;
+}
+
+/**
+ * « Messages épinglés » (#780), comme dans Mattermost : le panneau de droite liste ceux du
+ * canal, déjà chargés avec lui. Un second appel le referme.
+ */
+export function openPins(roomId: string) {
+  if (state.rhs?.kind === "pins" && state.rhs.roomId === roomId) return closeRhs();
+  closeRhs();
+  setState({ rhs: { kind: "pins", roomId } });
 }
 
 /**
@@ -2208,6 +2270,8 @@ async function runCommand(
       notify(arg ? "Description du canal changée." : "Description du canal effacée.");
       return null;
     }
+    case "visio":
+      return startVisio(roomId, threadRoot);
     case "dnd": {
       const quiet = !!state.doNotDisturb;
       await (quiet ? stopDoNotDisturb() : startDoNotDisturb(null));
@@ -3123,6 +3187,23 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+
+/** Mots-clés de notification du compte (#785) : ceux de Tchap, sur tous les appareils. */
+export const loadNotifyKeywords = (): Promise<string[]> => backend.notifyKeywords();
+
+/** Ajoute un mot-clé ; rend la liste à jour. L’erreur dit pourquoi il est refusé. */
+export async function addNotifyKeyword(keyword: string): Promise<string[]> {
+  const list = await backend.addNotifyKeyword(keyword);
+  announce(`Mot-clé « ${keyword.trim()} » ajouté.`);
+  return list;
+}
+
+/** Retire un mot-clé ; rend la liste à jour. */
+export async function removeNotifyKeyword(keyword: string): Promise<string[]> {
+  const list = await backend.removeNotifyKeyword(keyword);
+  announce(`Mot-clé « ${keyword} » retiré.`);
+  return list;
+}
 export const sendTestNotification = (): Promise<void> => backend.testNotification();
 
 export const loadAccount = (): Promise<Account> => backend.account();
@@ -3615,6 +3696,21 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
     if (!pinned) notify("Retiré des épinglés. Le message reste dans le canal.");
   } catch (e) {
     notify(errorText(e));
+  }
+}
+
+/**
+ * Visio en un clic (#840), comme la commande /visio de Tchap web : tire une nouvelle salle
+ * Visio et pose son lien dans la conversation, ou dans le fil. Le lien vaut clé d’accès à la
+ * salle : il ne part que là, dans un message qui dit ce qu’il ouvre. Rend l’erreur, ou null.
+ */
+export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
+  const url = newVisioUrl();
+  try {
+    await backend.sendMessage(roomId, threadRoot, `Visio : rejoignez la salle ${url}`);
+    return null;
+  } catch (e) {
+    return `Lien de visio non envoyé : ${errorText(e)}`;
   }
 }
 

@@ -12,6 +12,10 @@
 #   complet (WebKit, clippy Windows, Mac), qui seul protège main ; le push sur main ne refait pas
 #   le Linux déjà validé dans la file (même arbre) et ne garde que les jobs Mac. Le contrôle
 #   exigé s'appelle « npm run verifier » dans les trois cas.
+# - Dans la file aussi, une partie ne tourne que si l'entrée touche ce qu'elle vérifie : le reste
+#   est l'arbre de l'entrée précédente, déjà essayé. Une PR de version (version.yml), qui ne
+#   change que les numéros et le CHANGELOG (outils/version-seule.sh), ne lance que « iPhone
+#   (réglages) » : elle traverse la file en quelques minutes.
 # - Les jobs macOS ne tournent pas sur les PR (l'organisation n'a que 5 places sur Mac, décision
 #   du 14/12). « Code de l'iPhone » tourne sur main, où un commit plus récent annule celui du
 #   précédent (#367), et à la demande, branches comprises (« Run workflow »). « Navigateurs sur
@@ -23,14 +27,19 @@
 # - « Code de Windows » : clippy pour le code propre à Windows, sur un runner Windows (#374).
 #   Dans la file de fusion, si l'entrée touche le moteur, et à la demande. Il compte dans la
 #   synthèse « npm run verifier ».
+# - « TUI » (#772) : les essais d'Alpaga dans le terminal (tui.yml, appelé ici), dans la file de
+#   fusion, si l'entrée touche `tui/` ou le moteur. Il compte dans la synthèse.
 # - « Android (Kotlin) » : le Kotlin d'Android, compilé dans un APK de débogage (#455). Sur une
 #   PR et dans la file, seulement si le projet Android change ; à la demande, toujours. Il compte dans la synthèse « npm run verifier ».
 # - « iPhone (réglages) » : la syntaxe des réglages du projet de l'iPhone (Info.plist, droits,
 #   project.yml, catalogues d'images), lue sous Linux, sans Mac (#455), dans les mêmes conditions
 #   qu'Android. Il compte aussi dans la synthèse. Le build reste sur Mac, sur main et à la demande.
-# - Chaque lundi, et à la demande : les dépendances connues comme vulnérables (npm audit,
-#   cargo audit). Pas sur les PR : une alerte publiée le jour même ferait échouer une PR qui
-#   n'y est pour rien.
+# - Dans la file de fusion, quand l'entrée touche le moteur, « Moteur (Linux) » joue aussi les
+#   essais contre un vrai Synapse (#845) : chiffrement de bout en bout, vraies réponses du
+#   serveur. Jusqu'au 29/12/2026, ils signalent sans bloquer. bout-en-bout.yml les joue aussi
+#   sur chaque tag, et à la demande sur une branche.
+# - Les dépendances connues comme vulnérables (npm audit, cargo audit) sont dans audit.yml :
+#   chaque lundi, et à la demande, sans les jobs Mac ni Windows de ce workflow.
 # Dépôt public : aucun droit par défaut, et chaque job ne reçoit que la lecture du dépôt. Le
 # jeton n'est pas gardé dans la copie du dépôt (persist-credentials: false). Une PR venue
 # d'un fork n'a aucun secret. Seul main enregistre le cache de Rust, qu'une PR ne peut donc
@@ -52,9 +61,6 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
-  schedule:
-    # Lundi à 6 h 23 UTC (7 h 23 à Paris l'hiver), hors de l'affluence des heures rondes.
-    - cron: "23 6 * * 1"
 
 # Aucun droit par défaut : chaque job demande les siens.
 permissions: {}
@@ -62,36 +68,12 @@ permissions: {}
 # Un nouveau commit sur une PR remplace la vérification en cours : seule la dernière compte.
 # Ailleurs, chaque lancement a son groupe : sur main, la vérification Linux de chaque commit
 # part sans attendre la précédente, et seuls les jobs macOS suivent le dernier commit, par
-# leur propre `concurrency` (#367). L'audit du lundi a aussi son groupe.
+# leur propre `concurrency` (#367).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  audit:
-    name: Dépendances vulnérables
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read # la copie du dépôt
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # npm audit lit package-lock.json : inutile d'installer les paquets.
-      - name: npm audit
-        run: npm audit
-
-      # Binaire publié par le projet RustSec, vérifié par l'action : pas de compilation.
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: cargo-audit
-
-      - name: cargo audit
-        run: cargo audit --file src-tauri/Cargo.lock
-
   # Ce que touche la PR, pour les parties de npm run verifier, « Code de Windows » et « Android
   # (Kotlin) » (#357, #424, #455). La copie d'une PR est le commit de fusion que prépare GitHub :
   # son premier parent est main, et leur différence est ce que la PR apporterait. Ce workflow et
@@ -116,6 +98,8 @@ jobs:
       android: ${{ steps.liste.outputs.android }}
       iphone: ${{ steps.liste.outputs.iphone }}
       aspect: ${{ steps.liste.outputs.aspect }}
+      version: ${{ steps.liste.outputs.version }}
+      tui: ${{ steps.liste.outputs.tui }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,13 +112,21 @@ jobs:
         run: |
           if ! fichiers=$(git diff --name-only HEAD^1 HEAD); then
             echo "::warning::Fichiers changés illisibles : tous les jobs sont lancés."
-            printf 'moteur=true\ninterface=true\nandroid=true\niphone=true\naspect=true\n' >> "$GITHUB_OUTPUT"
+            printf 'moteur=true\ninterface=true\nandroid=true\niphone=true\naspect=true\ntui=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           printf '%s\n' "$fichiers"
-          lui='^\.github/workflows/checks\.yml$|^outils/verifier\.sh$'
-          touche() { if grep -Eq "$1|$lui" <<< "$fichiers"; then echo true; else echo false; fi; }
+          # Une PR de version (version.yml) ne change que les numéros et le CHANGELOG : elle
+          # traverse la PR et la file sans les essais lourds, avec les seuls réglages de l'iPhone.
+          version=false
+          if outils/version-seule.sh HEAD^1 HEAD; then version=true; fi
+          lui='^\.github/workflows/checks\.yml$|^outils/verifier\.sh$|^outils/version-seule\.sh$'
+          touche() {
+            if [ "$version" = true ]; then echo false
+            elif grep -Eq "$1|$lui" <<< "$fichiers"; then echo true; else echo false; fi
+          }
           {
+            echo "version=$version"
             echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/bibliotheques-tauri\.sh$')"
             echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$')"
             # .cargo/config.toml greffe du Kotlin au client de la WebView que génère wry (#297).
@@ -142,7 +134,9 @@ jobs:
             # L'aspect : les styles, les composants et les captures de référence. Une PR qui les
             # change passe aussi par WebKit (Safari), pour refaire ses captures avant la file (#707).
             echo "aspect=$(touche '^src/.*\.css$|^src/(components|mobile)/|^e2e/captures')"
-            echo "iphone=$(touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
+            # Les mêmes fichiers que les déclencheurs de tui.yml (#772).
+            echo "tui=$(touche '^tui/|^src-tauri/src/|^src-tauri/build\.rs$|^src-tauri/Cargo\.lock$|^\.github/workflows/tui\.yml$')"
+            echo "iphone=$(version=false touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
           } | tee -a "$GITHUB_OUTPUT"
 
   # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
@@ -287,15 +281,17 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib search
 
   # `npm run verifier`, coupé en parties parallèles (outils/verifier.sh <partie>) : le moteur
-  # n'a pas besoin de Node, ni les navigateurs de Rust. Sur une PR, chaque partie ne tourne que
-  # si la PR touche ce qu'elle vérifie, d'après « Fichiers changés » ; ailleurs, toujours.
+  # n'a pas besoin de Node, ni les navigateurs de Rust. Sur une PR et dans la file de fusion,
+  # chaque partie ne tourne que si l'entrée touche ce qu'elle vérifie, d'après « Fichiers
+  # changés » : dans la file, ce que l'entrée ne touche pas est celui de l'entrée précédente, qui
+  # a été essayé pour elle. À la demande, toujours.
   # `!cancelled()` : elles partent aussi quand « Fichiers changés », réservé aux PR, est sauté.
   moteur:
     name: Moteur (Linux)
     needs: changements
     if: >-
       ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
-      (github.event_name != 'pull_request' || needs.changements.outputs.moteur != 'false') }}
+      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.moteur != 'false') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -328,6 +324,46 @@ jobs:
       - name: Moteur
         run: outils/verifier.sh moteur
 
+      # Essais contre un vrai Synapse (#845) : le chiffrement de bout en bout et les vraies
+      # réponses du serveur, que le faux serveur des autres essais ne montre pas (essais
+      # `reel_*`, `src-tauri/src/matrix/reel_tests.rs`). Dans la file de fusion seulement, et
+      # seulement quand l'entrée touche le moteur. Le binaire d'essais vient d'être compilé par
+      # l'étape précédente : il ne reste qu'à lancer Synapse (outils/synapse-essai.sh, image
+      # épinglée) et les essais, un à la fois.
+      #
+      # Jusqu'au 29/12/2026, ces étapes signalent sans bloquer (`continue-on-error`, et une
+      # annotation sur le lancement) : le temps de voir si un vrai serveur rend ces essais
+      # instables sur les machines de GitHub. Ensuite, retirer `continue-on-error` des deux
+      # étapes : un échec sortira l'entrée de la file.
+      - name: Synapse jetable et deux comptes
+        id: synapse
+        if: github.event_name == 'merge_group' && needs.changements.outputs.moteur == 'true'
+        continue-on-error: true
+        run: outils/synapse-essai.sh demarrer "$RUNNER_TEMP/essai.env"
+
+      - name: Moteur contre un vrai Synapse
+        id: reel
+        if: steps.synapse.outcome == 'success'
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/essai.env"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored reel_ --test-threads=1
+
+      - name: Signaler un échec contre Synapse
+        if: >-
+          ${{ !cancelled() && steps.synapse.outcome != 'skipped' &&
+          (steps.synapse.outcome != 'success' || steps.reel.outcome != 'success') }}
+        run: |
+          echo "::warning title=Essais contre un vrai Synapse::Échec (Synapse : ${SYNAPSE}, essais : ${ESSAIS}). Non bloquant jusqu'au 29/12/2026 (#845) : lire le journal de ce job."
+          docker logs alpaga-synapse-essai 2>&1 | tail -n 100 || true
+        env:
+          SYNAPSE: ${{ steps.synapse.outcome }}
+          ESSAIS: ${{ steps.reel.outcome }}
+
+      - name: Arrêter Synapse
+        if: ${{ always() && steps.synapse.outcome != 'skipped' }}
+        run: outils/synapse-essai.sh arreter
+
   # Un job par navigateur, en parallèle : chacun n'installe que le sien. Celui de Chromium, le
   # plus court, fait aussi la partie « interface » (types, Vitest) : un job de moins, sans
   # allonger la vérification, que WebKit borne.
@@ -336,7 +372,7 @@ jobs:
     needs: changements
     if: >-
       ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
-      (github.event_name != 'pull_request' || needs.changements.outputs.interface != 'false') }}
+      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.interface != 'false') }}
     strategy:
       fail-fast: false
       matrix:
@@ -476,11 +512,22 @@ jobs:
       - name: Réglages de l'iPhone
         run: python3 outils/verifier-iphone.py
 
+  # Alpaga dans le terminal (tui.yml), appelé dans la file de fusion si l'entrée touche `tui/` ou
+  # le moteur : sans cela, une PR du moteur fusionnait en cassant la TUI (#772). Sur une PR,
+  # tui.yml tourne de lui-même.
+  tui:
+    name: TUI
+    needs: changements
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.changements.outputs.tui != 'false' }}
+    permissions:
+      contents: read # la copie du dépôt, pour le workflow appelé
+    uses: ./.github/workflows/tui.yml
+
   # Synthèse, sous le nom du job d'avant (règles de fusion, vérifications obligatoires) :
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
   verifier:
     name: npm run verifier
-    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac]
+    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, tui]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -495,16 +542,17 @@ jobs:
           MAC: ${{ needs.mac.result }}
           WINDOWS: ${{ needs.windows.result }}
           NAVIGATEURS_MAC: ${{ needs.navigateurs-mac.result }}
+          TUI: ${{ needs.tui.result }}
         run: |
-          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC"
-          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC"; do
+          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; TUI : $TUI"
+          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$TUI"; do
             case "$resultat" in
               success | skipped) ;;
               *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;
             esac
           done
 
-  # Tous les essais des navigateurs, sous macOS (#260) : les vrais moteurs de l'app Mac et de
+  # Les essais de WebKit, sous macOS (#260) : les vrais moteurs de l'app Mac et de
   # l'iPhone (WKWebView), et les essais du réglage clavier du Mac, que Linux saute. Les captures
   # de référence n'y sont plus comparées : elles le sont sous Linux (#418). macOS 26 sur un Mac
   # Intel (#417) : l'après-midi, GitHub manque de Mac arm64.
@@ -538,7 +586,10 @@ jobs:
 
       # Sous macOS, les navigateurs n'ont besoin d'aucune bibliothèque système en plus.
       - name: Navigateurs de Playwright
-        run: npx playwright install --only-shell chromium webkit
+        run: npx playwright install webkit
 
-      - name: npm run test:navigateurs
-        run: npm run test:navigateurs
+      # WebKit seulement, le moteur de l'app Mac et de l'iPhone. Chromium sur macOS ne
+      # correspond à aucune app (Windows : WebView2, Android : la WebView d'Android) et Linux
+      # l'essaie déjà : la moitié des 10 minutes de ce job, le plus long de la file.
+      - name: npm run test:navigateurs (WebKit)
+        run: npm run test:navigateurs -- --project=bureau-webkit --project=iphone-webkit

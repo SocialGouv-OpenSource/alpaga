@@ -6,10 +6,12 @@ mod app_group;
 mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
+mod autostart;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
 mod browser;
+mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
 #[cfg(desktop)]
@@ -19,6 +21,8 @@ mod media;
 mod model;
 mod navigation;
 mod notifications;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod open_files;
 #[cfg(target_os = "ios")]
 mod refresh;
 mod sections;
@@ -30,6 +34,8 @@ mod toast;
 #[cfg(test)]
 mod typographie_tests;
 mod updates;
+#[cfg(desktop)]
+mod window_state;
 
 use std::{sync::Arc, time::Duration};
 
@@ -100,6 +106,21 @@ async fn verification_cancel(service: Service<'_>) -> Result<(), String> {
 /// « Quitter Alpaga », depuis le menu du compte ou Ctrl+Q (#557) : comme
 /// l'icône de la zone de notification. Le canal ouvert est lu en sortant
 /// (`RunEvent::Exit`).
+/// Essai de démarrage (#816, #817) : l'app est-elle lancée pour lui ? La page
+/// passe alors en mode démo (`essai_demarrage.rs`).
+#[tauri::command]
+fn startup_probe() -> bool {
+    essai_demarrage::marker().is_some()
+}
+
+/// La page de l'essai de démarrage est prête : le résultat s'écrit, l'app se ferme.
+#[tauri::command]
+fn startup_probe_done(app: AppHandle, channels: u32, messages: u32) {
+    // La fenêtre est-elle à l'écran ? Une page prête dans une fenêtre cachée n'est pas un démarrage réussi.
+    let window = app.get_webview_window("main").is_some_and(|window| window.is_visible().unwrap_or(false));
+    essai_demarrage::done(&app.package_info().version.to_string(), channels, messages, window);
+}
+
 #[tauri::command]
 fn quit(app: AppHandle) {
     app.exit(0);
@@ -252,6 +273,13 @@ async fn media_scan(service: Service<'_>, event_id: String) -> Result<matrix::an
 #[tauri::command]
 async fn media_image(service: Service<'_>, event_id: String) -> Result<tauri::ipc::Response, String> {
     service.inner().clone().message_image(&event_id, true).await.map(tauri::ipc::Response::new).map_err(fail)
+}
+
+/// Son ou vidéo d'un message (#779), après le feu vert de l'antivirus, pour le
+/// lire dans la conversation. Octets bruts : la page en fait un Blob, en mémoire.
+#[tauri::command]
+async fn media_play(service: Service<'_>, event_id: String) -> Result<tauri::ipc::Response, String> {
+    service.inner().clone().media_play(event_id).await.map(tauri::ipc::Response::new).map_err(fail)
 }
 
 /// Enregistre la pièce jointe d'un message dans Téléchargements, après le feu
@@ -422,6 +450,22 @@ async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<Not
     service.set_notify_mode(room_id, mode).await.map_err(fail)
 }
 
+/// Mots-clés de notification du compte (#785).
+#[tauri::command]
+async fn notify_keywords(service: Service<'_>) -> Result<Vec<String>, String> {
+    service.notify_keywords().await.map_err(fail)
+}
+
+#[tauri::command]
+async fn add_notify_keyword(service: Service<'_>, keyword: String) -> Result<Vec<String>, String> {
+    service.add_notify_keyword(keyword).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn remove_notify_keyword(service: Service<'_>, keyword: String) -> Result<Vec<String>, String> {
+    service.remove_notify_keyword(keyword).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn set_room_mention_ignored(service: Service<'_>, room_id: String, ignored: bool) -> Result<(), String> {
     service.set_room_mention_ignored(room_id, ignored).await.map_err(fail)
@@ -589,7 +633,18 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             tracing::debug!("titre de la fenêtre inchangé : {e}");
         }
     });
-    builder.build()?;
+    // Bureau : créée cachée. Le greffon lui rend sa taille et sa place pendant
+    // `build` (#777, `window_state.rs`) ; elle s'affiche ensuite, sans passer
+    // d'abord par le centre de l'écran. Ouvert à l'ouverture de session (#778),
+    // Alpaga reste caché dans la barre des menus.
+    #[cfg(desktop)]
+    let builder = builder.visible(false);
+    let _window = builder.build()?;
+    #[cfg(desktop)]
+    if !autostart::at_login() {
+        _window.show()?;
+        let _ = _window.set_focus();
+    }
     Ok(())
 }
 
@@ -649,10 +704,29 @@ fn init_android_tls() {
     }
 }
 
+/// Sous Linux, le rendu DMA-BUF de WebKitGTK fuit environ cinq descripteurs `sync_file` par
+/// caractère saisi sous X11 avec un pilote NVIDIA ; vers 190 caractères, le processus WebKit
+/// atteint sa limite de descripteurs et la fenêtre gèle (#759). Le couper avant la création de
+/// la fenêtre, pour l'AppImage comme pour le .deb.
+#[cfg(target_os = "linux")]
+fn desactiver_dmabuf_webkit() {
+    // SAFETY: appelée à l'entrée de `run`, avant la création des fils de Tauri et de WebKit.
+    unsafe {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Avant d'ouvrir quoi que ce soit : la limite des fichiers ouverts (#858).
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let open_files = open_files::raise();
+    #[cfg(target_os = "linux")]
+    desactiver_dmabuf_webkit();
     // Origine des durées du démarrage, dans le journal (#703).
     matrix::startup::launched();
+    // Essai de démarrage (#816, #817) : sa durée part d'ici.
+    essai_demarrage::marker();
     // Niveau par défaut des journaux, que la variable RUST_LOG remplace.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("alpaga_lib=info,matrix_sdk=warn"));
@@ -673,10 +747,18 @@ pub fn run() {
     // retour de connexion, est transmis à l'instance déjà ouverte.
     #[cfg(desktop)]
     {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show_main(app)));
+        // Pas pendant l'essai de démarrage (#816) : il ne doit jamais se terminer en
+        // ramenant devant une app déjà ouverte.
+        if essai_demarrage::marker().is_none() {
+            builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show_main(app)));
+        }
         // Mise à jour de l'app (#10), par le moteur seulement (`updates.rs`) :
         // aucune permission ne l'ouvre à l'interface.
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updates::Pending::default());
+        // La fenêtre rouvre à sa taille et à sa place (#777).
+        builder = builder.plugin(window_state::plugin());
+        // Ouvrir Alpaga à l'ouverture de session, au choix (#778).
+        builder = builder.plugin(autostart::plugin());
     }
     // Mac : la barre des menus en français, et ses raccourcis (#636).
     #[cfg(target_os = "macos")]
@@ -691,11 +773,16 @@ pub fn run() {
         .setup(move |app| {
             // Bureau : la sortie standard, et un fichier dans le dossier des
             // journaux de l'app, connu seulement ici (#345, `logs.rs`).
+            // Essai de démarrage (#816, #817) : rien dans les dossiers de l'app, ni journal
+            // ni ménage ; la sortie standard suffit.
+            let probing = essai_demarrage::marker().is_some();
             #[cfg(desktop)]
-            logs::init(filter, app.path().app_log_dir().ok());
+            logs::init(filter, if probing { None } else { app.path().app_log_dir().ok() });
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            open_files.log();
             // Les installateurs des mises à jour précédentes, laissés dans le dossier temporaire (#747).
             #[cfg(desktop)]
-            {
+            if !probing {
                 let name = app.package_info().name.clone();
                 std::thread::spawn(move || updates::clear_leftovers(&name));
             }
@@ -725,8 +812,9 @@ pub fn run() {
             refresh::register(app.handle());
             // Les installateurs déclarent le lien ; on le redéclare au lancement
             // pour une app copiée à la main ou lancée en développement.
+            // Pas pendant l'essai de démarrage : il ne change rien aux réglages du système.
             #[cfg(any(windows, target_os = "linux"))]
-            if let Err(e) = app.deep_link().register_all() {
+            if !probing && let Err(e) = app.deep_link().register_all() {
                 tracing::warn!("déclaration du lien {}:// impossible : {e}", matrix::URL_SCHEME);
             }
             let links = service.clone();
@@ -737,6 +825,13 @@ pub fn run() {
                 }
                 show_main(&handle);
             });
+            // Essai de démarrage (#816, #817) : aucune session relue, ni trousseau ni
+            // réseau ; la page passe en démo, et l'app se ferme d'elle-même.
+            if probing {
+                tracing::info!("essai de démarrage : mode démo, sans session");
+                essai_demarrage::watch(app.package_info().version.to_string());
+                return Ok(());
+            }
             tauri::async_runtime::spawn(service.restore());
             Ok(())
         })
@@ -747,6 +842,8 @@ pub fn run() {
                 && window.label() == "main"
             {
                 api.prevent_close();
+                #[cfg(desktop)]
+                window_state::save(window.app_handle());
                 let _ = window.hide();
                 window.state::<Arc<Alerts>>().closed_to_background();
                 advance_read_markers(window.app_handle());
@@ -779,6 +876,8 @@ pub fn run() {
             logout,
             link_preview,
             quit,
+            startup_probe,
+            startup_probe_done,
             timeline_open,
             timeline_close,
             timeline_paginate,
@@ -795,6 +894,7 @@ pub fn run() {
             toggle_reaction,
             media_scan,
             media_image,
+            media_play,
             media_save,
             media_export,
             media_share,
@@ -817,6 +917,9 @@ pub fn run() {
             set_channel_section,
             set_notify_mode,
             set_room_mention_ignored,
+            notify_keywords,
+            add_notify_keyword,
+            remove_notify_keyword,
             members,
             search_people,
             person_email,
@@ -842,6 +945,8 @@ pub fn run() {
             navigation::open_link,
             updates::update_check,
             updates::update_install,
+            autostart::autostart_enabled,
+            autostart::set_autostart,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
             matrix::drafts::draft_load,

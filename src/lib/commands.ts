@@ -19,6 +19,7 @@ export const COMMANDS: readonly Command[] = [
   { name: "invite", args: "@personne", help: "Invite une personne dans ce canal" },
   { name: "header", args: "description", help: "Change la description de ce canal" },
   { name: "dnd", args: "", help: "Active ou arrête « Ne pas déranger »" },
+  { name: "visio", args: "", help: "Pose ici le lien d’une nouvelle salle Visio" },
 ];
 
 export type Parsed =

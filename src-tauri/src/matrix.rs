@@ -129,6 +129,7 @@ mod host;
 mod http;
 #[cfg(test)]
 mod key_recovery_tests;
+mod keywords;
 #[cfg(test)]
 mod messages_tests;
 #[cfg(test)]
@@ -868,7 +869,11 @@ impl MatrixService {
         active.tasks.push(tauri::async_runtime::spawn(self.clone().reminders_task()));
         // Recherche (#672) : la remontée de l'historique pour l'index, au bureau.
         #[cfg(all(desktop, not(test)))]
-        active.tasks.push(tauri::async_runtime::spawn(search::backfill(self.clone(), active.client.clone())));
+        active.tasks.push(tauri::async_runtime::spawn(search::backfill(
+            self.clone(),
+            active.client.clone(),
+            active.sync.clone(),
+        )));
         Ok(())
     }
 
@@ -1629,13 +1634,8 @@ impl MatrixService {
     /// Mesures de la session (#703) : la première réponse du serveur, puis la
     /// mémoire, le nombre de salons et la taille des bases toutes les 30 min.
     async fn startup_task(self: Arc<Self>, sync: Arc<SyncService>, store_dir: PathBuf) {
-        let mut states = sync.room_list_service().state();
-        // L'état de la liste ne change qu'après une réponse du serveur.
-        while let Some(state) = states.next().await {
-            if !matches!(state, RoomListState::Init | RoomListState::Error { .. } | RoomListState::Terminated { .. }) {
-                startup::step("première synchronisation", "");
-                break;
-            }
+        if first_sync(&sync).await {
+            startup::step("première synchronisation", "");
         }
         loop {
             tokio::time::sleep(startup::REPORT_EVERY).await;
@@ -3840,15 +3840,51 @@ async fn local_access_rule(room: &Room) -> Option<Option<bool>> {
     Some(content.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"))
 }
 
+/// Attend la première réponse du serveur à la synchronisation de la liste des
+/// salons ; faux si la synchronisation s'arrête avant.
+async fn first_sync(sync: &SyncService) -> bool {
+    let synced = |state: &RoomListState| {
+        !matches!(state, RoomListState::Init | RoomListState::Error { .. } | RoomListState::Terminated { .. })
+    };
+    let mut states = sync.room_list_service().state();
+    if synced(&states.get()) {
+        return true;
+    }
+    // L'état de la liste ne change qu'après une réponse du serveur.
+    while let Some(state) = states.next().await {
+        if synced(&state) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Contenu de la règle d'accès Tchap d'un salon (`im.vector.room.access_rules`).
 async fn access_rules_content(client: &Client, room_id: &RoomId) -> Option<serde_json::Value> {
+    access_rules_state(client, room_id).await.ok().flatten()
+}
+
+/// La même, en distinguant le salon qui n'a pas cet événement (`Ok(None)` : le
+/// serveur Matrix répond `M_NOT_FOUND`, une réponse ordinaire) de la lecture
+/// qui échoue (#735). Un 404 qui n'est pas du Matrix, comme la page d'un
+/// pare-feu, est un échec : le garder ferait passer le salon pour « sans
+/// règle », pour toujours.
+async fn access_rules_state(
+    client: &Client,
+    room_id: &RoomId,
+) -> std::result::Result<Option<serde_json::Value>, matrix_sdk::HttpError> {
     let request = get_state_event_for_key::v3::Request::new(
         room_id.to_owned(),
         StateEventType::from(ACCESS_RULES_EVENT),
         String::new(),
     );
-    let response = client.send(request).await.ok()?;
-    serde_json::from_str(response.event_or_content.get()).ok()
+    match client.send(request).await {
+        Ok(response) => Ok(serde_json::from_str(response.event_or_content.get()).ok()),
+        Err(e) if matches!(e.client_api_error_kind(), Some(matrix_sdk::ruma::api::error::ErrorKind::NotFound)) => {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Appel au serveur d'identité de Tchap (API v2), avec le client HTTP du SDK.
@@ -4165,6 +4201,7 @@ fn map_event(
     let mut link_previews = Vec::new();
     let mut reply_to = None;
     let mut poll = None;
+    let mut location = None;
     let (kind, body): (&'static str, String) = match event.content() {
         TimelineItemContent::MsgLike(msg) => {
             reply_to = msg.in_reply_to.as_ref().map(|reply| quoted(reply, names));
@@ -4216,6 +4253,11 @@ fn map_event(
                         MessageType::File(_) => "file",
                         MessageType::Video(_) => "video",
                         MessageType::Audio(_) => "audio",
+                        // Position partagée (#782) : texte ordinaire si son adresse est illisible.
+                        MessageType::Location(content) => {
+                            location = Location::from_geo_uri(&content.geo_uri);
+                            if location.is_some() { "location" } else { "text" }
+                        }
                         _ => "text",
                     };
                     (kind, message.body().to_owned())
@@ -4319,6 +4361,7 @@ fn map_event(
         readers_count,
         reply_to,
         poll,
+        location,
     })
 }
 

@@ -426,6 +426,19 @@ export const IconPin = ({ size }: P) => (
     <path d="M12 13v8" />
   </Icon>
 );
+/** Position partagée (#782) : le repère de carte. */
+export const IconMapPin = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
+    <circle cx="12" cy="9.5" r="2.5" />
+  </Icon>
+);
+/** Lire un son ou une vidéo (#779) : le triangle. */
+export const IconPlay = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M7 4.5v15l12-7.5z" />
+  </Icon>
+);
 /** Télécharger : une flèche vers un plateau. */
 export const IconDownload = ({ size }: P) => (
   <Icon size={size}>

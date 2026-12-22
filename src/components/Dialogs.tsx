@@ -29,6 +29,9 @@ import {
   loadAccount,
   loadMembers,
   loadNotificationPrefs,
+  loadNotifyKeywords,
+  addNotifyKeyword,
+  removeNotifyKeyword,
   loadPushers,
   loadRoomSettings,
   markAllRead,
@@ -66,10 +69,10 @@ import {
   setUnreadFirst,
   startDoNotDisturb,
   setSendTyping,
-  setTestVersions,
   setNotifyMode,
   setRoomMentionIgnored,
   setPinned,
+  startVisio,
   shareLink,
   teamLabel,
   type UpdateStatus,
@@ -77,6 +80,7 @@ import {
 } from "../lib/store";
 import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal } from "../lib/links";
+import { autostartEnabled, setAutostart } from "../lib/tauri";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
@@ -1246,6 +1250,7 @@ export function AppearanceDialog() {
               </span>
             </span>
           </label>
+          {!IS_MOBILE && isTauri() && <LaunchAtLogin />}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-primary" onClick={closeModal}>
               Terminé
@@ -1254,6 +1259,173 @@ export function AppearanceDialog() {
         </div>
       </div>
     </Overlay>
+  );
+}
+
+/**
+ * Mots-clés de notification (#785), comme dans les préférences de Mattermost et d’Element : un
+ * message qui en contient un prévient comme une mention. Ce sont des règles du compte Tchap :
+ * elles valent aussi dans Tchap, et sur les autres appareils.
+ */
+function NotifyKeywords() {
+  const [keywords, setKeywords] = useState<string[] | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const id = useId();
+
+  useEffect(() => {
+    let alive = true;
+    loadNotifyKeywords().then(
+      (loaded) => alive && setKeywords(loaded),
+      (e) => alive && setError(errorText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const run = (change: Promise<string[]>, done?: () => void) => {
+    setBusy(true);
+    setError(null);
+    change
+      .then(
+        (list) => {
+          setKeywords(list);
+          done?.();
+        },
+        (e) => setError(errorText(e)),
+      )
+      .finally(() => {
+        setBusy(false);
+        // Le bouton « Retirer » a disparu avec sa ligne : le focus revient au champ.
+        field.current?.focus();
+      });
+  };
+
+  return (
+    <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
+      <legend className="label" style={{ padding: 0 }}>
+        Mots-clés
+      </legend>
+      <p className="field-hint" id={`${id}-aide`} style={{ margin: 0 }}>
+        Un message qui contient l’un de ces mots vous prévient, comme une mention. Ils sont enregistrés dans votre
+        compte Tchap : ils valent aussi dans Tchap et sur vos autres appareils.
+      </p>
+      {keywords && keywords.length > 0 && (
+        <ul
+          aria-label="Mots-clés suivis"
+          style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}
+        >
+          {keywords.map((keyword) => (
+            <li key={keyword} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32 }}>
+              <span className="ellipsis grow">{keyword}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={busy}
+                aria-label={`Retirer le mot-clé ${keyword}`}
+                onClick={() => run(removeNotifyKeyword(keyword))}
+              >
+                Retirer
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {keywords && keywords.length === 0 && (
+        <p className="field-hint" style={{ margin: 0 }}>
+          Aucun mot-clé pour l’instant.
+        </p>
+      )}
+      <form
+        style={{ display: "flex", gap: 8 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (draft.trim()) run(addNotifyKeyword(draft), () => setDraft(""));
+        }}
+      >
+        <label htmlFor={`${id}-mot`} className="sr-only">
+          Nouveau mot-clé
+        </label>
+        <input
+          id={`${id}-mot`}
+          ref={field}
+          className="field"
+          value={draft}
+          maxLength={60}
+          autoComplete="off"
+          placeholder="ex. : astreinte"
+          aria-describedby={`${id}-aide`}
+          disabled={!keywords}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <button type="submit" className="btn btn-secondary" disabled={busy || !keywords || !draft.trim()}>
+          Ajouter
+        </button>
+      </form>
+      {error && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+/**
+ * « Ouvrir Alpaga à l’ouverture de session » (#778), décochée par défaut. L’état est celui
+ * que le système a enregistré, relu à chaque ouverture du dialogue.
+ */
+function LaunchAtLogin() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    autostartEnabled().then(
+      (on) => live && setEnabled(on),
+      () => live && setEnabled(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const toggle = async (on: boolean) => {
+    setEnabled(on);
+    setError(null);
+    try {
+      await setAutostart(on);
+    } catch (e) {
+      setEnabled(!on);
+      setError(`Réglage non enregistré : ${errorText(e)}`);
+    }
+  };
+  const on = enabled === true;
+  return (
+    <>
+      <label className={`choice${on ? " on" : ""}`}>
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={enabled === null}
+          onChange={(e) => void toggle(e.target.checked)}
+        />
+        <span>
+          <span className="choice-title">Ouvrir Alpaga à l’ouverture de session</span>
+          <span className="choice-desc">
+            Alpaga s’ouvre seul quand vous ouvrez votre session {IS_MAC ? "sur le Mac" : "sur l’ordinateur"}, fenêtre
+            fermée, dans la barre {IS_MAC ? "des menus" : "des tâches"} : il vous prévient des nouveaux messages sans
+            que vous ayez à le lancer.
+          </span>
+        </span>
+      </label>
+      {error && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {error}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -1374,6 +1546,7 @@ export function NotificationsDialog() {
               </p>
             </fieldset>
           )}
+          <NotifyKeywords />
           <div className="note">
             <span>
               Vos réglages Tchap s’appliquent aussi : un canal en sourdine reste silencieux, un canal réglé sur « Tous
@@ -2257,10 +2430,9 @@ function updateLine(update: UpdateStatus): string {
   }
 }
 
-/** Bureau : la mise à jour de l’app et le canal des versions de test (#10). */
+/** Bureau : la mise à jour de l’app (#10). */
 function AboutUpdates() {
   const update = useStore((s) => s.update);
-  const testVersions = useStore((s) => s.testVersions);
   const canInstall = update.kind === "available" || (update.kind === "failed" && update.version !== null);
   return (
     <div className="about-updates">
@@ -2285,16 +2457,6 @@ function AboutUpdates() {
           Rechercher une mise à jour
         </button>
       )}
-      <label className={`choice${testVersions ? " on" : ""}`}>
-        <input type="checkbox" checked={testVersions} onChange={(e) => setTestVersions(e.target.checked)} />
-        <span>
-          <span className="choice-title">Recevoir les versions de test</span>
-          <span className="choice-desc">
-            Alpaga propose aussi les pré-versions, avant leur publication aux agents. Elles peuvent contenir des
-            défauts.
-          </span>
-        </span>
-      </label>
     </div>
   );
 }
@@ -3295,6 +3457,13 @@ export function VisioDialog() {
     await setPinned(roomId, visio.eventId, false);
     finish(null);
   };
+  // Visio en un clic (#840) : une salle tirée au hasard, son lien posé dans la conversation.
+  const launch = async () => {
+    if (!roomId || busy) return;
+    setBusy(true);
+    setError(null);
+    finish(await startVisio(roomId));
+  };
 
   return (
     <Overlay label={title} top={56}>
@@ -3324,14 +3493,34 @@ export function VisioDialog() {
               )}
             </div>
           )}
+          {!room && (
+            <div className="link-card">
+              <div className="link-card-text">
+                <div className="link-card-title">Lancer une visio maintenant</div>
+                <div className="link-card-sub">
+                  Alpaga pose dans {where} le lien d’une nouvelle salle Visio. Qui a ce lien peut y entrer.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                autoFocus
+                disabled={busy}
+                onClick={() => void launch()}
+              >
+                Lancer une visio
+              </button>
+            </div>
+          )}
           {!mayPin ? (
             <PinRightsNote where={where} what="une visio" />
           ) : room ? (
             <p style={{ margin: 0 }}>Pour changer de salle, collez le lien d’une autre.</p>
           ) : (
             <p style={{ margin: 0 }}>
-              Un bouton « Rejoindre la visio » apparaîtra en haut de {where}, pour tous ses membres. Le lien est aussi
-              envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
+              Ou associez une salle à {where} : un bouton « Rejoindre la visio » apparaîtra en haut, pour tous ses
+              membres. Le lien est aussi envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages
+              épinglés.
             </p>
           )}
           <div>
@@ -3342,7 +3531,7 @@ export function VisioDialog() {
               id="visio-link"
               className="field"
               value={input}
-              autoFocus
+              autoFocus={!!room}
               autoComplete="off"
               spellCheck={false}
               placeholder="https://visio.numerique.gouv.fr/abc-defg-hij"
