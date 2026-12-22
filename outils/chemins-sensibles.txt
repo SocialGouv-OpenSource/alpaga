@@ -76,4 +76,5 @@ src-tauri/Cargo.lock @ ^(tauri-plugin-updater|minisign-verify)
 outils/preparer-mise-a-jour.sh
 outils/assembler-latest-json.sh
 .github/workflows/version.yml
+.github/workflows/tui-version.yml ~ gh release|contents: write
 .github/workflows/build.yml ~ sign|secrets\.|latest\.json|gh release|prerelease|notar
