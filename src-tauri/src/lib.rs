@@ -154,8 +154,23 @@ async fn timeline_close(service: Service<'_>, room_id: String, thread_root: Opti
 /// Message vocal (#964) : l'agent vient de cliquer sur le micro ; la prochaine
 /// demande de micro de la page passe, une fois (`capture.rs`).
 #[tauri::command]
-fn allow_microphone_once() {
+fn allow_microphone_once(app: AppHandle) {
     capture::allow_microphone_once();
+    #[cfg(target_os = "macos")]
+    capture::watch(&app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/// Message vocal (#964) : l'enregistrement est fini, envoyé ou jeté. Le micro est
+/// refusé, et le moteur arrête aussitôt une capture restée ouverte (`capture.rs`).
+#[tauri::command]
+fn microphone_done(app: AppHandle) {
+    capture::microphone_done();
+    #[cfg(target_os = "macos")]
+    capture::watch(&app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 /// Canal ouvert sur un message (#614) : résultat de recherche, lien ou citation.
@@ -960,6 +975,7 @@ pub fn run() {
             timeline_paginate,
             timeline_focus,
             allow_microphone_once,
+            microphone_done,
             timeline_paginate_forward,
             send_message,
             send_emote,

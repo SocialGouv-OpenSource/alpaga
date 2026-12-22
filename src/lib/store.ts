@@ -2648,6 +2648,9 @@ async function sendComposerFile(
 /** Le micro, demandé juste avant l’enregistrement : le moteur n’accorde que cette demande-là. */
 export const allowMicrophone = (): Promise<void> => backend.allowMicrophone();
 
+/** L’enregistrement est fini : le moteur retire l’accord du micro, quoi qu’ait gardé la WebView. */
+export const microphoneDone = (): Promise<void> => backend.microphoneDone().catch(() => {});
+
 /** Extension du fichier d’un message vocal, selon ce que le navigateur a enregistré. */
 function voiceExtension(mimetype: string): string {
   if (mimetype.includes("ogg")) return "ogg";

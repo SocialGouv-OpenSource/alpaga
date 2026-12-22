@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { isTauri } from "../lib/links";
-import { allowMicrophone, announce, notify, sendVoice } from "../lib/store";
+import { allowMicrophone, announce, microphoneDone, notify, sendVoice } from "../lib/store";
 import { IS_MOBILE } from "../mobile/platform";
 import { IconSend, IconTrash } from "./icons";
 
@@ -88,10 +88,12 @@ export function VoiceRecorder({ roomId, threadRoot, onDone }: Props) {
     let context: AudioContext | null = null;
     let recorder: MediaRecorder | null = null;
     let timer: number | undefined;
+    // À chaque fin (arrêt, refus, sortie) : le micro est rendu, et le moteur retire son accord.
     const release = () => {
       window.clearInterval(timer);
       stream?.getTracks().forEach((t) => t.stop());
       void context?.close().catch(() => {});
+      void microphoneDone();
     };
     void (async () => {
       try {

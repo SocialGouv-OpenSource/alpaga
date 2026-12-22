@@ -957,6 +957,7 @@ export function createDemoBackend(): Backend {
     uploadLimit: async () => 20 * 1024 * 1024,
     // Dans un navigateur, c’est lui qui demande le micro (#964).
     allowMicrophone: async () => {},
+    microphoneDone: async () => {},
     sendFile: (file, bytes) =>
       new Promise<SendOutcome>((resolve, reject) => {
         // Photo brute (DNG, TIFF, CR3) : comme le moteur, qui ne sait pas la nettoyer
