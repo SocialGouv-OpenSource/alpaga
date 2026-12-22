@@ -179,6 +179,15 @@ export function formatCoordinates(latitude: number, longitude: number): string {
   return `${degrees(latitude, "N", "S")}, ${degrees(longitude, "E", "O")}`;
 }
 
+/**
+ * Précision d’une position partagée (#881), en mètres : « à 30 m près », l’espace insécable
+ * avant l’unité. Rien si l’envoyeur ne l’a pas donnée.
+ */
+export function formatUncertainty(meters: number | null): string | null {
+  if (!meters || meters < 0) return null;
+  return `à ${Math.max(1, Math.round(meters)).toLocaleString("fr-FR")}\u00a0m près`;
+}
+
 /** Adresse de la position sur OpenStreetMap (#782), ouverte seulement au clic. */
 export function mapLink(latitude: number, longitude: number): string {
   return `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`;

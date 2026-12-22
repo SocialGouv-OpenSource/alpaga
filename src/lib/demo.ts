@@ -26,6 +26,7 @@ import type {
   Section,
   SendOutcome,
   SessionState,
+  SharedLocation,
   Team,
   ThreadInfo,
 } from "./types";
@@ -297,6 +298,12 @@ function demoSenders(author: string, count: number): ReactionSender[] {
     .map((who) => ({ userId: `@${who}:demo`, name: PEOPLE[who] }));
 }
 
+/** Une position partagée (#782) ; son texte est celui qu’affiche un client sans carte. */
+function located(id: string, who: string, at: string, location: SharedLocation): Message {
+  const body = `Position partagée : geo:${location.latitude},${location.longitude}`;
+  return { ...message(id, who, at, body), kind: "location", location };
+}
+
 function message(id: string, who: string, at: string, body: string, reactions: [string, number][] = []): Message {
   return {
     id,
@@ -540,6 +547,14 @@ function seedMessages(): Record<string, Message[]> {
       },
     ],
     "dm-ml": [message("d1", "ml", "10:20", "Tu as cinq minutes pour un point sur la migration ?")],
+    // Deux positions partagées depuis Tchap (#782, #892) : celle d’un téléphone, avec sa
+    // précision, puis un lieu choisi sur la carte, sans précision.
+    "dm-nh": [
+      message("n1", "nh", "09:02", "Je suis arrivée au séminaire, je vous attends à l’entrée."),
+      located("n2", "nh", "09:03", { latitude: 48.8584, longitude: 2.2945, uncertainty: 30 }),
+      message("n3", "nh", "09:05", "Et le déjeuner est ici, à dix minutes à pied."),
+      located("n4", "nh", "09:05", { latitude: 48.85341, longitude: 2.3488, uncertainty: null }),
+    ],
     "atlas-dev": [message("x1", "lp", "09:48", "Revue de code ouverte sur le module d’import. Qui peut regarder avant midi ?")],
     "dev-front": [
       message("f1", "tg", "10:12", "Retour d’expérience jeudi sur les tests d’accessibilité automatisés, 30 minutes en visio."),
