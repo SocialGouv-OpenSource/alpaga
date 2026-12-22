@@ -71,6 +71,7 @@ import {
   setNotifyMode,
   setRoomMentionIgnored,
   setPinned,
+  startVisio,
   shareLink,
   teamLabel,
   type UpdateStatus,
@@ -3366,6 +3367,13 @@ export function VisioDialog() {
     await setPinned(roomId, visio.eventId, false);
     finish(null);
   };
+  // Visio en un clic (#840) : une salle tirée au hasard, son lien posé dans la conversation.
+  const launch = async () => {
+    if (!roomId || busy) return;
+    setBusy(true);
+    setError(null);
+    finish(await startVisio(roomId));
+  };
 
   return (
     <Overlay label={title} top={56}>
@@ -3395,14 +3403,34 @@ export function VisioDialog() {
               )}
             </div>
           )}
+          {!room && (
+            <div className="link-card">
+              <div className="link-card-text">
+                <div className="link-card-title">Lancer une visio maintenant</div>
+                <div className="link-card-sub">
+                  Alpaga pose dans {where} le lien d’une nouvelle salle Visio. Qui a ce lien peut y entrer.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                autoFocus
+                disabled={busy}
+                onClick={() => void launch()}
+              >
+                Lancer une visio
+              </button>
+            </div>
+          )}
           {!mayPin ? (
             <PinRightsNote where={where} what="une visio" />
           ) : room ? (
             <p style={{ margin: 0 }}>Pour changer de salle, collez le lien d’une autre.</p>
           ) : (
             <p style={{ margin: 0 }}>
-              Un bouton « Rejoindre la visio » apparaîtra en haut de {where}, pour tous ses membres. Le lien est aussi
-              envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
+              Ou associez une salle à {where} : un bouton « Rejoindre la visio » apparaîtra en haut, pour tous ses
+              membres. Le lien est aussi envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages
+              épinglés.
             </p>
           )}
           <div>
@@ -3413,7 +3441,7 @@ export function VisioDialog() {
               id="visio-link"
               className="field"
               value={input}
-              autoFocus
+              autoFocus={!!room}
               autoComplete="off"
               spellCheck={false}
               placeholder="https://visio.numerique.gouv.fr/abc-defg-hij"

@@ -141,7 +141,7 @@ export function VisioButton({ c }: { c: Channel }) {
         type="button"
         className="head-icon"
         aria-label="Visio"
-        title="Visio : associer une salle à cette conversation"
+        title="Visio : lancer une visio, ou associer une salle à cette conversation"
         onClick={() => openModal("visio", c.id)}
       >
         <IconVideo size={18} />
