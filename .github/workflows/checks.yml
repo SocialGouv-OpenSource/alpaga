@@ -593,7 +593,7 @@ jobs:
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
   verifier:
     name: npm run verifier
-    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, tui]
+    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, glisser-mac, tui]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -608,10 +608,11 @@ jobs:
           MAC: ${{ needs.mac.result }}
           WINDOWS: ${{ needs.windows.result }}
           NAVIGATEURS_MAC: ${{ needs.navigateurs-mac.result }}
+          GLISSER_MAC: ${{ needs.glisser-mac.result }}
           TUI: ${{ needs.tui.result }}
         run: |
-          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; TUI : $TUI"
-          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$TUI"; do
+          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; glisser-déposer sur macOS : $GLISSER_MAC ; TUI : $TUI"
+          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$GLISSER_MAC" "$TUI"; do
             case "$resultat" in
               success | skipped) ;;
               *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;
@@ -658,5 +659,32 @@ jobs:
       # WebKit seulement, le moteur de l'app Mac et de l'iPhone. Chromium sur macOS ne
       # correspond à aucune app (Windows : WebView2, Android : la WebView d'Android) et Linux
       # l'essaie déjà : la moitié des 10 minutes de ce job, le plus long de la file.
+      # Sur le Mac de l'utilisateur, le compte du runner n'a jamais ouvert de session graphique :
+      # WebKit n'y finit pas un glisser-déposer. Cet essai y est sauté, et joué par « glisser-mac ».
       - name: npm run test:navigateurs (WebKit)
+        env:
+          ALPAGA_SANS_SESSION: ${{ runner.environment == 'self-hosted' && '1' || '' }}
         run: npm run test:navigateurs -- --project=bureau-webkit --project=iphone-webkit
+
+  # Le glisser-déposer sous macOS, que « navigateurs-mac » saute sur le Mac de l'utilisateur :
+  # toujours sur un Mac de GitHub, à chaque arrivée sur main. La file, elle, l'a déjà joué sous
+  # WebKit Linux, et n'attend donc pas un Mac de GitHub. Il compte dans « npm run verifier ».
+  glisser-mac:
+    name: Glisser-déposer sur macOS
+    needs: changements
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && needs.changements.outputs.interface != 'false')) }}
+    runs-on: macos-26-intel
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install webkit
+      - run: npm run build
+      - run: npx playwright test e2e/bureau/glisser-canal.spec.ts --project=bureau-webkit
