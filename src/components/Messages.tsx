@@ -461,8 +461,12 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   const author = usePersonCard({ userId: m.sender, name: m.senderName, avatar: m.senderAvatar });
   /** Sélecteur d’emoji ouvert pour réagir (#299) : la barre reste visible, comme pour le menu. */
   const [picking, setPicking] = useState(false);
+  // Densité compacte (#793) : l’heure dans la marge à la place de l’avatar, le nom sur la
+  // ligne du texte.
+  const compact = useStore((s) => s.compact);
   const classes = [
     "msg",
+    compact && "compact",
     grouped && "grouped",
     m.highlighted && "highlight",
     m.sendState === "sending" && "pending",
@@ -510,7 +514,11 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   // d'écran y annonce l'auteur, l'heure et le texte.
   const id = useId();
   const keyboard = !IS_MOBILE;
-  const label = grouped ? `${id}-who ${id}-when ${id}-text` : `${id}-meta ${id}-text`;
+  const label = grouped
+    ? `${id}-who ${id}-when ${id}-text`
+    : compact
+      ? `${id}-meta ${id}-when ${id}-text`
+      : `${id}-meta ${id}-text`;
   return (
     <div
       className={classes}
@@ -527,8 +535,8 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         void markUnreadFrom(roomId, m);
       }}
     >
-      <div className="msg-gutter" style={{ width: avatarSize }}>
-        {grouped ? (
+      <div className="msg-gutter" style={compact ? undefined : { width: avatarSize }}>
+        {grouped || compact ? (
           <MessageTime id={`${id}-when`} ts={m.ts} />
         ) : (
           // Doublon du nom pour la souris : hors du clavier et des lecteurs d’écran.
@@ -549,7 +557,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             <button type="button" ref={author.nameRef} className="msg-name person-name" {...author.trigger}>
               {m.senderName}
             </button>
-            <MessageTime className="msg-time" ts={m.ts} />
+            {!compact && <MessageTime className="msg-time" ts={m.ts} />}
             {m.edited && <span className="msg-time">(modifié)</span>}
             {pinned && (
               <span className="msg-flag">

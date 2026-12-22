@@ -65,6 +65,7 @@ import {
   setEmoticons,
   addReminder,
   setLinkPreviews,
+  setCompact,
   setSendWithModifier,
   setUnreadFirst,
   startDoNotDisturb,
@@ -1161,6 +1162,7 @@ export function AppearanceDialog() {
   const sendTyping = useStore((s) => s.sendTyping);
   const sendWithModifier = useStore((s) => s.sendWithModifier);
   const unreadFirst = useStore((s) => s.unreadFirst);
+  const compact = useStore((s) => s.compact);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1193,6 +1195,27 @@ export function AppearanceDialog() {
             « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
             y compris quand il change au fil de la journée.
           </p>
+          {!IS_MOBILE && (
+            <fieldset className="choice-group">
+              <legend className="label">Densité des messages</legend>
+              <label className={`choice${compact ? "" : " on"}`}>
+                <input type="radio" name="densite" checked={!compact} onChange={() => setCompact(false)} />
+                <span>
+                  <span className="choice-title">Standard</span>
+                  <span className="choice-desc">L’avatar de l’auteur, son nom au-dessus du message.</span>
+                </span>
+              </label>
+              <label className={`choice${compact ? " on" : ""}`}>
+                <input type="radio" name="densite" checked={compact} onChange={() => setCompact(true)} />
+                <span>
+                  <span className="choice-title">Compact</span>
+                  <span className="choice-desc">
+                    Une ligne par message, l’heure au début : plus de messages à l’écran.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+          )}
           <label className={`choice${emoticons ? " on" : ""}`}>
             <input type="checkbox" checked={emoticons} onChange={(e) => setEmoticons(e.target.checked)} />
             <span>
