@@ -29,6 +29,7 @@ mod refresh;
 mod sections;
 #[cfg(target_os = "ios")]
 mod share;
+mod sound;
 mod storage;
 mod texte;
 mod toast;
@@ -575,9 +576,48 @@ async fn typing(service: Service<'_>, room_id: String, typing: bool) -> Result<(
     service.typing(room_id, typing).await.map_err(fail)
 }
 
+/// Les réglages des notifications, avec le son choisi pour les bannières (#993).
 #[tauri::command]
-fn notification_prefs(alerts: Notifications<'_>) -> NotificationPrefs {
-    alerts.prefs()
+fn notification_prefs(alerts: Notifications<'_>) -> notifications::PrefsView {
+    alerts.prefs_view()
+}
+
+/// Les octets du son choisi pour les bannières, que la page joue (#993).
+#[tauri::command]
+async fn notification_sound(alerts: Notifications<'_>) -> Result<tauri::ipc::Response, String> {
+    alerts.custom_sound().map(tauri::ipc::Response::new).map_err(fail)
+}
+
+/// Retient le son choisi pour les bannières (#993). Ses octets arrivent tels
+/// quels dans le corps de la requête ; son nom et son type, en JSON, dans
+/// l'en-tête `alpaga-sound` (la page y échappe tout caractère non ASCII).
+#[tauri::command]
+async fn set_notification_sound(
+    alerts: Notifications<'_>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<notifications::PrefsView, String> {
+    #[derive(serde::Deserialize)]
+    struct Described {
+        name: String,
+        #[serde(rename = "type")]
+        mime: String,
+    }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("octets du son absents".into());
+    };
+    let described: Described = request
+        .headers()
+        .get("alpaga-sound")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| serde_json::from_str(value).ok())
+        .ok_or("nom et type du son absents")?;
+    alerts.set_custom_sound(&described.name, &described.mime, bytes).map_err(fail)
+}
+
+/// Revient au son d'Alpaga pour les bannières (#993).
+#[tauri::command]
+async fn reset_notification_sound(alerts: Notifications<'_>) -> Result<notifications::PrefsView, String> {
+    alerts.reset_custom_sound().map_err(fail)
 }
 
 #[tauri::command]
@@ -969,6 +1009,9 @@ pub fn run() {
             set_red_list,
             notification_prefs,
             set_notification_prefs,
+            notification_sound,
+            set_notification_sound,
+            reset_notification_sound,
             do_not_disturb,
             set_do_not_disturb,
             test_notification,
@@ -977,6 +1020,7 @@ pub fn run() {
             navigation::open_link,
             updates::update_check,
             updates::update_install,
+            updates::update_mode,
             autostart::autostart_enabled,
             autostart::set_autostart,
             matrix::threads::threads_participated,

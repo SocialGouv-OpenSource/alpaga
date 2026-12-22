@@ -18,12 +18,20 @@ use url::Url;
 use crate::{
     canaux::{AUTRES, Canal, Place, Salons, Tenu},
     hote::Evenement,
-    messages::Timeline,
+    messages::{Message, Timeline},
     serveurs::SERVEURS,
 };
 
+/// Les fils où l'on participe : l'événement du moteur, et la réponse à
+/// [`Action::Fils`] sous le même nom (#930).
+pub const FILS: &str = "participated-threads";
+
 /// L'événement de la TUI elle-même qui porte les résultats d'une recherche.
 pub const RESULTATS: &str = "tui:recherche";
+
+/// Les réactions rapides, touches 1 à 6 : celles du bureau
+/// (`DEFAULT_REACTIONS`, `src/lib/reactions.ts`).
+pub const REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
 
 /// L'état de la session, comme le moteur l'envoie (`SessionState`).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -126,6 +134,13 @@ pub enum Action {
         thread_root: Option<String>,
         texte: String,
     },
+    /// Ajoute ou retire sa réaction sur un message (#929).
+    Reagir {
+        room_id: String,
+        thread_root: Option<String>,
+        event_id: String,
+        cle: String,
+    },
     /// Le canal ou le fil affiché est lu jusqu'au dernier message.
     Lu {
         room_id: String,
@@ -142,6 +157,36 @@ pub enum Action {
     Rechercher(String),
     /// Plusieurs actions de suite : un canal, puis un fil.
     Suite(Vec<Action>),
+    /// Les fils où l'on participe (#930).
+    Fils,
+}
+
+/// La vue « Fils » : les fils où l'on participe, non lus d'abord (#930).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListeFils {
+    pub fils: Vec<FilSuivi>,
+    /// Le fil choisi au clavier.
+    pub choisi: usize,
+    /// Le moteur parcourt encore les salons : la liste peut s'allonger.
+    pub en_cours: bool,
+    /// Une première liste est arrivée.
+    pub recue: bool,
+}
+
+/// Un fil où l'on participe, comme le moteur le rend (`ParticipatedThread`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FilSuivi {
+    pub room_id: String,
+    pub root: Message,
+    pub unread: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FilsRecus {
+    items: Vec<FilSuivi>,
+    loading: bool,
 }
 
 /// La recherche dans tout l'historique : le texte tapé, puis les résultats du
@@ -241,6 +286,8 @@ pub struct Appli {
     pub cle: Cle,
     /// La recherche, ouverte par « / » depuis la liste des canaux.
     pub recherche: Option<Recherche>,
+    /// La vue « Fils », ouverte par « f » depuis la liste des canaux.
+    pub fils: Option<ListeFils>,
     pub quitter: bool,
 }
 
@@ -270,6 +317,7 @@ impl Appli {
             saisir_cle: false,
             cle: Cle::default(),
             recherche: None,
+            fils: None,
             quitter: false,
         }
     }
@@ -285,6 +333,23 @@ impl Appli {
                     None
                 }
             };
+        }
+        if nom == FILS {
+            match serde_json::from_str::<FilsRecus>(json) {
+                Ok(recus) => {
+                    if let Some(liste) = self.fils.as_mut() {
+                        let mut fils = recus.items;
+                        // Non lus d'abord ; sinon l'ordre du moteur, le plus récent d'abord.
+                        fils.sort_by_key(|f| !f.unread);
+                        liste.fils = fils;
+                        liste.choisi = liste.choisi.min(liste.fils.len().saturating_sub(1));
+                        liste.en_cours = recus.loading;
+                        liste.recue = true;
+                    }
+                }
+                Err(e) => tracing::warn!("fils illisibles : {e}"),
+            }
+            return None;
         }
         if nom == RESULTATS {
             match serde_json::from_str::<Reponse>(json) {
@@ -340,6 +405,7 @@ impl Appli {
                         self.brouillon.clear();
                         self.tenu = None;
                         self.recherche = None;
+                        self.fils = None;
                     }
                     self.session = session;
                 }
@@ -437,12 +503,17 @@ impl Appli {
                 matches!(cle.code, KeyCode::Char('o') | KeyCode::Char('O')).then_some(Action::Deconnexion)
             }
             Session::Ready { .. } if self.recherche.is_some() => self.touche_recherche(cle, ctrl),
+            Session::Ready { .. } if self.fils.is_some() => self.touche_fils(cle),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
                 KeyCode::Char('/') => {
                     self.recherche = Some(Recherche::default());
                     None
+                }
+                KeyCode::Char('f') => {
+                    self.fils = Some(ListeFils { en_cours: true, ..Default::default() });
+                    Some(Action::Fils)
                 }
                 KeyCode::Char('v') if !verified => {
                     self.verification = Some(Verification::Requested);
@@ -585,6 +656,38 @@ impl Appli {
 
     /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil. La liste
     /// passe à une équipe qui montre ce canal.
+    /// La vue « Fils » : ↑ ↓ choisissent, Entrée ouvre le fil dans son canal.
+    fn touche_fils(&mut self, cle: KeyEvent) -> Option<Action> {
+        let liste = self.fils.as_mut()?;
+        match cle.code {
+            KeyCode::Esc => {
+                self.fils = None;
+                None
+            }
+            KeyCode::Up => {
+                liste.choisi = liste.choisi.saturating_sub(1);
+                None
+            }
+            KeyCode::Down => {
+                if liste.choisi + 1 < liste.fils.len() {
+                    liste.choisi += 1;
+                }
+                None
+            }
+            KeyCode::Enter => {
+                let fil = liste.fils.get(liste.choisi)?;
+                let resultat = Resultat {
+                    room_id: fil.room_id.clone(),
+                    thread_root: Some(fil.root.event_id.clone()?),
+                    ..Default::default()
+                };
+                self.fils = None;
+                self.ouvrir_resultat(resultat)
+            }
+            _ => None,
+        }
+    }
+
     fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
         if !self.canaux().iter().any(|c| c.id == resultat.room_id)
             && let Some(canal) = self.salons.channels.iter().find(|c| c.id == resultat.room_id)
@@ -690,12 +793,25 @@ impl Appli {
                 self.brouillon.pop();
                 None
             }
+            // Sur le message choisi, saisie vide : 1 à 6 basculent les réactions rapides.
+            KeyCode::Char(c @ '1'..='6') if !ctrl && self.brouillon.is_empty() && self.message_choisi().is_some() => {
+                let event_id = self.message_choisi()?.event_id.clone()?;
+                let cle = REACTIONS[usize::from(c as u8 - b'1')].to_owned();
+                Some(Action::Reagir { room_id, thread_root, event_id, cle })
+            }
             KeyCode::Char(c) if !ctrl => {
                 self.brouillon.push(c);
                 None
             }
             _ => None,
         }
+    }
+
+    /// Le message choisi au clavier dans le canal ou le fil affiché.
+    pub fn message_choisi(&self) -> Option<&Message> {
+        let vue = self.vue_active()?;
+        let choisi = vue.choisi.as_ref()?;
+        vue.timeline.items.iter().find(|m| &m.id == choisi)
     }
 
     /// Choisit le message précédent (`vers_le_haut`) ou suivant. Sous le
@@ -810,6 +926,20 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 executer(&service, retour, action);
             }
         }
+        Action::Fils => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                // Une passe sur les salons peut suivre : la suite arrive par l'événement du moteur.
+                let json = match service.participated_threads().await {
+                    Ok(fils) => serde_json::to_string(&fils).unwrap_or_default(),
+                    Err(e) => {
+                        tracing::warn!("fils : {e:#}");
+                        serde_json::json!({ "items": [], "loading": false }).to_string()
+                    }
+                };
+                let _ = retour.send(Evenement { nom: FILS.to_owned(), json });
+            });
+        }
         Action::Rechercher(texte) => {
             let retour = retour.clone();
             tokio::spawn(async move {
@@ -855,6 +985,13 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             tokio::spawn(async move {
                 if let Err(e) = service.timeline_paginate(room_id, thread_root).await {
                     tracing::warn!("messages plus anciens : {e:#}");
+                }
+            });
+        }
+        Action::Reagir { room_id, thread_root, event_id, cle } => {
+            tokio::spawn(async move {
+                if let Err(e) = service.toggle_reaction(room_id, thread_root, event_id, cle).await {
+                    tracing::warn!("réaction : {e:#}");
                 }
             });
         }
@@ -1110,6 +1247,64 @@ mod tests {
         assert_eq!(appli.recherche, None);
     }
 
+    /// La vue « Fils » (#930) : « f », la liste du moteur, non lus d'abord,
+    /// puis le fil choisi dans son canal et son équipe.
+    #[test]
+    fn fils_suivis() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = serde_json::json!({
+            "teams": [{"id": "!e1", "name": "Équipe 1"}, {"id": "!e2", "name": "Équipe 2"}],
+            "channels": [
+                {"id": "!a", "teamIds": ["!e1"], "name": "alpha", "kind": "team"},
+                {"id": "!c", "teamIds": ["!e2"], "name": "gamma", "kind": "team"}
+            ],
+        });
+        appli.recevoir("rooms", &rooms.to_string());
+
+        assert_eq!(appli.touche(touche(KeyCode::Char('f'))), Some(Action::Fils));
+        assert!(appli.fils.as_ref().unwrap().en_cours);
+        // Comme le moteur l'envoie (`ParticipatedUpdate`) : le plus récent d'abord.
+        let racine = |id: &str, corps: &str| {
+            serde_json::json!({"id": id, "eventId": format!("${id}"), "senderName": "Camille", "body": corps,
+                               "kind": "text", "ts": 1_766_000_000_000u64, "thread": {"count": 2}})
+        };
+        let recus = serde_json::json!({
+            "items": [
+                {"roomId": "!a", "root": racine("r1", "Lu"), "unread": false},
+                {"roomId": "!c", "root": racine("r2", "Pas lu"), "unread": true}
+            ],
+            "loading": true
+        });
+        assert_eq!(appli.recevoir(FILS, &recus.to_string()), None);
+        let liste = appli.fils.as_ref().unwrap();
+        assert_eq!(liste.fils.iter().map(|f| f.root.body.as_str()).collect::<Vec<_>>(), ["Pas lu", "Lu"]);
+        assert!(liste.en_cours && liste.recue);
+
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Suite(vec![
+                Action::Ouvrir { room_id: "!c".into(), thread_root: None, fermer: vec![] },
+                Action::Ouvrir { room_id: "!c".into(), thread_root: Some("$r2".into()), fermer: vec![] },
+            ]))
+        );
+        assert_eq!(appli.fils, None);
+        assert_eq!((appli.equipe.as_deref(), appli.zone), (Some("!e2"), Zone::Fil));
+
+        // Fermée, la liste ne suit plus les événements du moteur.
+        assert_eq!(appli.recevoir(FILS, &recus.to_string()), None);
+        assert_eq!(appli.fils, None);
+        appli.zone = Zone::Liste;
+        appli.touche(touche(KeyCode::Char('f')));
+        appli.touche(touche(KeyCode::Esc));
+        assert_eq!(appli.fils, None);
+    }
+
     /// Ouvrir un canal, lire, choisir un message, ouvrir son fil, y répondre,
     /// puis tout refermer.
     #[test]
@@ -1155,6 +1350,13 @@ mod tests {
         appli.touche(touche(KeyCode::Up));
         appli.touche(touche(KeyCode::Up));
         assert_eq!(appli.canal_ouvert.as_ref().unwrap().choisi.as_deref(), Some("m2"));
+        // 1 à 6 basculent les réactions rapides sur le message choisi (#929).
+        let reagir = |cle: &str| {
+            Some(Action::Reagir { room_id: "!s".into(), thread_root: None, event_id: "$m2".into(), cle: cle.into() })
+        };
+        assert_eq!(appli.touche(touche(KeyCode::Char('1'))), reagir("👍"));
+        assert_eq!(appli.touche(touche(KeyCode::Char('6'))), reagir("✅"));
+        assert!(appli.brouillon.is_empty());
         assert_eq!(
             appli.touche(touche(KeyCode::Enter)),
             Some(Action::Ouvrir { room_id: "!s".into(), thread_root: Some("$m2".into()), fermer: vec![] })

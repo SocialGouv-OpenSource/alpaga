@@ -10,6 +10,7 @@ import {
   IconBellOff,
   IconBookmark,
   IconCheck,
+  IconClock,
   IconCopy,
   IconForward,
   IconDownload,
@@ -37,6 +38,7 @@ import { errorText, plural, quotePreview } from "../lib/format";
 import {
   askDelete,
   askForward,
+  askReminder,
   askReport,
   askVersions,
   canForward,
@@ -248,6 +250,10 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           label={saved ? "Retirer des enregistrés" : "Enregistrer"}
           onClick={() => toggleSaved(sheet.roomId, threadRoot, m)}
         />
+      )}
+      {/* La même fenêtre des heures qu’au bureau (#699) ; le rappel vaut pour ce téléphone. */}
+      {canAct && (
+        <Action icon={<IconClock size={20} />} label="Me le rappeler…" onClick={() => askReminder(sheet.roomId, threadRoot, m)} />
       )}
       {/* Les versions d’un message modifié (#965), comme « (modifié) » sur le message. */}
       {canSeeVersions(m) && (

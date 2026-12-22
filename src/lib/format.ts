@@ -1,10 +1,23 @@
 const PALETTE = ["#7A4FD6", "#1F7A5C", "#B4501F", "#2B5CD6", "#A3326B", "#3D6B8C", "#6B5B1F", "#0E7490"];
 
-/** Couleur stable dérivée d'un identifiant. */
-export function colorFor(id: string): string {
+/** Rang stable dérivé d'un identifiant, dans la palette des avatars. */
+function paletteIndex(id: string): number {
   let hash = 0;
   for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) | 0;
-  return PALETTE[Math.abs(hash) % PALETTE.length];
+  return Math.abs(hash) % PALETTE.length;
+}
+
+/** Couleur stable dérivée d'un identifiant. */
+export function colorFor(id: string): string {
+  return PALETTE[paletteIndex(id)];
+}
+
+/**
+ * Couleur du nom d'un auteur (#1008) : la variable CSS de la même teinte que son avatar,
+ * ajustée par thème pour 4,5:1 au moins sur les fonds des messages (styles.css).
+ */
+export function nameColor(id: string): string {
+  return `var(--name-${paletteIndex(id)})`;
 }
 
 const SMALL_WORDS = new Set(["de", "du", "des", "la", "le", "les", "l", "d", "et", "à", "au", "aux", "en", "pour"]);
