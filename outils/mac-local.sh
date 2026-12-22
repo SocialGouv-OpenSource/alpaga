@@ -128,7 +128,7 @@ poser_signal() {
   cat > "$SIGNAL_DOSSIER/signal.sh" <<'SIGNAL'
 #!/bin/bash
 # « <heure en secondes> <machines libres> <raison> » dans la variable MAC_LOCAL du dépôt
-# d'Alpaga ; raison : libre, occupé, hors-ligne, pause ou a-relancer. Avec le fichier « pause » à
+# d'Alpaga ; raison : libre, occupé, charge, hors-ligne, pause ou a-relancer. Avec le fichier « pause » à
 # côté de ce script (outils/mac-local.sh pause), ou sans le script de fin de job au nom que le
 # runner accepte (outils/mac-local.sh relancer), le Mac s'annonce sans machine libre : les
 # workflows prennent les Mac de GitHub, et choix-mac en écrit la raison.
@@ -137,11 +137,27 @@ ici=$(cd "$(dirname "$0")" && pwd)
 en_ligne=$(pgrep -u alpaga-ci -f Runner.Listener | wc -l | tr -d ' ')
 occupes=$(pgrep -u alpaga-ci -f Runner.Worker | wc -l | tr -d ' ')
 libres=$((en_ligne - occupes))
+# Règle de charge de l'équipe : deux travaux lourds au plus sur le Mac, jobs de la CI compris.
+# Les places prises par les sessions (lourd.sh, /tmp/alpaga-lourd/placeN tenue par un processus
+# vivant) et les jobs en cours se partagent ces deux places ; et rien de nouveau si la charge
+# dépasse deux fois le nombre de cœurs.
+prises=0
+for d in /tmp/alpaga-lourd/place*; do
+  pid=$(cat "$d/pid" 2>/dev/null) || continue
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && prises=$((prises + 1))
+done
+places=$((2 - prises - occupes))
+charge=$(/usr/sbin/sysctl -n vm.loadavg | awk '{ print int($2) }')
+coeurs=$(/usr/sbin/sysctl -n hw.ncpu)
 if [ -e "$ici/pause" ]; then libres=0; raison=pause
 elif [ ! -x /usr/local/libexec/alpaga-garde-fin.sh ]; then libres=0; raison=a-relancer
 elif [ "$en_ligne" -eq 0 ]; then libres=0; raison=hors-ligne
 elif [ "$libres" -le 0 ]; then libres=0; raison=occupé
-else raison=libre; fi
+elif [ "$places" -le 0 ] || [ "$charge" -ge $((2 * coeurs)) ]; then libres=0; raison=charge
+else
+  [ "$libres" -gt "$places" ] && libres=$places
+  raison=libre
+fi
 gh variable set MAC_LOCAL -R SocialGouv-OpenSource/alpaga -b "$(date +%s) $libres $raison"
 SIGNAL
   chmod 755 "$SIGNAL_DOSSIER/signal.sh"
@@ -307,7 +323,7 @@ etat() {
     alerte "pas de variable MAC_LOCAL : l'agent du signal n'a jamais tourné"
   elif [ "$age" -ge 300 ]; then
     alerte "signal périmé (${age} s) : l'agent ne tourne pas (launchctl list | grep alpaga), ou le Mac dormait"
-  elif [ "${libres:-0}" -ne "$gh_libres" ] && [ "$raison" != pause ] && [ "$raison" != a-relancer ]; then
+  elif [ "${libres:-0}" -ne "$gh_libres" ] && [ "$raison" != pause ] && [ "$raison" != a-relancer ] && [ "$raison" != charge ]; then
     alerte "écart : le signal annonce ${libres:-0} machine(s) libre(s), GitHub en voit $gh_libres"
   fi
   [ "$alertes" -eq 0 ] && echo "Cohérent : choix-mac enverra les jobs admis sur ce Mac quand il est libre."
