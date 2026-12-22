@@ -115,6 +115,45 @@ PL
     sudo launchctl bootstrap system "$PLIST.$n.plist"
 }
 
+# Le signal de disponibilité : signal.sh et le LaunchAgent de l'utilisateur qui le lance.
+poser_signal() {
+  echo "→ Signal de disponibilité (variable MAC_LOCAL du dépôt, toutes les 2 min)"
+  mkdir -p "$SIGNAL_DOSSIER" "$(dirname "$SIGNAL_PLIST")"
+  cat > "$SIGNAL_DOSSIER/signal.sh" <<'SIGNAL'
+#!/bin/bash
+# « <heure en secondes> <machines libres> <raison> » dans la variable MAC_LOCAL du dépôt
+# d'Alpaga ; raison : libre, occupé, hors-ligne, pause ou a-relancer. Avec le fichier « pause » à
+# côté de ce script (outils/mac-local.sh pause), ou sans le script de fin de job au nom que le
+# runner accepte (outils/mac-local.sh relancer), le Mac s'annonce sans machine libre : les
+# workflows prennent les Mac de GitHub, et choix-mac en écrit la raison.
+export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
+ici=$(cd "$(dirname "$0")" && pwd)
+en_ligne=$(pgrep -u alpaga-ci -f Runner.Listener | wc -l | tr -d ' ')
+occupes=$(pgrep -u alpaga-ci -f Runner.Worker | wc -l | tr -d ' ')
+libres=$((en_ligne - occupes))
+if [ -e "$ici/pause" ]; then libres=0; raison=pause
+elif [ ! -x /usr/local/libexec/alpaga-garde-fin.sh ]; then libres=0; raison=a-relancer
+elif [ "$en_ligne" -eq 0 ]; then libres=0; raison=hors-ligne
+elif [ "$libres" -le 0 ]; then libres=0; raison=occupé
+else raison=libre; fi
+gh variable set MAC_LOCAL -R SocialGouv-OpenSource/alpaga -b "$(date +%s) $libres $raison"
+SIGNAL
+  chmod 755 "$SIGNAL_DOSSIER/signal.sh"
+  cat > "$SIGNAL_PLIST" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>fr.gouv.social.alpaga.signal</string>
+  <key>ProgramArguments</key><array><string>$SIGNAL_DOSSIER/signal.sh</string></array>
+  <key>StartInterval</key><integer>120</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>$SIGNAL_DOSSIER/signal.log</string>
+</dict></plist>
+PL
+  launchctl bootout "gui/$(id -u)" "$SIGNAL_PLIST" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$SIGNAL_PLIST"
+}
+
 installer() {
   gh auth status >/dev/null || { echo "Il faut gh connecté au compte qui administre $DEPOT." >&2; exit 1; }
   sudo -v
@@ -177,41 +216,7 @@ installer() {
   done
   rm -rf "$depot_archive"
 
-  echo "→ Signal de disponibilité (variable MAC_LOCAL du dépôt, toutes les 2 min)"
-  mkdir -p "$SIGNAL_DOSSIER" "$(dirname "$SIGNAL_PLIST")"
-  cat > "$SIGNAL_DOSSIER/signal.sh" <<'SIGNAL'
-#!/bin/bash
-# « <heure en secondes> <machines libres> <raison> » dans la variable MAC_LOCAL du dépôt
-# d'Alpaga ; raison : libre, occupé, hors-ligne, pause ou a-relancer. Avec le fichier « pause » à
-# côté de ce script (outils/mac-local.sh pause), ou sans le script de fin de job au nom que le
-# runner accepte (outils/mac-local.sh relancer), le Mac s'annonce sans machine libre : les
-# workflows prennent les Mac de GitHub, et choix-mac en écrit la raison.
-export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
-ici=$(cd "$(dirname "$0")" && pwd)
-en_ligne=$(pgrep -u alpaga-ci -f Runner.Listener | wc -l | tr -d ' ')
-occupes=$(pgrep -u alpaga-ci -f Runner.Worker | wc -l | tr -d ' ')
-libres=$((en_ligne - occupes))
-if [ -e "$ici/pause" ]; then libres=0; raison=pause
-elif [ ! -x /usr/local/libexec/alpaga-garde-fin.sh ]; then libres=0; raison=a-relancer
-elif [ "$en_ligne" -eq 0 ]; then libres=0; raison=hors-ligne
-elif [ "$libres" -le 0 ]; then libres=0; raison=occupé
-else raison=libre; fi
-gh variable set MAC_LOCAL -R SocialGouv-OpenSource/alpaga -b "$(date +%s) $libres $raison"
-SIGNAL
-  chmod 755 "$SIGNAL_DOSSIER/signal.sh"
-  cat > "$SIGNAL_PLIST" <<PL
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>fr.gouv.social.alpaga.signal</string>
-  <key>ProgramArguments</key><array><string>$SIGNAL_DOSSIER/signal.sh</string></array>
-  <key>StartInterval</key><integer>120</integer>
-  <key>RunAtLoad</key><true/>
-  <key>StandardErrorPath</key><string>$SIGNAL_DOSSIER/signal.log</string>
-</dict></plist>
-PL
-  launchctl bootout "gui/$(id -u)" "$SIGNAL_PLIST" 2>/dev/null || true
-  launchctl bootstrap "gui/$(id -u)" "$SIGNAL_PLIST"
+  poser_signal
 
   echo "Installé : $nombre machine(s) « $ETIQUETTE » sous le compte $COMPTE. Retirer : outils/mac-local.sh retirer"
   conseils
@@ -278,16 +283,12 @@ etat() {
   echo "MAC_LOCAL : « ${signal:-absente} », il y a ${age} s : ${libres:-0} machine(s) libre(s) annoncée(s) (${raison:-sans raison}) ; GitHub en voit $gh_libres en ligne et libre(s)."
   alerte() { echo "ALERTE : $*"; alertes=$((alertes + 1)); }
   if [ -e "$SIGNAL_DOSSIER/pause" ]; then
-    alerte "en pause, tous les jobs Mac partent chez GitHub. Lever : outils/mac-local.sh reprendre"
+    alerte "en pause, tous les jobs Mac partent chez GitHub. Lever : outils/mac-local.sh relancer (vérifie, puis lève la pause si tout va bien)"
   fi
-  if [ ! -x "$FIN" ] || [ -e "$GARDE.fin" ]; then
-    alerte "script de fin de job absent ou à l'ancien nom (le runner refuse un nom qui ne finit pas par .sh) : outils/mac-local.sh relancer"
-  fi
-  for ici in "$DOSSIER"/runner-*; do
-    [ -d "$ici" ] || continue
-    grep -qx "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$FIN" "$ici/.env" 2>/dev/null \
-      || alerte "${ici##*/} : .env sans ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$FIN : outils/mac-local.sh relancer"
-  done
+  local probleme
+  while IFS= read -r probleme; do
+    [ -n "$probleme" ] && alerte "$probleme : outils/mac-local.sh relancer"
+  done <<< "$(verifier)"
   if [ -z "$signal" ]; then
     alerte "pas de variable MAC_LOCAL : l'agent du signal n'a jamais tourné"
   elif [ "$age" -ge 300 ]; then
@@ -299,11 +300,48 @@ etat() {
   return 0
 }
 
-# relancer : réécrit la garde, le .env et le LaunchDaemon des runners déjà installés, puis les
-# recharge (après une mise à jour de ce script).
+# verifier : ce que le runner doit trouver pour qu'un job réussisse ; une ligne par problème,
+# rien si tout va bien. Utilisé par relancer (qui ne lève la pause que si c'est vide) et etat.
+verifier() {
+  local f p n ici attendus en_ligne
+  for f in "$GARDE" "$FIN"; do
+    case "$f" in *.sh) ;; *) echo "$f : le runner refuse un hook qui ne finit pas par .sh" ;; esac
+    [ -x "$f" ] || { echo "$f absent ou non exécutable"; continue; }
+    [ "$(stat -f %Su:%Sg "$f")" = root:wheel ] || echo "$f n'appartient pas à root:wheel"
+  done
+  [ -e "$GARDE.fin" ] && echo "l'ancien $GARDE.fin est encore là"
+  if [ -x "$GARDE" ]; then
+    GITHUB_REPOSITORY=$DEPOT GITHUB_EVENT_NAME=merge_group GITHUB_REF=refs/heads/gh-readonly-queue/main/essai \
+      "$GARDE" 2>/dev/null || echo "la garde refuse la file de fusion"
+    GITHUB_REPOSITORY=$DEPOT GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge \
+      "$GARDE" 2>/dev/null && echo "la garde accepte une PR"
+  fi
+  attendus=0
+  for p in "$PLIST".*.plist; do
+    [ -e "$p" ] || continue
+    attendus=$((attendus + 1))
+    n=${p%.plist}; n=${n##*.}; ici="$DOSSIER/runner-$n"
+    grep -qx "ACTIONS_RUNNER_HOOK_JOB_STARTED=$GARDE" "$ici/.env" 2>/dev/null || echo "runner-$n : .env sans la garde"
+    grep -qx "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$FIN" "$ici/.env" 2>/dev/null || echo "runner-$n : .env sans le script de fin $FIN"
+    grep -q "<string>$GARDE</string>" "$p" || echo "runner-$n : LaunchDaemon sans la garde"
+    grep -q "<string>$FIN</string>" "$p" || echo "runner-$n : LaunchDaemon sans le script de fin $FIN"
+  done
+  [ "$attendus" -ge 1 ] || { echo "aucun runner installé (outils/mac-local.sh installer)"; return 0; }
+  en_ligne=$(pgrep -u "$COMPTE" -f Runner.Listener | wc -l | tr -d ' ')
+  [ "$en_ligne" -ge "$attendus" ] || echo "$en_ligne Runner.Listener lancé(s) pour $attendus runner(s)"
+  en_ligne=$(gh api "repos/$DEPOT/actions/runners" \
+    -q "[.runners[] | select(.status == \"online\" and ([.labels[].name] | index(\"$ETIQUETTE\")))] | length")
+  [ "$en_ligne" -ge "$attendus" ] || echo "GitHub voit $en_ligne runner(s) « $ETIQUETTE » en ligne pour $attendus installé(s)"
+  return 0
+}
+
+# relancer : réécrit la garde, le script de fin, le .env, le LaunchDaemon des runners déjà
+# installés et le signal, les recharge, puis vérifie le tout : la pause n'est levée que si
+# tout va bien ; sinon elle reste, avec la raison.
 relancer() {
   sudo -v
   cd /
+  touch "$SIGNAL_DOSSIER/pause"
   poser_garde
   for p in "$PLIST".*.plist; do
     [ -e "$p" ] || continue
@@ -311,7 +349,23 @@ relancer() {
     ecrire_env "$DOSSIER/runner-$n"
     lancer "$n"
   done
-  echo "Relancé."
+  poser_signal
+  echo "→ Vérification (jusqu'à 90 s, le temps que les runners se reconnectent à GitHub)"
+  local problemes essai
+  for essai in 1 2 3 4 5 6; do
+    sleep 15
+    problemes=$(verifier)
+    [ -z "$problemes" ] && break
+  done
+  if [ -n "$problemes" ]; then
+    echo "La pause reste : les jobs Mac partent chez GitHub. Ce qui ne va pas :"
+    echo "$problemes" | sed 's/^/  - /'
+    "$SIGNAL_DOSSIER/signal.sh"
+    exit 1
+  fi
+  rm -f "$SIGNAL_DOSSIER/pause"
+  "$SIGNAL_DOSSIER/signal.sh"
+  echo "Relancé et vérifié : pause levée, MAC_LOCAL « $(gh variable get MAC_LOCAL -R "$DEPOT") »."
 }
 
 # pause : le Mac s'annonce sans machine libre (MAC_LOCAL « <heure> 0 ») ; tout part chez GitHub,
