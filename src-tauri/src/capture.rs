@@ -52,12 +52,14 @@ fn take_microphone(now: Instant) -> bool {
 /// Ce que reçoit une demande d'accès de la page. Les autres permissions
 /// gardent le comportement de la WebView.
 pub fn decide(kind: PermissionKind) -> PermissionResponse {
-    decide_at(kind, Instant::now())
+    decide_for(kind, Instant::now(), MICRO_GRANTED)
 }
 
-fn decide_at(kind: PermissionKind, now: Instant) -> PermissionResponse {
+/// La décision, la plateforme en paramètre (`granted`) : la CI n'essaie le moteur que sous
+/// Linux, où le micro n'est jamais accordé ; les essais jouent aussi le cas du Mac.
+fn decide_for(kind: PermissionKind, now: Instant, granted: bool) -> PermissionResponse {
     match kind {
-        PermissionKind::Microphone if MICRO_GRANTED && take_microphone(now) => PermissionResponse::Allow,
+        PermissionKind::Microphone if granted && take_microphone(now) => PermissionResponse::Allow,
         PermissionKind::Microphone | PermissionKind::Camera | PermissionKind::DisplayCapture => {
             PermissionResponse::Deny
         }
@@ -91,15 +93,22 @@ mod tests {
     #[test]
     fn le_micro_passe_une_fois_apres_le_clic_de_l_agent() {
         let _serial = SERIAL.lock().unwrap();
+        let now = Instant::now();
         allow_microphone_once();
         // L'accord n'ouvre ni la caméra ni l'écran, et ne se perd pas pour eux.
-        assert_eq!(decide(PermissionKind::Camera), PermissionResponse::Deny);
-        assert_eq!(decide(PermissionKind::DisplayCapture), PermissionResponse::Deny);
-        // Sur Mac seulement : ailleurs, le micro reste refusé.
-        let granted = if MICRO_GRANTED { PermissionResponse::Allow } else { PermissionResponse::Deny };
-        assert_eq!(decide(PermissionKind::Microphone), granted);
+        assert_eq!(decide_for(PermissionKind::Camera, now, true), PermissionResponse::Deny);
+        assert_eq!(decide_for(PermissionKind::DisplayCapture, now, true), PermissionResponse::Deny);
+        assert_eq!(decide_for(PermissionKind::Microphone, now, true), PermissionResponse::Allow);
         // Une seconde demande, sans nouveau clic : refusée.
-        assert_eq!(decide(PermissionKind::Microphone), PermissionResponse::Deny);
+        assert_eq!(decide_for(PermissionKind::Microphone, now, true), PermissionResponse::Deny);
+    }
+
+    #[test]
+    fn hors_du_mac_le_micro_reste_refuse_meme_apres_le_clic() {
+        let _serial = SERIAL.lock().unwrap();
+        allow_microphone_once();
+        assert_eq!(decide_for(PermissionKind::Microphone, Instant::now(), false), PermissionResponse::Deny);
+        MICRO_UNTIL.lock().unwrap().take();
     }
 
     #[test]
@@ -107,8 +116,8 @@ mod tests {
         let _serial = SERIAL.lock().unwrap();
         allow_microphone_once();
         let later = Instant::now() + MICRO_WINDOW + Duration::from_secs(1);
-        assert_eq!(decide_at(PermissionKind::Microphone, later), PermissionResponse::Deny);
+        assert_eq!(decide_for(PermissionKind::Microphone, later, true), PermissionResponse::Deny);
         // Et il est consommé : même à temps, la demande suivante est refusée.
-        assert_eq!(decide(PermissionKind::Microphone), PermissionResponse::Deny);
+        assert_eq!(decide_for(PermissionKind::Microphone, Instant::now(), true), PermissionResponse::Deny);
     }
 }
