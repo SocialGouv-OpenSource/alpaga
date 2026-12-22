@@ -3333,6 +3333,9 @@ export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> =
 
 /** Linux (#993) : le moteur vient de montrer une bannière sans son ; la page joue son son. */
 function onNotificationSound(cue: SoundCue) {
+  // Le moteur joue le son d’Alpaga : il a pu oublier un son choisi disparu, que la page
+  // garde encore en mémoire.
+  if (cue.custom === null) forgetChosenSound();
   playCue(cue, () => backend.notificationSound()).catch((e) =>
     console.warn("son de la bannière non joué\u00a0:", errorText(e)),
   );
@@ -3343,6 +3346,8 @@ export const stopNotificationSound = stopSound;
 
 /** Fait entendre le son réglé, depuis les réglages ; rejetée si la webview ne peut pas le lire. */
 export async function previewNotificationSound(prefs: NotificationPrefs): Promise<void> {
+  // Un clic : le son choisi est relu dans le moteur, qui dit s’il a disparu depuis.
+  forgetChosenSound();
   const blob = await soundBlob(prefs.customSound?.type ?? null, () => backend.notificationSound());
   await playBlob(blob, prefs.volume);
 }

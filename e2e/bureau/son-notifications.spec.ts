@@ -224,11 +224,29 @@ test("un son choisi dont le fichier a disparu : « Écouter » le dit, et la fen
   const { son } = await ouvrirNotifications(page);
   await choisir(son, "cloche.wav", "audio/wav", { wav: true });
   await expect(son.getByText("cloche.wav")).toBeVisible();
-  await son.getByRole("button", { name: "Écouter" }).click();
+  const ecouter = son.getByRole("button", { name: "Écouter" });
+  // Le son se joue une fois, puis son fichier disparaît de l'ordinateur.
+  await ecouter.click();
+  await expect(son.getByRole("alert")).toHaveCount(0);
+  // « Écouter » le relit dans le moteur : la page ne rejoue pas l'ancien son gardé en mémoire.
+  await ecouter.click();
   await expect(son.getByRole("alert")).toHaveText(
-    "Le son ne se joue pas\u00a0: Le son choisi n’est plus là\u00a0: Alpaga joue le sien.",
+    "Le son ne se joue pas. Le son choisi n’est plus là\u00a0: les notifications joueront le son d’Alpaga.",
   );
   // La fenêtre montre le son qui sera joué, sans attendre d'être rouverte.
-  await expect(son.getByText("le son d’Alpaga")).toBeVisible();
+  await expect(son.locator("strong")).toHaveText("le son d’Alpaga");
   await expect(son.getByRole("button", { name: "Revenir au son d’Alpaga" })).toHaveCount(0);
+});
+
+test("un son choisi dont le fichier a disparu : la fenêtre rouverte montre le son d'Alpaga", async ({ page, depart }) => {
+  await noterLesLectures(page);
+  await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}son-disparu`);
+  let { son } = await ouvrirNotifications(page);
+  await choisir(son, "cloche.wav", "audio/wav", { wav: true });
+  await expect(son.locator("strong")).toHaveText("cloche.wav");
+  await son.getByRole("button", { name: "Écouter" }).click();
+  // Le son a été lu une fois : son fichier disparaît ensuite.
+  await expect.poll(async () => (await lectures(page)).length).toBe(1);
+  ({ son } = await rouvrir(page));
+  await expect(son.locator("strong")).toHaveText("le son d’Alpaga");
 });

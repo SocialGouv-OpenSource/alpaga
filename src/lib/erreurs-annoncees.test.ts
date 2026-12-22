@@ -1,7 +1,8 @@
-// Erreurs annoncées (#1027, RGAA 7.5) : une ligne d'erreur (`row-error`) qui apparaît doit être
-// dite par un lecteur d'écran. Elle porte `role="alert"`, ou se trouve dans une zone déjà
-// annoncée (`role="alert"`, `role="status"` ou `aria-live`). Sans cela, une personne qui ne voit
-// pas l'écran ne sait pas que son action a échoué.
+// Erreurs annoncées (#1027, RGAA 7.5) : une ligne d'erreur (`row-error`, ou `m-sheet-error` au
+// téléphone) qui apparaît doit être dite par un lecteur d'écran. Elle porte `role="alert"`, ou se
+// trouve dans une zone déjà annoncée (`role="alert"`, `role="status"`, `aria-live` autre que
+// « off »). Sans cela, une personne qui ne voit pas l'écran ne sait pas que son action a échoué.
+// Une classe calculée (ternaire, gabarit) se juge sur le texte de son expression.
 //
 // L'essai lit le JSX des composants (fichiers .tsx de src/), sans les essais.
 
@@ -30,6 +31,18 @@ function valeur(attributs: ts.JsxAttributes, nom: string): string | null {
   return null;
 }
 
+/** Les classes des lignes d'erreur. */
+const ERREURS = ["row-error", "m-sheet-error"];
+
+/** Le texte de `className` : sa valeur littérale, ou le source de l'expression qui la calcule. */
+function classes(attributs: ts.JsxAttributes, fichier: ts.SourceFile): string | null {
+  for (const a of attributs.properties) {
+    if (!ts.isJsxAttribute(a) || a.name.getText(fichier) !== "className" || !a.initializer) continue;
+    return ts.isStringLiteral(a.initializer) ? a.initializer.text : a.initializer.getText(fichier);
+  }
+  return null;
+}
+
 const ouvrant = (n: ts.Node) => (ts.isJsxElement(n) ? n.openingElement : ts.isJsxSelfClosingElement(n) ? n : null);
 
 /** Cet élément, ou un de ses ancêtres, est une zone que les lecteurs d'écran annoncent. */
@@ -38,7 +51,8 @@ function annonce(n: ts.Node): boolean {
     const o = ouvrant(p);
     if (!o) continue;
     const role = valeur(o.attributes, "role");
-    if (role === "alert" || role === "status" || valeur(o.attributes, "aria-live") !== null) return true;
+    const live = valeur(o.attributes, "aria-live");
+    if (role === "alert" || role === "status" || (live !== null && live !== "off")) return true;
   }
   return false;
 }
@@ -49,8 +63,9 @@ function muettes(nom: string, source: string): string[] {
   const trouvees: string[] = [];
   const visiter = (n: ts.Node) => {
     const o = ouvrant(n);
-    const classe = o ? valeur(o.attributes, "className") : null;
-    if (classe && classe.split(/\s+/).includes("row-error") && !annonce(n)) {
+    const classe = o ? classes(o.attributes, fichier) : null;
+    const erreur = classe !== null && ERREURS.some((c) => new RegExp(`(^|[^\\w-])${c}($|[^\\w-])`).test(classe));
+    if (erreur && !annonce(n)) {
       const { line } = fichier.getLineAndCharacterOfPosition(n.getStart(fichier));
       trouvees.push(`${nom.replace(/^\.\.\//, "")}:${line + 1}`);
     }
@@ -76,5 +91,12 @@ describe("erreurs annoncées (#1027)", () => {
     expect(muettes("x.tsx", 'const a = <div role="status"><span className="row-error">{e}</span></div>;')).toEqual([]);
     expect(muettes("x.tsx", 'const a = <div aria-live="polite"><p className={"row-error big"}>{e}</p></div>;')).toEqual([]);
     expect(muettes("x.tsx", "const a = <p className={`row-error ${x}`}>{e}</p>;")).toEqual(["x.tsx:1"]);
+    // Une classe calculée, une zone « off » et la ligne d'erreur du téléphone (#1027).
+    expect(muettes("x.tsx", 'const a = <p className={e ? "row-error" : "field-hint"}>{e}</p>;')).toEqual(["x.tsx:1"]);
+    expect(muettes("x.tsx", "const a = <p className={`${x} row-error`}>{e}</p>;")).toEqual(["x.tsx:1"]);
+    expect(muettes("x.tsx", 'const a = <p className={["row-error"].join(" ")}>{e}</p>;')).toEqual(["x.tsx:1"]);
+    expect(muettes("x.tsx", 'const a = <div aria-live="off"><p className="row-error">{e}</p></div>;')).toEqual(["x.tsx:1"]);
+    expect(muettes("x.tsx", 'const a = <p className="m-sheet-error">{e}</p>;')).toEqual(["x.tsx:1"]);
+    expect(muettes("x.tsx", 'const a = <p className="row-errors">{e}</p>;')).toEqual([]);
   });
 });

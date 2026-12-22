@@ -174,7 +174,11 @@ pub fn desktop_silences_banners() -> bool {
 /// (« GNOME », « ubuntu:GNOME », « X-Cinnamon »…).
 fn silencing_setting(desktop: &str) -> Option<(&'static str, &'static str)> {
     let is = |name: &str| desktop.split(':').any(|part| part.eq_ignore_ascii_case(name));
-    if is("GNOME") {
+    // Budgie se dit aussi GNOME, mais ignore `show-banners` : il ferme lui-même
+    // les bannières qu'il supprime, ce que `DROPPED_WITHIN` voit.
+    if is("Budgie") {
+        None
+    } else if is("GNOME") {
         Some(("org.gnome.desktop.notifications", "show-banners"))
     } else if is("X-Cinnamon") || is("Cinnamon") {
         Some(("org.cinnamon.desktop.notifications", "display-notifications"))
@@ -292,6 +296,7 @@ mod tests {
             ("XFCE", None),
             ("GNOME-Flashback-x", None),
             ("X-Cinnamon-x", None),
+            ("Budgie:GNOME", None),
         ] {
             assert_eq!(silencing_setting(desktop), setting, "{desktop:?}");
         }

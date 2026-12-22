@@ -664,7 +664,7 @@ export function BrowseDialog() {
                   <div className="spinner" style={{ margin: "8px auto" }} />
                 </div>
               )}
-              {error && <p className="empty">Impossible de lire l’espace : {error}</p>}
+              {error && <p className="empty" role="alert">Impossible de lire l’espace : {error}</p>}
               {shown.map((b) => (
                 <div className="browse-row" key={b.id}>
                   <span className="browse-icon" aria-hidden="true">
@@ -988,7 +988,11 @@ export function InviteDialog() {
               <div className="spinner" style={{ margin: "8px auto" }} />
             </div>
           )}
-          {error && !searching && <p className="empty">{error}</p>}
+          {error && !searching && (
+            <p className="empty" role="alert">
+              {error}
+            </p>
+          )}
           {results && results.length === 0 && !searching && (
             <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
           )}
@@ -1526,7 +1530,7 @@ function SoundSettings({
   const listen = () => {
     setProblem(null);
     previewNotificationSound(prefs).catch((e) => {
-      setProblem(`Le son ne se joue pas\u00a0: ${errorText(e)}`);
+      setProblem(`Le son ne se joue pas. ${errorText(e)}`);
       // Le moteur a pu oublier un son choisi dont le fichier a disparu : la fenêtre montre
       // alors le son qui sera joué, au lieu de l’ancien nom.
       loadNotificationPrefs().then(replace, (r) =>
@@ -2717,7 +2721,7 @@ function AboutPushers() {
     <details className="about-pushers">
       <summary>Notifications push : diagnostic</summary>
       {error ? (
-        <p className="about-update-status">Abonnements illisibles : {error}</p>
+        <p className="about-update-status" role="alert">Abonnements illisibles : {error}</p>
       ) : pushers === null ? (
         <p className="about-update-status">Lecture des abonnements…</p>
       ) : pushers.length === 0 ? (
@@ -2874,7 +2878,11 @@ export function NewMessageDialog() {
               <div className="spinner" style={{ margin: "8px auto" }} />
             </div>
           )}
-          {typing && error && !searching && <p className="empty">{error}</p>}
+          {typing && error && !searching && (
+            <p className="empty" role="alert">
+              {error}
+            </p>
+          )}
           {typing && results && results.length === 0 && !searching && (
             <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
           )}
@@ -3891,9 +3899,13 @@ export function VisioDialog() {
               placeholder="https://visio.numerique.gouv.fr/abc-defg-hij"
               onChange={(e) => setInput(e.target.value)}
             />
-            {input.trim() && !url ? (
-              <p className="row-error" role="alert">Ce n’est pas un lien de salle Visio (visio.numerique.gouv.fr/abc-defg-hij).</p>
-            ) : (
+            {/* L’erreur de saisie est dite sans couper la frappe (zone polie toujours montée). */}
+            <div aria-live="polite">
+              {input.trim() && !url && (
+                <p className="row-error">Ce n’est pas un lien de salle Visio (visio.numerique.gouv.fr/abc-defg-hij).</p>
+              )}
+            </div>
+            {input.trim() && !url ? null : (
               <p className="field-hint">
                 Pas encore de salle ?{" "}
                 <button type="button" className="btn-link" onClick={() => openExternal(VISIO_HOME)}>
@@ -3975,9 +3987,9 @@ export function BookmarkDialog() {
               placeholder="https://docs.numerique.gouv.fr/docs/…"
               onChange={(e) => setLink(e.target.value)}
             />
-            {link.trim() && !url ? (
-              <p className="row-error" role="alert">Ce n’est pas une adresse web.</p>
-            ) : service ? (
+            {/* L’erreur de saisie est dite sans couper la frappe (zone polie toujours montée). */}
+            <div aria-live="polite">{link.trim() && !url && <p className="row-error">Ce n’est pas une adresse web.</p>}</div>
+            {link.trim() && !url ? null : service ? (
               <p className="field-hint bookmark-hint">
                 <ServiceMark service={service} size={16} />
                 {service.item}

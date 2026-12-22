@@ -755,7 +755,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
                 <div className="spinner" style={{ margin: "8px auto" }} />
               </div>
             )}
-            {error && <p className="empty">Impossible de lire les membres : {error}</p>}
+            {error && <p className="empty" role="alert">Impossible de lire les membres : {error}</p>}
             {info && (
               <>
                 <div className="members-group" id={presentId}>

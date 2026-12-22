@@ -533,7 +533,7 @@ impl Alerts {
         if forget_missing_sound(&mut saved, Some(dir)) {
             drop(saved);
             self.save();
-            anyhow::bail!("Le son choisi n’est plus là\u{a0}: Alpaga joue le sien.");
+            anyhow::bail!("Le son choisi n’est plus là\u{a0}: les notifications joueront le son d’Alpaga.");
         }
         sound::read(dir).map_err(|e| hidden_path(e, "Le son choisi ne se lit pas."))
     }
