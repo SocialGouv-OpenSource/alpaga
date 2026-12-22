@@ -13,6 +13,14 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.16 — 22 décembre 2026
+
+- Sur Mac, les notifications d'un canal quittent le centre de notifications quand vous l'avez lu. <!-- #813 -->
+- Sur la fiche d'une personne (un clic sur son nom), « Ignorer cette personne… » masque ses messages et ses invitations, dans Alpaga comme dans Tchap. « Mon compte », puis « Personnes ignorées », permet de revenir en arrière. <!-- #814 -->
+- Au téléphone, « Signaler… » est dans les actions d'un message (appui long). Un message illisible ou un sondage se signalent aussi. <!-- #876 -->
+- Dans l'image en grand, sur ordinateur, les flèches du clavier déplacent l'image zoomée. <!-- #901 -->
+- La précision d'une position partagée s'affiche correctement (« à 30 m près »). <!-- #919 -->
+
 ## 0.4.15 — 22 décembre 2026
 
 - **Sécurité.** La bibliothèque Matrix passe en 0.20.1, qui corrige six failles du chiffrement et de la vérification des sessions, dont des messages qui pouvaient partir en clair dans un salon chiffré tout juste créé. Mettez à jour.
