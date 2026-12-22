@@ -1,0 +1,130 @@
+// Onglet « Compte » du téléphone (#985), en mode démo : « Mon compte » et la sortie de la
+// session n'y avaient aucun essai ; « Apparence » a le sien (parcours.spec.ts), « Messages
+// enregistrés » aussi (actions-message.spec.ts). En démo, « Se déconnecter » s'appelle
+// « Quitter la démo », et rend l'écran de connexion comme une vraie déconnexion.
+import type { Page } from "@playwright/test";
+import { enAttente, expect, ouvrirDemo, test } from "../outils";
+
+const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
+const compte = (page: Page) => page.getByRole("region", { name: "Compte" });
+const monCompte = (page: Page) => page.getByRole("dialog", { name: "Mon compte" });
+
+async function ouvrirMonCompte(page: Page) {
+  await compte(page).getByRole("button", { name: "Mon compte" }).tap();
+  // Le compte se lit dans le moteur : la fenêtre attend sa réponse.
+  await expect(monCompte(page).getByRole("heading", { level: 3, name: "Annuaire" })).toBeVisible();
+  return monCompte(page);
+}
+
+/**
+ * Retient dans la page ce que l'app copie, avant de le laisser partir au presse-papiers :
+ * WebKit ne laisse pas un essai relire le presse-papiers.
+ */
+async function noterLesCopies(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __copies: string[] };
+    w.__copies = [];
+    const presse = navigator.clipboard;
+    if (!presse) return;
+    const ecrire = presse.writeText.bind(presse);
+    presse.writeText = (texte: string) => {
+      w.__copies.push(texte);
+      return ecrire(texte);
+    };
+  });
+}
+const copies = (page: Page) => page.evaluate(() => (window as unknown as { __copies: string[] }).__copies);
+
+test("l'onglet Compte : qui est connecté, puis ses réglages et la sortie, en trois groupes (#985)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const onglet = onglets(page).getByRole("button", { name: /^Compte/ });
+  await onglet.tap();
+  await expect(onglet).toHaveAttribute("aria-current", "page");
+  await expect(compte(page).getByRole("heading", { level: 1, name: "Compte" })).toBeVisible();
+  await expect(compte(page).locator(".m-profile")).toContainText("Vous");
+  await expect(compte(page).locator(".m-profile")).toContainText("Mode démo : données fictives");
+  await expect(compte(page).getByRole("button")).toHaveText([
+    "Mon compte",
+    "Notifications",
+    "Apparence",
+    "Messages enregistrés",
+    "À propos d’Alpaga",
+    "Quitter la démo",
+  ]);
+});
+
+test("« Mon compte » : l'identifiant se copie, la liste rouge se coche et tient ; le retour du système ferme (#985)", async ({
+  page,
+  depart,
+}) => {
+  await noterLesCopies(page);
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  const fenetre = await ouvrirMonCompte(page);
+  await expect(fenetre).toContainText("@vous:demo");
+  await expect(fenetre).toContainText("Nom tiré de votre adresse e-mail par Tchap, non modifiable.");
+
+  await fenetre.getByRole("button", { name: "Copier l’identifiant" }).tap();
+  await expect.poll(() => copies(page)).toEqual(["@vous:demo"]);
+
+  const listeRouge = fenetre.getByRole("checkbox", { name: /^Liste rouge/ });
+  await expect(listeRouge).not.toBeChecked();
+  await listeRouge.check();
+  await expect(listeRouge).toBeChecked();
+  await expect(listeRouge).toBeEnabled();
+
+  // Le retour du système ferme la fenêtre, pas l'onglet.
+  await page.goBack();
+  await expect(fenetre).toBeHidden();
+  await expect(compte(page).getByRole("heading", { level: 1, name: "Compte" })).toBeVisible();
+  // Rouverte, la fenêtre relit le compte : le choix est resté.
+  await expect((await ouvrirMonCompte(page)).getByRole("checkbox", { name: /^Liste rouge/ })).toBeChecked();
+  await monCompte(page).getByRole("button", { name: "Terminé" }).tap();
+  await expect(monCompte(page)).toBeHidden();
+});
+
+test("« Mon compte » : la signature mail se voit avant d'être copiée, avec le lien vers son compte (#985)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  const fenetre = await ouvrirMonCompte(page);
+  await expect(fenetre.getByRole("heading", { level: 3, name: "Signature mail" })).toBeVisible();
+  const lien = fenetre.getByRole("link", { name: "Me contacter sur Tchap" });
+  await expect(lien).toHaveAttribute("href", "https://matrix.to/#/@vous:demo");
+  await fenetre.getByRole("button", { name: "Copier la signature" }).tap();
+  await expect(fenetre.getByRole("button", { name: "Signature copiée ✓" })).toBeVisible();
+});
+
+test("« Quitter la démo » : la session se ferme sur l'écran de connexion, d'où « Mode démo » ramène (#985)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  await compte(page).getByRole("button", { name: "Quitter la démo" }).tap();
+  await expect(page.getByRole("heading", { level: 1, name: "Connexion" })).toBeVisible();
+  // Plus rien de la session à l'écran : ni onglets, ni liste des canaux.
+  await expect(onglets(page)).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Canaux" })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Votre serveur Tchap" })).toBeVisible();
+
+  // « Mode démo » rouvre une session : les onglets reviennent, avec leurs non-lus de départ.
+  await page.getByRole("button", { name: "Mode démo" }).tap();
+  await expect(page.getByRole("heading", { level: 1, name: "Connexion" })).toHaveCount(0);
+  await expect(onglets(page).getByRole("button", { name: /^Mentions/ })).toHaveAccessibleName("Mentions, 4 non lues");
+});
+
+test("après une déconnexion, une nouvelle session s'ouvre sur la liste des canaux (#985)", async ({ page, depart }) => {
+  // Aujourd'hui, l'onglet d'où l'on s'est déconnecté, « Compte », est encore affiché.
+  enAttente("#999");
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  await compte(page).getByRole("button", { name: "Quitter la démo" }).tap();
+  await page.getByRole("button", { name: "Mode démo" }).tap();
+  await expect(onglets(page).getByRole("button", { name: /^Canaux/ })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("region", { name: "Canaux" }).getByRole("heading", { level: 1 })).toContainText(
+    "Direction du numérique",
+  );
+});
