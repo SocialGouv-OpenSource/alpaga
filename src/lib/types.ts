@@ -553,6 +553,12 @@ export interface AvailableUpdate {
   notes: string | null;
 }
 
+/**
+ * Comment cette installation reçoit ses nouvelles versions (#918) : seule (`auto`), à la main
+ * depuis le site pour le paquet `.deb` (`manual`), ou pas du tout en développement (`dev`).
+ */
+export type UpdateMode = "auto" | "manual" | "dev";
+
 /** Avancée du téléchargement d’une mise à jour, en octets. */
 export interface UpdateProgress {
   downloaded: number;

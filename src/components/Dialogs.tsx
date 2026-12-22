@@ -2593,6 +2593,26 @@ function updateLine(update: UpdateStatus): string {
 /** Bureau : la mise à jour de l’app (#10). */
 function AboutUpdates() {
   const update = useStore((s) => s.update);
+  const mode = useStore((s) => s.updateMode);
+  // Le paquet `.deb` ne se remplace pas lui-même (#918) : une recherche répondrait toujours
+  // « Alpaga est à jour ». Le dire, et renvoyer au site.
+  if (mode !== "auto") {
+    return (
+      <div className="about-updates">
+        <p className="about-update-status">
+          {mode === "dev"
+            ? "Compilation de développement\u00a0: Alpaga ne cherche pas de nouvelle version."
+            : "Cette installation ne se met pas à jour toute seule. Chaque nouvelle version se télécharge sur le site d’Alpaga, et s’installe par-dessus celle-ci."}
+        </p>
+        {mode === "manual" && (
+          <button type="button" className="btn btn-secondary" onClick={() => openExternal(SITE)}>
+            Télécharger la dernière version
+            <IconExternal size={14} />
+          </button>
+        )}
+      </div>
+    );
+  }
   const canInstall = update.kind === "available" || (update.kind === "failed" && update.version !== null);
   return (
     <div className="about-updates">
