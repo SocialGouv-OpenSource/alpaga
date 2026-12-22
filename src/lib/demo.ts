@@ -286,6 +286,20 @@ function browseOnlyChannels(): Channel[] {
   ];
 }
 
+/**
+ * `?invitations` dans l'adresse (essais, maquettes) : deux invitations attendent, un canal et
+ * une conversation privée, pour voir la section « Invitations » de la liste et l'écran qui
+ * propose « Rejoindre » ou « Refuser » (#988).
+ */
+const INVITATIONS = typeof location !== "undefined" && new URLSearchParams(location.search).has("invitations");
+
+function invitedChannels(): Channel[] {
+  return [
+    channel({ id: "inv-seminaire", teamIds: DN, name: "séminaire-direction", kind: "invite", invited: true, topic: "Préparation du séminaire de direction", memberCount: 7 }),
+    channel({ id: "inv-tg", peer: "@tg:demo", name: "Thomas Girard", kind: "dm", invited: true }),
+  ];
+}
+
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
 
@@ -662,6 +676,7 @@ export function createDemoBackend(): Backend {
     ? { kind: "needsRecovery", userId: ME }
     : { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
   const channels = joinedChannels();
+  if (INVITATIONS) channels.push(...invitedChannels());
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
   const browseOnly = browseOnlyChannels();
   /** Personnes ignorées par le compte de démo (#783). */
@@ -1301,6 +1316,14 @@ export function createDemoBackend(): Backend {
           via: [],
         })),
     join: async (roomId) => {
+      // Une invitation acceptée : le canal est rejoint, à sa place dans la liste.
+      const invitation = channels.find((c) => c.id === roomId && c.invited);
+      if (invitation) {
+        invitation.invited = false;
+        invitation.memberCount += 1;
+        later(emitRooms);
+        return;
+      }
       const index = browseOnly.findIndex((c) => c.id === roomId);
       if (index >= 0) {
         channels.push({ ...browseOnly[index], memberCount: browseOnly[index].memberCount + 1 });
