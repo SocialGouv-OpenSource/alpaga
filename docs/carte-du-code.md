@@ -162,6 +162,7 @@ Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
 
 - **Attendre un fait, pas une durée.** Un essai qui attend « 2 secondes » échoue sur une machine chargée. Attendre l’événement (`until_emitted`, `rooms_when`), avec la patience commune (`PATIENCE`).
 - **Les animations faussent les gestes.** Au téléphone, un appui long ou un clic lancé pendant qu’un écran glisse tombe à côté. Attendre que l’écran soit en place avant le geste (#727, #796).
+- **Sur une machine saturée, un tap devient un appui long.** Le navigateur lève le doigt en retard : à partir de 450 ms, l’app ouvre la feuille de l’appui long, à raison. L’essai s’arrête alors sur « Le tap a duré … ms » (`tapBref`, `e2e/outils.ts`). L’app n’est pas en cause : relancer avec moins de processus (`--workers`), sans délai de plus (#889).
 - **Le SDK relance de lui-même les erreurs 5xx.** Un faux serveur qui répond 500 fait durer l’essai, et sa seconde réponse peut masquer ce qu’on voulait essayer. Pour simuler un échec sans relance, répondre 4xx.
 - **Un essai qui passe seul peut échouer dans la suite entière.** La machine est plus chargée, et les ordres changent. Avant de pousser un changement du moteur, lancer toute la suite, deux fois.
 

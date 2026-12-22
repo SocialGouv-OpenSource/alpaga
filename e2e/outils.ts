@@ -24,8 +24,10 @@ interface Clavier {
 }
 
 export const test = base.extend<Options & Clavier>({
-  // Tout `tap` attend d'abord l'écran immobile (#796), dès la première page de chaque essai.
+  // Tout `tap` attend d'abord l'écran immobile (#796), dès la première page de chaque essai,
+  // et dit ensuite s'il a duré assez pour que l'app y voie un appui long (#889).
   page: async ({ page }, use) => {
+    await page.addInitScript(noterLesTouchers);
     tapImmobile(page);
     await use(page);
   },
@@ -87,6 +89,7 @@ let tapAttend = false;
  * `immobile` avant chaque appui : `Locator` n'a qu'un prototype, retouché une fois par
  * processus d'essai. Les gestes à une place mesurée (`page.mouse`, `page.touchscreen`)
  * n'y passent pas : `immobile` et `appuiLong` sont là pour eux.
+ * Après le tap, `tapBref` vérifie qu'il est resté un tap (#889).
  */
 function tapImmobile(page: Page) {
   if (tapAttend) return;
@@ -96,8 +99,56 @@ function tapImmobile(page: Page) {
   locator.tap = async function (this: Locator, ...options: Parameters<Locator["tap"]>) {
     // Page qui se recharge ou se ferme : `tap` attend ou dit lui-même ce qui ne va pas.
     await immobile(this.page()).catch(() => undefined);
-    return tap.apply(this, options);
+    await tap.apply(this, options);
+    await tapBref(this.page());
   };
+}
+
+/** Durée à partir de laquelle l'app prend un toucher pour un appui long (`useLongPress`). */
+const APPUI_LONG = 450;
+
+/**
+ * Dans la page : retient la durée du dernier toucher, entre l'heure du doigt posé et celle
+ * du doigt levé. Ces heures sont celles du navigateur, pas celles où la page les traite.
+ */
+function noterLesTouchers() {
+  const w = window as unknown as { __toucher?: { pose: number; duree: number | null } };
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.pointerType === "touch") w.__toucher = { pose: e.timeStamp, duree: null };
+    },
+    true,
+  );
+  document.addEventListener(
+    "pointerup",
+    (e) => {
+      if (e.pointerType === "touch" && w.__toucher) w.__toucher.duree = e.timeStamp - w.__toucher.pose;
+    },
+    true,
+  );
+}
+
+/**
+ * Échoue, en disant pourquoi, quand le dernier toucher a duré assez pour un appui long
+ * (#889). Un `tap` de Playwright, c'est un doigt posé puis levé, en deux ordres donnés
+ * au navigateur. Sur une machine saturée, le navigateur exécute le second en retard : vu
+ * de la page, le doigt est vraiment resté, et l'app ouvre la feuille de l'appui long au
+ * lieu de suivre le tap. L'essai échouait alors plus loin, sur une feuille inattendue,
+ * comme si l'app avait un défaut. Ni l'app ni l'essai ne sont en cause : il faut une
+ * machine moins chargée (moins de `--workers`), pas un délai de plus ni une relance.
+ */
+export async function tapBref(page: Page) {
+  const duree = await page
+    .evaluate(() => (window as unknown as { __toucher?: { duree: number | null } }).__toucher?.duree ?? null)
+    .catch(() => null);
+  if (duree !== null && duree >= APPUI_LONG) {
+    throw new Error(
+      `Le tap a duré ${Math.round(duree)} ms, vu de la page : à partir de ${APPUI_LONG} ms, l'app y voit un appui long. ` +
+        "La machine est trop chargée pour tenir un tap bref. Ce n'est pas un défaut de l'app : " +
+        "relancez les essais avec moins de processus (--workers), sans allonger de délai.",
+    );
+  }
 }
 
 /**
