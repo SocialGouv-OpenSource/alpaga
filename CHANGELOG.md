@@ -13,6 +13,21 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.16 — 22 décembre 2026
+
+- **Ignorer une personne.** Sur sa fiche (un clic sur son nom), « Ignorer cette personne… » masque ses messages et ses invitations, dans Alpaga comme dans Tchap. « Mon compte », puis « Personnes ignorées », permet de revenir en arrière.
+- **Répondre depuis une notification.** Sur Mac, « Répondre » envoie une réponse sans ouvrir Alpaga, dans le canal ou dans le fil du message. Les notifications d’un canal quittent aussi le centre de notifications quand vous l’avez lu.
+- **Messages.** Un message très long se replie, avec « Afficher plus ». Un clic sur « (modifié) » montre les versions successives d’un message. Un bloc de code qui annonce son langage est coloré.
+- **Dates.** Le jour reste visible en haut de la conversation pendant le défilement. Un clic sur le jour, ou `/date`, mène à une autre date du canal.
+- **Apparence.** Au choix : un affichage compact des messages, et les noms des auteurs en couleur. Le sélecteur d’emoji propose la couleur de peau, et la retient.
+- **Barre latérale.** Glissez un canal sur une section pour l’y ranger ; au clavier, « Ranger dans ».
+- **Téléphone.** Les actions d’un message proposent « Signaler… » et « Me le rappeler… ». Vous pouvez aussi créer un sondage et retrouver la liste de vos rappels. Sur iPhone, le texte suit la taille choisie dans les Réglages.
+- **Recherche.** Une recherche ne reste plus vide parce qu’un seul de ses résultats n’a pas pu être relu.
+- **Accessibilité.** Alpaga suit le contraste élevé de Windows et « Augmenter le contraste » du Mac et de l’iPhone. Dans l’image en grand, les flèches du clavier déplacent l’image zoomée.
+- **Linux.** Un clic sur l’icône ouvre ou range la fenêtre, et le menu s’ouvre au clic droit. Alpaga joue lui-même le son de ses notifications, réglable. Avec le paquet `.deb`, « À propos d’Alpaga » renvoie au site pour les mises à jour.
+- **Position.** La précision d’une position partagée s’affiche correctement (« à 30 m près »).
+- **Sécurité.** La fenêtre d’Alpaga refuse par défaut le micro, la caméra et le partage d’écran.
+
 ## 0.4.15 — 22 décembre 2026
 
 - **Sécurité.** La bibliothèque Matrix passe en 0.20.1, qui corrige six failles du chiffrement et de la vérification des sessions, dont des messages qui pouvaient partir en clair dans un salon chiffré tout juste créé. Mettez à jour.
