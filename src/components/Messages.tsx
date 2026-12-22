@@ -6,6 +6,7 @@ import { captionOf } from "../lib/attachments";
 import { jumboEmoji } from "../lib/emoji";
 import {
   formatCoordinates,
+  formatUncertainty,
   formatDay,
   formatRelative,
   frenchList,
@@ -189,7 +190,7 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
  */
 function LocationCard({ location: { latitude, longitude, uncertainty } }: { location: SharedLocation }) {
   const coordinates = formatCoordinates(latitude, longitude);
-  const precision = uncertainty ? ` · à ${Math.round(uncertainty).toLocaleString("fr-FR")}{N}m près` : "";
+  const precision = formatUncertainty(uncertainty);
   return (
     <div className="attachment">
       <span className="attachment-type" aria-hidden="true">
@@ -199,7 +200,7 @@ function LocationCard({ location: { latitude, longitude, uncertainty } }: { loca
         <span className="attachment-name">Position partagée</span>
         <span className="attachment-meta">
           {coordinates}
-          {precision}
+          {precision && ` · ${precision}`}
         </span>
       </span>
       <button
