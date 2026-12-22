@@ -83,8 +83,11 @@ test("« Marquer comme non lu » sur un message : la ligne au-dessus de lui, pui
   await ligneAuDessus(page, texte);
   await expect(canaux(page).getByRole("button", { name: /^général,.*non lu/ })).toBeVisible();
 
-  // Quitté puis rouvert : la ligne au même endroit, et le canal redevient lu.
+  // Quitté : il reste non lu, à sa place dans la liste. Un accusé de lecture prévu avant la
+  // marque le relisait à ce moment-là, et la rangée sautait sous le clic suivant (#827).
   await ouvrir(page, "équipe-produit");
+  await expect(canaux(page).getByRole("button", { name: /^général,.*non lu/ })).toBeVisible();
+  // Rouvert : la ligne au même endroit, et le canal redevient lu.
   await ouvrir(page, "général");
   await ligneAuDessus(page, texte);
   await expect(canaux(page).getByRole("button", { name: /^général(,|$)/ })).not.toHaveAccessibleName(/non lu/);

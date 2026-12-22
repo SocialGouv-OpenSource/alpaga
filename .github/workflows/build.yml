@@ -131,6 +131,40 @@ jobs:
           Write-Host "Fabricant du MSI : $fabricant"
           if ($fabricant -ne $attendu) { throw "Fabricant du MSI : $fabricant, attendu : $attendu" }
 
+  # Le Mac de l'utilisateur ou ceux de GitHub, pour les binaires du Mac et la TUI du Mac (#860,
+  # outils/mac-local.sh) : comme « choix-mac » de checks.yml. Le Mac écrit toutes les 2 min dans
+  # la variable MAC_LOCAL l'heure et ses machines libres. S'il l'a fait il y a moins de 5 min :
+  # aarch64 et la TUI y vont s'il a une machine libre, x86_64 s'il en a deux ; sinon, GitHub.
+  # Seulement sur un tag, et à la demande sur main (sa garde les admet). Pas la nuit : le
+  # lancement du lundi et du jeudi garde au chaud le cache de GitHub, qui sert quand le Mac est
+  # absent. La signature et la notarisation (« macos ») restent chez GitHub.
+  choix-mac:
+    name: Mac de l'utilisateur ou de GitHub
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    outputs:
+      libres: ${{ steps.choix.outputs.libres }}
+    steps:
+      - name: Choisir
+        id: choix
+        env:
+          MAC_LOCAL: ${{ vars.MAC_LOCAL }}
+          EVENEMENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          case "$EVENEMENT:$REF" in
+            push:refs/tags/v* | workflow_dispatch:refs/tags/v* | workflow_dispatch:refs/heads/main) admis=oui ;;
+            *) admis=non ;;
+          esac
+          read -r heure libres <<< "${MAC_LOCAL:-0 0}"
+          [[ "$heure" =~ ^[0-9]+$ ]] || heure=0
+          [[ "$libres" =~ ^[0-9]+$ ]] || libres=0
+          age=$(( $(date +%s) - heure ))
+          if [ "$admis" != oui ] || [ "$age" -lt 0 ] || [ "$age" -ge 300 ]; then libres=0; fi
+          echo "Signal du Mac : « ${MAC_LOCAL:-absent} », il y a ${age} s ; $EVENEMENT sur $REF → $libres machine(s) libre(s) prise(s) en compte" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "libres=$libres" >> "$GITHUB_OUTPUT"
+
   # Le moteur du Mac, une architecture par job, en parallèle (#690) : le build universel en série
   # prenait 46 à 50 minutes (25 min pour aarch64, 21 pour x86_64, dont 7 de dépendances chacun et
   # un lien LTO d'une quinzaine de minutes). « macos » assemble ensuite les deux binaires. Le cache
@@ -141,12 +175,16 @@ jobs:
   # avec le cache. Ce serait plus de 10 min de plus à chaque version.
   macos-binaire:
     name: macos-binaire (${{ matrix.cible }})
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' || github.event_name == 'schedule' }}
+    needs: choix-mac
+    if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' || github.event_name == 'schedule') }}
     strategy:
       fail-fast: true
       matrix:
         cible: [aarch64-apple-darwin, x86_64-apple-darwin]
-    runs-on: macos-latest
+    # Le Mac de l'utilisateur (« choix-mac ») : aarch64 dès une machine libre, x86_64 à deux.
+    runs-on: >-
+      ${{ fromJSON(needs.choix-mac.outputs.libres || '0') >= (matrix.cible == 'aarch64-apple-darwin' && 1 || 2)
+      && fromJSON('["self-hosted","alpaga-mac"]') || 'macos-latest' }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 90
@@ -165,11 +203,27 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.cible }}
 
+      # Chez GitHub, le cache de Rust de main. Sur le Mac de l'utilisateur, un dossier de
+      # compilation qui reste d'un job à l'autre, par cible.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: src-tauri -> target
           key: ${{ matrix.cible }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Dossier de compilation
+        env:
+          CIBLE: ${{ matrix.cible }}
+          ENVIRONNEMENT: ${{ runner.environment }}
+        run: |
+          if [ "$ENVIRONNEMENT" = self-hosted ]; then
+            dossier="/Users/$(id -un)/cibles/app-$CIBLE"
+            echo "CARGO_TARGET_DIR=$dossier" >> "$GITHUB_ENV"
+          else
+            dossier="$PWD/src-tauri/target"
+          fi
+          echo "BINAIRE=$dossier/$CIBLE/release/alpaga" >> "$GITHUB_ENV"
 
       - run: npm ci
 
@@ -182,7 +236,7 @@ jobs:
           name: binaire-mac-${{ matrix.cible }}
           if-no-files-found: error
           retention-days: 1
-          path: src-tauri/target/${{ matrix.cible }}/release/alpaga
+          path: ${{ env.BINAIRE }}
 
   macos:
     if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' }}
@@ -838,7 +892,8 @@ jobs:
   # la compilation croisée avec LTO prenait une heure (0.4.12).
   tui:
     name: TUI (${{ matrix.nom }})
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'tui' || inputs.plateforme == 'toutes' }}
+    needs: choix-mac
+    if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'tui' || inputs.plateforme == 'toutes') }}
     strategy:
       fail-fast: false
       matrix:
@@ -849,7 +904,11 @@ jobs:
           - nom: alpaga-tui-macos-arm64
             machine: macos-26-intel
             cible: aarch64-apple-darwin
-    runs-on: ${{ matrix.machine }}
+    # La TUI du Mac sur le Mac de l'utilisateur s'il a une machine libre (« choix-mac ») : compilée
+    # sur place pour Apple Silicon, au lieu d'une heure en croisé sur un Mac Intel.
+    runs-on: >-
+      ${{ matrix.nom == 'alpaga-tui-macos-arm64' && fromJSON(needs.choix-mac.outputs.libres || '0') >= 1
+      && fromJSON('["self-hosted","alpaga-mac"]') || matrix.machine }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 75
@@ -867,10 +926,17 @@ jobs:
           targets: ${{ matrix.cible }}
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: tui -> target
           shared-key: tui-${{ matrix.cible }}
           save-if: false
+
+      - name: Dossier de compilation du Mac de l'utilisateur
+        if: runner.environment == 'self-hosted'
+        env:
+          CIBLE: ${{ matrix.cible }}
+        run: echo "CARGO_TARGET_DIR=/Users/$(id -un)/cibles/tui-$CIBLE" >> "$GITHUB_ENV"
 
       # Le trousseau du bureau (Secret Service) passe par D-Bus.
       - name: Bibliothèques du système
@@ -884,7 +950,7 @@ jobs:
         run: |
           cargo build --manifest-path tui/Cargo.toml --locked --release -p alpaga-tui --target "$CIBLE"
           mkdir -p sortie
-          cp "tui/target/$CIBLE/release/alpaga-tui" "sortie/$NOM"
+          cp "${CARGO_TARGET_DIR:-tui/target}/$CIBLE/release/alpaga-tui" "sortie/$NOM"
           file "sortie/$NOM"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -145,6 +145,17 @@ describe("commandes « / » (#742)", () => {
     expect(calls).toEqual([["setNotifyMode", ROOM, null]]);
   });
 
+  it("/visio pose dans le canal le lien d'une nouvelle salle Visio (#840)", async () => {
+    await type("/visio");
+    expect(names()).toEqual(["sendMessage"]);
+    expect(calls[0].slice(1, 3)).toEqual([ROOM, null]);
+    expect(calls[0][3]).toMatch(/^Visio\u00a0: rejoignez la salle https:\/\/visio\.numerique\.gouv\.fr\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
+    expect(getState().drafts[ROOM]).toBe("");
+    // Une autre salle à chaque fois.
+    await type("/visio");
+    expect(calls[1][3]).not.toBe(calls[0][3]);
+  });
+
   it("/header change la description, le nom reste", async () => {
     await type("/header Points du lundi");
     expect(calls).toEqual([["updateRoomSettings", ROOM, "général", "Points du lundi"]]);

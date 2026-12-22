@@ -43,10 +43,12 @@ export const startupProbeDone = (channels: number, messages: number) =>
   invoke<void>("startup_probe_done", { channels, messages });
 
 // Mise à jour de l’app de bureau (#10) : hors du moteur commun, la démo n’en a pas.
-export const updateCheck = (testVersions: boolean) =>
-  invoke<AvailableUpdate | null>("update_check", { testVersions });
+export const updateCheck = () => invoke<AvailableUpdate | null>("update_check");
 /** Mac et Linux : Alpaga redémarre et la promesse ne se résout jamais. Windows : l’installateur le ferme. */
 export const updateInstall = () => invoke<void>("update_install");
+// Ouvrir Alpaga à l’ouverture de session (#778) : ce que le système a enregistré.
+export const autostartEnabled = () => invoke<boolean>("autostart_enabled");
+export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
 export const onUpdateProgress = (handler: (progress: UpdateProgress) => void) =>
   listen<UpdateProgress>("update-progress", (e) => handler(e.payload));
 
@@ -107,6 +109,7 @@ export function createTauriBackend(): Backend {
     editMessage: (roomId, threadRoot, eventId, body, mentions) =>
       invoke("message_edit", { roomId, threadRoot, eventId, body, mentions: mentions ?? null }),
     redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
+    reportMessage: (roomId, eventId, reason) => invoke("report_message", { roomId, eventId, reason }),
     forwardMessage: (roomId, threadRoot, eventId, toRoomId) =>
       invoke("forward_message", { roomId, threadRoot, eventId, toRoomId }),
     pollVote: (roomId, threadRoot, pollId, answers) => invoke("poll_vote", { roomId, threadRoot, pollId, answers }),
