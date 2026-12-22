@@ -119,10 +119,8 @@
 .ia-facts dd {
   margin: 0;
 }
-.ia-exact summary {
-  cursor: pointer;
+.ia-exact > .btn-link {
   font-size: 13px;
-  color: var(--link);
 }
 .ia-exact pre {
   margin: 8px 0 0;

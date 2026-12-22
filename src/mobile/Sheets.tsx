@@ -3,11 +3,14 @@
 
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  IconAlert,
+  IconHistory,
   IconAt,
   IconBell,
   IconBellOff,
   IconBookmark,
   IconCheck,
+  IconClock,
   IconCopy,
   IconForward,
   IconDownload,
@@ -35,7 +38,12 @@ import { errorText, plural, quotePreview } from "../lib/format";
 import {
   askDelete,
   askForward,
+  askReminder,
+  askReport,
+  askVersions,
   canForward,
+  canReport,
+  canSeeVersions,
   canCreateChannels,
   canDelete,
   canEdit,
@@ -242,6 +250,22 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           label={saved ? "Retirer des enregistrés" : "Enregistrer"}
           onClick={() => toggleSaved(sheet.roomId, threadRoot, m)}
         />
+      )}
+      {/* La même fenêtre des heures qu’au bureau (#699) ; le rappel vaut pour ce téléphone. */}
+      {canAct && (
+        <Action icon={<IconClock size={20} />} label="Me le rappeler…" onClick={() => askReminder(sheet.roomId, threadRoot, m)} />
+      )}
+      {/* Les versions d’un message modifié (#965), comme « (modifié) » sur le message. */}
+      {canSeeVersions(m) && (
+        <Action
+          icon={<IconHistory size={20} />}
+          label="Historique des modifications"
+          onClick={() => askVersions(sheet.roomId, m)}
+        />
+      )}
+      {/* Signaler à la modération de Tchap (#825), comme sur ordinateur (#784). */}
+      {canReport(m) && (
+        <Action icon={<IconAlert size={20} />} label="Signaler…" onClick={() => askReport(sheet.roomId, m)} />
       )}
       {deletable && (
         <Action

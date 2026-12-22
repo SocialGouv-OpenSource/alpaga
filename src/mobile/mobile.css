@@ -883,6 +883,36 @@ html.mobile .dialog-wide {
 html.mobile .dialog-foot {
   flex-wrap: wrap;
 }
+/* La fenêtre suit la hauteur visible (--app-h), comme .m-sheet-backdrop : sur l’iPhone,
+   le clavier ne rétrécit que la zone visible et cachait le bas de la fenêtre (#701). */
+html.mobile .overlay {
+  bottom: auto;
+  height: var(--app-h, 100%);
+}
+/* Créer un sondage (#701) : « Créer le sondage » reste au-dessus du clavier, la liste
+   des réponses défile dessous ; « Ajouter une réponse » a la taille d’un doigt. */
+html.mobile .poll-form .dialog-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--raised);
+  padding-bottom: calc(12px + var(--sab)) !important;
+}
+html.keyboard .poll-form .dialog-foot {
+  padding-bottom: 12px !important;
+}
+html.mobile .poll-form-answers .btn-link {
+  min-height: 44px;
+}
+/* « Me le rappeler » (#699) : à 375 px, le champ de l’heure poussait « Programmer » hors de
+   l’écran. Le champ prend toute la largeur, le bouton passe dessous. */
+html.mobile .remind-custom {
+  flex-wrap: wrap;
+}
+html.mobile .remind-custom .field {
+  flex-basis: 100%;
+  min-width: 0;
+}
 /* À propos d’Alpaga : plein écran lui aussi, contenu centré. */
 html.mobile .dialog.about {
   width: 100%;
@@ -1430,6 +1460,22 @@ html.mobile .emoji-group {
 html.mobile .emoji-search input {
   align-self: stretch;
 }
+/* Couleur de peau (#792) au doigt : le bouton de la recherche se touche sur 44 × 44 px,
+   fond de 28 px comme avant, sans grandir la ligne ; les six teintes font 44 px. */
+html.mobile .emoji-tone-toggle {
+  width: 44px;
+  height: 44px;
+  margin: -8px -14px -8px -8px;
+  padding: 8px;
+  border-radius: 14px;
+  background-clip: content-box;
+}
+html.mobile .emoji-tone {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  font-size: 22px;
+}
 
 /* Moins de barres (#270) : les pages des onglets n’ont plus de bandeau en haut. Leur
    titre, plus grand, est posé sur le fond de la page, et seule reste la barre des
@@ -1482,4 +1528,23 @@ html.mobile .attachment .icon-btn {
 html.mobile .attachment {
   padding-right: 2px;
   gap: 8px;
+}
+
+/* Taille du texte du système (#953) : sur iPhone, textsize.ts fait suivre à tout le texte le
+   réglage Dynamic Type, jusqu'à 200 %. Ce qui est dessiné dans une case de taille fixe garde
+   sa taille, comme dans les apps d'iOS : initiales des avatars, avatars de lecture, « Aa »
+   de la zone de saisie, emojis des réactions proposées et du sélecteur, et la barre
+   d'onglets, qu'iOS ne grossit pas non plus. */
+html.mobile :is(.avatar, .m-team-avatar, .room-image, .readers, .fmt-toggle, .m-tabbar, .m-sheet-reactions, .emoji-cell, .emoji-groups, .emoji-tone) {
+  -webkit-text-size-adjust: 100%;
+}
+/* Les champs à hauteur fixe grandissent avec leur texte au lieu de le rogner. */
+html.mobile .m-jump {
+  height: auto;
+  min-height: 40px;
+  padding-block: 8px;
+}
+/* Grand texte : les trois thèmes d'« Apparence », côte à côte, sortaient de l'écran. */
+html.mobile[data-text-scale="large"] .theme-options {
+  grid-template-columns: 1fr;
 }

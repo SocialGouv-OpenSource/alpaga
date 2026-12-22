@@ -1,0 +1,185 @@
+# Carte du code, pour la maintenance
+
+Ce document sert à corriger un bug sans connaître tout le code : où chercher, ce qui est sensible, quel essai lancer, et les pièges déjà rencontrés. Il complète [`architecture.md`](architecture.md), qui explique comment l’app est construite, et [`securite.md`](securite.md).
+
+Quand un fichier ou un essai change de nom, corrigez cette carte dans la même PR.
+
+## Trouver le bon fichier
+
+Alpaga a deux moitiés : le **moteur**, en Rust (`src-tauri/src/`), qui parle à Tchap, et l’**interface**, en React (`src/`), qui affiche. L’interface n’appelle jamais Tchap : elle passe par les commandes du moteur.
+
+Pour un bug, partez de ce que la personne voit :
+
+| Ce qui ne va pas | Où regarder d’abord |
+| --- | --- |
+| Un texte, un bouton, une fenêtre, le focus au clavier | `src/components/` : `Navigation.tsx` (liste des canaux), `Main.tsx` (en-tête et canal), `Messages.tsx`, `Composer.tsx` (zone de saisie), `RightPanel.tsx` (fil, recherche, mentions), `Dialogs.tsx` (toutes les fenêtres) |
+| Le même défaut sur téléphone seulement | `src/mobile/` : `Home.tsx`, `ChannelScreen.tsx`, `Sheets.tsx` (feuilles du bas), `nav.ts` |
+| Un état faux à l’écran (non-lu, brouillon, canal ouvert) alors que le serveur a raison | `src/lib/store.ts`, le seul magasin d’état de la page |
+| Une donnée fausse dès qu’elle arrive du moteur | le module du moteur qui la produit (tableau plus bas), et `model.rs`, qui la décrit |
+| Ça marche en démo (`npm run dev`) mais pas dans l’app, ou l’inverse | `src/lib/tauri.ts` (vrai moteur) contre `src/lib/demo.ts` (moteur de démonstration) : les deux servent le même contrat, `Backend`, dans `src/lib/types.ts` |
+| Un message d’erreur du serveur | le journal de l’app, lignes « requête en erreur » et « requête refusée » (`journal_requetes.rs`), puis le module qui fait la requête |
+
+### Le moteur (`src-tauri/src/`)
+
+| Module | Rôle |
+| --- | --- |
+| `lib.rs` | Démarrage de l’app, greffons Tauri, fenêtre, et presque toutes les commandes (`#[tauri::command]`), qui délèguent à `MatrixService` |
+| `matrix.rs` | `MatrixService`, le cœur : connexion, session, synchronisation, liste des salons, conversations, envoi, membres, compte, vérification. Le plus gros fichier : cherchez-y par nom de fonction |
+| `model.rs` | Les données envoyées à la page (leur pendant TypeScript : `src/lib/types.ts`) |
+| `storage.rs` | La session dans le trousseau du système |
+| `notifications.rs`, `toast.rs`, `icons.rs` | Bannières, pastille de l’icône, icône de la barre des menus |
+| `sound.rs` | Linux : le son choisi pour les bannières, gardé dans les réglages ; la page joue le son (`lib/notifySound.ts`), sauf si le bureau supprime la bannière. Mac et Windows gardent le son du système |
+| `updates.rs` | Mise à jour automatique de l’app de bureau |
+| `media.rs` | Protocole `alpaga-media://` : avatars et images servis à la page |
+| `logs.rs`, `journal_requetes.rs` | Journal du bureau dans un fichier ; une ligne par requête en erreur |
+| `open_files.rs` | Mac et Linux : la limite des fichiers ouverts, relevée au lancement |
+| `navigation.rs`, `browser.rs` | La fenêtre ne quitte jamais l’app ; les liens s’ouvrent dans le navigateur du système |
+| `capture.rs` | Micro, caméra et partage d’écran refusés à toute page de la fenêtre (#875) ; le micro accordé une fois après un clic de l’agent, pour un message vocal (#964) |
+| `sections.rs` | Sections personnelles de la barre latérale, au format d’Element |
+| `texte.rs` | Caractères invisibles, une seule liste pour le moteur et la page |
+| `app_menu.rs` | Mac : la barre des menus |
+| `app_group.rs`, `appearance.rs`, `backup.rs`, `refresh.rs`, `share.rs` | iPhone seulement |
+| `moteur.rs` | Le moteur sans Tauri, pour la version terminal (`tui/`) |
+
+Dans `matrix/`, un module par domaine :
+
+| Module | Rôle |
+| --- | --- |
+| `sso.rs`, `host.rs`, `http.rs` | Retour du navigateur à la connexion ; ce que le moteur demande à l’app ; client HTTP |
+| `sending.rs`, `wake.rs` | Reprise après une coupure, une veille ou un changement de réseau |
+| `receipts.rs` | Accusés de lecture et mentions non lues |
+| `room_rows.rs`, `access_rules.rs` | Liste des salons sans tout recalculer ; règles d’accès Tchap (étiquette EXT) |
+| `compose.rs`, `edits.rs`, `uploads.rs` | Contenu des messages envoyés ; modifier et supprimer ; fichiers joints |
+| `history.rs` | Historique des modifications d’un message, lu sur le serveur |
+| `photos.rs`, `videos.rs` | Photos et vidéos envoyées sans leur position ni leurs métadonnées |
+| `antivirus.rs` | Pièces jointes reçues : jamais téléchargées avant le feu vert de l’antivirus de Tchap |
+| `opengraph.rs`, `previews.rs` | Aperçus de liens : lecture de la page par l’expéditeur ; aperçus joints aux messages |
+| `threads.rs`, `mentions.rs`, `reminders.rs`, `saved.rs`, `drafts.rs` | « Mes fils », mentions récentes, rappels, messages enregistrés, brouillons |
+| `search.rs` | Recherche : index local chiffré |
+| `room_mentions.rs`, `pushers.rs` | Ignorer @room dans un canal ; diagnostic du push |
+| `startup.rs` | Mesures du démarrage et de la mémoire, dans le journal |
+
+### L’interface (`src/`)
+
+- `App.tsx` choisit l’écran d’après l’état de la session ; `main.tsx` choisit bureau ou téléphone.
+- `lib/store.ts` : l’état et toutes les actions. Les composants le lisent avec `useStore()` et n’appellent jamais le moteur eux-mêmes.
+- `lib/types.ts` : le contrat `Backend`. `lib/tauri.ts` l’appelle par `invoke` ; `lib/demo.ts` le simule.
+- `lib/markdown.tsx` : mise en forme des messages, sans jamais injecter de HTML reçu.
+- `lib/highlight.ts` : coloration des blocs de code (highlight.js, chargé à part). Sa sortie est relue en texte et en classes `hljs-…`, jamais injectée.
+- Le reste de `lib/` : de petites fonctions pures, chacune avec son fichier d’essais à côté (`x.ts`, `x.test.ts`).
+
+### Ajouter ou changer une commande
+
+Une commande touche toujours six endroits : la méthode de `MatrixService`, la fonction `#[tauri::command]`, la liste `generate_handler!` de `lib.rs`, puis `types.ts`, `tauri.ts` et `demo.ts`. En oublier un donne une erreur de compilation, sauf `generate_handler!` : la commande n’existe alors pas, et l’erreur n’apparaît qu’à l’appel. Le détail est dans [`architecture.md`](architecture.md#ajouter-une-commande).
+
+## Les flux principaux
+
+| Flux | Chemin dans le code |
+| --- | --- |
+| **Connexion** | `Welcome.tsx` → `login` (`store.ts`) → `MatrixService::login` (`matrix.rs`) ouvre le navigateur sur le SSO de Tchap → le lien de retour `fr.gouv.social.alpaga://sso` arrive dans `lib.rs` (`on_open_url`) → `matrix/sso.rs` → la session est rangée par `storage.rs` |
+| **Relance** | `lib.rs` appelle `MatrixService::restore` : la session est relue dans le trousseau, la base locale chiffrée rouverte, puis `MatrixService::start` lance les tâches de fond |
+| **Synchronisation** | `SyncService` du SDK (sliding sync) → `rooms_task` recalcule la liste (`build_rooms_update`, `room_rows.rs`) → événement `rooms` → `onRooms` dans `store.ts` |
+| **Conversation** | `openChannel` (`store.ts`) → `timeline_open` → le moteur traduit la `Timeline` du SDK en messages → événement `timeline` |
+| **Envoi** | `Composer.tsx` → `send` (`store.ts`) : commandes « / » (`lib/commands.ts`), fichiers joints, puis `send_message` → `compose.rs` → file d’envoi du SDK |
+| **Lecture** | `markReadSoon` (`store.ts`) → `mark_read` → `receipts.rs` choisit l’événement de l’accusé |
+| **Chiffrement et vérification** | Tout est dans le SDK. Le moteur ne fait que le piloter : `recover` (clé de récupération), `verification_*` (comparaison d’emojis, `lib/sas.ts`), `recovery_task`, `verification_task` |
+| **Notifications** | Le SDK évalue chaque événement avec les règles du compte (`register_notification_handler`, `matrix.rs`) → `notifications.rs` décide d’afficher une bannière et calcule la pastille |
+| **Mise à jour automatique** | `startUpdateChecks` (`store.ts`), par le contrat `Backend` → `update_check` (`updates.rs`) lit le `latest.json` de la dernière version → `update_install` vérifie la signature, installe et relance |
+
+## Les zones sensibles
+
+Une erreur à ces endroits déconnecte les agents, perd des données ou expose des secrets. Le ticket #820 en fait une liste lue par la CI, pour que la PR de version signale d’elle-même ce qui y a changé.
+
+| Zone | Fichiers | Pourquoi c’est sensible |
+| --- | --- | --- |
+| Connexion et SSO | `matrix/sso.rs`, `matrix/host.rs`, `matrix/http.rs`, `navigation.rs`, `login` et `logout` dans `matrix.rs`, `Welcome.tsx`, `lib/servers.ts` | Un lien de retour mal vérifié donnerait une session à un tiers ; une erreur empêche tout le monde de se connecter |
+| Session et trousseau | `storage.rs`, `restore` et `session_watch_task` dans `matrix.rs`, `SessionCipher.kt` (Android) | Le jeton d’accès ne doit jamais sortir du trousseau, ni aller dans un journal ou vers la page |
+| Chiffrement et clés | `recover`, `verification_*` dans `matrix.rs`, `lib/sas.ts`, les versions de `matrix-sdk`, `vodozemac`, `ruma` dans `Cargo.lock` | Une régression rend les messages illisibles, parfois sans retour possible |
+| Stockage local | la base du SDK et sa phrase de passe (`matrix.rs`), `matrix/saved.rs`, `matrix/search.rs`, `matrix/drafts.rs`, `backup.rs` | Tout ce qui est écrit sur le disque est chiffré ; un changement de format doit relire l’ancien, ou l’abandonner proprement |
+| Mise à jour automatique | `updates.rs`, `tauri.conf.json` (clé publique, adresses), `outils/preparer-mise-a-jour.sh`, `build.yml`, `version.yml` | Une mise à jour cassée ne se répare pas par une mise à jour : il faut que chaque agent réinstalle |
+| Droits de la page | `tauri.conf.json` (CSP), `src-tauri/capabilities/` | La page n’a le droit d’appeler que le moteur ; l’élargir ouvre l’app à ce qu’un message peut contenir |
+| Contenu reçu | `lib/markdown.tsx`, `matrix/antivirus.rs`, `matrix/previews.rs`, `media.rs` | Ce contenu vient d’autres comptes, peut-être malveillants |
+
+Une PR qui touche une de ces zones le dit dans sa description, et se fait relire avant fusion.
+
+## Essayer
+
+Tout se lance depuis la racine du dépôt. `npm run verifier` joue l’ensemble, comme la CI ; `outils/verifier.sh moteur`, `interface`, `chromium` ou `webkit` n’en jouent qu’une partie.
+
+| Quoi | Commande |
+| --- | --- |
+| Un essai du moteur | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib nom_de_l_essai` |
+| Tous les essais du moteur | la même, sans nom (environ 30 s une fois compilé ; la première compilation prend une dizaine de minutes) |
+| Le moteur tel qu’il est livré | `cargo check --manifest-path src-tauri/Cargo.toml --locked --lib` : du code n’est pas compilé dans les essais (`cfg(not(test))`) |
+| Un essai de l’interface | `npx vitest run src/lib/fichier.test.ts` |
+| Tous les essais de l’interface | `npm test` |
+| Un essai de navigateur | `npm run build`, puis `npx playwright test e2e/bureau/fichier.spec.ts --project=bureau-chromium` |
+| Contre un vrai serveur Matrix | `outils/synapse-essai.sh demarrer`, puis les essais `reel_*` (voir `matrix/reel_tests.rs`) |
+
+Les essais de navigateur portent sur le build (`dist/`) : après un changement de l’interface, relancez `npm run build`. Les projets sont `bureau-chromium`, `bureau-webkit`, `android-chromium` et `iphone-webkit` ; `e2e/commun/` tourne dans les quatre.
+
+Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’essai dans `matrix/session_tests.rs`), sans réseau. Ceux de l’interface et des navigateurs tournent sur le moteur de démonstration.
+
+### Les essais, zone par zone
+
+| Zone | Moteur (`src-tauri/src/matrix/`) | Interface (`src/lib/`) | Navigateurs (`e2e/`) |
+| --- | --- | --- | --- |
+| Connexion, session, relance | `session_tests.rs`, `key_recovery_tests.rs` | `store-session.test.ts` | `commun/connexion.spec.ts` |
+| Vérification de la session | `reel_tests.rs` (contre un vrai serveur) |  | `commun/verification.spec.ts` (démo ouverte avec `?session-a-verifier`) |
+| Liste des salons, non-lus | `rooms_tests.rs`, `unread_tests.rs`, `notify_tests.rs` | `sections.test.ts`, `unread.test.ts`, `store.unread.test.ts` | `bureau/liste-non-lus.spec.ts`, `bureau/pastille.spec.ts` |
+| Messages, fils, lecture | `messages_tests.rs`, `threads_tests.rs`, `receipts_tests.rs`, `state_messages_tests.rs`, et les essais de `history.rs` | `rows.test.ts`, `readmarker.test.ts`, `store.threads.test.ts` | `bureau/parcours.spec.ts`, `bureau/repere-nouveaux.spec.ts`, `bureau/date-collee.spec.ts`, `commun/historique.spec.ts` |
+| Envoi, zone de saisie | `messages_tests.rs`, `drafts_tests.rs` | `commands.test.ts`, `store.commands.test.ts`, `mentions.test.ts`, `drafts.test.ts` | `bureau/commandes.spec.ts`, `commun/brouillons.spec.ts`, `commun/emoji.spec.ts` |
+| Pièces jointes | `files_tests.rs`, et les essais de `antivirus.rs`, `photos.rs`, `videos.rs` | `attachments.test.ts`, `store-uploads.test.ts` | `commun/pieces-jointes.spec.ts`, `commun/fichiers-refuses.spec.ts` |
+| Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
+| Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
+| Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
+| Notifications | `alerts_tests.rs`, `notify_tests.rs`, `room_mention_tests.rs` | | `bureau/notifications-canal.spec.ts` |
+| Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
+| Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
+| Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
+| Mise à jour automatique | les essais de `updates.rs` | `store.update.test.ts` (moteur simulé) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`, ou `?paquet-deb`) |
+| Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs` | `markdown.test.ts`, `highlight.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts`, `bureau/coloration-code.spec.ts` |
+| Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
+| Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |
+| Typographie des textes | `typographie_tests.rs` | `typographie.test.ts` | |
+| Contraste renforcé du système | | | `bureau/contraste-renforce.spec.ts` |
+
+Le faux serveur ne chiffre pas. Le chiffrement de bout en bout et la vérification entre appareils sont essayés contre un vrai serveur (essais `reel_*`), et leurs écrans dans les navigateurs, où l’autre appareil est simulé par la démo (#890). Le même job joue la mise à jour d’une version à la suivante (#910) : le moteur de la version précédente écrit un profil (`profil_precedent_ecrit`), celui de la version candidate le rouvre (`profil_precedent_relu`). Le SSO de Tchap n’a aucun essai automatique. La recette ([`recette.md`](recette.md)) vérifie le tout à la main, avec deux comptes, avant chaque version.
+
+## Les pièges déjà rencontrés
+
+Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
+
+**Dans le moteur**
+
+- **Les tâches de fond démarrent avant que la session soit rangée.** `MatrixService::start` lance ses tâches, puis range la session dans `active`. Une tâche qui lit `self.active` tout de suite peut le trouver vide, surtout à la relance, où la liste des salons arrive de la base locale sans attendre le réseau. Elle doit attendre la session, et dire dans le journal si elle renonce : jamais de `return` muet (#733, #830).
+- **Une donnée du compte se lit sur le serveur avant d’être réécrite.** Les listes du compte (`m.ignored_user_list`, règles de notification, messages enregistrés) partent en entier à chaque changement. La base locale n’est pas fiable pour cela : le SDK n’y range pas une liste qu’il ne sait pas lire en entier, et la base dit alors « vide ». Lire sur le serveur, renvoyer le JSON tel quel avec ses champs inconnus, et traiter « illisible » comme une erreur, jamais comme une liste vide (#814).
+- **Lire, modifier, envoyer : un changement à la fois.** Deux changements qui se chevauchent repartent de la même liste, et le second efface le premier. Un verrou autour des trois étapes, comme `rule_changes` pour les règles de notification (#814).
+- **Un 404 n’est pas toujours une absence.** Le pare-feu de Tchap répond aussi 404, ou 500, avec une page HTML. Seule une erreur Matrix `M_NOT_FOUND` veut dire « ça n’existe pas » ; le reste est un échec, à ne pas garder en mémoire comme un fait (#735, #830).
+- **Le code sous `cfg(not(test))` n’est pas compilé par les essais.** La remontée de l’index, la sortie de veille et quelques greffons ne se vérifient que par `cargo check`, ou par clippy dans la file de fusion.
+- **Le serveur refuse de reculer la position lue.** Un accusé de lecture ou `m.fully_read` ne revient pas en arrière. « Non lu à partir d’ici » passe donc par la marque du salon (`m.marked_unread`), et l’endroit où reprendre reste sur l’appareil (#741).
+
+**Dans l’interface**
+
+- **Un accusé de lecture programmé peut annuler un « non lu ».** `markReadSoon` attend 800 ms avant d’envoyer. Ce qui protège un canal marqué non lu doit être revérifié quand l’accusé part, pas seulement quand il est programmé (#768).
+- **Au téléphone, le texte grossit.** Sur iPhone, `src/mobile/textsize.ts` fait suivre à tout le texte la taille choisie dans les Réglages (Dynamic Type), jusqu’à 200 % (#953). Une case de taille fixe qui contient du texte doit grandir avec lui, ou le garder à sa taille dans `mobile.css`. Essai : `telephone/texte-grossi.spec.ts`.
+- **Une réponse tardive ne doit pas fermer la mauvaise fenêtre.** Après un `await`, vérifier que la fenêtre ouverte est encore celle de l’action, avant de la fermer (#822).
+- **Les textes suivent la typographie française.** Une espace insécable devant « : ; ? ! » et dans les guillemets. `typographie.test.ts` et `typographie_tests.rs` refusent le reste : lancez-les après tout changement de texte.
+- **Le jour collé en haut de la conversation peut cacher le focus.** Chromium s’arrête sous lui grâce à `scroll-padding-top`, WebKit l’ignore quand le focus fait défiler : `uncover` dans `messagelist.ts` rattrape (#954).
+- **Démo et moteur doivent rester d’accord.** Une méthode ajoutée à `Backend` sans son pendant dans `demo.ts` casse la démo, donc tous les essais de navigateur.
+- **Pas de nouveau `.css` sans raison.** Une PR qui touche un `.css` fait aussi tourner WebKit, et change souvent les captures de référence, à refaire depuis les artefacts `captures-linux-*` de la CI.
+
+**Dans les essais**
+
+- **Attendre un fait, pas une durée.** Un essai qui attend « 2 secondes » échoue sur une machine chargée. Attendre l’événement (`until_emitted`, `rooms_when`), avec la patience commune (`PATIENCE`).
+- **Les animations faussent les gestes.** Au téléphone, un appui long ou un clic lancé pendant qu’un écran glisse tombe à côté. Attendre que l’écran soit en place avant le geste (#727, #796).
+- **Sur une machine saturée, un tap devient un appui long.** Le navigateur lève le doigt en retard : à partir de 450 ms, l’app ouvre la feuille de l’appui long, à raison. L’essai s’arrête alors sur « Le tap a duré … ms » (`tapBref`, `e2e/outils.ts`). L’app n’est pas en cause : relancer avec moins de processus (`--workers`), sans délai de plus (#889).
+- **Le SDK relance de lui-même les erreurs 5xx.** Un faux serveur qui répond 500 fait durer l’essai, et sa seconde réponse peut masquer ce qu’on voulait essayer. Pour simuler un échec sans relance, répondre 4xx.
+- **Un essai qui passe seul peut échouer dans la suite entière.** La machine est plus chargée, et les ordres changent. Avant de pousser un changement du moteur, lancer toute la suite, deux fois.
+
+## Avant d’ouvrir la PR
+
+1. Les essais de la zone touchée, puis `npm run verifier`.
+2. Pour le moteur : `cargo fmt`, et `cargo check` si du code hors essais a changé.
+3. La description dit ce qui a été vérifié, et ce qui ne l’a pas été.
+4. Zone sensible touchée : le dire, et demander une relecture.

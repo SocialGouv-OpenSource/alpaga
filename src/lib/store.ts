@@ -5,12 +5,22 @@ import { takeCameraPhotos } from "../mobile/camera";
 import { IS_MOBILE } from "../mobile/platform";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
-import { parseCommand, SHRUG, unknownCommand } from "./commands";
+import { parseCommand, parseDay, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
 import { chargerIa, oublierResumes } from "./ia";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
+import {
+  checkPlayable,
+  forgetChosenSound,
+  MAX_SOUND_BYTES,
+  playBlob,
+  playCue,
+  soundBlob,
+  soundName,
+  stopSound,
+} from "./notifySound";
 import {
   isExternalUser,
   isPermalinkTo,
@@ -20,7 +30,18 @@ import {
   roomPermalink,
   type Permalink,
 } from "./permalinks";
-import { createTauriBackend, onUpdateProgress, updateCheck, updateInstall } from "./tauri";
+import { newVisioUrl } from "./suite";
+import {
+  autostartEnabled,
+  createTauriBackend,
+  onUpdateProgress,
+  setAutostart,
+  startupProbe,
+  startupProbeDone,
+  updateCheck,
+  updateInstall,
+  updateMode,
+} from "./tauri";
 import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploads";
 import type {
   Account,
@@ -33,6 +54,7 @@ import type {
   MemberRole,
   Members,
   Message,
+  MessageVersion,
   NewChannel,
   NewPoll,
   NotificationPrefs,
@@ -53,11 +75,13 @@ import type {
   Section,
   SendOutcome,
   SessionState,
+  SoundCue,
   SyncResuming,
   Team,
   ThreadInfo,
   TimelineFocus,
   TimelineUpdate,
+  UpdateMode,
   VerificationUpdate,
 } from "./types";
 import { trimTimelines, visitedFirst } from "./timelines";
@@ -76,7 +100,9 @@ export type Rhs =
   | { kind: "reminders" }
   | { kind: "members"; scope: "channel" | "team" }
   /** Fichiers d’un canal (#671). */
-  | { kind: "files"; roomId: string };
+  | { kind: "files"; roomId: string }
+  /** Messages épinglés d’un canal (#780). */
+  | { kind: "pins"; roomId: string };
 /** Période d’une recherche, comptée depuis maintenant. */
 export type SearchDate = "all" | "today" | "week" | "month" | "year";
 
@@ -143,8 +169,14 @@ export type Modal =
   | "welcome"
   /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
   | "forward-message"
+  /** Signaler le message `reporting` à la modération (#784) : motif et confirmation. */
+  | "report-message"
+  /** Les versions du message `versionsOf` (#965), ouvertes par « (modifié) ». */
+  | "message-versions"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
+  /** Ignorer la personne `ignoring` : confirmation (#783). */
+  | "ignore-person"
   /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
   | "mark-all-read"
   /** Photos ou vidéos que le moteur n’a pas pu nettoyer de leur position : les envoyer quand même ? (#450) */
@@ -157,6 +189,8 @@ export type Modal =
   | "ia-preview"
   /** « Me le rappeler » (#661) : l’heure du rappel du message `remindTarget`. */
   | "remind"
+  /** Aller à une date (#968) : le jour, dans le canal `modalRoom`. */
+  | "go-to-date"
   /** « Ne pas déranger » (#645) : la durée. */
   | "do-not-disturb"
   /** Image en grand : l’image du message `viewing`. */
@@ -205,6 +239,26 @@ export interface Forwarding {
   body: string;
   /** Pièce jointe d’un canal chiffré : sa clé part avec elle, seulement vers un canal chiffré. */
   encryptedFile: boolean;
+}
+
+/** Le message de la fenêtre « Signaler » (#784). */
+export interface Reporting {
+  roomId: string;
+  eventId: string;
+  sender: string;
+  senderName: string;
+  senderAvatar: string | null;
+  ts: number;
+  body: string;
+  /** Canal chiffré : la modération ne peut pas lire le message, seulement le motif. */
+  encrypted: boolean;
+}
+
+/** Le message de la fenêtre « Historique des modifications » (#965). */
+export interface VersionsOf {
+  roomId: string;
+  eventId: string;
+  senderName: string;
 }
 
 export interface Deleting {
@@ -291,7 +345,13 @@ export interface State {
   /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
   replying: Record<string, Replying>;
   deleting: Deleting | null;
+  /** Personnes ignorées par le compte (#783) : leurs identifiants. Lue à l’ouverture d’une fiche ou de « Mon compte ». */
+  ignoredUsers: string[];
+  /** La personne de la confirmation « Ignorer » (fenêtre `ignore-person`). */
+  ignoring: { userId: string; name: string } | null;
   forwarding: Forwarding | null;
+  reporting: Reporting | null;
+  versionsOf: VersionsOf | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
@@ -368,10 +428,20 @@ export interface State {
   /** « Regrouper les non-lus en tête » (#649) : une section « Non lus » sous les Favoris. */
   unreadFirst: boolean;
   /**
-   * Canal ouvert alors qu’il était non lu (#649) : il reste dans « Non lus » jusqu’à ce qu’on en
-   * ouvre un autre, pour que sa ligne ne saute pas pendant qu’on le lit.
+   * « Densité des messages » (#793), comme « Compact » dans Mattermost : une ligne par message,
+   * l'heure dans la marge à la place de l'avatar. Bureau seulement.
    */
-  unreadKept: string | null;
+  compact: boolean;
+  /** « Noms en couleur » (#1008), comme dans Element : le nom de l'auteur à la teinte de son avatar. */
+  nameColors: boolean;
+  /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
+  sectionSort: Record<string, SectionSort>;
+  /**
+   * Places gelées dans la liste (#649, #857), comme dans Mattermost : dans « Non lus » (vrai, ou
+   * « mention » pour y garder aussi son rang parmi les mentionnés) ou dans sa section (faux). Le canal ouvert, et ceux marqués lus ou non lus depuis un menu, y
+   * restent jusqu’à ce qu’on ouvre un autre canal : une ligne ne saute pas sous le pointeur.
+   */
+  unreadHeld: Record<string, HeldPlace>;
   /**
    * « Signaler quand j’écris » (#605) : la zone de saisie envoie `m.typing`, comme Tchap.
    * Coupé, rien ne part ; qui écrit chez les autres s’affiche toujours.
@@ -383,15 +453,12 @@ export interface State {
   removedPreviews: Record<string, PagePreview>;
   /** Fils lus ici (racine → heure) : leur pastille s’efface sans attendre la liste suivante du serveur. */
   threadsRead: Record<string, number>;
-  /**
-   * « Recevoir les versions de test » (#10) : les pré-versions sont proposées aussi. Activé par
-   * défaut tant qu’aucune version n’est publiée aux agents.
-   */
-  testVersions: boolean;
   /** Mise à jour de l’app de bureau (#10). */
   update: UpdateStatus;
   /** Version dont l’avis a été fermé (« Plus tard ») : il revient au prochain lancement. */
   updateDismissed: string | null;
+  /** Cette installation se met-elle à jour seule (#918) ? « À propos » le dit quand ce n’est pas le cas. */
+  updateMode: UpdateMode;
 }
 
 /** Où en est la mise à jour de l’app de bureau (#10). */
@@ -417,8 +484,10 @@ const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
+const COMPACT_KEY = "alpaga.densiteCompacte";
+const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
+const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
-const TEST_VERSIONS_KEY = "alpaga.testVersions";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -479,6 +548,7 @@ export function previewSrc(eventId: string, index: number): string | undefined {
 export const mediaScan = (eventId: string) => backend.mediaScan(eventId);
 /** Image entière d’un message, pour la copier. */
 export const mediaImage = (eventId: string) => backend.mediaImage(eventId);
+export const mediaPlay = (eventId: string) => backend.mediaPlay(eventId);
 /** Téléphone : copie à partager, et feuille de partage d’iOS (#336, `mobile/keep.tsx`). */
 export const mediaExport = (eventId: string) => backend.mediaExport(eventId);
 export const mediaShare = (eventId: string) => backend.mediaShare(eventId);
@@ -507,6 +577,28 @@ export async function revealAttachment(eventId: string): Promise<void> {
 export function openViewer(message: Message) {
   if (!message.eventId || !message.attachment) return;
   setState({ viewing: { message, attachment: message.attachment }, modal: "viewer", modalRoom: null });
+}
+
+/**
+ * Image en grand (#781) : les images du fil ou du canal où est celle-ci, de la plus ancienne
+ * à la plus récente, parmi les messages chargés. Vide si elle n’y est plus.
+ */
+export function viewerImages(s: State, eventId: string): Message[] {
+  for (const timeline of Object.values(s.timelines)) {
+    const images = timeline.items.filter((m) => m.kind === "image" && m.attachment && m.eventId);
+    if (images.some((m) => m.eventId === eventId)) return images;
+  }
+  return [];
+}
+
+/** ← et → dans l’image en grand (#781) : l’image précédente (-1) ou suivante (1) du canal. */
+export function viewNeighbor(step: -1 | 1) {
+  const current = state.viewing?.message.eventId;
+  if (!current) return;
+  const images = viewerImages(state, current);
+  const at = images.findIndex((m) => m.eventId === current);
+  const next = at < 0 ? undefined : images[at + step];
+  if (next?.attachment) setState({ viewing: { message: next, attachment: next.attachment } });
 }
 let unbind: (() => void) | null = null;
 let pendingOpen: string | null = null;
@@ -541,7 +633,11 @@ let state: State = {
   editing: {},
   replying: {},
   deleting: null,
+  ignoredUsers: [],
+  ignoring: null,
   forwarding: null,
+  reporting: null,
+  versionsOf: null,
   viewing: null,
   downloaded: {},
   composerFiles: {},
@@ -576,14 +672,17 @@ let state: State = {
   sendWithModifier: load<boolean>(SEND_WITH_MODIFIER_KEY, false) === true,
   // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
-  unreadKept: null,
+  compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
+  nameColors: load<boolean>(NAME_COLORS_KEY, false) === true,
+  sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
+  unreadHeld: {},
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
   removedPreviews: {},
   threadsRead: {},
-  testVersions: load<boolean>(TEST_VERSIONS_KEY, true) !== false,
   update: { kind: "idle" },
   updateDismissed: null,
+  updateMode: "auto",
 };
 
 const listeners = new Set<() => void>();
@@ -625,6 +724,10 @@ const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true })
 export const isGeneral = (c: Channel) => /^#?\s*general\b/.test(fold(c.name));
 export const byName = (a: Channel, b: Channel) =>
   Number(isGeneral(b)) - Number(isGeneral(a)) || collator.compare(a.name, b.name);
+/** Place gelée d’un canal (#857) : hors de « Non lus », dedans, ou dedans parmi les mentionnés. */
+export type HeldPlace = boolean | "mention";
+const heldPlace = (c: Channel): HeldPlace => (c.mentions > 0 ? "mention" : c.unread);
+
 export const byRecency = (a: Channel, b: Channel) => a.order - b.order;
 
 /** Le canal a un message commencé et pas envoyé (#652). */
@@ -792,6 +895,33 @@ export function setUnreadFirst(unreadFirst: boolean) {
   persist(UNREAD_FIRST_KEY, unreadFirst);
 }
 
+/**
+ * Tri d’une section de la barre latérale (#743), comme les catégories de Mattermost : par nom,
+ * ou par activité récente. Gardé sur cet appareil.
+ */
+export type SectionSort = "name" | "recent";
+
+/** Le tri par défaut : les messages directs par activité, le reste par nom. */
+export const defaultSectionSort = (sectionId: string): SectionSort => (sectionId === "dms" ? "recent" : "name");
+
+export function setSectionSort(sectionId: string, sort: SectionSort) {
+  const sectionSort = { ...state.sectionSort, [sectionId]: sort };
+  setState({ sectionSort });
+  persist(SECTION_SORT_KEY, sectionSort);
+}
+
+/** « Densité des messages » (#793) : compacte ou standard, sur cet ordinateur. */
+export function setCompact(compact: boolean) {
+  setState({ compact });
+  persist(COMPACT_KEY, compact);
+}
+
+/** « Noms en couleur » (#1008), sur cet appareil. */
+export function setNameColors(nameColors: boolean) {
+  setState({ nameColors });
+  persist(NAME_COLORS_KEY, nameColors);
+}
+
 /** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */
 export function setLinkPreviews(linkPreviews: boolean) {
   setState(linkPreviews ? { linkPreviews } : { linkPreviews, composerPreviews: {} });
@@ -804,22 +934,43 @@ export function setLinkPreviews(linkPreviews: boolean) {
 export const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 let updateTimer: number | undefined;
 
-/** Bureau seulement (App.tsx). Dans un navigateur, la démo ne cherche rien. */
+/**
+ * Comme l’ouverture de session (#895) : la mise à jour est celle de l’ordinateur. La démo lancée
+ * dans l’app cherche donc la vraie ; dans un navigateur, la démo en simule une (#913).
+ */
+const updater = (): Pick<Backend, "updateCheck" | "updateInstall" | "onUpdateProgress" | "updateMode"> =>
+  isTauri() && backend.mode === "demo" ? { updateCheck, updateInstall, onUpdateProgress, updateMode } : backend;
+
+/** Bureau seulement (App.tsx). Dans un navigateur, la démo ne propose rien, sauf avec `?mise-a-jour`. */
 export function startUpdateChecks() {
-  if (!isTauri() || updateTimer !== undefined) return;
+  if (updateTimer !== undefined) return;
+  void loadUpdateMode();
   void checkForUpdate();
   updateTimer = window.setInterval(() => void checkForUpdate(), UPDATE_INTERVAL);
 }
 
 /**
- * Cherche une version plus récente, sur le canal choisi. Une vérification automatique qui
+ * Le paquet `.deb` et une compilation de développement ne cherchent rien (#918) : le moteur
+ * répond alors « rien trouvé » à chaque recherche, et « À propos » ne doit pas en conclure
+ * qu’Alpaga est à jour. Sans réponse du moteur, l’app reste dite « à jour seule ».
+ */
+export async function loadUpdateMode() {
+  try {
+    setState({ updateMode: await updater().updateMode() });
+  } catch {
+    // Le bouton « Rechercher une mise à jour » reste, comme avant.
+  }
+}
+
+/**
+ * Cherche une version plus récente. Une vérification automatique qui
  * échoue (hors ligne, GitHub injoignable) ne dit rien ; celle demandée dans « À propos » le dit.
  */
 export async function checkForUpdate(asked = false) {
   if (state.update.kind === "installing" || state.update.kind === "checking") return;
   if (asked) setState({ update: { kind: "checking" } });
   try {
-    const found = await updateCheck(state.testVersions);
+    const found = await updater().updateCheck();
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
     setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
@@ -829,13 +980,6 @@ export async function checkForUpdate(asked = false) {
 }
 
 const installing = () => state.update.kind === "installing";
-
-/** « Recevoir les versions de test » : le canal change, et la recherche repart. */
-export function setTestVersions(testVersions: boolean) {
-  setState({ testVersions });
-  persist(TEST_VERSIONS_KEY, testVersions);
-  void checkForUpdate();
-}
 
 /** « Plus tard » : l’avis de cette version se ferme jusqu’au prochain lancement. */
 export function dismissUpdate() {
@@ -855,13 +999,13 @@ export async function installUpdate() {
   setState({ update: { kind: "installing", version, percent: null } });
   flushDrafts();
   await draftWrites;
-  const stop = await onUpdateProgress(({ downloaded, total }) => {
+  const stop = await updater().onUpdateProgress(({ downloaded, total }) => {
     if (state.update.kind !== "installing") return;
     const percent = total ? Math.min(100, Math.floor((downloaded * 100) / total)) : null;
     setState({ update: { ...state.update, percent } });
   });
   try {
-    await updateInstall();
+    await updater().updateInstall();
   } catch (e) {
     setState({ update: { kind: "failed", message: errorText(e), version } });
   } finally {
@@ -1060,7 +1204,11 @@ function emptyAccount(): Partial<State> {
     editing: {},
     replying: {},
     deleting: null,
+    ignoredUsers: [],
+    ignoring: null,
     forwarding: null,
+    reporting: null,
+    versionsOf: null,
     viewing: null,
     downloaded: {},
     composerFiles: {},
@@ -1126,16 +1274,27 @@ function onRooms(update: RoomsUpdate) {
  */
 let heldUnread: string | null = null;
 
-/** « Marquer comme non lu » ou « Marquer comme lu », depuis le menu d’un canal (#498). */
-export async function setChannelUnread(roomId: string, unread: boolean) {
+/**
+ * « Marquer comme non lu » ou « Marquer comme lu », depuis le menu d’un canal (#498). `hold` :
+ * le canal garde sa place dans la liste jusqu’au prochain canal ouvert (#857).
+ */
+export async function setChannelUnread(roomId: string, unread: boolean, hold = true) {
   // La garde ne vaut que pour le canal où l’on est : marqué depuis la liste, un autre canal
   // redevient lu dès qu’on l’ouvre (#621).
   if (unread) {
     if (roomId === state.channelId && state.view === "channel") heldUnread = roomId;
+    // L'accusé de lecture prévu juste avant ne part plus, même si l'on quitte le canal avant
+    // son heure : la garde ci-dessus tombe en changeant de canal (#827).
+    const key = tlKey(roomId, null);
+    window.clearTimeout(markTimers.get(key));
+    markTimers.delete(key);
   } else {
     if (heldUnread === roomId) heldUnread = null;
     forgetUnreadFrom(roomId);
   }
+  const before = state.channels.find((c) => c.id === roomId);
+  if (hold && before && !(roomId in state.unreadHeld))
+    setState((s) => ({ unreadHeld: { ...s.unreadHeld, [roomId]: heldPlace(before) } }));
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? { ...c, unread } : c)) }));
   try {
     await (unread ? backend.setMarkedUnread(roomId, true) : backend.markRead(roomId));
@@ -1187,7 +1346,8 @@ export function unreadIn(s: State, scope: string): Channel[] {
 export async function markAllRead(scope: string) {
   const targets = unreadIn(state, scope);
   setState({ modal: null, modalRoom: null });
-  await Promise.all(targets.map((c) => setChannelUnread(c.id, false)));
+  // Tout lire d’un coup vide « Non lus » aussitôt : rien n’y reste gelé.
+  await Promise.all(targets.map((c) => setChannelUnread(c.id, false, false)));
   announce(targets.length === 1 ? "1 canal marqué comme lu." : `${targets.length} canaux marqués comme lus.`);
 }
 
@@ -1311,6 +1471,7 @@ async function bind() {
     searchIndex: (searchIndex) => setState({ searchIndex }),
     reminders: (reminders) => setState({ reminders }),
     reminderDue: onReminderDue,
+    notificationSound: onNotificationSound,
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
@@ -1508,6 +1669,7 @@ export async function openReminder(reminder: Reminder) {
     const m = state.timelines[key]?.items.find((x) => x.eventId === reminder.key);
     const el = m && document.querySelector<HTMLElement>(`.msg[data-id="${CSS.escape(m.id)}"]`);
     if (el) {
+      unfold(el);
       el.scrollIntoView({ block: "center" });
       el.classList.add("found");
       window.setTimeout(() => el.classList.remove("found"), 2000);
@@ -1563,6 +1725,37 @@ export async function boot() {
   } catch (e) {
     notify(errorText(e));
   }
+}
+
+/**
+ * Lancement de l’app de bureau. Pour l’essai de démarrage d’une version (#816, #817), la CI la
+ * lance avec une variable d’environnement : elle passe alors en démo, sans session, et dit au
+ * moteur quand la liste des canaux et la conversation sont affichées. Rend vrai dans ce cas.
+ */
+export async function start(): Promise<boolean> {
+  let probing = false;
+  try {
+    probing = isTauri() && (await startupProbe());
+  } catch {
+    // Moteur sans cette commande : lancement ordinaire.
+  }
+  if (!probing) {
+    await boot();
+    return false;
+  }
+  await enterDemo();
+  const shown = () => ({
+    channels: document.querySelectorAll('nav[aria-label="Canaux"] .srow').length,
+    messages: document.querySelectorAll(".msg[data-id]").length,
+  });
+  // Le moteur se ferme de lui-même si rien ne s’affiche (`essai_demarrage.rs`).
+  const watch = window.setInterval(() => {
+    const { channels, messages } = shown();
+    if (!channels || !messages) return;
+    window.clearInterval(watch);
+    void startupProbeDone(channels, messages);
+  }, 100);
+  return true;
 }
 
 function switchBackend(next: Backend) {
@@ -1706,8 +1899,11 @@ export async function openChannel(roomId: string, byUser = false) {
     modal: null,
     lastChannel: { ...st.lastChannel, [teamId]: roomId },
     rhs: staleThread ? null : st.rhs,
-    // « Non lus » (#649) : le canal ouvert y reste le temps de la lecture ; le précédent rejoint sa section.
-    unreadKept: channel && (channel.unread || channel.mentions > 0) ? roomId : st.unreadKept === roomId ? roomId : null,
+    // Places gelées (#649, #857) : le canal ouvert garde la sienne, dans « Non lus » ou dans sa
+    // section, le temps de la lecture ; les autres rejoignent la leur.
+    unreadHeld: {
+      [roomId]: roomId in st.unreadHeld ? st.unreadHeld[roomId] : !!channel && heldPlace(channel),
+    },
   }));
   // Quitter un canal : le moteur avance sa position lue (#366). La démo fait de même.
   if (previous && previous !== roomId) {
@@ -1793,6 +1989,16 @@ export function replyToLast(roomId: string): boolean {
   if (!last?.eventId) return false;
   void openThread(roomId, last.eventId);
   return true;
+}
+
+/**
+ * « Messages épinglés » (#780), comme dans Mattermost : le panneau de droite liste ceux du
+ * canal, déjà chargés avec lui. Un second appel le referme.
+ */
+export function openPins(roomId: string) {
+  if (state.rhs?.kind === "pins" && state.rhs.roomId === roomId) return closeRhs();
+  closeRhs();
+  setState({ rhs: { kind: "pins", roomId } });
 }
 
 /**
@@ -2189,7 +2395,7 @@ async function runCommand(
       if (!target) return "Nommez la personne après /invite : tapez « @ » puis choisissez-la dans la liste.";
       const refusal = await invitePerson(roomId, target.person);
       if (refusal) return refusal;
-      notify(`${target.person.name} est invité ·e dans ce canal.`);
+      notify(`Invitation envoyée à ${target.person.name}.`);
       return null;
     }
     case "header": {
@@ -2197,6 +2403,21 @@ async function runCommand(
       const refusal = await saveRoomSettings(roomId, channel.name, arg);
       if (refusal) return refusal;
       notify(arg ? "Description du canal changée." : "Description du canal effacée.");
+      return null;
+    }
+    case "visio":
+      return startVisio(roomId, threadRoot);
+    case "date": {
+      if (threadRoot || !channel) return "/date va à un jour d’un canal : tapez-la dans le canal, pas dans un fil.";
+      if (!arg) {
+        openModal("go-to-date", roomId);
+        return null;
+      }
+      const day = parseDay(arg, Date.now());
+      if (day === null) return `Date incomprise : « ${arg} ». Écrivez par exemple « /date hier » ou « /date 14/12/2026 ».`;
+      const failure = await goToDate(roomId, day);
+      // La commande a été comprise : elle ne revient pas dans la zone de saisie.
+      if (failure) notify(failure);
       return null;
     }
     case "dnd": {
@@ -2627,6 +2848,67 @@ export async function forwardTo(toRoomId: string): Promise<string | null> {
   return null;
 }
 
+/**
+ * Ce qui se signale : les messages qu’on peut transférer, et aussi un message illisible ou
+ * un sondage. Un message illisible abusif est justement un cas où le motif sert.
+ */
+const REPORTABLE = new Set<string>([...FORWARDABLE, "utd", "poll"]);
+
+/** Un message d’un autre, déjà parti : il peut se signaler à la modération (#784). */
+export const canReport = (m: Message) => !!m.eventId && !m.sendState && !m.own && REPORTABLE.has(m.kind);
+
+export function askReport(roomId: string, m: Message) {
+  if (!m.eventId) return;
+  const reporting: Reporting = {
+    roomId,
+    eventId: m.eventId,
+    sender: m.sender,
+    senderName: m.senderName,
+    senderAvatar: m.senderAvatar,
+    ts: m.ts,
+    body: stripReplyFallback(m.body) || m.attachment?.name || "",
+    encrypted: state.channels.find((c) => c.id === roomId)?.encrypted ?? true,
+  };
+  setState({ reporting, modal: "report-message", modalRoom: roomId });
+}
+
+/** Un message modifié, déjà sur le serveur : ses versions peuvent se relire (#965). */
+export const canSeeVersions = (m: Message) => m.edited && !!m.eventId && !m.sendState;
+
+/** « (modifié) » : ouvre l’historique des modifications du message. */
+export function askVersions(roomId: string, m: Message) {
+  if (!m.eventId) return;
+  setState({
+    versionsOf: { roomId, eventId: m.eventId, senderName: m.senderName },
+    modal: "message-versions",
+    modalRoom: roomId,
+  });
+}
+
+/** Les versions d’un message, de la plus récente à celle d’origine : lues sur le serveur à chaque ouverture. */
+export const loadMessageVersions = (roomId: string, eventId: string): Promise<MessageVersion[]> =>
+  backend.messageVersions(roomId, eventId);
+
+/** Envoie le signalement à la modération de Tchap ; rend l’erreur à afficher, ou null. */
+export async function confirmReport(reason: string): Promise<string | null> {
+  const target = state.reporting;
+  if (!target) return null;
+  try {
+    await backend.reportMessage(target.roomId, target.eventId, reason);
+  } catch (e) {
+    return errorText(e);
+  }
+  // La fenêtre « Signaler » de ce message, si elle est encore là : fermée entre-temps, une
+  // autre fenêtre ouverte depuis reste ouverte.
+  if (state.reporting === target) {
+    setState(
+      state.modal === "report-message" ? { reporting: null, modal: null, modalRoom: null } : { reporting: null },
+    );
+  }
+  notify("Message signalé à la modération de Tchap.");
+  return null;
+}
+
 export function askDelete(roomId: string, threadRoot: string | null, m: Message) {
   if (!m.eventId) return;
   const deleting: Deleting = {
@@ -2684,12 +2966,56 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   showMessage(eventId);
 }
 
+// ---------------------------------------------------------------- aller à une date (#968)
+
+/**
+ * Ouvre le canal sur le premier message d’un jour (minuit, en ms), ou du jour suivant qui en
+ * a, comme « Aller au message » (#614). Le serveur donne le premier événement à partir de
+ * cet instant ; ce peut être une réaction ou un changement d’état, qui ne s’affiche pas :
+ * le premier message montré à partir de ce jour en tient lieu. Rend l’erreur à afficher.
+ */
+export async function goToDate(roomId: string, day: number): Promise<string | null> {
+  let eventId: string;
+  try {
+    eventId = await backend.eventAt(roomId, day);
+  } catch (e) {
+    return `Date introuvable : ${errorText(e)}`;
+  }
+  if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true);
+  const key = tlKey(roomId, null);
+  const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
+  // Le téléphone n’a pas de quoi revenir au direct : il cherche dans ce qui est chargé.
+  if (!loaded && !IS_MOBILE) {
+    try {
+      await backend.timelineFocus(roomId, eventId);
+    } catch (e) {
+      return `Date introuvable : ${errorText(e)}`;
+    }
+  }
+  // La timeline centrée arrive peu après : on l’attend jusqu’à 5 secondes.
+  for (let tries = 0; tries < 100; tries++) {
+    const first = state.timelines[key]?.items.find((m) => m.eventId && m.ts >= day);
+    if (first?.eventId) {
+      showMessage(first.eventId);
+      return null;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+  }
+  return "Aucun message affiché à partir de cette date.";
+}
+
+/** Un message très long replié (#789) se déplie quand on y mène : on y vient pour le lire. */
+function unfold(message: HTMLElement) {
+  message.querySelector<HTMLButtonElement>('.msg-more[aria-expanded="false"]')?.click();
+}
+
 /** Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à venir. */
 function showMessage(eventId: string) {
   let tries = 0;
   const look = () => {
     const el = document.querySelector<HTMLElement>(`.msg[data-event-id="${CSS.escape(eventId)}"]`);
     if (el) {
+      unfold(el);
       el.scrollIntoView({ block: "center" });
       // Le focus va au message (RGAA 12.8) : la liste au clavier en fait le message choisi
       // (tabindex 0, `messagelist.ts`), et ↑/↓ repartent de lui.
@@ -3028,6 +3354,32 @@ export async function leaveChannel(roomId: string): Promise<string | null> {
   return null;
 }
 
+// ---------------------------------------------------------------- personnes ignorées (#783)
+
+/** Relit la liste du compte ; en cas d’échec, celle déjà connue reste. */
+export async function loadIgnoredUsers() {
+  try {
+    setState({ ignoredUsers: await backend.ignoredUsers() });
+  } catch (e) {
+    console.warn("personnes ignorées illisibles :", errorText(e));
+  }
+}
+
+/** Ouvre la confirmation « Ignorer cette personne ». */
+export const askIgnore = (person: { userId: string; name: string }) =>
+  setState({ ignoring: { userId: person.userId, name: person.name }, modal: "ignore-person", modalRoom: null });
+
+/** Ignore une personne, ou cesse de l’ignorer. Rend le message d’erreur, ou null. */
+export async function setUserIgnored(userId: string, name: string, ignored: boolean): Promise<string | null> {
+  try {
+    setState({ ignoredUsers: await backend.setUserIgnored(userId, ignored) });
+  } catch (e) {
+    return errorText(e);
+  }
+  notify(ignored ? `Vous ignorez maintenant ${name}.` : `Vous n’ignorez plus ${name}.`);
+  return null;
+}
+
 export const canCreateChannels = () => typeof backend.createChannel === "function";
 
 export const loadMembers = (roomId: string): Promise<Members> => backend.members(roomId);
@@ -3070,6 +3422,79 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+
+/** Linux (#993) : le moteur vient de montrer une bannière sans son ; la page joue son son. */
+function onNotificationSound(cue: SoundCue) {
+  // Le moteur joue le son d’Alpaga : il a pu oublier un son choisi disparu, que la page
+  // garde encore en mémoire.
+  if (cue.custom === null) forgetChosenSound();
+  playCue(cue, () => backend.notificationSound()).catch((e) =>
+    console.warn("son de la bannière non joué\u00a0:", errorText(e)),
+  );
+}
+
+/** Arrête le son en cours : « Jouer un son » vient d’être décoché (#993). */
+export const stopNotificationSound = stopSound;
+
+/** Fait entendre le son réglé, depuis les réglages ; rejetée si la webview ne peut pas le lire. */
+export async function previewNotificationSound(prefs: NotificationPrefs): Promise<void> {
+  // Un clic : le son choisi est relu dans le moteur, qui dit s’il a disparu depuis.
+  forgetChosenSound();
+  const blob = await soundBlob(prefs.customSound?.type ?? null, () => backend.notificationSound());
+  await playBlob(blob, prefs.volume);
+}
+
+/**
+ * Retient un fichier de l’ordinateur comme son des bannières (#993), une fois vérifié :
+ * un son, de 2 Mo au plus, que la webview sait lire. Rend les réglages à jour ; l’erreur
+ * dit pourquoi il est refusé.
+ */
+export async function chooseNotificationSound(file: File): Promise<NotificationPrefs> {
+  if (!file.type.startsWith("audio/")) throw new Error("Ce fichier n’est pas un son.");
+  if (file.size === 0) throw new Error("Ce fichier est vide.");
+  if (file.size > MAX_SOUND_BYTES) throw new Error("Ce fichier dépasse 2\u00a0Mo\u00a0: choisissez un son plus court.");
+  await checkPlayable(file);
+  const name = soundName(file.name);
+  const prefs = await backend.setNotificationSound(await file.arrayBuffer(), { name, type: file.type });
+  forgetChosenSound();
+  announce(`Son des notifications\u00a0: ${prefs.customSound?.name ?? name}.`);
+  return prefs;
+}
+
+/** Revient au son d’Alpaga pour les bannières (#993) ; rend les réglages à jour. */
+export async function resetNotificationSound(): Promise<NotificationPrefs> {
+  const prefs = await backend.resetNotificationSound();
+  stopSound();
+  forgetChosenSound();
+  announce("Son des notifications\u00a0: le son d’Alpaga.");
+  return prefs;
+}
+
+// « Ouvrir Alpaga à l’ouverture de session » (#778, #895) : un réglage de l’ordinateur, pas du
+// compte. La démo lancée dans l’app lit et écrit donc la vraie case ; dans un navigateur, la
+// démo la simule.
+const realAutostart = () => isTauri() && backend.mode === "demo";
+export const loadAutostart = (): Promise<boolean> =>
+  realAutostart() ? autostartEnabled() : backend.autostartEnabled();
+export const saveAutostart = (enabled: boolean): Promise<void> =>
+  realAutostart() ? setAutostart(enabled) : backend.setAutostart(enabled);
+
+/** Mots-clés de notification du compte (#785) : ceux de Tchap, sur tous les appareils. */
+export const loadNotifyKeywords = (): Promise<string[]> => backend.notifyKeywords();
+
+/** Ajoute un mot-clé ; rend la liste à jour. L’erreur dit pourquoi il est refusé. */
+export async function addNotifyKeyword(keyword: string): Promise<string[]> {
+  const list = await backend.addNotifyKeyword(keyword);
+  announce(`Mot-clé « ${keyword.trim()} » ajouté.`);
+  return list;
+}
+
+/** Retire un mot-clé ; rend la liste à jour. */
+export async function removeNotifyKeyword(keyword: string): Promise<string[]> {
+  const list = await backend.removeNotifyKeyword(keyword);
+  announce(`Mot-clé « ${keyword} » retiré.`);
+  return list;
+}
 export const sendTestNotification = (): Promise<void> => backend.testNotification();
 
 export const loadAccount = (): Promise<Account> => backend.account();
@@ -3562,6 +3987,21 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
     if (!pinned) notify("Retiré des épinglés. Le message reste dans le canal.");
   } catch (e) {
     notify(errorText(e));
+  }
+}
+
+/**
+ * Visio en un clic (#840), comme la commande /visio de Tchap web : tire une nouvelle salle
+ * Visio et pose son lien dans la conversation, ou dans le fil. Le lien vaut clé d’accès à la
+ * salle : il ne part que là, dans un message qui dit ce qu’il ouvre. Rend l’erreur, ou null.
+ */
+export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
+  const url = newVisioUrl();
+  try {
+    await backend.sendMessage(roomId, threadRoot, `Visio : rejoignez la salle ${url}`);
+    return null;
+  } catch (e) {
+    return `Lien de visio non envoyé : ${errorText(e)}`;
   }
 }
 

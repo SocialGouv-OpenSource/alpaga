@@ -89,6 +89,16 @@ L'interface dispose de 65 commandes, dont les deux de « Mes fils » (#59), les 
 
 Aucun secret dans l'historique : 33 commits, sur toutes les branches. Le `.gitignore` écarte les clés, les certificats, les profils Apple, les fichiers `.env` et `.dev.vars`, et le dossier `.wrangler/`.
 
+## Chemins sensibles (#820)
+
+Certains fichiers décident de la connexion, de la session, du chiffrement, des données gardées sur l'appareil ou de la mise à jour automatique. Leur liste est dans `outils/chemins-sensibles.txt`, par famille.
+
+- `outils/chemins-sensibles.sh` dit lesquels ont changé depuis la dernière version (le plus grand tag par numéro), ou entre deux versions : `outils/chemins-sensibles.sh v0.4.11 v0.4.12`.
+- Sur une PR de version, le workflow « Chemins sensibles » l'écrit en commentaire. C'est un signalement : il n'empêche pas la fusion.
+- Pour `matrix.rs` et `lib.rs`, que presque chaque version touche, seules comptent les fonctions sensibles changées (connexion, reprise de session, vérification, bases locales), pas le fichier entier.
+- Mesuré sur les versions 0.4.0 à 0.4.12 : 9 versions sur 13 sont signalées.
+- Un fichier sensible nouveau s'ajoute à la liste dans la PR qui le crée. Un fichier renommé fait échouer la vérification de la liste, jusqu'à sa mise à jour.
+
 ## Revues
 
 - **Faites :**

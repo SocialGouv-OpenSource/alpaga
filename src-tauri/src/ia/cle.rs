@@ -12,6 +12,8 @@ use anyhow::{Result, ensure};
 
 /// Ce que la fenêtre a rendu : une clé plausible, ou rien si l'agent a annulé.
 /// Une clé d'API est faite de caractères ASCII visibles, sans espace.
+// Téléphone : aucune fenêtre de saisie, donc personne ne l'appelle.
+#[cfg_attr(mobile, allow(dead_code))]
 pub fn valider(saisie: &str) -> Result<Option<String>> {
     let cle = saisie.trim();
     if cle.is_empty() {

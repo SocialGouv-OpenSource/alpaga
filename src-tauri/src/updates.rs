@@ -6,38 +6,29 @@
 //! Rien ne s'installe sans le clic « Installer et redémarrer » : la mise à jour
 //! est proposée, jamais imposée.
 //!
-//! Deux canaux, selon le réglage « Recevoir les versions de test » :
-//! - test : la plus récente des versions publiées, pré-versions comprises, que
-//!   donne l'API GitHub ; à défaut, le canal stable ;
-//! - stable : la version marquée « Latest », seule vue par
-//!   `releases/latest/download`.
+//! Un seul canal (#753) : la version marquée « Latest », seule vue par
+//! `releases/latest/download`. Chaque version publiée l'est ; le canal des
+//! versions de test, lu par l'API GitHub, a été retiré avec son réglage.
 //!
 //! L'archive téléchargée n'est installée que si sa signature correspond à la clé
 //! publique de `tauri.conf.json` (`plugins.updater.pubkey`). Le greffon ne
 //! propose qu'une version plus récente que celle qui tourne.
 //!
-//! Mac, Windows et AppImage Linux. Le paquet `.deb` se met à jour par le
-//! système, et le téléphone par TestFlight et l'APK. Une compilation de
-//! développement ne cherche rien : elle remplacerait l'app par une version
-//! publiée.
+//! Mac, Windows et AppImage Linux. Le paquet `.deb` ne se met pas à jour
+//! seul : chaque version se télécharge sur le site, et « À propos d'Alpaga » le
+//! dit (`update_mode`, #918). Le téléphone passe par TestFlight et l'APK. Une
+//! compilation de développement ne cherche rien : elle remplacerait l'app par
+//! une version publiée.
 
 // Téléphone : seules les deux commandes servent, et répondent qu'il n'y a rien.
 #![cfg_attr(mobile, allow(dead_code))]
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::AppHandle;
-use url::Url;
 
 /// Le `latest.json` de la version marquée « Latest ». Un brouillon et une
 /// pré-version n'y sont jamais.
 const STABLE: &str = "https://github.com/SocialGouv-OpenSource/alpaga/releases/latest/download/latest.json";
-
-/// Les versions publiées, de la plus récente à la plus ancienne. Sans jeton,
-/// l'API ne montre pas les brouillons.
-const RELEASES: &str = "https://api.github.com/repos/SocialGouv-OpenSource/alpaga/releases?per_page=20";
-
-/// Nom du fichier joint à chaque version par la CI (#598).
-const MANIFEST: &str = "latest.json";
 
 /// Version proposée à l'interface.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -56,41 +47,52 @@ struct Progress {
     total: Option<u64>,
 }
 
-/// Une version publiée, telle que la décrit l'API GitHub.
-#[derive(Deserialize)]
-struct Release {
-    #[serde(default)]
-    draft: bool,
-    #[serde(default)]
-    assets: Vec<Asset>,
+/// Comment cette installation reçoit ses nouvelles versions (#918).
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    /// Alpaga cherche, propose et installe.
+    Auto,
+    /// Rien n'est cherché : chaque version se télécharge et s'installe à la
+    /// main. Le paquet `.deb` sous Linux.
+    Manual,
+    /// Compilation de développement : rien n'est cherché.
+    Dev,
 }
 
-#[derive(Deserialize)]
-struct Asset {
-    name: String,
-    browser_download_url: String,
+/// `dev` : compilation de développement. `appimage` : lancé depuis une
+/// AppImage, seule forme qui se remplace elle-même sous Linux.
+fn mode_of(dev: bool, linux: bool, appimage: bool) -> Mode {
+    if dev {
+        Mode::Dev
+    } else if linux && !appimage {
+        Mode::Manual
+    } else {
+        Mode::Auto
+    }
 }
 
-/// Le `latest.json` de la plus récente des versions publiées qui en a un,
-/// pré-versions comprises. Seule une adresse de GitHub en `https` est gardée.
-fn test_manifest(releases: &[Release]) -> Option<Url> {
-    releases
-        .iter()
-        .filter(|release| !release.draft)
-        .find_map(|release| release.assets.iter().find(|asset| asset.name == MANIFEST))
-        .and_then(|asset| Url::parse(&asset.browser_download_url).ok())
-        .filter(|url| url.scheme() == "https" && url.host_str() == Some("github.com"))
-}
-
-/// Cherche une version plus récente, sur le canal choisi. Rien sur le téléphone,
-/// ni dans une compilation de développement, ni hors d'une AppImage sous Linux.
+/// Dit à l'interface si cette installation se met à jour seule. Sans cela,
+/// « Rechercher une mise à jour » répondait « Alpaga est à jour » à qui a
+/// installé le paquet `.deb`, même avec une version plus récente publiée.
 #[tauri::command]
-pub async fn update_check(app: AppHandle, test_versions: bool) -> Result<Option<Available>, String> {
+pub fn update_mode() -> Mode {
     #[cfg(desktop)]
-    let found = desktop::check(&app, test_versions).await;
+    let mode = desktop::mode();
+    #[cfg(mobile)]
+    let mode = Mode::Manual;
+    mode
+}
+
+/// Cherche une version plus récente. Rien sur le téléphone, ni dans une
+/// compilation de développement, ni hors d'une AppImage sous Linux.
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Result<Option<Available>, String> {
+    #[cfg(desktop)]
+    let found = desktop::check(&app).await;
     #[cfg(mobile)]
     let found: anyhow::Result<Option<Available>> = {
-        let _ = (&app, test_versions);
+        let _ = &app;
         Ok(None)
     };
     found.map_err(|e| format!("{e:#}"))
@@ -123,14 +125,13 @@ mod desktop {
     };
 
     use anyhow::{Context, Result};
-    use matrix_sdk::reqwest;
-    use tauri::{AppHandle, Emitter, Manager};
+    use tauri::{AppHandle, Emitter, Manager, Runtime};
     use tauri_plugin_updater::{Update, UpdaterExt};
     use url::Url;
 
-    use super::{Available, MANIFEST, Progress, RELEASES, Release, STABLE, test_manifest};
+    use super::{Available, Mode, Progress, STABLE, mode_of};
 
-    /// Délai pour lire la liste des versions et `latest.json`.
+    /// Délai pour lire `latest.json`.
     const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
     /// Délai pour télécharger l'archive, quelques dizaines de mégaoctets.
@@ -140,33 +141,32 @@ mod desktop {
     #[derive(Default)]
     pub struct Pending(Mutex<Option<Update>>);
 
-    /// Faux dans une compilation de développement, et sous Linux hors d'une
-    /// AppImage : le paquet `.deb` se met à jour par le système.
-    fn supported() -> bool {
-        // La version d'essai de l'IA ne se remplace pas par une version publiée.
-        if cfg!(debug_assertions) || crate::ia::ESSAI {
-            return false;
-        }
-        if cfg!(target_os = "linux") {
-            return std::env::var_os("APPIMAGE").is_some();
-        }
-        true
+    pub fn mode() -> Mode {
+        // La version d'essai de l'IA (prototype, hors tronc) ne se remplace pas
+        // par une version publiée : elle compte comme une compilation de développement.
+        let dev = cfg!(debug_assertions) || crate::ia::ESSAI;
+        mode_of(dev, cfg!(target_os = "linux"), std::env::var_os("APPIMAGE").is_some())
     }
 
-    pub async fn check(app: &AppHandle, test_versions: bool) -> Result<Option<Available>> {
+    /// Faux dans une compilation de développement, et sous Linux hors d'une
+    /// AppImage : le paquet `.deb` ne se remplace pas lui-même.
+    fn supported() -> bool {
+        mode() == Mode::Auto
+    }
+
+    pub async fn check(app: &AppHandle) -> Result<Option<Available>> {
         if !supported() {
             return Ok(None);
         }
-        let mut endpoints = Vec::new();
-        if test_versions {
-            match latest_test_manifest().await {
-                Ok(Some(url)) => endpoints.push(url),
-                Ok(None) => tracing::info!("aucune version publiée ne porte {MANIFEST}"),
-                Err(e) => tracing::warn!("liste des versions illisible, canal stable seul : {e:#}"),
-            }
-        }
-        endpoints.push(Url::parse(STABLE)?);
-        let builder = app.updater_builder().endpoints(endpoints)?.timeout(CHECK_TIMEOUT);
+        find(app, STABLE).await
+    }
+
+    /// Lit le `latest.json` de `endpoint` et garde la mise à jour trouvée pour
+    /// `install`. L'adresse n'est un paramètre que pour les essais, qui lisent
+    /// un serveur local (#912) : l'app ne passe que `STABLE`, par `check`, et
+    /// rien ne permet de la changer dans une app publiée.
+    async fn find<R: Runtime>(app: &AppHandle<R>, endpoint: &str) -> Result<Option<Available>> {
+        let builder = app.updater_builder().endpoints(vec![Url::parse(endpoint)?])?.timeout(CHECK_TIMEOUT);
         // Windows (#713) : l'installateur attend la fin de ce processus avant
         // de remplacer l'app (`nsis/hooks.nsh`). Sans cela, il la voyait encore
         // se fermer, renonçait, et l'agent restait sans Alpaga.
@@ -185,19 +185,8 @@ mod desktop {
         Ok(found)
     }
 
-    /// Le `latest.json` de la version de test, par l'API GitHub.
-    async fn latest_test_manifest() -> Result<Option<Url>> {
-        let client = reqwest::Client::builder()
-            .user_agent(concat!("Alpaga/", env!("CARGO_PKG_VERSION")))
-            .timeout(CHECK_TIMEOUT)
-            .build()?;
-        let response =
-            client.get(RELEASES).header("Accept", "application/vnd.github+json").send().await?.error_for_status()?;
-        let releases: Vec<Release> = serde_json::from_slice(&response.bytes().await?)?;
-        Ok(test_manifest(&releases))
-    }
-
-    pub async fn install(app: &AppHandle) -> Result<()> {
+    /// La mise à jour gardée par `find`.
+    fn pending<R: Runtime>(app: &AppHandle<R>) -> Result<Update> {
         let mut update = app
             .state::<Pending>()
             .0
@@ -206,11 +195,18 @@ mod desktop {
             .clone()
             .context("aucune mise à jour en attente")?;
         update.timeout = Some(DOWNLOAD_TIMEOUT);
+        Ok(update)
+    }
+
+    /// Télécharge l'archive, en disant l'avancement à l'interface, et vérifie
+    /// sa signature avec la clé publique de la configuration. Rien n'est
+    /// installé ici : une archive refusée laisse l'app en place.
+    async fn download<R: Runtime>(app: &AppHandle<R>, update: &Update) -> Result<Vec<u8>> {
         let handle = app.clone();
         let mut downloaded = 0u64;
         let mut shown = None;
         update
-            .download_and_install(
+            .download(
                 |chunk, total| {
                     downloaded += chunk as u64;
                     // Un événement par pour cent, ou par mégaoctet sans taille connue.
@@ -226,9 +222,180 @@ mod desktop {
                 || {},
             )
             .await
-            .context("installation de la mise à jour")?;
+            .context("installation de la mise à jour")
+    }
+
+    pub async fn install(app: &AppHandle) -> Result<()> {
+        let update = pending(app)?;
+        // Sous Windows, l'installateur arrête l'app sans sortie normale (#777).
+        crate::window_state::save(app);
+        let archive = download(app, &update).await?;
+        // `install` vérifie de nouveau la signature avant de toucher à l'app.
+        update.install(archive).context("installation de la mise à jour")?;
         tracing::info!("version {} installée, redémarrage", update.version);
         app.restart()
+    }
+
+    /// Recherche et téléchargement contre un serveur local (#912), dans une
+    /// app factice de Tauri : ni réseau, ni installation.
+    #[cfg(test)]
+    mod tests {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            sync::{Arc, Mutex},
+        };
+
+        use tauri::{
+            App, Listener,
+            test::{MockRuntime, mock_builder, mock_context, noop_assets},
+        };
+
+        use super::*;
+
+        // Les vecteurs d'essai publics de tauri-plugin-updater 2.14 : une paire
+        // de clés jetable, et la signature de l'archive `test` pour la version
+        // 2.0.0. Encodés en base64, comme dans `tauri.conf.json` et `latest.json`.
+        const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE0OUVGNDc0NkZBNkU2RDcKUldUWDVxWnZkUFNlcERHV2cyYno4bjZBclFuQk13Z1FLMWdlVm9zb3JjYkx6Y3VuRCtLSitjWWU=";
+        const SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWDVxWnZkUFNlcFBGMnpzanZQL0wvVFF0QkxSbldSdmFxKzRvbUsxVUV1Z3RRcC9VU3JHaUkxdjc2MnNEeTNpZDNhb3I3YlJDOUVUeWVvdDZsTUhIcldvWjVoalVNMVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkxNjQ5MDUxCWZpbGU6cGF5bG9hZAl2ZXJzaW9uOjIuMC4wCkREcTJDTE9FbDVjUW1DMmVKUkhsblpQVlZpT1pzdTFDanBQS1FvZWk0QS9YQmZrRHFHTzBCK1FNcmNySGdFUTVxVjNtbmU3NXRkRldoSnBxVVhoOUFBPT0=";
+        /// L'archive que `SIGNATURE` signe.
+        const ARCHIVE: &[u8] = b"test";
+
+        /// Une app factice à la version `version`, avec le greffon de mise à
+        /// jour. Sa configuration autorise l'adresse sans TLS du serveur local,
+        /// ce que celle de l'app publiée ne fait pas.
+        fn app(version: &str) -> App<MockRuntime> {
+            let mut context = mock_context(noop_assets());
+            context.package_info_mut().version = version.parse().unwrap();
+            let config = serde_json::json!({ "pubkey": PUBKEY, "dangerousInsecureTransportProtocol": true });
+            context.config_mut().plugins.0.insert("updater".into(), config);
+            mock_builder()
+                .plugin(tauri_plugin_updater::Builder::new().build())
+                .manage(Pending::default())
+                .build(context)
+                .unwrap()
+        }
+
+        /// Un faux serveur de versions sur une adresse locale : il annonce
+        /// `version` dans `latest.json` et sert `archive`. Rend l'adresse de
+        /// `latest.json`.
+        fn serve(version: &str, notes: &str, archive: &'static [u8]) -> String {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let platform = tauri_plugin_updater::target().unwrap();
+            let manifest = serde_json::json!({
+                "version": version,
+                "notes": notes,
+                "pub_date": "2026-12-22T00:00:00Z",
+                "platforms": { platform: { "url": format!("{base}/archive"), "signature": SIGNATURE } },
+            })
+            .to_string();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let mut request = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
+                        request.push(byte[0]);
+                    }
+                    let (kind, body) = if request.starts_with(b"GET /latest.json ") {
+                        ("application/json", manifest.as_bytes())
+                    } else {
+                        ("application/octet-stream", archive)
+                    };
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body));
+                }
+            });
+            format!("{base}/latest.json")
+        }
+
+        #[tokio::test]
+        async fn une_version_plus_recente_est_proposee() {
+            let app = app("1.0.0");
+            let found = find(app.handle(), &serve("2.0.0", "Les nouveautés.", ARCHIVE)).await.unwrap();
+            assert_eq!(found, Some(Available { version: "2.0.0".into(), notes: Some("Les nouveautés.".into()) }));
+            assert_eq!(pending(app.handle()).unwrap().version, "2.0.0");
+
+            // Des notes vides ne sont pas des notes.
+            let found = find(app.handle(), &serve("2.0.0", " \n", ARCHIVE)).await.unwrap();
+            assert_eq!(found, Some(Available { version: "2.0.0".into(), notes: None }));
+        }
+
+        /// Après un retrait (`outils/retirer-version.sh`), « Latest » redescend :
+        /// une app déjà passée à la version retirée ne se voit rien proposer.
+        #[tokio::test]
+        async fn la_meme_version_et_une_plus_ancienne_ne_sont_pas_proposees() {
+            for installed in ["2.0.0", "2.0.1", "2.1.0-beta.1"] {
+                let app = app(installed);
+                let found = find(app.handle(), &serve("2.0.0", "", ARCHIVE)).await.unwrap();
+                assert_eq!(found, None, "version installée : {installed}");
+                let waiting = pending(app.handle()).err().map(|e| e.to_string());
+                assert_eq!(waiting.as_deref(), Some("aucune mise à jour en attente"));
+            }
+        }
+
+        /// Une recherche sans résultat efface la mise à jour trouvée avant elle.
+        #[tokio::test]
+        async fn une_recherche_vide_oublie_la_mise_a_jour_en_attente() {
+            let app = app("1.0.0");
+            assert!(find(app.handle(), &serve("2.0.0", "", ARCHIVE)).await.unwrap().is_some());
+            assert!(find(app.handle(), &serve("1.0.0", "", ARCHIVE)).await.unwrap().is_none());
+            assert!(pending(app.handle()).is_err());
+        }
+
+        #[tokio::test]
+        async fn une_archive_bien_signee_est_telechargee_avec_son_avancement() {
+            let app = app("1.0.0");
+            let progress = Arc::new(Mutex::new(Vec::new()));
+            let seen = progress.clone();
+            app.listen("update-progress", move |event| seen.lock().unwrap().push(event.payload().to_owned()));
+            find(app.handle(), &serve("2.0.0", "", ARCHIVE)).await.unwrap();
+
+            let archive = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap();
+            assert_eq!(archive, ARCHIVE);
+            assert_eq!(progress.lock().unwrap().last().map(String::as_str), Some(r#"{"downloaded":4,"total":4}"#));
+        }
+
+        /// Une archive qui n'est pas celle que la clé a signée est refusée au
+        /// téléchargement : `install` s'arrête là, avant de toucher à l'app.
+        #[tokio::test]
+        async fn une_archive_mal_signee_est_refusee() {
+            let app = app("1.0.0");
+            find(app.handle(), &serve("2.0.0", "", b"archive falsifiee")).await.unwrap();
+
+            let refused = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap_err();
+            assert_eq!(refused.to_string(), "installation de la mise à jour");
+            // La cause est la signature, pas le réseau.
+            let cause = refused.downcast_ref::<tauri_plugin_updater::Error>();
+            assert!(matches!(cause, Some(tauri_plugin_updater::Error::Minisign(_))), "{refused:#}");
+            // La mise à jour reste en attente : « Réessayer » relance le téléchargement.
+            assert!(pending(app.handle()).is_ok());
+        }
+
+        /// L'app publiée ne lit que GitHub, en HTTPS. Hors d'une compilation de
+        /// développement, le greffon refuse toute autre adresse, sauf si la
+        /// configuration le permet : celle de l'app ne permet rien.
+        #[test]
+        fn l_app_publiee_ne_lit_que_github_en_https() {
+            assert!(STABLE.starts_with("https://github.com/SocialGouv-OpenSource/alpaga/releases/latest/download/"));
+            let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+            let updater = config["plugins"]["updater"].as_object().unwrap();
+            let allowed = ["pubkey", "windows"];
+            assert!(updater.keys().all(|key| allowed.contains(&key.as_str())), "{:?}", updater.keys());
+        }
+
+        #[test]
+        fn rien_n_est_cherche_dans_une_compilation_de_developpement() {
+            assert_eq!(
+                supported(),
+                !cfg!(debug_assertions) && (!cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some())
+            );
+            #[cfg(debug_assertions)]
+            assert!(!supported());
+        }
     }
 }
 
@@ -286,50 +453,21 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    fn releases(json: &str) -> Vec<Release> {
-        serde_json::from_str(json).unwrap()
-    }
-
     #[test]
-    fn la_version_de_test_est_la_plus_recente_qui_porte_latest_json() {
-        let list = releases(
-            r#"[
-                {"draft": true, "prerelease": true, "assets": [
-                    {"name": "latest.json", "browser_download_url": "https://github.com/SocialGouv-OpenSource/alpaga/releases/download/v0.6.0/latest.json"}
-                ]},
-                {"draft": false, "prerelease": true, "assets": [
-                    {"name": "Alpaga_0.5.1_x64-setup.exe", "browser_download_url": "https://github.com/SocialGouv-OpenSource/alpaga/releases/download/v0.5.1/Alpaga_0.5.1_x64-setup.exe"}
-                ]},
-                {"draft": false, "prerelease": true, "assets": [
-                    {"name": "Alpaga_0.5.0_x64-setup.exe", "browser_download_url": "https://github.com/SocialGouv-OpenSource/alpaga/releases/download/v0.5.0/Alpaga_0.5.0_x64-setup.exe"},
-                    {"name": "latest.json", "browser_download_url": "https://github.com/SocialGouv-OpenSource/alpaga/releases/download/v0.5.0/latest.json"}
-                ]},
-                {"draft": false, "prerelease": false, "assets": [
-                    {"name": "latest.json", "browser_download_url": "https://github.com/SocialGouv-OpenSource/alpaga/releases/download/v0.4.9/latest.json"}
-                ]}
-            ]"#,
-        );
+    fn seule_une_app_publiee_hors_du_paquet_deb_se_met_a_jour_seule() {
+        // Mac et Windows.
+        assert_eq!(mode_of(false, false, false), Mode::Auto);
+        // Linux : l'AppImage se remplace elle-même, pas le paquet `.deb`.
+        assert_eq!(mode_of(false, true, true), Mode::Auto);
+        assert_eq!(mode_of(false, true, false), Mode::Manual);
+        // Une compilation de développement ne cherche rien, où qu'elle tourne.
+        for (linux, appimage) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(mode_of(true, linux, appimage), Mode::Dev);
+        }
         assert_eq!(
-            test_manifest(&list).map(String::from),
-            Some("https://github.com/SocialGouv-OpenSource/alpaga/releases/download/v0.5.0/latest.json".to_owned())
+            serde_json::to_value([Mode::Auto, Mode::Manual, Mode::Dev]).unwrap(),
+            serde_json::json!(["auto", "manual", "dev"])
         );
-    }
-
-    #[test]
-    fn sans_latest_json_ni_adresse_de_github_pas_de_version_de_test() {
-        assert_eq!(test_manifest(&releases("[]")), None);
-        let ailleurs = releases(
-            r#"[{"draft": false, "assets": [
-                {"name": "latest.json", "browser_download_url": "https://exemple.invalid/latest.json"}
-            ]}]"#,
-        );
-        assert_eq!(test_manifest(&ailleurs), None);
-        let en_clair = releases(
-            r#"[{"draft": false, "assets": [
-                {"name": "latest.json", "browser_download_url": "http://github.com/SocialGouv-OpenSource/alpaga/releases/download/v0.5.0/latest.json"}
-            ]}]"#,
-        );
-        assert_eq!(test_manifest(&en_clair), None);
     }
 
     #[test]

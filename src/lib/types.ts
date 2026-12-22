@@ -171,11 +171,20 @@ export type MessageKind =
   | "file"
   | "video"
   | "audio"
+  | "location"
   | "utd"
   | "redacted"
   | "membership"
   | "poll"
   | "other";
+
+/** Position partagée (`m.location`, #782), lue par le moteur dans son adresse `geo:`. */
+export interface SharedLocation {
+  latitude: number;
+  longitude: number;
+  /** Précision, en mètres, si l’envoyeur l’a donnée. */
+  uncertainty: number | null;
+}
 
 /** Sondage de Tchap ou d’Element (#627), avec ses votes : un par personne, le dernier. */
 export interface Poll {
@@ -269,6 +278,8 @@ export interface Message {
   replyTo?: ReplyTo;
   /** Sondage (#627) ; absent pour un autre message. */
   poll?: Poll;
+  /** Position partagée depuis Tchap ou Element (#782). */
+  location?: SharedLocation;
 }
 
 /** Message cité par une réponse (#602), retrouvé par le moteur. */
@@ -472,6 +483,31 @@ export interface NotificationPrefs {
   preview: boolean;
   /** Ce que compte la pastille de l'app (#358). */
   badge: "mentions" | "all";
+  /** Linux (#993) : volume du son des bannières, de 0 à 100. */
+  volume: number;
+  /**
+   * Linux (#993) : le son choisi pour les bannières ; null, le son d'Alpaga. Il ne
+   * change que par `setNotificationSound` et `resetNotificationSound`.
+   */
+  customSound: ChosenSound | null;
+  /**
+   * Alpaga joue lui-même le son des bannières (Linux, #993) : la fenêtre montre son volume
+   * et le son choisi. Sur Mac et Windows, la bannière garde le son du système. Lu, jamais
+   * renvoyé.
+   */
+  ownSound: boolean;
+}
+
+/** Un son choisi pour les bannières (#993) : son nom et son type. */
+export interface ChosenSound {
+  name: string;
+  type: string;
+}
+
+/** Linux (#993) : le son d'une bannière à jouer ; `custom`, le type du son choisi. */
+export interface SoundCue {
+  volume: number;
+  custom: string | null;
 }
 
 export interface BackendEvents {
@@ -496,6 +532,8 @@ export interface BackendEvents {
   reminders(list: Reminder[]): void;
   /** Un rappel vient d’échoir : sa bannière est montrée ; un clic ouvrira son salon. */
   reminderDue(reminder: Reminder): void;
+  /** Linux (#993) : une bannière vient d’être montrée, sans son ; la page joue son son. */
+  notificationSound(cue: SoundCue): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
   /** Avancée de l’envoi d’un fichier joint. */
@@ -530,10 +568,22 @@ export interface OutgoingFile {
   height: number | null;
   /** L’agent a choisi de l’envoyer quand même : photo ou vidéo que le moteur n’a pas pu nettoyer de sa position (#450). */
   sendUncleaned: boolean;
+  /** Message vocal enregistré dans Alpaga (#964) : sa durée (ms) et son onde, de 0 à 1. */
+  voice?: { duration: number; waveform: number[] } | null;
 }
 
 /** Issue d’un envoi : parti, ou retenu, sans rien envoyer, parce que le moteur n’a pas pu le nettoyer de sa position (#450). */
 export type SendOutcome = "sent" | "uncleaned";
+
+/** Une version d’un message (#965) : son texte d’origine, ou celui d’une modification. */
+export interface MessageVersion {
+  eventId: string;
+  ts: number;
+  /** Absent si cette version n’a pas pu être déchiffrée. */
+  body: string | null;
+  /** Le message tel qu’il a été envoyé, avant toute modification. */
+  original: boolean;
+}
 
 /** Version plus récente de l’app de bureau, trouvée par le moteur (#10). */
 export interface AvailableUpdate {
@@ -541,6 +591,12 @@ export interface AvailableUpdate {
   /** Notes de version de `latest.json`, s’il y en a. */
   notes: string | null;
 }
+
+/**
+ * Comment cette installation reçoit ses nouvelles versions (#918) : seule (`auto`), à la main
+ * depuis le site pour le paquet `.deb` (`manual`), ou pas du tout en développement (`dev`).
+ */
+export type UpdateMode = "auto" | "manual" | "dev";
 
 /** Avancée du téléchargement d’une mise à jour, en octets. */
 export interface UpdateProgress {
@@ -602,6 +658,8 @@ export interface Backend {
   mediaScan(eventId: string): Promise<MediaVerdict>;
   /** Image entière d’un message, après le feu vert de l’antivirus (copie). */
   mediaImage(eventId: string): Promise<ArrayBuffer>;
+  /** Son ou vidéo d’un message, après le feu vert de l’antivirus, à lire en mémoire (#779). */
+  mediaPlay(eventId: string): Promise<ArrayBuffer>;
   /** Enregistre la pièce jointe d’un message dans Téléchargements ; rend le nom du fichier écrit. */
   mediaSave(eventId: string): Promise<string>;
   /** Montre dans son dossier le fichier enregistré pour ce message. */
@@ -636,6 +694,8 @@ export interface Backend {
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
   /** Ouvre le canal sur un message (#614) : une timeline centrée, sans les nouveaux messages. */
   timelineFocus(roomId: string, eventId: string): Promise<void>;
+  /** Aller à une date (#968) : le premier événement du salon à partir de `ts` (ms). */
+  eventAt(roomId: string, ts: number): Promise<string>;
   /** Canal ouvert sur un message : la suite, vers le dernier ; vrai quand elle est entière. */
   timelinePaginateForward(roomId: string): Promise<boolean>;
   /** `body` est du Markdown ; avec des mentions, il porte leurs liens et `mentions` le texte brut. */
@@ -665,6 +725,10 @@ export interface Backend {
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
   /** Transfère un message vers un autre canal ou une conversation (#616), tel quel. */
   forwardMessage(roomId: string, threadRoot: string | null, eventId: string, toRoomId: string): Promise<void>;
+  /** Signale un message à la modération du serveur (#784) ; `reason` : le motif, vide s’il n’y en a pas. */
+  reportMessage(roomId: string, eventId: string, reason: string): Promise<void>;
+  /** Les versions d’un message modifié (#965), de la plus récente à celle d’origine. Lues sur le serveur. */
+  messageVersions(roomId: string, eventId: string): Promise<MessageVersion[]>;
   /** Vote à un sondage (#627), ou change son vote : `answers` remplace le vote précédent. */
   pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
   /** Crée un sondage dans le canal (#637), au format de Tchap. */
@@ -723,6 +787,12 @@ export interface Backend {
   browse(spaceId: string): Promise<BrowseItem[]>;
   join(roomId: string, via: string[]): Promise<void>;
   leave(roomId: string): Promise<void>;
+  /**
+   * Personnes ignorées par le compte (#783), comme dans Tchap : leurs identifiants, triés.
+   * `setUserIgnored` rend la liste à jour.
+   */
+  ignoredUsers(): Promise<string[]>;
+  setUserIgnored(userId: string, ignored: boolean): Promise<string[]>;
   /** Signale qu’on écrit dans le canal, ou qu’on a cessé (#605). */
   typing(roomId: string, typing: boolean): Promise<void>;
   members(roomId: string): Promise<Members>;
@@ -746,6 +816,31 @@ export interface Backend {
   /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */
   setDoNotDisturb(quiet: DoNotDisturb | null): Promise<DoNotDisturb | null>;
   setNotificationPrefs(prefs: NotificationPrefs): Promise<void>;
+  /** Linux (#993) : les octets du son choisi pour les bannières. */
+  notificationSound(): Promise<ArrayBuffer>;
+  /** Retient ce son pour les bannières ; rend les réglages à jour. L’erreur dit pourquoi il est refusé. */
+  setNotificationSound(bytes: ArrayBuffer, sound: ChosenSound): Promise<NotificationPrefs>;
+  /** Revient au son d’Alpaga ; rend les réglages à jour. */
+  resetNotificationSound(): Promise<NotificationPrefs>;
+  /** « Ouvrir Alpaga à l’ouverture de session » (#778), au bureau : ce que le système a enregistré. */
+  autostartEnabled(): Promise<boolean>;
+  /** Déclare Alpaga au système, ou l’en retire. Rejetée quand le système refuse. */
+  setAutostart(enabled: boolean): Promise<void>;
+  /** Mise à jour de l’app de bureau (#10) : une version plus récente, ou null. Dans le contrat depuis #913. */
+  updateCheck(): Promise<AvailableUpdate | null>;
+  /** L’installe. Mac et Linux : Alpaga redémarre et la promesse ne se résout jamais. Windows : l’installateur le ferme. */
+  updateInstall(): Promise<void>;
+  /** Suit l’avancée du téléchargement de la mise à jour ; rend de quoi arrêter de la suivre. */
+  onUpdateProgress(handler: (progress: UpdateProgress) => void): Promise<() => void>;
+  /** Cette installation se met-elle à jour seule (#918) ? Pas le paquet `.deb`, ni en développement. */
+  updateMode(): Promise<UpdateMode>;
+  /**
+   * Mots-clés de notification du compte (#785), par ordre alphabétique : des règles du compte,
+   * les mêmes que dans Tchap. Ajouter et retirer rendent la liste à jour.
+   */
+  notifyKeywords(): Promise<string[]>;
+  addNotifyKeyword(keyword: string): Promise<string[]>;
+  removeNotifyKeyword(keyword: string): Promise<string[]>;
   testNotification(): Promise<void>;
   account(): Promise<Account>;
   /** Photo déjà recadrée ; rend sa nouvelle adresse `mxc://`. */

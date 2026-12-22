@@ -20,7 +20,10 @@ pub mod logs;
 pub mod matrix;
 pub mod model;
 pub mod notifications;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod open_files;
 pub mod sections;
+pub mod sound;
 pub mod storage;
 pub mod texte;
 

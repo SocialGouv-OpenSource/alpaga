@@ -20,6 +20,8 @@ export interface Emoji {
   name: string[];
   /** Mots-clés et codes, pliés. */
   tags: string[];
+  /** Les cinq teintes de peau (#792), de la plus claire à la plus foncée, si le système les dessine. */
+  skins?: string[];
 }
 
 /** Catégories, dans l’ordre d’Unicode. Les « composants » (couleurs de peau seules) n’en sont pas. */
@@ -40,6 +42,24 @@ export const searchFold = (text: string) => fold(text).replace(/œ/g, "oe").repl
 
 const words = (text: string) => searchFold(text).split(/[^\p{L}\p{N}+]+/u).filter(Boolean);
 
+/** Modificateurs de teinte d'Unicode, de la peau claire à la peau foncée. */
+const MODIFIERS = ["1F3FB", "1F3FC", "1F3FD", "1F3FE", "1F3FF"];
+
+/**
+ * Les cinq teintes d'un emoji, une seule teinte par variante (🤝🏽, pas 🫱🏻‍🫲🏿) ; aucune si l'une
+ * manque ou si le système ne la dessinerait pas (🤝🏻 date d'Emoji 14, 🤝 d'Emoji 3).
+ */
+function uniformSkins(e: CompactEmoji, drawn: (hexcode: string) => boolean): string[] | undefined {
+  if (!e.skins) return undefined;
+  const skins = MODIFIERS.map((modifier) =>
+    e.skins?.find((s) => {
+      const mods = s.hexcode.split("-").filter((part) => MODIFIERS.includes(part));
+      return mods.length > 0 && mods.every((m) => m === modifier);
+    }),
+  );
+  return skins.every((s) => s && drawn(s.hexcode)) ? skins.map((s) => s!.unicode) : undefined;
+}
+
 /** Les emoji à proposer, dans l’ordre d’Unicode, sans ceux d’une version plus récente que `maxVersion`. */
 export function buildEmoji(
   data: readonly CompactEmoji[],
@@ -49,8 +69,9 @@ export function buildEmoji(
 ): Emoji[] {
   const versionOf = new Map<string, number>();
   for (const [version, list] of Object.entries(versions)) for (const hex of list) versionOf.set(hex, Number(version));
+  const drawn = (hexcode: string) => (versionOf.get(hexcode) ?? 0) <= maxVersion;
   return data
-    .filter((e) => e.group !== undefined && e.group !== 2 && (versionOf.get(e.hexcode) ?? 0) <= maxVersion)
+    .filter((e) => e.group !== undefined && e.group !== 2 && drawn(e.hexcode))
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
     .map((e) => {
       const own = codes[e.hexcode];
@@ -63,6 +84,7 @@ export function buildEmoji(
         version: versionOf.get(e.hexcode) ?? 0,
         name: words(e.label),
         tags: [...(e.tags ?? []).flatMap(words), ...list.map((code) => code.toLowerCase())],
+        ...(uniformSkins(e, drawn) ? { skins: uniformSkins(e, drawn) } : {}),
       };
     });
 }
@@ -194,6 +216,22 @@ export function onlyEmoji(text: string): boolean {
   return EMOJI_ONLY.test(text) && PICTURE.test(text);
 }
 
+// Un emoji : drapeau (deux lettres régionales), touche (1️⃣), ou pictogramme avec sa
+// teinte, ses variantes et ses séquences (👨‍👩‍👧, 🏴󠁧󠁢󠁳󠁣󠁴󠁿).
+const ONE_EMOJI =
+  /\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*)*/gu;
+
+/**
+ * Un message fait seulement d’un à trois emojis, blancs permis entre eux (#791) :
+ * il s’affiche en grand, comme dans Mattermost et Element.
+ */
+export function jumboEmoji(text: string): boolean {
+  const compact = text.replace(/\s+/g, "");
+  if (!onlyEmoji(compact)) return false;
+  const count = compact.match(ONE_EMOJI)?.length ?? 0;
+  return count >= 1 && count <= 3;
+}
+
 /**
  * L’emoji de la barre de suggestions du clavier a pris la place du code en cours de frappe
  * (#227) : Gboard remplace « thumbsup » par « 👍 » et laisse le deux-points (« : 👍 »).
@@ -234,6 +272,43 @@ export function rememberEmoji(unicode: string) {
   } catch {
     // Stockage local indisponible : pas de récents.
   }
+}
+
+/** Teintes de peau (#792) : 0, le jaune sans teinte, puis de la plus claire à la plus foncée. */
+export const TONES = [
+  "Par défaut",
+  "Peau claire",
+  "Peau moyennement claire",
+  "Peau légèrement mate",
+  "Peau mate",
+  "Peau foncée",
+] as const;
+/** La main levée dans chaque teinte : l'aperçu du choix. */
+export const TONE_HANDS = ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"] as const;
+
+const TONE_KEY = "alpaga.emojiTeinte";
+
+/** La teinte choisie, gardée sur l'appareil : 0 à 5. */
+export function emojiTone(): number {
+  try {
+    const tone = Number(localStorage.getItem(TONE_KEY) ?? 0);
+    return Number.isInteger(tone) && tone >= 0 && tone < TONES.length ? tone : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setEmojiTone(tone: number) {
+  try {
+    localStorage.setItem(TONE_KEY, String(tone));
+  } catch {
+    // Stockage local indisponible : la teinte vaut pour cette fois.
+  }
+}
+
+/** L'emoji dans la teinte `tone`, s'il en a ; sinon tel quel. */
+export function toned(e: Emoji, tone = emojiTone()): string {
+  return (tone > 0 && e.skins?.[tone - 1]) || e.unicode;
 }
 
 /** Où chercher les témoins : les visages d’abord, puis animaux, nourriture, personnes… Jamais un symbole. */

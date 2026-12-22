@@ -92,6 +92,12 @@ export const IconPlus = ({ size }: P) => (
     <path d="M12 5v14M5 12h14" />
   </Icon>
 );
+/** Dézoomer (#781) : le trait seul. */
+export const IconMinus = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M5 12h14" />
+  </Icon>
+);
 export const IconPen = ({ size }: P) => (
   <Icon size={size}>
     <path d="M12 20h9" />
@@ -204,6 +210,14 @@ export const IconBell = ({ size }: P) => (
   <Icon size={size}>
     <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
     <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+  </Icon>
+);
+/** Horloge remontée : l’historique des modifications d’un message (#965). */
+export const IconHistory = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M3 12a9 9 0 1 0 3-6.7" />
+    <path d="M3 4v4h4" />
+    <path d="M12 7v5l3 2" />
   </Icon>
 );
 /** Horloge : un rappel (#661). */
@@ -431,6 +445,19 @@ export const IconPin = ({ size }: P) => (
   <Icon size={size}>
     <path d="M9 3h6l-1 6 3.5 4h-11L10 9z" />
     <path d="M12 13v8" />
+  </Icon>
+);
+/** Position partagée (#782) : le repère de carte. */
+export const IconMapPin = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
+    <circle cx="12" cy="9.5" r="2.5" />
+  </Icon>
+);
+/** Lire un son ou une vidéo (#779) : le triangle. */
+export const IconPlay = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M7 4.5v15l12-7.5z" />
   </Icon>
 );
 /** Télécharger : une flèche vers un plateau. */

@@ -8,10 +8,12 @@ import {
   emojiCodeBefore,
   emojiQuery,
   keyboardEmojiForCode,
+  jumboEmoji,
   onlyEmoji,
   reactionShortcut,
   searchEmoji,
   searchFold,
+  toned,
   versionSamples,
 } from "./emoji";
 
@@ -42,6 +44,49 @@ describe("buildEmoji", () => {
     expect(pouce?.codes).toEqual(["+1", "thumbsup"]);
     expect(pouce?.tags).toContain("accord");
     expect(buildEmoji(data, codes, versions).find((e) => e.unicode === "❤️")?.name).toEqual(["coeur", "rouge"]);
+  });
+});
+
+describe("teintes de peau (#792)", () => {
+  const skin = (hexcode: string, unicode: string): CompactEmoji => ({ group: 1, hexcode, label: "", order: 0, unicode });
+  const hand: CompactEmoji = {
+    group: 1,
+    hexcode: "1F91D",
+    label: "poignée de main",
+    order: 1,
+    unicode: "🤝",
+    skins: [
+      skin("1F91D-1F3FB", "🤝🏻"),
+      skin("1F91D-1F3FC", "🤝🏼"),
+      skin("1F91D-1F3FD", "🤝🏽"),
+      skin("1F91D-1F3FE", "🤝🏾"),
+      skin("1F91D-1F3FF", "🤝🏿"),
+      skin("1FAF1-1F3FB-200D-1FAF2-1F3FC", "🫱🏻‍🫲🏼"),
+    ],
+  };
+  const thumb: CompactEmoji = {
+    ...data[1],
+    skins: ["1F3FB", "1F3FC", "1F3FD", "1F3FE", "1F3FF"].map((m, i) => skin(`1F44D-${m}`, "👍" + ["🏻", "🏼", "🏽", "🏾", "🏿"][i])),
+  };
+  const hexes = ["1F91D", "1F91D-1F3FB", "1F91D-1F3FC", "1F91D-1F3FD", "1F91D-1F3FE", "1F91D-1F3FF"];
+
+  it("les cinq teintes d’une seule couleur, de la plus claire à la plus foncée", () => {
+    const [e] = buildEmoji([hand], {}, { "3": hexes });
+    expect(e.skins).toEqual(["🤝🏻", "🤝🏼", "🤝🏽", "🤝🏾", "🤝🏿"]);
+  });
+
+  it("aucune teinte si le système ne les dessine pas", () => {
+    const [e] = buildEmoji([hand], {}, { "3": ["1F91D"], "14": hexes.slice(1) }, 13);
+    expect(e.unicode).toBe("🤝");
+    expect(e.skins).toBeUndefined();
+  });
+
+  it("toned : la teinte choisie, ou l’emoji tel quel", () => {
+    const [up] = buildEmoji([thumb], {}, versions);
+    const [heart] = buildEmoji([data[3]], {}, versions);
+    expect(toned(up, 3)).toBe("👍🏽");
+    expect(toned(up, 0)).toBe("👍");
+    expect(toned(heart, 3)).toBe("❤️");
   });
 });
 
@@ -180,6 +225,18 @@ describe("onlyEmoji", () => {
 
   it("ni lettres, ni chiffres seuls, ni blancs", () => {
     for (const t of ["", "a", "12", "#", "👍 ", "👍a"]) expect(onlyEmoji(t), t).toBe(false);
+  });
+});
+
+describe("jumboEmoji (#791)", () => {
+  it("un à trois emojis, blancs permis entre eux", () => {
+    for (const e of ["👍", " 🎉 ", "👍🏽", "🇫🇷", "👨‍👩‍👧", "1️⃣", "😀😍", "👍 👍 👍", "❤️❤️❤️"]) {
+      expect(jumboEmoji(e), e).toBe(true);
+    }
+  });
+
+  it("ni texte, ni plus de trois emojis", () => {
+    for (const t of ["", "  ", "Bravo 👍", "👍👍👍👍", "🇫🇷🇩🇪🇮🇹🇪🇸", "12", ":)"]) expect(jumboEmoji(t), t).toBe(false);
   });
 });
 

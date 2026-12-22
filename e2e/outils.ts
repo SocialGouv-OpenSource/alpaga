@@ -24,6 +24,13 @@ interface Clavier {
 }
 
 export const test = base.extend<Options & Clavier>({
+  // Tout `tap` attend d'abord l'écran immobile (#796), dès la première page de chaque essai,
+  // et dit ensuite s'il a duré assez pour que l'app y voie un appui long (#889).
+  page: async ({ page }, use) => {
+    await page.addInitScript(noterLesTouchers);
+    tapImmobile(page);
+    await use(page);
+  },
   depart: ["/", { option: true }],
   suivant: async ({ browserName }, use) => {
     await use(browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab");
@@ -44,10 +51,115 @@ export function enAttente(ticket: string) {
   test.fixme(!process.env.ESSAIS_EN_ATTENTE, `en attente de ${ticket}`);
 }
 
-/** Ouvre la démo et attend qu'elle soit prête. Sur le bureau, le focus est alors dans la zone de saisie. */
+/**
+ * Ouvre la démo et attend qu'elle soit prête. Sur le bureau, le focus est alors dans la zone
+ * de saisie, et la conversation du canal ouvert est affichée : un essai qui comptait ses
+ * messages aussitôt en trouvait parfois zéro dans WebKit (#786, #855). Au téléphone, la démo
+ * s'ouvre sur la liste des canaux (`.m-app`), sans conversation.
+ */
 export async function ouvrirDemo(page: Page, depart: string) {
   await page.goto(depart);
   await expect(page.getByRole("log", { name: "Messages qui arrivent" })).toBeAttached();
+  await expect(page.locator(".m-app, main .msg[data-id]").first()).toBeVisible();
+}
+
+/**
+ * Attend la fin des animations de la page : l'écran d'un canal qui glisse, une feuille qui
+ * monte. Avant un geste posé à une place mesurée : sous charge, une animation tarde à
+ * partir, Playwright croit sa cible arrêtée à sa place de départ, et le geste tombe à côté
+ * une fois l'écran arrivé (#727). Les animations sans fin (attente) ne comptent pas.
+ */
+export async function immobile(page: Page) {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+}
+
+let tapAttend = false;
+/**
+ * Fait attendre à chaque `locator.tap()` la fin des animations de la page (#796). Dans
+ * WebKit, sous charge, Playwright croit arrêtée une rangée d'une feuille qui monte encore :
+ * le doigt la touche, mais le clic, émis quelques millisecondes après, est visé de nouveau
+ * et tombe sur la rangée du dessous, ou entre deux rangées. Un seul endroit plutôt qu'un
+ * `immobile` avant chaque appui : `Locator` n'a qu'un prototype, retouché une fois par
+ * processus d'essai. Les gestes à une place mesurée (`page.mouse`, `page.touchscreen`)
+ * n'y passent pas : `immobile` et `appuiLong` sont là pour eux.
+ * Après le tap, `tapBref` vérifie qu'il est resté un tap (#889).
+ */
+function tapImmobile(page: Page) {
+  if (tapAttend) return;
+  tapAttend = true;
+  const locator = Object.getPrototypeOf(page.locator("html")) as Locator;
+  const tap = locator.tap;
+  locator.tap = async function (this: Locator, ...options: Parameters<Locator["tap"]>) {
+    // Page qui se recharge ou se ferme : `tap` attend ou dit lui-même ce qui ne va pas.
+    await immobile(this.page()).catch(() => undefined);
+    await tap.apply(this, options);
+    await tapBref(this.page());
+  };
+}
+
+/** Durée à partir de laquelle l'app prend un toucher pour un appui long (`useLongPress`). */
+const APPUI_LONG = 450;
+
+/**
+ * Dans la page : retient la durée du dernier toucher, entre l'heure du doigt posé et celle
+ * du doigt levé. Ces heures sont celles du navigateur, pas celles où la page les traite.
+ */
+function noterLesTouchers() {
+  const w = window as unknown as { __toucher?: { pose: number; duree: number | null } };
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.pointerType === "touch") w.__toucher = { pose: e.timeStamp, duree: null };
+    },
+    true,
+  );
+  document.addEventListener(
+    "pointerup",
+    (e) => {
+      if (e.pointerType === "touch" && w.__toucher) w.__toucher.duree = e.timeStamp - w.__toucher.pose;
+    },
+    true,
+  );
+}
+
+/**
+ * Échoue, en disant pourquoi, quand le dernier toucher a duré assez pour un appui long
+ * (#889). Un `tap` de Playwright, c'est un doigt posé puis levé, en deux ordres donnés
+ * au navigateur. Sur une machine saturée, le navigateur exécute le second en retard : vu
+ * de la page, le doigt est vraiment resté, et l'app ouvre la feuille de l'appui long au
+ * lieu de suivre le tap. L'essai échouait alors plus loin, sur une feuille inattendue,
+ * comme si l'app avait un défaut. Ni l'app ni l'essai ne sont en cause : il faut une
+ * machine moins chargée (moins de `--workers`), pas un délai de plus ni une relance.
+ */
+export async function tapBref(page: Page) {
+  const duree = await page
+    .evaluate(() => (window as unknown as { __toucher?: { duree: number | null } }).__toucher?.duree ?? null)
+    .catch(() => null);
+  if (duree !== null && duree >= APPUI_LONG) {
+    throw new Error(
+      `Le tap a duré ${Math.round(duree)} ms, vu de la page : à partir de ${APPUI_LONG} ms, l'app y voit un appui long. ` +
+        "La machine est trop chargée pour tenir un tap bref. Ce n'est pas un défaut de l'app : " +
+        "relancez les essais avec moins de processus (--workers), sans allonger de délai.",
+    );
+  }
+}
+
+/**
+ * Appui long, comme au doigt : la souris de Playwright se pose sur `cible`, une fois
+ * l'écran immobile (#727) et la cible bien sous elle (#446), et reste enfoncée. À
+ * l'appelant d'attendre la feuille, puis de lever le doigt par `page.mouse.up()`.
+ */
+export async function appuiLong(page: Page, cible: Locator, position?: { x: number; y: number }) {
+  await immobile(page);
+  await cible.hover({ position });
+  await page.mouse.down();
 }
 
 /**

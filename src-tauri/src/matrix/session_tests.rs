@@ -144,6 +144,8 @@ pub(super) struct Bench {
     seen: Arc<Seen>,
     /// Dossier de données temporaire, supprimé à la fin du test.
     root: PathBuf,
+    /// Dossier donné par l'essai (`Bench::sur`) : il reste après lui.
+    kept: bool,
 }
 
 impl Bench {
@@ -152,7 +154,21 @@ impl Bench {
         fs::create_dir_all(root.join("stores")).unwrap();
         let seen = Arc::new(Seen::default());
         let host = FakeHost { root: root.clone(), seen: seen.clone() };
-        Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root }
+        Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root, kept: false }
+    }
+
+    /// Un service sur un dossier de données donné, qui reste après l'essai : le
+    /// profil qu'une version laisse à la suivante (#910).
+    pub(super) fn sur(root: PathBuf) -> Self {
+        fs::create_dir_all(root.join("stores")).unwrap();
+        let seen = Arc::new(Seen::default());
+        let host = FakeHost { root: root.clone(), seen: seen.clone() };
+        Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root, kept: true }
+    }
+
+    /// Range une session « dans le trousseau », telle quelle.
+    pub(super) fn set_stored(&self, stored: StoredSession) {
+        *self.seen.session.lock().unwrap() = Some(stored);
     }
 
     /// Fermeture de l'app (#703) : le moteur s'arrête sans se déconnecter.
@@ -299,6 +315,9 @@ impl Drop for Bench {
     fn drop(&mut self) {
         // Une pastille restée bloquée retiendrait la fin de l'essai.
         self.hold_badge(false);
+        if self.kept {
+            return;
+        }
         // Une tâche de fond du moteur peut encore écrire dans une base pendant
         // la suppression, et y recréer un fichier : on recommence jusqu'à ce
         // que le dossier ait disparu.
@@ -693,6 +712,8 @@ async fn piece_jointe_enregistree_dans_telechargements() {
         false,
     );
     service.antivirus.remember_file("$virus:example.org", "mxc://example.org/virus", "facture.pdf", false);
+    service.antivirus.remember_playable("$vocal:example.org", "mxc://example.org/rapport", "vocal.ogg");
+    service.antivirus.remember_playable("$video-virus:example.org", "mxc://example.org/virus", "video.mp4");
     let downloads = bench.root.join("Téléchargements");
 
     // Le nom perd son chemin ; le second enregistrement n'écrase pas le premier
@@ -709,6 +730,12 @@ async fn piece_jointe_enregistree_dans_telechargements() {
     service.media_reveal("$rapport:example.org".to_owned()).unwrap();
     assert_eq!(*bench.seen.revealed.lock().unwrap(), vec![downloads.join("Rapport annuel (1).pdf")]);
     assert!(service.media_reveal("$virus:example.org".to_owned()).is_err());
+
+    // Son ou vidéo à lire dans la conversation (#779) : servi à la page après
+    // l'antivirus, depuis le cache du SDK ici ; un autre fichier, jamais.
+    assert_eq!(service.media_play("$vocal:example.org".to_owned()).await.unwrap(), b"%PDF-1.7 rapport");
+    assert!(service.media_play("$rapport:example.org".to_owned()).await.is_err(), "fichier servi comme son");
+    assert!(service.media_play("$video-virus:example.org".to_owned()).await.is_err(), "vidéo refusée servie");
 
     // Téléphone (#336) : la copie à partager perd son chemin, elle aussi, et
     // remplace la précédente : une seule à la fois dans le dossier.
@@ -919,6 +946,7 @@ async fn fichier_joint_envoye_dans_le_salon() {
         width: size.map(|(width, _)| width),
         height: size.map(|(_, height)| height),
         send_uncleaned: false,
+        voice: None,
     };
     let service = &bench.service;
 

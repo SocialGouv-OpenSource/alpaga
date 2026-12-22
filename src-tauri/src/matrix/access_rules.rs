@@ -12,10 +12,18 @@
 //! pendant que l'app était fermée finit par s'afficher. Un changement reçu par
 //! la synchronisation, lui, s'affiche aussitôt : la copie locale de l'état
 //! l'emporte sur la règle gardée.
+//!
+//! Un salon sans règle d'accès (le serveur répond 404) est gardé comme tel,
+//! et n'est plus redemandé (#735) : avant, il l'était à chaque lancement. Sa
+//! règle, s'il en reçoit une, arrive par la synchronisation à son ouverture.
+//! Une lecture qui échoue, elle, ne garde rien. Sans réponse du serveur Matrix
+//! (réseau, erreur 5xx, page d'un pare-feu), elle est refaite un peu plus
+//! tard, trois fois au plus ; refusée par le serveur, elle attend le
+//! lancement suivant, ou l'ouverture du salon.
 
 use std::{
     collections::{HashMap, HashSet},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures_util::{StreamExt, stream};
@@ -27,8 +35,30 @@ use crate::model::RoomMeta;
 /// Les règles lues, par salon : `Some(true)` si les externes sont admis.
 type Rules = HashMap<String, Option<bool>>;
 
-/// Les règles gardées, chiffrées, dans la base locale.
-const RULES_KEY: &[u8] = b"alpaga.access_rules";
+/// Les règles gardées, chiffrées, dans la base locale. « 2 » (#735) : la
+/// première forme gardait aussi les lectures en échec, comme des salons sans
+/// règle ; elle n'est plus lue.
+const RULES_KEY: &[u8] = b"alpaga.access_rules.2";
+/// Attente de la session, avant de lire les règles gardées.
+const SESSION_WAIT: Duration = Duration::from_secs(10);
+/// Avant de relire un salon resté sans réponse du serveur : ce délai, puis le
+/// double, puis le triple.
+#[cfg(not(test))]
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const RETRY_AFTER: Duration = Duration::from_millis(300);
+/// Relectures d'un salon resté sans réponse, par session.
+const RETRIES: u32 = 3;
+
+/// Ce que donne la lecture de la règle d'un salon sur le serveur.
+enum Read {
+    /// Lue : `None` si le salon n'a pas de règle.
+    Rule(Option<bool>),
+    /// Refusée par le serveur Matrix (4xx) : inutile de la redemander.
+    Refused,
+    /// Sans réponse du serveur Matrix (réseau, 5xx, page d'un pare-feu) : à relire.
+    Unreachable,
+}
 /// Avant la relecture en fond : le démarrage passe d'abord.
 const RECHECK_AFTER: Duration = Duration::from_secs(60);
 /// Entre deux salons relus en fond.
@@ -39,6 +69,22 @@ impl MatrixService {
     /// l'étiquette EXT s'affiche sans ouvrir le salon. Les règles gardées
     /// d'abord, puis celles des salons jamais lus, puis la relecture en fond.
     pub(super) async fn fetch_access_rules(self: Arc<Self>, client: Client) {
+        // À la relance, la première liste vient de la base locale, parfois avant
+        // que la session soit rangée. Sans elle, les règles gardées ne se lisent
+        // pas, et chaque salon serait redemandé au serveur (#735).
+        let deadline = Instant::now() + SESSION_WAIT;
+        while self.active.lock().await.is_none() {
+            if Instant::now() >= deadline {
+                // On continue sans elles : les salons sont lus sur le serveur, comme
+                // avant #733. S'arrêter ici laisserait toute la session sans règles.
+                tracing::warn!(
+                    "règles d'accès : session pas prête après {} s, les règles gardées ne sont pas lues",
+                    SESSION_WAIT.as_secs()
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         let kept = self.kept_access_rules().await;
         if !kept.is_empty() {
             {
@@ -50,8 +96,12 @@ impl MatrixService {
             // La liste se recalcule avec elles : la colonne EXT, sans attendre le réseau.
             self.rooms_refresh.notify_one();
         }
-        let recheck: Vec<Room> =
-            client.joined_rooms().into_iter().filter(|room| kept.contains_key(room.room_id().as_str())).collect();
+        // À relire en fond : les règles connues. Un salon sans règle n'est pas redemandé (#735).
+        let recheck: Vec<Room> = client
+            .joined_rooms()
+            .into_iter()
+            .filter(|room| kept.get(room.room_id().as_str()).is_some_and(Option::is_some))
+            .collect();
         // Désormais, les salons jamais lus le sont dès leur arrivée (#734).
         *self.access_asked.lock().unwrap() = Some(HashSet::new());
         self.clone().fetch_new_access_rules(client).await;
@@ -85,17 +135,58 @@ impl MatrixService {
         if rooms.is_empty() {
             return;
         }
-        stream::iter(rooms)
-            .for_each_concurrent(4, |room| {
+        let unreachable: Vec<Room> = stream::iter(rooms)
+            .map(|room| {
                 let this = self.clone();
                 async move {
-                    if local_access_rule(&room).await.is_none() {
-                        this.fetch_access_rule(room).await;
-                    }
+                    let again = local_access_rule(&room).await.is_none() && !this.fetch_access_rule(room.clone()).await;
+                    again.then_some(room)
                 }
             })
+            .buffer_unordered(4)
+            .filter_map(|room| async move { room })
+            .collect()
             .await;
         self.keep_access_rules().await;
+        // Restés sans réponse du serveur : relus plus tard, avec la session.
+        if !unreachable.is_empty()
+            && let Some(active) = self.active.lock().await.as_mut()
+        {
+            active.tasks.push(tauri::async_runtime::spawn(self.clone().retry_access_rules(unreachable)));
+        }
+    }
+
+    /// Relit les salons restés sans réponse du serveur : après `RETRY_AFTER`,
+    /// puis le double, puis le triple. Un refus du serveur arrête là pour ce salon.
+    async fn retry_access_rules(self: Arc<Self>, mut rooms: Vec<Room>) {
+        for attempt in 1..=RETRIES {
+            tokio::time::sleep(RETRY_AFTER * attempt).await;
+            let mut left = Vec::new();
+            let mut read = false;
+            for room in rooms {
+                if local_access_rule(&room).await.is_some() {
+                    continue;
+                }
+                match read_access_rule(&room).await {
+                    Read::Rule(external) => {
+                        let room_id = room.room_id().to_string();
+                        self.access_rules.lock().unwrap().insert(room_id.clone(), external);
+                        let _ = self.app.emit("room-meta", RoomMeta { room_id, external });
+                        read = true;
+                    }
+                    Read::Refused => {}
+                    Read::Unreachable => left.push(room),
+                }
+            }
+            if read {
+                self.keep_access_rules().await;
+            }
+            if left.is_empty() {
+                return;
+            }
+            rooms = left;
+        }
+        tracing::warn!("règles d'accès : {} salon(s) sans réponse du serveur après {RETRIES} relectures", rooms.len());
     }
 
     /// Relit en fond les règles gardées, un salon à la fois. Seul un
@@ -104,9 +195,10 @@ impl MatrixService {
         tokio::time::sleep(RECHECK_AFTER).await;
         let mut changed = false;
         for room in rooms {
-            if local_access_rule(&room).await.is_none() {
+            if local_access_rule(&room).await.is_none()
+                && let Read::Rule(external) = read_access_rule(&room).await
+            {
                 let room_id = room.room_id().to_string();
-                let external = read_access_rule(&room).await;
                 let before = self.access_rules.lock().unwrap().insert(room_id.clone(), external);
                 if before != Some(external) {
                     changed = true;
@@ -120,12 +212,20 @@ impl MatrixService {
         }
     }
 
-    /// Lit la règle d'accès Tchap d'un salon (externes autorisés ou non).
-    pub(super) async fn fetch_access_rule(self: Arc<Self>, room: Room) {
+    /// Lit la règle d'accès Tchap d'un salon (externes autorisés ou non). Une
+    /// lecture qui échoue ne change rien : ni règle retenue, ni interface
+    /// prévenue. Rend faux si le serveur n'a pas répondu : à relire plus tard.
+    pub(super) async fn fetch_access_rule(self: Arc<Self>, room: Room) -> bool {
         let room_id = room.room_id().to_string();
-        let external = read_access_rule(&room).await;
-        self.access_rules.lock().unwrap().insert(room_id.clone(), external);
-        let _ = self.app.emit("room-meta", RoomMeta { room_id, external });
+        match read_access_rule(&room).await {
+            Read::Rule(external) => {
+                self.access_rules.lock().unwrap().insert(room_id.clone(), external);
+                let _ = self.app.emit("room-meta", RoomMeta { room_id, external });
+                true
+            }
+            Read::Refused => true,
+            Read::Unreachable => false,
+        }
     }
 
     /// Les règles gardées dans la base locale ; aucune si elle est illisible.
@@ -156,10 +256,23 @@ impl MatrixService {
     }
 }
 
-/// La règle d'un salon, lue sur le serveur : `None` sans règle, ou si la
-/// lecture échoue.
-async fn read_access_rule(room: &Room) -> Option<bool> {
-    super::access_rules_content(&room.client(), room.room_id())
-        .await
-        .and_then(|v| v.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"))
+/// La règle d'un salon, lue sur le serveur.
+async fn read_access_rule(room: &Room) -> Read {
+    match super::access_rules_state(&room.client(), room.room_id()).await {
+        Ok(content) => {
+            Read::Rule(content.and_then(|v| v.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted")))
+        }
+        // Une erreur Matrix en 4xx : le serveur a répondu, et refuse.
+        Err(e)
+            if e.client_api_error_kind().is_some()
+                && e.as_client_api_error().is_some_and(|api| api.status_code.is_client_error()) =>
+        {
+            tracing::debug!("règle d'accès refusée par le serveur : {e}");
+            Read::Refused
+        }
+        Err(e) => {
+            tracing::debug!("règle d'accès sans réponse du serveur, à relire plus tard : {e}");
+            Read::Unreachable
+        }
+    }
 }

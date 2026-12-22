@@ -1,5 +1,5 @@
-// Captures de référence du bureau (#119) : les vues principales et la fenêtre « Notifications
-// de #canal » (#500), en clair et en sombre,
+// Captures de référence du bureau (#119) : les vues principales, le canal en densité
+// compacte (#793) et la fenêtre « Notifications de #canal » (#500), en clair et en sombre,
 // dans Chromium (Windows) et WebKit (Mac). Elles repèrent un changement de leur aspect.
 // Réglages et mise à jour des références : `e2e/captures.ts`.
 import { expect, test } from "../outils";
@@ -12,6 +12,15 @@ for (const { theme, nom } of THEMES) {
     await ouvrirPourCapture(page, depart, theme);
     await expect(page.getByRole("heading", { level: 1, name: "#général" })).toBeVisible();
     await expect(page).toHaveScreenshot(`canal-${nom}.png`);
+  });
+
+  test(`canal en densité compacte, en ${nom}`, async ({ page, depart }) => {
+    // Densité compacte (#793), réglée avant le chargement, comme après un rechargement.
+    await page.addInitScript(() => localStorage.setItem("alpaga.densiteCompacte", "true"));
+    await ouvrirPourCapture(page, depart, theme);
+    await expect(page.getByRole("heading", { level: 1, name: "#général" })).toBeVisible();
+    await expect(page.locator("main .msg.compact").first()).toBeVisible();
+    await expect(page).toHaveScreenshot(`canal-compact-${nom}.png`);
   });
 
   test(`fils de discussion, en ${nom}`, async ({ page, depart }) => {

@@ -195,6 +195,10 @@ export function IaPreviewDialog() {
   const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
   const [vu, setVu] = useState<{ apercu: IaApercu } | { refus: IaRefus } | null>(null);
   const id = useId();
+  // Le texte exact, replié d'abord. Un bouton, et non <details> : la fenêtre mène
+  // elle-même le focus, et ne connaît ni <summary> ni ce qu'un <details> fermé cache.
+  const [exact, setExact] = useState(false);
+  const annuler = useRef<HTMLButtonElement>(null);
   const roomId = channel?.id;
   const lire = useCallback(async () => {
     if (roomId) setVu(await apercuIa(roomId));
@@ -215,11 +219,15 @@ export function IaPreviewDialog() {
     closeModal();
     void lancerResume(channel.id, apercu);
   };
-  // Autoriser, ou retirer l'autorisation : l'aperçu se relit, et le moteur rejuge.
+  // Autoriser, ou retirer l'autorisation : l'aperçu se relit, et le moteur rejuge. Le
+  // bouton cliqué disparaît avec ce qu'il disait : le focus va à « Annuler », le choix
+  // sûr, au lieu de se perdre hors de la fenêtre.
   const autoriser = async (autorise: boolean) => {
     const erreur = await autoriserSalonIa(channel.id, autorise);
     if (erreur) setVu({ refus: { code: "erreur", message: erreur } });
     else await lire();
+    setExact(false);
+    annuler.current?.focus();
   };
   const notes = apercu
     ? [
@@ -321,17 +329,29 @@ export function IaPreviewDialog() {
                   </span>
                 </div>
               )}
-              <details className="ia-exact">
-                <summary>Voir le texte exact envoyé</summary>
-                <p className="field-hint">
-                  Le nom d’une personne que ce salon ne connaît pas, ou un nom de famille écrit seul, n’est pas
-                  reconnu : relisez ce texte avant d’envoyer.
-                </p>
-                <pre tabIndex={0} role="group" aria-label="Texte exact envoyé au modèle">
-                  {apercu.lots.map((lot, rang) => `${rang > 0 ? "\n\n———\n\n" : ""}${apercu.consigne}\n\n———\n\n${lot}`)}
-                  {apercu.synthese && `\n\n———\n\n${apercu.synthese}\n\n———\n\n(les relevés rendus par le modèle pour chaque partie)`}
-                </pre>
-              </details>
+              <div className="ia-exact">
+                <button
+                  type="button"
+                  className="btn-link"
+                  aria-expanded={exact}
+                  aria-controls={`${id}-exact`}
+                  onClick={() => setExact(!exact)}
+                >
+                  {exact ? "Masquer le texte exact envoyé" : "Voir le texte exact envoyé"}
+                </button>
+                {exact && (
+                  <div id={`${id}-exact`}>
+                    <p className="field-hint">
+                      Le nom d’une personne que ce salon ne connaît pas, ou un nom de famille écrit seul, n’est pas
+                      reconnu : relisez ce texte avant d’envoyer.
+                    </p>
+                    <pre tabIndex={0} role="group" aria-label="Texte exact envoyé au modèle">
+                      {apercu.lots.map((lot, rang) => `${rang > 0 ? "\n\n———\n\n" : ""}${apercu.consigne}\n\n———\n\n${lot}`)}
+                      {apercu.synthese && `\n\n———\n\n${apercu.synthese}\n\n———\n\n(les relevés rendus par le modèle pour chaque partie)`}
+                    </pre>
+                  </div>
+                )}
+              </div>
               {apercu.chiffre && (
                 <div className="note">
                   <IconLock />
@@ -362,7 +382,7 @@ export function IaPreviewDialog() {
           )}
         </div>
         <div className="dialog-foot">
-          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+          <button ref={annuler} type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
             Annuler
           </button>
           <button type="button" className="btn btn-primary" disabled={!apercu?.pret} onClick={envoyer}>

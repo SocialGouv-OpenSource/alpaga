@@ -25,9 +25,9 @@ tauri = { package = "alpaga-tauri-tokio", path = "../tauri-tokio" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-matrix-sdk = { version = "0.20", features = ["bundled-sqlite", "markdown"] }
-matrix-sdk-ui = "0.20"
-matrix-sdk-store-encryption = "0.20"
+matrix-sdk = { version = "0.20.1", features = ["bundled-sqlite", "markdown"] }
+matrix-sdk-ui = "0.20.1"
+matrix-sdk-store-encryption = "0.20.1"
 tokio = { version = "1.54.2", features = ["sync", "time", "macros", "rt-multi-thread"] }
 futures-util = "0.3.34"
 anyhow = "1.0.105"
@@ -48,4 +48,4 @@ objc2-foundation = "0.3"
 # Recherche dans tout l'historique (#672, #679) : l'index chiffré du SDK, comme
 # sur le bureau de l'app (`src-tauri/src/matrix/search.rs`).
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
-matrix-sdk = { version = "0.20", features = ["experimental-search"] }
+matrix-sdk = { version = "0.20.1", features = ["experimental-search"] }

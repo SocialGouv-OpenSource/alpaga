@@ -36,4 +36,4 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 # Essais sur le faux serveur Matrix de matrix-sdk, sans réseau.
 [dev-dependencies]
-matrix-sdk = { version = "0.20", features = ["testing"] }
+matrix-sdk = { version = "0.20.1", features = ["testing"] }

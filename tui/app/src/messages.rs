@@ -178,9 +178,17 @@ pub fn lignes(message: &Message, largeur: usize, maintenant: DateTime<Local>, da
     };
     sortie.extend(corps);
 
+    // Les réactions ; la sienne en gras (#929).
     if !message.reactions.is_empty() {
-        let reactions: Vec<String> = message.reactions.iter().map(|r| format!("{} {}", r.key, r.count)).collect();
-        sortie.push(Line::from(format!("{retrait}{}", reactions.join("   ")).dim()));
+        let mut spans = vec![Span::raw(retrait)];
+        for (i, r) in message.reactions.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::raw("   "));
+            }
+            let texte = format!("{} {}", r.key, r.count);
+            spans.push(if r.mine { texte.bold() } else { texte.dim() });
+        }
+        sortie.push(Line::from(spans));
     }
     if !dans_un_fil && let Some(fil) = message.thread.as_ref().filter(|f| f.count > 0) {
         let n = fil.count;
@@ -236,6 +244,7 @@ mod tests {
                     state: "ready",
                 }),
                 poll: None,
+                location: None,
             }],
             at_start: true,
             read_marker: Some("id1".into()),
@@ -282,6 +291,27 @@ mod tests {
         assert_eq!(vu[4], "  ↳ 2 réponses dans le fil");
         // Dans le fil, pas de renvoi vers lui-même.
         assert_eq!(texte(&lignes(&message, 24, maintenant, true)).len(), 4);
+    }
+
+    /// Sa propre réaction est en gras, les autres en gris (#929).
+    #[test]
+    fn sa_reaction_en_gras() {
+        use ratatui::style::Modifier;
+        let message = Message {
+            body: "Bonjour".into(),
+            kind: "text".into(),
+            reactions: vec![
+                Reaction { key: "👍".into(), count: 2, mine: true },
+                Reaction { key: "🎉".into(), count: 1, mine: false },
+            ],
+            ..Default::default()
+        };
+        let vu = lignes(&message, 40, Local::now(), false);
+        let ligne = vu.iter().find(|l| texte(std::slice::from_ref(l))[0].contains("👍")).unwrap();
+        assert_eq!(texte(std::slice::from_ref(ligne))[0], "  👍 2   🎉 1");
+        let style = |cle: &str| ligne.spans.iter().find(|s| s.content.contains(cle)).unwrap().style;
+        assert!(style("👍").add_modifier.contains(Modifier::BOLD));
+        assert!(style("🎉").add_modifier.contains(Modifier::DIM));
     }
 
     #[test]

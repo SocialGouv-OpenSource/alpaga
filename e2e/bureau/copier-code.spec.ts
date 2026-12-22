@@ -1,0 +1,49 @@
+// Bloc de code (#788) : le bouton « Copier », dans une vraie page (#893). Il porte un nom
+// accessible, avec la langue quand elle est dite, se montre au focus comme au survol, copie
+// le code tel quel et le confirme.
+import type { Page } from "@playwright/test";
+import { expect, ouvrirDemo, test } from "../outils";
+
+const CODE = 'fn main() {\n    println!("Bonjour");\n}';
+
+async function envoyer(page: Page, texte: string) {
+  const saisie = page.getByRole("textbox", { name: /^Message dans / });
+  await saisie.fill(texte);
+  await saisie.press("Enter");
+}
+
+test("« Copier le code » copie le bloc tel quel et le confirme (#893)", async ({ page, depart, browserName, context }) => {
+  await ouvrirDemo(page, depart);
+  if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await envoyer(page, "```rust\n" + CODE + "\n```");
+
+  const bloc = page.getByRole("main").locator(".msg[data-id] .md-code").last();
+  await expect(bloc.locator("pre")).toHaveText(CODE);
+  await expect(bloc.locator(".md-code-lang")).toHaveText("rust");
+  const copier = bloc.getByRole("button", { name: "Copier le code rust", exact: true });
+
+  // Sans survol, les outils du bloc sont effacés ; au clavier, le focus les montre.
+  const outils = bloc.locator(".md-code-tools");
+  await expect(outils).toHaveCSS("opacity", "0");
+  await copier.focus();
+  await expect(outils).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".toast")).toHaveText("Code copié.");
+  await expect(copier).toContainText("Copié");
+  // Le nom du bouton ne change pas : c'est l'annonce qui dit que la copie est faite.
+  await expect(copier).toHaveAccessibleName("Copier le code rust");
+  await expect(copier).toBeFocused();
+
+  // WebKit ne laisse relire le presse-papiers qu'au geste de l'utilisateur : l'annonce suffit.
+  if (browserName !== "chromium") return;
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(CODE);
+});
+
+test("bloc sans langue : le bouton s'appelle « Copier le code » (#893)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await envoyer(page, "```\nligne une\nligne deux\n```");
+  const bloc = page.getByRole("main").locator(".msg[data-id] .md-code").last();
+  await expect(bloc.locator("pre")).toHaveText("ligne une\nligne deux");
+  await expect(bloc.locator(".md-code-lang")).toHaveCount(0);
+  await expect(bloc.getByRole("button", { name: "Copier le code", exact: true })).toBeAttached();
+});

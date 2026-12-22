@@ -2,7 +2,7 @@
 
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { usePeopleSearch } from "../components/Dialogs";
-import { IconBell, IconBookmark, IconContrast, IconInfo, IconKey, IconLogout, IconUser } from "../components/icons";
+import { IconBell, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconUser } from "../components/icons";
 import { SearchPanel } from "../components/RightPanel";
 import { Avatar, ChannelIcon, channelName, EmptyState, isolated } from "../components/ui";
 import { fold, formatRelative, plainPreview, plural } from "../lib/format";
@@ -196,6 +196,7 @@ export function AccountTab() {
   const session = useStore((s) => s.session);
   const mode = useStore((s) => s.mode);
   const saved = useStore((s) => s.saved.length);
+  const reminders = useStore((s) => s.reminders.length);
   if (session.kind !== "ready") return null;
   return (
     <section className="m-screen" aria-label="Compte">
@@ -221,6 +222,12 @@ export function AccountTab() {
             icon={<IconBookmark size={20} />}
             label={saved ? `Messages enregistrés (${saved})` : "Messages enregistrés"}
             onClick={() => openPanel("saved")}
+          />
+          {/* Rappels à venir (#699), gardés sur ce téléphone. */}
+          <Item
+            icon={<IconClock size={20} />}
+            label={reminders ? `Rappels (${reminders})` : "Rappels"}
+            onClick={() => openPanel("reminders")}
           />
         </div>
         <div className="m-group" role="list">

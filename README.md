@@ -32,6 +32,11 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Images et fichiers reçus, montrés après l’analyse de l’antivirus de Tchap ; un fichier refusé n’est jamais téléchargé | ✅ |
 | Sélecteur d’emoji dans la zone de saisie, comme dans Mattermost : recherche en français (« cœur », « pouce ») ou par code (`:+1:`), catégories, récents, nom et code en aperçu ; au clavier, flèches, Entrée et Échap ; liste chargée à la première ouverture | ✅ |
 | Nouveau message : chercher une personne dans l’annuaire Tchap (« Aller à… », ou « Nouveau message » dans le menu du crayon et le « + » de Messages directs) ; comme dans Element, la conversation à deux qui existe déjà s’ouvre, sinon elle n’est créée qu’au premier message | ✅ |
+| Messages épinglés : leur liste dans le panneau de droite (menu du canal ou punaise de l’en-tête), un clic mène au message | ✅ |
+| Commandes « / » de Mattermost dans la zone de saisie, avec suggestions (`/me`, `/msg`, `/join`, `/leave`, `/mute`, `/invite`, `/header`, `/dnd`, `/shrug`) | ✅ |
+| Blocs de code : bouton « Copier », avec la langue du bloc | ✅ |
+| Messages très longs repliés, avec « Afficher plus » | ✅ |
+| Messages d’un à trois emojis seulement : affichés en grand ; couleur de peau au choix dans le sélecteur d’emoji | ✅ |
 | Fils de discussion : lecture et réponse | ✅ |
 | Vue « Fils de discussion » : « Mes fils », ceux où l’on a participé dans tous les salons, nouvelles réponses en tête ; ou « Tous les fils » | ✅ |
 | Parcourir les canaux d’une équipe et les rejoindre | ✅ |
@@ -44,15 +49,23 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Notifications système, sur ordinateur (Mac, Windows et Linux) et sur téléphone : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal. Sur le téléphone, aussi en arrière-plan, sans passerelle de push ([docs/push.md](docs/push.md)) | ✅ |
 | Notifications réglables par canal (par défaut, tous les messages, mentions et mots-clés, aucune : sourdine), d’un clic dans le menu du canal ou dans la fenêtre « Notifications de #canal », qui explique chaque niveau et permet d’ignorer les mentions de tout le canal (@room) ; rangées dans les règles du compte comme avec Tchap web : un canal coupé n’a plus de pastille | ✅ |
 | Fenêtre fermée, Alpaga reste ouvert : pastille sur l’icône (Dock, barre des tâches, lanceur Linux selon le bureau) et icône dans la barre des menus (Mac), près de l’horloge (Windows) ou dans la zone de notification (Linux, avec un point quand un message attend) | ✅ |
+| Mots-clés de notification : la liste se règle dans « Notifications » ; un message qui en contient un prévient comme une mention, aussi dans Tchap | ✅ |
+| Signaler un message à la modération de Tchap (menu « Plus d’actions » ; appui long au téléphone), avec un motif au choix | ✅ |
+| Ignorer une personne, comme dans Tchap : ses messages et ses invitations sont masqués ; « Mon compte », « Personnes ignorées » permet d’y revenir | ✅ |
 | Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
 | Thème clair, sombre ou celui du système (menu du compte, Apparence) ; sur Mac, barre de titre aux couleurs de l’application | ✅ |
+| Densité des messages au choix sur ordinateur, standard ou compacte, une ligne par message (Apparence) | ✅ |
+| Barre latérale : le tri de chaque section, par nom ou par activité récente | ✅ |
+| Ouvrir Alpaga à l’ouverture de session, au choix (Apparence, décoché par défaut) : l’app reste dans la barre des menus, fenêtre cachée, et prévient des nouveaux messages | ✅ |
 | Raccourcis d’emoji transformés pendant la saisie : `:)` devient 🙂, de même `:(` `;)` `:D` `:P` `8)` `<3` et `:'(` ; jamais dans du code ni au milieu d’un mot ; Retour arrière juste après garde le texte tapé ; réglage dans Apparence | ✅ |
 | Codes d’emoji comme dans Mattermost : `:pou` propose 👍 et les autres, choisis aux flèches et à Entrée ou au doigt ; `:+1:` tapé en entier devient 👍 ; jamais dans du code, une heure ni une adresse | ✅ |
-| La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio du canal et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
+| La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio en un clic depuis un canal (« Lancer une visio » ou `/visio`) et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
 | Liens Tchap (`tchap.gouv.fr`, `matrix.to`) vers un canal ou une personne : ouverts dans Alpaga, aussi collés dans « Aller à… » ; « Copier le lien du canal » | ✅ |
 | Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android par l’APK joint aux versions |
 | Envoi d’images et de fichiers, jusqu’à 20 Mio : trombone, glisser-déposer ou image collée ; photos envoyées sans leur position ni leurs autres métadonnées | ✅ |
-| Image reçue ouverte en grand et copiée ; pièce jointe enregistrée dans Téléchargements, après le feu vert de l’antivirus | ✅ |
+| Image reçue ouverte en grand, zoomée (les flèches du clavier la déplacent) et copiée ; pièce jointe enregistrée dans Téléchargements, après le feu vert de l’antivirus | ✅ |
+| Messages vocaux et vidéos reçus lus dans la conversation, après le feu vert de l’antivirus : rien n’est téléchargé avant le clic sur « Écouter » ou « Regarder », ni écrit en clair sur le disque | ✅ |
+| Position partagée depuis Tchap ou Element : carte avec les coordonnées et la précision, lien vers OpenStreetMap ; aucune tuile chargée, rien ne part vers un service tiers à l’affichage | ✅ |
 | Index de recherche complet, salons chiffrés compris | 🔜 |
 
 Un **mode démo** (bouton sur l’écran de connexion) montre l’interface avec des données fictives, sans réseau.
@@ -124,7 +137,7 @@ Une nouvelle version s’installe de la même façon, par-dessus la précédente
 
 L’app de bureau propose elle-même ses nouvelles versions : au lancement, puis toutes les 6 heures, elle interroge GitHub et affiche un bandeau « Installer et redémarrer ». Rien ne s’installe sans ce clic. Cela vaut pour le Mac, pour Windows (l’installateur `.exe` met à jour sans droits d’administrateur ; le `.msi` se met à jour par lui-même) et pour l’AppImage. Le `.deb` se met à jour par le système, le téléphone par son installation habituelle, et une version construite pour le développement ne cherche rien.
 
-L’app ne vérifie que les versions dont la signature correspond à la clé publique de `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Par défaut, elle suit les versions « Latest ». Le réglage « Recevoir les versions de test », dans « À propos d’Alpaga », lui fait suivre aussi les pré-versions. Les versions jusqu’à la 0.4.4 n’ont pas ce moteur : elles s’installent à la main une dernière fois.
+L’app ne vérifie que les versions dont la signature correspond à la clé publique de `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Elle suit la dernière version publiée (« Latest »). Chaque version publiée est stable : il n’y a plus de canal de test, et plus de réglage « Recevoir les versions de test ». Les versions jusqu’à la 0.4.4 n’ont pas ce moteur : elles s’installent à la main une dernière fois.
 
 ### Dans le terminal (aperçu)
 
@@ -414,7 +427,7 @@ Sur demande, ou sans ce certificat, l’app Mac est signée « ad hoc » (`APPLE
 
 ## Publier une version
 
-Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` lance la construction pour toutes les plateformes, et le workflow « Version » (`.github/workflows/version.yml`) le pose seul : dès qu’un commit de `main` change le numéro dans `package.json` et `src-tauri/tauri.conf.json` (les deux doivent s’accorder, sinon il échoue), il pose le tag sur ce commit et lance `build.yml` dessus. Si les jobs de Windows, de Mac et de Linux réussissent, le job `publication` publie la version en **pré-version**, jamais « Latest », avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Elle joint aussi `latest.json` et les fichiers `.sig` des archives de mise à jour (Mac, Windows, AppImage), que lit la mise à jour automatique (voir « Les mises à jour »). Si un de ces fichiers manque, la version part sans `latest.json`, avec un avertissement : elle n’est jamais bloquée par eux, mais les installations ne la reçoivent pas toutes seules. Seul l’utilisateur désigne « Latest ». Rien ne se construit sur un Mac.
+Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` lance la construction pour toutes les plateformes, et le workflow « Version » (`.github/workflows/version.yml`) le pose seul : dès qu’un commit de `main` change le numéro dans `package.json` et `src-tauri/tauri.conf.json` (les deux doivent s’accorder, sinon il échoue), il pose le tag sur ce commit et lance `build.yml` dessus. Si les jobs de Windows, de Mac et de Linux réussissent, le job `publication` publie la version, **stable et marquée « Latest »**, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Elle joint aussi `latest.json` et les fichiers `.sig` des archives de mise à jour (Mac, Windows, AppImage), que lit la mise à jour automatique (voir « Les mises à jour »). Si un de ces fichiers manque, la version part sans `latest.json`, avec un avertissement : elle n’est jamais bloquée par eux, mais les installations ne la reçoivent pas toutes seules. Seul l’utilisateur désigne « Latest ». Rien ne se construit sur un Mac.
 
 ### Le droit de publier
 
@@ -483,15 +496,13 @@ Par exemple, pour la version 0.2.0 :
 
    `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`. Ce qui fusionne sur `main` après la PR de version ira dans la version suivante : une version sort dès que des correctifs utiles sont fusionnés, même petite, et pas plus de quelques heures ne séparent deux versions.
 
-3. À la fusion de la PR, le workflow « Version » pose le tag et lance « Build » (de 45 à 60 minutes). Les jobs `windows`, `macos` et `linux` construisent les installateurs, `macos` et `linux` les vérifient, puis `publication` les publie en pré-version. Le job `ios` échoue tant que ses secrets ne sont pas posés : le build de TestFlight part alors du Mac (voir [TestFlight](#testflight)). Le job `android` construit l’APK signé, que `publication` joint aussi. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent. Si le tag existe déjà, ou si les deux numéros ne s’accordent pas, rien ne se lance : le tag à la main (`git tag vX.Y.Z <commit>`, `git push origin vX.Y.Z`) reste possible, il lance « Build » comme avant.
+3. À la fusion de la PR, le workflow « Version » pose le tag et lance « Build » (de 45 à 60 minutes). Les jobs `windows`, `macos` et `linux` construisent les installateurs, `macos` et `linux` les vérifient, puis `publication` les publie, en version stable (« Latest »). Le job `ios` échoue tant que ses secrets ne sont pas posés : le build de TestFlight part alors du Mac (voir [TestFlight](#testflight)). Le job `android` construit l’APK signé, que `publication` joint aussi. Si un job échoue, « Re-run failed jobs » ne relance que lui, et ceux qui en dépendent. Si le tag existe déjà, ou si les deux numéros ne s’accordent pas, rien ne se lance : le tag à la main (`git tag vX.Y.Z <commit>`, `git push origin vX.Y.Z`) reste possible, il lance « Build » comme avant.
 
-4. Ajouter aux notes de la pré-version la section X.Y.Z de `CHANGELOG.md` (`gh release edit vX.Y.Z --notes-file …`), et les problèmes connus, s’il y en a.
+4. Ajouter aux notes de la version la section X.Y.Z de `CHANGELOG.md` (`gh release edit vX.Y.Z --notes-file …`), et les problèmes connus, s’il y en a.
 
-5. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs et l’APK de la pré-version, et le build de TestFlight : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket, corrigé dans la version suivante, ou écrit comme limite dans les notes.
+5. Passer la partie à la main de la [recette](docs/recette.md), avec les installateurs et l’APK de la version, et le build de TestFlight : copier sa liste dans le ticket de la version, puis cocher. Une case qui échoue devient un ticket, corrigé dans la version suivante, ou écrit comme limite dans les notes.
 
-6. Pour que la version devienne « Latest », donc celle que téléchargent les liens du site, l’utilisateur la désigne : « Edit », puis « Set as the latest release » sur la [page des versions](https://github.com/SocialGouv-OpenSource/alpaga/releases), après avoir relu ses fichiers.
-
-Les liens du site (`releases/latest/download/…`) mènent à la dernière version **publiée** : jamais à un brouillon ni à une préversion (« Set as a pre-release »). Tant qu’aucune version n’est désignée « Latest », ils restent sur la précédente, ou ne mènent à rien avant la première.
+Chaque version publiée est stable : elle devient « Latest », donc celle que téléchargent les liens du site (`releases/latest/download/…`) et que reçoivent les installations, sans geste de personne. Le site d’Alpaga propose seul la dernière version (workflow `versions.yml` du dépôt `alpaga-website`). Une version qui échoue n’est pas publiée : le tag reste, et on la corrige dans la suivante. Un brouillon, lui, n’est jamais « Latest ».
 
 Pour retirer un tag posé par erreur : `git push --delete origin v0.2.0`, `git tag -d v0.2.0`, puis supprimer la version si elle existe.
 

@@ -50,32 +50,62 @@ test("salon chiffré : autorisation, aperçu, résumé, puis retour aux messages
   await ouvrir(page, depart);
   await activer(page);
   await canaux(page).getByRole("button", { name: /^copil-atlas/ }).click();
-  await page.getByRole("button", { name: "Résumer les non-lus" }).click();
+  // Tout ce parcours se fait au clavier, comme le ferait une personne sans souris.
+  await page.getByRole("button", { name: "Résumer les non-lus" }).focus();
+  await page.keyboard.press("Enter");
 
   // Un salon chiffré demande d'abord l'accord de l'agent ; rien ne peut encore partir.
   const apercu = page.getByRole("alertdialog", { name: "Résumer les non-lus de #copil-atlas ?" });
   await expect(apercu.getByText("Ce salon est chiffré de bout en bout.")).toBeVisible();
+  const annuler = apercu.getByRole("button", { name: "Annuler" });
   const envoyer = apercu.getByRole("button", { name: "Envoyer et résumer" });
+  await expect(annuler).toBeFocused();
   await expect(envoyer).toBeDisabled();
   expect(await sansNom(apercu)).toEqual([]);
-  await apercu.getByRole("button", { name: "Autoriser le résumé dans ce salon" }).click();
+  // Tab atteint « Autoriser », qui n'est pas à la place du bouton d'envoi.
+  const autoriser = apercu.getByRole("button", { name: "Autoriser le résumé dans ce salon" });
+  await page.keyboard.press(suivant);
+  await expect(autoriser).toBeFocused();
+  await page.keyboard.press("Enter");
 
-  // L'aperçu : combien, de quand à quand, vers qui, et le texte exact.
+  // L'aperçu : combien, de quand à quand, vers qui. Le bouton activé a disparu : le
+  // focus est sur « Annuler », pas perdu hors de la fenêtre.
   await expect(apercu.getByText("10 messages non lus, de 4 personnes")).toBeVisible();
+  await expect(annuler).toBeFocused();
   await expect(apercu.getByText(/du mardi 15 décembre 2026 à 10:02 au mardi 15 décembre 2026 à 14:03/)).toBeVisible();
   await expect(apercu.getByText("Faux serveur local")).toBeVisible();
   await expect(apercu.getByText("Salon chiffré : vous avez autorisé le résumé ici.")).toBeVisible();
-  await apercu.getByText("Voir le texte exact envoyé").click();
+  expect(await sansNom(apercu)).toEqual([]);
+  expect(await contrastesFaibles(page, ".dialog")).toEqual([]);
+
+  // Tab fait le tour de la fenêtre sans en sortir : chaque contrôle est atteint, et se voit.
+  const { arrets, boucle } = await parcours(page, suivant, 20);
+  expect(boucle).toBe(true);
+  expect(arrets.map((a) => a.quoi)).toEqual([
+    "button « Envoyer et résumer »",
+    "button « Voir le texte exact envoyé »",
+    "button « Retirer l’autorisation »",
+    "button « Annuler »",
+  ]);
+  expect(arrets.every((a) => a.visible)).toBe(true);
+  expect(await focusDans(apercu), await quiALeFocus(page)).toBe(true);
+  // Le dernier arrêt a encore le focus : la mesure compare l'aspect avec et sans.
+  await annuler.focus();
+  expect((await focusSansIndication(page)).filter((arret) => arret !== "button « Annuler »")).toEqual([]);
+
+  // Le texte exact se déplie au clavier, et sa zone qui défile s'atteint par Tab.
+  const deplier = apercu.getByRole("button", { name: "Voir le texte exact envoyé" });
+  await expect(deplier).toHaveAttribute("aria-expanded", "false");
+  await deplier.focus();
+  await page.keyboard.press("Enter");
   const exact = apercu.getByRole("group", { name: "Texte exact envoyé au modèle" });
   await expect(exact).toContainText("Julie : Point d’étape avant le COPIL");
   await expect(exact).not.toContainText("Moreau");
+  await expect(apercu.getByRole("button", { name: "Masquer le texte exact envoyé" })).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press(suivant);
+  await expect(exact).toBeFocused();
   expect(await sansNom(apercu)).toEqual([]);
   expect(await contrastesFaibles(page, ".dialog")).toEqual([]);
-  // Tab reste dans la fenêtre, et chaque arrêt se voit.
-  const { arrets } = await parcours(page, suivant, 20);
-  expect(arrets.length).toBeGreaterThan(3);
-  expect(await focusDans(apercu), await quiALeFocus(page)).toBe(true);
-  expect(await focusSansIndication(page)).toEqual([]);
 
   await envoyer.click();
   await expect(apercu).toBeHidden();

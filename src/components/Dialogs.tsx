@@ -1,8 +1,9 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useDialogFocus } from "../lib/focus";
-import { errorText, fold, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { dayStart } from "../lib/commands";
+import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
+import { errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   announce,
@@ -13,10 +14,13 @@ import {
   changeAvatar,
   channelTitle,
   checkForUpdate,
+  chooseNotificationSound,
   closeModal,
   confirmDelete,
+  confirmReport,
   createChannel,
   createPoll,
+  goToDate,
   createSection,
   forwardTo,
   deleteSection,
@@ -25,9 +29,17 @@ import {
   invitePerson,
   joinChannel,
   leaveChannel,
+  loadIgnoredUsers,
+  setUserIgnored,
+  personName,
   loadAccount,
   loadMembers,
+  loadAutostart,
   loadNotificationPrefs,
+  loadNotifyKeywords,
+  addNotifyKeyword,
+  removeNotifyKeyword,
+  loadMessageVersions,
   loadPushers,
   loadRoomSettings,
   markAllRead,
@@ -36,6 +48,7 @@ import {
   messagePerson,
   NO_FILTERS,
   unreadIn,
+  notify,
   notifyLevels,
   notifySaved,
   notifyScope,
@@ -49,26 +62,32 @@ import {
   openToExternals,
   OTHER_TEAM,
   pinLink,
+  previewNotificationSound,
   railTeams,
   removeAvatar,
   renameSection,
+  resetNotificationSound,
+  saveAutostart,
   saveNotificationPrefs,
   saveRedList,
   saveRoomSettings,
   searchPeople,
+  stopNotificationSound,
   selectTeam,
   sendTestNotification,
   setEmoticons,
   addReminder,
   setLinkPreviews,
+  setCompact,
+  setNameColors,
   setSendWithModifier,
   setUnreadFirst,
   startDoNotDisturb,
   setSendTyping,
-  setTestVersions,
   setNotifyMode,
   setRoomMentionIgnored,
   setPinned,
+  startVisio,
   shareLink,
   teamLabel,
   type UpdateStatus,
@@ -85,6 +104,7 @@ import type {
   BrowseItem,
   Channel,
   Members,
+  MessageVersion,
   NotificationPrefs,
   NotifyMode,
   Person,
@@ -650,7 +670,7 @@ export function BrowseDialog() {
                   <div className="spinner" style={{ margin: "8px auto" }} />
                 </div>
               )}
-              {error && <p className="empty">Impossible de lire l’espace : {error}</p>}
+              {error && <p className="empty" role="alert">Impossible de lire l’espace : {error}</p>}
               {shown.map((b) => (
                 <div className="browse-row" key={b.id}>
                   <span className="browse-icon" aria-hidden="true">
@@ -974,7 +994,11 @@ export function InviteDialog() {
               <div className="spinner" style={{ margin: "8px auto" }} />
             </div>
           )}
-          {error && !searching && <p className="empty">{error}</p>}
+          {error && !searching && (
+            <p className="empty" role="alert">
+              {error}
+            </p>
+          )}
           {results && results.length === 0 && !searching && (
             <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
           )}
@@ -998,7 +1022,7 @@ export function InviteDialog() {
                     <div className="browse-info ellipsis">
                       {personInfo(p, "Pas encore de compte Tchap : l’invitation partira par e-mail")}
                     </div>
-                    {state && state !== "busy" && state !== "done" && <div className="row-error">{state}</div>}
+                    {state && state !== "busy" && state !== "done" && <div className="row-error" role="alert">{state}</div>}
                   </div>
                   {member ? (
                     <span className="msg-time">{member.invited ? "Déjà invité" : "Déjà membre"}</span>
@@ -1128,7 +1152,7 @@ export function RoomSettingsDialog() {
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -1157,6 +1181,8 @@ export function AppearanceDialog() {
   const sendTyping = useStore((s) => s.sendTyping);
   const sendWithModifier = useStore((s) => s.sendWithModifier);
   const unreadFirst = useStore((s) => s.unreadFirst);
+  const compact = useStore((s) => s.compact);
+  const nameColors = useStore((s) => s.nameColors);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1189,6 +1215,36 @@ export function AppearanceDialog() {
             « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
             y compris quand il change au fil de la journée.
           </p>
+          {!IS_MOBILE && (
+            <fieldset className="choice-group">
+              <legend className="label">Densité des messages</legend>
+              <label className={`choice${compact ? "" : " on"}`}>
+                <input type="radio" name="densite" checked={!compact} onChange={() => setCompact(false)} />
+                <span>
+                  <span className="choice-title">Standard</span>
+                  <span className="choice-desc">L’avatar de l’auteur, son nom au-dessus du message.</span>
+                </span>
+              </label>
+              <label className={`choice${compact ? " on" : ""}`}>
+                <input type="radio" name="densite" checked={compact} onChange={() => setCompact(true)} />
+                <span>
+                  <span className="choice-title">Compact</span>
+                  <span className="choice-desc">
+                    Une ligne par message, l’heure au début : plus de messages à l’écran.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+          )}
+          <label className={`choice${nameColors ? " on" : ""}`}>
+            <input type="checkbox" checked={nameColors} onChange={(e) => setNameColors(e.target.checked)} />
+            <span>
+              <span className="choice-title">Noms en couleur</span>
+              <span className="choice-desc">
+                Le nom de chaque auteur prend la couleur de son avatar : on suit mieux qui parle.
+              </span>
+            </span>
+          </label>
           <label className={`choice${emoticons ? " on" : ""}`}>
             <input type="checkbox" checked={emoticons} onChange={(e) => setEmoticons(e.target.checked)} />
             <span>
@@ -1246,6 +1302,7 @@ export function AppearanceDialog() {
               </span>
             </span>
           </label>
+          {!IS_MOBILE && <LaunchAtLogin />}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-primary" onClick={closeModal}>
               Terminé
@@ -1254,6 +1311,313 @@ export function AppearanceDialog() {
         </div>
       </div>
     </Overlay>
+  );
+}
+
+/**
+ * Mots-clés de notification (#785), comme dans les préférences de Mattermost et d’Element : un
+ * message qui en contient un prévient comme une mention. Ce sont des règles du compte Tchap :
+ * elles valent aussi dans Tchap, et sur les autres appareils.
+ */
+function NotifyKeywords() {
+  const [keywords, setKeywords] = useState<string[] | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const id = useId();
+
+  useEffect(() => {
+    let alive = true;
+    loadNotifyKeywords().then(
+      (loaded) => alive && setKeywords(loaded),
+      (e) => alive && setError(errorText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const run = (change: Promise<string[]>, done?: () => void) => {
+    setBusy(true);
+    setError(null);
+    change
+      .then(
+        (list) => {
+          setKeywords(list);
+          done?.();
+        },
+        (e) => setError(errorText(e)),
+      )
+      .finally(() => {
+        setBusy(false);
+        // Le bouton « Retirer » a disparu avec sa ligne : le focus revient au champ.
+        field.current?.focus();
+      });
+  };
+
+  return (
+    <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
+      <legend className="label" style={{ padding: 0 }}>
+        Mots-clés
+      </legend>
+      <p className="field-hint" id={`${id}-aide`} style={{ margin: 0 }}>
+        Un message qui contient l’un de ces mots vous prévient, comme une mention. Ils sont enregistrés dans votre
+        compte Tchap : ils valent aussi dans Tchap et sur vos autres appareils.
+      </p>
+      {keywords && keywords.length > 0 && (
+        <ul
+          aria-label="Mots-clés suivis"
+          style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}
+        >
+          {keywords.map((keyword) => (
+            <li key={keyword} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32 }}>
+              <span className="ellipsis grow">{keyword}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={busy}
+                aria-label={`Retirer le mot-clé ${keyword}`}
+                onClick={() => run(removeNotifyKeyword(keyword))}
+              >
+                Retirer
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {keywords && keywords.length === 0 && (
+        <p className="field-hint" style={{ margin: 0 }}>
+          Aucun mot-clé pour l’instant.
+        </p>
+      )}
+      <form
+        style={{ display: "flex", gap: 8 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (draft.trim()) run(addNotifyKeyword(draft), () => setDraft(""));
+        }}
+      >
+        <label htmlFor={`${id}-mot`} className="sr-only">
+          Nouveau mot-clé
+        </label>
+        <input
+          id={`${id}-mot`}
+          ref={field}
+          className="field"
+          value={draft}
+          maxLength={60}
+          autoComplete="off"
+          placeholder="ex. : astreinte"
+          aria-describedby={`${id}-aide`}
+          disabled={!keywords}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <button type="submit" className="btn btn-secondary" disabled={busy || !keywords || !draft.trim()}>
+          Ajouter
+        </button>
+      </form>
+      {error && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+/**
+ * « Ouvrir Alpaga à l’ouverture de session » (#778), décochée par défaut. L’état est celui
+ * que le système a enregistré, relu à chaque ouverture du dialogue. La démo a la sienne (#895).
+ */
+function LaunchAtLogin() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadAutostart().then(
+      (on) => live && setEnabled(on),
+      () => live && setEnabled(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const toggle = async (on: boolean) => {
+    setEnabled(on);
+    setError(null);
+    try {
+      await saveAutostart(on);
+    } catch (e) {
+      setEnabled(!on);
+      setError(`Réglage non enregistré : ${errorText(e)}`);
+    }
+  };
+  const on = enabled === true;
+  return (
+    <>
+      <label className={`choice${on ? " on" : ""}`}>
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={enabled === null}
+          onChange={(e) => void toggle(e.target.checked)}
+        />
+        <span>
+          <span className="choice-title">Ouvrir Alpaga à l’ouverture de session</span>
+          <span className="choice-desc">
+            Alpaga s’ouvre seul quand vous ouvrez votre session {IS_MAC ? "sur le Mac" : "sur l’ordinateur"}, fenêtre
+            fermée, dans la barre {IS_MAC ? "des menus" : "des tâches"} : il vous prévient des nouveaux messages sans
+            que vous ayez à le lancer.
+          </span>
+        </span>
+      </label>
+      {error && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * Le son des bannières, sous Linux (#993) : le volume, et le son joué, celui d’Alpaga ou
+ * un fichier choisi. La page le joue : un bureau comme Cinnamon ne joue pas le son qu’une
+ * bannière demande.
+ */
+function SoundSettings({
+  prefs,
+  disabled,
+  change,
+  replace,
+}: {
+  prefs: NotificationPrefs;
+  disabled: boolean;
+  change: (patch: Partial<NotificationPrefs>) => void;
+  replace: (prefs: NotificationPrefs) => void;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  const choose = useRef<HTMLButtonElement>(null);
+  const hint = useId();
+  // L’erreur du son, sous ses boutons : visible là où l’on vient d’agir, et annoncée.
+  const [problem, setProblem] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  // Un changement à la fois. Les boutons ne se désactivent pas pendant ce temps : un
+  // bouton désactivé perd le focus, qui tomberait sur la page (RGAA 12.8).
+  const busy = useRef(false);
+  const run = async (action: () => Promise<NotificationPrefs>) => {
+    if (busy.current) return;
+    busy.current = true;
+    setProblem(null);
+    setChecking(true);
+    try {
+      replace(await action());
+    } catch (e) {
+      setProblem(errorText(e));
+    } finally {
+      busy.current = false;
+      setChecking(false);
+    }
+  };
+  // « Revenir au son d’Alpaga » part avec le son choisi : le focus passe à « Choisir un
+  // son… », au lieu de tomber sur la page (RGAA 12.8).
+  const returning = useRef(false);
+  useLayoutEffect(() => {
+    if (!returning.current || prefs.customSound) return;
+    returning.current = false;
+    if (focusIsLost()) choose.current?.focus();
+  }, [prefs.customSound]);
+  const pick = (file: File | undefined) => {
+    // Le même fichier, choisi de nouveau, doit encore se voir.
+    if (picker.current) picker.current.value = "";
+    if (file) void run(() => chooseNotificationSound(file));
+  };
+  const listen = () => {
+    setProblem(null);
+    previewNotificationSound(prefs).catch((e) => {
+      setProblem(`Le son ne se joue pas. ${errorText(e)}`);
+      // Le moteur a pu oublier un son choisi dont le fichier a disparu : la fenêtre montre
+      // alors le son qui sera joué, au lieu de l’ancien nom.
+      loadNotificationPrefs().then(replace, (r) =>
+        console.warn("réglages des notifications non relus\u00a0:", errorText(r)),
+      );
+    });
+  };
+  return (
+    <div
+      role="group"
+      aria-label="Son des notifications"
+      style={{ display: "flex", flexDirection: "column", gap: 8, padding: "0 12px 4px 40px", opacity: disabled ? 0.55 : 1 }}
+    >
+      <label style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span>Volume</span>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          value={prefs.volume}
+          disabled={disabled}
+          aria-valuetext={`${prefs.volume}\u00a0%`}
+          style={{ flex: 1 }}
+          onChange={(e) => change({ volume: Number(e.target.value) })}
+        />
+        <span aria-hidden="true" style={{ minWidth: "4ch", textAlign: "right" }}>
+          {`${prefs.volume}\u00a0%`}
+        </span>
+      </label>
+      <p style={{ margin: 0, overflowWrap: "anywhere" }}>
+        Son{"\u00a0"}: <strong>{prefs.customSound?.name ?? "le son d’Alpaga"}</strong>
+      </p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button type="button" className="btn btn-secondary" disabled={disabled} onClick={listen}>
+          Écouter
+        </button>
+        <button
+          ref={choose}
+          type="button"
+          className="btn btn-secondary"
+          disabled={disabled}
+          aria-describedby={hint}
+          onClick={() => picker.current?.click()}
+        >
+          Choisir un son…
+        </button>
+        {prefs.customSound && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={disabled}
+            onClick={() => {
+              returning.current = true;
+              void run(resetNotificationSound);
+            }}
+          >
+            Revenir au son d’Alpaga
+          </button>
+        )}
+      </div>
+      <input
+        ref={picker}
+        type="file"
+        accept="audio/*"
+        hidden
+        aria-label="Fichier du son des notifications"
+        onChange={(e) => pick(e.target.files?.[0])}
+      />
+      <p role="status" className="field-hint" style={{ margin: 0 }}>
+        {checking ? "Vérification du son…" : ""}
+      </p>
+      {problem && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {problem}
+        </p>
+      )}
+      <p id={hint} className="field-hint" style={{ margin: 0 }}>
+        Un fichier MP3, OGG ou WAV de 2{"\u00a0"}Mo et 10{"\u00a0"}secondes au plus.
+      </p>
+    </div>
   );
 }
 
@@ -1324,10 +1688,25 @@ export function NotificationsDialog() {
               type="checkbox"
               checked={!!prefs?.sound}
               disabled={off}
-              onChange={(e) => change({ sound: e.target.checked })}
+              onChange={(e) => {
+                if (!e.target.checked) stopNotificationSound();
+                change({ sound: e.target.checked });
+              }}
             />
             <span className="choice-title">Jouer un son</span>
           </label>
+          {/* Le son des bannières (#993) : sous Linux, la page le joue elle-même. */}
+          {!IS_MOBILE && prefs?.ownSound && (
+            <SoundSettings
+              prefs={prefs}
+              disabled={off || !prefs.sound}
+              change={change}
+              replace={(next) => {
+                setPrefs(next);
+                setTested(false);
+              }}
+            />
+          )}
           <label className={`choice plain${off ? " off" : ""}`}>
             <input
               type="checkbox"
@@ -1374,6 +1753,7 @@ export function NotificationsDialog() {
               </p>
             </fieldset>
           )}
+          <NotifyKeywords />
           <div className="note">
             <span>
               Vos réglages Tchap s’appliquent aussi : un canal en sourdine reste silencieux, un canal réglé sur « Tous
@@ -1397,7 +1777,11 @@ export function NotificationsDialog() {
               </span>
             </div>
           )}
-          {error && <p className="row-error">{error}</p>}
+          {error && (
+            <p className="row-error" role="alert">
+              {error}
+            </p>
+          )}
           {tested && (
             <p className="field-hint" style={{ margin: 0 }}>
               {mode === "demo"
@@ -1796,8 +2180,8 @@ export function AccountDialog() {
               }
             }}
           />
-          {error && <p className="row-error">{error}</p>}
-          {loadError && <p className="row-error">{loadError}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
+          {loadError && <p className="row-error" role="alert">{loadError}</p>}
           {!account && !loadError && <p className="field-hint">Chargement…</p>}
 
           {account && (
@@ -1871,6 +2255,8 @@ export function AccountDialog() {
             </section>
           )}
 
+          <IgnoredPeople />
+
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <span className="grow" />
             <button type="button" className="btn btn-primary" onClick={closeModal}>
@@ -1880,6 +2266,136 @@ export function AccountDialog() {
         </div>
       </div>
     </Overlay>
+  );
+}
+
+/**
+ * Ignorer une personne (#783), comme dans Tchap : la confirmation dit ce qui change, et où
+ * revenir en arrière.
+ */
+export function IgnorePersonDialog() {
+  const person = useStore((s) => s.ignoring);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+  if (!person) return null;
+
+  const ignore = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const refusal = await setUserIgnored(person.userId, person.name, true);
+    setBusy(false);
+    if (refusal) setError(refusal);
+    else closeModal();
+  };
+
+  return (
+    <Overlay label="Ignorer cette personne" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>{sentence`Ignorer ${person.name} ?`}</h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            Vous ne verrez plus ses messages ni ses invitations, dans Alpaga comme dans Tchap, sur tous vos appareils.
+            Cette personne n’en est pas prévenue. Pour revenir en arrière, ouvrez « Mon compte », puis « Personnes
+            ignorées ».
+          </p>
+          {error && (
+            <div className="row-error" role="alert">
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void ignore()}>
+            {busy ? "Un instant…" : "Ignorer"}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** « Mon compte » : les personnes ignorées (#783), pour ne plus les ignorer. */
+function IgnoredPeople() {
+  const ignored = useStore((s) => s.ignoredUsers);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => void loadIgnoredUsers(), []);
+  const title = useRef<HTMLHeadingElement>(null);
+  // La ligne qui part, et le bouton de sa voisine. Quand elle disparaît avec son bouton, le
+  // focus passe à ce bouton, ou au titre si la liste se vide : il ne tombe pas sur la page
+  // (RGAA 12.8). Rien ne bouge si le focus est allé ailleurs pendant l'attente.
+  const leaving = useRef<{ userId: string; next: HTMLElement | null } | null>(null);
+  useLayoutEffect(() => {
+    const gone = leaving.current;
+    if (!gone || ignored.includes(gone.userId)) return;
+    leaving.current = null;
+    if (focusIsLost()) (gone.next?.isConnected ? gone.next : title.current)?.focus();
+  }, [ignored]);
+
+  const stop = async (userId: string, name: string, button: HTMLElement) => {
+    // Pas de `disabled` pendant l'attente : le bouton perdrait le focus. Un second clic ne fait rien.
+    if (busy !== null) return;
+    setBusy(userId);
+    setError(null);
+    leaving.current = { userId, next: nearestRow(button) };
+    const refusal = await setUserIgnored(userId, name, false);
+    setBusy(null);
+    if (!refusal) return;
+    leaving.current = null;
+    setError(refusal);
+  };
+
+  return (
+    <section className="account-section">
+      <h3 ref={title} tabIndex={-1}>
+        Personnes ignorées
+      </h3>
+      <p className="field-hint account-lead">
+        {ignored.length > 0
+          ? "Vous ne voyez ni leurs messages ni leurs invitations, dans Alpaga comme dans Tchap."
+          : "Vous n’ignorez personne. Pour ignorer quelqu’un, cliquez sur son nom dans une conversation, puis « Ignorer cette personne… »."}
+      </p>
+      {ignored.length > 0 && (
+        <ul
+          aria-label="Personnes ignorées"
+          style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}
+        >
+          {ignored.map((userId) => {
+            const name = personName(getState(), userId);
+            return (
+              <li key={userId} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32 }}>
+                <span className="ellipsis grow" title={userId}>
+                  {name}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  aria-disabled={busy !== null || undefined}
+                  aria-label={`Ne plus ignorer ${name}`}
+                  onClick={(e) => void stop(userId, name, e.currentTarget)}
+                >
+                  Ne plus ignorer
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -1904,6 +2420,9 @@ export function Modals() {
   if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
+  if (modal === "ignore-person") return <IgnorePersonDialog />;
+  if (modal === "report-message") return <ReportMessageDialog />;
+  if (modal === "message-versions") return <MessageVersionsDialog />;
   if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
@@ -1911,6 +2430,7 @@ export function Modals() {
   if (modal === "ia-settings") return <IaSettingsDialog />;
   if (modal === "ia-preview") return <IaPreviewDialog />;
   if (modal === "remind") return <RemindDialog />;
+  if (modal === "go-to-date") return <GoToDateDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
@@ -2145,6 +2665,90 @@ function RemindDialog() {
   );
 }
 
+// ---------------------------------------------------------------- aller à une date (#968)
+
+/** Le même jour, `days` jours ou `months` mois plus tôt, à minuit. */
+function daysBefore(days: number, months = 0): number {
+  const d = new Date(dayStart(Date.now()));
+  d.setMonth(d.getMonth() - months, d.getDate() - days);
+  return d.getTime();
+}
+
+/** Jours proposés, comme dans Element. */
+const DATE_CHOICES = [
+  { label: "Aujourd’hui", day: () => daysBefore(0) },
+  { label: "Hier", day: () => daysBefore(1) },
+  { label: "Il y a une semaine", day: () => daysBefore(7) },
+  { label: "Il y a un mois", day: () => daysBefore(0, 1) },
+];
+
+/** Valeur d’un champ `date` : le jour de l’appareil. */
+function localDay(ts: number): string {
+  return localInput(ts).slice(0, 10);
+}
+
+/** « Aller à une date » : un jour proposé, d’un clic, ou une date choisie. */
+function GoToDateDialog() {
+  const roomId = useStore((s) => s.modalRoom);
+  const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
+  const [custom, setCustom] = useState(() => localDay(Date.now()));
+  const id = useId();
+  if (!roomId) return null;
+  const go = (day: number) => {
+    closeModal();
+    void goToDate(roomId, day).then((failure) => failure && notify(failure));
+  };
+  const chosen = new Date(`${custom}T00:00`).getTime();
+  const valid = Number.isFinite(chosen) && chosen <= Date.now();
+  return (
+    <Overlay label="Aller à une date" top={56}>
+      <div className="dialog">
+        <DialogHead
+          title="Aller à une date"
+          sub={channel ? sentence`Le premier message du jour, dans ${channelName(channel)}` : ""}
+        />
+        <div className="dialog-body">
+          <div className="quiet-choices" role="group" aria-label="Quel jour">
+            {DATE_CHOICES.map((choice, i) => (
+              <button
+                key={choice.label}
+                type="button"
+                className="btn btn-secondary"
+                autoFocus={i === 0}
+                onClick={() => go(choice.day())}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </div>
+          <label className="label" htmlFor={`${id}-day`}>
+            Une autre date
+          </label>
+          <form
+            className="remind-custom"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (valid) go(chosen);
+            }}
+          >
+            <input
+              id={`${id}-day`}
+              className="field"
+              type="date"
+              value={custom}
+              max={localDay(Date.now())}
+              onChange={(e) => setCustom(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary" disabled={!valid}>
+              Y aller
+            </button>
+          </form>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 // ---------------------------------------------------------------- à propos
 
 const SITE = "https://socialgouv-opensource.github.io/alpaga-website/";
@@ -2182,7 +2786,7 @@ function AboutDialog() {
             <IconExternal size={14} />
           </button>
         </div>
-        {!IS_MOBILE && isTauri() && <AboutUpdates />}
+        {!IS_MOBILE && <AboutUpdates />}
         {isTauri() && <AboutPushers />}
       </div>
     </Overlay>
@@ -2211,7 +2815,7 @@ function AboutPushers() {
     <details className="about-pushers">
       <summary>Notifications push : diagnostic</summary>
       {error ? (
-        <p className="about-update-status">Abonnements illisibles : {error}</p>
+        <p className="about-update-status" role="alert">Abonnements illisibles : {error}</p>
       ) : pushers === null ? (
         <p className="about-update-status">Lecture des abonnements…</p>
       ) : pushers.length === 0 ? (
@@ -2258,10 +2862,29 @@ function updateLine(update: UpdateStatus): string {
   }
 }
 
-/** Bureau : la mise à jour de l’app et le canal des versions de test (#10). */
+/** Bureau : la mise à jour de l’app (#10). */
 function AboutUpdates() {
   const update = useStore((s) => s.update);
-  const testVersions = useStore((s) => s.testVersions);
+  const mode = useStore((s) => s.updateMode);
+  // Le paquet `.deb` ne se remplace pas lui-même (#918) : une recherche répondrait toujours
+  // « Alpaga est à jour ». Le dire, et renvoyer au site.
+  if (mode !== "auto") {
+    return (
+      <div className="about-updates">
+        <p className="about-update-status">
+          {mode === "dev"
+            ? "Compilation de développement\u00a0: Alpaga ne cherche pas de nouvelle version."
+            : "Cette installation ne se met pas à jour toute seule. Chaque nouvelle version se télécharge sur le site d’Alpaga, et s’installe par-dessus celle-ci."}
+        </p>
+        {mode === "manual" && (
+          <button type="button" className="btn btn-secondary" onClick={() => openExternal(SITE)}>
+            Télécharger la dernière version
+            <IconExternal size={14} />
+          </button>
+        )}
+      </div>
+    );
+  }
   const canInstall = update.kind === "available" || (update.kind === "failed" && update.version !== null);
   return (
     <div className="about-updates">
@@ -2286,16 +2909,6 @@ function AboutUpdates() {
           Rechercher une mise à jour
         </button>
       )}
-      <label className={`choice${testVersions ? " on" : ""}`}>
-        <input type="checkbox" checked={testVersions} onChange={(e) => setTestVersions(e.target.checked)} />
-        <span>
-          <span className="choice-title">Recevoir les versions de test</span>
-          <span className="choice-desc">
-            Alpaga propose aussi les pré-versions, avant leur publication aux agents. Elles peuvent contenir des
-            défauts.
-          </span>
-        </span>
-      </label>
     </div>
   );
 }
@@ -2359,7 +2972,11 @@ export function NewMessageDialog() {
               <div className="spinner" style={{ margin: "8px auto" }} />
             </div>
           )}
-          {typing && error && !searching && <p className="empty">{error}</p>}
+          {typing && error && !searching && (
+            <p className="empty" role="alert">
+              {error}
+            </p>
+          )}
           {typing && results && results.length === 0 && !searching && (
             <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
           )}
@@ -2462,7 +3079,7 @@ export function SectionNameDialog() {
               {channelName(channel)} y sera rangé.
             </p>
           )}
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -2502,7 +3119,7 @@ export function DeleteSectionDialog() {
             Ses canaux retournent dans Canaux, et ses messages directs dans Messages directs. La section disparaît
             aussi de Tchap web.
           </p>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -2574,6 +3191,155 @@ export function DeleteMessageDialog() {
           </button>
         </div>
       </div>
+    </Overlay>
+  );
+}
+
+/** Ce qu’est une version dans l’historique : la plus récente, une étape, ou le message d’origine. */
+const versionLabel = (version: MessageVersion, first: boolean) =>
+  version.original ? "Message d’origine" : first ? "Version actuelle" : "Modification";
+
+/**
+ * Historique des modifications d’un message (#965), ouvert par « (modifié) » : ses versions, de
+ * la plus récente à celle d’origine, avec leurs heures. Lues sur le serveur à chaque ouverture.
+ */
+export function MessageVersionsDialog() {
+  const target = useStore((s) => s.versionsOf);
+  const [versions, setVersions] = useState<MessageVersion[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!target) return;
+    let live = true;
+    loadMessageVersions(target.roomId, target.eventId).then(
+      (list) => live && setVersions(list),
+      (e) => live && setError(errorText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [target]);
+  if (!target) return null;
+
+  return (
+    <Overlay label="Historique des modifications" top={72}>
+      <div className="dialog">
+        <DialogHead title="Historique des modifications" sub={sentence`Message de ${target.senderName}`} />
+        <div className="dialog-body">
+          {error ? (
+            <div className="row-error" role="alert">
+              Historique illisible{"\u00a0"}: {error}
+            </div>
+          ) : versions === null ? (
+            <p role="status">Lecture des versions…</p>
+          ) : (
+            <ol className="versions">
+              {versions.map((version, i) => (
+                <li key={version.eventId} className="version">
+                  <div className="confirm-quote-meta">
+                    <strong>{versionLabel(version, i === 0)}</strong>
+                    <MessageTime ts={version.ts}>{formatFullDate(version.ts)}</MessageTime>
+                  </div>
+                  {version.body === null ? (
+                    <p className="version-text version-unreadable">
+                      Version illisible{"\u00a0"}: sa clé de déchiffrement n’est pas sur cet appareil.
+                    </p>
+                  ) : (
+                    <p className="version-text">{version.body}</p>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * Signaler un message à la modération de Tchap (#784), comme « Signaler le contenu » dans Tchap
+ * et Element : un motif facultatif, et une confirmation qui dit qui reçoit le signalement.
+ */
+export function ReportMessageDialog() {
+  const target = useStore((s) => s.reporting);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+  if (!target) return null;
+
+  const report = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const failure = await confirmReport(reason);
+    setBusy(false);
+    if (failure) setError(failure);
+  };
+
+  return (
+    <Overlay label="Signaler le message" top={56}>
+      <form
+        className="dialog dialog-confirm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void report();
+        }}
+      >
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2>{sentence`Signaler le message de ${target.senderName} ?`}</h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            Le signalement part à l’équipe de modération de Tchap, avec votre motif.{" "}
+            {target.encrypted
+              ? "Ce canal est chiffré : elle ne peut pas lire le message. Dites dans le motif ce qu’il contient."
+              : "Elle pourra lire le message."}{" "}
+            L’auteur du message n’en est pas prévenu.
+          </p>
+          <blockquote className="confirm-quote">
+            <Avatar id={target.sender} name={target.senderName} size={24} avatar={target.senderAvatar} />
+            <div className="confirm-quote-body">
+              <div className="confirm-quote-meta">
+                <strong>{target.senderName}</strong>
+                <MessageTime ts={target.ts} />
+              </div>
+              <div className="confirm-quote-text">{quotePreview(target.body)}</div>
+            </div>
+          </blockquote>
+          <div>
+            <label htmlFor={`${id}-motif`} className="label">
+              Motif <small>(facultatif)</small>
+            </label>
+            <textarea
+              id={`${id}-motif`}
+              className="field field-area"
+              rows={3}
+              value={reason}
+              maxLength={1000}
+              autoFocus
+              aria-describedby={`${id}-text`}
+              placeholder="ex. : hameçonnage, propos injurieux"
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </div>
+          {error && (
+            <div className="row-error" role="alert">
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="submit" className="btn btn-danger" disabled={busy}>
+            {busy ? "Envoi…" : "Signaler"}
+          </button>
+        </div>
+      </form>
     </Overlay>
   );
 }
@@ -2787,7 +3553,7 @@ function PollCreateDialog() {
       <div className="dialog">
         <DialogHead title="Créer un sondage" sub={channel ? sentence`Dans ${channelName(channel)}` : ""} />
         <form
-          className="dialog-body"
+          className="dialog-body poll-form"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
@@ -3208,6 +3974,13 @@ export function VisioDialog() {
     await setPinned(roomId, visio.eventId, false);
     finish(null);
   };
+  // Visio en un clic (#840) : une salle tirée au hasard, son lien posé dans la conversation.
+  const launch = async () => {
+    if (!roomId || busy) return;
+    setBusy(true);
+    setError(null);
+    finish(await startVisio(roomId));
+  };
 
   return (
     <Overlay label={title} top={56}>
@@ -3237,14 +4010,34 @@ export function VisioDialog() {
               )}
             </div>
           )}
+          {!room && (
+            <div className="link-card">
+              <div className="link-card-text">
+                <div className="link-card-title">Lancer une visio maintenant</div>
+                <div className="link-card-sub">
+                  Alpaga pose dans {where} le lien d’une nouvelle salle Visio. Qui a ce lien peut y entrer.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                autoFocus
+                disabled={busy}
+                onClick={() => void launch()}
+              >
+                Lancer une visio
+              </button>
+            </div>
+          )}
           {!mayPin ? (
             <PinRightsNote where={where} what="une visio" />
           ) : room ? (
             <p style={{ margin: 0 }}>Pour changer de salle, collez le lien d’une autre.</p>
           ) : (
             <p style={{ margin: 0 }}>
-              Un bouton « Rejoindre la visio » apparaîtra en haut de {where}, pour tous ses membres. Le lien est aussi
-              envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
+              Ou associez une salle à {where} : un bouton « Rejoindre la visio » apparaîtra en haut, pour tous ses
+              membres. Le lien est aussi envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages
+              épinglés.
             </p>
           )}
           <div>
@@ -3255,15 +4048,19 @@ export function VisioDialog() {
               id="visio-link"
               className="field"
               value={input}
-              autoFocus
+              autoFocus={!!room}
               autoComplete="off"
               spellCheck={false}
               placeholder="https://visio.numerique.gouv.fr/abc-defg-hij"
               onChange={(e) => setInput(e.target.value)}
             />
-            {input.trim() && !url ? (
-              <p className="row-error">Ce n’est pas un lien de salle Visio (visio.numerique.gouv.fr/abc-defg-hij).</p>
-            ) : (
+            {/* L’erreur de saisie est dite sans couper la frappe (zone polie toujours montée). */}
+            <div aria-live="polite">
+              {input.trim() && !url && (
+                <p className="row-error">Ce n’est pas un lien de salle Visio (visio.numerique.gouv.fr/abc-defg-hij).</p>
+              )}
+            </div>
+            {input.trim() && !url ? null : (
               <p className="field-hint">
                 Pas encore de salle ?{" "}
                 <button type="button" className="btn-link" onClick={() => openExternal(VISIO_HOME)}>
@@ -3273,7 +4070,7 @@ export function VisioDialog() {
               </p>
             )}
           </div>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -3345,9 +4142,9 @@ export function BookmarkDialog() {
               placeholder="https://docs.numerique.gouv.fr/docs/…"
               onChange={(e) => setLink(e.target.value)}
             />
-            {link.trim() && !url ? (
-              <p className="row-error">Ce n’est pas une adresse web.</p>
-            ) : service ? (
+            {/* L’erreur de saisie est dite sans couper la frappe (zone polie toujours montée). */}
+            <div aria-live="polite">{link.trim() && !url && <p className="row-error">Ce n’est pas une adresse web.</p>}</div>
+            {link.trim() && !url ? null : service ? (
               <p className="field-hint bookmark-hint">
                 <ServiceMark service={service} size={16} />
                 {service.item}
@@ -3381,7 +4178,7 @@ export function BookmarkDialog() {
               onChange={(e) => setTitle(e.target.value)}
             />
           </div>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
