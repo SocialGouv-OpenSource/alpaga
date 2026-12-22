@@ -789,24 +789,16 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
         // messages, puis le jour suivant le pousse (#954).
         <div key={key} className="day-group">
           {day && (
-            // Dans un canal, au bureau, le jour mène au choix d’une date (#968), comme dans Element.
-            // Hors du Tab, comme les contrôles des messages non choisis (#133) : au clavier, /date.
-            <div className="day" role={jumps ? undefined : "separator"}>
-              {jumps ? (
-                <button
-                  type="button"
-                  className="day-jump"
-                  tabIndex={-1}
-                  aria-haspopup="dialog"
-                  aria-label={`${formatDay(day.ts)}, aller à une date`}
-                  title="Aller à une date"
-                  onClick={() => openModal("go-to-date", roomId)}
-                >
-                  <span>{formatDay(day.ts)}</span>
-                </button>
-              ) : (
-                <span>{formatDay(day.ts)}</span>
-              )}
+            // Dans un canal, au bureau, un clic sur le jour mène au choix d’une date (#968), comme
+            // dans Element. Il reste un séparateur (RGAA 9.3, #954) : à la souris seulement, comme
+            // les contrôles des messages non choisis (#133) ; au clavier, /date fait de même.
+            <div
+              className={`day${jumps ? " day-jump" : ""}`}
+              role="separator"
+              title={jumps ? "Aller à une date" : undefined}
+              onClick={jumps ? () => openModal("go-to-date", roomId) : undefined}
+            >
+              <span>{formatDay(day.ts)}</span>
             </div>
           )}
           {rows.length > 0 && (

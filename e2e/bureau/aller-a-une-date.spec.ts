@@ -10,9 +10,10 @@ const premier = (page: Page) => page.getByRole("main").locator(".msg[data-event-
 
 test("le jour au-dessus des messages ouvre le choix d'une date (#968)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
-  const jour = page.getByRole("main").getByRole("button", { name: /, aller à une date$/ }).first();
-  await expect(jour).toHaveAttribute("aria-haspopup", "dialog");
-  await jour.click();
+  // Le jour reste un séparateur ; un clic dessus ouvre le choix.
+  const jour = page.getByRole("main").getByRole("separator").filter({ hasText: /^Aujourd/ }).first();
+  await expect(jour).toHaveAttribute("title", "Aller à une date");
+  await jour.locator("span").click();
 
   const fenetre = page.getByRole("dialog", { name: "Aller à une date" });
   await expect(fenetre.getByRole("group", { name: "Quel jour" }).getByRole("button")).toHaveText([
