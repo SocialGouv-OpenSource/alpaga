@@ -678,6 +678,8 @@ export interface Backend {
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
   /** Transfère un message vers un autre canal ou une conversation (#616), tel quel. */
   forwardMessage(roomId: string, threadRoot: string | null, eventId: string, toRoomId: string): Promise<void>;
+  /** Signale un message à la modération du serveur (#784) ; `reason` : le motif, vide s’il n’y en a pas. */
+  reportMessage(roomId: string, eventId: string, reason: string): Promise<void>;
   /** Vote à un sondage (#627), ou change son vote : `answers` remplace le vote précédent. */
   pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
   /** Crée un sondage dans le canal (#637), au format de Tchap. */

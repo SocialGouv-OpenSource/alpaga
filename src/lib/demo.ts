@@ -994,6 +994,10 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    // La démo n’a pas de serveur : le signalement ne va nulle part.
+    reportMessage: async (roomId, eventId) => {
+      if (!findMessage(roomId, eventId)) throw new Error("message introuvable");
+    },
     // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
     forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
       const source = findMessage(roomId, eventId);

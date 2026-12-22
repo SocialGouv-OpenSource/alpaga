@@ -145,6 +145,7 @@ mod reactions_tests;
 mod receipts;
 #[cfg(test)]
 mod receipts_tests;
+mod report;
 mod room_rows;
 // Contre un vrai Synapse (#489) : `#[ignore]`, lancés par bout-en-bout.yml.
 pub(crate) mod mentions;
