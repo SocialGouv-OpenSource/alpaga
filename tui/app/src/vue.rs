@@ -62,6 +62,13 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                 Zone::Liste => {
                     "↑ ↓ : canal   Entrée : ouvrir   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
                 }
+                // Un message choisi : ses réactions rapides (#929).
+                Zone::Canal if appli.brouillon.is_empty() && appli.message_choisi().is_some() => {
+                    "1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅ : réagir   Entrée : son fil   ↑ ↓ : choisir   Échap : ne plus choisir"
+                }
+                Zone::Fil if appli.brouillon.is_empty() && appli.message_choisi().is_some() => {
+                    "1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅ : réagir   ↑ ↓ : choisir   Échap : ne plus choisir"
+                }
                 Zone::Canal => {
                     "Entrée : envoyer   ↑ ↓ : choisir un message, puis Entrée : son fil   PgPréc : plus anciens   Échap : retour   Ctrl+Q : quitter"
                 }
