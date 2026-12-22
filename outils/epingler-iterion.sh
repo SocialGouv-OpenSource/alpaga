@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Épingle une version d'iterion, le moteur que la synthèse télécharge et lance (#1019) : télécharge ses
+# binaires, fait vérifier leur signature par le script d'iterion, puis écrit leur taille et leur
+# empreinte SHA-384 dans `src-tauri/src/iterion/pin.rs`. Alpaga ne lance qu'un binaire qui a
+# cette taille et cette empreinte.
+#
+#   outils/epingler-iterion.sh vX.Y.Z /chemin/vers/iterion [dossier]
+#
+# - `/chemin/vers/iterion` : un checkout d'iterion de confiance, sur sa branche principale. Son
+#   `scripts/ci/verify-release-cli.sh` exige que chaque binaire soit signé (cosign) par le
+#   workflow de publication, lancé sur le tag, et que ce tag soit bien une version publiée. Le
+#   vérificateur ne vient jamais du tag qu'on épingle : un tag piégé apporterait le sien.
+# - `dossier` : où garder les binaires (environ 650 Mo). Sans lui, un dossier temporaire neuf.
+#   Le script n'y supprime rien, et reprend les fichiers déjà là.
+#
+# Il faut gh, avec GH_TOKEN ou GITHUB_TOKEN, cosign, sha256sum et sha384sum.
+set -euo pipefail
+unset CDPATH
+
+DEPOT=iterion-cloud/iterion
+# Système et processeur comme Rust les nomme (`std::env::consts`), puis le binaire d'iterion.
+# Alpaga est publié pour ces quatre cibles ; sous Windows sur ARM, c'est l'app x86-64 qui tourne.
+CIBLES=(
+  "linux x86_64 iterion-linux-amd64"
+  "macos aarch64 iterion-darwin-arm64"
+  "macos x86_64 iterion-darwin-amd64"
+  "windows x86_64 iterion-windows-amd64.exe"
+)
+
+arret() {
+  echo "epingler-iterion : $*" >&2
+  exit 1
+}
+
+[ $# -ge 2 ] && [ $# -le 3 ] || arret "usage : $0 vX.Y.Z /chemin/vers/iterion [dossier]"
+tag=$1
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || arret "« $tag » n'est pas une version vX.Y.Z"
+verificateur=$2/scripts/ci/verify-release-cli.sh
+[ -f "$verificateur" ] || arret "pas de vérificateur à $verificateur"
+for outil in gh cosign sha256sum sha384sum; do
+  command -v "$outil" >/dev/null || arret "$outil manque"
+done
+[ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ] || arret "GH_TOKEN manque : le vérificateur lit le commit du tag par l'API"
+
+racine=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+sortie=$racine/src-tauri/src/iterion/pin.rs
+[ -d "$(dirname "$sortie")" ] || arret "dossier absent : $(dirname "$sortie")"
+
+if [ $# -eq 3 ]; then
+  dossier=$3
+  mkdir -p "$dossier"
+else
+  dossier=$(mktemp -d "${TMPDIR:-/tmp}/epingler-iterion.XXXXXX")
+fi
+dossier=$(cd "$dossier" && pwd)
+
+binaires=()
+motifs=()
+for cible in "${CIBLES[@]}"; do
+  read -r _ _ nom <<<"$cible"
+  binaires+=("$nom")
+  motifs+=(--pattern "$nom" --pattern "$nom.sig" --pattern "$nom.pem")
+done
+
+echo "epingler-iterion : $tag dans $dossier" >&2
+gh release download "$tag" --repo "$DEPOT" --dir "$dossier" --skip-existing "${motifs[@]}"
+
+# Une ligne par binaire, « <sha256>  <nom> » : l'empreinte de la copie que cosign a vérifiée.
+verifies=$(bash "$verificateur" "$tag" "$dossier" "${binaires[@]}")
+
+entrees=""
+for cible in "${CIBLES[@]}"; do
+  read -r os arch nom <<<"$cible"
+  fichier=$dossier/$nom
+  attendu=$(awk -v nom="$nom" '$2 == nom { print $1 }' <<<"$verifies")
+  [[ $attendu =~ ^[0-9a-f]{64}$ ]] || arret "le vérificateur n'a rien dit de $nom"
+  # Le fichier haché ici est celui que le vérificateur a lu : même SHA-256, avant et après.
+  avant=$(sha256sum <"$fichier" | awk '{ print $1 }')
+  taille=$(wc -c <"$fichier" | tr -d '[:space:]')
+  sha384=$(sha384sum <"$fichier" | awk '{ print $1 }')
+  apres=$(sha256sum <"$fichier" | awk '{ print $1 }')
+  [ "$avant" = "$attendu" ] && [ "$apres" = "$attendu" ] || arret "$nom a changé depuis sa vérification"
+  [[ $sha384 =~ ^[0-9a-f]{96}$ ]] || arret "sha384sum a rendu « $sha384 » pour $nom"
+  [[ $taille =~ ^[1-9][0-9]*$ ]] || arret "taille illisible pour $nom : « $taille »"
+  entrees+="    Asset {
+        os: \"$os\",
+        arch: \"$arch\",
+        name: \"$nom\",
+        size: $taille,
+        sha384: \"$sha384\",
+    },
+"
+done
+
+cat >"$sortie" <<EOF
+//! Version d'iterion épinglée. Fichier écrit par \`outils/epingler-iterion.sh\`, jamais à la
+//! main : la signature de chaque binaire est vérifiée avant le calcul de son empreinte.
+
+use super::Asset;
+
+/// Version d'iterion que cette version d'Alpaga télécharge et lance.
+pub(super) const VERSION: &str = "$tag";
+
+/// Les binaires de cette version, par système et par processeur.
+pub(super) const ASSETS: &[Asset] = &[
+$entrees];
+EOF
+
+echo "epingler-iterion : $sortie écrit pour $tag ; les binaires restent dans $dossier" >&2
