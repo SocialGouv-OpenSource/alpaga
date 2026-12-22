@@ -182,6 +182,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Apparence
 
 - [ ] Thème clair, sombre et celui du système (menu du compte, Apparence) : textes lisibles, pas de couleur oubliée.
+- [ ] Mac, contraste renforcé (#956) : Réglages Système › Accessibilité › Affichage › « Augmenter le contraste ». En clair puis en sombre, l’heure des messages, les canaux lus et la description du canal sont plus marqués, comme le trait « Aujourd’hui » et le bord de la zone de saisie. Réglage coupé : les couleurs habituelles reviennent.
 - [ ] Bureau, densité compacte (#793) : « Apparence », « Compact ». Les messages passent sur une ligne, l’heure au début à la place de l’avatar, le nom sur la ligne du texte ; bien plus de messages à l’écran, aussi dans un fil. Gardé après avoir quitté et rouvert Alpaga. VoiceOver, sur un message : l’auteur, l’heure, puis le texte. « Standard » remet l’affichage d’avant.
 - [ ] Mascotte sur la page de connexion et dans les listes vides (Mentions, « Mes fils »), et icône de l’app à jour (Dock ou barre des tâches, écran d’accueil du téléphone).
 - [ ] Bureau : le titre de la fenêtre nomme l’écran affiché, par exemple « #général – Alpaga », dans le menu Fenêtre du Mac et dans Alt+Tab sous Windows (#231).
