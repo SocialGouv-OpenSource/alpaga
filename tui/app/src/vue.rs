@@ -63,6 +63,13 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                 Zone::Liste => {
                     "↑ ↓ : canal   Entrée : ouvrir   f : fils   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
                 }
+                // Un message choisi : ses réactions rapides (#929).
+                Zone::Canal if appli.brouillon.is_empty() && appli.message_choisi().is_some() => {
+                    "1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅ : réagir   Entrée : son fil   ↑ ↓ : choisir   Échap : ne plus choisir"
+                }
+                Zone::Fil if appli.brouillon.is_empty() && appli.message_choisi().is_some() => {
+                    "1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅ : réagir   ↑ ↓ : choisir   Échap : ne plus choisir"
+                }
                 Zone::Canal => {
                     "Entrée : envoyer   ↑ ↓ : choisir un message, puis Entrée : son fil   PgPréc : plus anciens   Échap : retour   Ctrl+Q : quitter"
                 }
@@ -240,7 +247,7 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
 
     let mut elements = Vec::new();
     let mut choisi = None;
-    for section in appli.equipe.as_deref().map(|id| appli.salons.sections(id)).unwrap_or_default() {
+    for section in appli.equipe.as_deref().map(|id| appli.sections(id)).unwrap_or_default() {
         elements.push(ListItem::new(Line::from(section.titre.to_uppercase().dim())));
         for canal in section.canaux {
             if appli.canal.as_deref() == Some(canal.id.as_str()) {

@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use url::Url;
 
 use crate::{
-    canaux::{AUTRES, Canal, Salons},
+    canaux::{AUTRES, Canal, Place, Salons, Tenu},
     hote::Evenement,
     messages::{Message, Timeline},
     serveurs::SERVEURS,
@@ -28,6 +28,10 @@ pub const FILS: &str = "participated-threads";
 
 /// L'événement de la TUI elle-même qui porte les résultats d'une recherche.
 pub const RESULTATS: &str = "tui:recherche";
+
+/// Les réactions rapides, touches 1 à 6 : celles du bureau
+/// (`DEFAULT_REACTIONS`, `src/lib/reactions.ts`).
+pub const REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
 
 /// L'état de la session, comme le moteur l'envoie (`SessionState`).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -129,6 +133,13 @@ pub enum Action {
         room_id: String,
         thread_root: Option<String>,
         texte: String,
+    },
+    /// Ajoute ou retire sa réaction sur un message (#929).
+    Reagir {
+        room_id: String,
+        thread_root: Option<String>,
+        event_id: String,
+        cle: String,
     },
     /// Le canal ou le fil affiché est lu jusqu'au dernier message.
     Lu {
@@ -263,6 +274,8 @@ pub struct Appli {
     pub zone: Zone,
     pub canal_ouvert: Option<Vue>,
     pub fil_ouvert: Option<Vue>,
+    /// Le dernier canal ouvert garde sa place dans la liste (#857, #928).
+    pub tenu: Option<Tenu>,
     /// Le message en cours d'écriture.
     pub brouillon: String,
     pub verification: Option<Verification>,
@@ -297,6 +310,7 @@ impl Appli {
             canal: None,
             zone: Zone::Liste,
             canal_ouvert: None,
+            tenu: None,
             fil_ouvert: None,
             brouillon: String::new(),
             verification: None,
@@ -389,6 +403,7 @@ impl Appli {
                         self.canal_ouvert = None;
                         self.fil_ouvert = None;
                         self.brouillon.clear();
+                        self.tenu = None;
                         self.recherche = None;
                         self.fils = None;
                     }
@@ -707,6 +722,11 @@ impl Appli {
             None => {}
         }
         self.brouillon.clear();
+        // Sa place à l'ouverture : il la garde tant qu'aucun autre canal n'est ouvert.
+        if self.tenu.as_ref().is_none_or(|t| t.room_id != room_id) {
+            let place = self.salons.channels.iter().find(|c| c.id == room_id).map_or(Place::Section, Place::de);
+            self.tenu = Some(Tenu { room_id: room_id.clone(), place });
+        }
         self.canal_ouvert = Some(Vue::new(room_id.clone(), None));
         Some(Action::Ouvrir { room_id, thread_root: None, fermer })
     }
@@ -773,12 +793,25 @@ impl Appli {
                 self.brouillon.pop();
                 None
             }
+            // Sur le message choisi, saisie vide : 1 à 6 basculent les réactions rapides.
+            KeyCode::Char(c @ '1'..='6') if !ctrl && self.brouillon.is_empty() && self.message_choisi().is_some() => {
+                let event_id = self.message_choisi()?.event_id.clone()?;
+                let cle = REACTIONS[usize::from(c as u8 - b'1')].to_owned();
+                Some(Action::Reagir { room_id, thread_root, event_id, cle })
+            }
             KeyCode::Char(c) if !ctrl => {
                 self.brouillon.push(c);
                 None
             }
             _ => None,
         }
+    }
+
+    /// Le message choisi au clavier dans le canal ou le fil affiché.
+    pub fn message_choisi(&self) -> Option<&Message> {
+        let vue = self.vue_active()?;
+        let choisi = vue.choisi.as_ref()?;
+        vue.timeline.items.iter().find(|m| &m.id == choisi)
     }
 
     /// Choisit le message précédent (`vers_le_haut`) ou suivant. Sous le
@@ -801,7 +834,12 @@ impl Appli {
     /// Les canaux de l'équipe affichée, dans l'ordre de la liste.
     pub fn canaux(&self) -> Vec<&Canal> {
         let Some(equipe) = &self.equipe else { return Vec::new() };
-        self.salons.sections(equipe).into_iter().flat_map(|section| section.canaux).collect()
+        self.sections(equipe).into_iter().flat_map(|section| section.canaux).collect()
+    }
+
+    /// Les sections de l'équipe, le canal ouvert à sa place gelée (#928).
+    pub fn sections(&self, equipe: &str) -> Vec<crate::canaux::Section<'_>> {
+        self.salons.sections(equipe, self.tenu.as_ref())
     }
 
     /// Après une nouvelle liste ou un changement d'équipe : une équipe qui
@@ -947,6 +985,13 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             tokio::spawn(async move {
                 if let Err(e) = service.timeline_paginate(room_id, thread_root).await {
                     tracing::warn!("messages plus anciens : {e:#}");
+                }
+            });
+        }
+        Action::Reagir { room_id, thread_root, event_id, cle } => {
+            tokio::spawn(async move {
+                if let Err(e) = service.toggle_reaction(room_id, thread_root, event_id, cle).await {
+                    tracing::warn!("réaction : {e:#}");
                 }
             });
         }
@@ -1121,12 +1166,13 @@ mod tests {
         });
         appli.recevoir("rooms", &json.to_string());
         assert_eq!(appli.equipe.as_deref(), Some("!e1"), "le premier vrai espace");
-        assert_eq!(appli.canal.as_deref(), Some("!a"));
-        assert_eq!(appli.canaux()[1].mentions, 2);
-        appli.touche(touche(KeyCode::Down));
+        // « bêta », non lu, est en tête, dans « Non lus » (#928).
         assert_eq!(appli.canal.as_deref(), Some("!b"));
+        assert_eq!(appli.canaux()[0].mentions, 2);
         appli.touche(touche(KeyCode::Down));
-        assert_eq!(appli.canal.as_deref(), Some("!a"), "la liste boucle");
+        assert_eq!(appli.canal.as_deref(), Some("!a"));
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.canal.as_deref(), Some("!b"), "la liste boucle");
         appli.touche(touche(KeyCode::Tab));
         // Équipes : Autres canaux (un canal rangé nulle part), Équipe 1, Équipe 2.
         assert_eq!((appli.equipe.as_deref(), appli.canal.as_deref()), (Some("!e2"), Some("!c")));
@@ -1304,6 +1350,13 @@ mod tests {
         appli.touche(touche(KeyCode::Up));
         appli.touche(touche(KeyCode::Up));
         assert_eq!(appli.canal_ouvert.as_ref().unwrap().choisi.as_deref(), Some("m2"));
+        // 1 à 6 basculent les réactions rapides sur le message choisi (#929).
+        let reagir = |cle: &str| {
+            Some(Action::Reagir { room_id: "!s".into(), thread_root: None, event_id: "$m2".into(), cle: cle.into() })
+        };
+        assert_eq!(appli.touche(touche(KeyCode::Char('1'))), reagir("👍"));
+        assert_eq!(appli.touche(touche(KeyCode::Char('6'))), reagir("✅"));
+        assert!(appli.brouillon.is_empty());
         assert_eq!(
             appli.touche(touche(KeyCode::Enter)),
             Some(Action::Ouvrir { room_id: "!s".into(), thread_root: Some("$m2".into()), fermer: vec![] })
