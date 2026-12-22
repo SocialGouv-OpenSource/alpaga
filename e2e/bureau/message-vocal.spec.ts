@@ -42,12 +42,20 @@ async function demarrer(page: Page, browserName: string) {
   return arreter;
 }
 
+/**
+ * Le WebKit de Playwright sous macOS n'enregistre pas le son de synthèse : l'enregistrement y
+ * reste suspendu, sans erreur ni « Arrêter » (file de fusion, décembre 2026). L'app Mac, elle,
+ * utilise le WebKit du système et un vrai micro : la recette le vérifie.
+ */
+const sansSynthese = (browserName: string) => browserName === "webkit" && process.platform === "darwin";
+
 /** Sans MediaRecorder (WebKitGTK), le bouton n'est pas proposé : rien à essayer. */
 async function sansEnregistreur(page: Page) {
   return page.evaluate(() => typeof MediaRecorder === "undefined");
 }
 
 test("enregistrer, arrêter, réécouter puis envoyer un message vocal (#964)", async ({ page, depart, browserName }) => {
+  test.skip(sansSynthese(browserName), "WebKit sous macOS n'enregistre pas le son de synthèse");
   await fauxMicro(page);
   await ouvrirDemo(page, depart);
   test.skip(await sansEnregistreur(page), "pas de MediaRecorder dans ce navigateur");
@@ -69,6 +77,7 @@ test("enregistrer, arrêter, réécouter puis envoyer un message vocal (#964)", 
 });
 
 test("jeter un enregistrement : rien ne part, la saisie reprend le focus (#964)", async ({ page, depart, browserName }) => {
+  test.skip(sansSynthese(browserName), "WebKit sous macOS n'enregistre pas le son de synthèse");
   await fauxMicro(page);
   await ouvrirDemo(page, depart);
   test.skip(await sansEnregistreur(page), "pas de MediaRecorder dans ce navigateur");
