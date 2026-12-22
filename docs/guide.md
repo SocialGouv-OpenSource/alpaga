@@ -249,6 +249,7 @@ Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre com
 - **La fenêtre garde sa place.** Alpaga rouvre à la taille et à l’endroit où vous l’aviez laissé, agrandi ou en plein écran s’il l’était, même après une mise à jour ou un redémarrage de l’ordinateur. Si l’écran où il se trouvait est débranché, il s’ouvre sur l’écran principal.
 - **Petite fenêtre.** Dans une fenêtre étroite ou très agrandie, la liste des canaux se range dans un tiroir. Ouvrez-la avec le bouton ☰ en haut à gauche. Refermez-la avec Échap, ou d’un clic à côté.
 - **Clavier et lecteurs d’écran.** À la première pression sur Tab, des liens mènent directement à la zone de saisie ou à la liste des canaux. Les menus se parcourent avec les flèches, et Échap les referme. Sur ordinateur, depuis la zone de saisie, Maj + Tab va au dernier message. ↑ et ↓ passent d’un message à l’autre, Tab entre dans ses actions, et Échap revient à la zone de saisie.
+- **Contraste élevé de Windows.** Alpaga prend les couleurs du thème de contraste choisi dans Windows. Le canal ouvert, l’équipe ouverte et l’option choisie d’une liste prennent la couleur de sélection du thème. Les pastilles des mentions sont pleines, celles des autres messages non lus cerclées.
 - **Tous les raccourcis.** ⌘ / (Ctrl / sous Windows et Linux), ou « Raccourcis clavier » dans le menu de votre compte, et sur Mac dans le menu Aide, en donne la liste.
 
 ## Votre compte
