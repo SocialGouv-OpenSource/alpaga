@@ -12,7 +12,7 @@ Pour un bug, partez de ce que la personne voit :
 
 | Ce qui ne va pas | Où regarder d’abord |
 | --- | --- |
-| Un texte, un bouton, une fenêtre, le focus au clavier | `src/components/` : `Navigation.tsx` (liste des canaux), `Main.tsx` (en-tête et canal), `Messages.tsx`, `Composer.tsx` (zone de saisie), `RightPanel.tsx` (fil, recherche, mentions), `Dialogs.tsx` (toutes les fenêtres) |
+| Un texte, un bouton, une fenêtre, le focus au clavier | `src/components/` : `Navigation.tsx` (liste des canaux), `Main.tsx` (en-tête, canal, vues « Fils de discussion » et « Synthèse »), `Messages.tsx`, `Composer.tsx` (zone de saisie), `RightPanel.tsx` (fil, recherche, mentions), `Dialogs.tsx` (toutes les fenêtres) |
 | Le même défaut sur téléphone seulement | `src/mobile/` : `Home.tsx`, `ChannelScreen.tsx`, `Sheets.tsx` (feuilles du bas), `nav.ts` |
 | Un état faux à l’écran (non-lu, brouillon, canal ouvert) alors que le serveur a raison | `src/lib/store.ts`, le seul magasin d’état de la page |
 | Une donnée fausse dès qu’elle arrive du moteur | le module du moteur qui la produit (tableau plus bas), et `model.rs`, qui la décrit |
@@ -133,6 +133,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
+| Synthèse (#1022), côté écran | | `digest.test.ts`, `store.digest.test.ts` (moteur simulé), `tauri.test.ts` (noms des commandes), `demo.digest.test.ts` | `bureau/synthese.spec.ts` (démo ouverte avec `?synthese`, `?synthese-vide`, `?synthese-erreur` ou `?synthese-hostile`) |
 | Mise à jour automatique | les essais de `updates.rs` | `store.update.test.ts` (moteur simulé) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`, ou `?paquet-deb`) |
 | Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs` | `markdown.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts` |
 | Accessibilité | | `a11y.test.ts` | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |

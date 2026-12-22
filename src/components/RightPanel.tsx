@@ -5,7 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { useDrawer } from "../lib/drawer";
 import { focusBeforeRemoval, usePanelFocus } from "../lib/focus";
 import { formatSize } from "../lib/attachments";
-import { errorText, fold, formatDay, formatRelative, formatTime, plural, quotePreview } from "../lib/format";
+import { errorText, fold, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
 import {
   channelTitle,
@@ -143,9 +143,15 @@ interface ResultProps {
   onOpen?: () => void;
   /** Taire la ligne du canal, dans une liste d’un seul canal (épinglés, #780). */
   sameChannel?: boolean;
+  /**
+   * Nom du canal noté avec le message (source d’une synthèse). Le canal quitté depuis, ce nom
+   * est montré et la ligne ne mène nulle part : ce n’est plus un bouton.
+   */
+  roomName?: string;
 }
 
-function Result({
+/** Un message hors de sa conversation (recherche, mentions, enregistrés, sources d’une synthèse) : un clic y mène. */
+export function Result({
   roomId,
   threadRoot,
   senderId,
@@ -158,36 +164,56 @@ function Result({
   note,
   onOpen,
   sameChannel = false,
+  roomName,
 }: ResultProps) {
   const channel = useStore((s) => s.channels.find((x) => x.id === roomId));
   const team = useStore((s) => (channel ? teamLabel(s, channel) : ""));
   const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true)));
-  // Toujours dans une liste (RGAA 9.3) : recherche, mentions, enregistrés.
-  return (
-    <div role="listitem" style={{ position: "relative" }}>
-      <button type="button" className="result" onClick={open}>
-        {!sameChannel && (
-          <span className="result-where">
-            {channel ? sentence`${channelName(channel)} · ${team}` : "Canal quitté"}
-            {threadRoot ? " · dans un fil" : ""}
-            {note ? ` · ${note}` : ""}
+  const gone = !channel && roomName !== undefined;
+  const content = (
+    <>
+      {!sameChannel && (
+        <span className="result-where">
+          {channel ? (
+            sentence`${channelName(channel)} · ${team}`
+          ) : roomName !== undefined && hasVisibleText(roomName) ? (
+            <>{isolated(roomName)} · Canal quitté</>
+          ) : (
+            "Canal quitté"
+          )}
+          {threadRoot ? " · dans un fil" : ""}
+          {note ? ` · ${note}` : ""}
+        </span>
+      )}
+      <span className="result-row">
+        <Avatar id={senderId} name={senderName} size={28} avatar={senderAvatar} />
+        <span style={{ display: "block", minWidth: 0 }}>
+          <span style={{ display: "block" }}>
+            <span style={{ fontWeight: 700 }}>{isolated(senderName)}</span>{" "}
+            <MessageTime className="msg-time" ts={ts}>
+              {new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} {formatTime(ts)}
+            </MessageTime>
           </span>
-        )}
-        <span className="result-row">
-          <Avatar id={senderId} name={senderName} size={28} avatar={senderAvatar} />
-          <span style={{ display: "block", minWidth: 0 }}>
-            <span style={{ display: "block" }}>
-              <span style={{ fontWeight: 700 }}>{isolated(senderName)}</span>{" "}
-              <MessageTime className="msg-time" ts={ts}>
-                {new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} {formatTime(ts)}
-              </MessageTime>
-            </span>
-            <span className="result-text">
-              <Marked text={quotePreview(body)} query={query} />
-            </span>
+          <span className="result-text">
+            <Marked text={quotePreview(body)} query={query} />
           </span>
         </span>
-      </button>
+      </span>
+    </>
+  );
+  // Toujours dans une liste (RGAA 9.3) : recherche, mentions, enregistrés, sources d’une synthèse.
+  return (
+    <div role="listitem" style={{ position: "relative" }}>
+      {gone ? (
+        // Le fond est posé ici : sans lui, le survol d’un résultat cliquable s’appliquerait.
+        <div className="result" style={{ background: "var(--surface)" }}>
+          {content}
+        </div>
+      ) : (
+        <button type="button" className="result" onClick={open}>
+          {content}
+        </button>
+      )}
       {extra}
     </div>
   );
