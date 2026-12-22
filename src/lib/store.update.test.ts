@@ -20,40 +20,47 @@ const engine = vi.hoisted(() => ({
 }));
 
 vi.mock("./links", async (original) => ({ ...(await original<typeof import("./links")>()), isTauri: () => true }));
-vi.mock("./tauri", () => ({
-  createTauriBackend: (): Backend =>
-    new Proxy(
-      {
-        mode: "tauri",
-        on: async () => () => {},
-        sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
-        roomsSnapshot: async () => ({ teams: [], channels: [{ id: ROOM, aliases: [], encrypted: true } as unknown as Channel], sections: [], sectionOrder: [] }),
-        threadsParticipated: async () => ({ items: [], loading: false }),
-        savedMessages: async () => [],
-        draftLoad: async () => null,
-        draftSave: async (_room: string, _thread: string | null, draft: { text: string } | null) => void engine.calls.push(`brouillon:${draft?.text ?? ""}`),
-      } as Record<string, unknown>,
-      { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
-    ) as unknown as Backend,
-  startupProbe: async () => false,
-  startupProbeDone: async () => {},
-  updateCheck: () =>
-    new Promise((resolve, reject) => {
-      engine.calls.push("recherche");
-      engine.checks.push({ resolve, reject });
-    }),
-  updateInstall: () =>
-    new Promise<void>((_, reject) => {
-      engine.calls.push("installation");
-      engine.installs.push({ reject });
-    }),
-  onUpdateProgress: async (handler: (p: { downloaded: number; total: number | null }) => void) => {
-    engine.progress = handler;
-    return () => {
-      engine.progress = null;
-    };
-  },
-}));
+vi.mock("./tauri", () => {
+  // Le moteur simulé, par le contrat `Backend` (#913) comme par les fonctions gardées pour la démo dans l'app.
+  const updates = {
+    updateCheck: () =>
+      new Promise((resolve, reject) => {
+        engine.calls.push("recherche");
+        engine.checks.push({ resolve, reject });
+      }),
+    updateInstall: () =>
+      new Promise<void>((_, reject) => {
+        engine.calls.push("installation");
+        engine.installs.push({ reject });
+      }),
+    onUpdateProgress: async (handler: (p: { downloaded: number; total: number | null }) => void) => {
+      engine.progress = handler;
+      return () => {
+        engine.progress = null;
+      };
+    },
+  };
+  return {
+    createTauriBackend: (): Backend =>
+      new Proxy(
+        {
+          mode: "tauri",
+          on: async () => () => {},
+          sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
+          roomsSnapshot: async () => ({ teams: [], channels: [{ id: ROOM, aliases: [], encrypted: true } as unknown as Channel], sections: [], sectionOrder: [] }),
+          threadsParticipated: async () => ({ items: [], loading: false }),
+          savedMessages: async () => [],
+          draftLoad: async () => null,
+          draftSave: async (_room: string, _thread: string | null, draft: { text: string } | null) => void engine.calls.push(`brouillon:${draft?.text ?? ""}`),
+          ...updates,
+        } as Record<string, unknown>,
+        { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
+      ) as unknown as Backend,
+    startupProbe: async () => false,
+    startupProbeDone: async () => {},
+    ...updates,
+  };
+});
 
 const { UPDATE_INTERVAL, checkForUpdate, dismissUpdate, getState, installUpdate, setDraft, setState, start, startUpdateChecks } = await import("./store");
 

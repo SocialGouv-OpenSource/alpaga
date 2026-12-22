@@ -29,6 +29,7 @@ import type {
   SharedLocation,
   Team,
   ThreadInfo,
+  UpdateProgress,
 } from "./types";
 import { fold } from "./format";
 import { isTauri } from "./links";
@@ -179,6 +180,14 @@ const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(loc
  */
 const UNVERIFIED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("session-a-verifier");
+
+/**
+ * `?mise-a-jour` dans l'adresse (essais, maquettes) : la démo propose Alpaga 9.9.0, pour voir le
+ * bandeau et « À propos » (#913). La première installation s'arrête à 50 % sur une erreur ;
+ * « Réessayer » va jusqu'à 100 %, puis attend, comme l'app qui redémarre.
+ */
+const UPDATE_OFFERED = typeof location !== "undefined" && new URLSearchParams(location.search).has("mise-a-jour");
+const DEMO_UPDATE = "9.9.0";
 
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
@@ -721,6 +730,9 @@ export function createDemoBackend(): Backend {
   let reportRefused = false;
   // « Ouvrir Alpaga à l’ouverture de session » : décochée au départ, comme dans l’app.
   let autostart = false;
+  // `?mise-a-jour` : qui suit l'avancée, et combien d'installations ont commencé.
+  let updateProgress: ((progress: UpdateProgress) => void) | null = null;
+  let updateInstalls = 0;
 
   // Vérification simulée : l'autre appareil accepte, puis confirme.
   let verifyTimers: number[] = [];
@@ -1455,6 +1467,24 @@ export function createDemoBackend(): Backend {
     setAutostart: async (enabled) => {
       if (AUTOSTART_REFUSED) throw new Error("le système a refusé.");
       autostart = enabled;
+    },
+    updateCheck: async () => (UPDATE_OFFERED ? { version: DEMO_UPDATE, notes: null } : null),
+    updateInstall: () =>
+      new Promise<void>((_, reject) => {
+        const total = 40_000_000;
+        // La première s'arrête à mi-chemin, assez longtemps pour lire 50 %.
+        const failing = ++updateInstalls === 1;
+        const steps = failing ? [0.5] : [0.25, 0.5, 0.75, 1];
+        steps.forEach((part, i) =>
+          window.setTimeout(() => updateProgress?.({ downloaded: total * part, total }), 300 * (i + 1)),
+        );
+        if (failing) window.setTimeout(() => reject(new Error("le téléchargement a été interrompu.")), 2500);
+      }),
+    onUpdateProgress: async (handler) => {
+      updateProgress = handler;
+      return () => {
+        if (updateProgress === handler) updateProgress = null;
+      };
     },
     notifyKeywords: async () => sortedKeywords(),
     addNotifyKeyword: async (keyword) => {
