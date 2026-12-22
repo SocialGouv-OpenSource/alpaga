@@ -82,7 +82,9 @@ export type Rhs =
   | { kind: "reminders" }
   | { kind: "members"; scope: "channel" | "team" }
   /** Fichiers d’un canal (#671). */
-  | { kind: "files"; roomId: string };
+  | { kind: "files"; roomId: string }
+  /** Messages épinglés d’un canal (#780). */
+  | { kind: "pins"; roomId: string };
 /** Période d’une recherche, comptée depuis maintenant. */
 export type SearchDate = "all" | "today" | "week" | "month" | "year";
 
@@ -1833,6 +1835,16 @@ export function replyToLast(roomId: string): boolean {
   if (!last?.eventId) return false;
   void openThread(roomId, last.eventId);
   return true;
+}
+
+/**
+ * « Messages épinglés » (#780), comme dans Mattermost : le panneau de droite liste ceux du
+ * canal, déjà chargés avec lui. Un second appel le referme.
+ */
+export function openPins(roomId: string) {
+  if (state.rhs?.kind === "pins" && state.rhs.roomId === roomId) return closeRhs();
+  closeRhs();
+  setState({ rhs: { kind: "pins", roomId } });
 }
 
 /**

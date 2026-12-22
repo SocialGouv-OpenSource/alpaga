@@ -23,6 +23,7 @@ import {
   mainLabel,
   NOTIFY_CHOICES,
   openFiles,
+  openPins,
   openMembers,
   openModal,
   openThread,
@@ -184,6 +185,7 @@ function ChannelHeader({ c }: { c: Channel }) {
         <div className="head-topic ellipsis">{c.topic || (direct ? "Conversation privée" : "Aucun objet défini")}</div>
       </div>
       {!c.invited && <VisioButton c={c} />}
+      {!c.invited && <PinsButton roomId={c.id} />}
       {!direct && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
     </header>
   );
@@ -486,6 +488,10 @@ function ChannelMenu({ c }: { c: Channel }) {
             <IconFile />
             Fichiers du canal
           </button>
+          <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openPins(c.id))}>
+            <IconPin />
+            Messages épinglés
+          </button>
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("settings", c.id))}>
             <IconSettings />
             Paramètres du canal
@@ -549,6 +555,27 @@ function ChannelMenu({ c }: { c: Channel }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Le nombre de messages épinglés (#780), s’il y en a : ouvre leur liste. */
+function PinsButton({ roomId }: { roomId: string }) {
+  const count = useStore((s) => s.pins[roomId]?.items.length ?? 0);
+  const open = useStore((s) => s.rhs?.kind === "pins" && s.rhs.roomId === roomId);
+  if (count === 0) return null;
+  const label = plural(count, "message épinglé", "messages épinglés");
+  return (
+    <button
+      type="button"
+      className={`head-members${open ? " on" : ""}`}
+      aria-pressed={open}
+      aria-label={`Messages épinglés : ${label}`}
+      title={`${label} dans ce canal`}
+      onClick={() => openPins(roomId)}
+    >
+      <IconPin />
+      {count.toLocaleString("fr-FR")}
+    </button>
   );
 }
 
