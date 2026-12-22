@@ -1,19 +1,26 @@
 // Image en grand au bureau (#781) : zoomer avec les boutons, les touches + − 0, un double
-// clic ou en pinçant le pavé tactile, puis faire glisser l’image zoomée. Les calculs sont
-// ceux du téléphone (src/mobile/zoom.ts) ; la vue passe à la feuille de style par --zoom,
-// --zoom-x et --zoom-y, comme au doigt.
+// clic ou en pinçant le pavé tactile, puis déplacer l’image zoomée, en la faisant glisser ou
+// avec les flèches (#882). Les calculs sont ceux du téléphone (src/mobile/zoom.ts) ; la vue
+// passe à la feuille de style par --zoom, --zoom-x et --zoom-y, comme au doigt.
 
 import { useEffect, useRef, type RefObject } from "react";
 import { clampView, doubleTap, FIT, zoomTo, type Frame, type Point, type View } from "../mobile/zoom";
 
 /** Un cran des boutons et des touches + et −. */
 export const ZOOM_STEP = 1.5;
+/** Un pas des flèches sur l’image zoomée : cette part de la scène. */
+export const PAN_STEP = 0.1;
 
 export interface ViewerZoom {
   /** Multiplie le zoom par `factor`, autour du centre de la scène. */
   zoomBy(factor: number): void;
   /** L’image entière, ajustée à la fenêtre. */
   reset(): void;
+  /**
+   * Fait défiler l’image zoomée de `dx` et `dy`, en parts de la scène : positif, on voit plus
+   * à droite ou plus bas. Faux si l’image est entière : il n’y a rien à faire défiler.
+   */
+  panBy(dx: number, dy: number): boolean;
 }
 
 /**
@@ -69,6 +76,16 @@ export function useViewerZoom(
     api.current = {
       zoomBy: (factor) => zoomAt(view.zoom * factor, center()),
       reset: () => show(FIT),
+      panBy: (dx, dy) => {
+        if (view.zoom <= 1) return false;
+        const frame = measure();
+        if (!frame) return true;
+        // Voir plus à droite, c’est pousser l’image vers la gauche.
+        const x = view.x - dx * frame.stageWidth;
+        const y = view.y - dy * frame.stageHeight;
+        show(clampView({ zoom: view.zoom, x, y }, frame));
+        return true;
+      },
     };
 
     const onImage = (e: Event) => e.target instanceof HTMLImageElement;

@@ -31,6 +31,7 @@ import {
   personName,
   loadAccount,
   loadMembers,
+  loadAutostart,
   loadNotificationPrefs,
   loadNotifyKeywords,
   addNotifyKeyword,
@@ -59,6 +60,7 @@ import {
   railTeams,
   removeAvatar,
   renameSection,
+  saveAutostart,
   saveNotificationPrefs,
   saveRedList,
   saveRoomSettings,
@@ -68,6 +70,7 @@ import {
   setEmoticons,
   addReminder,
   setLinkPreviews,
+  setCompact,
   setSendWithModifier,
   setUnreadFirst,
   startDoNotDisturb,
@@ -83,7 +86,6 @@ import {
 } from "../lib/store";
 import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal } from "../lib/links";
-import { autostartEnabled, setAutostart } from "../lib/tauri";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
@@ -1164,6 +1166,7 @@ export function AppearanceDialog() {
   const sendTyping = useStore((s) => s.sendTyping);
   const sendWithModifier = useStore((s) => s.sendWithModifier);
   const unreadFirst = useStore((s) => s.unreadFirst);
+  const compact = useStore((s) => s.compact);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1196,6 +1199,27 @@ export function AppearanceDialog() {
             « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
             y compris quand il change au fil de la journée.
           </p>
+          {!IS_MOBILE && (
+            <fieldset className="choice-group">
+              <legend className="label">Densité des messages</legend>
+              <label className={`choice${compact ? "" : " on"}`}>
+                <input type="radio" name="densite" checked={!compact} onChange={() => setCompact(false)} />
+                <span>
+                  <span className="choice-title">Standard</span>
+                  <span className="choice-desc">L’avatar de l’auteur, son nom au-dessus du message.</span>
+                </span>
+              </label>
+              <label className={`choice${compact ? " on" : ""}`}>
+                <input type="radio" name="densite" checked={compact} onChange={() => setCompact(true)} />
+                <span>
+                  <span className="choice-title">Compact</span>
+                  <span className="choice-desc">
+                    Une ligne par message, l’heure au début : plus de messages à l’écran.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+          )}
           <label className={`choice${emoticons ? " on" : ""}`}>
             <input type="checkbox" checked={emoticons} onChange={(e) => setEmoticons(e.target.checked)} />
             <span>
@@ -1253,7 +1277,7 @@ export function AppearanceDialog() {
               </span>
             </span>
           </label>
-          {!IS_MOBILE && isTauri() && <LaunchAtLogin />}
+          {!IS_MOBILE && <LaunchAtLogin />}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-primary" onClick={closeModal}>
               Terminé
@@ -1379,14 +1403,14 @@ function NotifyKeywords() {
 
 /**
  * « Ouvrir Alpaga à l’ouverture de session » (#778), décochée par défaut. L’état est celui
- * que le système a enregistré, relu à chaque ouverture du dialogue.
+ * que le système a enregistré, relu à chaque ouverture du dialogue. La démo a la sienne (#895).
  */
 function LaunchAtLogin() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    autostartEnabled().then(
+    loadAutostart().then(
       (on) => live && setEnabled(on),
       () => live && setEnabled(false),
     );
@@ -1398,7 +1422,7 @@ function LaunchAtLogin() {
     setEnabled(on);
     setError(null);
     try {
-      await setAutostart(on);
+      await saveAutostart(on);
     } catch (e) {
       setEnabled(!on);
       setError(`Réglage non enregistré : ${errorText(e)}`);
