@@ -541,7 +541,7 @@ function FileCard({
                   ? "Format illisible ici : téléchargez le fichier"
                   : canShare()
                     ? "Format illisible sur ce téléphone : enregistrez ou partagez le fichier"
-                    : "Format illisible sur ce téléphone : ouvrez-le depuis un ordinateur"}
+                    : "Format illisible sur ce téléphone : ouvrez le fichier depuis un ordinateur"}
               </span>
             ) : playback.kind === "failed" ? (
               <>

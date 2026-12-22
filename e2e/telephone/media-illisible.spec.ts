@@ -48,6 +48,6 @@ test("Android : le focus va à « Enregistrer dans Téléchargements »", async 
 test("iPhone : le focus va à la phrase qui dit quoi faire (#469)", async ({ page, depart, browserName }) => {
   test.skip(browserName !== "webkit", "iPhone");
   const canal = await envoyerSonIllisible(page, depart);
-  const phrase = canal.getByText("Format illisible sur ce téléphone : ouvrez-le depuis un ordinateur");
+  const phrase = canal.getByText("Format illisible sur ce téléphone : ouvrez le fichier depuis un ordinateur");
   await expect(phrase).toBeFocused();
 });
