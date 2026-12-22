@@ -544,7 +544,9 @@ function RemindersPanel() {
         )}
         {reminders.length === 0 && (
           <EmptyState pose="cafe">
-            Aucun rappel. Dans le menu d’un message, « Me le rappeler… » vous préviendra à l’heure choisie.
+            {IS_MOBILE
+              ? "Aucun rappel. Appuyez longuement sur un message, puis « Me le rappeler… » : Alpaga vous préviendra à l’heure choisie."
+              : "Aucun rappel. Dans le menu d’un message, « Me le rappeler… » vous préviendra à l’heure choisie."}
           </EmptyState>
         )}
       </div>

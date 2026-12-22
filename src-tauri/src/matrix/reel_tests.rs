@@ -6,7 +6,8 @@
 //! - bob, un simple client Matrix, qui écrit à alice ;
 //! - carole et david, pour la clé de récupération et la vérification entre
 //!   sessions : ces essais donnent des clés de signature à leur compte, ce
-//!   qui changerait le démarrage du moteur pour les essais d'alice.
+//!   qui changerait le démarrage du moteur pour les essais d'alice ;
+//! - émile, pour le profil qu'une version laisse à la suivante (#910).
 //!
 //! Ce que seul un vrai serveur montre (#845) : le chiffrement de bout en bout
 //! (échange des clés, message chiffré dans les deux sens) et les vraies
@@ -16,10 +17,16 @@
 //! Marqués `#[ignore]` et nommés `reel_*` : ils ne tournent que dans le job
 //! `bout-en-bout.yml` (sur les tags, et à la demande), après
 //! `outils/synapse-essai.sh demarrer`, qui donne le serveur et les comptes dans
-//! ALPAGA_ESSAI_SERVEUR, ALPAGA_ESSAI_UTILISATEUR_A à _D (alice, bob, carole,
-//! david) et ALPAGA_ESSAI_MOT_DE_PASSE.
+//! ALPAGA_ESSAI_SERVEUR, ALPAGA_ESSAI_UTILISATEUR_A à _E (alice, bob, carole,
+//! david, émile) et ALPAGA_ESSAI_MOT_DE_PASSE.
+//!
+//! Les deux essais `profil_precedent_*` (#910) ne tournent pas avec les
+//! autres : le même job les lance l'un après l'autre, le premier dans le code
+//! de la version précédente, le second dans celui de la version candidate.
 
 use std::{
+    fs,
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -43,10 +50,13 @@ use matrix_sdk::{
         },
     },
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::{MatrixService, rooms_tests::channel, session_tests::Bench};
-use crate::{model::NewChannel, storage::random_hex};
+use super::{MatrixService, drafts::Draft, rooms_tests::channel, session_tests::Bench};
+use crate::{
+    model::NewChannel,
+    storage::{StoredSession, random_hex},
+};
 
 /// Un vrai serveur peut prendre son temps (synchronisation longue, machine de
 /// GitHub chargée) : au-delà, l'essai échoue au lieu de rester bloqué.
@@ -59,6 +69,7 @@ struct Serveur {
     bob: String,
     carole: String,
     david: String,
+    emile: String,
     mot_de_passe: String,
 }
 
@@ -72,6 +83,7 @@ fn serveur() -> Serveur {
         bob: var("ALPAGA_ESSAI_UTILISATEUR_B"),
         carole: var("ALPAGA_ESSAI_UTILISATEUR_C"),
         david: var("ALPAGA_ESSAI_UTILISATEUR_D"),
+        emile: var("ALPAGA_ESSAI_UTILISATEUR_E"),
         mot_de_passe: var("ALPAGA_ESSAI_MOT_DE_PASSE"),
     }
 }
@@ -340,6 +352,42 @@ async fn type_sur_le_serveur(client: &Client, salon: &Room, event: &EventId) -> 
     brut["type"].as_str().unwrap_or_default().to_owned()
 }
 
+/// Un canal chiffré créé par le moteur, où bob est entré : son identifiant, et
+/// le salon vu par bob.
+async fn canal_chiffre_avec_bob(bench: &Bench, bob: &Client) -> (String, Room) {
+    let bob_id = bob.user_id().unwrap().to_owned();
+    // Bob publie les clés de son appareil : sans elles, le moteur n'aurait personne à qui chiffrer.
+    bob.sync_once(SyncSettings::default().timeout(Duration::from_secs(1)))
+        .await
+        .expect("première synchronisation de bob");
+
+    // Le canal est créé comme l'interface le fait : chiffré, sur invitation.
+    let canal = NewChannel {
+        team_id: None,
+        name: format!("Chiffré {}", random_hex(4).unwrap()),
+        topic: String::new(),
+        access: "invite".to_owned(),
+        external: false,
+    };
+    let id = bench.service.create_channel(canal).await.expect("canal créé par le moteur");
+    salons_quand(bench, "canal chiffré dans la liste du moteur", |salons| {
+        channel(salons, &id).is_some_and(|c| c["encrypted"] == true)
+    })
+    .await;
+    bench.service.invite(id.clone(), Some(bob_id.to_string()), None).await.expect("bob invité par le moteur");
+    let salon_id = matrix_sdk::ruma::RoomId::parse(&id).unwrap();
+    chez_bob(bob, "invitation reçue par bob", async || bob.get_room(&salon_id)).await;
+    bob.join_room_by_id(&salon_id).await.expect("bob rejoint le canal");
+    let salon = chez_bob(bob, "canal rejoint par bob, chiffré", async || {
+        let salon = bob.get_room(&salon_id)?;
+        (salon.state() == RoomState::Joined && salon.encryption_state().is_encrypted()).then_some(salon)
+    })
+    .await;
+    salons_quand(bench, "bob dans le canal", |salons| channel(salons, &id).is_some_and(|c| c["memberCount"] == 2))
+        .await;
+    (id, salon)
+}
+
 /// Le chiffrement de bout en bout, dans les deux sens (#845). Alice crée un
 /// canal par le moteur d'Alpaga, chiffré comme tous ceux de Tchap, et y invite
 /// bob. Son message part chiffré : le serveur ne garde qu'un `m.room.encrypted`,
@@ -352,36 +400,7 @@ async fn reel_salon_chiffre_messages_dans_les_deux_sens() {
     let serveur = serveur();
     let bench = alpaga(&serveur).await;
     let bob = bob(&serveur).await;
-    let bob_id = bob.user_id().unwrap().to_owned();
-    // Bob publie les clés de son appareil : sans elles, alice n'aurait personne à qui chiffrer.
-    bob.sync_once(SyncSettings::default().timeout(Duration::from_secs(1)))
-        .await
-        .expect("première synchronisation de bob");
-
-    // Alice crée le canal comme l'interface le fait : chiffré, sur invitation.
-    let canal = NewChannel {
-        team_id: None,
-        name: format!("Chiffré {}", random_hex(4).unwrap()),
-        topic: String::new(),
-        access: "invite".to_owned(),
-        external: false,
-    };
-    let id = bench.service.create_channel(canal).await.expect("canal créé par le moteur");
-    salons_quand(&bench, "canal chiffré dans la liste d'alice", |salons| {
-        channel(salons, &id).is_some_and(|c| c["encrypted"] == true)
-    })
-    .await;
-    bench.service.invite(id.clone(), Some(bob_id.to_string()), None).await.expect("bob invité par le moteur");
-    let salon_id = matrix_sdk::ruma::RoomId::parse(&id).unwrap();
-    chez_bob(&bob, "invitation reçue par bob", async || bob.get_room(&salon_id)).await;
-    bob.join_room_by_id(&salon_id).await.expect("bob rejoint le canal");
-    let salon = chez_bob(&bob, "canal rejoint par bob, chiffré", async || {
-        let salon = bob.get_room(&salon_id)?;
-        (salon.state() == matrix_sdk::RoomState::Joined && salon.encryption_state().is_encrypted()).then_some(salon)
-    })
-    .await;
-    salons_quand(&bench, "bob dans le canal", |salons| channel(salons, &id).is_some_and(|c| c["memberCount"] == 2))
-        .await;
+    let (id, salon) = canal_chiffre_avec_bob(&bench, &bob).await;
 
     // D'alice vers bob, par le moteur.
     const D_ALICE: &str = "Bonjour bob, message chiffré d'alice";
@@ -670,4 +689,160 @@ async fn reel_verification_par_emojis_entre_deux_sessions() {
     assert!(etapes.iter().any(|etape| etape["stage"] == "done"), "{etapes:?}");
     assert!(!etapes.iter().any(|etape| etape["stage"] == "cancelled"), "{etapes:?}");
     chez_bob(&ancien, "comparaison finie sur l'ancien appareil", async || comparaison.is_done().then_some(())).await;
+}
+
+/// Le dossier du profil qu'une version laisse à la suivante (#910), donné par
+/// le job dans ALPAGA_ESSAI_PROFIL.
+fn profil() -> PathBuf {
+    let dossier = std::env::var("ALPAGA_ESSAI_PROFIL")
+        .expect("ALPAGA_ESSAI_PROFIL manque : le dossier du profil à écrire, puis à relire");
+    PathBuf::from(dossier)
+}
+
+/// La session « du trousseau », écrite comme `storage.rs` l'écrit.
+const SESSION_DU_PROFIL: &str = "session.json";
+/// Ce que la version suivante doit retrouver : `salon`, `messages` et
+/// `brouillon`. La version qui relit n'est pas celle qui écrit : ces trois
+/// noms ne changent plus.
+const CONTENU_DU_PROFIL: &str = "essai.json";
+
+/// Mise à jour, premier temps (#910) : ce qu'une version laisse sur l'appareil.
+/// Le job lance cet essai dans le code de la version **précédente**. Émile se
+/// connecte dans le moteur, crée un canal chiffré, y écrit, y reçoit un message
+/// de bob et y laisse un brouillon. Le moteur se ferme sans se déconnecter :
+/// restent la session, la base locale chiffrée et ses clés.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse et dossier de profil : job bout-en-bout.yml"]
+async fn profil_precedent_ecrit() {
+    let serveur = serveur();
+    let racine = profil();
+    assert!(!racine.join(SESSION_DU_PROFIL).exists(), "ce profil est déjà écrit : {}", racine.display());
+    let bench = Bench::sur(racine.clone());
+    let service = bench.service.clone();
+    let store_id = random_hex(8).unwrap();
+    let dir = service.stores_root().unwrap().join(&store_id);
+    let passphrase = random_hex(32).unwrap();
+    let client = MatrixService::build_client(&serveur.adresse, &dir, &passphrase).await.unwrap();
+    client
+        .matrix_auth()
+        .login_username(&serveur.emile, &serveur.mot_de_passe)
+        .initial_device_display_name("Alpaga (version précédente)")
+        .send()
+        .await
+        .expect("connexion au moteur");
+    // Ce que l'app range dans le trousseau à la connexion (`login_inner`).
+    let rangee = StoredSession {
+        homeserver: serveur.adresse.clone(),
+        session: client.matrix_auth().session().expect("session après la connexion"),
+        passphrase: passphrase.clone(),
+        store_id,
+    };
+    service.clone().start(client, dir, passphrase).await.expect("démarrage du moteur");
+
+    let bob = bob(&serveur).await;
+    let (id, salon) = canal_chiffre_avec_bob(&bench, &bob).await;
+    const D_EMILE: &str = "Avant la mise à jour, d'émile";
+    const DE_BOB: &str = "Avant la mise à jour, de bob";
+    const BROUILLON: &str = "Réponse commencée avant la mise à jour";
+    service.clone().timeline_open(id.clone(), None).await.expect("canal ouvert");
+    service
+        .clone()
+        .send_message(id.clone(), None, D_EMILE.to_owned(), None, Vec::new(), None)
+        .await
+        .expect("message d'émile envoyé par le moteur");
+    let (_, genre) = message_affiche(&bench, &id, D_EMILE).await;
+    assert_eq!(genre, "text");
+    salon.send(RoomMessageEventContent::text_plain(DE_BOB)).await.expect("message de bob");
+    let (_, genre) = message_affiche(&bench, &id, DE_BOB).await;
+    assert_eq!(genre, "text", "le message de bob est resté illisible");
+    service
+        .clone()
+        .draft_save(id.clone(), None, Some(Draft { text: BROUILLON.to_owned(), html: None }))
+        .await
+        .expect("brouillon rangé");
+
+    // L'app se ferme, puis le profil est déclaré écrit : un premier temps en
+    // échec ne laisse pas de session, et le second le dit.
+    bench.close_app().await;
+    let contenu = json!({ "salon": id, "messages": [D_EMILE, DE_BOB], "brouillon": BROUILLON });
+    fs::write(racine.join(CONTENU_DU_PROFIL), contenu.to_string()).unwrap();
+    fs::write(racine.join(SESSION_DU_PROFIL), serde_json::to_string(&rangee).unwrap()).unwrap();
+}
+
+/// Mise à jour, second temps (#910) : la version **candidate** rouvre le profil
+/// laissé par la précédente, par le même chemin que l'app à son lancement
+/// (`restore`). La session reprend sans reconnexion, les messages chiffrés
+/// d'avant se lisent encore, le brouillon est là, et le chiffrement marche
+/// toujours dans les deux sens. Une base locale ou une session que la nouvelle
+/// version ne relit plus déconnecterait chaque agent à la mise à jour : cet
+/// essai échoue alors avant la publication.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse et dossier de profil : job bout-en-bout.yml"]
+async fn profil_precedent_relu() {
+    let serveur = serveur();
+    let racine = profil();
+    let lire = |nom: &str| {
+        fs::read_to_string(racine.join(nom))
+            .unwrap_or_else(|e| panic!("{nom} manque : la version précédente n'a pas fini d'écrire le profil ({e})"))
+    };
+    let rangee: StoredSession = serde_json::from_str(&lire(SESSION_DU_PROFIL))
+        .expect("la session rangée par la version précédente ne se relit plus");
+    let contenu: Value = serde_json::from_str(&lire(CONTENU_DU_PROFIL)).expect("contenu du profil illisible");
+    let id = contenu["salon"].as_str().expect("salon du profil").to_owned();
+    let base = racine.join("stores").join(&rangee.store_id);
+
+    let bench = Bench::sur(racine);
+    bench.set_stored(rangee);
+    bench.service.clone().restore().await;
+    let etat = session(&bench);
+    assert!(
+        matches!(etat["kind"].as_str(), Some("syncing" | "ready")),
+        "la session de la version précédente n'a pas repris : {etat}"
+    );
+    assert!(base.is_dir(), "la base locale de la version précédente a été supprimée");
+
+    // Ce qui était là avant la mise à jour.
+    salons_quand(&bench, "canal de la version précédente dans la liste", |salons| {
+        channel(salons, &id).is_some_and(|c| c["encrypted"] == true)
+    })
+    .await;
+    bench.service.clone().timeline_open(id.clone(), None).await.expect("canal ouvert");
+    for texte in contenu["messages"].as_array().expect("messages du profil") {
+        let texte = texte.as_str().expect("texte d'un message");
+        let (_, genre) = message_affiche(&bench, &id, texte).await;
+        assert_eq!(genre, "text", "« {texte} », lu avant la mise à jour, ne se lit plus");
+    }
+    let brouillon = bench.service.clone().draft_load(id.clone(), None).await.expect("lecture du brouillon");
+    assert_eq!(
+        brouillon.map(|brouillon| brouillon.text).as_deref(),
+        contenu["brouillon"].as_str(),
+        "le brouillon d'avant la mise à jour"
+    );
+
+    // Ce qui arrive après : bob écrit depuis un nouvel appareil, le moteur le lit.
+    let bob = bob(&serveur).await;
+    let salon_id = matrix_sdk::ruma::RoomId::parse(&id).unwrap();
+    let salon = chez_bob(&bob, "canal retrouvé par bob, chiffré", async || {
+        let salon = bob.get_room(&salon_id)?;
+        (salon.state() == RoomState::Joined && salon.encryption_state().is_encrypted()).then_some(salon)
+    })
+    .await;
+    const DE_BOB: &str = "Après la mise à jour, de bob";
+    let recu = salon.send(RoomMessageEventContent::text_plain(DE_BOB)).await.expect("message de bob").response.event_id;
+    assert_eq!(type_sur_le_serveur(&bob, &salon, &recu).await, "m.room.encrypted", "le message de bob est en clair");
+    let (_, genre) = message_affiche(&bench, &id, DE_BOB).await;
+    assert_eq!(genre, "text", "le message reçu après la mise à jour est resté illisible");
+
+    // Et le moteur écrit encore, chiffré.
+    const D_EMILE: &str = "Après la mise à jour, d'émile";
+    bench
+        .service
+        .clone()
+        .send_message(id.clone(), None, D_EMILE.to_owned(), None, Vec::new(), None)
+        .await
+        .expect("message d'émile envoyé après la mise à jour");
+    let (envoye, genre) = message_affiche(&bench, &id, D_EMILE).await;
+    assert_eq!(genre, "text");
+    let envoye = EventId::parse(&envoye).unwrap();
+    assert_eq!(type_sur_le_serveur(&bob, &salon, &envoye).await, "m.room.encrypted", "le message d'émile est en clair");
 }

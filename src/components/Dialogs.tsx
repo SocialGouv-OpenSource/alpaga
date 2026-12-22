@@ -13,6 +13,7 @@ import {
   changeAvatar,
   channelTitle,
   checkForUpdate,
+  chooseNotificationSound,
   closeModal,
   confirmDelete,
   confirmReport,
@@ -57,20 +58,24 @@ import {
   openToExternals,
   OTHER_TEAM,
   pinLink,
+  previewNotificationSound,
   railTeams,
   removeAvatar,
   renameSection,
+  resetNotificationSound,
   saveAutostart,
   saveNotificationPrefs,
   saveRedList,
   saveRoomSettings,
   searchPeople,
+  stopNotificationSound,
   selectTeam,
   sendTestNotification,
   setEmoticons,
   addReminder,
   setLinkPreviews,
   setCompact,
+  setNameColors,
   setSendWithModifier,
   setUnreadFirst,
   startDoNotDisturb,
@@ -1167,6 +1172,7 @@ export function AppearanceDialog() {
   const sendWithModifier = useStore((s) => s.sendWithModifier);
   const unreadFirst = useStore((s) => s.unreadFirst);
   const compact = useStore((s) => s.compact);
+  const nameColors = useStore((s) => s.nameColors);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1220,6 +1226,15 @@ export function AppearanceDialog() {
               </label>
             </fieldset>
           )}
+          <label className={`choice${nameColors ? " on" : ""}`}>
+            <input type="checkbox" checked={nameColors} onChange={(e) => setNameColors(e.target.checked)} />
+            <span>
+              <span className="choice-title">Noms en couleur</span>
+              <span className="choice-desc">
+                Le nom de chaque auteur prend la couleur de son avatar : on suit mieux qui parle.
+              </span>
+            </span>
+          </label>
           <label className={`choice${emoticons ? " on" : ""}`}>
             <input type="checkbox" checked={emoticons} onChange={(e) => setEmoticons(e.target.checked)} />
             <span>
@@ -1456,6 +1471,139 @@ function LaunchAtLogin() {
   );
 }
 
+/**
+ * Le son des bannières, sous Linux (#993) : le volume, et le son joué, celui d’Alpaga ou
+ * un fichier choisi. La page le joue : un bureau comme Cinnamon ne joue pas le son qu’une
+ * bannière demande.
+ */
+function SoundSettings({
+  prefs,
+  disabled,
+  change,
+  replace,
+}: {
+  prefs: NotificationPrefs;
+  disabled: boolean;
+  change: (patch: Partial<NotificationPrefs>) => void;
+  replace: (prefs: NotificationPrefs) => void;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  const choose = useRef<HTMLButtonElement>(null);
+  const hint = useId();
+  // L’erreur du son, sous ses boutons : visible là où l’on vient d’agir, et annoncée.
+  const [problem, setProblem] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  // Un changement à la fois. Les boutons ne se désactivent pas pendant ce temps : un
+  // bouton désactivé perd le focus, qui tomberait sur la page (RGAA 12.8).
+  const busy = useRef(false);
+  const run = async (action: () => Promise<NotificationPrefs>) => {
+    if (busy.current) return;
+    busy.current = true;
+    setProblem(null);
+    setChecking(true);
+    try {
+      replace(await action());
+    } catch (e) {
+      setProblem(errorText(e));
+    } finally {
+      busy.current = false;
+      setChecking(false);
+    }
+  };
+  // « Revenir au son d’Alpaga » part avec le son choisi : le focus passe à « Choisir un
+  // son… », au lieu de tomber sur la page (RGAA 12.8).
+  const returning = useRef(false);
+  useLayoutEffect(() => {
+    if (!returning.current || prefs.customSound) return;
+    returning.current = false;
+    if (focusIsLost()) choose.current?.focus();
+  }, [prefs.customSound]);
+  const pick = (file: File | undefined) => {
+    // Le même fichier, choisi de nouveau, doit encore se voir.
+    if (picker.current) picker.current.value = "";
+    if (file) void run(() => chooseNotificationSound(file));
+  };
+  const listen = () => {
+    setProblem(null);
+    previewNotificationSound(prefs).catch((e) => setProblem(`Le son ne se joue pas\u00a0: ${errorText(e)}`));
+  };
+  return (
+    <div
+      role="group"
+      aria-label="Son des notifications"
+      style={{ display: "flex", flexDirection: "column", gap: 8, padding: "0 12px 4px 40px", opacity: disabled ? 0.55 : 1 }}
+    >
+      <label style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span>Volume</span>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          value={prefs.volume}
+          disabled={disabled}
+          aria-valuetext={`${prefs.volume}\u00a0%`}
+          style={{ flex: 1 }}
+          onChange={(e) => change({ volume: Number(e.target.value) })}
+        />
+        <span aria-hidden="true" style={{ minWidth: "4ch", textAlign: "right" }}>
+          {`${prefs.volume}\u00a0%`}
+        </span>
+      </label>
+      <p style={{ margin: 0, overflowWrap: "anywhere" }}>
+        Son{"\u00a0"}: <strong>{prefs.customSound?.name ?? "le son d’Alpaga"}</strong>
+      </p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button type="button" className="btn btn-secondary" disabled={disabled} onClick={listen}>
+          Écouter
+        </button>
+        <button
+          ref={choose}
+          type="button"
+          className="btn btn-secondary"
+          disabled={disabled}
+          aria-describedby={hint}
+          onClick={() => picker.current?.click()}
+        >
+          Choisir un son…
+        </button>
+        {prefs.customSound && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={disabled}
+            onClick={() => {
+              returning.current = true;
+              void run(resetNotificationSound);
+            }}
+          >
+            Revenir au son d’Alpaga
+          </button>
+        )}
+      </div>
+      <input
+        ref={picker}
+        type="file"
+        accept="audio/*"
+        hidden
+        aria-label="Fichier du son des notifications"
+        onChange={(e) => pick(e.target.files?.[0])}
+      />
+      <p role="status" className="field-hint" style={{ margin: 0 }}>
+        {checking ? "Vérification du son…" : ""}
+      </p>
+      {problem && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {problem}
+        </p>
+      )}
+      <p id={hint} className="field-hint" style={{ margin: 0 }}>
+        Un fichier MP3, OGG ou WAV de 2{"\u00a0"}Mo et 10{"\u00a0"}secondes au plus.
+      </p>
+    </div>
+  );
+}
+
 /** Notifications système : réglages propres à cet ordinateur, enregistrés aussitôt. */
 export function NotificationsDialog() {
   const mode = useStore((s) => s.mode);
@@ -1523,10 +1671,25 @@ export function NotificationsDialog() {
               type="checkbox"
               checked={!!prefs?.sound}
               disabled={off}
-              onChange={(e) => change({ sound: e.target.checked })}
+              onChange={(e) => {
+                if (!e.target.checked) stopNotificationSound();
+                change({ sound: e.target.checked });
+              }}
             />
             <span className="choice-title">Jouer un son</span>
           </label>
+          {/* Le son des bannières (#993) : sous Linux, la page le joue elle-même. */}
+          {!IS_MOBILE && prefs?.ownSound && (
+            <SoundSettings
+              prefs={prefs}
+              disabled={off || !prefs.sound}
+              change={change}
+              replace={(next) => {
+                setPrefs(next);
+                setTested(false);
+              }}
+            />
+          )}
           <label className={`choice plain${off ? " off" : ""}`}>
             <input
               type="checkbox"
@@ -1597,7 +1760,11 @@ export function NotificationsDialog() {
               </span>
             </div>
           )}
-          {error && <p className="row-error">{error}</p>}
+          {error && (
+            <p className="row-error" role="alert">
+              {error}
+            </p>
+          )}
           {tested && (
             <p className="field-hint" style={{ margin: 0 }}>
               {mode === "demo"
@@ -2514,7 +2681,7 @@ function AboutDialog() {
             <IconExternal size={14} />
           </button>
         </div>
-        {!IS_MOBILE && isTauri() && <AboutUpdates />}
+        {!IS_MOBILE && <AboutUpdates />}
         {isTauri() && <AboutPushers />}
       </div>
     </Overlay>
@@ -2593,6 +2760,26 @@ function updateLine(update: UpdateStatus): string {
 /** Bureau : la mise à jour de l’app (#10). */
 function AboutUpdates() {
   const update = useStore((s) => s.update);
+  const mode = useStore((s) => s.updateMode);
+  // Le paquet `.deb` ne se remplace pas lui-même (#918) : une recherche répondrait toujours
+  // « Alpaga est à jour ». Le dire, et renvoyer au site.
+  if (mode !== "auto") {
+    return (
+      <div className="about-updates">
+        <p className="about-update-status">
+          {mode === "dev"
+            ? "Compilation de développement\u00a0: Alpaga ne cherche pas de nouvelle version."
+            : "Cette installation ne se met pas à jour toute seule. Chaque nouvelle version se télécharge sur le site d’Alpaga, et s’installe par-dessus celle-ci."}
+        </p>
+        {mode === "manual" && (
+          <button type="button" className="btn btn-secondary" onClick={() => openExternal(SITE)}>
+            Télécharger la dernière version
+            <IconExternal size={14} />
+          </button>
+        )}
+      </div>
+    );
+  }
   const canInstall = update.kind === "available" || (update.kind === "failed" && update.version !== null);
   return (
     <div className="about-updates">
@@ -3196,7 +3383,7 @@ function PollCreateDialog() {
       <div className="dialog">
         <DialogHead title="Créer un sondage" sub={channel ? sentence`Dans ${channelName(channel)}` : ""} />
         <form
-          className="dialog-body"
+          className="dialog-body poll-form"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
