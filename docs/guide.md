@@ -130,7 +130,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - `/mute` coupe ou rétablit les notifications du canal ; `/header description` change sa description ; `/dnd` active ou arrête « Ne pas déranger ».
   - `/visio` pose dans la conversation le lien d’une nouvelle salle Visio.
   - Une commande inconnue ne part pas : Alpaga le dit, et le texte reste dans la zone de saisie. Pour envoyer un texte qui commence par « / », commencez-le par « // ».
-- **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code. Sur le téléphone, touchez « Aa » : la mise en forme s’ouvre sous la barre, et reste ouverte jusqu’à ce que vous la refermiez.
+- **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code. Un bloc de code qui annonce son langage sur sa première ligne (trois accents graves suivis de `js`, `python`, `sql`…) est coloré. Sur le téléphone, touchez « Aa » : la mise en forme s’ouvre sous la barre, et reste ouverte jusqu’à ce que vous la refermiez.
 - **Mentionner quelqu’un.** Tapez « @ » et choisissez une personne du canal dans la liste : elle est prévenue. Les modérateurs peuvent prévenir tout le canal avec « @room ». Quand un message vous cite, il est mis en avant.
 - **Ajouter un emoji.**
   - Le bouton « Insérer un emoji », dans la zone de saisie, ouvre la liste de tous les emojis. Cherchez en français (« cœur », « pouce »), parcourez les catégories, ou retrouvez vos emojis récents. Au clavier, les flèches parcourent la liste, Entrée insère l’emoji et Échap ferme la liste.
