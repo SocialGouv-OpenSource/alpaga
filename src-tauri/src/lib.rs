@@ -554,6 +554,17 @@ async fn set_marked_unread(service: Service<'_>, room_id: String, unread: bool) 
     service.set_marked_unread(room_id, unread).await.map_err(fail)
 }
 
+/// Personnes ignorées par le compte (#783).
+#[tauri::command]
+async fn ignored_users(service: Service<'_>) -> Result<Vec<String>, String> {
+    service.ignored_users().await.map_err(fail)
+}
+
+#[tauri::command]
+async fn set_user_ignored(service: Service<'_>, user_id: String, ignored: bool) -> Result<Vec<String>, String> {
+    service.set_user_ignored(user_id, ignored).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn leave(service: Service<'_>, room_id: String) -> Result<(), String> {
     service.leave(room_id).await.map_err(fail)
@@ -931,6 +942,8 @@ pub fn run() {
             room_settings,
             update_room_settings,
             leave,
+            ignored_users,
+            set_user_ignored,
             typing,
             account,
             set_avatar,

@@ -592,6 +592,8 @@ export function createDemoBackend(): Backend {
   const channels = joinedChannels();
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
   const browseOnly = browseOnlyChannels();
+  /** Personnes ignorées par le compte de démo (#783). */
+  const ignoredUsers = new Set<string>();
   const messages = withDemoReaders(seedMessages());
   const replies = seedReplies();
   // Dernière position lue de chaque canal, comme le moteur (#366) : ici, le premier message
@@ -1149,6 +1151,12 @@ export function createDemoBackend(): Backend {
       }
     },
     typing: async () => {},
+    ignoredUsers: async () => [...ignoredUsers].sort(),
+    setUserIgnored: async (userId, ignored) => {
+      if (ignored) ignoredUsers.add(userId);
+      else ignoredUsers.delete(userId);
+      return [...ignoredUsers].sort();
+    },
     leave: async (roomId) => {
       const index = channels.findIndex((c) => c.id === roomId);
       if (index >= 0) {

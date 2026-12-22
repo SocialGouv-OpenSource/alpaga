@@ -1,7 +1,7 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useDialogFocus } from "../lib/focus";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
 import { errorText, fold, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
@@ -26,6 +26,9 @@ import {
   invitePerson,
   joinChannel,
   leaveChannel,
+  loadIgnoredUsers,
+  setUserIgnored,
+  personName,
   loadAccount,
   loadMembers,
   loadNotificationPrefs,
@@ -2044,6 +2047,8 @@ export function AccountDialog() {
             </section>
           )}
 
+          <IgnoredPeople />
+
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <span className="grow" />
             <button type="button" className="btn btn-primary" onClick={closeModal}>
@@ -2053,6 +2058,136 @@ export function AccountDialog() {
         </div>
       </div>
     </Overlay>
+  );
+}
+
+/**
+ * Ignorer une personne (#783), comme dans Tchap : la confirmation dit ce qui change, et où
+ * revenir en arrière.
+ */
+export function IgnorePersonDialog() {
+  const person = useStore((s) => s.ignoring);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+  if (!person) return null;
+
+  const ignore = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const refusal = await setUserIgnored(person.userId, person.name, true);
+    setBusy(false);
+    if (refusal) setError(refusal);
+    else closeModal();
+  };
+
+  return (
+    <Overlay label="Ignorer cette personne" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>{sentence`Ignorer ${person.name} ?`}</h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            Vous ne verrez plus ses messages ni ses invitations, dans Alpaga comme dans Tchap, sur tous vos appareils.
+            Cette personne n’en est pas prévenue. Pour revenir en arrière, ouvrez « Mon compte », puis « Personnes
+            ignorées ».
+          </p>
+          {error && (
+            <div className="row-error" role="alert">
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void ignore()}>
+            {busy ? "Un instant…" : "Ignorer"}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** « Mon compte » : les personnes ignorées (#783), pour ne plus les ignorer. */
+function IgnoredPeople() {
+  const ignored = useStore((s) => s.ignoredUsers);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => void loadIgnoredUsers(), []);
+  const title = useRef<HTMLHeadingElement>(null);
+  // La ligne qui part, et le bouton de sa voisine. Quand elle disparaît avec son bouton, le
+  // focus passe à ce bouton, ou au titre si la liste se vide : il ne tombe pas sur la page
+  // (RGAA 12.8). Rien ne bouge si le focus est allé ailleurs pendant l'attente.
+  const leaving = useRef<{ userId: string; next: HTMLElement | null } | null>(null);
+  useLayoutEffect(() => {
+    const gone = leaving.current;
+    if (!gone || ignored.includes(gone.userId)) return;
+    leaving.current = null;
+    if (focusIsLost()) (gone.next?.isConnected ? gone.next : title.current)?.focus();
+  }, [ignored]);
+
+  const stop = async (userId: string, name: string, button: HTMLElement) => {
+    // Pas de `disabled` pendant l'attente : le bouton perdrait le focus. Un second clic ne fait rien.
+    if (busy !== null) return;
+    setBusy(userId);
+    setError(null);
+    leaving.current = { userId, next: nearestRow(button) };
+    const refusal = await setUserIgnored(userId, name, false);
+    setBusy(null);
+    if (!refusal) return;
+    leaving.current = null;
+    setError(refusal);
+  };
+
+  return (
+    <section className="account-section">
+      <h3 ref={title} tabIndex={-1}>
+        Personnes ignorées
+      </h3>
+      <p className="field-hint account-lead">
+        {ignored.length > 0
+          ? "Vous ne voyez ni leurs messages ni leurs invitations, dans Alpaga comme dans Tchap."
+          : "Vous n’ignorez personne. Pour ignorer quelqu’un, cliquez sur son nom dans une conversation, puis « Ignorer cette personne… »."}
+      </p>
+      {ignored.length > 0 && (
+        <ul
+          aria-label="Personnes ignorées"
+          style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}
+        >
+          {ignored.map((userId) => {
+            const name = personName(getState(), userId);
+            return (
+              <li key={userId} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32 }}>
+                <span className="ellipsis grow" title={userId}>
+                  {name}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  aria-disabled={busy !== null || undefined}
+                  aria-label={`Ne plus ignorer ${name}`}
+                  onClick={(e) => void stop(userId, name, e.currentTarget)}
+                >
+                  Ne plus ignorer
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -2077,6 +2212,7 @@ export function Modals() {
   if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
+  if (modal === "ignore-person") return <IgnorePersonDialog />;
   if (modal === "report-message") return <ReportMessageDialog />;
   if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;

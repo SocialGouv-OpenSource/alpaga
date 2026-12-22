@@ -134,6 +134,8 @@ export function createTauriBackend(): Backend {
     join: (roomId, via) => invoke("join", { roomId, via }),
     setMarkedUnread: (roomId, unread) => invoke("set_marked_unread", { roomId, unread }),
     leave: (roomId) => invoke("leave", { roomId }),
+    ignoredUsers: () => invoke<string[]>("ignored_users"),
+    setUserIgnored: (userId, ignored) => invoke<string[]>("set_user_ignored", { userId, ignored }),
     typing: (roomId, typing) => invoke("typing", { roomId, typing }),
     createChannel: (input) => invoke<string>("create_channel", { input }),
     directRoom: (userId) => invoke<string | null>("direct_room", { userId }),

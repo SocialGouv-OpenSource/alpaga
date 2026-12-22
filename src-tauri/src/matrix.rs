@@ -127,6 +127,7 @@ pub(crate) mod edits;
 mod files_tests;
 mod host;
 mod http;
+mod ignored;
 #[cfg(test)]
 mod key_recovery_tests;
 mod keywords;
@@ -343,6 +344,11 @@ pub struct MatrixService {
     /// Salons dont la règle d'accès a été demandée pendant la session (#734) :
     /// `None` tant que les règles gardées ne sont pas chargées.
     access_asked: StdMutex<Option<HashSet<String>>>,
+    /// Personnes ignorées (#783) : la dernière liste lue sur le serveur ou
+    /// envoyée, gardée un court moment pour l'affichage (`matrix/ignored.rs`).
+    ignored_cache: StdMutex<Option<(Vec<String>, Instant)>>,
+    /// Un changement de cette liste à la fois : lire, modifier, envoyer.
+    ignored_changes: AsyncMutex<()>,
     stop_asking_recovery: AtomicBool,
     /// Le compte a une sauvegarde des clés sur le serveur, que cet appareil ne
     /// sait pas ouvrir (#551) : vérifié ou non, il ne déchiffre pas l'ancien
@@ -424,6 +430,8 @@ impl MatrixService {
             saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
             access_asked: StdMutex::new(None),
+            ignored_cache: StdMutex::new(None),
+            ignored_changes: AsyncMutex::new(()),
             stop_asking_recovery: AtomicBool::new(false),
             keys_missing: AtomicBool::new(false),
             session_kept: AtomicBool::new(false),
@@ -1352,6 +1360,7 @@ impl MatrixService {
         *self.rooms.lock().unwrap() = RoomsUpdate::default();
         self.access_rules.lock().unwrap().clear();
         *self.access_asked.lock().unwrap() = None;
+        *self.ignored_cache.lock().unwrap() = None;
         self.names.lock().unwrap().clear();
         self.avatars.lock().unwrap().clear();
         self.names_asked.lock().unwrap().clear();

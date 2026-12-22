@@ -5,10 +5,19 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { copyText } from "../lib/clipboard";
+import { focusIsLost } from "../lib/focus";
 import { isExternalUser } from "../lib/permalinks";
 import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
-import { messagePerson, notify, personEmail, useStore } from "../lib/store";
+import {
+  askIgnore,
+  loadIgnoredUsers,
+  messagePerson,
+  notify,
+  personEmail,
+  setUserIgnored,
+  useStore,
+} from "../lib/store";
 import { IconCheck, IconCopy, IconMessage } from "./icons";
 import { Avatar } from "./ui";
 
@@ -159,6 +168,30 @@ export function PersonDetails({
 }) {
   const me = useStore((s) => (s.session.kind === "ready" ? s.session.userId : ""));
   const [copied, setCopied] = useState(false);
+  // Personne ignorée (#783) : la liste du compte, relue à l’ouverture de la fiche.
+  const ignored = useStore((s) => s.ignoredUsers.includes(person.userId));
+  useEffect(() => void loadIgnoredUsers(), []);
+
+  const ignore = () => {
+    onWrite();
+    askIgnore(person);
+  };
+  // « Ne plus ignorer » laisse sa place à « Ignorer cette personne… », un autre bouton : le
+  // focus passe à celui-ci dès qu'il est rendu, au lieu de se perdre (RGAA 12.8).
+  const ignoreButton = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (ignored || !refocus.current) return;
+    refocus.current = false;
+    if (focusIsLost()) ignoreButton.current?.focus();
+  }, [ignored]);
+  const stopIgnoring = async () => {
+    refocus.current = true;
+    const refusal = await setUserIgnored(person.userId, person.name, false);
+    if (!refusal) return;
+    refocus.current = false;
+    notify(refusal);
+  };
 
   const copy = async () => {
     if (!email) return;
@@ -213,6 +246,25 @@ export function PersonDetails({
           Envoyer un message
         </button>
       )}
+      {person.userId !== me &&
+        (ignored ? (
+          <div className="person-card-field" style={{ marginTop: 12 }}>
+            <span className="person-card-muted">Vous ignorez cette personne.</span>
+            <button type="button" className="btn btn-secondary person-card-write" onClick={() => void stopIgnoring()}>
+              Ne plus ignorer
+            </button>
+          </div>
+        ) : (
+          <button
+            ref={ignoreButton}
+            type="button"
+            className="btn btn-secondary person-card-write"
+            style={{ marginTop: 8 }}
+            onClick={ignore}
+          >
+            Ignorer cette personne…
+          </button>
+        ))}
     </>
   );
 }

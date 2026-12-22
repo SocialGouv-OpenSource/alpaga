@@ -738,6 +738,12 @@ export interface Backend {
   browse(spaceId: string): Promise<BrowseItem[]>;
   join(roomId: string, via: string[]): Promise<void>;
   leave(roomId: string): Promise<void>;
+  /**
+   * Personnes ignorées par le compte (#783), comme dans Tchap : leurs identifiants, triés.
+   * `setUserIgnored` rend la liste à jour.
+   */
+  ignoredUsers(): Promise<string[]>;
+  setUserIgnored(userId: string, ignored: boolean): Promise<string[]>;
   /** Signale qu’on écrit dans le canal, ou qu’on a cessé (#605). */
   typing(roomId: string, typing: boolean): Promise<void>;
   members(roomId: string): Promise<Members>;
