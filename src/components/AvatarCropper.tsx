@@ -109,7 +109,7 @@ export function AvatarCropper({ file, busy, onCancel, onDone, onError }: Props) 
     e.preventDefault();
   };
 
-  const save = async () => {
+  const save = () => {
     const img = image.current;
     if (!img || !crop) return;
     const scale = baseOf(crop) * crop.zoom;
@@ -128,9 +128,11 @@ export function AvatarCropper({ file, busy, onCancel, onDone, onError }: Props) 
       ctx.fillRect(0, 0, out, out);
       ctx.imageSmoothingQuality = "high";
       ctx.drawImage(img, sx, sy, side, side, 0, 0, out, out);
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
-      if (!blob) throw new Error("image vide");
-      onDone(new Uint8Array(await blob.arrayBuffer()), "image/jpeg");
+      // `toDataURL`, pas `toBlob` : Chromium encode un `toBlob` pendant les temps morts de la
+      // page, et sur un poste chargé le clic ne montrait rien pendant des secondes (#1034).
+      const [, encoded] = canvas.toDataURL("image/jpeg", 0.9).split(",");
+      if (!encoded) throw new Error("image vide");
+      onDone(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)), "image/jpeg");
     } catch {
       onError("Cette image ne peut pas être recadrée. Essayez une photo JPEG ou PNG.");
     }
@@ -197,7 +199,7 @@ export function AvatarCropper({ file, busy, onCancel, onDone, onError }: Props) 
         <button type="button" className="btn btn-secondary" disabled={busy} onClick={onCancel}>
           Annuler
         </button>
-        <button type="button" className="btn btn-primary" disabled={!crop || busy} onClick={() => void save()}>
+        <button type="button" className="btn btn-primary" disabled={!crop || busy} onClick={save}>
           {busy ? "Envoi…" : "Enregistrer la photo"}
         </button>
       </div>
