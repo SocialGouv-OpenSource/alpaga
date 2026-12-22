@@ -41,8 +41,8 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 
 | Où | Touches |
 |---|---|
-| Liste des canaux | ↑ ↓ choisir, Entrée ouvrir, Tab changer d'équipe, `v` vérifier la session, `c` clé de récupération, `d` se déconnecter, `q` quitter |
-| Canal ouvert | taper puis Entrée pour envoyer ; ↑ ↓ choisir un message, puis Entrée pour ouvrir son fil ; PgPréc plus anciens ; Échap retour |
+| Liste des canaux | ↑ ↓ choisir, Entrée ouvrir, `f` les fils où vous participez, Tab changer d'équipe, `v` vérifier la session, `c` clé de récupération, `d` se déconnecter, `q` quitter |
+| Canal ouvert | taper puis Entrée pour envoyer ; ↑ ↓ choisir un message, puis Entrée pour ouvrir son fil, ou 1 à 6 pour réagir (👍 ❤️ 😂 🎉 👀 ✅) ; PgPréc plus anciens ; Échap retour |
 | Fil ouvert | taper puis Entrée pour répondre dans le fil ; Échap fermer le fil |
 | Partout | Ctrl+Q quitter |
 
