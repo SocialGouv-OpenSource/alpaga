@@ -1,8 +1,10 @@
 # Alpaga dans le terminal (#635) : le moteur, compilé sans Tauri (`tui/`).
 # - Sur une PR et sur main, seulement si `tui/` ou le moteur changent, et à la demande (onglet
-#   Actions, « Run workflow »). Il n'est pas obligatoire : seul « npm run verifier » bloque une
-#   fusion. Une PR du moteur qui le fait échouer est réparée en avant par la session TUI : le
-#   correctif est presque toujours un `#[cfg(not(sans_tauri))]` (voir `src-tauri/src/moteur.rs`).
+#   Actions, « Run workflow »). Dans la file de fusion, c'est checks.yml qui l'appelle (job
+#   « TUI », `workflow_call`) quand l'entrée touche `tui/` ou le moteur, et la synthèse « npm
+#   run verifier » l'attend (#772) : une PR du moteur qui casse la TUI ne passe plus. Sur une
+#   PR, il n'est pas exigé : seul « npm run verifier » bloque une fusion. Le correctif est
+#   presque toujours un `#[cfg(not(sans_tauri))]` (voir `src-tauri/src/moteur.rs`).
 # - Linux : ni GTK ni WebKit dans les dépendances ni dans le binaire, mêmes versions du moteur
 #   que l'app, format, compilation, clippy de la TUI et ses essais sur le faux serveur Matrix.
 # - macOS : chaque nuit et à la demande seulement. Plus à chaque poussée sur main : presque
@@ -33,6 +35,8 @@ on:
       - "src-tauri/Cargo.lock"
       - ".github/workflows/tui.yml"
   workflow_dispatch:
+  # Appelé par checks.yml dans la file de fusion (#772).
+  workflow_call:
   # La TUI du Mac, chaque nuit sur main (3 h 41 UTC).
   schedule:
     - cron: "41 3 * * *"
@@ -42,7 +46,7 @@ permissions: {}
 # Un nouveau commit sur une PR, ou sur main, remplace le lancement en cours. Le lancement de
 # nuit a son propre groupe : une poussée sur main ne l'annule pas.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
+  group: tui-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: true
 
 env:
@@ -127,11 +131,11 @@ jobs:
       # Sur main et à la demande : le binaire optimisé, à télécharger
       # (`gh run download <lancement> -n alpaga-tui-linux`).
       - name: Binaire optimisé
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: cargo build --manifest-path tui/Cargo.toml --locked --release -p alpaga-tui
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         with:
           name: alpaga-tui-linux
           path: tui/target/release/alpaga-tui

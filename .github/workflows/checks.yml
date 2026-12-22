@@ -27,6 +27,8 @@
 # - « Code de Windows » : clippy pour le code propre à Windows, sur un runner Windows (#374).
 #   Dans la file de fusion, si l'entrée touche le moteur, et à la demande. Il compte dans la
 #   synthèse « npm run verifier ».
+# - « TUI » (#772) : les essais d'Alpaga dans le terminal (tui.yml, appelé ici), dans la file de
+#   fusion, si l'entrée touche `tui/` ou le moteur. Il compte dans la synthèse.
 # - « Android (Kotlin) » : le Kotlin d'Android, compilé dans un APK de débogage (#455). Sur une
 #   PR et dans la file, seulement si le projet Android change ; à la demande, toujours. Il compte dans la synthèse « npm run verifier ».
 # - « iPhone (réglages) » : la syntaxe des réglages du projet de l'iPhone (Info.plist, droits,
@@ -125,6 +127,7 @@ jobs:
       iphone: ${{ steps.liste.outputs.iphone }}
       aspect: ${{ steps.liste.outputs.aspect }}
       version: ${{ steps.liste.outputs.version }}
+      tui: ${{ steps.liste.outputs.tui }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,7 +140,7 @@ jobs:
         run: |
           if ! fichiers=$(git diff --name-only HEAD^1 HEAD); then
             echo "::warning::Fichiers changés illisibles : tous les jobs sont lancés."
-            printf 'moteur=true\ninterface=true\nandroid=true\niphone=true\naspect=true\n' >> "$GITHUB_OUTPUT"
+            printf 'moteur=true\ninterface=true\nandroid=true\niphone=true\naspect=true\ntui=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           printf '%s\n' "$fichiers"
@@ -159,6 +162,8 @@ jobs:
             # L'aspect : les styles, les composants et les captures de référence. Une PR qui les
             # change passe aussi par WebKit (Safari), pour refaire ses captures avant la file (#707).
             echo "aspect=$(touche '^src/.*\.css$|^src/(components|mobile)/|^e2e/captures')"
+            # Les mêmes fichiers que les déclencheurs de tui.yml (#772).
+            echo "tui=$(touche '^tui/|^src-tauri/src/|^src-tauri/build\.rs$|^src-tauri/Cargo\.lock$|^\.github/workflows/tui\.yml$')"
             echo "iphone=$(version=false touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -535,11 +540,22 @@ jobs:
       - name: Réglages de l'iPhone
         run: python3 outils/verifier-iphone.py
 
+  # Alpaga dans le terminal (tui.yml), appelé dans la file de fusion si l'entrée touche `tui/` ou
+  # le moteur : sans cela, une PR du moteur fusionnait en cassant la TUI (#772). Sur une PR,
+  # tui.yml tourne de lui-même.
+  tui:
+    name: TUI
+    needs: changements
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.changements.outputs.tui != 'false' }}
+    permissions:
+      contents: read # la copie du dépôt, pour le workflow appelé
+    uses: ./.github/workflows/tui.yml
+
   # Synthèse, sous le nom du job d'avant (règles de fusion, vérifications obligatoires) :
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
   verifier:
     name: npm run verifier
-    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac]
+    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, tui]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -554,9 +570,10 @@ jobs:
           MAC: ${{ needs.mac.result }}
           WINDOWS: ${{ needs.windows.result }}
           NAVIGATEURS_MAC: ${{ needs.navigateurs-mac.result }}
+          TUI: ${{ needs.tui.result }}
         run: |
-          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC"
-          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC"; do
+          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; TUI : $TUI"
+          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$TUI"; do
             case "$resultat" in
               success | skipped) ;;
               *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;
