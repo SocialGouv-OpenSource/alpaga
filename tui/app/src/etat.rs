@@ -714,8 +714,6 @@ impl Appli {
         }
     }
 
-    /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil. La liste
-    /// passe à une équipe qui montre ce canal.
     /// Les canaux et conversations que désigne le texte d'« Aller à », dans
     /// toutes les équipes : ceux dont le nom commence par lui d'abord, puis les
     /// plus récents. Sans texte, les plus récents.
@@ -838,6 +836,8 @@ impl Appli {
         }
     }
 
+    /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil. La liste
+    /// passe à une équipe qui montre ce canal.
     fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
         if !self.canaux().iter().any(|c| c.id == resultat.room_id)
             && let Some(canal) = self.salons.channels.iter().find(|c| c.id == resultat.room_id)

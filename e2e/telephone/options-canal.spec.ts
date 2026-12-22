@@ -1,0 +1,170 @@
+// Options d'un canal au téléphone (#985), en mode démo : la feuille « Options du canal »
+// s'ouvre en touchant le nom du canal, ou par un appui long sur sa rangée dans la liste.
+// « Fichiers du canal » (#698), « Marquer comme lu » (#498) et « Quitter le canal » (#604)
+// n'y avaient aucun essai ; « Notifications » a le sien (feuille-notifications.spec.ts).
+import type { Page } from "@playwright/test";
+import { appuiLong, expect, ouvrirDemo, test } from "../outils";
+
+const ecranCanaux = (page: Page) => page.getByRole("region", { name: "Canaux" });
+const rangee = (page: Page, nom: string) => ecranCanaux(page).getByRole("button", { name: new RegExp(`^${nom}(,|$)`) });
+const options = (page: Page) => page.getByRole("dialog", { name: "Options du canal" });
+const fichiers = (page: Page) => page.getByRole("complementary", { name: "Fichiers" });
+
+async function ouvrirCanal(page: Page, nom: string) {
+  await rangee(page, nom).tap();
+  const canal = page.getByRole("region", { name: `#${nom}`, exact: true });
+  await expect(canal).toBeVisible();
+  return canal;
+}
+
+/** Les options d'un canal sans l'ouvrir : appui long sur sa rangée, une fois la liste immobile. */
+async function optionsDepuisLaListe(page: Page, nom: string) {
+  await appuiLong(page, rangee(page, nom));
+  await expect(options(page)).toBeVisible();
+  await page.mouse.up();
+  return options(page);
+}
+
+test("toucher le nom du canal, « Fichiers du canal » : ses fichiers, les plus récents d'abord, filtrés par genre ; le retour du système rend le canal (#985)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "support-utilisateurs");
+  await canal.getByRole("button", { name: /^#support-utilisateurs/ }).tap();
+  // La feuille rappelle le canal et sa description.
+  await expect(options(page)).toContainText("#support-utilisateurs");
+  await expect(options(page)).toContainText("Questions des agents sur leurs outils");
+  await options(page).getByRole("button", { name: "Fichiers du canal" }).tap();
+  await expect(options(page)).toBeHidden();
+
+  // Les fichiers recouvrent le canal, les plus récents d'abord.
+  const lignes = fichiers(page).getByRole("listitem");
+  await expect(fichiers(page).getByRole("heading", { level: 1, name: "Fichiers" })).toBeVisible();
+  await expect(fichiers(page).getByRole("status")).toContainText("4 fichiers.");
+  await expect(lignes).toHaveCount(4);
+  await expect(lignes.first()).toContainText("suivi-canaux.xlsm");
+  await expect(lignes.first()).toContainText("Thomas Girard");
+  await expect(lignes.last()).toContainText("plan-de-bascule.png");
+  await expect(canal).toHaveAttribute("inert", "");
+
+  const afficher = fichiers(page).getByRole("group", { name: "Afficher" });
+  await afficher.getByRole("button", { name: "Documents" }).tap();
+  await expect(afficher.getByRole("button", { name: "Documents" })).toHaveAttribute("aria-pressed", "true");
+  await expect(lignes).toHaveCount(3);
+  await expect(fichiers(page)).not.toContainText("plan-de-bascule.png");
+  await afficher.getByRole("button", { name: "Images" }).tap();
+  await expect(lignes).toHaveCount(1);
+  await expect(lignes.first().getByRole("button", { name: "Voir plan-de-bascule.png" })).toBeVisible();
+
+  await page.goBack();
+  await expect(fichiers(page)).toBeHidden();
+  await expect(canal).toBeVisible();
+  await expect(canal).not.toHaveAttribute("inert", /.*/);
+});
+
+test("depuis la liste, appui long sur un canal : « Fichiers du canal » l'ouvre, ses fichiers par-dessus (#985)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await (await optionsDepuisLaListe(page, "support-utilisateurs")).getByRole("button", { name: "Fichiers du canal" }).tap();
+  await expect(fichiers(page).getByRole("listitem")).toHaveCount(4);
+  // Le canal s'est ouvert sous ses fichiers : « Fermer le panneau » y mène.
+  await fichiers(page).getByRole("button", { name: "Fermer le panneau" }).tap();
+  await expect(fichiers(page)).toBeHidden();
+  await expect(page.getByRole("region", { name: "#support-utilisateurs", exact: true })).toBeVisible();
+});
+
+test("un canal sans fichier le dit, au lieu d'une liste vide (#985)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await (await optionsDepuisLaListe(page, "général")).getByRole("button", { name: "Fichiers du canal" }).tap();
+  await expect(fichiers(page).getByRole("status")).toContainText("0 fichier.");
+  await expect(fichiers(page)).toContainText("Aucun fichier trouvé dans ce canal.");
+  await expect(fichiers(page).getByRole("list")).toHaveCount(0);
+});
+
+test("« Marquer comme lu » depuis la liste : le canal perd son nombre sans s'ouvrir, et sa feuille propose l'inverse (#985)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await expect(rangee(page, "annonces")).toHaveAccessibleName("annonces, 1 non lu");
+  await (await optionsDepuisLaListe(page, "annonces")).getByRole("button", { name: "Marquer comme lu", exact: true }).tap();
+  await expect(options(page)).toBeHidden();
+  await expect(rangee(page, "annonces")).toHaveAccessibleName("annonces");
+  // Lu sans être ouvert : la liste est toujours à l'écran, et les autres canaux n'ont pas changé.
+  await expect(page.locator(".m-channel")).toHaveCount(0);
+  await expect(rangee(page, "support-utilisateurs")).toHaveAccessibleName("support-utilisateurs, 2 non lus");
+
+  const feuille = await optionsDepuisLaListe(page, "annonces");
+  await expect(feuille.getByRole("button", { name: "Marquer comme lu", exact: true })).toHaveCount(0);
+  await feuille.getByRole("button", { name: "Marquer comme non lu" }).tap();
+  await expect(rangee(page, "annonces")).toHaveAccessibleName("annonces, non lu");
+});
+
+test("« Quitter le canal » : la fenêtre dit comment revenir ; « Annuler » ne quitte rien ; quitté, le canal sort de la liste et attend dans « Parcourir les canaux » (#985)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "support-utilisateurs");
+  const titre = canal.getByRole("button", { name: /^#support-utilisateurs/ });
+  const confirmation = page.getByRole("alertdialog", { name: "Quitter #support-utilisateurs ?" });
+
+  await titre.tap();
+  await options(page).getByRole("button", { name: "Quitter le canal" }).tap();
+  await expect(confirmation).toContainText("Vous ne recevrez plus ses messages.");
+  await expect(confirmation).toContainText("Vous pourrez le rejoindre à nouveau depuis « Parcourir les canaux ».");
+  await confirmation.getByRole("button", { name: "Annuler" }).tap();
+  await expect(confirmation).toBeHidden();
+  await expect(canal).toBeVisible();
+
+  await titre.tap();
+  await options(page).getByRole("button", { name: "Quitter le canal" }).tap();
+  await confirmation.getByRole("button", { name: "Quitter le canal" }).tap();
+  await expect(confirmation).toBeHidden();
+  // Le téléphone revient à la liste, sans le canal.
+  await expect(canal).toBeHidden();
+  await expect(ecranCanaux(page).getByRole("heading", { level: 1 })).toContainText("Direction du numérique");
+  await expect(rangee(page, "support-utilisateurs")).toHaveCount(0);
+  await expect(rangee(page, "annonces")).toBeVisible();
+
+  await ecranCanaux(page).getByRole("button", { name: "Parcourir les canaux" }).tap();
+  const parcourir = page.getByRole("dialog", { name: "Parcourir les canaux" });
+  const ligne = parcourir.locator(".browse-row").filter({ hasText: "support-utilisateurs" });
+  await expect(ligne.getByRole("button", { name: "Rejoindre" })).toBeVisible();
+  // Un canal encore rejoint s'y ouvre, il ne se rejoint pas.
+  await expect(parcourir.locator(".browse-row").filter({ hasText: "annonces" }).getByRole("button", { name: "Ouvrir" })).toBeVisible();
+});
+
+test("seul administrateur : la fenêtre conseille de donner ce rôle avant de partir ; une conversation privée dit qu'une autre commencera (#985)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await (await optionsDepuisLaListe(page, "équipe-produit")).getByRole("button", { name: "Quitter le canal" }).tap();
+  const canal = page.getByRole("alertdialog", { name: "Quitter #équipe-produit ?" });
+  await expect(canal).toContainText("Ce canal est sur invitation : pour y revenir, il faudra qu’un de ses membres vous invite à nouveau.");
+  await expect(canal).toContainText("Vous êtes son seul administrateur");
+  await expect(canal).toContainText("donnez ce rôle à un autre membre, dans « Membres du canal »");
+  // Un conseil, pas un refus : partir reste possible.
+  await expect(canal.getByRole("button", { name: "Quitter le canal" })).toBeEnabled();
+  await canal.getByRole("button", { name: "Annuler" }).tap();
+  await expect(canal).toBeHidden();
+  await expect(rangee(page, "équipe-produit")).toBeVisible();
+
+  // Une conversation privée a ses propres mots, dans la feuille comme dans la fenêtre.
+  const feuille = await optionsDepuisLaListe(page, "Karim Benali");
+  await expect(feuille.getByRole("button", { name: "Fichiers partagés" })).toBeVisible();
+  await expect(feuille.getByRole("button", { name: "Participants" })).toBeVisible();
+  await expect(feuille.getByRole("button", { name: "Inviter des personnes" })).toHaveCount(0);
+  await feuille.getByRole("button", { name: "Quitter la conversation" }).tap();
+  const conversation = page.getByRole("alertdialog", { name: "Quitter la conversation avec Karim Benali ?" });
+  await expect(conversation).toContainText("Karim Benali la garde.");
+  await expect(conversation).toContainText("utilisez « Nouveau message » : une autre conversation commencera.");
+  await conversation.getByRole("button", { name: "Quitter la conversation" }).tap();
+  await expect(conversation).toBeHidden();
+  await expect(rangee(page, "Karim Benali")).toHaveCount(0);
+  await expect(rangee(page, "Nadia Haddad")).toBeVisible();
+});
