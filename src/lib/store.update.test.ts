@@ -17,6 +17,8 @@ const engine = vi.hoisted(() => ({
   progress: null as ((p: { downloaded: number; total: number | null }) => void) | null,
   /** Ce que le moteur a reçu, dans l'ordre. */
   calls: [] as string[],
+  /** Ce que le moteur dit de l'installation ; `null` : il ne répond pas. */
+  mode: "auto" as "auto" | "manual" | "dev" | null,
 }));
 
 vi.mock("./links", async (original) => ({ ...(await original<typeof import("./links")>()), isTauri: () => true }));
@@ -33,6 +35,7 @@ vi.mock("./tauri", () => {
         engine.calls.push("installation");
         engine.installs.push({ reject });
       }),
+    updateMode: async () => engine.mode ?? Promise.reject(new Error("commande inconnue")),
     onUpdateProgress: async (handler: (p: { downloaded: number; total: number | null }) => void) => {
       engine.progress = handler;
       return () => {
@@ -62,7 +65,8 @@ vi.mock("./tauri", () => {
   };
 });
 
-const { UPDATE_INTERVAL, checkForUpdate, dismissUpdate, getState, installUpdate, setDraft, setState, start, startUpdateChecks } = await import("./store");
+const { UPDATE_INTERVAL, checkForUpdate, dismissUpdate, getState, installUpdate, loadUpdateMode, setDraft, setState, start, startUpdateChecks } =
+  await import("./store");
 
 const update = () => getState().update;
 /** Laisse passer les promesses en cours, sans avancer l'horloge. */
@@ -84,7 +88,8 @@ describe("mise à jour de l'app de bureau (#10)", () => {
     engine.installs.length = 0;
     engine.calls.length = 0;
     engine.progress = null;
-    setState({ update: { kind: "idle" }, updateDismissed: null });
+    engine.mode = "auto";
+    setState({ update: { kind: "idle" }, updateDismissed: null, updateMode: "auto" });
   });
 
   afterEach(() => {
@@ -199,6 +204,21 @@ describe("mise à jour de l'app de bureau (#10)", () => {
     expect(update()).toEqual({ kind: "failed", message: "réseau coupé", version: "0.5.0" });
     dismissUpdate();
     expect(getState().updateDismissed).toBe("0.5.0");
+  });
+
+  it("le paquet .deb et une compilation de développement se savent sans mise à jour (#918)", async () => {
+    expect(getState().updateMode).toBe("auto");
+    engine.mode = "manual";
+    await loadUpdateMode();
+    expect(getState().updateMode).toBe("manual");
+    engine.mode = "dev";
+    await loadUpdateMode();
+    expect(getState().updateMode).toBe("dev");
+
+    // Un moteur qui ne répond pas ne change rien : le bouton de recherche reste.
+    engine.mode = null;
+    await loadUpdateMode();
+    expect(getState().updateMode).toBe("dev");
   });
 
   it("une recherche qui répond pendant l'installation ne la remplace pas", async () => {

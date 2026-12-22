@@ -59,3 +59,25 @@ test("sans nouvelle version : pas de bandeau, et « À propos » dit qu'Alpaga e
   await expect(fenetre.getByRole("status")).toHaveText("Alpaga est à jour.");
   await expect(page.locator(".banner").filter({ hasText: "est disponible" })).toHaveCount(0);
 });
+
+test("paquet .deb : « À propos » dit que l'app ne se met pas à jour seule, et ouvre le site (#918)", async ({ page, depart }) => {
+  // La démo ouvre les liens par window.open : on les retient, sans ouvrir d'onglet.
+  await page.addInitScript(() => {
+    const ouverts: string[] = [];
+    (window as unknown as { liensOuverts: string[] }).liensOuverts = ouverts;
+    window.open = (url) => {
+      ouverts.push(String(url));
+      return null;
+    };
+  });
+  await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}paquet-deb`);
+  const fenetre = await aPropos(page);
+  await expect(fenetre).toContainText("Cette installation ne se met pas à jour toute seule.");
+  // Une recherche répondrait toujours « Alpaga est à jour » : elle n'est pas proposée.
+  await expect(fenetre.getByRole("button", { name: "Rechercher une mise à jour" })).toHaveCount(0);
+  await expect(fenetre).not.toContainText("Alpaga est à jour.");
+
+  await fenetre.getByRole("button", { name: "Télécharger la dernière version" }).click();
+  const ouverts = await page.evaluate(() => (window as unknown as { liensOuverts: string[] }).liensOuverts);
+  expect(ouverts).toEqual(["https://socialgouv-opensource.github.io/alpaga-website/"]);
+});
