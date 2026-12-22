@@ -12,7 +12,7 @@ use ratatui::{
 
 use crate::{
     canaux::Canal,
-    etat::{Aller, Appli, ListeFils, Recherche, Session, Verification, Vue, Zone},
+    etat::{Aller, Appli, ListeFils, ListeMentions, Recherche, Resultat, Session, Verification, Vue, Zone},
     messages, sas,
     serveurs::SERVEURS,
 };
@@ -57,11 +57,14 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
             pret(frame, corps, appli, user_id, display_name, *verified);
             match appli.zone {
                 _ if appli.fils.is_some() => "Entrée : ouvrir le fil   ↑ ↓ : choisir   Échap : fermer les fils",
+                _ if appli.mentions.is_some() => {
+                    "Entrée : ouvrir le message   ↑ ↓ : choisir   Échap : fermer les mentions"
+                }
                 _ if appli.recherche.is_some() => {
                     "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
                 }
                 Zone::Liste => {
-                    "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   f : fils   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
+                    "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   m : mentions   f : fils   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
                 }
                 // Un message choisi : ses réactions rapides (#929).
                 Zone::Canal if appli.brouillon.is_empty() && appli.message_choisi().is_some() => {
@@ -305,6 +308,10 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
         fils(frame, droite, appli, liste);
         return;
     }
+    if let Some(liste) = &appli.mentions {
+        mentions(frame, droite, appli, liste);
+        return;
+    }
     match (&appli.canal_ouvert, &appli.fil_ouvert) {
         (Some(canal), Some(fil)) => {
             let [gauche, droite] =
@@ -400,19 +407,19 @@ fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
         return;
     }
 
-    let largeur = usize::from(liste.width.saturating_sub(6)).max(10);
+    let titre = format!("{} résultat{}", r.resultats.len(), if r.resultats.len() > 1 { "s" } else { "" });
+    liste_de_messages(frame, liste, appli, &r.resultats, r.choisi, &titre);
+}
+
+/// Des messages d'un peu partout (résultats, mentions) : l'heure, l'auteur, le
+/// canal, et le début du texte.
+fn liste_de_messages(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &[Resultat], choisi: usize, titre: &str) {
+    let largeur = usize::from(zone.width.saturating_sub(6)).max(10);
     let maintenant = Local::now();
-    let elements: Vec<ListItem> = r
-        .resultats
+    let elements: Vec<ListItem> = liste
         .iter()
         .map(|m| {
-            let canal = appli
-                .salons
-                .channels
-                .iter()
-                .find(|c| c.id == m.room_id)
-                .map(|c| c.name.clone())
-                .unwrap_or_else(|| "Canal inconnu".to_owned());
+            let canal = nom_du_canal(appli, &m.room_id);
             let lieu = if m.thread_root.is_some() { format!("{canal} · fil") } else { canal };
             let extrait: String =
                 m.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(largeur).collect();
@@ -427,13 +434,33 @@ fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
             ])
         })
         .collect();
-    let titre = format!("{} résultat{}", r.resultats.len(), if r.resultats.len() > 1 { "s" } else { "" });
     let liste_w = List::new(elements)
-        .block(cadre(&titre))
+        .block(cadre(titre))
         .highlight_symbol("› ")
         .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
-    let mut choix = ListState::default().with_selected(Some(r.choisi));
-    frame.render_stateful_widget(liste_w, liste, &mut choix);
+    let mut choix = ListState::default().with_selected(Some(choisi));
+    frame.render_stateful_widget(liste_w, zone, &mut choix);
+}
+
+/// La vue « Mentions » (#931) : les messages qui vous mentionnent, les plus
+/// récents d'abord.
+fn mentions(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeMentions) {
+    let etat = if liste.erreur {
+        Some("Les mentions n’ont pas pu être lues.")
+    } else if !liste.recue {
+        Some("Lecture des mentions…")
+    } else if liste.mentions.is_empty() {
+        Some("Aucune mention. Les messages qui vous mentionnent s’afficheront ici.")
+    } else {
+        None
+    };
+    match etat {
+        Some(etat) => frame.render_widget(
+            Paragraph::new(Line::from(etat.dim())).wrap(Wrap { trim: false }).block(cadre("Mentions")),
+            zone,
+        ),
+        None => liste_de_messages(frame, zone, appli, &liste.mentions, liste.choisi, "Mentions"),
+    }
 }
 
 /// Aucun canal ouvert : qui est connecté, et le canal choisi.

@@ -26,6 +26,10 @@ use crate::{
 /// [`Action::Fils`] sous le même nom (#930).
 pub const FILS: &str = "participated-threads";
 
+/// Les messages qui vous mentionnent : l'événement du moteur (la liste), et la
+/// réponse à [`Action::Mentions`] sous le même nom (#931).
+pub const MENTIONS: &str = "recent-mentions";
+
 /// L'événement de la TUI elle-même qui porte les résultats d'une recherche.
 pub const RESULTATS: &str = "tui:recherche";
 
@@ -159,6 +163,19 @@ pub enum Action {
     Suite(Vec<Action>),
     /// Les fils où l'on participe (#930).
     Fils,
+    /// Les messages qui vous mentionnent (#931).
+    Mentions,
+}
+
+/// La vue « Mentions » (#931), comme le moteur la tient : les plus récentes
+/// d'abord.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListeMentions {
+    pub mentions: Vec<Resultat>,
+    pub choisi: usize,
+    /// Une première liste est arrivée.
+    pub recue: bool,
+    pub erreur: bool,
 }
 
 /// « Aller à » (Ctrl+K, #950) : le nom tapé et le canal choisi parmi ceux
@@ -298,6 +315,8 @@ pub struct Appli {
     pub fils: Option<ListeFils>,
     /// « Aller à », ouvert par Ctrl+K.
     pub aller: Option<Aller>,
+    /// La vue « Mentions », ouverte par « m » depuis la liste des canaux.
+    pub mentions: Option<ListeMentions>,
     pub quitter: bool,
 }
 
@@ -329,6 +348,7 @@ impl Appli {
             recherche: None,
             fils: None,
             aller: None,
+            mentions: None,
             quitter: false,
         }
     }
@@ -344,6 +364,20 @@ impl Appli {
                     None
                 }
             };
+        }
+        if nom == MENTIONS {
+            if let Some(liste) = self.mentions.as_mut() {
+                match serde_json::from_str::<Vec<Resultat>>(json) {
+                    Ok(mentions) => {
+                        liste.choisi = liste.choisi.min(mentions.len().saturating_sub(1));
+                        liste.mentions = mentions;
+                        liste.erreur = false;
+                    }
+                    Err(_) => liste.erreur = true,
+                }
+                liste.recue = true;
+            }
+            return None;
         }
         if nom == FILS {
             match serde_json::from_str::<FilsRecus>(json) {
@@ -418,6 +452,7 @@ impl Appli {
                         self.recherche = None;
                         self.fils = None;
                         self.aller = None;
+                        self.mentions = None;
                     }
                     self.session = session;
                 }
@@ -524,6 +559,7 @@ impl Appli {
             }
             Session::Ready { .. } if self.recherche.is_some() => self.touche_recherche(cle, ctrl),
             Session::Ready { .. } if self.fils.is_some() => self.touche_fils(cle),
+            Session::Ready { .. } if self.mentions.is_some() => self.touche_mentions(cle),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
@@ -534,6 +570,10 @@ impl Appli {
                 KeyCode::Char('f') => {
                     self.fils = Some(ListeFils { en_cours: true, ..Default::default() });
                     Some(Action::Fils)
+                }
+                KeyCode::Char('m') => {
+                    self.mentions = Some(ListeMentions::default());
+                    Some(Action::Mentions)
                 }
                 KeyCode::Char('v') if !verified => {
                     self.verification = Some(Verification::Requested);
@@ -729,7 +769,36 @@ impl Appli {
                 self.aller = None;
                 self.recherche = None;
                 self.fils = None;
+                self.mentions = None;
                 self.ouvrir_resultat(Resultat { room_id, ..Default::default() })
+            }
+            _ => None,
+        }
+    }
+
+    /// La vue « Mentions » : ↑ ↓ choisissent, Entrée ouvre le message dans
+    /// son canal, ou son fil.
+    fn touche_mentions(&mut self, cle: KeyEvent) -> Option<Action> {
+        let liste = self.mentions.as_mut()?;
+        match cle.code {
+            KeyCode::Esc => {
+                self.mentions = None;
+                None
+            }
+            KeyCode::Up => {
+                liste.choisi = liste.choisi.saturating_sub(1);
+                None
+            }
+            KeyCode::Down => {
+                if liste.choisi + 1 < liste.mentions.len() {
+                    liste.choisi += 1;
+                }
+                None
+            }
+            KeyCode::Enter => {
+                let mention = liste.mentions.get(liste.choisi)?.clone();
+                self.mentions = None;
+                self.ouvrir_resultat(mention)
             }
             _ => None,
         }
@@ -1011,6 +1080,20 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             for action in actions {
                 executer(&service, retour, action);
             }
+        }
+        Action::Mentions => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                // Une erreur arrive comme une liste illisible : l'écran le dit.
+                let json = match service.mentions_list().await {
+                    Ok(mentions) => serde_json::to_string(&mentions).unwrap_or_default(),
+                    Err(e) => {
+                        tracing::warn!("mentions : {e:#}");
+                        "null".to_owned()
+                    }
+                };
+                let _ = retour.send(Evenement { nom: MENTIONS.to_owned(), json });
+            });
         }
         Action::Fils => {
             let retour = retour.clone();
@@ -1331,6 +1414,61 @@ mod tests {
         assert_eq!(appli.recherche.as_ref().unwrap().texte, "budget");
         appli.touche(touche(KeyCode::Esc));
         assert_eq!(appli.recherche, None);
+    }
+
+    /// La vue « Mentions » (#931) : « m », la liste du moteur, puis le
+    /// message choisi dans son fil ; une liste illisible est dite.
+    #[test]
+    fn mentions_recues() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = serde_json::json!({
+            "teams": [{"id": "!e1", "name": "Équipe 1"}, {"id": "!e2", "name": "Équipe 2"}],
+            "channels": [
+                {"id": "!a", "teamIds": ["!e1"], "name": "alpha", "kind": "team"},
+                {"id": "!c", "teamIds": ["!e2"], "name": "gamma", "kind": "team"}
+            ],
+        });
+        appli.recevoir("rooms", &rooms.to_string());
+        // Fermée, la vue ne garde rien de l'événement du moteur.
+        assert_eq!(appli.recevoir(MENTIONS, "[]"), None);
+        assert_eq!(appli.mentions, None);
+
+        assert_eq!(appli.touche(touche(KeyCode::Char('m'))), Some(Action::Mentions));
+        assert!(!appli.mentions.as_ref().unwrap().recue);
+        // Comme le moteur l'envoie (`SavedMessage`), les plus récentes d'abord.
+        let liste = serde_json::json!([
+            {"key": "k1", "roomId": "!a", "threadRoot": null, "sender": "@x:s", "senderName": "Camille",
+             "body": "@Agent tu peux relire ?", "ts": 1_766_000_000_000u64},
+            {"key": "k2", "roomId": "!c", "threadRoot": "$racine", "sender": "@y:s", "senderName": "Dominique",
+             "body": "Merci @Agent", "ts": 1_765_000_000_000u64}
+        ]);
+        assert_eq!(appli.recevoir(MENTIONS, &liste.to_string()), None);
+        let vue = appli.mentions.as_ref().unwrap();
+        assert_eq!((vue.recue, vue.erreur, vue.mentions.len()), (true, false, 2));
+
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Suite(vec![
+                Action::Ouvrir { room_id: "!c".into(), thread_root: None, fermer: vec![] },
+                Action::Ouvrir { room_id: "!c".into(), thread_root: Some("$racine".into()), fermer: vec![] },
+            ]))
+        );
+        assert_eq!(appli.mentions, None);
+        assert_eq!((appli.equipe.as_deref(), appli.zone), (Some("!e2"), Zone::Fil));
+
+        appli.zone = Zone::Liste;
+        appli.touche(touche(KeyCode::Char('m')));
+        appli.recevoir(MENTIONS, "null");
+        assert!(appli.mentions.as_ref().unwrap().erreur);
+        appli.touche(touche(KeyCode::Esc));
+        assert_eq!(appli.mentions, None);
     }
 
     /// « Aller à » (Ctrl+K, #950) : de partout, le nom tapé sans casse ni
