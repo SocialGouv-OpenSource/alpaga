@@ -1,7 +1,8 @@
 // « Tout marquer comme lu… » (#606), dans le menu de l'équipe et dans celui d'une section
 // personnelle, et « Marquer comme lu » dans le menu d'un canal (#498) : aucun n'avait
-// d'essai de navigateur (#943). En démo, l'équipe ouverte a quatre canaux non lus, un fil
-// non lu et un message direct non lu.
+// d'essai de navigateur (#943). En démo, l'équipe ouverte a quatre canaux non lus, un message
+// direct non lu, et deux fils non lus parmi « Mes fils ». La liste de ces fils arrive un peu
+// après le lancement, comme dans l'app : tant qu'elle manque, la pastille n'en compte qu'un.
 import type { Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
@@ -16,12 +17,15 @@ const rangee = (zone: ReturnType<typeof canaux>, nom: string) =>
   zone.getByRole("button", { name: new RegExp(`^${nom}(,|$)`) });
 const fenetre = (page: Page) => page.getByRole("alertdialog");
 const annonce = (page: Page) => page.locator(".live-region");
+const fils = (page: Page) => canaux(page).getByRole("button", { name: /^Fils de discussion/ });
 
 test("équipe : le nombre de canaux est dit, « Annuler » ne change rien, puis ses canaux passent en lus, sans les fils ni les messages directs (#943)", async ({
   page,
   depart,
 }) => {
   await ouvrirDemo(page, depart);
+  // « Mes fils » est chargé : le nombre de fils non lus ne changera plus que par l'essai.
+  await expect(fils(page)).toHaveAccessibleName("Fils de discussion, 2 fils non lus");
   const ouvrir = async () => {
     await canaux(page).getByRole("button", { name: /^Direction du numérique/ }).click();
     await page
@@ -63,12 +67,10 @@ test("équipe : le nombre de canaux est dit, « Annuler » ne change rien, puis 
   await expect(equipes(page).getByRole("button", { name: /^Projet Atlas/ })).toHaveAccessibleName(
     "Projet Atlas, non lu",
   );
-  // Le message direct et le fil attendent toujours.
+  // Le message direct et les fils attendent toujours.
   await expect(section(page, "Non lus").locator(".srow")).toHaveCount(1);
   await expect(rangee(section(page, "Non lus"), "Marie Lefèvre")).toHaveAccessibleName("Marie Lefèvre, 1 non lu");
-  await expect(canaux(page).getByRole("button", { name: /^Fils de discussion/ })).toHaveAccessibleName(
-    "Fils de discussion, 1 fil non lu",
-  );
+  await expect(fils(page)).toHaveAccessibleName("Fils de discussion, 2 fils non lus");
 });
 
 test("section personnelle : son seul canal non lu passe en lu ; ensuite, il n'y a plus rien à marquer (#943)", async ({
