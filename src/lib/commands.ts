@@ -20,6 +20,7 @@ export const COMMANDS: readonly Command[] = [
   { name: "header", args: "description", help: "Change la description de ce canal" },
   { name: "dnd", args: "", help: "Active ou arrête « Ne pas déranger »" },
   { name: "visio", args: "", help: "Pose ici le lien d’une nouvelle salle Visio" },
+  { name: "date", args: "[hier | JJ/MM/AAAA]", help: "Va au premier message d’un jour, ou ouvre le choix de la date" },
 ];
 
 export type Parsed =
@@ -60,3 +61,33 @@ export const SHRUG = "¯\\\\\\_(ツ)\\_/¯";
 /** Message d'une commande inconnue : rien n'est envoyé. */
 export const unknownCommand = (name: string) =>
   `Commande inconnue : /${name}. Pour envoyer ce texte tel quel, commencez-le par « // ».`;
+
+/** Minuit, heure de l’ordinateur, du jour de `ts`. */
+export function dayStart(ts: number): number {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/**
+ * Le jour demandé après /date (#968), à minuit : « aujourd’hui », « hier », ou JJ/MM, avec
+ * l’année en 2 ou 4 chiffres si besoin (sans elle, la dernière date passée de ce nom).
+ * Null si le texte n’est pas une date, ou si le jour est à venir.
+ */
+export function parseDay(arg: string, now: number): number | null {
+  const text = arg.trim().toLowerCase().replace(/’/g, "'");
+  const today = dayStart(now);
+  if (text === "aujourd'hui") return today;
+  if (text === "hier") return dayStart(today - 12 * 3600_000);
+  const match = /^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2}|\d{4}))?$/.exec(text);
+  if (!match) return null;
+  const [day, month] = [Number(match[1]), Number(match[2]) - 1];
+  const thisYear = new Date(now).getFullYear();
+  let year = match[3] ? Number(match[3]) : thisYear;
+  if (year < 100) year += 2000;
+  let date = new Date(year, month, day);
+  if (date.getDate() !== day || date.getMonth() !== month) return null;
+  // Sans année, un jour encore à venir cette année est celui de l’an dernier.
+  if (!match[3] && date.getTime() > today) date = new Date(year - 1, month, day);
+  return date.getTime() > today ? null : date.getTime();
+}

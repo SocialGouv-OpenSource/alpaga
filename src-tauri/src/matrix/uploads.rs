@@ -28,7 +28,7 @@
 //! disque, `facture` + U+202E + `fdp.exe` s'afficherait « factureexe.pdf »
 //! chez les destinataires.
 
-use std::{future::IntoFuture, sync::Arc};
+use std::{future::IntoFuture, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow};
 use matrix_sdk::{
@@ -76,7 +76,25 @@ pub struct Upload {
     /// moteur n'a pas pu nettoyer de sa position (#450).
     #[serde(default)]
     pub send_uncleaned: bool,
+    /// Message vocal enregistré dans Alpaga (#964) : il part comme ceux de
+    /// Tchap et d'Element, avec sa durée et son onde.
+    #[serde(default)]
+    pub voice: Option<Voice>,
 }
+
+/// Ce que la page sait d'un message vocal qu'elle a enregistré (#964).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Voice {
+    /// Durée, en millisecondes.
+    pub duration: u64,
+    /// L'onde, de 0 à 1 : au plus `WAVEFORM_POINTS` points, les suivants sont ignorés.
+    #[serde(default)]
+    pub waveform: Vec<f32>,
+}
+
+/// Points de l'onde d'un message vocal, comme Element.
+const WAVEFORM_POINTS: usize = 100;
 
 /// Issue d'un envoi, pour la page.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -240,7 +258,16 @@ fn info(mimetype: &str, upload: &Upload, size: usize) -> AttachmentInfo {
         Some("video") => {
             AttachmentInfo::Video(BaseVideoInfo { duration: None, width: None, height: None, size, blurhash: None })
         }
-        Some("audio") => AttachmentInfo::Audio(BaseAudioInfo { duration: None, size, waveform: None }),
+        // Un message vocal (#964) : le SDK y ajoute `org.matrix.msc3245.voice` et la durée
+        // avec l'onde (`org.matrix.msc1767.audio`), que Tchap et Element lisent.
+        Some("audio") => match &upload.voice {
+            Some(voice) => AttachmentInfo::Voice(BaseAudioInfo {
+                duration: Some(Duration::from_millis(voice.duration)),
+                size,
+                waveform: Some(voice.waveform.iter().take(WAVEFORM_POINTS).copied().collect()),
+            }),
+            None => AttachmentInfo::Audio(BaseAudioInfo { duration: None, size, waveform: None }),
+        },
         _ => AttachmentInfo::File(BaseFileInfo { size }),
     }
 }
@@ -331,6 +358,7 @@ mod tests {
             width: Some(1200),
             height: Some(540),
             send_uncleaned: false,
+            voice: None,
         };
         let AttachmentInfo::Image(image) = info("image/png", &upload, 86_000) else { panic!("image attendue") };
         assert_eq!(
@@ -339,5 +367,30 @@ mod tests {
         );
         let AttachmentInfo::File(file) = info("application/pdf", &upload, 10) else { panic!("fichier attendu") };
         assert_eq!(file.size, Some(10u32.into()));
+    }
+
+    #[test]
+    fn un_message_vocal_part_avec_sa_duree_et_son_onde() {
+        let upload = Upload {
+            id: "1".into(),
+            room_id: "!salon:example.org".into(),
+            thread_root: None,
+            name: "Message vocal.ogg".into(),
+            mimetype: "audio/ogg".into(),
+            width: None,
+            height: None,
+            send_uncleaned: false,
+            voice: Some(Voice { duration: 4_200, waveform: vec![0.5; 150] }),
+        };
+        let AttachmentInfo::Voice(voice) = info("audio/ogg", &upload, 12_000) else { panic!("message vocal attendu") };
+        assert_eq!(voice.duration, Some(Duration::from_millis(4_200)));
+        assert_eq!(voice.size, Some(12_000u32.into()));
+        assert_eq!(voice.waveform.map(|w| w.len()), Some(WAVEFORM_POINTS));
+        // Un son joint, lui, reste un son.
+        let joined = Upload { voice: None, ..upload };
+        assert!(matches!(info("audio/ogg", &joined, 10), AttachmentInfo::Audio(_)));
+        // Une onde annoncée sur un fichier qui n'est pas un son ne change rien.
+        let odd = Upload { voice: Some(Voice { duration: 1, waveform: vec![] }), ..joined };
+        assert!(matches!(info("application/pdf", &odd, 10), AttachmentInfo::File(_)));
     }
 }

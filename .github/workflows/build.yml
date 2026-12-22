@@ -19,8 +19,10 @@
 #   Règle de l'équipe (#367) : un build d'essai seulement pour une PR qui change le job
 #   concerné. Pour macos, ios et toutes : le matin, avant 14 h UTC. L'après-midi, GitHub
 #   manque de Mac arm64 ; seul l'assemblage du Mac (« macos ») tourne sur un Mac Intel (#775).
-# - le lundi et le jeudi matin, sur main : seulement le moteur du Mac, pour réchauffer le cache de
-#   Rust que les versions relisent (#690).
+# - le lundi et le jeudi matin, sur main : seulement le moteur du Mac (#690) et le build Windows
+#   (#903), pour réchauffer le cache de Rust que les versions relisent. Un tag ne relit que les
+#   caches de main, et un cache enregistré par un tag ne sert à aucun autre : seul main en
+#   enregistre (les caches du dépôt sont limités à 10 Go, et ceux d'un tag en prenaient 2,5).
 # Ni les PR ni les envois sur main ne lancent ce workflow.
 # Les secrets de signature du Mac, d'Android et de l'iPhone ne servent qu'aux tags v*
 # (environnement « versions » ; README, « Publier une version »).
@@ -47,7 +49,7 @@ permissions: {}
 
 jobs:
   windows:
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'windows' || inputs.plateforme == 'toutes' }}
+    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'windows' || inputs.plateforme == 'toutes' || github.event_name == 'schedule' }}
     runs-on: windows-latest
     permissions:
       contents: read # la copie du dépôt
@@ -57,6 +59,12 @@ jobs:
     env:
       # aws-lc (TLS) : objets NASM précompilés fournis par la bibliothèque.
       AWS_LC_SYS_PREBUILT_NASM: "1"
+      # LTO léger pour Windows seulement (#903), mesuré le 22/12 à froid : build en 20,2 min au
+      # lieu de 34,9 ; setup.exe 16,4 Mo au lieu de 15,4 (+6,6 %), alpaga.exe 66 Mo au lieu de
+      # 52 ; démarrage en mode d'essai (#836), médiane 720 ms au lieu de 1006. Le Mac et Linux
+      # gardent le LTO complet de Cargo.toml.
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,9 +89,12 @@ jobs:
         with:
           toolchain: stable
 
+      # À froid, 8 min de dépendances avant le lien (#903) : le cache vient du lancement du lundi
+      # et du jeudi sur main.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: npm ci
 
@@ -487,6 +498,7 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: npm ci
 
@@ -637,6 +649,7 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Le JDK 17 et le SDK Android sont déjà sur le runner ; le NDK de la version voulue s'y ajoute.
       - name: JDK 17 et NDK Android
@@ -770,6 +783,7 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: npm ci
 

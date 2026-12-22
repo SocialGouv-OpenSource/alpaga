@@ -2,7 +2,8 @@
 //! (`buildSections`, `src/components/Navigation.tsx`) : une équipe à la fois,
 //! les conversations directes dans toutes ; Invitations, Favoris, les sections
 //! dans l'ordre du compte (Canaux, Messages directs, sections personnelles),
-//! puis Basse priorité.
+//! puis Basse priorité. Comme le bureau depuis #766, les canaux non lus sont
+//! regroupés en tête, dans « Non lus » (#649, #928).
 
 use serde::Deserialize;
 
@@ -70,6 +71,35 @@ impl Canal {
     }
 }
 
+/// Où le canal ouvert reste le temps de sa lecture (#649, #857) : la place
+/// qu'il avait à l'ouverture. Lu, il ne quitte pas « Non lus » sous le
+/// curseur ; devenu non lu, il ne quitte pas sa section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Section,
+    NonLu,
+    Mention,
+}
+
+impl Place {
+    pub fn de(canal: &Canal) -> Self {
+        if canal.mentions > 0 {
+            Self::Mention
+        } else if canal.unread {
+            Self::NonLu
+        } else {
+            Self::Section
+        }
+    }
+}
+
+/// Le canal ouvert et sa place gelée.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tenu {
+    pub room_id: String,
+    pub place: Place,
+}
+
 /// Une section affichée et ses canaux, déjà triés.
 #[derive(Debug, PartialEq)]
 pub struct Section<'a> {
@@ -91,7 +121,10 @@ impl Salons {
     }
 
     /// Les sections d'une équipe, vides retirées sauf Canaux et Messages directs.
-    pub fn sections(&self, equipe: &str) -> Vec<Section<'_>> {
+    /// Les canaux non lus (un non-lu ou une mention, comme le bureau) sont dans
+    /// « Non lus », sous les Invitations : les mentions d'abord, puis le plus
+    /// récent. `tenu` : le canal ouvert garde sa place.
+    pub fn sections(&self, equipe: &str, tenu: Option<&Tenu>) -> Vec<Section<'_>> {
         let perso = |id: &str| self.sections.iter().find(|s| s.id == id);
         // Comme Element : les Favoris l'emportent sur la section, la section sur la Basse priorité.
         let place = |c: &Canal| -> String {
@@ -108,8 +141,14 @@ impl Salons {
             }
         };
         let visibles: Vec<&Canal> = self.channels.iter().filter(|c| c.dans(equipe)).collect();
-        let de =
-            |cle: &str| -> Vec<&Canal> { visibles.iter().copied().filter(|c| !c.invited && place(c) == cle).collect() };
+        let gelee = |c: &Canal| match tenu {
+            Some(t) if t.room_id == c.id => t.place,
+            _ => Place::de(c),
+        };
+        let a_part = |c: &Canal| !c.invited && gelee(c) != Place::Section;
+        let de = |cle: &str| -> Vec<&Canal> {
+            visibles.iter().copied().filter(|c| !c.invited && !a_part(c) && place(c) == cle).collect()
+        };
         let ordre: Vec<String> = if self.section_order.is_empty() {
             vec!["channels".into(), "dms".into()]
         } else {
@@ -120,6 +159,9 @@ impl Salons {
         let mut invitations: Vec<&Canal> = visibles.iter().copied().filter(|c| c.invited).collect();
         invitations.sort_by_key(|c| c.order);
         sections.push(Section { titre: "Invitations".into(), canaux: invitations });
+        let mut non_lus: Vec<&Canal> = visibles.iter().copied().filter(|c| a_part(c)).collect();
+        non_lus.sort_by_key(|c| (gelee(c) != Place::Mention, c.order));
+        sections.push(Section { titre: "Non lus".into(), canaux: non_lus });
         sections.push(Section { titre: "Favoris".into(), canaux: par_nom(de("fav")) });
         for id in &ordre {
             match id.as_str() {
@@ -229,7 +271,7 @@ mod tests {
             section_order: vec!["element.io.section.x".into(), "channels".into(), "dms".into()],
         };
         assert_eq!(
-            titres(&salons.sections("!equipe")),
+            titres(&salons.sections("!equipe", None)),
             [
                 "Invitations : Invitation",
                 "Favoris : Zèbre",
@@ -239,6 +281,57 @@ mod tests {
                 "Basse priorité : Archives",
             ]
         );
+    }
+
+    /// Comme le bureau (#649, #766) : les non-lus en tête, les mentions
+    /// d'abord ; le canal ouvert garde sa place le temps de sa lecture (#857).
+    #[test]
+    fn non_lus_en_tete() {
+        let mut recent = canal("!recent", "Récent");
+        recent.unread = true;
+        recent.order = 1;
+        let mut ancien = canal("!ancien", "Ancien");
+        ancien.unread = true;
+        ancien.order = 5;
+        let mut mention = canal("!mention", "Mention");
+        mention.unread = true;
+        mention.mentions = 1;
+        mention.order = 9;
+        let mut fav = canal("!fav", "Favori");
+        fav.favourite = true;
+        fav.unread = true;
+        fav.order = 3;
+        let mut invite = canal("!inv", "Invitation");
+        invite.invited = true;
+        invite.unread = true;
+        let mut fil = canal("!fil", "Fil seul");
+        fil.unread_threads = vec!["$racine".into()];
+        let salons = Salons {
+            channels: vec![canal("!lu", "Lu"), recent, ancien, mention, fav, invite, fil],
+            ..Default::default()
+        };
+        assert_eq!(
+            titres(&salons.sections("!equipe", None)),
+            [
+                "Invitations : Invitation",
+                "Non lus : Mention, Récent, Favori, Ancien",
+                "Canaux : Fil seul, Lu",
+                "Messages directs : ",
+            ]
+        );
+
+        // Lu pendant qu'on y est : « Récent » reste dans « Non lus ».
+        let mut lu = salons.clone();
+        lu.channels.iter_mut().find(|c| c.id == "!recent").unwrap().unread = false;
+        let tenu = Tenu { room_id: "!recent".into(), place: Place::NonLu };
+        assert_eq!(titres(&lu.sections("!equipe", Some(&tenu)))[1], "Non lus : Mention, Récent, Favori, Ancien");
+        assert_eq!(titres(&lu.sections("!equipe", None))[1], "Non lus : Mention, Favori, Ancien");
+
+        // Ouvert lu, il ne part pas dans « Non lus » à un nouveau message.
+        let tenu = Tenu { room_id: "!lu".into(), place: Place::Section };
+        let mut nouveau = salons.clone();
+        nouveau.channels.iter_mut().find(|c| c.id == "!lu").unwrap().unread = true;
+        assert_eq!(titres(&nouveau.sections("!equipe", Some(&tenu)))[2], "Canaux : Fil seul, Lu");
     }
 
     #[test]

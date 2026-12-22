@@ -20,8 +20,8 @@ pub(crate) fn plugin<R: Runtime>() -> TauriPlugin<R> {
 }
 
 /// Écrit l'état sur le disque. Le greffon le fait seul à la sortie normale ;
-/// on le fait aussi quand la fenêtre se ferme, et avant une mise à jour : sous
-/// Windows, l'installateur arrête l'app sans passer par cette sortie.
+/// on le fait aussi quand la fenêtre se ferme ou se range, et avant une mise
+/// à jour : sous Windows, l'installateur arrête l'app sans passer par cette sortie.
 pub(crate) fn save<R: Runtime>(app: &AppHandle<R>) {
     if let Err(e) = app.save_window_state(FLAGS) {
         tracing::warn!("taille et place de la fenêtre non enregistrées : {e}");

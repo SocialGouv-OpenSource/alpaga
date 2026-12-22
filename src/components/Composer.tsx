@@ -22,6 +22,7 @@ import {
   loadEmoji,
   reactionShortcut,
   rememberEmoji,
+  toned,
   type Emoji,
 } from "../lib/emoji";
 import { commandOptions, commandQuery, commandText, type Command } from "../lib/commands";
@@ -348,7 +349,7 @@ export function Composer({
     const found = emojiCodeBefore(el.value, caret, list) ?? (typed && correctedCodeBefore(el.value, caret, typed, list));
     if (!found) return false;
     rememberEmoji(found.emoji.unicode);
-    retype(el, found.start, caret, found.emoji.unicode);
+    retype(el, found.start, caret, toned(found.emoji));
     return true;
   };
 
@@ -505,7 +506,9 @@ export function Composer({
     // Le focus pendant le geste : iOS garde ainsi le clavier ouvert.
     el.focus({ preventScroll: true });
     rememberEmoji(emoji.unicode);
-    retype(el, emojiToken.start, cursor + code, emoji.unicode + space, emojiToken.start + emoji.unicode.length + 1);
+    // Dans la teinte choisie au sélecteur (#792).
+    const glyph = toned(emoji);
+    retype(el, emojiToken.start, cursor + code, glyph + space, emojiToken.start + glyph.length + 1);
   };
 
   /** La commande choisie remplace le premier mot, suivie d’une espace pour la suite. */
@@ -906,8 +909,8 @@ export function Composer({
                   <IconClip />
                 </button>
               )}
-              {/* Sondage (#637) : dans le canal, au bureau ; ni dans un fil ni au téléphone pour l’instant. */}
-              {canAttach && !threadRoot && !IS_MOBILE && (
+              {/* Sondage (#637), au téléphone aussi (#701) : dans le canal, pas dans un fil. */}
+              {canAttach && !threadRoot && (
                 <button
                   type="button"
                   className="icon-btn"
