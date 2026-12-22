@@ -225,6 +225,8 @@ Dans cette fenêtre, « Ignorer les mentions de tout le canal (@room) » fait d�
 
 **Sur Mac et sur le téléphone**, le système vous demande une fois d’autoriser les notifications d’Alpaga. Toucher ou cliquer une notification ouvre Alpaga ; sur ordinateur, directement sur le canal du message.
 
+**Sur Mac, vous pouvez répondre depuis la notification** d’un message, sans ouvrir Alpaga : passez sur la notification, cliquez « Répondre » (dans « Options », selon votre réglage), tapez votre texte, puis « Envoyer ». La réponse part dans le canal, ou dans le fil du message. Si elle ne peut pas partir, une notification « Réponse non envoyée » vous rend votre texte.
+
 **Sur Mac**, le centre de notifications range les notifications d’Alpaga par canal et par conversation. Celles d’un canal en partent quand vous l’avez lu, dans Alpaga ou ailleurs (Tchap, téléphone), et toutes à la déconnexion.
 
 **Quand vous fermez la fenêtre**, Alpaga reste ouvert pour vous prévenir :
