@@ -6,6 +6,7 @@ mod app_group;
 mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
+mod autostart;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
@@ -626,12 +627,13 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     });
     // Bureau : créée cachée. Le greffon lui rend sa taille et sa place pendant
     // `build` (#777, `window_state.rs`) ; elle s'affiche ensuite, sans passer
-    // d'abord par le centre de l'écran.
+    // d'abord par le centre de l'écran. Ouvert à l'ouverture de session (#778),
+    // Alpaga reste caché dans la barre des menus.
     #[cfg(desktop)]
     let builder = builder.visible(false);
     let _window = builder.build()?;
     #[cfg(desktop)]
-    {
+    if !autostart::at_login() {
         _window.show()?;
         let _ = _window.set_focus();
     }
@@ -744,6 +746,8 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updates::Pending::default());
         // La fenêtre rouvre à sa taille et à sa place (#777).
         builder = builder.plugin(window_state::plugin());
+        // Ouvrir Alpaga à l'ouverture de session, au choix (#778).
+        builder = builder.plugin(autostart::plugin());
     }
     // Mac : la barre des menus en français, et ses raccourcis (#636).
     #[cfg(target_os = "macos")]
@@ -927,6 +931,8 @@ pub fn run() {
             navigation::open_link,
             updates::update_check,
             updates::update_install,
+            autostart::autostart_enabled,
+            autostart::set_autostart,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
             matrix::drafts::draft_load,
