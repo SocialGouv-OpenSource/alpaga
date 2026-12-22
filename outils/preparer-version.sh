@@ -48,6 +48,12 @@ fi
 racine=$(git rev-parse --show-toplevel)
 git -C "$racine" fetch -q origin main --tags
 dernier=$(git -C "$racine" tag -l 'v*' --sort=-v:refname | head -1)
+# Dans la CI, le commit publié doit être celui que publier.yml a vérifié ($GITHUB_SHA) : si une
+# PR a été fusionnée entre-temps, main a bougé, et rien n'est publié.
+if [ "$fin" = tag ] && [ "${GITHUB_ACTIONS:-}" = true ] && [ "$(git -C "$racine" rev-parse origin/main)" != "${GITHUB_SHA:-}" ]; then
+  echo "main a bougé depuis le lancement ($GITHUB_SHA → $(git -C "$racine" rev-parse origin/main)) : relancer publier.yml, qui vérifiera le nouveau commit." >&2
+  exit 1
+fi
 # Les numéros de main, que les fichiers portent et qui seront remplacés.
 ancienne=$(git -C "$racine" show origin/main:src-tauri/tauri.conf.json | jq -er .version)
 build0=$(git -C "$racine" show origin/main:src-tauri/tauri.ios.conf.json | jq -er .bundle.iOS.bundleVersion)
@@ -160,7 +166,12 @@ if [ "$fin" = tag ]; then
     gh api -X POST "repos/$DEPOT/git/trees" --input - -q .sha)
   commit=$(jq -n --arg m "Version $nouvelle" --arg t "$arbre" --arg p "$base" '{message: $m, tree: $t, parents: [$p]}' |
     gh api -X POST "repos/$DEPOT/git/commits" --input - -q .sha)
-  echo "Commit de version $commit (signé par GitHub : $(gh api "repos/$DEPOT/git/commits/$commit" -q .verification.verified))."
+  signe=$(gh api "repos/$DEPOT/git/commits/$commit" -q .verification.verified)
+  if [ "$signe" != true ]; then
+    echo "Le commit de version $commit n'est pas signé par GitHub (verified=$signe) : aucun tag posé." >&2
+    exit 1
+  fi
+  echo "Commit de version $commit, signé par GitHub."
   gh api -X POST "repos/$DEPOT/git/refs" -f "ref=refs/tags/$tag" -f "sha=$commit" -q .ref
   echo "Tag $tag posé sur $commit (main $base + numéros), hors de toute branche."
   gh workflow run build.yml -R "$DEPOT" --ref "$tag" -f plateforme=toutes

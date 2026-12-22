@@ -77,8 +77,10 @@ jobs:
             echo "### Chemins sensibles depuis $dernier"
             outils/chemins-sensibles.sh "$dernier" HEAD
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          if grep -q '^sensibles=oui$' "$GITHUB_OUTPUT" && [ "$SENSIBLES_ACCEPTES" != true ]; then
-            echo "::error::La version touche des chemins sensibles (résumé du lancement). Relire, puis relancer avec la case « Publier même si… » cochée."
+          # On ne continue que sur un « sensibles=non » explicite, ou case cochée : si la sortie du
+          # script change un jour, la publication s'arrête au lieu de passer.
+          if ! grep -qx 'sensibles=non' "$GITHUB_OUTPUT" && [ "$SENSIBLES_ACCEPTES" != true ]; then
+            echo "::error::La version touche des chemins sensibles, ou leur liste n'a pas pu être lue (résumé du lancement). Relire, puis relancer avec la case « Publier même si… » cochée."
             exit 1
           fi
 
