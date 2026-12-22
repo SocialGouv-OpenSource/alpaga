@@ -795,7 +795,7 @@ export function createDemoBackend(): Backend {
     // La démo ne contacte aucun site. `?apercus` dans l’adresse (essais, maquettes) : tout lien
     // écrit reçoit un aperçu inventé, comme si le moteur avait lu sa page (#939).
     linkPreview: async (url) =>
-      new URLSearchParams(location.search).has("apercus")
+      typeof location !== "undefined" && new URLSearchParams(location.search).has("apercus")
         ? { url, title: "Plan de migration vers Tchap", description: "Calendrier, étapes et questions fréquentes.", image: null }
         : null,
     mediaSrc: (eventId) => (eventId === "$s1" ? demoPlan() : (demoSent[eventId]?.url ?? null)),
@@ -909,7 +909,8 @@ export function createDemoBackend(): Backend {
         if (!threadRoot) emitPins(roomId);
         // `?ecrit=N` dans l’adresse (essais, maquettes) : N collègues écrivent dans le canal
         // « général », pour voir la ligne « … écrit… » sous sa zone de saisie (#605, #939).
-        const writers = Number(new URLSearchParams(location.search).get("ecrit"));
+        const writers =
+          typeof location !== "undefined" ? Number(new URLSearchParams(location.search).get("ecrit")) : 0;
         if (writers > 0 && roomId === "general" && !threadRoot)
           handlers?.typing({ roomId, names: ["kb", "sm", "tg", "ml"].slice(0, writers).map((who) => PEOPLE[who]) });
         // Les fils du canal sont « chargés » aussi : mentions et recherche les voient.
