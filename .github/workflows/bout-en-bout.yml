@@ -8,8 +8,9 @@
 #
 # Mise à jour (#910) : le moteur de la version précédente écrit un profil contre ce Synapse
 # (session, base locale chiffrée, messages chiffrés, brouillon), puis celui de la version
-# candidate le rouvre comme l'app à son lancement. La version précédente est le plus grand tag
-# par numéro, hors celui qui lance le job ; à la demande, « precedente » en choisit une autre.
+# candidate le rouvre comme l'app à son lancement. La version précédente est, sur un tag, la
+# plus grande version avant lui ; sinon la dernière. À la demande, « precedente » en choisit
+# une autre.
 name: Bout en bout
 
 on:
@@ -71,10 +72,18 @@ jobs:
         run: |
           ref=$DEMANDEE
           if [ -z "$ref" ]; then
-            courant=""
-            if [ "$GITHUB_REF_TYPE" = tag ]; then courant=$GITHUB_REF_NAME; fi
-            ref=$(git ls-remote --tags --refs origin 'v[0-9]*' | sed 's#.*refs/tags/##' |
-              grep -vxF "$courant" | sort -V | tail -n 1)
+            # Les versions publiées, des numéros X.Y.Z seulement, par ordre de numéro.
+            versions=$(git ls-remote --tags --refs origin 'v[0-9]*' | sed 's#.*refs/tags/##' |
+              grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              # Sur un tag : la plus grande version avant lui, même s'il en existe de plus
+              # récentes. Le job d'un ancien tag, relancé, ne lit pas un profil écrit par une
+              # version sortie après lui.
+              ref=$(printf '%s\n%s\n' "$versions" "$GITHUB_REF_NAME" | sort -uV |
+                awk -v courant="$GITHUB_REF_NAME" '$0 == courant { print avant; exit } { avant = $0 }')
+            else
+              ref=$(printf '%s\n' "$versions" | tail -n 1)
+            fi
           fi
           [ -n "$ref" ] || { echo "Aucune version précédente trouvée." >&2; exit 1; }
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
