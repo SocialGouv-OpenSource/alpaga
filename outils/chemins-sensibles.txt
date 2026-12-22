@@ -74,5 +74,5 @@ outils/preparer-mise-a-jour.sh
 outils/assembler-latest-json.sh
 .github/workflows/version.yml
 .github/workflows/publier.yml
-outils/preparer-version.sh ~ git/refs|git/commits|verified|GITHUB_SHA|GITHUB_ACTIONS|workflow run
+outils/preparer-version.sh
 .github/workflows/build.yml ~ sign|secrets\.|latest\.json|gh release|prerelease|notar
