@@ -6,6 +6,7 @@ import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
 import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
 import {
+  announce,
   byName,
   byRecency,
   hasDraft,
@@ -40,7 +41,7 @@ import {
   unreadThreadCount,
   useStore,
 } from "../lib/store";
-import type { Channel, Section, Team } from "../lib/types";
+import type { Channel, Placement, Section, Team } from "../lib/types";
 import { mentionCount } from "../lib/unread";
 import {
   IconArrowDown,
@@ -463,6 +464,41 @@ export function buildSections(
   ].filter((section) => section.items.length > 0 || section.add || section.custom);
 }
 
+/** Place d’un canal : Favoris, une section personnelle, Basse priorité, ou aucune (`none`). */
+export function placementOf(c: Channel, sections: Section[]): Placement {
+  return c.favourite
+    ? "fav"
+    : c.section && sections.some((x) => x.id === c.section)
+      ? c.section
+      : c.lowPriority
+        ? "low"
+        : "none";
+}
+
+/** Type des données d’un canal glissé (#743) : rien d’autre, ni fichier ni texte, ne se dépose. */
+const DRAG_TYPE = "application/x-alpaga-canal";
+
+/**
+ * Où va un canal glissé sur une section (#743), ou `null` si elle ne le prend pas : ni
+ * Invitations ni Non lus, Canaux sans les messages directs, Messages directs sans les canaux,
+ * et pas la section où il est déjà. Mêmes choix que le menu « Ranger dans ».
+ */
+export function dropPlacement(
+  section: Pick<SidebarSection, "id" | "custom">,
+  c: Channel,
+  sections: Section[],
+): Placement | null {
+  if (c.invited) return null;
+  const target = section.custom
+    ? section.id
+    : section.id === "fav" || section.id === "low"
+      ? section.id
+      : section.id === (isDirect(c) ? "dms" : "channels")
+        ? "none"
+        : null;
+  return target && target !== placementOf(c, sections) ? target : null;
+}
+
 /**
  * Canal précédent ou suivant de la liste affichée (#648), comme ⌥↑ / ⌥↓ dans Mattermost ;
  * `unreadOnly` : le non-lu précédent ou suivant (⌥⇧). Mêmes lignes qu’à l’écran : une
@@ -512,6 +548,9 @@ interface RowProps {
   active: boolean;
   menuOpen: boolean;
   onMenu: (menu: RowMenu) => void;
+  /** Glisser la rangée vers une section (#743) : son début (le canal), puis sa fin (`null`). */
+  onDrag: (c: Channel | null) => void;
+  dragging: boolean;
 }
 
 /** Le focus est perdu : sur la page, ou nulle part. */
@@ -524,7 +563,7 @@ const focusLost = () => !document.activeElement || document.activeElement === do
  */
 let refocusRow: { id: string; until: number } | null = null;
 
-function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
+function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps) {
   const external = useStore((s) => isExternal(s, c));
   // Brouillon (#652) : un crayon, sauf sur le canal ouvert, où il se voit dans la zone de saisie.
   const draft = useStore((s) => !active && hasDraft(s, c.id));
@@ -557,7 +596,7 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
   const menuAt = (x: number, y: number, toggle = false) => onMenu({ channelId: c.id, x, y, toggle });
   return (
     <div
-      className={`srow-wrap${menuOpen ? " menu-open" : ""}`}
+      className={`srow-wrap${menuOpen ? " menu-open" : ""}${dragging ? " dragging" : ""}`}
       role="listitem"
       onContextMenu={(e) => {
         if (c.invited) return;
@@ -574,6 +613,15 @@ function ChannelRow({ c, active, menuOpen, onMenu }: RowProps) {
         aria-current={active ? "page" : undefined}
         aria-label={channelRowLabel(c, external, draft)}
         onClick={() => openChannel(c.id, true)}
+        // Glisser vers une section (#743), comme dans Mattermost. Au clavier : « Ranger dans »,
+        // dans le menu « … » de la rangée.
+        draggable={!c.invited}
+        onDragStart={(e) => {
+          e.dataTransfer.setData(DRAG_TYPE, c.id);
+          e.dataTransfer.effectAllowed = "move";
+          onDrag(c);
+        }}
+        onDragEnd={() => onDrag(null)}
         title={c.topic || c.name}
       >
         <ChannelIcon channel={c} />
@@ -715,13 +763,7 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
   }, [onClose, opener, menu.channelId]);
 
   if (!c) return null;
-  const current = c.favourite
-    ? "fav"
-    : c.section && sections.some((x) => x.id === c.section)
-      ? c.section
-      : c.lowPriority
-        ? "low"
-        : "none";
+  const current = placementOf(c, sections);
   const home = isDirect(c) ? "Messages directs" : "Canaux";
   const names = new Map(sections.map((x) => [x.id, x.name]));
   // Dans l’ordre de la barre : Favoris, puis sections et Canaux (ou Messages directs), puis Basse priorité.
@@ -1044,6 +1086,16 @@ export function Sidebar() {
   const customSections = useStore((st) => st.sections);
   const sectionOrder = useStore(sectionOrderOf);
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
+  // Canal glissé (#743), et section qu’il survole.
+  const [dragged, setDragged] = useState<Channel | null>(null);
+  const [dropOver, setDropOver] = useState<string | null>(null);
+  const onDrag = useMemo(
+    () => (c: Channel | null) => {
+      setDragged(c);
+      setDropOver(null);
+    },
+    [],
+  );
   const closeRowMenu = useMemo(() => () => setRowMenu(null), []);
   const openRowMenu = useMemo(
     () => (menu: RowMenu) => setRowMenu((cur) => (menu.toggle && cur?.channelId === menu.channelId ? null : menu)),
@@ -1167,8 +1219,34 @@ export function Sidebar() {
           const items = open
             ? section.items
             : section.items.filter((c) => c.id === s.channelId || c.unread || c.mentions || c.invited);
+          // La section prend-elle le canal glissé ? Seulement s’il vient de cette liste.
+          const accepts = (e: React.DragEvent) =>
+            !!dragged && e.dataTransfer.types.includes(DRAG_TYPE) && !!dropPlacement(section, dragged, customSections);
           return (
-            <div className="section" key={section.id}>
+            <div
+              className={`section${dropOver === section.id ? " drop-over" : ""}`}
+              key={section.id}
+              onDragOver={(e) => {
+                if (!accepts(e)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                setDropOver(section.id);
+              }}
+              onDragLeave={(e) => {
+                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                setDropOver((cur) => (cur === section.id ? null : cur));
+              }}
+              onDrop={(e) => {
+                const c = channels.find((x) => x.id === e.dataTransfer.getData(DRAG_TYPE));
+                const target = c && dropPlacement(section, c, customSections);
+                setDragged(null);
+                setDropOver(null);
+                if (!c || !target) return;
+                e.preventDefault();
+                void placeChannel(c.id, target);
+                announce(`${c.name} rangé dans ${section.label}`);
+              }}
+            >
               <div className="section-head">
                 <h3 className="section-h">
                   <button
@@ -1205,6 +1283,8 @@ export function Sidebar() {
                       active={s.view === "channel" && c.id === s.channelId}
                       menuOpen={rowMenu?.channelId === c.id}
                       onMenu={openRowMenu}
+                      onDrag={onDrag}
+                      dragging={dragged?.id === c.id}
                     />
                   ))}
                 </div>
@@ -1212,7 +1292,7 @@ export function Sidebar() {
               {open && section.items.length === 0 && (
                 <div className="side-empty">
                   {section.custom
-                    ? "Section vide : rangez-y un canal avec son bouton « … »."
+                    ? "Section vide : glissez-y un canal, ou rangez-le avec son bouton « … »."
                     : !s.channels.length
                       ? "Chargement des salons…"
                       : section.add === "message"

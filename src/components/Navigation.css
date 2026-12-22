@@ -295,6 +295,16 @@
 .section {
   margin-top: 16px;
 }
+/* Glisser un canal sur une section (#743) : la section visée s’encadre, la rangée glissée pâlit. */
+.section.drop-over {
+  border-radius: 8px;
+  background: var(--side-hover);
+  outline: 2px dashed var(--focus);
+  outline-offset: -2px;
+}
+.srow-wrap.dragging {
+  opacity: 0.5;
+}
 .section-head {
   display: flex;
   align-items: center;
