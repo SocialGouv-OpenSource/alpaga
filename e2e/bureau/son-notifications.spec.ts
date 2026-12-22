@@ -192,11 +192,14 @@ test("« Écouter » joue le son réglé, à son volume, un à la fois", async (
     page.evaluate(() => (window as unknown as { lecteurs: HTMLMediaElement[] }).lecteurs.map((l) => !l.paused));
   await ecouter.click();
   await expect.poll(enCours).toEqual([false, false, false, true]);
-  // Deux clics rapprochés : la lecture arrêtée par la suivante avant d'avoir commencé n'est
-  // pas une erreur, rien n'est annoncé.
-  await ecouter.dblclick();
+  // Deux clics dans la même tâche : la première lecture est arrêtée par la seconde avant d'avoir
+  // commencé, quelle que soit la charge de la machine. Ce n'est pas une erreur, rien n'est annoncé.
+  await ecouter.evaluate((bouton: HTMLButtonElement) => {
+    bouton.click();
+    bouton.click();
+  });
   await expect.poll(async () => (await lectures(page)).length).toBe(6);
-  await expect.poll(async () => (await lectures(page)).slice(4).map((l) => l.issue ?? "")).not.toContain("");
+  await expect.poll(async () => (await lectures(page)).slice(4).map((l) => l.issue)).toEqual(["interrompue", "jouée"]);
   await page.evaluate(() => new Promise((fini) => requestAnimationFrame(() => requestAnimationFrame(fini))));
   await expect(son.getByRole("alert")).toHaveCount(0);
 });
