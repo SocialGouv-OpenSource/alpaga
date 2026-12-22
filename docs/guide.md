@@ -84,13 +84,14 @@ Sur l’écran de connexion, « Mode démo » ouvre Alpaga avec des données fic
 - **À gauche, les équipes.** Ce sont les espaces de Tchap. Le menu de la Suite numérique est aussi dans cette barre.
 - **Puis la liste des canaux de l’équipe.** Elle est rangée en sections :
   - Invitations ;
+  - Non lus, mentions en premier ;
   - Favoris ;
-  - Canaux ;
+  - Canaux, le canal Général en premier ;
   - Messages directs ;
   - vos propres sections ;
   - Basse priorité.
 
-  Ces sections sont les mêmes que dans Tchap. Les messages directs restent visibles quelle que soit l’équipe ouverte.
+  Ces sections sont les mêmes que dans Tchap. Les messages directs restent visibles quelle que soit l’équipe ouverte. Pour laisser chaque canal non lu dans sa section, décochez « Regrouper les non-lus en tête », dans les Préférences. Le bouton « … » d’une section choisit son tri, comme dans Mattermost : par nom, ou par activité récente. Par défaut, les messages directs sont triés par activité, et les autres sections par nom. Ce choix reste sur l’appareil.
 - **Au centre, la conversation** du canal ouvert.
 - **À droite**, quand vous en ouvrez un, le fil de discussion d’un message. Faites glisser le bord gauche de ce panneau pour l’élargir ou le rétrécir ; un double clic lui rend sa largeur de départ. Sans glisser, les boutons « Élargir le panneau » et « Rétrécir le panneau », en haut du panneau, la changent d’un clic. Au clavier, Tab atteint ce bord, et les flèches ← et → en changent la largeur. Alpaga retient la largeur choisie.
 
@@ -113,6 +114,12 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 - **Envoyer.** Entrée envoie le message. Maj + Entrée passe à la ligne.
 - **Répondre au dernier message.** Dans la zone de saisie vide d’un canal, Maj ↑ ouvre le fil de son dernier message, prêt pour votre réponse, comme dans Mattermost.
 - **Reprendre un message commencé.** Ce que vous tapez reste dans la zone de saisie de son canal ou de son fil, même si vous quittez Alpaga ou si le téléphone l’arrête. Il en part quand vous l’envoyez, et la déconnexion l’efface.
+- **Commandes.** Tapez « / » au début d’un message : la liste des commandes s’ouvre, chacune avec son aide, comme dans Mattermost. Les lettres suivantes la filtrent ; Entrée ou Tab insère la commande choisie.
+  - `/me action` écrit une action à la troisième personne ; `/shrug message` ajoute ¯\\\_(ツ)\_/¯ à la fin.
+  - `/msg @personne message` ouvre la conversation directe avec la personne et y envoie le message ; `/invite @personne` l’invite dans le canal. Tapez « @ » et choisissez la personne dans la liste.
+  - `/join canal` rejoint un canal de l’équipe, par son nom ou son adresse ; `/leave` quitte le canal, après confirmation.
+  - `/mute` coupe ou rétablit les notifications du canal ; `/header description` change sa description ; `/dnd` active ou arrête « Ne pas déranger ».
+  - Une commande inconnue ne part pas : Alpaga le dit, et le texte reste dans la zone de saisie. Pour envoyer un texte qui commence par « / », commencez-le par « // ».
 - **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code. Sur le téléphone, touchez « Aa » : la mise en forme s’ouvre sous la barre, et reste ouverte jusqu’à ce que vous la refermiez.
 - **Mentionner quelqu’un.** Tapez « @ » et choisissez une personne du canal dans la liste : elle est prévenue. Les modérateurs peuvent prévenir tout le canal avec « @room ». Quand un message vous cite, il est mis en avant.
 - **Ajouter un emoji.**
@@ -216,6 +223,7 @@ Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre com
 - **Thème.** Dans le menu de votre compte, « Apparence » propose le thème Système (celui de votre ordinateur), Clair ou Sombre.
 - **Taille du texte.** Ctrl + et Ctrl − agrandissent ou réduisent l’interface, et Ctrl 0 la remet à sa taille. Sur Mac, ce sont ⌘ =, ⌘ − et ⌘ 0, aussi dans le menu Présentation.
 - **Les menus du Mac.** La barre des menus d’Alpaga est en français : « Réglages… » (⌘ ,) ouvre « Apparence », Édition propose « Aller à… » (⌘ K) et « Rechercher dans le canal… » (⌘ F), Présentation la taille du texte et le plein écran, Fenêtre les fenêtres ouvertes, Aide l’accueil (« Découvrir Alpaga ») et le guide. Sous Windows et Linux, Ctrl , ouvre aussi « Apparence ».
+- **La fenêtre garde sa place.** Alpaga rouvre à la taille et à l’endroit où vous l’aviez laissé, agrandi ou en plein écran s’il l’était, même après une mise à jour ou un redémarrage de l’ordinateur. Si l’écran où il se trouvait est débranché, il s’ouvre sur l’écran principal.
 - **Petite fenêtre.** Dans une fenêtre étroite ou très agrandie, la liste des canaux se range dans un tiroir. Ouvrez-la avec le bouton ☰ en haut à gauche. Refermez-la avec Échap, ou d’un clic à côté.
 - **Clavier et lecteurs d’écran.** À la première pression sur Tab, des liens mènent directement à la zone de saisie ou à la liste des canaux. Les menus se parcourent avec les flèches, et Échap les referme. Sur ordinateur, depuis la zone de saisie, Maj + Tab va au dernier message. ↑ et ↓ passent d’un message à l’autre, Tab entre dans ses actions, et Échap revient à la zone de saisie.
 - **Tous les raccourcis.** ⌘ / (Ctrl / sous Windows et Linux), ou « Raccourcis clavier » dans le menu de votre compte, et sur Mac dans le menu Aide, en donne la liste.

@@ -374,6 +374,12 @@
 .md {
   overflow-wrap: anywhere;
 }
+/* Un à trois emojis seuls (#791) : en grand, comme dans Mattermost et Element.
+   En em, pour suivre la taille du texte choisie (⌘ + et ⌘ −). */
+.msg-jumbo {
+  font-size: 2em;
+  line-height: 1.25;
+}
 /* Mise en forme des messages (HTML reçu ou Markdown) : blocs sans marges
    propres, espacés entre eux. */
 .md :where(p, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, hr, details, .md-table) {

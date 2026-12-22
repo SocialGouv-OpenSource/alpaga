@@ -1,6 +1,6 @@
 [package]
 name = "alpaga"
-version = "0.4.12"
+version = "0.4.13"
 description = "Alpaga, client de bureau pour Tchap"
 license = "MIT"
 edition = "2024"
@@ -70,6 +70,9 @@ matrix-sdk = { version = "0.20", features = ["experimental-search"] }
 # avec la clé publique de tauri.conf.json, installe et redémarre. Décision
 # ALPAGA du 2026-12-20. Le redémarrage est dans Tauri : pas de tauri-plugin-process.
 tauri-plugin-updater = "2"
+# La fenêtre rouvre à sa taille et à sa place (#777) : greffon officiel de
+# Tauri, accord d'ALPAGA du 2026-12-21. Tout passe par window_state.rs.
+tauri-plugin-window-state = "2"
 
 # Windows : la bannière qui ouvre sa conversation au clic (#683, `toast.rs`). La
 # même version et les mêmes options que tauri-winrt-notification, qui l'apporte

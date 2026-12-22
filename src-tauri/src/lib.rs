@@ -30,6 +30,8 @@ mod toast;
 #[cfg(test)]
 mod typographie_tests;
 mod updates;
+#[cfg(desktop)]
+mod window_state;
 
 use std::{sync::Arc, time::Duration};
 
@@ -193,6 +195,17 @@ async fn poll_vote(
 #[tauri::command]
 async fn room_files(service: Service<'_>, room_id: String, more: bool) -> Result<model::RoomFiles, String> {
     service.inner().clone().room_files(room_id, more).await.map_err(fail)
+}
+
+/// « /me » (#742) : une action, à la troisième personne.
+#[tauri::command]
+async fn send_emote(
+    service: Service<'_>,
+    room_id: String,
+    thread_root: Option<String>,
+    body: String,
+) -> Result<(), String> {
+    service.inner().clone().send_emote(room_id, thread_root, body).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -572,7 +585,17 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             tracing::debug!("titre de la fenêtre inchangé : {e}");
         }
     });
-    builder.build()?;
+    // Bureau : créée cachée. Le greffon lui rend sa taille et sa place pendant
+    // `build` (#777, `window_state.rs`) ; elle s'affiche ensuite, sans passer
+    // d'abord par le centre de l'écran.
+    #[cfg(desktop)]
+    let builder = builder.visible(false);
+    let _window = builder.build()?;
+    #[cfg(desktop)]
+    {
+        _window.show()?;
+        let _ = _window.set_focus();
+    }
     Ok(())
 }
 
@@ -660,6 +683,8 @@ pub fn run() {
         // Mise à jour de l'app (#10), par le moteur seulement (`updates.rs`) :
         // aucune permission ne l'ouvre à l'interface.
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updates::Pending::default());
+        // La fenêtre rouvre à sa taille et à sa place (#777).
+        builder = builder.plugin(window_state::plugin());
     }
     // Mac : la barre des menus en français, et ses raccourcis (#636).
     #[cfg(target_os = "macos")]
@@ -676,6 +701,12 @@ pub fn run() {
             // journaux de l'app, connu seulement ici (#345, `logs.rs`).
             #[cfg(desktop)]
             logs::init(filter, app.path().app_log_dir().ok());
+            // Les installateurs des mises à jour précédentes, laissés dans le dossier temporaire (#747).
+            #[cfg(desktop)]
+            {
+                let name = app.package_info().name.clone();
+                std::thread::spawn(move || updates::clear_leftovers(&name));
+            }
             main_window(app.handle())?;
             let alerts = Arc::new(Alerts::new(app.handle().clone()));
             app.manage(alerts.clone());
@@ -724,6 +755,8 @@ pub fn run() {
                 && window.label() == "main"
             {
                 api.prevent_close();
+                #[cfg(desktop)]
+                window_state::save(window.app_handle());
                 let _ = window.hide();
                 window.state::<Arc<Alerts>>().closed_to_background();
                 advance_read_markers(window.app_handle());
@@ -762,6 +795,7 @@ pub fn run() {
             timeline_focus,
             timeline_paginate_forward,
             send_message,
+            send_emote,
             room_files,
             forward_message,
             poll_vote,
