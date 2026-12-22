@@ -11,6 +11,7 @@ mod autostart;
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
 mod browser;
+mod capture;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
