@@ -432,6 +432,12 @@ export const IconPin = ({ size }: P) => (
     <path d="M12 13v8" />
   </Icon>
 );
+/** Lire un son ou une vidéo (#779) : le triangle. */
+export const IconPlay = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M7 4.5v15l12-7.5z" />
+  </Icon>
+);
 /** Télécharger : une flèche vers un plateau. */
 export const IconDownload = ({ size }: P) => (
   <Icon size={size}>

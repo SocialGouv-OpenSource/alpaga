@@ -9,12 +9,16 @@
 //!
 //! ```text
 //! requête en erreur : GET /_matrix/client/v3/notifications : 500, réponse qui n'est pas du Matrix, 2 essais
-//! requête refusée : GET /_matrix/client/v3/rooms/{salon}/state/im.vector.room.access_rules/ : 404 NotFound « Event not found. », 1 essai
+//! requête refusée : GET /_matrix/client/v3/rooms/{salon}/event/{événement} : 404 NotFound « Event not found. », 1 essai
 //! ```
 //!
 //! Les identifiants (salons, événements, personnes, alias), et tout segment
 //! qui en a l'air, sont remplacés. Un refus (4xx) est une réponse ordinaire du
 //! serveur : il s'écrit en INFO. Le reste s'écrit en WARN.
+//!
+//! Un état de salon absent (404 à la lecture de `…/state/…`) n'est pas une
+//! erreur : le salon n'a pas cet événement, par exemple pas de règle d'accès
+//! Tchap (#735). Rien ne s'écrit pour lui.
 
 use std::fmt;
 
@@ -93,8 +97,21 @@ impl Visit for Message {
 }
 
 impl Request {
-    /// Le niveau et la ligne du journal, d'après l'erreur rendue par le SDK.
-    fn line(&self, error: &str) -> (Level, String) {
+    /// Un état de salon lu et absent : la réponse ordinaire du serveur pour
+    /// un salon qui n'a pas cet événement.
+    fn absent_state(&self, error: &str) -> bool {
+        self.status == Some(404)
+            && self.method.eq_ignore_ascii_case("GET")
+            && request_path(&self.uri).contains("/state/")
+            && error.contains("kind: NotFound")
+    }
+
+    /// Le niveau et la ligne du journal, d'après l'erreur rendue par le SDK ;
+    /// rien pour un état de salon absent.
+    fn line(&self, error: &str) -> Option<(Level, String)> {
+        if self.absent_state(error) {
+            return None;
+        }
         let refused = self.status.is_some_and(|status| (400..500).contains(&status));
         let status = self.status.map_or_else(|| "sans réponse".to_owned(), |status| status.to_string());
         let detail = if error.contains("NotJson") {
@@ -108,7 +125,7 @@ impl Request {
         let method = if self.method.is_empty() { "?" } else { &self.method };
         // Insécables devant « : », comme les textes de l'app (essai de typographie).
         let line = format!("{what}\u{a0}: {method} {}\u{a0}: {status}{detail}, {tries}", request_path(&self.uri));
-        (if refused { Level::INFO } else { Level::WARN }, line)
+        Some((if refused { Level::INFO } else { Level::WARN }, line))
     }
 }
 
@@ -218,7 +235,7 @@ where
             if level == Level::ERROR {
                 let mut message = Message::default();
                 event.record(&mut message);
-                line = Some(request.line(&message.0));
+                line = request.line(&message.0);
             } else {
                 request.retries += 1;
             }
@@ -335,6 +352,35 @@ mod tests {
                     .to_owned()
             )]
         );
+    }
+
+    #[test]
+    fn un_etat_de_salon_absent_ne_laisse_rien() {
+        let state =
+            "https://serveur.exemple/_matrix/client/v3/rooms/%21abc%3Aexemple/state/im.vector.room.access_rules/";
+        let written = lines(|| {
+            let span = request(state);
+            let _entered = span.enter();
+            span.record("status", 404_u16);
+            tracing::error!(
+                target: "matrix_sdk::http_client",
+                "Error while sending request: Api(Server(ClientApi(Error {{ status_code: 404, body: Standard {{ kind: NotFound, message: \"Event not found.\" }} }})))"
+            );
+        });
+        assert!(written.is_empty(), "{written:?}");
+
+        // Le même chemin, refusé pour une autre raison, s'écrit toujours.
+        let written = lines(|| {
+            let span = request(state);
+            let _entered = span.enter();
+            span.record("status", 403_u16);
+            tracing::error!(
+                target: "matrix_sdk::http_client",
+                "Error while sending request: Api(Server(ClientApi(Error {{ status_code: 403, body: Standard {{ kind: Forbidden, message: \"Refus.\" }} }})))"
+            );
+        });
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0].0, Level::INFO);
     }
 
     #[test]

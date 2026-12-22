@@ -4,6 +4,7 @@
 
 import type { Page } from "@playwright/test";
 import {
+  appuiLong,
   ciblesPetites,
   contrastesFaibles,
   enAttente,
@@ -136,8 +137,7 @@ test("actions d'un message, à l'appui long : fenêtre nommée, focus dedans, An
   await ouvrirGeneral(page);
   const message = page.locator(".msg[data-id]").last();
   // Le doigt se pose une fois le message immobile et sous lui (#446).
-  await message.hover({ position: { x: 30, y: 10 } });
-  await page.mouse.down();
+  await appuiLong(page, message, { x: 30, y: 10 });
   const feuille = page.getByRole("dialog", { name: "Actions du message" });
   await expect(feuille).toBeVisible();
   await page.mouse.up();

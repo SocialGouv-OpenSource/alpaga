@@ -207,6 +207,7 @@ mod desktop {
     use std::{
         path::Path,
         sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
     };
 
     use anyhow::Context;
@@ -215,11 +216,16 @@ mod desktop {
         Client, deserialized_responses::TimelineEvent, event_cache::SearchBackfillStrategy,
         search_index::SearchIndexStoreKind,
     };
+    use matrix_sdk_ui::sync_service::SyncService;
     use serde_json::Value;
     use sha2::{Digest, Sha256};
 
     use super::{Arc, IndexState, MAX_RESULTS, MatrixService, Result, SavedMessage};
     use crate::matrix::threads;
+
+    /// Entre la première synchronisation et la remontée de l'historique pour
+    /// l'index (#703) : la liste des salons et le canal ouvert d'abord.
+    const BACKFILL_AFTER: Duration = Duration::from_secs(30);
 
     /// L'index de la session est sur le disque : la remontée de l'historique
     /// le remplit. Sinon, il est en mémoire (#736) : voir [`index_store`].
@@ -283,8 +289,12 @@ mod desktop {
     /// La remontée de l'historique pour l'index : environ trois mois de chaque
     /// salon, en priorité la plus basse, une seconde entre deux salons. Pas
     /// dans les essais (`start`). La page en suit l'état (`IndexState`).
+    ///
+    /// Elle ne part qu'après la première synchronisation, puis `BACKFILL_AFTER`
+    /// (#703) : le démarrage passe d'abord. Avant, elle se lançait avec la
+    /// session, en même temps que la synchronisation et la liste des salons.
     #[cfg_attr(test, allow(dead_code))]
-    pub async fn backfill(service: Arc<MatrixService>, client: Client) {
+    pub async fn backfill(service: Arc<MatrixService>, client: Client, sync: Arc<SyncService>) {
         if !index_on_disk() {
             service.set_index_state(IndexState::Unavailable);
             return;
@@ -293,8 +303,13 @@ mod desktop {
             tracing::warn!("recherche : pas de cache d'événements, pas de remontée de l'historique");
             return;
         };
-        tracing::info!("recherche : remontée de l'historique commencée");
+        // L'index se complète : la page le dit dès maintenant.
         service.set_index_state(IndexState::Building);
+        if !crate::matrix::first_sync(&sync).await {
+            return;
+        }
+        tokio::time::sleep(BACKFILL_AFTER).await;
+        tracing::info!("recherche : remontée de l'historique commencée");
         event_cache.run_search_backfill(SearchBackfillStrategy::Foreground).await;
         service.set_index_state(IndexState::Ready);
         crate::matrix::startup::step("index de recherche à jour", "");

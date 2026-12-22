@@ -36,6 +36,12 @@ import type {
   VerificationUpdate,
 } from "./types";
 
+// Essai de démarrage (#816, #817) : l’app est lancée par la CI pour vérifier qu’elle s’ouvre.
+export const startupProbe = () => invoke<boolean>("startup_probe");
+/** La démo est affichée : le moteur écrit le résultat et ferme l’app. */
+export const startupProbeDone = (channels: number, messages: number) =>
+  invoke<void>("startup_probe_done", { channels, messages });
+
 // Mise à jour de l’app de bureau (#10) : hors du moteur commun, la démo n’en a pas.
 export const updateCheck = (testVersions: boolean) =>
   invoke<AvailableUpdate | null>("update_check", { testVersions });
@@ -60,6 +66,7 @@ export function createTauriBackend(): Backend {
       eventId.startsWith("$") ? `${convertFileSrc(eventId, "alpaga-media")}?apercu=${index}` : null,
     mediaScan: (eventId) => invoke<MediaVerdict>("media_scan", { eventId }),
     mediaImage: (eventId) => invoke<ArrayBuffer>("media_image", { eventId }),
+    mediaPlay: (eventId) => invoke<ArrayBuffer>("media_play", { eventId }),
     mediaSave: (eventId) => invoke<string>("media_save", { eventId }),
     mediaReveal: (eventId) => invoke<void>("media_reveal", { eventId }),
     uploadLimit: () => invoke<number>("media_upload_limit"),
@@ -84,6 +91,7 @@ export function createTauriBackend(): Backend {
     timelinePaginate: (roomId, threadRoot) => invoke<boolean>("timeline_paginate", { roomId, threadRoot }),
     timelineFocus: (roomId, eventId) => invoke("timeline_focus", { roomId, eventId }),
     timelinePaginateForward: (roomId) => invoke<boolean>("timeline_paginate_forward", { roomId }),
+    sendEmote: (roomId, threadRoot, body) => invoke("send_emote", { roomId, threadRoot, body }),
     sendMessage: (roomId, threadRoot, body, mentions, linkPreviews, replyTo) =>
       invoke("send_message", {
         roomId,
@@ -147,6 +155,9 @@ export function createTauriBackend(): Backend {
     notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
     pushers: () => invoke<PusherInfo[]>("pushers_list"),
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
+    notifyKeywords: () => invoke<string[]>("notify_keywords"),
+    addNotifyKeyword: (keyword) => invoke<string[]>("add_notify_keyword", { keyword }),
+    removeNotifyKeyword: (keyword) => invoke<string[]>("remove_notify_keyword", { keyword }),
     doNotDisturb: () => invoke<DoNotDisturb | null>("do_not_disturb"),
     setDoNotDisturb: (quiet) => invoke<DoNotDisturb | null>("set_do_not_disturb", { quiet }),
     testNotification: () => invoke("test_notification"),

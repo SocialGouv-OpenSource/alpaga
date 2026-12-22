@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { arrivedBelow, lastSeen, type Seen } from "../lib/arrived";
 import { captionOf } from "../lib/attachments";
+import { jumboEmoji } from "../lib/emoji";
 import {
   formatDay,
   formatRelative,
@@ -162,8 +163,12 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
           <RichBody body={m.body} html={m.html} after={after} />
         </div>
       );
-    default:
-      return <RichBody body={stripReplyFallback(m.body)} html={m.html} after={after} />;
+    default: {
+      const body = stripReplyFallback(m.body);
+      const rich = <RichBody body={body} html={m.html} after={after} />;
+      // Un à trois emojis seuls (#791) : en grand, comme dans Mattermost et Element.
+      return jumboEmoji(body) ? <div className="msg-jumbo">{rich}</div> : rich;
+    }
   }
 }
 
@@ -348,7 +353,6 @@ function MessageMenu({
               type="button"
               role="menuitem"
               className="menu-item"
-              aria-keyshortcuts="Alt+Click"
               title="Aussi ⌥ clic sur le message (Alt clic sous Windows et Linux)"
               onClick={pick(() => void markUnreadFrom(roomId, m))}
             >

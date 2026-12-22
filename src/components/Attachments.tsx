@@ -1,7 +1,8 @@
 // Pièces jointes des messages (#143) : l’image, ou la carte du fichier. Rien
 // n’est téléchargé avant le feu vert de l’antivirus de Tchap ; un fichier
 // refusé garde sa carte, en rouge, sans aperçu. L’image s’ouvre en grand et se
-// copie ; une pièce jointe saine s’enregistre dans Téléchargements (#144).
+// copie ; une pièce jointe saine s’enregistre dans Téléchargements (#144). Un son ou
+// une vidéo se lit dans la conversation (#779), depuis la mémoire de la page.
 import { useEffect, useRef, useState } from "react";
 import {
   attachmentName,
@@ -12,6 +13,8 @@ import {
   imageBox,
   imageMeta,
   knownVerdict,
+  PLAY_LIMIT,
+  playableType,
   scanAttachment,
 } from "../lib/attachments";
 import { useDialogFocus } from "../lib/focus";
@@ -19,6 +22,7 @@ import { formatDay, formatTime } from "../lib/format";
 import {
   closeModal,
   mediaImage,
+  mediaPlay,
   mediaScan,
   mediaSrc,
   notify,
@@ -44,6 +48,7 @@ import {
   IconDownload,
   IconFile,
   IconMinus,
+  IconPlay,
   IconPlus,
 } from "./icons";
 import { useViewerZoom, ZOOM_STEP } from "./viewerZoom";
@@ -140,7 +145,41 @@ export function MessageAttachment({ m, attachment }: { m: Message; attachment: A
       />
     );
   }
-  return <FileCard eventId={m.eventId} attachment={attachment} scan={scan} retry={retry} />;
+  const playable = m.kind === "audio" || m.kind === "video" ? m.kind : null;
+  return <FileCard eventId={m.eventId} attachment={attachment} scan={scan} retry={retry} playable={playable} />;
+}
+
+/**
+ * Son ou vidéo à lire dans la conversation (#779) : rien n’est téléchargé avant « Lire ».
+ * Le moteur rend le fichier déchiffré après l’antivirus ; la page en fait un Blob, en
+ * mémoire, jamais écrit en clair sur le disque, et le libère quand le message disparaît.
+ */
+type Playback =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "failed" }
+  /** Le système ne sait pas lire ce format (Ogg sur un ancien macOS…) : reste le téléchargement. */
+  | { kind: "unsupported" }
+  | { kind: "ready"; url: string };
+
+function usePlayback(eventId: string | null, mimetype: string | null) {
+  const [playback, setPlayback] = useState<Playback>({ kind: "idle" });
+  useEffect(() => {
+    if (playback.kind !== "ready") return;
+    return () => URL.revokeObjectURL(playback.url);
+  }, [playback]);
+  const play = async () => {
+    if (!eventId || playback.kind === "loading") return;
+    setPlayback({ kind: "loading" });
+    try {
+      const bytes = await mediaPlay(eventId);
+      setPlayback({ kind: "ready", url: URL.createObjectURL(new Blob([bytes], { type: playableType(mimetype) })) });
+    } catch {
+      setPlayback({ kind: "failed" });
+    }
+  };
+  const unsupported = () => setPlayback({ kind: "unsupported" });
+  return { playback, play, unsupported };
 }
 
 /** Copie l’image entière d’un message ; le toast dit si c’est fait. */
@@ -435,54 +474,136 @@ function FileCard({
   attachment,
   scan,
   retry,
+  playable = null,
 }: {
   eventId: string | null;
   attachment: Attachment;
   scan: Scan;
   retry: () => void;
+  /** Son ou vidéo, à lire dans la conversation (#779). */
+  playable?: "audio" | "video" | null;
 }) {
   const blocked = scan === "blocked";
   const download = useDownload(eventId);
+  const { playback, play, unsupported } = usePlayback(eventId, attachment.mimetype);
   const name = attachmentName(attachment.name);
   const type = fileType(name);
+  const canPlay =
+    !!playable &&
+    scan === "clean" &&
+    !!eventId &&
+    (attachment.size === null || attachment.size <= PLAY_LIMIT) &&
+    (playback.kind === "idle" || playback.kind === "loading");
+  // Le bouton « Écouter » part une fois le son prêt : le focus suit (RGAA 12.8), vers le
+  // lecteur, « Réessayer » ou « Télécharger ». Seulement après un clic de la personne.
+  const asked = useRef(false);
+  const player = useRef<HTMLMediaElement | null>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const downloadButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!asked.current) return;
+    if (playback.kind === "ready") player.current?.focus();
+    else if (playback.kind === "failed") retryButton.current?.focus();
+    else if (playback.kind === "unsupported") downloadButton.current?.focus();
+  }, [playback.kind]);
+  const start = () => {
+    asked.current = true;
+    void play();
+  };
   return (
-    <div className={`attachment${blocked ? " blocked" : ""}`}>
-      <span className="attachment-type" aria-hidden="true">
-        {blocked ? <IconAlert size={20} /> : type || <IconFile size={18} />}
-      </span>
-      <span className="attachment-text">
-        <span className="attachment-name" title={name}>
-          {name}
+    <>
+      <div className={`attachment${blocked ? " blocked" : ""}`}>
+        <span className="attachment-type" aria-hidden="true">
+          {blocked ? <IconAlert size={20} /> : type || <IconFile size={18} />}
         </span>
-        <span className="attachment-meta">
-          {scan === "scanning" ? (
-            <Scanning />
-          ) : scan === "error" ? (
-            <Failed retry={retry} />
-          ) : blocked ? (
-            "Bloqué par l’antivirus de Tchap"
-          ) : download.busy ? (
-            <Downloading />
-          ) : download.name && eventId ? (
-            <Downloaded eventId={eventId} />
-          ) : (
-            fileMeta(attachment)
-          )}
+        <span className="attachment-text">
+          <span className="attachment-name" title={name}>
+            {name}
+          </span>
+          <span className="attachment-meta">
+            {scan === "scanning" ? (
+              <Scanning />
+            ) : scan === "error" ? (
+              <Failed retry={retry} />
+            ) : blocked ? (
+              "Bloqué par l’antivirus de Tchap"
+            ) : playback.kind === "loading" ? (
+              <>
+                <span className="spinner spinner-xs" aria-hidden="true" />
+                Chargement…
+              </>
+            ) : playback.kind === "unsupported" ? (
+              "Format illisible ici : téléchargez le fichier"
+            ) : playback.kind === "failed" ? (
+              <>
+                Lecture impossible ·{" "}
+                <button ref={retryButton} type="button" className="btn-link" onClick={start}>
+                  Réessayer
+                </button>
+              </>
+            ) : download.busy ? (
+              <Downloading />
+            ) : download.name && eventId ? (
+              <Downloaded eventId={eventId} />
+            ) : (
+              fileMeta(attachment)
+            )}
+          </span>
         </span>
-      </span>
-      {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} />}
-      {scan === "clean" && !IS_MOBILE && (
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label={`Télécharger ${name}`}
-          title="Télécharger"
-          disabled={download.busy}
-          onClick={() => void download.save()}
-        >
-          <IconDownload />
-        </button>
-      )}
-    </div>
+        {canPlay && (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={`${playable === "video" ? "Regarder" : "Écouter"} ${name}`}
+            title={playable === "video" ? "Regarder" : "Écouter"}
+            // Pendant le chargement, le bouton garde le focus : aria-disabled, pas disabled.
+            aria-disabled={playback.kind === "loading" || undefined}
+            onClick={start}
+          >
+            <IconPlay />
+          </button>
+        )}
+        {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} />}
+        {scan === "clean" && !IS_MOBILE && (
+          <button
+            ref={downloadButton}
+            type="button"
+            className="icon-btn"
+            aria-label={`Télécharger ${name}`}
+            title="Télécharger"
+            disabled={download.busy}
+            onClick={() => void download.save()}
+          >
+            <IconDownload />
+          </button>
+        )}
+      </div>
+      {playback.kind === "ready" &&
+        (playable === "video" ? (
+          <video
+            ref={(el) => {
+              player.current = el;
+            }}
+            className="attachment-player video"
+            src={playback.url}
+            controls
+            autoPlay
+            aria-label={`Vidéo ${name}`}
+            onError={unsupported}
+          />
+        ) : (
+          <audio
+            ref={(el) => {
+              player.current = el;
+            }}
+            className="attachment-player"
+            src={playback.url}
+            controls
+            autoPlay
+            aria-label={`Son ${name}`}
+            onError={unsupported}
+          />
+        ))}
+    </>
   );
 }

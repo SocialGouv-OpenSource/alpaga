@@ -602,6 +602,8 @@ export interface Backend {
   mediaScan(eventId: string): Promise<MediaVerdict>;
   /** Image entière d’un message, après le feu vert de l’antivirus (copie). */
   mediaImage(eventId: string): Promise<ArrayBuffer>;
+  /** Son ou vidéo d’un message, après le feu vert de l’antivirus, à lire en mémoire (#779). */
+  mediaPlay(eventId: string): Promise<ArrayBuffer>;
   /** Enregistre la pièce jointe d’un message dans Téléchargements ; rend le nom du fichier écrit. */
   mediaSave(eventId: string): Promise<string>;
   /** Montre dans son dossier le fichier enregistré pour ce message. */
@@ -648,6 +650,8 @@ export interface Backend {
     /** Message cité (#603) : la réponse porte `m.in_reply_to`, comme dans Tchap. */
     replyTo?: string | null,
   ): Promise<void>;
+  /** « /me » (#742) : une action à la troisième personne (`m.emote`), en Markdown. */
+  sendEmote(roomId: string, threadRoot: string | null, body: string): Promise<void>;
   /** Aperçu d’un lien écrit dans la zone de saisie (#16) : la page lue par le moteur. */
   linkPreview(url: string): Promise<PagePreview | null>;
   toggleReaction(roomId: string, threadRoot: string | null, eventId: string, key: string): Promise<void>;
@@ -744,6 +748,13 @@ export interface Backend {
   /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */
   setDoNotDisturb(quiet: DoNotDisturb | null): Promise<DoNotDisturb | null>;
   setNotificationPrefs(prefs: NotificationPrefs): Promise<void>;
+  /**
+   * Mots-clés de notification du compte (#785), par ordre alphabétique : des règles du compte,
+   * les mêmes que dans Tchap. Ajouter et retirer rendent la liste à jour.
+   */
+  notifyKeywords(): Promise<string[]>;
+  addNotifyKeyword(keyword: string): Promise<string[]>;
+  removeNotifyKeyword(keyword: string): Promise<string[]>;
   testNotification(): Promise<void>;
   account(): Promise<Account>;
   /** Photo déjà recadrée ; rend sa nouvelle adresse `mxc://`. */

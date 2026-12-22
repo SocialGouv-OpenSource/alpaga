@@ -2,7 +2,7 @@
 // avant de l'ouvrir. Une feuille montre le site où il mène et son adresse complète :
 // au toucher, quand le texte du lien ne montre pas ce site ; à l'appui long, toujours.
 import type { Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { expect, immobile, ouvrirDemo, test } from "../outils";
 
 type Suivi = Window & { ouverts: string[] };
 
@@ -55,6 +55,8 @@ test("une adresse nue s'ouvre au toucher ; l'appui long montre sa feuille sans l
   await expect.poll(() => ouverts(page)).toEqual([VISIO]);
   await expect(feuille(page)).toBeHidden();
   // Appui long, comme au doigt, sur le début du lien : l'adresse passe à la ligne.
+  // Sa place se mesure une fois l'écran immobile (#727).
+  await immobile(page);
   const debut = await lien.evaluate((a) => {
     const r = a.getClientRects()[0];
     return { x: r.x + 8, y: r.y + r.height / 2 };
