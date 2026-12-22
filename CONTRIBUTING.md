@@ -33,6 +33,7 @@ Quand deux travaux se recoupent, le dire sur le ticket et se mettre d'accord ava
 
 - Une branche courte depuis `main`, et une PR par ticket, fusionnée en quelques heures plutôt qu'en quelques jours. Un gros ticket se découpe en plusieurs PR.
 - La vérification « npm run verifier » doit être verte. La fusion passe par la file de fusion : `gh pr merge N --squash --auto`. La file refait les vérifications complètes (WebKit, Windows, Mac) sur le `main` à jour. Si elle sort la PR après un échec, il faut l'y remettre.
+- Pour trouver le fichier à toucher et l'essai à lancer : `docs/carte-du-code.md`. Une PR qui renomme un fichier ou un essai y corrige sa ligne.
 - La PR apporte ses essais. Si l'utilisateur voit le changement, elle ajoute aussi sa ligne dans `docs/guide.md` et dans `docs/recette.md`.
 - `CHANGELOG.md` et les numéros de version sont réservés aux versions.
 - Le README n'a qu'un rédacteur. Si une PR change ce qu'il doit dire, ajouter au corps du commit de fusion une ligne « Pour le README : … ».

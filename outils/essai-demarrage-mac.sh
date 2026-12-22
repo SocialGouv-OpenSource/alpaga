@@ -1,0 +1,93 @@
+#!/bin/bash
+# Essai de démarrage de l'app Mac, avant la publication (#816) : de la 0.4.7 à la 0.4.10, l'app
+# publiée ne s'ouvrait pas (binaire sans droit d'exécution, #756). Pour le .dmg (installation
+# depuis le site) puis pour l'archive .app.tar.gz (mise à jour automatique), l'app est copiée
+# comme le ferait l'agent, lancée par `open` (LaunchServices, comme un double clic), et doit
+# vivre et ouvrir une fenêtre. Puis elle est fermée.
+#
+# Usage : outils/essai-demarrage-mac.sh dossier-de-sortie Alpaga.dmg [Alpaga.app.tar.gz]
+# Sortie : journal de l'app et capture de l'écran, pour chaque forme.
+set -uo pipefail
+
+SORTIE=$(mkdir -p "$1" && cd "$1" && pwd)
+shift
+[ "$#" -ge 1 ] || { echo "il faut au moins un .dmg" >&2; exit 2; }
+
+# Les fenêtres à l'écran d'un processus : le nom du propriétaire et son pid se lisent sans le
+# droit d'enregistrer l'écran.
+FENETRES="$SORTIE/fenetres"
+cat > "$FENETRES.swift" <<'SWIFT'
+import CoreGraphics
+import Foundation
+let pid = Int(CommandLine.arguments[1])!
+let liste = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+let siennes = liste.filter { ($0[kCGWindowOwnerPID as String] as? Int) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
+print(siennes.count)
+SWIFT
+swiftc -O -o "$FENETRES" "$FENETRES.swift" || { echo "ÉCHEC : compilation de l'outil des fenêtres"; exit 1; }
+
+echec=0
+
+essayer() { # essayer <forme> <Alpaga.app copiée>
+  local forme=$1 app=$2 journal="$SORTIE/$1.log"
+  echo "=== $forme : $app"
+  local executable binaire
+  executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist") || { echo "ÉCHEC ($forme) : Info.plist illisible"; return 1; }
+  binaire="$app/Contents/MacOS/$executable"
+  ls -l "$binaire"
+  [ -x "$binaire" ] || { echo "ÉCHEC ($forme) : le binaire n'est pas exécutable (#756)"; return 1; }
+  lipo -info "$binaire"
+  codesign --verify --deep --strict "$app" || { echo "ÉCHEC ($forme) : signature invalide"; return 1; }
+
+  # -n : une nouvelle instance ; -W non : open rend la main, l'app vit seule.
+  open -n --env RUST_LOG=info --stdout "$journal" --stderr "$journal" "$app" || { echo "ÉCHEC ($forme) : open a refusé l'app"; return 1; }
+
+  local pid="" fenetres=0
+  for _ in $(seq 1 60); do
+    pid=$(pgrep -f "^$binaire" | head -1)
+    if [ -n "$pid" ]; then
+      fenetres=$("$FENETRES" "$pid" 2>/dev/null || echo 0)
+      [ "$fenetres" -gt 0 ] && break
+    fi
+    sleep 1
+  done
+  if [ -z "$pid" ]; then echo "ÉCHEC ($forme) : aucun processus"; tail -n 40 "$journal"; return 1; fi
+  if [ "$fenetres" -eq 0 ]; then echo "ÉCHEC ($forme) : aucune fenêtre en 60 s"; screencapture -x "$SORTIE/$forme-echec.png"; tail -n 40 "$journal"; kill "$pid"; return 1; fi
+  echo "Fenêtre ouverte (pid $pid, $fenetres fenêtre(s))."
+
+  # L'interface a le temps de se charger, puis l'app doit vivre encore.
+  sleep 10
+  screencapture -x "$SORTIE/$forme.png" || true
+  if ! kill -0 "$pid" 2>/dev/null; then echo "ÉCHEC ($forme) : l'app s'est arrêtée"; tail -n 40 "$journal"; return 1; fi
+  echo "L'app vit toujours après 10 s."
+  kill "$pid"
+  for _ in $(seq 1 10); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  kill -9 "$pid" 2>/dev/null || true
+  echo "OK ($forme)"
+}
+
+for paquet in "$@"; do
+  [ -f "$paquet" ] || { echo "ÉCHEC : fichier absent : $paquet"; echec=1; continue; }
+  copie=$(cd "$(mktemp -d)" && pwd -P)
+  case "$paquet" in
+    *.dmg)
+      forme=dmg
+      point=$(mktemp -d)
+      if ! hdiutil attach -nobrowse -readonly -mountpoint "$point" "$paquet" >/dev/null; then echo "ÉCHEC : le .dmg ne se monte pas"; echec=1; continue; fi
+      source=$(find "$point" -maxdepth 1 -name '*.app' | head -1)
+      # ditto garde les droits et les liens, comme le glisser-déposer du Finder.
+      [ -n "$source" ] && ditto "$source" "$copie/$(basename "$source")"
+      hdiutil detach "$point" >/dev/null || hdiutil detach -force "$point" >/dev/null
+      ;;
+    *.app.tar.gz)
+      forme=mise-a-jour
+      tar -xzf "$paquet" -C "$copie"
+      ;;
+    *) echo "ÉCHEC : forme inconnue : $paquet"; echec=1; continue ;;
+  esac
+  app=$(find "$copie" -maxdepth 1 -name '*.app' | head -1)
+  if [ -z "$app" ]; then echo "ÉCHEC ($forme) : aucune app dans $paquet"; echec=1; continue; fi
+  essayer "$forme" "$app" || echec=1
+done
+
+exit "$echec"

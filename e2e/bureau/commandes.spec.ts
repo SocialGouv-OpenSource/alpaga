@@ -31,10 +31,16 @@ test("« / » ouvre la liste des commandes, filtrée par la frappe ; Entrée en 
 
 test("une commande inconnue ne part pas : le texte reste, la raison s'affiche (#742)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
-  const avant = await page.getByRole("main").locator(".msg[data-id]").count();
+  // Le dernier message, noté une fois affiché : compter les messages aussitôt donnait
+  // parfois zéro dans WebKit (#855).
+  await expect(derniereLigne(page)).toBeVisible();
+  const id = (await derniereLigne(page).getAttribute("data-id")) ?? "";
+  expect(id).not.toBe("");
   await saisie(page).fill("/statut en réunion");
   await saisie(page).press("Enter");
   await expect(page.locator(".toast")).toContainText("Commande inconnue");
   await expect(saisie(page)).toHaveValue("/statut en réunion");
-  await expect(page.getByRole("main").locator(".msg[data-id]")).toHaveCount(avant);
+  // Rien n'est parti : ce message est toujours le dernier, et aucun ne dit « /statut ».
+  await expect(derniereLigne(page)).toHaveAttribute("data-id", id);
+  await expect(page.getByRole("main").locator(".msg").filter({ hasText: "/statut" })).toHaveCount(0);
 });
