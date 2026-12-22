@@ -804,8 +804,12 @@ export function createDemoBackend(): Backend {
     avatarSrc: (mxc) =>
       photos.get(mxc) ?? (mxc.startsWith("mxc://demo/") ? demoAvatar(mxc.slice("mxc://demo/".length)) : null),
     previewSrc: () => null,
-    // La démo ne contacte aucun site.
-    linkPreview: async () => null,
+    // La démo ne contacte aucun site. `?apercus` dans l’adresse (essais, maquettes) : tout lien
+    // écrit reçoit un aperçu inventé, comme si le moteur avait lu sa page (#939).
+    linkPreview: async (url) =>
+      typeof location !== "undefined" && new URLSearchParams(location.search).has("apercus")
+        ? { url, title: "Plan de migration vers Tchap", description: "Calendrier, étapes et questions fréquentes.", image: null }
+        : null,
     mediaSrc: (eventId) => (eventId === "$s1" ? demoPlan() : (demoSent[eventId]?.url ?? null)),
     mediaScan: (eventId) =>
       new Promise((resolve, reject) => {
@@ -915,6 +919,12 @@ export function createDemoBackend(): Backend {
       later(() => {
         emitTimeline(roomId, threadRoot);
         if (!threadRoot) emitPins(roomId);
+        // `?ecrit=N` dans l’adresse (essais, maquettes) : N collègues écrivent dans le canal
+        // « général », pour voir la ligne « … écrit… » sous sa zone de saisie (#605, #939).
+        const writers =
+          typeof location !== "undefined" ? Number(new URLSearchParams(location.search).get("ecrit")) : 0;
+        if (writers > 0 && roomId === "general" && !threadRoot)
+          handlers?.typing({ roomId, names: ["kb", "sm", "tg", "ml"].slice(0, writers).map((who) => PEOPLE[who]) });
         // Les fils du canal sont « chargés » aussi : mentions et recherche les voient.
         if (!threadRoot)
           (messages[roomId] ?? []).forEach((m) => m.eventId && replies[m.eventId] && emitTimeline(roomId, m.eventId));
@@ -977,7 +987,7 @@ export function createDemoBackend(): Backend {
         };
         window.setTimeout(step, 120);
       }),
-    sendMessage: async (roomId, threadRoot, body, mentions, _previews, replyTo) => {
+    sendMessage: async (roomId, threadRoot, body, mentions, previews, replyTo) => {
       // Réponse citée (#603) : le bloc de citation, comme le moteur le remplit (#602).
       const quoted = replyTo ? findMessage(roomId, replyTo) : undefined;
       const sent: Message = {
@@ -986,6 +996,10 @@ export function createDemoBackend(): Backend {
         html: mentions ? mentionHtml(body) : null,
         ts: Date.now(),
         highlighted: false,
+        // L’aperçu joint par la zone de saisie part avec le message, comme dans le moteur (#16).
+        ...(previews?.length && {
+          linkPreviews: previews.map(({ url, title, description }) => ({ url, title, description })),
+        }),
         ...(replyTo && {
           replyTo: quoted
             ? {
