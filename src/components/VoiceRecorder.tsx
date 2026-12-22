@@ -4,6 +4,7 @@
 // L'enregistrement reste dans la page jusqu'à l'envoi ; jeté, il n'est gardé nulle part.
 
 import { useEffect, useRef, useState } from "react";
+import { isTauri } from "../lib/links";
 import { allowMicrophone, announce, notify, sendVoice } from "../lib/store";
 import { IS_MOBILE } from "../mobile/platform";
 import { IconSend, IconTrash } from "./icons";
@@ -16,11 +17,16 @@ const WAVEFORM_POINTS = 100;
 const LEVEL_EVERY = 100;
 
 /**
- * Au bureau, quand la WebView sait enregistrer : le micro de WebKitGTK (Linux) n'est pas
- * activé par wry. Au téléphone, le micro attend ses réglages (iPhone, Android).
+ * Dans l'app, sur Mac seulement : le moteur n'accorde le micro que là (`capture.rs`). Sous
+ * Windows, WebView2 garderait l'accord dans son profil ; sous Linux, wry n'active pas le
+ * micro ; au téléphone, il attend ses réglages. Dans un navigateur (démo), c'est lui qui
+ * demande le micro : il suffit qu'il sache enregistrer.
  */
 export const canRecordVoice = () =>
-  !IS_MOBILE && typeof MediaRecorder !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function";
+  !IS_MOBILE &&
+  (!isTauri() || /Mac/.test(navigator.platform)) &&
+  typeof MediaRecorder !== "undefined" &&
+  typeof navigator.mediaDevices?.getUserMedia === "function";
 
 /** Le premier format que le navigateur sait enregistrer : Ogg Opus comme Element, sinon WebM, sinon MP4 (Mac). */
 function recordingType(): string {
