@@ -12,7 +12,7 @@ use ratatui::{
 
 use crate::{
     canaux::Canal,
-    etat::{Appli, ListeFils, Recherche, Session, Verification, Vue, Zone},
+    etat::{Aller, Appli, ListeFils, Recherche, Session, Verification, Vue, Zone},
     messages, sas,
     serveurs::SERVEURS,
 };
@@ -61,7 +61,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                     "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
                 }
                 Zone::Liste => {
-                    "↑ ↓ : canal   Entrée : ouvrir   f : fils   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
+                    "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   f : fils   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
                 }
                 // Un message choisi : ses réactions rapides (#929).
                 Zone::Canal if appli.brouillon.is_empty() && appli.message_choisi().is_some() => {
@@ -83,6 +83,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
 
     if let Some(etape) = &appli.verification {
         fenetre_verification(frame, etape);
+    } else if let (Some(aller), Session::Ready { .. }) = (&appli.aller, &appli.session) {
+        fenetre_aller(frame, appli, aller);
     } else if appli.saisir_cle && matches!(appli.session, Session::Ready { .. }) {
         let lignes = vec![
             Line::from("Tapez ou collez votre clé de récupération, puis appuyez sur Entrée."),
@@ -150,6 +152,38 @@ fn repliees(ligne: &Line, largeur: u16) -> u16 {
         }
     }
     u16::try_from(lignes).unwrap_or(u16::MAX)
+}
+
+/// « Aller à » (Ctrl+K, #950) : le nom tapé, puis dix canaux au plus autour
+/// du choisi, avec leur équipe.
+fn fenetre_aller(frame: &mut Frame, appli: &Appli, aller: &Aller) {
+    let mut lignes =
+        vec![Line::from(vec![Span::raw("› "), Span::raw(aller.texte.clone()), Span::raw("▏")]), Line::from("")];
+    let destinations = appli.destinations();
+    if destinations.is_empty() {
+        lignes.push(Line::from("Aucun canal ne porte ce nom.".dim()));
+    }
+    let debut = aller.choisi.saturating_sub(9);
+    for (i, canal) in destinations.iter().enumerate().skip(debut).take(10) {
+        let ou = if canal.direct() {
+            "message direct".to_owned()
+        } else {
+            canal
+                .team_ids
+                .first()
+                .and_then(|id| appli.salons.teams.iter().find(|e| &e.id == id))
+                .map_or_else(|| "autres canaux".to_owned(), |e| e.name.clone())
+        };
+        let nom = Span::raw(format!("{} {}", if i == aller.choisi { "›" } else { " " }, canal.name));
+        let nom = if canal.non_lu() { nom.bold() } else { nom };
+        let mut ligne = Line::from(vec![nom, Span::raw(format!("  {ou}")).dim()]);
+        if i == aller.choisi {
+            ligne = ligne.reversed();
+        }
+        lignes.push(ligne);
+    }
+    let consigne = Line::from(groupes(&["Entrée : ouvrir", "↑ ↓ : choisir", "Échap : fermer"]).dim());
+    fenetre(frame, "Aller à un canal", lignes, consigne);
 }
 
 /// La vérification de cette session depuis un autre appareil.

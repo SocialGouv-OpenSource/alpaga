@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use url::Url;
 
 use crate::{
-    canaux::{AUTRES, Canal, Place, Salons, Tenu},
+    canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     hote::Evenement,
     messages::{Message, Timeline},
     serveurs::SERVEURS,
@@ -161,6 +161,14 @@ pub enum Action {
     Fils,
 }
 
+/// « Aller à » (Ctrl+K, #950) : le nom tapé et le canal choisi parmi ceux
+/// qu'il désigne, dans toutes les équipes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Aller {
+    pub texte: String,
+    pub choisi: usize,
+}
+
 /// La vue « Fils » : les fils où l'on participe, non lus d'abord (#930).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListeFils {
@@ -288,6 +296,8 @@ pub struct Appli {
     pub recherche: Option<Recherche>,
     /// La vue « Fils », ouverte par « f » depuis la liste des canaux.
     pub fils: Option<ListeFils>,
+    /// « Aller à », ouvert par Ctrl+K.
+    pub aller: Option<Aller>,
     pub quitter: bool,
 }
 
@@ -318,6 +328,7 @@ impl Appli {
             cle: Cle::default(),
             recherche: None,
             fils: None,
+            aller: None,
             quitter: false,
         }
     }
@@ -406,6 +417,7 @@ impl Appli {
                         self.tenu = None;
                         self.recherche = None;
                         self.fils = None;
+                        self.aller = None;
                     }
                     self.session = session;
                 }
@@ -462,6 +474,14 @@ impl Appli {
         let ouverte = matches!(self.session, Session::Ready { .. });
         if matches!(self.session, Session::NeedsRecovery { .. }) || (ouverte && self.saisir_cle) {
             return self.touche_cle(cle, ctrl);
+        }
+        // Ctrl+K, de partout : aller à un canal par son nom (#950).
+        if ouverte && ctrl && cle.code == KeyCode::Char('k') {
+            self.aller = Some(Aller::default());
+            return None;
+        }
+        if ouverte && self.aller.is_some() {
+            return self.touche_aller(cle, ctrl);
         }
         // Une copie : les branches changent `self`.
         match self.session.clone() {
@@ -654,8 +674,67 @@ impl Appli {
         }
     }
 
-    /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil. La liste
-    /// passe à une équipe qui montre ce canal.
+    /// Les canaux et conversations que désigne le texte d'« Aller à », dans
+    /// toutes les équipes : ceux dont le nom commence par lui d'abord, puis les
+    /// plus récents. Sans texte, les plus récents.
+    pub fn destinations(&self) -> Vec<&Canal> {
+        let texte = self.aller.as_ref().map(|a| plier(a.texte.trim())).unwrap_or_default();
+        let mut canaux: Vec<(bool, &Canal)> = self
+            .salons
+            .channels
+            .iter()
+            .filter(|c| !c.invited)
+            .filter_map(|c| {
+                let nom = plier(&c.name);
+                let nom = nom.trim_start_matches('#').trim_start();
+                nom.contains(&texte).then_some((nom.starts_with(&texte), c))
+            })
+            .collect();
+        canaux.sort_by_key(|(debut, c)| (!debut, c.order));
+        canaux.into_iter().map(|(_, c)| c).collect()
+    }
+
+    /// « Aller à » : le nom se tape, ↑ ↓ choisissent, Entrée ouvre.
+    fn touche_aller(&mut self, cle: KeyEvent, ctrl: bool) -> Option<Action> {
+        let nombre = self.destinations().len();
+        let aller = self.aller.as_mut()?;
+        match cle.code {
+            KeyCode::Esc => {
+                self.aller = None;
+                None
+            }
+            KeyCode::Up => {
+                aller.choisi = aller.choisi.saturating_sub(1);
+                None
+            }
+            KeyCode::Down => {
+                if aller.choisi + 1 < nombre {
+                    aller.choisi += 1;
+                }
+                None
+            }
+            KeyCode::Backspace => {
+                aller.texte.pop();
+                aller.choisi = 0;
+                None
+            }
+            KeyCode::Char(c) if !ctrl => {
+                aller.texte.push(c);
+                aller.choisi = 0;
+                None
+            }
+            KeyCode::Enter => {
+                let choisi = aller.choisi;
+                let room_id = self.destinations().get(choisi)?.id.clone();
+                self.aller = None;
+                self.recherche = None;
+                self.fils = None;
+                self.ouvrir_resultat(Resultat { room_id, ..Default::default() })
+            }
+            _ => None,
+        }
+    }
+
     /// La vue « Fils » : ↑ ↓ choisissent, Entrée ouvre le fil dans son canal.
     fn touche_fils(&mut self, cle: KeyEvent) -> Option<Action> {
         let liste = self.fils.as_mut()?;
@@ -688,6 +767,8 @@ impl Appli {
         }
     }
 
+    /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil. La liste
+    /// passe à une équipe qui montre ce canal.
     fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
         if !self.canaux().iter().any(|c| c.id == resultat.room_id)
             && let Some(canal) = self.salons.channels.iter().find(|c| c.id == resultat.room_id)
@@ -885,6 +966,11 @@ impl Appli {
             || (matches!(self.session, Session::Ready { .. }) && self.saisir_cle)
         {
             self.cle.0.push_str(texte.trim());
+            return None;
+        }
+        if let (Session::Ready { .. }, Some(aller)) = (&self.session, self.aller.as_mut()) {
+            aller.texte.push_str(texte.trim());
+            aller.choisi = 0;
             return None;
         }
         if let (Session::Ready { .. }, Some(recherche)) = (&self.session, self.recherche.as_mut()) {
@@ -1245,6 +1331,61 @@ mod tests {
         assert_eq!(appli.recherche.as_ref().unwrap().texte, "budget");
         appli.touche(touche(KeyCode::Esc));
         assert_eq!(appli.recherche, None);
+    }
+
+    /// « Aller à » (Ctrl+K, #950) : de partout, le nom tapé sans casse ni
+    /// accents, ceux qui commencent par lui d'abord, puis le canal ouvert dans
+    /// son équipe. Ctrl+K ne s'écrit pas dans la saisie du canal.
+    #[test]
+    fn aller_a_un_canal() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = serde_json::json!({
+            "teams": [{"id": "!e1", "name": "Équipe 1"}, {"id": "!e2", "name": "Équipe 2"}],
+            "channels": [
+                {"id": "!a", "teamIds": ["!e1"], "name": "Alpha", "kind": "team", "order": 5},
+                {"id": "!b", "teamIds": ["!e2"], "name": "Palpitant", "kind": "team", "order": 1},
+                {"id": "!c", "teamIds": ["!e2"], "name": "gamma", "kind": "team", "order": 2},
+                {"id": "!i", "teamIds": ["!e2"], "name": "alpes", "kind": "team", "invited": true}
+            ],
+        });
+        appli.recevoir("rooms", &rooms.to_string());
+        appli.touche(touche(KeyCode::Enter));
+        for c in "brouillon".chars() {
+            appli.touche(touche(KeyCode::Char(c)));
+        }
+
+        let ctrl_k = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL);
+        assert_eq!(appli.touche(ctrl_k), None);
+        assert!(appli.aller.is_some());
+        assert_eq!(appli.brouillon, "brouillon");
+        let noms = |appli: &Appli| appli.destinations().iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+        assert_eq!(noms(&appli), ["Palpitant", "gamma", "Alpha"], "sans texte, les plus récents");
+        for c in "ÂLP".chars() {
+            appli.touche(touche(KeyCode::Char(c)));
+        }
+        assert_eq!(noms(&appli), ["Alpha", "Palpitant"], "le début du nom d'abord, sans les invitations");
+        appli.touche(touche(KeyCode::Down));
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.aller.as_ref().unwrap().choisi, 1, "pas au-delà du dernier");
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Ouvrir { room_id: "!b".into(), thread_root: None, fermer: vec![("!a".into(), None)] })
+        );
+        assert_eq!(appli.aller, None);
+        assert_eq!((appli.equipe.as_deref(), appli.canal.as_deref()), (Some("!e2"), Some("!b")));
+
+        // Échap referme sans rien ouvrir ; un collage va dans le nom.
+        appli.touche(ctrl_k);
+        appli.coller(" gam ");
+        assert_eq!(noms(&appli), ["gamma"]);
+        appli.touche(touche(KeyCode::Esc));
+        assert_eq!(appli.aller, None);
     }
 
     /// La vue « Fils » (#930) : « f », la liste du moteur, non lus d'abord,
