@@ -21,8 +21,16 @@ test("« Mes fils » au départ ; « Tous les fils » montre aussi les autres, e
   await expect(choix(page, "Mes fils")).toHaveAttribute("aria-pressed", "true");
   await expect(choix(page, "Tous les fils")).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByRole("main")).toContainText("Les fils où vous avez participé, dans tous vos canaux");
-  // Les trois fils où vous avez écrit, celui qui a de nouvelles réponses en tête.
-  await expect(fils(page)).toHaveText([/^#équipe-produit .*Nouvelles réponses/, /^#atlas-dev /, /^#front-end /]);
+  // Les trois fils où vous avez écrit, ceux qui ont de nouvelles réponses en tête, le plus
+  // récent d'abord. C'est la liste une fois « Mes fils » chargé : il arrive 700 ms après le
+  // lancement, et avant lui #atlas-dev n'a pas encore ses nouvelles réponses. L'essai lisait
+  // cette première liste, et ne passait que sur une machine rapide.
+  await expect(fils(page)).toHaveText([
+    /^#atlas-dev .*Nouvelles réponses/,
+    /^#équipe-produit .*Nouvelles réponses/,
+    /^#front-end /,
+  ]);
+  await expect(fils(page).nth(2)).not.toContainText("Nouvelles réponses");
 
   await choix(page, "Tous les fils").click();
   await expect(choix(page, "Tous les fils")).toHaveAttribute("aria-pressed", "true");
