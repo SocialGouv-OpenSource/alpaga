@@ -12,7 +12,7 @@ use ratatui::{
 
 use crate::{
     canaux::Canal,
-    etat::{Aller, Appli, ListeFils, ListeMentions, Recherche, Resultat, Session, Verification, Vue, Zone},
+    etat::{Aller, Appli, Direct, ListeFils, ListeMentions, Recherche, Resultat, Session, Verification, Vue, Zone},
     messages, sas,
     serveurs::SERVEURS,
 };
@@ -64,7 +64,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                     "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
                 }
                 Zone::Liste => {
-                    "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   m : mentions   f : fils   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
+                    "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   n : message direct   m : mentions   f : fils   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
                 }
                 // Un message choisi : ses réactions rapides (#929).
                 Zone::Canal if appli.brouillon.is_empty() && appli.message_choisi().is_some() => {
@@ -88,6 +88,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         fenetre_verification(frame, etape);
     } else if let (Some(aller), Session::Ready { .. }) = (&appli.aller, &appli.session) {
         fenetre_aller(frame, appli, aller);
+    } else if let (Some(direct), Session::Ready { .. }) = (&appli.direct, &appli.session) {
+        fenetre_direct(frame, direct);
     } else if appli.saisir_cle && matches!(appli.session, Session::Ready { .. }) {
         let lignes = vec![
             Line::from("Tapez ou collez votre clé de récupération, puis appuyez sur Entrée."),
@@ -187,6 +189,53 @@ fn fenetre_aller(frame: &mut Frame, appli: &Appli, aller: &Aller) {
     }
     let consigne = Line::from(groupes(&["Entrée : ouvrir", "↑ ↓ : choisir", "Échap : fermer"]).dim());
     fenetre(frame, "Aller à un canal", lignes, consigne);
+}
+
+/// Une nouvelle conversation directe (#934) : la personne cherchée, puis le
+/// premier message s'il n'y a pas encore de conversation avec elle.
+fn fenetre_direct(frame: &mut Frame, direct: &Direct) {
+    let mut lignes = Vec::new();
+    let consigne = if let Some(personne) = &direct.a {
+        lignes.push(Line::from(vec![Span::raw("À : "), Span::raw(personne.name.clone()).bold()]));
+        lignes.push(Line::from("Aucune conversation avec cette personne : votre premier message la crée.".dim()));
+        lignes.push(Line::from(""));
+        lignes.push(Line::from(vec![Span::raw("› "), Span::raw(direct.message.clone()), Span::raw("▏")]));
+        if direct.en_cours {
+            lignes.push(Line::from("Envoi…".dim()));
+        }
+        groupes(&["Entrée : envoyer", "Échap : choisir une autre personne"])
+    } else {
+        lignes.push(Line::from(vec![Span::raw("› "), Span::raw(direct.texte.clone()), Span::raw("▏")]));
+        lignes.push(Line::from(""));
+        let etat = if direct.en_cours {
+            Some("Recherche…")
+        } else if direct.cherche.is_none() {
+            Some("Tapez le nom ou l’adresse e-mail de la personne, puis Entrée.")
+        } else if direct.personnes.is_empty() {
+            Some("Personne trouvée. Essayez l’adresse e-mail.")
+        } else {
+            None
+        };
+        if let Some(etat) = etat {
+            lignes.push(Line::from(etat.dim()));
+        }
+        let debut = direct.choisi.saturating_sub(9);
+        for (i, personne) in direct.personnes.iter().enumerate().skip(debut).take(10) {
+            let choisie = i == direct.choisi;
+            let mut spans = vec![Span::raw(format!("{} {}", if choisie { "›" } else { " " }, personne.name))];
+            if personne.external {
+                spans.push(Span::raw("  externe").dim());
+            }
+            let ligne = Line::from(spans);
+            lignes.push(if choisie { ligne.reversed() } else { ligne });
+        }
+        groupes(&["Entrée : chercher, puis ouvrir", "↑ ↓ : choisir", "Échap : fermer"])
+    };
+    if let Some(erreur) = &direct.erreur {
+        lignes.push(Line::from(""));
+        lignes.push(Line::from(erreur.clone().red()));
+    }
+    fenetre(frame, "Nouvelle conversation directe", lignes, Line::from(consigne.dim()));
 }
 
 /// La vérification de cette session depuis un autre appareil.

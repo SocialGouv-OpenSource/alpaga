@@ -30,6 +30,11 @@ pub const FILS: &str = "participated-threads";
 /// réponse à [`Action::Mentions`] sous le même nom (#931).
 pub const MENTIONS: &str = "recent-mentions";
 
+/// L'événement de la TUI qui porte les réponses du moteur pour une
+/// conversation directe (#934) : personnes trouvées, conversation existante
+/// ou créée, erreur.
+pub const DIRECT: &str = "tui:direct";
+
 /// L'événement de la TUI elle-même qui porte les résultats d'une recherche.
 pub const RESULTATS: &str = "tui:recherche";
 
@@ -165,6 +170,54 @@ pub enum Action {
     Fils,
     /// Les messages qui vous mentionnent (#931).
     Mentions,
+    /// Cherche des personnes dans l'annuaire, pour une conversation directe (#934).
+    ChercherPersonnes(String),
+    /// La conversation directe avec cette personne, si elle existe.
+    TrouverDirect(String),
+    /// Le premier message à une personne : la conversation se crée avec lui.
+    DemarrerDirect {
+        user_id: String,
+        texte: String,
+    },
+}
+
+/// Une nouvelle conversation directe (#934), comme « Nouveau message » du
+/// bureau : chercher une personne, puis ouvrir la conversation qui existe, ou
+/// écrire le premier message, qui la crée.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Direct {
+    pub texte: String,
+    /// Le texte de la dernière recherche finie.
+    pub cherche: Option<String>,
+    pub personnes: Vec<Personne>,
+    pub choisi: usize,
+    /// Une demande au moteur est en cours.
+    pub en_cours: bool,
+    /// La personne choisie, sans conversation avec elle : le premier message s'écrit.
+    pub a: Option<Personne>,
+    pub message: String,
+    pub erreur: Option<String>,
+}
+
+/// Une personne de l'annuaire, comme le moteur la rend (`Person`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Personne {
+    /// Absent pour une adresse e-mail sans compte Tchap.
+    pub user_id: Option<String>,
+    pub name: String,
+    pub external: bool,
+}
+
+/// Une réponse du moteur pour [`Direct`], renvoyée par [`executer`].
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ReponseDirect {
+    texte: Option<String>,
+    personnes: Option<Vec<Personne>>,
+    user_id: Option<String>,
+    room_id: Option<String>,
+    erreur: Option<String>,
 }
 
 /// La vue « Mentions » (#931), comme le moteur la tient : les plus récentes
@@ -317,6 +370,8 @@ pub struct Appli {
     pub aller: Option<Aller>,
     /// La vue « Mentions », ouverte par « m » depuis la liste des canaux.
     pub mentions: Option<ListeMentions>,
+    /// Une nouvelle conversation directe, ouverte par « n ».
+    pub direct: Option<Direct>,
     pub quitter: bool,
 }
 
@@ -349,6 +404,7 @@ impl Appli {
             fils: None,
             aller: None,
             mentions: None,
+            direct: None,
             quitter: false,
         }
     }
@@ -364,6 +420,9 @@ impl Appli {
                     None
                 }
             };
+        }
+        if nom == DIRECT {
+            return self.reponse_direct(json);
         }
         if nom == MENTIONS {
             if let Some(liste) = self.mentions.as_mut() {
@@ -453,6 +512,7 @@ impl Appli {
                         self.fils = None;
                         self.aller = None;
                         self.mentions = None;
+                        self.direct = None;
                     }
                     self.session = session;
                 }
@@ -560,6 +620,7 @@ impl Appli {
             Session::Ready { .. } if self.recherche.is_some() => self.touche_recherche(cle, ctrl),
             Session::Ready { .. } if self.fils.is_some() => self.touche_fils(cle),
             Session::Ready { .. } if self.mentions.is_some() => self.touche_mentions(cle),
+            Session::Ready { .. } if self.direct.is_some() => self.touche_direct(cle, ctrl),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
@@ -574,6 +635,10 @@ impl Appli {
                 KeyCode::Char('m') => {
                     self.mentions = Some(ListeMentions::default());
                     Some(Action::Mentions)
+                }
+                KeyCode::Char('n') => {
+                    self.direct = Some(Direct::default());
+                    None
                 }
                 KeyCode::Char('v') if !verified => {
                     self.verification = Some(Verification::Requested);
@@ -772,9 +837,96 @@ impl Appli {
                 self.recherche = None;
                 self.fils = None;
                 self.mentions = None;
+                self.direct = None;
                 self.ouvrir_resultat(Resultat { room_id, ..Default::default() })
             }
             _ => None,
+        }
+    }
+
+    /// Une nouvelle conversation directe : le nom se tape, Entrée cherche,
+    /// puis ouvre la conversation avec la personne choisie ; sans
+    /// conversation, Entrée envoie le premier message, qui la crée.
+    fn touche_direct(&mut self, cle: KeyEvent, ctrl: bool) -> Option<Action> {
+        let direct = self.direct.as_mut()?;
+        if let Some(personne) = direct.a.clone() {
+            match cle.code {
+                KeyCode::Esc => {
+                    direct.a = None;
+                    direct.message.clear();
+                    direct.erreur = None;
+                }
+                KeyCode::Backspace => {
+                    direct.message.pop();
+                }
+                KeyCode::Char(c) if !ctrl => direct.message.push(c),
+                KeyCode::Enter if !direct.en_cours && !direct.message.trim().is_empty() => {
+                    direct.en_cours = true;
+                    direct.erreur = None;
+                    let texte = direct.message.trim().to_owned();
+                    return Some(Action::DemarrerDirect { user_id: personne.user_id?, texte });
+                }
+                _ => {}
+            }
+            return None;
+        }
+        match cle.code {
+            KeyCode::Esc => self.direct = None,
+            KeyCode::Up => direct.choisi = direct.choisi.saturating_sub(1),
+            KeyCode::Down => {
+                if direct.choisi + 1 < direct.personnes.len() {
+                    direct.choisi += 1;
+                }
+            }
+            KeyCode::Backspace => {
+                direct.texte.pop();
+            }
+            KeyCode::Char(c) if !ctrl => direct.texte.push(c),
+            KeyCode::Enter if !direct.en_cours => {
+                let texte = direct.texte.trim().to_owned();
+                direct.erreur = None;
+                if texte.chars().count() >= 2 && direct.cherche.as_deref() != Some(texte.as_str()) {
+                    direct.en_cours = true;
+                    return Some(Action::ChercherPersonnes(texte));
+                }
+                let user_id = direct.personnes.get(direct.choisi)?.user_id.clone()?;
+                direct.en_cours = true;
+                return Some(Action::TrouverDirect(user_id));
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Une réponse du moteur pour la conversation directe en cours.
+    fn reponse_direct(&mut self, json: &str) -> Option<Action> {
+        let direct = self.direct.as_mut()?;
+        let Ok(reponse) = serde_json::from_str::<ReponseDirect>(json) else {
+            tracing::warn!("réponse illisible pour la conversation directe");
+            return None;
+        };
+        direct.en_cours = false;
+        if let Some(erreur) = reponse.erreur {
+            direct.erreur = Some(erreur);
+            return None;
+        }
+        if let Some(personnes) = reponse.personnes {
+            // Une adresse e-mail sans compte Tchap ne s'ouvre pas ici.
+            direct.personnes = personnes.into_iter().filter(|p| p.user_id.is_some()).collect();
+            direct.cherche = reponse.texte;
+            direct.choisi = 0;
+            return None;
+        }
+        let user_id = reponse.user_id?;
+        match reponse.room_id {
+            Some(room_id) => {
+                self.direct = None;
+                self.ouvrir_resultat(Resultat { room_id, ..Default::default() })
+            }
+            None => {
+                direct.a = direct.personnes.iter().find(|p| p.user_id.as_deref() == Some(user_id.as_str())).cloned();
+                None
+            }
         }
     }
 
@@ -1037,6 +1189,13 @@ impl Appli {
             self.cle.0.push_str(texte.trim());
             return None;
         }
+        if let (Session::Ready { .. }, Some(direct)) = (&self.session, self.direct.as_mut()) {
+            match direct.a {
+                Some(_) => direct.message.push_str(texte),
+                None => direct.texte.push_str(texte.trim()),
+            }
+            return None;
+        }
         if let (Session::Ready { .. }, Some(aller)) = (&self.session, self.aller.as_mut()) {
             aller.texte.push_str(texte.trim());
             aller.choisi = 0;
@@ -1080,6 +1239,43 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             for action in actions {
                 executer(&service, retour, action);
             }
+        }
+        Action::ChercherPersonnes(texte) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let reponse = match service.search_people(texte.clone()).await {
+                    Ok(personnes) => serde_json::json!({ "texte": texte, "personnes": personnes }),
+                    Err(e) => {
+                        tracing::warn!("annuaire : {e:#}");
+                        serde_json::json!({ "erreur": "La recherche dans l’annuaire a échoué. Réessayez avec Entrée." })
+                    }
+                };
+                let _ = retour.send(Evenement { nom: DIRECT.to_owned(), json: reponse.to_string() });
+            });
+        }
+        Action::TrouverDirect(user_id) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let reponse = match service.direct_room(user_id.clone()).await {
+                    Ok(room_id) => serde_json::json!({ "userId": user_id, "roomId": room_id }),
+                    Err(e) => {
+                        tracing::warn!("conversation directe : {e:#}");
+                        serde_json::json!({ "erreur": "La conversation n’a pas pu être ouverte." })
+                    }
+                };
+                let _ = retour.send(Evenement { nom: DIRECT.to_owned(), json: reponse.to_string() });
+            });
+        }
+        Action::DemarrerDirect { user_id, texte } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let reponse = match service.start_direct(user_id.clone(), texte).await {
+                    Ok(room_id) => serde_json::json!({ "userId": user_id, "roomId": room_id }),
+                    // Les erreurs du moteur sont déjà en français (« C'est votre propre compte. »).
+                    Err(e) => serde_json::json!({ "erreur": format!("Envoi impossible : {e}") }),
+                };
+                let _ = retour.send(Evenement { nom: DIRECT.to_owned(), json: reponse.to_string() });
+            });
         }
         Action::Mentions => {
             let retour = retour.clone();
@@ -1414,6 +1610,79 @@ mod tests {
         assert_eq!(appli.recherche.as_ref().unwrap().texte, "budget");
         appli.touche(touche(KeyCode::Esc));
         assert_eq!(appli.recherche, None);
+    }
+
+    /// Une conversation directe (#934) : chercher, choisir, puis ouvrir celle
+    /// qui existe, ou écrire le premier message, qui la crée.
+    #[test]
+    fn conversation_directe() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = serde_json::json!({
+            "channels": [{"id": "!a", "teamIds": [], "name": "Camille", "kind": "dm"}],
+        });
+        appli.recevoir("rooms", &rooms.to_string());
+        let taper = |appli: &mut Appli, texte: &str| {
+            for c in texte.chars() {
+                appli.touche(touche(KeyCode::Char(c)));
+            }
+        };
+
+        appli.touche(touche(KeyCode::Char('n')));
+        taper(&mut appli, "Ca");
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::ChercherPersonnes("Ca".into())));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), None, "une demande à la fois");
+        let personnes = serde_json::json!({
+            "texte": "Ca",
+            "personnes": [
+                {"userId": "@camille:serveur", "name": "Camille", "external": false},
+                {"userId": null, "name": "adresse@exemple.fr", "email": "adresse@exemple.fr"},
+                {"userId": "@carole:externe", "name": "Carole", "external": true}
+            ]
+        });
+        assert_eq!(appli.recevoir(DIRECT, &personnes.to_string()), None);
+        assert_eq!(appli.direct.as_ref().unwrap().personnes.len(), 2, "sans l'adresse sans compte");
+
+        // Une conversation existe : elle s'ouvre.
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::TrouverDirect("@camille:serveur".into())));
+        let trouvee = serde_json::json!({"userId": "@camille:serveur", "roomId": "!a"});
+        assert_eq!(
+            appli.recevoir(DIRECT, &trouvee.to_string()),
+            Some(Action::Ouvrir { room_id: "!a".into(), thread_root: None, fermer: vec![] })
+        );
+        assert_eq!(appli.direct, None);
+
+        // Aucune : le premier message la crée ; une erreur se lit, puis on réessaie.
+        appli.zone = Zone::Liste;
+        appli.touche(touche(KeyCode::Char('n')));
+        appli.coller(" Ca ");
+        appli.touche(touche(KeyCode::Enter));
+        appli.recevoir(DIRECT, &personnes.to_string());
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::TrouverDirect("@carole:externe".into())));
+        appli.recevoir(DIRECT, &serde_json::json!({"userId": "@carole:externe", "roomId": null}).to_string());
+        assert_eq!(appli.direct.as_ref().unwrap().a.as_ref().map(|p| p.name.as_str()), Some("Carole"));
+        taper(&mut appli, "Bonjour");
+        let demarrer = Some(Action::DemarrerDirect { user_id: "@carole:externe".into(), texte: "Bonjour".into() });
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), demarrer);
+        appli.recevoir(DIRECT, r#"{"erreur": "Envoi impossible : réseau"}"#);
+        assert_eq!(appli.direct.as_ref().unwrap().erreur.as_deref(), Some("Envoi impossible : réseau"));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), demarrer);
+        assert_eq!(
+            appli.recevoir(DIRECT, &serde_json::json!({"userId": "@carole:externe", "roomId": "!nouveau"}).to_string()),
+            Some(Action::Ouvrir { room_id: "!nouveau".into(), thread_root: None, fermer: vec![("!a".into(), None)] })
+        );
+
+        // Échap revient au choix de la personne, puis referme.
+        appli.zone = Zone::Liste;
+        appli.touche(touche(KeyCode::Char('n')));
+        appli.touche(touche(KeyCode::Esc));
+        assert_eq!(appli.direct, None);
     }
 
     /// La vue « Mentions » (#931) : « m », la liste du moteur, puis le
