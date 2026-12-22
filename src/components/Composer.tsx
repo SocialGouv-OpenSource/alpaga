@@ -2,7 +2,18 @@
 // Barre de mise en forme à la Mattermost : le texte reste du Markdown, que le
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   correctedCodeBefore,
   emojiCodeBefore,
@@ -13,6 +24,7 @@ import {
   rememberEmoji,
   type Emoji,
 } from "../lib/emoji";
+import { commandOptions, commandQuery, commandText, type Command } from "../lib/commands";
 import { emoticonBefore } from "../lib/emoticones";
 import { focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
@@ -54,6 +66,7 @@ import {
   IconSend,
   IconSmile,
 } from "./icons";
+import { CommandSuggestions } from "./CommandSuggestions";
 import { EmojiSuggestions, useEmojiOptions } from "./EmojiSuggestions";
 import { MentionMirror } from "./MentionMirror";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
@@ -169,16 +182,23 @@ export function Composer({
   // lettres au moins, comme dans Mattermost. Une mention passe avant.
   const emojiToken = !token && focused && cursor >= 0 ? emojiQuery(value, cursor) : null;
   const { options: emojis, all: emojiList } = useEmojiOptions(emojiToken ? emojiToken.query : null);
-  /** Ce qui se tape depuis « @ » ou « : », avec sa liste. */
-  const typing = token ?? emojiToken;
+  // Commandes « / » (#742) : la liste tant que le premier mot du message se tape.
+  const commandTyped =
+    !token && !emojiToken && roomId && !editing && focused && cursor >= 0 ? commandQuery(value, cursor) : null;
+  const commandToken = commandTyped === null ? null : { start: 0, query: commandTyped };
+  const commands = useMemo(() => (commandTyped === null ? [] : commandOptions(commandTyped)), [commandTyped]);
+  /** Ce qui se tape depuis « @ », « : » ou « / », avec sa liste. */
+  const typing = token ?? emojiToken ?? commandToken;
   const open = !!token && dismissed !== token.start && options.length > 0;
   const emojiOpen = !!emojiToken && dismissed !== emojiToken.start && emojis.length > 0;
-  const suggesting = open || emojiOpen;
-  const count = open ? options.length : emojis.length;
+  const commandOpen = !!commandToken && dismissed !== commandToken.start && commands.length > 0;
+  const suggesting = open || emojiOpen || commandOpen;
+  const count = open ? options.length : emojiOpen ? emojis.length : commands.length;
   const active = Math.min(selected, count - 1);
   const listId = `${id}-mentions`;
   const emojiListId = `${id}-emojis`;
-  const shownList = open ? listId : emojiListId;
+  const commandListId = `${id}-commandes`;
+  const shownList = open ? listId : emojiOpen ? emojiListId : commandListId;
   const mentioning = !!token;
   /** Sélecteur d’emoji ouvert. */
   const [picking, setPicking] = useState(false);
@@ -488,6 +508,17 @@ export function Composer({
     retype(el, emojiToken.start, cursor + code, emoji.unicode + space, emojiToken.start + emoji.unicode.length + 1);
   };
 
+  /** La commande choisie remplace le premier mot, suivie d’une espace pour la suite. */
+  const chooseCommand = (command: Command) => {
+    const el = ref.current;
+    if (!el) return;
+    const text = commandText(command);
+    const word = /^\S*/.exec(value)?.[0].length ?? 0;
+    // Le focus pendant le geste : iOS garde ainsi le clavier ouvert.
+    el.focus({ preventScroll: true });
+    retype(el, 0, value[word] === " " ? word + 1 : word, text);
+  };
+
   const cancel = () => {
     cancelEdit(draftKey);
     if (inPlace) backToComposer(draftKey);
@@ -549,7 +580,8 @@ export function Composer({
       if ((e.key === "Enter" || e.key === "Tab") && plain && !e.nativeEvent.isComposing) {
         e.preventDefault();
         if (open) choose(options[active]);
-        else chooseEmoji(emojis[active]);
+        else if (emojiOpen) chooseEmoji(emojis[active]);
+        else chooseCommand(commands[active]);
         return;
       }
       if (e.key === "Escape") {
@@ -697,6 +729,15 @@ export function Composer({
         )}
         {emojiOpen && (
           <EmojiSuggestions id={emojiListId} options={emojis} selected={active} onHover={setSelected} onChoose={chooseEmoji} />
+        )}
+        {commandOpen && (
+          <CommandSuggestions
+            id={commandListId}
+            options={commands}
+            selected={active}
+            onHover={setSelected}
+            onChoose={chooseCommand}
+          />
         )}
         {picking && (
           <Suspense fallback={null}>

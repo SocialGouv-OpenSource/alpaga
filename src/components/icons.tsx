@@ -433,6 +433,12 @@ export const IconMapPin = ({ size }: P) => (
     <circle cx="12" cy="9.5" r="2.5" />
   </Icon>
 );
+/** Lire un son ou une vidéo (#779) : le triangle. */
+export const IconPlay = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M7 4.5v15l12-7.5z" />
+  </Icon>
+);
 /** Télécharger : une flèche vers un plateau. */
 export const IconDownload = ({ size }: P) => (
   <Icon size={size}>

@@ -205,6 +205,8 @@ mod desktop {
             .clone()
             .context("aucune mise à jour en attente")?;
         update.timeout = Some(DOWNLOAD_TIMEOUT);
+        // Sous Windows, l'installateur arrête l'app sans sortie normale (#777).
+        crate::window_state::save(app);
         let handle = app.clone();
         let mut downloaded = 0u64;
         let mut shown = None;
@@ -231,9 +233,59 @@ mod desktop {
     }
 }
 
+/// Supprime les dossiers que les mises à jour précédentes ont laissés dans le
+/// dossier temporaire (#747). Le greffon y télécharge chaque installateur,
+/// dans `Alpaga-0.4.9-updater-XXXXXX` (environ 16 Mo sous Windows), et le garde
+/// exprès : l'installateur s'y lance une fois l'app fermée. Au lancement
+/// suivant, il ne sert plus. Un dossier encore ouvert, par un installateur qui
+/// finit, reste : il partira au prochain lancement.
+pub fn clear_leftovers(app_name: &str) {
+    let removed = remove_leftovers(&std::env::temp_dir(), app_name);
+    if removed > 0 {
+        tracing::info!("mises à jour précédentes : {removed} dossier(s) temporaire(s) supprimé(s)");
+    }
+}
+
+/// Les dossiers `{app_name}-{version}-updater-…` de `dir` : rend le nombre supprimé.
+fn remove_leftovers(dir: &std::path::Path, app_name: &str) -> usize {
+    let prefix = format!("{app_name}-");
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(&prefix) && name.contains("-updater-") && entry.file_type().is_ok_and(|t| t.is_dir())
+        })
+        .filter(|entry| std::fs::remove_dir_all(entry.path()).is_ok())
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn les_dossiers_des_mises_a_jour_precedentes_sont_supprimes() {
+        let dir = std::env::temp_dir().join(format!("alpaga-essai-747-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["Alpaga-0.4.9-updater-a1b2c3", "Alpaga-0.4.12-updater-d4e5f6"] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            std::fs::write(dir.join(name).join("Alpaga_setup.exe"), b"installateur").unwrap();
+        }
+        // Ni un autre logiciel, ni un autre dossier de l'app, ni un fichier.
+        std::fs::create_dir_all(dir.join("Autre-1.0.0-updater-x")).unwrap();
+        std::fs::create_dir_all(dir.join("Alpaga-cache")).unwrap();
+        std::fs::write(dir.join("Alpaga-0.4.9-updater-fichier"), b"x").unwrap();
+
+        assert_eq!(remove_leftovers(&dir, "Alpaga"), 2);
+        let mut left: Vec<String> =
+            std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["Alpaga-0.4.9-updater-fichier", "Alpaga-cache", "Autre-1.0.0-updater-x"]);
+        assert_eq!(remove_leftovers(&dir.join("absent"), "Alpaga"), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn releases(json: &str) -> Vec<Release> {
         serde_json::from_str(json).unwrap()
