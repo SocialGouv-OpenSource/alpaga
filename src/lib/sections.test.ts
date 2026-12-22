@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { buildSections } from "../components/Navigation";
+import type { HeldPlace } from "./store";
 import type { Channel } from "./types";
 
 const TEAM = "!equipe:exemple.fr";
@@ -39,7 +40,7 @@ const channels = [
   channel("f-favori-lu", { favourite: true }),
 ];
 const ORDER = ["channels", "dms"];
-const ids = (unreadFirst: { held: Record<string, boolean> } | null) =>
+const ids = (unreadFirst: { held: Record<string, HeldPlace> } | null) =>
   Object.fromEntries(
     buildSections(channels, TEAM, [], ORDER, [], unreadFirst).map((s) => [s.id, s.items.map((c) => c.id)]),
   );
@@ -70,6 +71,14 @@ describe("non-lus en tête (#649)", () => {
     const byId = ids({ held: { "b-non-lu": false } });
     expect(byId.unread).not.toContain("b-non-lu");
     expect(byId.channels).toEqual(["a-lu", "b-non-lu"]);
+  });
+
+  it("un canal mentionné, lu une fois ouvert, garde son rang en tête de « Non lus » (#857)", () => {
+    const lu = channels.map((c) => (c.id === "c-mention" ? { ...c, unread: false, mentions: 0 } : c));
+    const rangs = (held: Record<string, HeldPlace>) =>
+      buildSections(lu, TEAM, [], ORDER, [], { held }).find((x) => x.id === "unread")!.items.map((c) => c.id);
+    expect(rangs({ "c-mention": "mention" })).toEqual(["c-mention", "d-favori-non-lu", "b-non-lu"]);
+    expect(rangs({})).toEqual(["d-favori-non-lu", "b-non-lu"]);
   });
 
   it("dans « Canaux », le Général de l'équipe d'abord, puis les autres par nom (#766)", () => {
