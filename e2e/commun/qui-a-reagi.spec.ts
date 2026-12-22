@@ -3,7 +3,7 @@
 // 10.13). Au téléphone (iPhone, Android) : la liste à l'appui long sur la réaction.
 // Partout, le lecteur d'écran lit la liste dans la description du bouton.
 import type { Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { appuiLong, expect, immobile, ouvrirDemo, test } from "../outils";
 
 const QUI = "Julie Moreau, Karim Benali et Thomas Girard ont réagi avec ✅";
 const AVEC_VOUS = "Julie Moreau, Karim Benali, Thomas Girard et vous avez réagi avec ✅";
@@ -16,6 +16,9 @@ async function reactionDuMessage(page: Page, mobile: boolean) {
   const message = page.locator(".msg[data-id]").filter({ hasText: "Canaux à migrer en priorité" });
   const reaction = message.getByRole("button", { name: "✅ : 3 personnes" });
   await expect(reaction).toBeVisible();
+  // Au téléphone, l'écran du canal glisse depuis la droite : la réaction, étroite, ne se
+  // touche qu'une fois arrivée (#727).
+  await immobile(page);
   return { message, reaction };
 }
 
@@ -101,12 +104,10 @@ test("téléphone : l'appui long sur une réaction montre qui a réagi, sans la 
   test.skip(!isMobile, "sur le bureau, l'infobulle : essai précédent");
   await ouvrirDemo(page, depart);
   const { reaction } = await reactionDuMessage(page, true);
-  // Le canal s'ouvre sur ses derniers messages : la réaction est plus haut. `hover` la
-  // fait venir, attend qu'elle ne bouge plus et qu'elle soit bien sous le doigt : un
-  // appui posé à une place mesurée pendant que la conversation glisse encore tomberait
-  // à côté, sans fenêtre (#446).
-  await reaction.hover();
-  await page.mouse.down();
+  // Le canal s'ouvre sur ses derniers messages : la réaction est plus haut. L'appui la
+  // fait venir et attend qu'elle soit immobile, bien sous le doigt : posé pendant que
+  // l'écran glisse encore, il tombait sur le message, et ouvrait ses actions (#446, #727).
+  await appuiLong(page, reaction);
   const feuille = page.getByRole("dialog", { name: "Qui a réagi" });
   await expect(feuille).toBeVisible();
   await page.mouse.up();

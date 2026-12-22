@@ -57,6 +57,22 @@ export function captionOf(m: Message): string | null {
   return m.attachment && m.body.trim() && m.body !== m.attachment.name ? m.body : null;
 }
 
+/**
+ * Son ou vidéo lu dans la conversation (#779) : au-delà, il ne passe pas par la mémoire de la
+ * page, et seul « Télécharger » reste. Les messages vocaux et les vidéos de Tchap sont bien
+ * plus petits.
+ */
+export const PLAY_LIMIT = 200 * 1024 * 1024;
+
+/**
+ * Type du Blob à lire (#779). Il vient de l’expéditeur : seul un type de son ou de vidéo est
+ * gardé, jamais un `text/html` qui s’ouvrirait avec l’origine de l’app.
+ */
+export function playableType(mimetype: string | null): string {
+  const type = (mimetype ?? "").trim().toLowerCase();
+  return /^(audio|video)\/[\w.+-]+$/.test(type) || type === "application/ogg" ? type : "";
+}
+
 const verdicts = new Map<string, MediaVerdict>();
 const pending = new Map<string, Promise<MediaVerdict>>();
 
