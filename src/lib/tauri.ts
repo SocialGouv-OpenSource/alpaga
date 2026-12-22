@@ -28,9 +28,11 @@ import type {
   SearchIndex,
   SendOutcome,
   SessionState,
+  SoundCue,
   SyncResuming,
   TimelineUpdate,
   TypingUpdate,
+  UpdateMode,
   UpdateProgress,
   UploadProgress,
   VerificationUpdate,
@@ -42,10 +44,13 @@ export const startupProbe = () => invoke<boolean>("startup_probe");
 export const startupProbeDone = (channels: number, messages: number) =>
   invoke<void>("startup_probe_done", { channels, messages });
 
-// Mise à jour de l’app de bureau (#10) : hors du moteur commun, la démo n’en a pas.
+// Mise à jour de l’app de bureau (#10) : dans le contrat `Backend` (#913), et gardée ici pour la
+// démo lancée dans l’app (voir `store.ts`).
 export const updateCheck = () => invoke<AvailableUpdate | null>("update_check");
 /** Mac et Linux : Alpaga redémarre et la promesse ne se résout jamais. Windows : l’installateur le ferme. */
 export const updateInstall = () => invoke<void>("update_install");
+/** Cette installation se met-elle à jour seule (#918) ? Pas le paquet `.deb`, ni en développement. */
+export const updateMode = () => invoke<UpdateMode>("update_mode");
 // Ouvrir Alpaga à l’ouverture de session (#778) : ce que le système a enregistré. Dans le
 // contrat `Backend` (#895), et gardé ici pour la démo lancée dans l’app (voir `store.ts`).
 export const autostartEnabled = () => invoke<boolean>("autostart_enabled");
@@ -161,8 +166,17 @@ export function createTauriBackend(): Backend {
     notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
     pushers: () => invoke<PusherInfo[]>("pushers_list"),
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
+    notificationSound: () => invoke<ArrayBuffer>("notification_sound"),
+    // Les octets tels quels dans le corps de la requête ; le nom et le type dans un en-tête.
+    setNotificationSound: (bytes, sound) =>
+      invoke<NotificationPrefs>("set_notification_sound", bytes, { headers: { "alpaga-sound": asciiJson(sound) } }),
+    resetNotificationSound: () => invoke<NotificationPrefs>("reset_notification_sound"),
     autostartEnabled,
     setAutostart,
+    updateCheck,
+    updateInstall,
+    onUpdateProgress,
+    updateMode,
     notifyKeywords: () => invoke<string[]>("notify_keywords"),
     addNotifyKeyword: (keyword) => invoke<string[]>("add_notify_keyword", { keyword }),
     removeNotifyKeyword: (keyword) => invoke<string[]>("remove_notify_keyword", { keyword }),
@@ -194,6 +208,7 @@ export function createTauriBackend(): Backend {
         listen<SearchIndex>("search-index", (e) => handlers.searchIndex(e.payload)),
         listen<Reminder[]>("reminders", (e) => handlers.reminders(e.payload)),
         listen<Reminder>("reminder-due", (e) => handlers.reminderDue(e.payload)),
+        listen<SoundCue>("notification-sound", (e) => handlers.notificationSound(e.payload)),
         listen<string>("notice", (e) => handlers.notice(e.payload)),
         listen<UploadProgress>("upload-progress", (e) => handlers.uploadProgress(e.payload)),
         listen<boolean>("sync-status", (e) => handlers.syncStatus(e.payload)),

@@ -29,6 +29,7 @@ import type {
   SharedLocation,
   Team,
   ThreadInfo,
+  UpdateProgress,
 } from "./types";
 import { fold } from "./format";
 import { isTauri } from "./links";
@@ -179,6 +180,19 @@ const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(loc
  */
 const UNVERIFIED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("session-a-verifier");
+
+/**
+ * `?mise-a-jour` dans l'adresse (essais, maquettes) : la démo propose Alpaga 9.9.0, pour voir le
+ * bandeau et « À propos » (#913). La première installation s'arrête à 50 % sur une erreur ;
+ * « Réessayer » va jusqu'à 100 %, puis attend, comme l'app qui redémarre.
+ */
+const UPDATE_OFFERED = typeof location !== "undefined" && new URLSearchParams(location.search).has("mise-a-jour");
+/**
+ * `?paquet-deb` dans l'adresse (essais, maquettes) : la démo se dit installée par le paquet
+ * `.deb`, qui ne se met pas à jour seul, pour voir ce qu'en dit « À propos » (#918).
+ */
+const UPDATE_MANUAL = typeof location !== "undefined" && new URLSearchParams(location.search).has("paquet-deb");
+const DEMO_UPDATE = "9.9.0";
 
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
@@ -658,7 +672,18 @@ export function createDemoBackend(): Backend {
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
   const drafts = demoDrafts();
-  let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true, badge: "all" };
+  let notificationPrefs: NotificationPrefs = {
+    enabled: true,
+    sound: true,
+    preview: true,
+    badge: "all",
+    volume: 80,
+    customSound: null,
+    // Les réglages du son se voient dans la démo, comme sous Linux.
+    ownSound: true,
+  };
+  /** Son choisi pour les bannières (#993), en mémoire. */
+  let customSound: ArrayBuffer | null = null;
   /** Mots-clés de notification du compte de démo (#785). */
   let keywords = ["astreinte", "séminaire"];
   const sortedKeywords = () => [...keywords].sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
@@ -721,6 +746,9 @@ export function createDemoBackend(): Backend {
   let reportRefused = false;
   // « Ouvrir Alpaga à l’ouverture de session » : décochée au départ, comme dans l’app.
   let autostart = false;
+  // `?mise-a-jour` : qui suit l'avancée, et combien d'installations ont commencé.
+  let updateProgress: ((progress: UpdateProgress) => void) | null = null;
+  let updateInstalls = 0;
 
   // Vérification simulée : l'autre appareil accepte, puis confirme.
   let verifyTimers: number[] = [];
@@ -792,8 +820,12 @@ export function createDemoBackend(): Backend {
     avatarSrc: (mxc) =>
       photos.get(mxc) ?? (mxc.startsWith("mxc://demo/") ? demoAvatar(mxc.slice("mxc://demo/".length)) : null),
     previewSrc: () => null,
-    // La démo ne contacte aucun site.
-    linkPreview: async () => null,
+    // La démo ne contacte aucun site. `?apercus` dans l’adresse (essais, maquettes) : tout lien
+    // écrit reçoit un aperçu inventé, comme si le moteur avait lu sa page (#939).
+    linkPreview: async (url) =>
+      typeof location !== "undefined" && new URLSearchParams(location.search).has("apercus")
+        ? { url, title: "Plan de migration vers Tchap", description: "Calendrier, étapes et questions fréquentes.", image: null }
+        : null,
     mediaSrc: (eventId) => (eventId === "$s1" ? demoPlan() : (demoSent[eventId]?.url ?? null)),
     mediaScan: (eventId) =>
       new Promise((resolve, reject) => {
@@ -903,6 +935,12 @@ export function createDemoBackend(): Backend {
       later(() => {
         emitTimeline(roomId, threadRoot);
         if (!threadRoot) emitPins(roomId);
+        // `?ecrit=N` dans l’adresse (essais, maquettes) : N collègues écrivent dans le canal
+        // « général », pour voir la ligne « … écrit… » sous sa zone de saisie (#605, #939).
+        const writers =
+          typeof location !== "undefined" ? Number(new URLSearchParams(location.search).get("ecrit")) : 0;
+        if (writers > 0 && roomId === "general" && !threadRoot)
+          handlers?.typing({ roomId, names: ["kb", "sm", "tg", "ml"].slice(0, writers).map((who) => PEOPLE[who]) });
         // Les fils du canal sont « chargés » aussi : mentions et recherche les voient.
         if (!threadRoot)
           (messages[roomId] ?? []).forEach((m) => m.eventId && replies[m.eventId] && emitTimeline(roomId, m.eventId));
@@ -965,7 +1003,7 @@ export function createDemoBackend(): Backend {
         };
         window.setTimeout(step, 120);
       }),
-    sendMessage: async (roomId, threadRoot, body, mentions, _previews, replyTo) => {
+    sendMessage: async (roomId, threadRoot, body, mentions, previews, replyTo) => {
       // Réponse citée (#603) : le bloc de citation, comme le moteur le remplit (#602).
       const quoted = replyTo ? findMessage(roomId, replyTo) : undefined;
       const sent: Message = {
@@ -974,6 +1012,10 @@ export function createDemoBackend(): Backend {
         html: mentions ? mentionHtml(body) : null,
         ts: Date.now(),
         highlighted: false,
+        // L’aperçu joint par la zone de saisie part avec le message, comme dans le moteur (#16).
+        ...(previews?.length && {
+          linkPreviews: previews.map(({ url, title, description }) => ({ url, title, description })),
+        }),
         ...(replyTo && {
           replyTo: quoted
             ? {
@@ -1449,12 +1491,48 @@ export function createDemoBackend(): Backend {
       return quiet;
     },
     setNotificationPrefs: async (prefs) => {
-      notificationPrefs = { ...prefs };
+      // Comme le moteur : le volume borné, et le son choisi ne change que par ses commandes.
+      const volume = Math.min(100, Math.max(0, Math.round(prefs.volume)));
+      notificationPrefs = { ...prefs, volume, customSound: notificationPrefs.customSound, ownSound: true };
+    },
+    notificationSound: async () => {
+      if (!customSound) throw new Error("aucun son choisi");
+      return customSound.slice(0);
+    },
+    setNotificationSound: async (bytes, sound) => {
+      customSound = bytes.slice(0);
+      // Le nom arrive nettoyé par la page (`soundName`), comme le moteur le garde.
+      notificationPrefs = { ...notificationPrefs, customSound: { ...sound } };
+      return { ...notificationPrefs };
+    },
+    resetNotificationSound: async () => {
+      customSound = null;
+      notificationPrefs = { ...notificationPrefs, customSound: null };
+      return { ...notificationPrefs };
     },
     autostartEnabled: async () => autostart,
     setAutostart: async (enabled) => {
       if (AUTOSTART_REFUSED) throw new Error("le système a refusé.");
       autostart = enabled;
+    },
+    updateCheck: async () => (UPDATE_OFFERED ? { version: DEMO_UPDATE, notes: null } : null),
+    updateInstall: () =>
+      new Promise<void>((_, reject) => {
+        const total = 40_000_000;
+        // La première s'arrête à mi-chemin, assez longtemps pour lire 50 %.
+        const failing = ++updateInstalls === 1;
+        const steps = failing ? [0.5] : [0.25, 0.5, 0.75, 1];
+        steps.forEach((part, i) =>
+          window.setTimeout(() => updateProgress?.({ downloaded: total * part, total }), 300 * (i + 1)),
+        );
+        if (failing) window.setTimeout(() => reject(new Error("le téléchargement a été interrompu.")), 2500);
+      }),
+    updateMode: async () => (UPDATE_MANUAL ? "manual" : "auto"),
+    onUpdateProgress: async (handler) => {
+      updateProgress = handler;
+      return () => {
+        if (updateProgress === handler) updateProgress = null;
+      };
     },
     notifyKeywords: async () => sortedKeywords(),
     addNotifyKeyword: async (keyword) => {
