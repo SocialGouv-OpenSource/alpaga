@@ -7,25 +7,31 @@
 //! variables `json`, données en valeurs JSON natives : elles arrivent au
 //! modèle telles quelles. La seule variable `string` est le nonce, tiré ici.
 
-// squelette #1021 : à retirer par le lot A, une fois les corps écrits
-#![allow(unused_variables, dead_code)]
-
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::model::Batch;
+use super::model::{Batch, Message};
 
 /// Le nœud du workflow dont la sortie est la synthèse.
 // squelette #1021 : à retirer par le lot C
 #[allow(dead_code)]
 pub(super) const NODE: &str = "digest";
 
+/// Le nom du workflow dans `digest.bot` : iterion refuse une recette qui en nomme un autre.
+const WORKFLOW: &str = "alpaga_digest";
+
+/// Le nom de la recette : iterion le redit sur sa sortie, rien ne le lit.
+const RECIPE: &str = "alpaga_digest_run";
+
+/// Dernier instant dont l'année s'écrit en quatre chiffres : le 31 décembre 9999 (ms).
+const LAST_MS: u64 = 253_402_300_799_999;
+
 /// La source du workflow, telle qu'iterion la lit : des variables `json`,
 /// sauf le nonce, et rien qui se lise dans l'environnement (`${…}`).
 // squelette #1021 : à retirer par le lot C
 #[allow(dead_code)]
 pub(super) fn bot() -> &'static str {
-    todo!()
+    include_str!("digest.bot")
 }
 
 /// Un nonce neuf pour les clôtures du prompt : 32 chiffres hexadécimaux tirés
@@ -33,7 +39,7 @@ pub(super) fn bot() -> &'static str {
 // squelette #1021 : à retirer par le lot C
 #[allow(dead_code)]
 pub(super) fn nonce() -> Result<String> {
-    todo!()
+    crate::storage::random_hex(16)
 }
 
 /// La recette d'un lot : le nom du workflow du `.bot`, puis `messages_json`,
@@ -44,7 +50,66 @@ pub(super) fn nonce() -> Result<String> {
 // squelette #1021 : à retirer par le lot C
 #[allow(dead_code)]
 pub(super) fn recipe(batch: &Batch, brief: &str, recent: &[String], nonce: &str) -> Value {
-    todo!()
+    let messages: Vec<Value> = batch.messages.iter().map(sent).collect();
+    json!({
+        "name": RECIPE,
+        "workflow_ref": { "name": WORKFLOW },
+        "preset_vars": {
+            "messages_json": messages,
+            "instruction_json": { "consigne": brief },
+            "recent_json": recent,
+            "nonce": nonce,
+        },
+        // Les bornes du workflow, redites.
+        "budget": { "max_duration": "3m", "max_tokens": 200_000 },
+    })
+}
+
+/// Ce que le modèle reçoit d'un message : son nom dans le lot, des noms à
+/// afficher, une heure et un texte. Tout en chaînes : iterion arrondit les
+/// grands nombres.
+fn sent(message: &Message) -> Value {
+    json!({
+        "id": message.id,
+        "channel": message.room_name,
+        "author": message.sender_name,
+        "time": message.ts.map(utc).unwrap_or_default(),
+        "text": message.text,
+        "mine": if message.own { "oui" } else { "non" },
+    })
+}
+
+fn leap(year: u64) -> bool {
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+}
+
+/// L'instant `ms` (millisecondes depuis 1970) en heure UTC, à la seconde, au
+/// format ISO 8601 : `2026-12-21T08:12:00Z`. Rien au-delà de l'an 9999 : une
+/// telle heure, déclarée par un serveur, n'en est pas une.
+fn utc(ms: u64) -> String {
+    if ms > LAST_MS {
+        return String::new();
+    }
+    let seconds = ms / 1000;
+    let (mut days, clock) = (seconds / 86_400, seconds % 86_400);
+    let mut year = 1970;
+    loop {
+        let length = if leap(year) { 366 } else { 365 };
+        if days < length {
+            break;
+        }
+        days -= length;
+        year += 1;
+    }
+    let mut month = 1;
+    for length in [31, if leap(year) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
+        if days < length {
+            break;
+        }
+        days -= length;
+        month += 1;
+    }
+    format!("{year:04}-{month:02}-{:02}T{:02}:{:02}:{:02}Z", days + 1, clock / 3600, clock % 3600 / 60, clock % 60)
 }
 
 /// La recette produite : variables natives, nonce, aucun identifiant Matrix.

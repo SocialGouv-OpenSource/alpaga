@@ -12,21 +12,24 @@
 //! clé ne part que vers cette adresse, dans l'environnement d'iterion
 //! ([`launch`]) ou dans la demande de la liste des modèles ([`models`]).
 
-// squelette #1021 : à retirer par le lot A, une fois les corps écrits
-#![allow(unused_variables, dead_code)]
-
 use std::{
     ffi::OsString,
-    fmt,
+    fmt, fs,
+    io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex},
-    time::Duration,
+    process::Stdio,
+    sync::{Arc, Condvar, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
 
-use anyhow::Result;
-use matrix_sdk::reqwest;
+use anyhow::{Context, Result, anyhow, bail};
+use matrix_sdk::reqwest::{self, redirect};
+use serde::Deserialize;
 use serde_json::Value;
 use tauri::AppHandle;
+use url::Url;
+
+use super::Asset;
 
 /// Délai dur d'un lancement : au-delà, iterion est arrêté avec son groupe de
 /// processus. Plus long que le délai qu'iterion se donne (`--timeout 150s`).
@@ -38,6 +41,9 @@ pub(crate) const HARD_LIMIT: Duration = Duration::from_secs(180);
 // squelette #1021 : à retirer par le lot C
 #[allow(dead_code)]
 pub(crate) const MODELS_LIMIT: Duration = Duration::from_secs(10);
+
+/// Octets lus, au plus, de la réponse du service à la demande de la liste des modèles.
+const MODELS_BYTES: usize = 1 << 20;
 
 /// Le service de modèles : son adresse et sa clé, ensemble. Ni l'une ni
 /// l'autre ne se relit hors de ce fichier, et rien ne l'affiche : ni `Debug`,
@@ -56,22 +62,27 @@ impl Service {
     // squelette #1021 : à retirer par le lot C
     #[allow(dead_code)]
     pub(crate) fn new(base_url: String, key: String) -> Self {
-        todo!()
+        Self { base_url, key, allow_local: false }
     }
 
     /// Un faux service sur la boucle locale (`http://127.0.0.1:…`), pour les
     /// essais : adresse locale permise.
     #[cfg(test)]
     pub(crate) fn local(base_url: String, key: String) -> Self {
-        todo!()
+        Self { base_url, key, allow_local: true }
     }
 
     /// L'adresse à laquelle s'ajoutent les chemins des appels
     /// ([`api_root`]), si elle est permise : en `https`, ou celle d'un
     /// service local d'essai. Le seul passage vers l'adresse, pour iterion
     /// comme pour la liste des modèles : une adresse refusée ne reçoit rien.
+    /// Le refus ne répète pas l'adresse.
     fn root(&self) -> Result<&str> {
-        todo!()
+        let https = Url::parse(&self.base_url).is_ok_and(|url| url.scheme() == "https");
+        if !(https || self.allow_local) {
+            bail!("Adresse du service refusée\u{a0}: elle doit commencer par https://.");
+        }
+        Ok(api_root(&self.base_url))
     }
 }
 
@@ -101,16 +112,22 @@ pub(crate) struct Launch {
 pub(crate) struct Label(String);
 
 impl Label {
+    /// Longueur d'un mot, au plus.
+    const CHARS: usize = 40;
+
     /// Le mot, s'il en est un ; rien pour tout autre texte.
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        todo!()
+        let word = !text.is_empty()
+            && text.len() <= Self::CHARS
+            && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+        word.then(|| Self(text.to_owned()))
     }
 
     /// Le mot, tel qu'iterion l'a écrit.
     // squelette #1021 : à retirer par le lot C
     #[allow(dead_code)]
     pub(crate) fn as_str(&self) -> &str {
-        todo!()
+        &self.0
     }
 }
 
@@ -186,10 +203,22 @@ enum End {
 struct Exit {
     end: End,
     stdout: Vec<u8>,
-    /// La sortie d'erreur d'iterion, pour les essais sur le vrai binaire.
-    /// Hors essais elle est lue jusqu'au bout, jamais gardée.
-    #[cfg(test)]
+    /// La sortie d'erreur d'iterion, pour les essais sur le vrai binaire,
+    /// sur Mac et Linux. Ailleurs elle est lue jusqu'au bout, jamais gardée.
+    #[cfg(all(test, unix))]
     stderr: Vec<u8>,
+}
+
+impl Exit {
+    /// Une fin sans sortie : iterion n'a pas été lancé, ou a été arrêté.
+    fn silent(end: End) -> Self {
+        Self {
+            end,
+            stdout: Vec::new(),
+            #[cfg(all(test, unix))]
+            stderr: Vec::new(),
+        }
+    }
 }
 
 /// Les arguments et l'environnement complets d'un lancement. Ne s'affiche
@@ -210,58 +239,82 @@ impl Workdir {
     /// Crée `<parent>/<aléa>/` et ses quatre sous-dossiers, réservés à la
     /// session de l'agent (0700 sur Mac et Linux).
     fn create(parent: &Path) -> Result<Self> {
-        todo!()
+        let dir = Self { root: parent.join(crate::storage::random_hex(16)?) };
+        for path in [dir.root.clone(), dir.cwd(), dir.store(), dir.home(), dir.tmp()] {
+            crate::logs::create_private_dir(&path).context("création du dossier de travail d'iterion")?;
+        }
+        Ok(dir)
     }
 
     /// Le dossier lui-même, `<parent>/<aléa>/`.
     pub(crate) fn root(&self) -> &Path {
-        todo!()
+        &self.root
     }
 
     /// Le dossier où iterion est lancé.
     pub(crate) fn cwd(&self) -> PathBuf {
-        todo!()
+        self.root.join("cwd")
     }
 
     /// Le `--store-dir` d'iterion.
     pub(crate) fn store(&self) -> PathBuf {
-        todo!()
+        self.root.join("store")
     }
 
     /// `HOME` et `ITERION_HOME` d'iterion, dans le même dossier.
     pub(crate) fn home(&self) -> PathBuf {
-        todo!()
+        self.root.join("home")
     }
 
     /// `TMPDIR`, `TEMP` et `TMP` d'iterion.
     pub(crate) fn tmp(&self) -> PathBuf {
-        todo!()
+        self.root.join("tmp")
     }
 
     /// Le fichier du workflow (`digest.bot`).
     pub(crate) fn bot(&self) -> PathBuf {
-        todo!()
+        self.root.join("digest.bot")
     }
 
     /// Le fichier de la recette (`recette.json`).
     pub(crate) fn recipe(&self) -> PathBuf {
-        todo!()
+        self.root.join("recette.json")
     }
 
     /// Efface le dossier et tout ce qu'iterion y a laissé. Un dossier qui
-    /// reste est une erreur : son contenu est en clair.
+    /// reste est une erreur : son contenu est en clair. Un dossier déjà
+    /// parti, avec la base du compte, n'en est pas une.
     fn remove(self) -> Result<()> {
-        todo!()
+        match fs::remove_dir_all(self.root()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(e).context("effacement du dossier de travail d'iterion")
+            }
+            _ => Ok(()),
+        }
     }
 }
 
 /// Efface les dossiers de travail restés sous `parent` après un plantage ou
 /// un arrêt forcé : de vrais dossiers seulement, sans suivre de lien. Sans
-/// `parent`, rien à faire.
+/// `parent`, rien à faire ; un `parent` qui n'est pas un vrai dossier est une
+/// erreur, et rien n'est effacé à travers lui.
 // squelette #1021 : à retirer par le lot C
 #[allow(dead_code)]
 pub(crate) fn sweep(parent: &Path) -> Result<()> {
-    todo!()
+    match fs::symlink_metadata(parent) {
+        Ok(found) if found.is_dir() => {}
+        Ok(_) => bail!("le dossier des lancements d'iterion n'est pas un dossier\u{a0}: rien n'y est effacé"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).context("lecture du dossier des lancements d'iterion"),
+    }
+    for entry in fs::read_dir(parent).context("lecture du dossier des lancements d'iterion")? {
+        let entry = entry.context("lecture du dossier des lancements d'iterion")?;
+        // `file_type` ne suit pas un lien : seul un vrai dossier part.
+        if entry.file_type().context("lecture d'un reste de lancement d'iterion")?.is_dir() {
+            fs::remove_dir_all(entry.path()).context("effacement d'un reste de lancement d'iterion")?;
+        }
+    }
+    Ok(())
 }
 
 /// De quoi arrêter un lancement depuis un autre fil, et attendre qu'il ait
@@ -281,12 +334,23 @@ struct Held {
     busy: bool,
 }
 
+/// Un lancement tient la poignée. La lâcher la rend, et réveille qui attend
+/// la fin du lancement ([`Handle::wait`]).
+struct Turn<'a>(&'a Handle);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.held().busy = false;
+        self.0.shared.1.notify_all();
+    }
+}
+
 impl Handle {
     /// Une poignée neuve, pour un lancement.
     // squelette #1021 : à retirer par le lot C
     #[allow(dead_code)]
     pub(crate) fn new() -> Self {
-        todo!()
+        Self::default()
     }
 
     /// Demande l'arrêt et réveille le lancement, qui arrête iterion aussitôt,
@@ -295,12 +359,13 @@ impl Handle {
     // squelette #1021 : à retirer par le lot C
     #[allow(dead_code)]
     pub(crate) fn stop(&self) {
-        todo!()
+        self.held().stopped = true;
+        self.shared.1.notify_all();
     }
 
     /// L'arrêt a été demandé.
     pub(crate) fn stopped(&self) -> bool {
-        todo!()
+        self.held().stopped
     }
 
     /// Attend que le lancement de cette poignée ait rendu la main, dossier de
@@ -309,7 +374,34 @@ impl Handle {
     // squelette #1021 : à retirer par le lot C
     #[allow(dead_code)]
     pub(crate) fn wait(&self, patience: Duration) -> bool {
-        todo!()
+        let (held, _) = self.shared.1.wait_timeout_while(self.held(), patience, |held| held.busy).unwrap();
+        !held.busy
+    }
+
+    fn held(&self) -> MutexGuard<'_, Held> {
+        self.shared.0.lock().unwrap()
+    }
+
+    /// Prend la poignée pour un lancement, sous le verrou qui lit l'arrêt :
+    /// rien si elle est arrêtée. Une poignée déjà prise est une erreur : son
+    /// attente ([`Handle::wait`]) ne vaudrait plus pour les deux lancements.
+    fn take(&self) -> Result<Option<Turn<'_>>> {
+        let mut held = self.held();
+        if held.stopped {
+            return Ok(None);
+        }
+        if held.busy {
+            bail!("cette poignée sert déjà à un lancement d'iterion");
+        }
+        held.busy = true;
+        Ok(Some(Turn(self)))
+    }
+
+    /// Attend l'arrêt, `pause` au plus : vrai s'il est demandé. La demande
+    /// réveille aussitôt qui attend ici.
+    fn stopped_within(&self, pause: Duration) -> bool {
+        let (held, _) = self.shared.1.wait_timeout_while(self.held(), pause, |held| !held.stopped).unwrap();
+        held.stopped
     }
 }
 
@@ -318,13 +410,27 @@ impl Handle {
 // squelette #1021 : à retirer par le lot C
 #[allow(dead_code)]
 pub(crate) fn installed(app: &AppHandle) -> Result<PathBuf> {
-    todo!()
+    let asset = super::current().context("pas de moteur de synthèse pour ce système")?;
+    installed_in(&super::root(app)?, asset)
+}
+
+/// Le binaire de `asset` à sa place sous `root`, tel qu'épinglé. Bloquant.
+fn installed_in(root: &Path, asset: &Asset) -> Result<PathBuf> {
+    let path = super::binary(root, asset);
+    let (size, sha384) = super::measure(&path)?;
+    super::check(asset, size, &sha384)?;
+    Ok(path)
 }
 
 /// L'adresse à laquelle s'ajoutent `/v1/chat/completions` (iterion) et
 /// `/v1/models` : celle du service, sans barre finale ni `/v1` final.
 fn api_root(base_url: &str) -> &str {
-    todo!()
+    let root = base_url.trim_end_matches('/');
+    // Un chemin qui finit par `/v1`, pas un serveur nommé « v1 » (`https://v1`).
+    match root.strip_suffix("/v1") {
+        Some(rest) if !rest.ends_with('/') => rest,
+        _ => root,
+    }
 }
 
 /// Le client de la liste des modèles : aucune redirection suivie, et `limit`
@@ -332,7 +438,23 @@ fn api_root(base_url: &str) -> &str {
 // squelette #1021 : à retirer par le lot C
 #[allow(dead_code)]
 pub(crate) fn models_client(limit: Duration) -> Result<reqwest::Client> {
-    todo!()
+    reqwest::Client::builder()
+        .redirect(redirect::Policy::none())
+        .referer(false)
+        .timeout(limit)
+        .build()
+        .context("client HTTP de la liste des modèles")
+}
+
+/// La réponse du service à `GET /v1/models` : ses autres champs sont ignorés.
+#[derive(Deserialize)]
+struct Listed {
+    data: Vec<Model>,
+}
+
+#[derive(Deserialize)]
+struct Model {
+    id: String,
 }
 
 /// Les modèles que le service annonce : `GET <racine>/v1/models`, la clé en
@@ -342,7 +464,31 @@ pub(crate) fn models_client(limit: Duration) -> Result<reqwest::Client> {
 // squelette #1021 : à retirer par le lot C
 #[allow(dead_code)]
 pub(crate) async fn models(client: &reqwest::Client, service: &Service) -> Result<Vec<String>> {
-    todo!()
+    let url = format!("{}/v1/models", service.root()?);
+    // La cause n'est jointe à aucune erreur : celle de `reqwest` cite l'adresse demandée.
+    let silent = |e: reqwest::Error| {
+        tracing::warn!(timeout = e.is_timeout(), connect = e.is_connect(), "liste des modèles : pas de réponse");
+        anyhow!("Le service n'a pas répondu à la demande de la liste des modèles.")
+    };
+    let mut response = client.get(url).bearer_auth(&service.key).send().await.map_err(silent)?;
+    let status = response.status().as_u16();
+    match status {
+        200..=299 => {}
+        401 | 403 => bail!("Le service refuse la clé (code {status})."),
+        _ => bail!("Le service a refusé la demande de la liste des modèles (code {status})."),
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(silent)? {
+        // Un flux sans fin ne remplit pas la mémoire.
+        if body.len() + chunk.len() > MODELS_BYTES {
+            bail!("La liste des modèles rendue par le service est trop longue.");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    // La cause n'est pas jointe : une erreur de lecture cite le texte lu.
+    let listed: Listed =
+        serde_json::from_slice(&body).map_err(|_| anyhow!("Le service a rendu une liste des modèles illisible."))?;
+    Ok(listed.data.into_iter().map(|model| model.id).collect())
 }
 
 /// Ce qu'iterion reçoit : ses arguments et tout son environnement, soit ce
@@ -355,7 +501,51 @@ fn invocation(
     dir: &Workdir,
     inherited: impl Iterator<Item = (OsString, OsString)>,
 ) -> Result<Invocation> {
-    todo!()
+    let root = launch.service.root()?;
+    let mut args: Vec<OsString> = vec![
+        "run".into(),
+        dir.bot().into(),
+        "--recipe".into(),
+        dir.recipe().into(),
+        "--store-dir".into(),
+        dir.store().into(),
+        "--model".into(),
+        format!("{}=openai_compatible/{}", launch.node, launch.model).into(),
+    ];
+    if let Some(effort) = &launch.effort {
+        args.extend(["--effort-for".into(), effort.into()]);
+    }
+    args.extend(
+        ["--sandbox", "none", "--no-interactive", "--log-level", "error", "--timeout", "150s", "--json"]
+            .map(OsString::from),
+    );
+    let mut set: Vec<(&str, OsString)> = vec![
+        ("OPENAI_COMPATIBLE_BASE_URL", root.into()),
+        ("OPENAI_COMPATIBLE_API_KEY", (&launch.service.key).into()),
+        ("ITERION_HOME", dir.home().into()),
+        ("HOME", dir.home().into()),
+        ("TMPDIR", dir.tmp().into()),
+        ("TEMP", dir.tmp().into()),
+        ("TMP", dir.tmp().into()),
+        // Sans elle, iterion va lire la liste des modèles d'un site public.
+        ("ITERION_MODEL_SPECS", "off".into()),
+    ];
+    if launch.service.allow_local {
+        set.push(("ITERION_LLM_ENDPOINT_ALLOW_PRIVATE", "1".into()));
+    }
+    // Ce que le moteur pose ne vient jamais du poste, quelle que soit la casse du nom.
+    let posed = |name: &OsString| {
+        name.to_str().is_some_and(|name| set.iter().any(|(posed, _)| posed.eq_ignore_ascii_case(name)))
+    };
+    let mut envs: Vec<(OsString, OsString)> =
+        super::passed(inherited).into_iter().filter(|(name, _)| !posed(name)).collect();
+    envs.extend(set.iter().map(|(name, value)| (OsString::from(name), value.clone())));
+    Ok(Invocation { args, envs })
+}
+
+/// Écrit `bytes` dans un fichier neuf, réservé à la session de l'agent.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    super::private_file().create_new(true).open(path)?.write_all(bytes)
 }
 
 /// Écrit le `.bot` et la recette dans `dir`, y lance iterion, et attend sa
@@ -363,33 +553,131 @@ fn invocation(
 /// seulement, qu'iterion est arrêté. Bloquant. N'efface rien, ne lit pas
 /// l'issue. Ni son erreur ni le journal ne citent les sorties d'iterion.
 fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> Result<Exit> {
-    todo!()
+    let invocation = invocation(launch, dir, std::env::vars_os())?;
+    write_private(&dir.bot(), launch.bot.as_bytes()).context("écriture du workflow d'iterion")?;
+    let recipe = serde_json::to_vec(&launch.recipe).context("écriture de la recette d'iterion")?;
+    write_private(&dir.recipe(), &recipe).context("écriture de la recette d'iterion")?;
+    let mut command = super::command(&launch.binary, &dir.cwd())?;
+    command.args(&invocation.args).env_clear().envs(invocation.envs).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Mac et Linux : son propre groupe de processus, pour l'arrêter avec ses descendants.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    // Relue juste avant de lancer : un arrêt demandé entre-temps ne lance rien.
+    if handle.stopped() {
+        return Ok(Exit::silent(End::Stopped));
+    }
+    let mut child = command.spawn().context("lancement d'iterion")?;
+    let stdout = super::drain(child.stdout.take());
+    let stderr = super::drain(child.stderr.take());
+    let started = Instant::now();
+    let end = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break End::Exited,
+            Ok(None) => {}
+            Err(e) => {
+                super::stop(&mut child);
+                return Err(e).context("attente d'iterion");
+            }
+        }
+        let left = limit.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            super::stop(&mut child);
+            break End::TimedOut;
+        }
+        // L'arrêt de la poignée réveille cette attente.
+        if handle.stopped_within(left.min(super::POLL)) {
+            super::stop(&mut child);
+            break End::Stopped;
+        }
+    };
+    // Les sorties se ferment quand plus aucun processus ne les tient : un
+    // descendant qui en garde une ne fait pas attendre davantage.
+    let closing = Instant::now();
+    while !(stdout.is_finished() && stderr.is_finished()) {
+        if closing.elapsed() >= super::LINGER {
+            if end == End::Exited {
+                super::stop(&mut child);
+                bail!("iterion a fini, mais un de ses descendants tourne encore\u{a0}: arrêté");
+            }
+            return Ok(Exit::silent(end));
+        }
+        std::thread::sleep(super::POLL);
+    }
+    Ok(Exit {
+        end,
+        stdout: stdout.join().unwrap_or_default(),
+        #[cfg(all(test, unix))]
+        stderr: stderr.join().unwrap_or_default(),
+    })
 }
 
 /// Le premier document JSON de la sortie d'iterion : ses objets tiennent sur
 /// plusieurs lignes, et un second peut suivre. Rien pour une sortie vide ou
 /// illisible.
 fn first_document(stdout: &[u8]) -> Option<Value> {
-    todo!()
+    serde_json::Deserializer::from_slice(stdout).into_iter::<Value>().next()?.ok()
+}
+
+/// Un identifiant de run d'iterion : des chiffres hexadécimaux et des tirets.
+/// Il devient un nom de dossier sous le store : rien d'autre n'y passe.
+fn is_run_id(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
 }
 
 /// L'issue que dit la sortie d'iterion. Le code de retour ne compte pas ; un
 /// `run_id` qui n'est pas fait de chiffres hexadécimaux et de tirets est
 /// refusé.
 fn report(stdout: &[u8]) -> Report {
-    todo!()
+    let Some(document) = first_document(stdout) else { return Report::Other { status: None, code: None } };
+    let text = |value: &Value, field: &str| value.get(field).and_then(Value::as_str).map(str::to_owned);
+    let Some(status) = text(&document, "status") else { return Report::Other { status: None, code: None } };
+    let code = match status.as_str() {
+        "finished" => match text(&document, "run_id").filter(|run_id| is_run_id(run_id)) {
+            Some(run_id) => return Report::Finished { run_id },
+            None => None,
+        },
+        "paused_waiting_human" => {
+            match document.get("questions").and_then(|questions| text(questions, "recovery_code")).as_deref() {
+                Some("AUTH_FAILED") => return Report::KeyRefused,
+                Some("RATE_LIMITED") => return Report::Saturated,
+                code => code.and_then(Label::parse),
+            }
+        }
+        // Un échec du nœud commence par son code entre crochets ; le reste du
+        // texte est celui du service.
+        _ => text(&document, "error").and_then(|error| {
+            let (code, _) = error.strip_prefix('[')?.split_once(']')?;
+            Label::parse(code)
+        }),
+    };
+    Report::Other { status: Label::parse(&status), code }
 }
 
 /// La sortie du nœud `node` d'un run fini : `<store>/runs/<run_id>/run.json`,
 /// `.checkpoint.outputs.<node>`. Rien si le fichier ou la sortie manque.
 fn node_output(store: &Path, run_id: &str, node: &str) -> Option<Value> {
-    todo!()
+    let run = fs::read(store.join("runs").join(run_id).join("run.json")).ok()?;
+    let mut run: Value = serde_json::from_slice(&run).ok()?;
+    Some(run.get_mut("checkpoint")?.get_mut("outputs")?.get_mut(node)?.take())
 }
 
 /// L'issue d'un lancement, d'après sa fin, sa sortie et le store de `dir`.
 /// N'écrit rien dans le journal de ce qu'iterion a dit.
 fn outcome(exit: &Exit, dir: &Workdir, node: &str) -> Outcome {
-    todo!()
+    match exit.end {
+        End::Stopped => return Outcome::Stopped,
+        End::TimedOut => return Outcome::TimedOut,
+        End::Exited => {}
+    }
+    match report(&exit.stdout) {
+        Report::Finished { run_id } => match node_output(&dir.store(), &run_id, node) {
+            Some(output) => Outcome::Finished(output),
+            None => Outcome::Failed { status: Label::parse("finished"), code: None },
+        },
+        Report::KeyRefused => Outcome::KeyRefused,
+        Report::Saturated => Outcome::Saturated,
+        Report::Other { status, code } => Outcome::Failed { status, code },
+    }
 }
 
 /// Ce que [`launch`] fait dans son fil. La poignée est lue et prise sous un
@@ -398,7 +686,21 @@ fn outcome(exit: &Exit, dir: &Workdir, node: &str) -> Outcome {
 /// iterion lancé, l'issue lue, le dossier effacé quelle qu'elle soit, et la
 /// poignée rendue en dernier. Bloquant.
 fn blocking(launch: &Launch, handle: &Handle, limit: Duration) -> Result<Outcome> {
-    todo!()
+    // Prise en premier, rendue en dernier : l'attente de la poignée ne finit
+    // qu'une fois le dossier effacé.
+    let Some(_turn) = handle.take()? else { return Ok(Outcome::Stopped) };
+    let dir = Workdir::create(&launch.parent)?;
+    let run = execute(launch, &dir, handle, limit).map(|exit| outcome(&exit, &dir, launch.node));
+    // Effacé quelle que soit l'issue : iterion y a écrit en clair ce qu'il a reçu.
+    if let Err(left) = dir.remove() {
+        if let Err(failed) = &run {
+            tracing::warn!("lancement d'iterion en échec : {failed:#}");
+        }
+        return Err(left);
+    }
+    let outcome = run?;
+    tracing::info!("lancement d'iterion fini : {outcome:?}");
+    Ok(outcome)
 }
 
 /// Un lancement entier ([`blocking`]), dans un fil bloquant que l'abandon de
@@ -406,7 +708,9 @@ fn blocking(launch: &Launch, handle: &Handle, limit: Duration) -> Result<Outcome
 // squelette #1021 : à retirer par le lot C
 #[allow(dead_code)]
 pub(crate) async fn launch(launch: Launch, handle: Handle, limit: Duration) -> Result<Outcome> {
-    todo!()
+    tauri::async_runtime::spawn_blocking(move || blocking(&launch, &handle, limit))
+        .await
+        .context("lancement d'iterion")?
 }
 
 /// Sur de faux iterion (scripts `sh`) : commande, dossier de travail, arrêt,

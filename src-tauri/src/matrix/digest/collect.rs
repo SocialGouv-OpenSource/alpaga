@@ -8,29 +8,45 @@
 //! L'heure ne sert que de borne approximative, à la première lecture d'un
 //! canal (24 h) et comme garde-fou (7 jours).
 //!
+//! Tous les canaux du périmètre sont lus, chacun dans ses plafonds. Quand le
+//! texte du lot dépasse son plafond, ses messages les plus anciens sortent :
+//! « ancien » se lit dans l'heure déclarée, qui n'est ici qu'un ordre de
+//! priorité approximatif.
+//!
 //! Les noms envoyés au modèle ne viennent jamais d'un identifiant Matrix :
 //! `MatrixService::person`, `person_name`, `room_label` et le nom calculé du
 //! SDK s'y rabattent tous, et ne servent donc pas ici.
 
-// squelette #1021 : à retirer par le lot B, une fois les corps écrits
-#![allow(unused_variables, dead_code)]
+use std::{collections::HashMap, time::Duration};
 
-use std::time::Duration;
-
-use anyhow::Result;
-use matrix_sdk::{Client, Room, deserialized_responses::TimelineEvent, ruma::UserId};
+use anyhow::{Context, Result};
+use futures_util::{StreamExt, stream};
+use matrix_sdk::{
+    Client, Room, RoomState,
+    deserialized_responses::TimelineEvent,
+    room::MessagesOptions,
+    ruma::{MilliSecondsSinceUnixEpoch, OwnedUserId, RoomId, UserId},
+};
+use serde_json::Value;
 
 use super::{
+    super::{strip_reply_fallback, threads::root_content},
     DigestScope,
     model::{Batch, Cursor, Cursors, Kind, Message},
 };
+use crate::notifications::readable;
 
 /// Événements demandés par page.
 const PAGE: u32 = 50;
+/// Pages lues par canal, au plus : un canal noyé sous les réactions, ou un
+/// serveur qui rend des pages vides sans fin, s'arrête là comme à un plafond.
+const ROOM_PAGES: usize = 20;
 /// Messages gardés par canal, au plus : les plus récents.
 const ROOM_MESSAGES: usize = 200;
 /// Caractères de texte gardés dans tout le lot, au plus.
 const TOTAL_CHARS: usize = 60_000;
+/// Canaux lus en même temps.
+const READS: usize = 8;
 /// Délai de lecture d'un canal : au-delà, il est sauté. Il borne aussi les
 /// relances du SDK, qui insiste 15 min sur une erreur 5xx.
 const ROOM_TIMEOUT: Duration = Duration::from_secs(20);
@@ -51,20 +67,73 @@ const NO_CHANNEL_NAME: &str = "Canal sans nom";
 // squelette #1021 : à retirer par le lot C
 #[allow(dead_code)]
 pub(super) async fn collect(client: &Client, scope: &DigestScope, cursors: &Cursors, now: u64) -> Result<Batch> {
-    todo!()
+    collect_within(client, scope, cursors, now, ROOM_TIMEOUT).await
+}
+
+/// [`collect`], avec le délai de lecture d'un canal en argument. Les canaux
+/// sont lus à plusieurs à la fois et rangés dans l'ordre de leur identifiant ;
+/// le plafond de caractères est tenu après chacun, et les messages gardés
+/// prennent leur nom dans le lot à la fin.
+async fn collect_within(
+    client: &Client,
+    scope: &DigestScope,
+    cursors: &Cursors,
+    now: u64,
+    patience: Duration,
+) -> Result<Batch> {
+    // Chaque lecture possède son salon : le futur de la collecte traverse ainsi les fils.
+    let reads = stream::iter(rooms_in_scope(client, scope))
+        .map(|room| async move {
+            let read = read_or_skip(&room, cursors.get(room.room_id().as_str()), now, patience).await;
+            (room, read)
+        })
+        .buffered(READS);
+    let mut reads = std::pin::pin!(reads);
+    let mut batch = Batch::default();
+    while let Some((room, read)) = reads.next().await {
+        let Some(read) = read else {
+            batch.skipped += 1;
+            continue;
+        };
+        batch.rooms += 1;
+        if let Some(cursor) = read.cursor {
+            batch.cursors.insert(room.room_id().to_string(), cursor);
+        }
+        batch.messages.extend(read.messages);
+        let trimmed = fit(&mut batch.messages, TOTAL_CHARS);
+        batch.truncated |= read.truncated || trimmed;
+    }
+    for (index, message) in batch.messages.iter_mut().enumerate() {
+        message.id = format!("m{}", index + 1);
+    }
+    Ok(batch)
 }
 
 /// Les salons à lire, dans l'ordre de leur identifiant : ceux choisis et
 /// encore rejoints, ou tous les salons rejoints hors espaces, les
 /// conversations privées seulement si `include_direct`.
 fn rooms_in_scope(client: &Client, scope: &DigestScope) -> Vec<Room> {
-    todo!()
+    let candidates: Vec<Room> = match scope {
+        DigestScope::Selected { rooms } => {
+            rooms.iter().filter_map(|id| client.get_room(&RoomId::parse(id).ok()?)).collect()
+        }
+        DigestScope::All { include_direct } => client
+            .rooms()
+            .into_iter()
+            .filter(|room| !room.is_space() && (*include_direct || room.direct_targets().is_empty()))
+            .collect(),
+    };
+    // `get_room` et `rooms` rendent aussi les invitations et les salons quittés.
+    let mut rooms: Vec<Room> = candidates.into_iter().filter(|room| room.state() == RoomState::Joined).collect();
+    rooms.sort_by(|a, b| a.room_id().cmp(b.room_id()));
+    rooms.dedup_by(|a, b| a.room_id() == b.room_id());
+    rooms
 }
 
 /// Ce que la lecture d'un canal apporte au lot.
 struct RoomRead {
     /// Les messages gardés, du plus ancien au plus récent ; leur nom dans le
-    /// lot est posé par `collect`.
+    /// lot est posé par la collecte.
     messages: Vec<Message>,
     /// Le dernier événement du canal ; rien si le serveur n'en rend aucun.
     cursor: Option<Cursor>,
@@ -72,20 +141,172 @@ struct RoomRead {
     truncated: bool,
 }
 
+/// Lit un canal dans son délai. Rien s'il échoue ou tarde : il est sauté, et
+/// le journal le dit sans rien de ses messages. D'un échec, il n'écrit que
+/// l'étape manquée, une phrase fixe : la cause peut citer la réponse du
+/// serveur, et une requête refusée a déjà sa ligne (`journal_requetes.rs`).
+async fn read_or_skip(room: &Room, cursor: Option<&Cursor>, now: u64, patience: Duration) -> Option<RoomRead> {
+    match tokio::time::timeout(patience, read_room(room, cursor, now)).await {
+        Ok(Ok(read)) => Some(read),
+        Ok(Err(e)) => {
+            tracing::warn!(room_id = %room.room_id(), "synthèse : canal sauté : {e}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!(room_id = %room.room_id(), "synthèse : canal sauté, pas lu en {patience:?}");
+            None
+        }
+    }
+}
+
 /// Remonte un canal page par page jusqu'à son repère, au début du salon, à
-/// la borne d'heure ou à un plafond, `budget` caractères au plus. Une page
+/// la borne d'heure ou à un plafond (messages gardés, pages lues). Une page
 /// vide suivie d'un jeton ne l'arrête pas. Une modification ne remplace le
 /// texte d'un message que si elle vient de son auteur : celle d'un autre
 /// compte est écartée, comme celle dont le message n'est pas dans le lot.
-async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64, budget: usize) -> Result<RoomRead> {
-    todo!()
+async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<RoomRead> {
+    let room_id = room.room_id().to_string();
+    let room_name = channel_name(room);
+    let own = room.own_user_id();
+    let mut names: HashMap<OwnedUserId, String> = HashMap::new();
+    // Du plus récent au plus ancien, comme le serveur les rend.
+    let mut messages: Vec<Message> = Vec::new();
+    // Par message visé, la modification la plus récente de chaque expéditeur :
+    // la première rencontrée en remontant. L'auteur du message n'est connu
+    // qu'une fois le message lui-même rencontré.
+    let mut edits: HashMap<String, Vec<(OwnedUserId, String)>> = HashMap::new();
+    let mut newest = None;
+    let mut cursor_met = false;
+    let mut truncated = false;
+    let mut from: Option<String> = None;
+    let mut pages = 0;
+    'pages: loop {
+        if pages == ROOM_PAGES {
+            truncated = true;
+            break;
+        }
+        pages += 1;
+        let mut options = MessagesOptions::backward().from(from.as_deref());
+        options.limit = PAGE.into();
+        let page = room.messages(options).await.context("le serveur n'a pas rendu les messages du canal")?;
+        for event in &page.chunk {
+            let event_id = event.event_id();
+            let ts = declared_ts(event);
+            if newest.is_none()
+                && let Some(event_id) = event_id
+            {
+                newest = Some(Cursor { event_id: event_id.to_string(), ts: ts.unwrap_or(0) });
+            }
+            if bound_reached(event_id.map(|id| id.as_str()), ts, cursor, now) {
+                cursor_met = cursor.is_some_and(|cursor| event_id.is_some_and(|id| id == cursor.event_id.as_str()));
+                break 'pages;
+            }
+            let (Some(event_id), Some(sender)) = (event_id, event.sender()) else { continue };
+            match sorted(event) {
+                Sorted::Dropped => {}
+                Sorted::Edit { target, text } => {
+                    let known = edits.entry(target).or_default();
+                    if !known.iter().any(|(editor, _)| *editor == sender) {
+                        known.push((sender, text));
+                    }
+                }
+                Sorted::Message { kind, text, thread_root } => {
+                    if messages.len() == ROOM_MESSAGES {
+                        truncated = true;
+                        break 'pages;
+                    }
+                    let sender_name = match names.get(&sender) {
+                        Some(name) => name.clone(),
+                        None => {
+                            let name = author_name(room, &sender).await?;
+                            names.insert(sender.clone(), name.clone());
+                            name
+                        }
+                    };
+                    messages.push(Message {
+                        id: String::new(),
+                        room_id: room_id.clone(),
+                        room_name: room_name.clone(),
+                        event_id: event_id.to_string(),
+                        thread_root,
+                        own: sender == own,
+                        sender: sender.to_string(),
+                        sender_name,
+                        ts,
+                        kind,
+                        text,
+                    });
+                }
+            }
+        }
+        match page.end {
+            Some(token) => from = Some(token),
+            None => break,
+        }
+    }
+    if cursor.is_some() && !cursor_met && !truncated {
+        tracing::warn!(
+            room_id = %room.room_id(),
+            "synthèse : repère introuvable dans ce canal, lecture bornée à sept jours"
+        );
+    }
+    for message in &mut messages {
+        let by_author = edits
+            .get(&message.event_id)
+            .and_then(|known| known.iter().find(|(editor, _)| editor.as_str() == message.sender));
+        if let Some((_, text)) = by_author {
+            message.text.clone_from(text);
+        }
+    }
+    messages.reverse();
+    Ok(RoomRead { messages, cursor: newest, truncated })
+}
+
+/// L'heure que le serveur d'origine déclare, lue dans l'événement : rien pour
+/// une heure absente, nulle ou illisible. `TimelineEvent::timestamp` la
+/// plafonne à l'heure courante, et ne sert donc pas ici.
+fn declared_ts(event: &TimelineEvent) -> Option<u64> {
+    let ts: MilliSecondsSinceUnixEpoch = event.raw().get_field("origin_server_ts").ok().flatten()?;
+    Some(u64::from(ts.0)).filter(|ts| *ts != 0)
 }
 
 /// La remontée s'arrête à cet événement : c'est celui du repère, ou son heure
 /// passe sous la borne (7 jours ; 24 h sans repère). Une heure nulle ou
 /// absente ne borne rien.
 fn bound_reached(event_id: Option<&str>, ts: Option<u64>, cursor: Option<&Cursor>, now: u64) -> bool {
-    todo!()
+    if let (Some(event_id), Some(cursor)) = (event_id, cursor)
+        && event_id == cursor.event_id
+    {
+        return true;
+    }
+    let Some(ts) = ts.filter(|ts| *ts != 0) else { return false };
+    let older_than = |window: Duration| ts < now.saturating_sub(window.as_millis() as u64);
+    older_than(MAX_WINDOW) || (cursor.is_none() && older_than(FIRST_WINDOW))
+}
+
+/// Retire du lot ses messages les plus anciens tant que son texte dépasse
+/// `max` caractères, et dit s'il en a retiré. « Ancien » se lit dans l'heure
+/// déclarée, un ordre de priorité approximatif ; un message sans heure passe
+/// pour le plus ancien, et à heure égale le premier du lot sort d'abord.
+fn fit(messages: &mut Vec<Message>, max: usize) -> bool {
+    let sizes: Vec<usize> = messages.iter().map(|message| message.text.chars().count()).collect();
+    let mut total: usize = sizes.iter().sum();
+    if total <= max {
+        return false;
+    }
+    let mut oldest_first: Vec<usize> = (0..messages.len()).collect();
+    oldest_first.sort_by_key(|&index| (messages[index].ts.unwrap_or(0), index));
+    let mut kept = vec![true; messages.len()];
+    for index in oldest_first {
+        if total <= max {
+            break;
+        }
+        total -= sizes[index];
+        kept[index] = false;
+    }
+    let mut kept = kept.into_iter();
+    messages.retain(|_| kept.next().unwrap_or(false));
+    true
 }
 
 /// Un événement remonté, tel que la collecte le range.
@@ -101,23 +322,55 @@ enum Sorted {
 }
 
 /// Range un événement d'après son genre (`threads::root_content`) et sa
-/// relation (`m.relates_to`).
+/// relation (`m.relates_to`). La citation de repli d'une réponse, qui porte
+/// l'identifiant de l'auteur cité, est ôtée du texte.
 fn sorted(event: &TimelineEvent) -> Sorted {
-    todo!()
+    let raw = event.raw();
+    let (genre, body) = root_content(raw);
+    let content: Value = raw.get_field("content").ok().flatten().unwrap_or_default();
+    let kind = match genre {
+        // `root_content` range aussi sous « text » les genres qu'il ne nomme
+        // pas : une demande de vérification, dont le corps cite l'identifiant
+        // de son auteur, une position, un avis du serveur.
+        "text" if content["msgtype"] == "m.text" => Kind::Text,
+        "notice" => Kind::Notice,
+        "emote" => Kind::Emote,
+        "image" => Kind::Image,
+        "file" => Kind::File,
+        _ => return Sorted::Dropped,
+    };
+    let relation = &content["m.relates_to"];
+    if relation["rel_type"] == "m.replace" {
+        return match (relation["event_id"].as_str(), content["m.new_content"]["body"].as_str()) {
+            (Some(target), Some(text)) => {
+                Sorted::Edit { target: target.to_owned(), text: strip_reply_fallback(text).to_owned() }
+            }
+            _ => Sorted::Dropped,
+        };
+    }
+    let thread_root =
+        (relation["rel_type"] == "m.thread").then(|| relation["event_id"].as_str().map(str::to_owned)).flatten();
+    Sorted::Message { kind, text: strip_reply_fallback(&body).to_owned(), thread_root }
 }
 
 /// Le nom d'auteur envoyé au modèle : le nom affiché de sa fiche de membre
 /// dans la base locale s'il est lisible. Sans fiche, ou avec une fiche sans
 /// nom affiché lisible : « Membre », jamais un nom tiré de l'identifiant.
-async fn author_name(room: &Room, user: &UserId) -> String {
-    todo!()
+async fn author_name(room: &Room, user: &UserId) -> Result<String> {
+    let member = room.get_member_no_sync(user).await.context("fiche de membre illisible dans la base locale")?;
+    let name = member.as_ref().and_then(|member| member.display_name()).filter(|name| readable(name));
+    Ok(name.unwrap_or(NO_AUTHOR).to_owned())
 }
 
 /// Le nom de canal envoyé au modèle : le nom donné au salon s'il est lisible,
 /// sinon « Conversation » pour une conversation privée et « Canal sans nom »
 /// pour le reste. Jamais le nom que le SDK calcule d'après les membres.
 fn channel_name(room: &Room) -> String {
-    todo!()
+    match room.name().filter(|name| readable(name)) {
+        Some(name) => name,
+        None if room.direct_targets().is_empty() => NO_CHANNEL_NAME.to_owned(),
+        None => NO_DIRECT_NAME.to_owned(),
+    }
 }
 
 /// Sur le banc d'essai, avec `/messages` simulé : périmètre, genres,
