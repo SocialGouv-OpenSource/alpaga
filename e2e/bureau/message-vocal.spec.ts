@@ -23,18 +23,35 @@ async function fauxMicro(page: Page, refus = false) {
   }, refus);
 }
 
+/**
+ * Lance l'enregistrement, et rend « Arrêter ». Si le navigateur refuse d'enregistrer le son de
+ * synthèse, l'enregistreur le dit (« Enregistrement impossible ») : sous macOS, le WebKit de
+ * Playwright le refuse (#964) ; l'essai est sauté avec l'erreur exacte, et le vrai micro
+ * se vérifie en recette sur l'app Mac. Ailleurs, c'est un échec.
+ */
+async function demarrer(page: Page, browserName: string) {
+  await page.getByRole("button", { name: "Enregistrer un message vocal" }).click();
+  const arreter = enregistreur(page).getByRole("button", { name: "Arrêter" });
+  const refus = page.locator(".toast").filter({ hasText: "Enregistrement impossible" });
+  await expect(arreter.or(refus)).toBeVisible();
+  if (await refus.isVisible()) {
+    const erreur = (await refus.textContent()) ?? "";
+    test.skip(browserName === "webkit" && process.platform === "darwin", `WebKit sous macOS : ${erreur}`);
+    throw new Error(erreur);
+  }
+  return arreter;
+}
+
 /** Sans MediaRecorder (WebKitGTK), le bouton n'est pas proposé : rien à essayer. */
 async function sansEnregistreur(page: Page) {
   return page.evaluate(() => typeof MediaRecorder === "undefined");
 }
 
-test("enregistrer, arrêter, réécouter puis envoyer un message vocal (#964)", async ({ page, depart }) => {
+test("enregistrer, arrêter, réécouter puis envoyer un message vocal (#964)", async ({ page, depart, browserName }) => {
   await fauxMicro(page);
   await ouvrirDemo(page, depart);
   test.skip(await sansEnregistreur(page), "pas de MediaRecorder dans ce navigateur");
-  await page.getByRole("button", { name: "Enregistrer un message vocal" }).click();
-
-  const arreter = enregistreur(page).getByRole("button", { name: "Arrêter" });
+  const arreter = await demarrer(page, browserName);
   await expect(arreter).toBeFocused();
   await expect(enregistreur(page)).toContainText(/Enregistrement 0:0[1-9]/);
   await arreter.click();
@@ -51,13 +68,12 @@ test("enregistrer, arrêter, réécouter puis envoyer un message vocal (#964)", 
   await expect(dernier.getByRole("button", { name: /^Écouter/ })).toBeVisible();
 });
 
-test("jeter un enregistrement : rien ne part, la saisie reprend le focus (#964)", async ({ page, depart }) => {
+test("jeter un enregistrement : rien ne part, la saisie reprend le focus (#964)", async ({ page, depart, browserName }) => {
   await fauxMicro(page);
   await ouvrirDemo(page, depart);
   test.skip(await sansEnregistreur(page), "pas de MediaRecorder dans ce navigateur");
   const avant = await page.getByRole("main").locator(".msg[data-id]").count();
-  await page.getByRole("button", { name: "Enregistrer un message vocal" }).click();
-  await expect(enregistreur(page).getByRole("button", { name: "Arrêter" })).toBeFocused();
+  await expect(await demarrer(page, browserName)).toBeFocused();
   await enregistreur(page).getByRole("button", { name: "Jeter" }).click();
   await expect(enregistreur(page)).toHaveCount(0);
   await expect(saisie(page)).toBeFocused();

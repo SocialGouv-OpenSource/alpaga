@@ -108,38 +108,49 @@ export function VoiceRecorder({ roomId, threadRoot, onDone }: Props) {
         return;
       }
       if (cancelled) return release();
-      const type = recordingType();
-      recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-      const chunks: Blob[] = [];
-      const levels: number[] = [];
-      // Le niveau du son, pour l'onde : la moyenne quadratique d'un court échantillon.
-      context = new AudioContext();
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 1024;
-      context.createMediaStreamSource(stream).connect(analyser);
-      const sample = new Uint8Array(analyser.fftSize);
-      const started = Date.now();
-      timer = window.setInterval(() => {
-        analyser.getByteTimeDomainData(sample);
-        let sum = 0;
-        for (const v of sample) sum += ((v - 128) / 128) ** 2;
-        levels.push(Math.sqrt(sum / sample.length));
-        setNow(Date.now());
-        if (Date.now() - started >= VOICE_MAX_MS) recorder?.stop();
-      }, LEVEL_EVERY);
-      recorder.ondataavailable = (e) => e.data.size > 0 && chunks.push(e.data);
-      recorder.onstop = () => {
-        const duration = Date.now() - started;
+      // Un format refusé, un enregistreur qui ne démarre pas : le dire, et rendre la zone de
+      // saisie, plutôt que de rester sur « Ouverture du micro… ».
+      try {
+        const type = recordingType();
+        recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+        const chunks: Blob[] = [];
+        const levels: number[] = [];
+        // Le niveau du son, pour l'onde : la moyenne quadratique d'un court échantillon.
+        context = new AudioContext();
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 1024;
+        context.createMediaStreamSource(stream).connect(analyser);
+        const sample = new Uint8Array(analyser.fftSize);
+        const started = Date.now();
+        timer = window.setInterval(() => {
+          analyser.getByteTimeDomainData(sample);
+          let sum = 0;
+          for (const v of sample) sum += ((v - 128) / 128) ** 2;
+          levels.push(Math.sqrt(sum / sample.length));
+          setNow(Date.now());
+          if (Date.now() - started >= VOICE_MAX_MS) recorder?.stop();
+        }, LEVEL_EVERY);
+        recorder.ondataavailable = (e) => e.data.size > 0 && chunks.push(e.data);
+        recorder.onstop = () => {
+          const duration = Date.now() - started;
+          release();
+          if (cancelled) return;
+          const audio = new Blob(chunks, { type: recorder?.mimeType || type || "audio/webm" });
+          setPhase({ kind: "recorded", audio, url: URL.createObjectURL(audio), duration, waveform: waveform(levels) });
+          announce(`Message vocal enregistré : ${voiceDuration(duration)}. Réécoutez-le, envoyez-le ou jetez-le.`);
+        };
+        stopRef.current = () => recorder?.state === "recording" && recorder.stop();
+        recorder.start(250);
+        setPhase({ kind: "recording", started });
+        announce("Enregistrement du message vocal en cours.");
+      } catch (e) {
+        recorder = null;
         release();
-        if (cancelled) return;
-        const audio = new Blob(chunks, { type: recorder?.mimeType || type || "audio/webm" });
-        setPhase({ kind: "recorded", audio, url: URL.createObjectURL(audio), duration, waveform: waveform(levels) });
-        announce(`Message vocal enregistré : ${voiceDuration(duration)}. Réécoutez-le, envoyez-le ou jetez-le.`);
-      };
-      stopRef.current = () => recorder?.state === "recording" && recorder.stop();
-      recorder.start(250);
-      setPhase({ kind: "recording", started });
-      announce("Enregistrement du message vocal en cours.");
+        if (!cancelled) {
+          notify(microphoneError(e));
+          done.current();
+        }
+      }
     })();
     return () => {
       cancelled = true;
