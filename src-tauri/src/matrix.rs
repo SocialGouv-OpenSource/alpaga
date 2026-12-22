@@ -70,7 +70,8 @@ use matrix_sdk::{
                 join_rules::{AllowRule, JoinRule, RoomJoinRulesEventContent},
                 member::MembershipState,
                 message::{
-                    AddMentions, FormattedBody, MessageFormat, MessageType, ReplyWithinThread, RoomMessageEventContent,
+                    AddMentions, EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType,
+                    ReplyWithinThread, RoomMessageEventContent,
                 },
                 pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, UserPowerLevel},
@@ -128,6 +129,7 @@ mod host;
 mod http;
 #[cfg(test)]
 mod key_recovery_tests;
+mod keywords;
 #[cfg(test)]
 mod messages_tests;
 #[cfg(test)]
@@ -867,7 +869,11 @@ impl MatrixService {
         active.tasks.push(tauri::async_runtime::spawn(self.clone().reminders_task()));
         // Recherche (#672) : la remontée de l'historique pour l'index, au bureau.
         #[cfg(all(desktop, not(test)))]
-        active.tasks.push(tauri::async_runtime::spawn(search::backfill(self.clone(), active.client.clone())));
+        active.tasks.push(tauri::async_runtime::spawn(search::backfill(
+            self.clone(),
+            active.client.clone(),
+            active.sync.clone(),
+        )));
         Ok(())
     }
 
@@ -1628,13 +1634,8 @@ impl MatrixService {
     /// Mesures de la session (#703) : la première réponse du serveur, puis la
     /// mémoire, le nombre de salons et la taille des bases toutes les 30 min.
     async fn startup_task(self: Arc<Self>, sync: Arc<SyncService>, store_dir: PathBuf) {
-        let mut states = sync.room_list_service().state();
-        // L'état de la liste ne change qu'après une réponse du serveur.
-        while let Some(state) = states.next().await {
-            if !matches!(state, RoomListState::Init | RoomListState::Error { .. } | RoomListState::Terminated { .. }) {
-                startup::step("première synchronisation", "");
-                break;
-            }
+        if first_sync(&sync).await {
+            startup::step("première synchronisation", "");
         }
         loop {
             tokio::time::sleep(startup::REPORT_EVERY).await;
@@ -2207,9 +2208,9 @@ impl MatrixService {
 
     pub async fn join(&self, room_id: String, via: Vec<String>) -> Result<()> {
         let client = self.client().await?;
-        let room_id = RoomId::parse(&room_id)?;
+        // Un identifiant (`!…`) ou une adresse (`#…`, /join #742).
+        let target = <&RoomOrAliasId>::try_from(room_id.as_str()).context("adresse de canal invalide")?;
         let servers: Vec<OwnedServerName> = via.iter().filter_map(|s| ServerName::parse(s).ok()).collect();
-        let target: &RoomOrAliasId = <&RoomOrAliasId>::from(&*room_id);
         client.join_room_by_id_or_alias(target, &servers).await.context("impossible de rejoindre ce canal")?;
         Ok(())
     }
@@ -3411,6 +3412,16 @@ impl MatrixService {
         Ok(())
     }
 
+    /// « /me » (#742) : une action à la troisième personne (`m.emote`), comme
+    /// dans Element et Mattermost. En Markdown, sans mention ni aperçu.
+    pub async fn send_emote(self: Arc<Self>, room_id: String, thread_root: Option<String>, body: String) -> Result<()> {
+        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
+        let content = RoomMessageEventContent::new(MessageType::Emote(EmoteMessageEventContent::markdown(body)));
+        sending::wake(timeline.room());
+        timeline.send(content.into()).await.context("envoi du message")?;
+        Ok(())
+    }
+
     /// Transfère un message vers un autre salon (#616), comme Element : son
     /// contenu repart tel quel (texte, mise en forme, ou fichier sans nouvel
     /// envoi, mêmes informations de fichier). Sans relation ni `m.mentions` :
@@ -3829,15 +3840,51 @@ async fn local_access_rule(room: &Room) -> Option<Option<bool>> {
     Some(content.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"))
 }
 
+/// Attend la première réponse du serveur à la synchronisation de la liste des
+/// salons ; faux si la synchronisation s'arrête avant.
+async fn first_sync(sync: &SyncService) -> bool {
+    let synced = |state: &RoomListState| {
+        !matches!(state, RoomListState::Init | RoomListState::Error { .. } | RoomListState::Terminated { .. })
+    };
+    let mut states = sync.room_list_service().state();
+    if synced(&states.get()) {
+        return true;
+    }
+    // L'état de la liste ne change qu'après une réponse du serveur.
+    while let Some(state) = states.next().await {
+        if synced(&state) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Contenu de la règle d'accès Tchap d'un salon (`im.vector.room.access_rules`).
 async fn access_rules_content(client: &Client, room_id: &RoomId) -> Option<serde_json::Value> {
+    access_rules_state(client, room_id).await.ok().flatten()
+}
+
+/// La même, en distinguant le salon qui n'a pas cet événement (`Ok(None)` : le
+/// serveur Matrix répond `M_NOT_FOUND`, une réponse ordinaire) de la lecture
+/// qui échoue (#735). Un 404 qui n'est pas du Matrix, comme la page d'un
+/// pare-feu, est un échec : le garder ferait passer le salon pour « sans
+/// règle », pour toujours.
+async fn access_rules_state(
+    client: &Client,
+    room_id: &RoomId,
+) -> std::result::Result<Option<serde_json::Value>, matrix_sdk::HttpError> {
     let request = get_state_event_for_key::v3::Request::new(
         room_id.to_owned(),
         StateEventType::from(ACCESS_RULES_EVENT),
         String::new(),
     );
-    let response = client.send(request).await.ok()?;
-    serde_json::from_str(response.event_or_content.get()).ok()
+    match client.send(request).await {
+        Ok(response) => Ok(serde_json::from_str(response.event_or_content.get()).ok()),
+        Err(e) if matches!(e.client_api_error_kind(), Some(matrix_sdk::ruma::api::error::ErrorKind::NotFound)) => {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Appel au serveur d'identité de Tchap (API v2), avec le client HTTP du SDK.

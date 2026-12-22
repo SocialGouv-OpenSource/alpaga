@@ -302,7 +302,7 @@ function attached(
   id: string,
   who: string,
   at: string,
-  kind: "image" | "file",
+  kind: "image" | "file" | "audio" | "video",
   attachment: Partial<Attachment> & { name: string },
   caption?: string,
 ): Message {
@@ -365,6 +365,8 @@ const DEMO_FILES: Record<string, string> = {
 const demoSaves: Record<string, number> = {};
 /** Pièces jointes envoyées dans la démo : l’adresse d’une image et les octets. */
 const demoSent: Record<string, { url: string | null; bytes: ArrayBuffer }> = {};
+/** Envoyés comme son ou vidéo (#779) : la démo les rend à la lecture. */
+const demoPlayable: Record<string, boolean> = {};
 
 /**
  * Accusés de lecture fictifs : la plupart des membres ont lu jusqu’au dernier
@@ -609,6 +611,9 @@ export function createDemoBackend(): Backend {
   let saved: SavedMessage[] = [];
   const drafts = demoDrafts();
   let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true, badge: "all" };
+  /** Mots-clés de notification du compte de démo (#785). */
+  let keywords = ["astreinte", "séminaire"];
+  const sortedKeywords = () => [...keywords].sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
   // « Ne pas déranger » (#645), en mémoire.
   let quiet: DoNotDisturb | null = null;
   let reminders: Reminder[] = [];
@@ -762,6 +767,11 @@ export function createDemoBackend(): Backend {
     mediaShare: async (eventId) => {
       if (!DEMO_FILES[eventId]) throw new Error("fichier bloqué par l’antivirus de Tchap");
     },
+    mediaPlay: async (eventId) => {
+      const sent = demoSent[eventId];
+      if (!sent || !demoPlayable[eventId]) throw new Error("ni un son ni une vidéo");
+      return sent.bytes;
+    },
     mediaImage: async (eventId) => {
       const sent = demoSent[eventId];
       if (sent?.url) return sent.bytes;
@@ -849,8 +859,16 @@ export function createDemoBackend(): Backend {
           if (/^eicar/i.test(file.name)) return reject(new Error("fichier refusé par le serveur"));
           // Comme le moteur (`sent_type`) : seules les images que la page sait montrer partent en image.
           const image = PREVIEWABLE.has(file.mimetype);
+          // Le SDK envoie un son ou une vidéo en `m.audio` ou `m.video` (#779).
+          const kind = image
+            ? "image"
+            : file.mimetype.startsWith("audio/")
+              ? "audio"
+              : file.mimetype.startsWith("video/")
+                ? "video"
+                : "file";
           const sent: Message = {
-            ...attached(`me${++counter}`, "me", "00:00", image ? "image" : "file", {
+            ...attached(`me${++counter}`, "me", "00:00", kind, {
               name: file.name,
               size: bytes.byteLength,
               mimetype: file.mimetype || null,
@@ -863,6 +881,7 @@ export function createDemoBackend(): Backend {
           const eventId = `$me${counter}`;
           DEMO_SCANS[eventId] = ["clean", 300];
           DEMO_FILES[eventId] = file.name;
+          demoPlayable[eventId] = kind === "audio" || kind === "video";
           demoSent[eventId] = { url: image ? URL.createObjectURL(new Blob([bytes], { type: file.mimetype })) : null, bytes };
           if (file.threadRoot) (replies[file.threadRoot] ??= []).push(sent);
           else (messages[file.roomId] ??= []).push(sent);
@@ -895,6 +914,15 @@ export function createDemoBackend(): Backend {
             : { eventId: replyTo, sender: null, senderName: null, excerpt: null, state: "missing" as const },
         }),
       };
+      if (threadRoot) (replies[threadRoot] ??= []).push(sent);
+      else (messages[roomId] ??= []).push(sent);
+      later(() => {
+        emitTimeline(roomId, null);
+        if (threadRoot) emitTimeline(roomId, threadRoot);
+      });
+    },
+    sendEmote: async (roomId, threadRoot, body) => {
+      const sent: Message = { ...message(`me${++counter}`, "me", "00:00", body), kind: "emote", ts: Date.now() };
       if (threadRoot) (replies[threadRoot] ??= []).push(sent);
       else (messages[roomId] ??= []).push(sent);
       later(() => {
@@ -1340,6 +1368,21 @@ export function createDemoBackend(): Backend {
     },
     setNotificationPrefs: async (prefs) => {
       notificationPrefs = { ...prefs };
+    },
+    notifyKeywords: async () => sortedKeywords(),
+    addNotifyKeyword: async (keyword) => {
+      // Les mêmes refus que le moteur (`keywords.rs`).
+      const word = keyword.trim().replace(/\s+/g, " ");
+      if (!word) throw new Error("Écrivez le mot à suivre.");
+      if ([...word].length > 60) throw new Error("Un mot-clé fait 60 caractères au plus.");
+      if (word.startsWith(".")) throw new Error("Un mot-clé ne commence pas par un point.");
+      if (/[/\\]/.test(word)) throw new Error("Un mot-clé ne contient pas de barre oblique.");
+      if (!keywords.includes(word)) keywords.push(word);
+      return sortedKeywords();
+    },
+    removeNotifyKeyword: async (keyword) => {
+      keywords = keywords.filter((k) => k !== keyword);
+      return sortedKeywords();
     },
     // La démo tourne dans un navigateur : pas de notification système.
     testNotification: async () => {},

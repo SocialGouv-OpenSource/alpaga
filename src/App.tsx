@@ -12,7 +12,6 @@ import { focusComposer } from "./lib/focus";
 import { stepHistory, useChannelHistory } from "./lib/history";
 import { useHoverBarEscape } from "./lib/hoverbar";
 import {
-  boot,
   closeModal,
   closeRhs,
   getState,
@@ -22,6 +21,7 @@ import {
   openModal,
   noteShortcut,
   quitApp,
+  start,
   startUpdateChecks,
   toggleRhs,
   useStore,
@@ -150,9 +150,9 @@ export default function App() {
   useDrawerRules();
   usePageTitle();
   useEffect(() => {
-    void boot();
-    // Mise à jour de l’app (#10) : au lancement, puis toutes les 6 heures.
-    startUpdateChecks();
+    // Mise à jour de l’app (#10) : au lancement, puis toutes les 6 heures. Pas pendant
+    // l’essai de démarrage d’une version (#816), qui ne touche pas au réseau.
+    void start().then((probing) => probing || startUpdateChecks());
   }, []);
 
   switch (session.kind) {
