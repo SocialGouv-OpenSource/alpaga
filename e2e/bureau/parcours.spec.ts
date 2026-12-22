@@ -216,7 +216,7 @@ test("image en grand : le focus, la fermeture et la copie", async ({ page, depar
 
   // Ouverte, elle donne le focus à « Fermer » ; Échap la referme et le rend à la vignette.
   await vignette.click();
-  await expect(visionneuse).toContainText("Julie Moreau · 09:40 · 86 Ko");
+  await expect(visionneuse).toContainText(/Julie Moreau · .+ à 09:40 · 86 Ko/);
   await expect(fermer).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(visionneuse).toBeHidden();

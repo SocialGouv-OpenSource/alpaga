@@ -144,4 +144,14 @@ describe("marquer un canal comme non lu (#498)", () => {
     expect(calls).toEqual([`non lu ${ROOM}`, `lu ${ROOM}`]);
     expect(getState().channels.find((c) => c.id === ROOM)?.unread).toBe(false);
   });
+
+  it("le canal ouvert et celui marqué depuis la liste gardent leur place jusqu'au prochain canal ouvert (#857)", async () => {
+    // Ouvert lu : il reste dans sa section même si un message le rend non lu.
+    expect(getState().unreadHeld).toEqual({ [ROOM]: false });
+    await setChannelUnread(OTHER, true);
+    expect(getState().unreadHeld).toEqual({ [ROOM]: false, [OTHER]: false });
+    // Rouvrir le canal ouvert libère les autres ; le sien garde sa place.
+    await openChannel(ROOM);
+    expect(getState().unreadHeld).toEqual({ [ROOM]: false });
+  });
 });
