@@ -4,8 +4,14 @@
 # d'administration du dépôt) et son mot de passe macOS (sudo) :
 #
 #   outils/mac-local.sh installer [nombre de machines, 1 par défaut, 2 au plus]
+#   outils/mac-local.sh relancer      après une mise à jour de ce script
+#   outils/mac-local.sh pause | reprendre
 #   outils/mac-local.sh retirer
 #   outils/mac-local.sh etat
+#
+# installer et relancer mettent le Mac en pause le temps du travail, vérifient tout (garde,
+# script de fin, runners en ligne chez GitHub), et ne lèvent la pause que si tout va bien.
+# installer 2 sur un Mac qui a déjà une machine : remet la première à jour et ajoute la seconde.
 #
 # installer :
 # 1. crée un compte macOS caché, « alpaga-ci », sans mot de passe connu, qui n'ouvre jamais de
@@ -178,6 +184,8 @@ installer() {
     sudo -u "$COMPTE" -H bash -c 'curl --proto =https --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path' >/dev/null
   fi
 
+  mkdir -p "$SIGNAL_DOSSIER"
+  touch "$SIGNAL_DOSSIER/pause"
   poser_garde
 
   echo "→ Runner officiel de GitHub"
@@ -195,7 +203,12 @@ installer() {
 
   for n in $(seq 1 "$nombre"); do
     ici="$DOSSIER/runner-$n"
-    if [ -e "$ici/.runner" ]; then echo "runner-$n déjà installé (outils/mac-local.sh retirer, pour repartir de zéro)."; continue; fi
+    if [ -e "$ici/.runner" ]; then
+      echo "→ runner-$n déjà installé : .env et LaunchDaemon remis à jour"
+      ecrire_env "$ici"
+      lancer "$n"
+      continue
+    fi
     sudo -u "$COMPTE" mkdir -p "$ici"
     sudo -u "$COMPTE" tar -xzf "$archive" -C "$ici"
     sudo -u "$COMPTE" bash -c "cd '$ici' && ./config.sh --unattended --replace \
@@ -217,8 +230,9 @@ installer() {
   rm -rf "$depot_archive"
 
   poser_signal
+  verifier_puis_reprendre
 
-  echo "Installé : $nombre machine(s) « $ETIQUETTE » sous le compte $COMPTE. Retirer : outils/mac-local.sh retirer"
+  echo "Installé et vérifié : $nombre machine(s) « $ETIQUETTE » sous le compte $COMPTE, pause levée. Retirer : outils/mac-local.sh retirer"
   conseils
 }
 
@@ -350,6 +364,13 @@ relancer() {
     lancer "$n"
   done
   poser_signal
+  verifier_puis_reprendre
+  echo "Relancé et vérifié : pause levée, MAC_LOCAL « $(gh variable get MAC_LOCAL -R "$DEPOT") »."
+}
+
+# Attend que tout soit en place (jusqu'à 90 s, le temps que les runners se reconnectent à
+# GitHub), puis lève la pause ; sinon la laisse, dit pourquoi et sort en erreur.
+verifier_puis_reprendre() {
   echo "→ Vérification (jusqu'à 90 s, le temps que les runners se reconnectent à GitHub)"
   local problemes essai
   for essai in 1 2 3 4 5 6; do
@@ -365,7 +386,6 @@ relancer() {
   fi
   rm -f "$SIGNAL_DOSSIER/pause"
   "$SIGNAL_DOSSIER/signal.sh"
-  echo "Relancé et vérifié : pause levée, MAC_LOCAL « $(gh variable get MAC_LOCAL -R "$DEPOT") »."
 }
 
 # pause : le Mac s'annonce sans machine libre (MAC_LOCAL « <heure> 0 ») ; tout part chez GitHub,
