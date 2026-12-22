@@ -12,7 +12,7 @@ use ratatui::{
 
 use crate::{
     canaux::Canal,
-    etat::{Appli, Recherche, Session, Verification, Vue, Zone},
+    etat::{Appli, ListeFils, Recherche, Session, Verification, Vue, Zone},
     messages, sas,
     serveurs::SERVEURS,
 };
@@ -56,11 +56,12 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         Session::Ready { user_id, display_name, verified, .. } => {
             pret(frame, corps, appli, user_id, display_name, *verified);
             match appli.zone {
+                _ if appli.fils.is_some() => "Entrée : ouvrir le fil   ↑ ↓ : choisir   Échap : fermer les fils",
                 _ if appli.recherche.is_some() => {
                     "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
                 }
                 Zone::Liste => {
-                    "↑ ↓ : canal   Entrée : ouvrir   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
+                    "↑ ↓ : canal   Entrée : ouvrir   f : fils   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
                 }
                 Zone::Canal => {
                     "Entrée : envoyer   ↑ ↓ : choisir un message, puis Entrée : son fil   PgPréc : plus anciens   Échap : retour   Ctrl+Q : quitter"
@@ -259,6 +260,10 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
         recherche(frame, droite, appli, r);
         return;
     }
+    if let Some(liste) = &appli.fils {
+        fils(frame, droite, appli, liste);
+        return;
+    }
     match (&appli.canal_ouvert, &appli.fil_ouvert) {
         (Some(canal), Some(fil)) => {
             let [gauche, droite] =
@@ -273,6 +278,62 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
 
 /// La recherche dans tout l'historique : le champ, puis les messages trouvés,
 /// les plus récents d'abord, avec leur canal.
+/// Le nom d'un canal, d'après la liste des salons.
+fn nom_du_canal(appli: &Appli, room_id: &str) -> String {
+    appli
+        .salons
+        .channels
+        .iter()
+        .find(|c| c.id == room_id)
+        .map(|c| c.name.clone())
+        .unwrap_or_else(|| "Canal inconnu".to_owned())
+}
+
+/// La vue « Fils » (#930) : les fils où l'on participe, non lus d'abord.
+fn fils(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeFils) {
+    if liste.fils.is_empty() {
+        let etat = if !liste.recue || liste.en_cours {
+            "Recherche des fils où vous participez…"
+        } else {
+            "Aucun fil : vous n’avez répondu dans aucun fil, et aucun de vos messages n’en a."
+        };
+        frame.render_widget(
+            Paragraph::new(Line::from(etat.dim())).wrap(Wrap { trim: false }).block(cadre("Fils")),
+            zone,
+        );
+        return;
+    }
+    let largeur = usize::from(zone.width.saturating_sub(6)).max(10);
+    let maintenant = Local::now();
+    let elements: Vec<ListItem> = liste
+        .fils
+        .iter()
+        .map(|f| {
+            let n = f.root.thread.as_ref().map_or(0, |t| t.count);
+            let reponses = format!("{n} réponse{}", if n > 1 { "s" } else { "" });
+            let marque = if f.unread { Span::raw("● ").bold() } else { Span::raw("  ") };
+            let canal = Span::raw(nom_du_canal(appli, &f.room_id));
+            let extrait: String =
+                f.root.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(largeur).collect();
+            ListItem::new(vec![
+                Line::from(vec![
+                    marque,
+                    if f.unread { canal.bold() } else { canal },
+                    Span::raw(format!("  {}  {reponses}", messages::heure(f.root.ts, maintenant))).dim(),
+                ]),
+                Line::from(vec![Span::raw(format!("  {} : ", f.root.sender_name)).dim(), Span::raw(extrait)]),
+            ])
+        })
+        .collect();
+    let titre = if liste.en_cours { "Fils (recherche en cours…)" } else { "Fils" };
+    let liste_w = List::new(elements)
+        .block(cadre(titre))
+        .highlight_symbol("› ")
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+    let mut choix = ListState::default().with_selected(Some(liste.choisi));
+    frame.render_stateful_widget(liste_w, zone, &mut choix);
+}
+
 fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
     let [champ, liste] = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(zone);
     let saisie = Line::from(vec![Span::raw(r.texte.clone()), Span::raw("▏")]);
