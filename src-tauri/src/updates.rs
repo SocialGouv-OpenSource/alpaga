@@ -329,6 +329,9 @@ mod desktop {
 
             let refused = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap_err();
             assert_eq!(refused.to_string(), "installation de la mise à jour");
+            // La cause est la signature, pas le réseau.
+            let cause = refused.downcast_ref::<tauri_plugin_updater::Error>();
+            assert!(matches!(cause, Some(tauri_plugin_updater::Error::Minisign(_))), "{refused:#}");
             // La mise à jour reste en attente : « Réessayer » relance le téléchargement.
             assert!(pending(app.handle()).is_ok());
         }
