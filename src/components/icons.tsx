@@ -85,6 +85,12 @@ export const IconPlus = ({ size }: P) => (
     <path d="M12 5v14M5 12h14" />
   </Icon>
 );
+/** Dézoomer (#781) : le trait seul. */
+export const IconMinus = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M5 12h14" />
+  </Icon>
+);
 export const IconPen = ({ size }: P) => (
   <Icon size={size}>
     <path d="M12 20h9" />
@@ -424,6 +430,13 @@ export const IconPin = ({ size }: P) => (
   <Icon size={size}>
     <path d="M9 3h6l-1 6 3.5 4h-11L10 9z" />
     <path d="M12 13v8" />
+  </Icon>
+);
+/** Position partagée (#782) : le repère de carte. */
+export const IconMapPin = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
+    <circle cx="12" cy="9.5" r="2.5" />
   </Icon>
 );
 /** Lire un son ou une vidéo (#779) : le triangle. */

@@ -185,7 +185,8 @@ select {
 button {
   cursor: pointer;
 }
-button:disabled {
+button:disabled,
+.btn[aria-disabled="true"] {
   cursor: not-allowed;
 }
 :focus-visible {
@@ -323,10 +324,12 @@ input[type="checkbox"]:disabled {
   background: var(--btn);
   color: #fff;
 }
-.btn-primary:hover:not(:disabled) {
+.btn-primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--btn-hover);
 }
-.btn-primary:disabled {
+/* En attente (aria-disabled, #887) : le bouton garde le focus, et l'aspect désactivé. */
+.btn-primary:disabled,
+.btn-primary[aria-disabled="true"] {
   background: var(--btn-disabled);
   color: var(--btn-disabled-text);
 }
@@ -335,10 +338,11 @@ input[type="checkbox"]:disabled {
   background: var(--surface);
   color: var(--text);
 }
-.btn-secondary:hover:not(:disabled) {
+.btn-secondary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--hover);
 }
-.btn-secondary:disabled {
+.btn-secondary:disabled,
+.btn-secondary[aria-disabled="true"] {
   color: var(--muted);
   cursor: default;
 }
@@ -498,8 +502,12 @@ input[type="checkbox"]:disabled {
   background: var(--danger);
   color: #fff;
 }
-.btn-danger:hover:not(:disabled) {
+.btn-danger:hover:not(:disabled, [aria-disabled="true"]) {
   filter: brightness(0.92);
+}
+.btn-danger:disabled,
+.btn-danger[aria-disabled="true"] {
+  opacity: 0.55;
 }
 .field-area {
   height: auto;

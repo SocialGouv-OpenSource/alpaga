@@ -1,6 +1,6 @@
 [package]
 name = "alpaga"
-version = "0.4.13"
+version = "0.4.15"
 description = "Alpaga, client de bureau pour Tchap"
 license = "MIT"
 edition = "2024"
@@ -23,10 +23,10 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-matrix-sdk = { version = "0.20", features = ["bundled-sqlite", "markdown"] }
-matrix-sdk-ui = "0.20"
+matrix-sdk = { version = "0.20.1", features = ["bundled-sqlite", "markdown"] }
+matrix-sdk-ui = "0.20.1"
 # Chiffrement des messages enregistrés, comme le SDK chiffre sa base (voir matrix/saved.rs).
-matrix-sdk-store-encryption = "0.20"
+matrix-sdk-store-encryption = "0.20.1"
 tokio = { version = "1.54.2", features = ["sync", "time", "macros", "rt-multi-thread"] }
 futures-util = "0.3.34"
 anyhow = "1.0.105"
@@ -42,7 +42,7 @@ tauri-plugin-notification = "2"
 # serveur Matrix de matrix-sdk, sans réseau. Le résolveur de l'édition 2024
 # garde cette option hors de l'app livrée (`cargo tree -e features,no-dev`).
 [dev-dependencies]
-matrix-sdk = { version = "0.20", features = ["testing"] }
+matrix-sdk = { version = "0.20.1", features = ["testing"] }
 
 # Compilations de développement et d'essai, sur le bureau et le téléphone : sans
 # informations de débogage (#348). Avec elles, sur Mac et iPhone, rustc garde les
@@ -65,7 +65,7 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # Recherche dans tout l'historique (#672) : l'index chiffré du SDK, bâti sur
 # tantivy. Bureau seulement : sa compression (zstd-sys) n'est pas vérifiée pour
 # iOS et Android. Décision ALPAGA du 2026-12-20 ; tout passe par matrix/search.rs.
-matrix-sdk = { version = "0.20", features = ["experimental-search"] }
+matrix-sdk = { version = "0.20.1", features = ["experimental-search"] }
 # Mise à jour de l'app (#10) : le moteur lit latest.json, vérifie la signature
 # avec la clé publique de tauri.conf.json, installe et redémarre. Décision
 # ALPAGA du 2026-12-20. Le redémarrage est dans Tauri : pas de tauri-plugin-process.
@@ -73,6 +73,9 @@ tauri-plugin-updater = "2"
 # La fenêtre rouvre à sa taille et à sa place (#777) : greffon officiel de
 # Tauri, accord d'ALPAGA du 2026-12-21. Tout passe par window_state.rs.
 tauri-plugin-window-state = "2"
+# Ouvrir Alpaga à l'ouverture de session (#778) : greffon officiel de Tauri,
+# accord d'ALPAGA du 2026-12-21. Tout passe par autostart.rs.
+tauri-plugin-autostart = "2"
 
 # Windows : la bannière qui ouvre sa conversation au clic (#683, `toast.rs`). La
 # même version et les mêmes options que tauri-winrt-notification, qui l'apporte

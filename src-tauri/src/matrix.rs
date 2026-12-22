@@ -127,6 +127,7 @@ pub(crate) mod edits;
 mod files_tests;
 mod host;
 mod http;
+mod ignored;
 #[cfg(test)]
 mod key_recovery_tests;
 mod keywords;
@@ -145,6 +146,7 @@ mod reactions_tests;
 mod receipts;
 #[cfg(test)]
 mod receipts_tests;
+mod report;
 mod room_rows;
 // Contre un vrai Synapse (#489) : `#[ignore]`, lancés par bout-en-bout.yml.
 pub(crate) mod mentions;
@@ -342,6 +344,11 @@ pub struct MatrixService {
     /// Salons dont la règle d'accès a été demandée pendant la session (#734) :
     /// `None` tant que les règles gardées ne sont pas chargées.
     access_asked: StdMutex<Option<HashSet<String>>>,
+    /// Personnes ignorées (#783) : la dernière liste lue sur le serveur ou
+    /// envoyée, gardée un court moment pour l'affichage (`matrix/ignored.rs`).
+    ignored_cache: StdMutex<Option<(Vec<String>, Instant)>>,
+    /// Un changement de cette liste à la fois : lire, modifier, envoyer.
+    ignored_changes: AsyncMutex<()>,
     stop_asking_recovery: AtomicBool,
     /// Le compte a une sauvegarde des clés sur le serveur, que cet appareil ne
     /// sait pas ouvrir (#551) : vérifié ou non, il ne déchiffre pas l'ancien
@@ -423,6 +430,8 @@ impl MatrixService {
             saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
             access_asked: StdMutex::new(None),
+            ignored_cache: StdMutex::new(None),
+            ignored_changes: AsyncMutex::new(()),
             stop_asking_recovery: AtomicBool::new(false),
             keys_missing: AtomicBool::new(false),
             session_kept: AtomicBool::new(false),
@@ -757,10 +766,10 @@ impl MatrixService {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
                         tauri::async_runtime::spawn(async move {
                             let shown = alerts.on_notification(notification, room).await;
-                            // Android : la notification sera retirée quand son salon sera lu
-                            // (#491). La liste est recalculée une fois les compteurs du salon
+                            // Android et Mac : la notification sera retirée quand son salon sera
+                            // lu (#491, #787). La liste est recalculée une fois les compteurs du salon
                             // à jour : s'il est déjà lu ailleurs, rien d'autre ne la recalculerait.
-                            if shown && cfg!(target_os = "android") {
+                            if shown && cfg!(any(target_os = "android", target_os = "macos")) {
                                 tokio::time::sleep(notifications::SETTLE).await;
                                 refresh.notify_one();
                             }
@@ -1351,6 +1360,7 @@ impl MatrixService {
         *self.rooms.lock().unwrap() = RoomsUpdate::default();
         self.access_rules.lock().unwrap().clear();
         *self.access_asked.lock().unwrap() = None;
+        *self.ignored_cache.lock().unwrap() = None;
         self.names.lock().unwrap().clear();
         self.avatars.lock().unwrap().clear();
         self.names_asked.lock().unwrap().clear();
@@ -4200,6 +4210,7 @@ fn map_event(
     let mut link_previews = Vec::new();
     let mut reply_to = None;
     let mut poll = None;
+    let mut location = None;
     let (kind, body): (&'static str, String) = match event.content() {
         TimelineItemContent::MsgLike(msg) => {
             reply_to = msg.in_reply_to.as_ref().map(|reply| quoted(reply, names));
@@ -4251,6 +4262,11 @@ fn map_event(
                         MessageType::File(_) => "file",
                         MessageType::Video(_) => "video",
                         MessageType::Audio(_) => "audio",
+                        // Position partagée (#782) : texte ordinaire si son adresse est illisible.
+                        MessageType::Location(content) => {
+                            location = Location::from_geo_uri(&content.geo_uri);
+                            if location.is_some() { "location" } else { "text" }
+                        }
                         _ => "text",
                     };
                     (kind, message.body().to_owned())
@@ -4354,6 +4370,7 @@ fn map_event(
         readers_count,
         reply_to,
         poll,
+        location,
     })
 }
 

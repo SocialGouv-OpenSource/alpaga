@@ -4,9 +4,11 @@
 import { describe, expect, it } from "vitest";
 import {
   doNotDisturbEnd,
+  formatCoordinates,
   formatFullDate,
   formatTime,
   hasVisibleText,
+  mapLink,
   needsIsolation,
   stripBidiControls,
   tomorrowAtNine,
@@ -91,5 +93,16 @@ describe("ne pas déranger (#645)", () => {
   it("« jusqu’à demain 9 h » : le lendemain à 9 h, même tard le soir ou au changement de mois", () => {
     expect(tomorrowAtNine(at(20, 23, 50))).toBe(at(21, 9));
     expect(tomorrowAtNine(new Date(2026, 11, 31, 8, 0).getTime())).toBe(new Date(2027, 0, 1, 9, 0).getTime());
+  });
+});
+
+describe("position partagée (#782)", () => {
+  it("coordonnées à la française, hémisphères compris", () => {
+    expect(formatCoordinates(48.8584, 2.2945)).toBe("48,8584° N, 2,2945° E");
+    expect(formatCoordinates(-33.856812345, -70.5)).toBe("33,85681° S, 70,5° O");
+  });
+
+  it("un lien vers OpenStreetMap, sur le point partagé", () => {
+    expect(mapLink(48.8584, 2.2945)).toBe("https://www.openstreetmap.org/?mlat=48.8584&mlon=2.2945#map=16/48.8584/2.2945");
   });
 });

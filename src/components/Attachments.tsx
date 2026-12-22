@@ -18,7 +18,7 @@ import {
   scanAttachment,
 } from "../lib/attachments";
 import { useDialogFocus } from "../lib/focus";
-import { formatTime } from "../lib/format";
+import { formatDay, formatTime } from "../lib/format";
 import {
   closeModal,
   mediaImage,
@@ -30,6 +30,8 @@ import {
   revealAttachment,
   saveAttachment,
   useStore,
+  viewerImages,
+  viewNeighbor,
   type Viewing,
 } from "../lib/store";
 import { setDarkScreen } from "../lib/theme";
@@ -37,7 +39,19 @@ import type { Attachment, Message } from "../lib/types";
 import { KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { useViewerGestures } from "../mobile/zoom";
-import { IconAlert, IconClose, IconCopy, IconDownload, IconFile, IconPlay } from "./icons";
+import {
+  IconAlert,
+  IconArrowLeft,
+  IconArrowRight,
+  IconClose,
+  IconCopy,
+  IconDownload,
+  IconFile,
+  IconMinus,
+  IconPlay,
+  IconPlus,
+} from "./icons";
+import { useViewerZoom, ZOOM_STEP } from "./viewerZoom";
 import { Avatar } from "./ui";
 
 /** `local` : message pas encore parti, rien à analyser. */
@@ -262,12 +276,26 @@ function MessageImage({
  * Image en grand (#144) : par-dessus le reste de l’app. Le focus va sur
  * « Fermer » ; Échap, « Fermer » ou un clic sur le fond referment, et le focus
  * revient sur la vignette. Au téléphone, les gestes du doigt (#336) : pincer ou
- * toucher deux fois pour zoomer, glisser vers le bas pour fermer.
+ * toucher deux fois pour zoomer, glisser vers le bas pour fermer. Au bureau (#781), ← et →
+ * passent aux images voisines du canal, + − et 0 zooment, comme le double clic et le
+ * pincement du pavé tactile ; l’image zoomée se déplace en la faisant glisser.
  */
 export function ImageViewer() {
   const viewing = useStore((s) => s.viewing);
   const eventId = viewing?.message.eventId;
-  return viewing && eventId ? <Viewer key={eventId} viewing={viewing} eventId={eventId} /> : null;
+  // Sans clé : la fenêtre reste quand on passe d’une image à l’autre, le focus aussi.
+  return viewing && eventId ? <Viewer viewing={viewing} eventId={eventId} /> : null;
+}
+
+/** L’image d’un message dans la visionneuse : la vignette, déjà dans le cache, en attendant l’entière. */
+function ViewerImage({ eventId, name }: { eventId: string; name: string }) {
+  const [full, setFull] = useState(false);
+  return (
+    <>
+      {!full && <img src={mediaSrc(eventId)} alt={name} draggable={false} />}
+      <img src={mediaSrc(eventId, true)} alt={name} hidden={!full} draggable={false} onLoad={() => setFull(true)} />
+    </>
+  );
 }
 
 function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Viewing; eventId: string }) {
@@ -279,21 +307,93 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
     setDarkScreen(true);
     return () => setDarkScreen(false);
   }, []);
-  // La vignette, déjà dans le cache, en attendant l’image entière.
-  const [full, setFull] = useState(false);
   const download = useDownload(eventId);
   const name = attachmentName(attachment.name);
-  const meta = [m.senderName, formatTime(m.ts), attachment.size === null ? null : formatSize(attachment.size)]
+  // Les images voisines du canal (#781), au bureau.
+  // Sa place, « rang/nombre » : une chaîne, que le store compare sans rendu de trop.
+  const place = useStore((s) => {
+    if (IS_MOBILE) return "-1/0";
+    const images = viewerImages(s, eventId);
+    return `${images.findIndex((x) => x.eventId === eventId)}/${images.length}`;
+  });
+  const [at, count] = place.split("/").map(Number) as [number, number];
+  const position = count > 1 && at >= 0 ? `Image ${at + 1} sur ${count}` : null;
+  const zoom = useViewerZoom(shell, !IS_MOBILE, eventId);
+  // Au bout de la liste, la flèche qui avait le focus disparaît : il passe à l’autre, sinon à
+  // « Fermer », plutôt que de rester sur un bouton caché (RGAA 12.8).
+  useEffect(() => {
+    const root = shell.current;
+    const active = document.activeElement;
+    // Chromium ôte le focus d’un bouton désactivé (il va à la page) ; WebKit le lui laisse.
+    if (!root || (active && root.contains(active) && !(active instanceof HTMLButtonElement && active.disabled))) return;
+    const other = root.querySelector<HTMLButtonElement>(".viewer-nav:not(:disabled)");
+    (other ?? root.querySelector<HTMLButtonElement>(".viewer-close"))?.focus();
+  }, [at, count]);
+  useEffect(() => {
+    if (IS_MOBILE) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      // Le focus sur un bouton de la barre : ← et → restent aux images, pas au bouton.
+      const action: Record<string, () => void> = {
+        ArrowLeft: () => viewNeighbor(-1),
+        ArrowRight: () => viewNeighbor(1),
+        "+": () => zoom.current?.zoomBy(ZOOM_STEP),
+        "=": () => zoom.current?.zoomBy(ZOOM_STEP),
+        "-": () => zoom.current?.zoomBy(1 / ZOOM_STEP),
+        "0": () => zoom.current?.reset(),
+      };
+      const run = action[e.key];
+      if (!run) return;
+      e.preventDefault();
+      run();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [zoom]);
+  const meta = [
+    m.senderName,
+    `${formatDay(m.ts)} à ${formatTime(m.ts)}`,
+    attachment.size === null ? null : formatSize(attachment.size),
+    position,
+  ]
     .filter(Boolean)
     .join(" · ");
   return (
     <div ref={shell} className="viewer" role="dialog" aria-modal="true" aria-label={name}>
+      {/* L’image change sans que la fenêtre se ferme : son nom et sa place sont annoncés. */}
+      {position && (
+        <span className="sr-only" role="status">
+          {`${name}, ${position.toLowerCase()}`}
+        </span>
+      )}
       <div className="viewer-bar">
         <Avatar id={m.sender} name={m.senderName} size={32} avatar={m.senderAvatar} />
         <div className="viewer-who">
           <strong className="ellipsis">{name}</strong>
           <span className="ellipsis">{meta}</span>
         </div>
+        {!IS_MOBILE && (
+          <>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Dézoomer"
+              title="Dézoomer (−)"
+              onClick={() => zoom.current?.zoomBy(1 / ZOOM_STEP)}
+            >
+              <IconMinus size={20} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Zoomer"
+              title="Zoomer (+), ou double clic sur l’image"
+              onClick={() => zoom.current?.zoomBy(ZOOM_STEP)}
+            >
+              <IconPlus size={20} />
+            </button>
+          </>
+        )}
         {/* Téléphone : enregistrer (Android) et partager, par le système (#336). */}
         {IS_MOBILE ? (
           <KeepButtons eventId={eventId} />
@@ -318,7 +418,14 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
         >
           <IconCopy size={20} />
         </button>
-        <button type="button" className="icon-btn" aria-label="Fermer" title="Fermer (Échap)" onClick={closeModal} autoFocus>
+        <button
+          type="button"
+          className="icon-btn viewer-close"
+          aria-label="Fermer"
+          title="Fermer (Échap)"
+          onClick={closeModal}
+          autoFocus
+        >
           <IconClose size={20} />
         </button>
       </div>
@@ -332,8 +439,31 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
           closeModal();
         }}
       >
-        {!full && <img src={mediaSrc(eventId)} alt={name} />}
-        <img src={mediaSrc(eventId, true)} alt={name} hidden={!full} onLoad={() => setFull(true)} />
+        <ViewerImage key={eventId} eventId={eventId} name={name} />
+        {count > 1 && (
+          <>
+            <button
+              type="button"
+              className="icon-btn viewer-nav viewer-prev"
+              aria-label="Image précédente"
+              title="Image précédente (←)"
+              disabled={at <= 0}
+              onClick={() => viewNeighbor(-1)}
+            >
+              <IconArrowLeft size={22} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn viewer-nav viewer-next"
+              aria-label="Image suivante"
+              title="Image suivante (→)"
+              disabled={at < 0 || at >= count - 1}
+              onClick={() => viewNeighbor(1)}
+            >
+              <IconArrowRight size={22} />
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

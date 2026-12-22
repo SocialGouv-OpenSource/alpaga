@@ -151,10 +151,26 @@ const NOTIFY_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-notifications");
 
 /**
+ * `?refus-signalement` dans l'adresse (essais, maquettes) : Tchap refuse le premier
+ * signalement, pour voir l'erreur de la fenêtre « Signaler le message » ; le suivant passe (#891).
+ */
+const REPORT_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-signalement");
+
+/**
  * `?marque-non-lu` dans l'adresse (essais, maquettes) : la conversation avec Karim Benali est
  * marquée non lue à la main, sans message à lire, pour voir son point (#491).
  */
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
+
+/**
+ * `?session-a-verifier` dans l'adresse (essais, maquettes) : la démo s'ouvre sur « Vérifiez
+ * cette session », comme après une connexion sur un nouvel appareil (#890). Une clé de
+ * récupération qui commence par « Es » est acceptée, toute autre est refusée, avec le
+ * message du moteur. Le canal « général » finit par un message chiffré illisible.
+ */
+const UNVERIFIED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("session-a-verifier");
 
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
@@ -588,11 +604,21 @@ function demoDrafts() {
 
 export function createDemoBackend(): Backend {
   let handlers: BackendEvents | null = null;
-  let session: SessionState = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
+  let session: SessionState = UNVERIFIED
+    ? { kind: "needsRecovery", userId: ME }
+    : { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
   const channels = joinedChannels();
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
   const browseOnly = browseOnlyChannels();
+  /** Personnes ignorées par le compte de démo (#783). */
+  const ignoredUsers = new Set<string>();
   const messages = withDemoReaders(seedMessages());
+  if (UNVERIFIED) {
+    messages.general.push({
+      ...message("g-utd", "kb", "08:50", "Message chiffré : la clé n’est pas encore disponible sur cet appareil."),
+      kind: "utd",
+    });
+  }
   const replies = seedReplies();
   // Dernière position lue de chaque canal, comme le moteur (#366) : ici, le premier message
   // qui la suit. Elle ne bouge pas pendant la visite, et passe après le dernier message
@@ -668,6 +694,9 @@ export function createDemoBackend(): Backend {
   };
   const myRoleIn = (seats: Seat[]) => seats.find((m) => m.userId === ME)?.role ?? "member";
   const emitRooms = () => handlers?.rooms(snapshot());
+
+  // `?refus-signalement` : seul le premier signalement est refusé.
+  let reportRefused = false;
 
   // Vérification simulée : l'autre appareil accepte, puis confirme.
   let verifyTimers: number[] = [];
@@ -782,8 +811,27 @@ export function createDemoBackend(): Backend {
     roomsSnapshot: async () => snapshot(),
     login: async () => {},
     cancelLogin: async () => {},
-    recover: async () => {},
-    skipRecovery: async () => {},
+    // Comme le moteur : une clé refusée ramène à l’écran de vérification, avec son erreur.
+    recover: async (key) => {
+      if (!UNVERIFIED) return;
+      if (!key.trim().startsWith("Es")) {
+        session = {
+          kind: "needsRecovery",
+          userId: ME,
+          error: "Clé de récupération incorrecte. Vérifiez-la et réessayez.",
+        };
+        handlers?.session(session);
+        throw new Error("clé de récupération refusée");
+      }
+      session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
+      handlers?.session(session);
+    },
+    // « Plus tard » : la session s’ouvre sans être vérifiée.
+    skipRecovery: async () => {
+      if (!UNVERIFIED || session.kind !== "needsRecovery") return;
+      session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: false };
+      handlers?.session(session);
+    },
     verificationStart: async () => {
       stopVerify();
       step(0, () => handlers?.verification({ stage: "requested" }));
@@ -994,6 +1042,14 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    // La démo n’a pas de serveur : le signalement ne va nulle part.
+    reportMessage: async (roomId, eventId) => {
+      if (!findMessage(roomId, eventId)) throw new Error("message introuvable");
+      if (REPORT_REFUSED && !reportRefused) {
+        reportRefused = true;
+        throw new Error("Tchap ne répond pas.");
+      }
+    },
     // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
     forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
       const source = findMessage(roomId, eventId);
@@ -1145,6 +1201,12 @@ export function createDemoBackend(): Backend {
       }
     },
     typing: async () => {},
+    ignoredUsers: async () => [...ignoredUsers].sort(),
+    setUserIgnored: async (userId, ignored) => {
+      if (ignored) ignoredUsers.add(userId);
+      else ignoredUsers.delete(userId);
+      return [...ignoredUsers].sort();
+    },
     leave: async (roomId) => {
       const index = channels.findIndex((c) => c.id === roomId);
       if (index >= 0) {
