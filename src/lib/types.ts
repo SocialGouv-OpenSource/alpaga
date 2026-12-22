@@ -541,6 +541,8 @@ export interface OutgoingFile {
   height: number | null;
   /** L’agent a choisi de l’envoyer quand même : photo ou vidéo que le moteur n’a pas pu nettoyer de sa position (#450). */
   sendUncleaned: boolean;
+  /** Message vocal enregistré dans Alpaga (#964) : sa durée (ms) et son onde, de 0 à 1. */
+  voice?: { duration: number; waveform: number[] } | null;
 }
 
 /** Issue d’un envoi : parti, ou retenu, sans rien envoyer, parce que le moteur n’a pas pu le nettoyer de sa position (#450). */

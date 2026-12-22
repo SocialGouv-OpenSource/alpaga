@@ -911,6 +911,7 @@ async fn fichier_joint_envoye_dans_le_salon() {
         width: size.map(|(width, _)| width),
         height: size.map(|(_, height)| height),
         send_uncleaned: false,
+        voice: None,
     };
     let service = &bench.service;
 
