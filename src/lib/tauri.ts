@@ -28,6 +28,7 @@ import type {
   SearchIndex,
   SendOutcome,
   SessionState,
+  SoundCue,
   SyncResuming,
   TimelineUpdate,
   TypingUpdate,
@@ -165,6 +166,11 @@ export function createTauriBackend(): Backend {
     notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
     pushers: () => invoke<PusherInfo[]>("pushers_list"),
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
+    notificationSound: () => invoke<ArrayBuffer>("notification_sound"),
+    // Les octets tels quels dans le corps de la requête ; le nom et le type dans un en-tête.
+    setNotificationSound: (bytes, sound) =>
+      invoke<NotificationPrefs>("set_notification_sound", bytes, { headers: { "alpaga-sound": asciiJson(sound) } }),
+    resetNotificationSound: () => invoke<NotificationPrefs>("reset_notification_sound"),
     autostartEnabled,
     setAutostart,
     updateCheck,
@@ -202,6 +208,7 @@ export function createTauriBackend(): Backend {
         listen<SearchIndex>("search-index", (e) => handlers.searchIndex(e.payload)),
         listen<Reminder[]>("reminders", (e) => handlers.reminders(e.payload)),
         listen<Reminder>("reminder-due", (e) => handlers.reminderDue(e.payload)),
+        listen<SoundCue>("notification-sound", (e) => handlers.notificationSound(e.payload)),
         listen<string>("notice", (e) => handlers.notice(e.payload)),
         listen<UploadProgress>("upload-progress", (e) => handlers.uploadProgress(e.payload)),
         listen<boolean>("sync-status", (e) => handlers.syncStatus(e.payload)),

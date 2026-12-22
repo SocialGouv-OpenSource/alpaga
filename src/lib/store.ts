@@ -11,6 +11,16 @@ import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, 
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import {
+  checkPlayable,
+  forgetChosenSound,
+  MAX_SOUND_BYTES,
+  playBlob,
+  playCue,
+  soundBlob,
+  soundName,
+  stopSound,
+} from "./notifySound";
+import {
   isExternalUser,
   isPermalinkTo,
   messagePermalink,
@@ -63,6 +73,7 @@ import type {
   Section,
   SendOutcome,
   SessionState,
+  SoundCue,
   SyncResuming,
   Team,
   ThreadInfo,
@@ -1438,6 +1449,7 @@ async function bind() {
     searchIndex: (searchIndex) => setState({ searchIndex }),
     reminders: (reminders) => setState({ reminders }),
     reminderDue: onReminderDue,
+    notificationSound: onNotificationSound,
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
@@ -3318,6 +3330,48 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+
+/** Linux (#993) : le moteur vient de montrer une bannière sans son ; la page joue son son. */
+function onNotificationSound(cue: SoundCue) {
+  playCue(cue, () => backend.notificationSound()).catch((e) =>
+    console.warn("son de la bannière non joué\u00a0:", errorText(e)),
+  );
+}
+
+/** Arrête le son en cours : « Jouer un son » vient d’être décoché (#993). */
+export const stopNotificationSound = stopSound;
+
+/** Fait entendre le son réglé, depuis les réglages ; rejetée si la webview ne peut pas le lire. */
+export async function previewNotificationSound(prefs: NotificationPrefs): Promise<void> {
+  const blob = await soundBlob(prefs.customSound?.type ?? null, () => backend.notificationSound());
+  await playBlob(blob, prefs.volume);
+}
+
+/**
+ * Retient un fichier de l’ordinateur comme son des bannières (#993), une fois vérifié :
+ * un son, de 2 Mo au plus, que la webview sait lire. Rend les réglages à jour ; l’erreur
+ * dit pourquoi il est refusé.
+ */
+export async function chooseNotificationSound(file: File): Promise<NotificationPrefs> {
+  if (!file.type.startsWith("audio/")) throw new Error("Ce fichier n’est pas un son.");
+  if (file.size === 0) throw new Error("Ce fichier est vide.");
+  if (file.size > MAX_SOUND_BYTES) throw new Error("Ce fichier dépasse 2\u00a0Mo\u00a0: choisissez un son plus court.");
+  await checkPlayable(file);
+  const name = soundName(file.name);
+  const prefs = await backend.setNotificationSound(await file.arrayBuffer(), { name, type: file.type });
+  forgetChosenSound();
+  announce(`Son des notifications\u00a0: ${prefs.customSound?.name ?? name}.`);
+  return prefs;
+}
+
+/** Revient au son d’Alpaga pour les bannières (#993) ; rend les réglages à jour. */
+export async function resetNotificationSound(): Promise<NotificationPrefs> {
+  const prefs = await backend.resetNotificationSound();
+  stopSound();
+  forgetChosenSound();
+  announce("Son des notifications\u00a0: le son d’Alpaga.");
+  return prefs;
+}
 
 // « Ouvrir Alpaga à l’ouverture de session » (#778, #895) : un réglage de l’ordinateur, pas du
 // compte. La démo lancée dans l’app lit et écrit donc la vraie case ; dans un navigateur, la
