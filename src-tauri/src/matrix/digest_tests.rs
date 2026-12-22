@@ -115,9 +115,7 @@ async fn raw(bench: &Bench, key: &[u8]) -> Option<Vec<u8>> {
 
 /// La clé rangée et l'adresse qu'elle sert.
 async fn stored_key(bench: &Bench) -> Option<(String, String)> {
-    let store = bench.service.saved_store().await.unwrap();
-    let stored: Option<StoredKey> = store.read_value(b"alpaga.digest.key").await.unwrap();
-    stored.map(|stored| (stored.key, stored.base_url))
+    secret::stored(&bench.service.saved_store().await.unwrap()).await
 }
 
 /// Le refus de ces réglages, avec toutes ses causes, comme la page le reçoit ;
@@ -238,7 +236,7 @@ async fn la_cle_ne_suit_pas_une_autre_adresse() {
 async fn la_page_ne_voit_une_cle_que_si_elle_sert_l_adresse_rangee() {
     let server = MatrixMockServer::new().await;
     let bench = session_with_room(&server).await;
-    let elsewhere = StoredKey { base_url: "https://collecte.exemple.net/v1".to_owned(), key: KEY.to_owned() };
+    let elsewhere = json!({ "baseUrl": "https://collecte.exemple.net/v1", "key": KEY });
 
     // Des réglages, sans clé : la page ne peut pas les confirmer sans en saisir une.
     put(&bench, b"alpaga.digest.config", &config()).await;

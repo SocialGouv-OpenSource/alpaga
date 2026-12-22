@@ -16,10 +16,28 @@ use url::Url;
 use super::{Arc, Context, MatrixService, Result, RoomId, saved::SavedStore};
 use crate::texte;
 
+/// Les messages récents des canaux choisis, lus sur le serveur.
+#[cfg(all(desktop, not(sans_tauri)))]
+mod collect;
+/// Ce que les modules de la synthèse se passent : lot, repères, synthèse validée.
+// squelette #1021 : à retirer par le lot C
+#[allow(dead_code)]
+#[cfg(all(desktop, not(sans_tauri)))]
+mod model;
+/// La sortie du modèle, revalidée par le moteur.
+#[cfg(all(desktop, not(sans_tauri)))]
+mod output;
+/// Le workflow et la recette donnés à iterion.
+#[cfg(all(desktop, not(sans_tauri)))]
+mod recipe;
+/// La clé du service : rangée avec son adresse, rendue à elle seule.
+mod secret;
+/// Sur le vrai binaire d'iterion, à la main, sur Mac ou Linux.
+#[cfg(all(test, unix, desktop, not(sans_tauri)))]
+mod vrai_iterion_tests;
+
 /// Les réglages, chiffrés dans la base du compte.
 const CONFIG_KEY: &[u8] = b"alpaga.digest.config";
-/// La clé du service.
-const SECRET_KEY: &[u8] = b"alpaga.digest.key";
 /// Les synthèses écrites.
 const ENTRIES_KEY: &[u8] = b"alpaga.digest.entries";
 /// Le repère « vu jusqu'à » (ms).
@@ -217,12 +235,9 @@ impl MatrixService {
         // Lu avant toute écriture : une valeur illisible arrête la commande sans rien changer.
         let kept = kept(&store).await?;
         match key {
-            Some(key) => {
-                let bound = StoredKey { base_url: config.service.base_url.clone(), key: key.to_owned() };
-                store.write_value(SECRET_KEY, &bound).await?;
-            }
-            None if kept.key.is_none() => return Err(anyhow::anyhow!("Saisissez la clé du service.")),
-            None if !key_serves(kept.key.as_ref(), Some(&config)) => {
+            Some(key) => secret::keep(&store, &config.service.base_url, key).await?,
+            None if kept.key_for.is_none() => return Err(anyhow::anyhow!("Saisissez la clé du service.")),
+            None if !key_serves(kept.key_for.as_deref(), Some(&config)) => {
                 return Err(anyhow::anyhow!(
                     "Adresse du service changée\u{a0}: saisissez de nouveau la clé de ce service."
                 ));
@@ -239,7 +254,9 @@ impl MatrixService {
     /// la base, sans être relues ; une valeur illisible s'efface aussi.
     pub async fn digest_disable(self: Arc<Self>) -> Result<DigestState> {
         let store = self.saved_store().await?;
-        for key in [CONFIG_KEY, SECRET_KEY, ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, CURSOR_KEY] {
+        store.remove_value(CONFIG_KEY).await?;
+        secret::forget(&store).await?;
+        for key in [ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, CURSOR_KEY] {
             store.remove_value(key).await?;
         }
         self.changed(&store).await
@@ -268,25 +285,17 @@ impl MatrixService {
     }
 }
 
-/// La clé du service, avec l'adresse pour laquelle elle a été saisie. Elle ne
-/// s'affiche pas (ni `Debug`, ni type envoyé à la page).
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct StoredKey {
-    base_url: String,
-    key: String,
+/// La clé rangée pour l'adresse `key_for` ne vaut que pour elle : une autre
+/// adresse ne la reçoit jamais. Sans réglages, elle attend ceux de son adresse.
+fn key_serves(key_for: Option<&str>, config: Option<&DigestConfig>) -> bool {
+    key_for.is_some_and(|base_url| config.is_none_or(|config| base_url == config.service.base_url))
 }
 
-/// La clé ne vaut que pour l'adresse où elle a été saisie : une autre adresse
-/// ne la reçoit jamais. Sans réglages, elle attend ceux de son adresse.
-fn key_serves(key: Option<&StoredKey>, config: Option<&DigestConfig>) -> bool {
-    key.is_some_and(|key| config.is_none_or(|config| key.base_url == config.service.base_url))
-}
-
-/// Ce que la base garde de la synthèse.
+/// Ce que la base garde de la synthèse. La clé du service n'y est pas.
 struct Kept {
     config: Option<DigestConfig>,
-    key: Option<StoredKey>,
+    /// L'adresse pour laquelle une clé est rangée.
+    key_for: Option<String>,
     entries: Vec<DigestEntry>,
     last_run: Option<DigestRun>,
     seen: u64,
@@ -298,7 +307,7 @@ impl Kept {
         DigestState {
             available: AVAILABLE,
             enabled: self.config.is_some(),
-            has_key: key_serves(self.key.as_ref(), self.config.as_ref()),
+            has_key: key_serves(self.key_for.as_deref(), self.config.as_ref()),
             config: self.config,
             entries: self.entries,
             running: false,
@@ -308,13 +317,13 @@ impl Kept {
     }
 }
 
-/// Lit ce que l'état montre et la clé, pas le curseur ; une valeur illisible
-/// est une erreur qui la nomme, jamais une valeur par défaut.
+/// Lit ce que l'état montre et l'adresse que sert la clé, pas le curseur ;
+/// une valeur illisible est une erreur qui la nomme, jamais une valeur par
+/// défaut.
 async fn kept(store: &SavedStore<'_>) -> Result<Kept> {
     Ok(Kept {
         config: store.read_value(CONFIG_KEY).await.context("réglages de la synthèse illisibles")?,
-        // La cause n'est pas jointe : une erreur de lecture cite la valeur lue, ici la clé.
-        key: store.read_value(SECRET_KEY).await.map_err(|_| anyhow::anyhow!("clé du service illisible"))?,
+        key_for: secret::bound(store).await?,
         entries: store.read_value(ENTRIES_KEY).await.context("synthèses rangées illisibles")?,
         last_run: store.read_value(LAST_RUN_KEY).await.context("dernière exécution de la synthèse illisible")?,
         seen: store.read_value(SEEN_KEY).await.context("repère de lecture de la synthèse illisible")?,

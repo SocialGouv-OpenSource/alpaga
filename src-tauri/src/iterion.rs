@@ -27,6 +27,10 @@ mod pin;
 use serde::Serialize;
 use tauri::AppHandle;
 
+// Lancer un workflow (#1021) : ce que la synthèse des canaux appelle.
+#[cfg(desktop)]
+pub(crate) use desktop::workflow;
+
 /// Un binaire d'iterion : pour quel système, et ce qu'il doit être à l'octet près.
 struct Asset {
     /// Système et processeur, comme `std::env::consts::OS` et `ARCH` les nomment.
@@ -115,6 +119,9 @@ mod desktop {
         Asset, Engine, Progress,
         pin::{ASSETS, VERSION},
     };
+
+    /// Lancer un workflow dans un dossier de travail, et lire son issue (#1021).
+    pub(crate) mod workflow;
 
     /// Les versions publiées d'iterion.
     const RELEASES: &str = "https://github.com/iterion-cloud/iterion/releases/download";
