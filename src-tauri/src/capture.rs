@@ -7,11 +7,21 @@
 //! `NotAllowedError`.
 //!
 //! Message vocal (#964) : un clic sur le bouton du micro appelle d'abord la
-//! commande `micro_une_fois`, puis `getUserMedia`. La décision accorde alors une
-//! seule demande de micro, et seulement dans les `MICRO_WINDOW` qui suivent : une
-//! demande plus tardive, une seconde demande, la caméra et le partage d'écran
-//! restent refusés. Le système garde son propre accord (macOS, iPhone, Android),
-//! qu'il demande à l'agent la première fois.
+//! commande `allow_microphone_once`, puis `getUserMedia`. La décision accorde
+//! alors une seule demande de micro, et seulement dans les `MICRO_WINDOW` qui
+//! suivent : une demande plus tardive, une seconde demande, la caméra et le
+//! partage d'écran restent refusés. macOS garde son propre accord, qu'il demande
+//! à l'agent la première fois.
+//!
+//! Sur Mac seulement (`MICRO_GRANTED`) :
+//! - sous Windows, wry répond à WebView2 sans `SetSavesInProfile(false)` : l'accord
+//!   resterait dans le profil, et cette décision ne serait plus consultée ;
+//! - sous Linux, wry n'active pas le micro de WebKitGTK ;
+//! - sur iPhone et Android, le micro attend ses réglages (`NSMicrophoneUsageDescription`,
+//!   `RECORD_AUDIO`) : iOS arrête une app qui y touche sans eux.
+//!
+//! Le moteur ne voit pas le clic : il croit la page, qui ne peut être qu'une page de
+//! l'app (navigation gardée, `navigation.rs` ; CSP `script-src 'self'`).
 
 use std::{
     sync::Mutex,
@@ -21,7 +31,10 @@ use std::{
 use tauri::webview::{PermissionKind, PermissionResponse};
 
 /// Délai entre le clic sur le micro et la demande de la page.
-const MICRO_WINDOW: Duration = Duration::from_secs(10);
+const MICRO_WINDOW: Duration = Duration::from_secs(5);
+
+/// Les plateformes où l'accord est donné : voir plus haut.
+const MICRO_GRANTED: bool = cfg!(target_os = "macos");
 
 /// Jusqu'à quand une demande de micro est accordée, s'il y en a une d'attendue.
 static MICRO_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
@@ -44,7 +57,7 @@ pub fn decide(kind: PermissionKind) -> PermissionResponse {
 
 fn decide_at(kind: PermissionKind, now: Instant) -> PermissionResponse {
     match kind {
-        PermissionKind::Microphone if take_microphone(now) => PermissionResponse::Allow,
+        PermissionKind::Microphone if MICRO_GRANTED && take_microphone(now) => PermissionResponse::Allow,
         PermissionKind::Microphone | PermissionKind::Camera | PermissionKind::DisplayCapture => {
             PermissionResponse::Deny
         }
@@ -82,7 +95,9 @@ mod tests {
         // L'accord n'ouvre ni la caméra ni l'écran, et ne se perd pas pour eux.
         assert_eq!(decide(PermissionKind::Camera), PermissionResponse::Deny);
         assert_eq!(decide(PermissionKind::DisplayCapture), PermissionResponse::Deny);
-        assert_eq!(decide(PermissionKind::Microphone), PermissionResponse::Allow);
+        // Sur Mac seulement : ailleurs, le micro reste refusé.
+        let granted = if MICRO_GRANTED { PermissionResponse::Allow } else { PermissionResponse::Deny };
+        assert_eq!(decide(PermissionKind::Microphone), granted);
         // Une seconde demande, sans nouveau clic : refusée.
         assert_eq!(decide(PermissionKind::Microphone), PermissionResponse::Deny);
     }
