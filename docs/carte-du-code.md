@@ -63,6 +63,7 @@ Dans `matrix/`, un module par domaine :
 - `lib/store.ts` : l’état et toutes les actions. Les composants le lisent avec `useStore()` et n’appellent jamais le moteur eux-mêmes.
 - `lib/types.ts` : le contrat `Backend`. `lib/tauri.ts` l’appelle par `invoke` ; `lib/demo.ts` le simule.
 - `lib/markdown.tsx` : mise en forme des messages, sans jamais injecter de HTML reçu.
+- `lib/highlight.ts` : coloration des blocs de code (highlight.js, chargé à part). Sa sortie est relue en texte et en classes `hljs-…`, jamais injectée.
 - Le reste de `lib/` : de petites fonctions pures, chacune avec son fichier d’essais à côté (`x.ts`, `x.test.ts`).
 
 ### Ajouter ou changer une commande
@@ -131,7 +132,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
 | Mise à jour automatique | les essais de `updates.rs` | `store.update.test.ts` (moteur simulé) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`) |
-| Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs` | `markdown.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts` |
+| Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs` | `markdown.test.ts`, `highlight.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts`, `bureau/coloration-code.spec.ts` |
 | Accessibilité | | `a11y.test.ts` | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts` |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |
 | Typographie des textes | `typographie_tests.rs` | `typographie.test.ts` | |
