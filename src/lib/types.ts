@@ -483,6 +483,31 @@ export interface NotificationPrefs {
   preview: boolean;
   /** Ce que compte la pastille de l'app (#358). */
   badge: "mentions" | "all";
+  /** Linux (#993) : volume du son des bannières, de 0 à 100. */
+  volume: number;
+  /**
+   * Linux (#993) : le son choisi pour les bannières ; null, le son d'Alpaga. Il ne
+   * change que par `setNotificationSound` et `resetNotificationSound`.
+   */
+  customSound: ChosenSound | null;
+  /**
+   * Alpaga joue lui-même le son des bannières (Linux, #993) : la fenêtre montre son volume
+   * et le son choisi. Sur Mac et Windows, la bannière garde le son du système. Lu, jamais
+   * renvoyé.
+   */
+  ownSound: boolean;
+}
+
+/** Un son choisi pour les bannières (#993) : son nom et son type. */
+export interface ChosenSound {
+  name: string;
+  type: string;
+}
+
+/** Linux (#993) : le son d'une bannière à jouer ; `custom`, le type du son choisi. */
+export interface SoundCue {
+  volume: number;
+  custom: string | null;
 }
 
 export interface BackendEvents {
@@ -507,6 +532,8 @@ export interface BackendEvents {
   reminders(list: Reminder[]): void;
   /** Un rappel vient d’échoir : sa bannière est montrée ; un clic ouvrira son salon. */
   reminderDue(reminder: Reminder): void;
+  /** Linux (#993) : une bannière vient d’être montrée, sans son ; la page joue son son. */
+  notificationSound(cue: SoundCue): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
   /** Avancée de l’envoi d’un fichier joint. */
@@ -554,6 +581,12 @@ export interface AvailableUpdate {
   /** Notes de version de `latest.json`, s’il y en a. */
   notes: string | null;
 }
+
+/**
+ * Comment cette installation reçoit ses nouvelles versions (#918) : seule (`auto`), à la main
+ * depuis le site pour le paquet `.deb` (`manual`), ou pas du tout en développement (`dev`).
+ */
+export type UpdateMode = "auto" | "manual" | "dev";
 
 /** Avancée du téléchargement d’une mise à jour, en octets. */
 export interface UpdateProgress {
@@ -771,6 +804,12 @@ export interface Backend {
   /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */
   setDoNotDisturb(quiet: DoNotDisturb | null): Promise<DoNotDisturb | null>;
   setNotificationPrefs(prefs: NotificationPrefs): Promise<void>;
+  /** Linux (#993) : les octets du son choisi pour les bannières. */
+  notificationSound(): Promise<ArrayBuffer>;
+  /** Retient ce son pour les bannières ; rend les réglages à jour. L’erreur dit pourquoi il est refusé. */
+  setNotificationSound(bytes: ArrayBuffer, sound: ChosenSound): Promise<NotificationPrefs>;
+  /** Revient au son d’Alpaga ; rend les réglages à jour. */
+  resetNotificationSound(): Promise<NotificationPrefs>;
   /** « Ouvrir Alpaga à l’ouverture de session » (#778), au bureau : ce que le système a enregistré. */
   autostartEnabled(): Promise<boolean>;
   /** Déclare Alpaga au système, ou l’en retire. Rejetée quand le système refuse. */
@@ -781,6 +820,8 @@ export interface Backend {
   updateInstall(): Promise<void>;
   /** Suit l’avancée du téléchargement de la mise à jour ; rend de quoi arrêter de la suivre. */
   onUpdateProgress(handler: (progress: UpdateProgress) => void): Promise<() => void>;
+  /** Cette installation se met-elle à jour seule (#918) ? Pas le paquet `.deb`, ni en développement. */
+  updateMode(): Promise<UpdateMode>;
   /**
    * Mots-clés de notification du compte (#785), par ordre alphabétique : des règles du compte,
    * les mêmes que dans Tchap. Ajouter et retirer rendent la liste à jour.
