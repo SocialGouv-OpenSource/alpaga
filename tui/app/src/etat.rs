@@ -18,7 +18,7 @@ use url::Url;
 use crate::{
     canaux::{AUTRES, Canal, Salons},
     hote::Evenement,
-    messages::Timeline,
+    messages::{Message, Timeline},
     serveurs::SERVEURS,
 };
 
