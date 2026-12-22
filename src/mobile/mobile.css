@@ -1430,6 +1430,22 @@ html.mobile .emoji-group {
 html.mobile .emoji-search input {
   align-self: stretch;
 }
+/* Couleur de peau (#792) au doigt : le bouton de la recherche se touche sur 44 × 44 px,
+   fond de 28 px comme avant, sans grandir la ligne ; les six teintes font 44 px. */
+html.mobile .emoji-tone-toggle {
+  width: 44px;
+  height: 44px;
+  margin: -8px -14px -8px -8px;
+  padding: 8px;
+  border-radius: 14px;
+  background-clip: content-box;
+}
+html.mobile .emoji-tone {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  font-size: 22px;
+}
 
 /* Moins de barres (#270) : les pages des onglets n’ont plus de bandeau en haut. Leur
    titre, plus grand, est posé sur le fond de la page, et seule reste la barre des
