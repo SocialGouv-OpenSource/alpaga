@@ -208,6 +208,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 - [ ] Le protocole des [essais avec les lecteurs d’écran](accessibilite/lecteurs-ecran.md), sur chaque plateforme : VoiceOver sur Mac, NVDA sur Windows, VoiceOver sur iPhone, TalkBack sur Android. Compter trois quarts d’heure par plateforme, en plus du reste.
 - [ ] Raccourcis clavier (#651) : ⌘ / (Ctrl / sous Windows et Linux) ouvre la liste, et la referme ; aussi depuis le menu du compte. Les touches affichées sont celles du système ; chaque raccourci de la liste marche.
+- [ ] Noms en couleur (#1008), sur ordinateur et au téléphone : « Apparence », cocher « Noms en couleur ». Chaque auteur a sa teinte, celle de son avatar, lisible en clair comme en sombre, aussi sur un message qui vous mentionne. Gardé après avoir rouvert Alpaga. Décocher : les noms reprennent la couleur du texte.
 
 ### Déconnexion
 

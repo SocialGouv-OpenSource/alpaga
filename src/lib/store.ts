@@ -401,6 +401,8 @@ export interface State {
    * l'heure dans la marge à la place de l'avatar. Bureau seulement.
    */
   compact: boolean;
+  /** « Noms en couleur » (#1008), comme dans Element : le nom de l'auteur à la teinte de son avatar. */
+  nameColors: boolean;
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
   sectionSort: Record<string, SectionSort>;
   /**
@@ -450,6 +452,7 @@ const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const COMPACT_KEY = "alpaga.densiteCompacte";
+const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
 
@@ -636,6 +639,7 @@ let state: State = {
   // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
+  nameColors: load<boolean>(NAME_COLORS_KEY, false) === true,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadHeld: {},
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
@@ -875,6 +879,12 @@ export function setSectionSort(sectionId: string, sort: SectionSort) {
 export function setCompact(compact: boolean) {
   setState({ compact });
   persist(COMPACT_KEY, compact);
+}
+
+/** « Noms en couleur » (#1008), sur cet appareil. */
+export function setNameColors(nameColors: boolean) {
+  setState({ nameColors });
+  persist(NAME_COLORS_KEY, nameColors);
 }
 
 /** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */

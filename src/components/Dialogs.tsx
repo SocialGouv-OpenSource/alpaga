@@ -71,6 +71,7 @@ import {
   addReminder,
   setLinkPreviews,
   setCompact,
+  setNameColors,
   setSendWithModifier,
   setUnreadFirst,
   startDoNotDisturb,
@@ -1167,6 +1168,7 @@ export function AppearanceDialog() {
   const sendWithModifier = useStore((s) => s.sendWithModifier);
   const unreadFirst = useStore((s) => s.unreadFirst);
   const compact = useStore((s) => s.compact);
+  const nameColors = useStore((s) => s.nameColors);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1220,6 +1222,15 @@ export function AppearanceDialog() {
               </label>
             </fieldset>
           )}
+          <label className={`choice${nameColors ? " on" : ""}`}>
+            <input type="checkbox" checked={nameColors} onChange={(e) => setNameColors(e.target.checked)} />
+            <span>
+              <span className="choice-title">Noms en couleur</span>
+              <span className="choice-desc">
+                Le nom de chaque auteur prend la couleur de son avatar : on suit mieux qui parle.
+              </span>
+            </span>
+          </label>
           <label className={`choice${emoticons ? " on" : ""}`}>
             <input type="checkbox" checked={emoticons} onChange={(e) => setEmoticons(e.target.checked)} />
             <span>

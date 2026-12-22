@@ -11,6 +11,7 @@ import {
   formatRelative,
   frenchList,
   mapLink,
+  nameColor,
   needsIsolation,
   plural,
   stripBidiControls,
@@ -528,6 +529,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   // Densité compacte (#793) : l’heure dans la marge à la place de l’avatar, le nom sur la
   // ligne du texte.
   const compact = useStore((s) => s.compact);
+  const nameColors = useStore((s) => s.nameColors);
   const classes = [
     "msg",
     compact && "compact",
@@ -618,7 +620,13 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         )}
         {!grouped && (
           <div className="msg-meta" id={`${id}-meta`}>
-            <button type="button" ref={author.nameRef} className="msg-name person-name" {...author.trigger}>
+            <button
+              type="button"
+              ref={author.nameRef}
+              className="msg-name person-name"
+              style={nameColors ? { color: nameColor(m.sender) } : undefined}
+              {...author.trigger}
+            >
               {m.senderName}
             </button>
             {!compact && <MessageTime className="msg-time" ts={m.ts} />}
