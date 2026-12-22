@@ -1584,6 +1584,7 @@ export async function openReminder(reminder: Reminder) {
     const m = state.timelines[key]?.items.find((x) => x.eventId === reminder.key);
     const el = m && document.querySelector<HTMLElement>(`.msg[data-id="${CSS.escape(m.id)}"]`);
     if (el) {
+      unfold(el);
       el.scrollIntoView({ block: "center" });
       el.classList.add("found");
       window.setTimeout(() => el.classList.remove("found"), 2000);
@@ -2848,12 +2849,18 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   showMessage(eventId);
 }
 
+/** Un message très long replié (#789) se déplie quand on y mène : on y vient pour le lire. */
+function unfold(message: HTMLElement) {
+  message.querySelector<HTMLButtonElement>('.msg-more[aria-expanded="false"]')?.click();
+}
+
 /** Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à venir. */
 function showMessage(eventId: string) {
   let tries = 0;
   const look = () => {
     const el = document.querySelector<HTMLElement>(`.msg[data-event-id="${CSS.escape(eventId)}"]`);
     if (el) {
+      unfold(el);
       el.scrollIntoView({ block: "center" });
       // Le focus va au message (RGAA 12.8) : la liste au clavier en fait le message choisi
       // (tabindex 0, `messagelist.ts`), et ↑/↓ repartent de lui.
