@@ -3,6 +3,8 @@
 //! attente ; icône près de l'horloge (Windows) ou dans la barre des menus (Mac)
 //! pour rouvrir ou quitter Alpaga, qui reste ouvert fenêtre fermée.
 
+#[cfg(any(all(target_os = "macos", not(sans_tauri)), test))]
+use std::collections::HashMap;
 #[cfg(target_os = "android")]
 use std::sync::atomic::AtomicI32;
 use std::{
@@ -195,12 +197,7 @@ impl Shown {
         if self.list.is_empty() {
             return Vec::new();
         }
-        let read: HashSet<&str> = update
-            .channels
-            .iter()
-            .filter(|channel| !(channel.invited || channel.unread || channel.mentions > 0))
-            .map(|channel| channel.id.as_str())
-            .collect();
+        let read = read_rooms(update);
         let mut removed = Vec::new();
         self.list.retain(|(shown, posted)| {
             let settled = posted.is_none_or(|posted| built >= posted + SETTLE);
@@ -220,6 +217,65 @@ impl Shown {
 
     fn saved(&self) -> Vec<Displayed> {
         self.list.iter().map(|(shown, _)| shown.clone()).collect()
+    }
+}
+
+/// Les salons que cette liste montre lus : ni non-lu, ni mention, ni
+/// invitation en attente. Leurs notifications peuvent partir (#491, #787).
+#[cfg(any(target_os = "android", all(target_os = "macos", not(sans_tauri)), test))]
+fn read_rooms(update: &RoomsUpdate) -> HashSet<&str> {
+    update
+        .channels
+        .iter()
+        .filter(|channel| !(channel.invited || channel.unread || channel.mentions > 0))
+        .map(|channel| channel.id.as_str())
+        .collect()
+}
+
+/// Mac : les salons dont des bannières peuvent rester dans le centre de
+/// notifications (#787). macOS les range par salon (identifiant de fil) ; elles
+/// partent quand le salon est lu, ici ou ailleurs, comme sur Android.
+#[cfg(any(all(target_os = "macos", not(sans_tauri)), test))]
+#[derive(Default)]
+struct Banners {
+    /// Salon → moment de sa dernière bannière de ce lancement.
+    rooms: HashMap<String, Instant>,
+    /// Les bannières laissées par un lancement précédent ont été passées en revue.
+    swept: bool,
+}
+
+#[cfg(any(all(target_os = "macos", not(sans_tauri)), test))]
+impl Banners {
+    fn add(&mut self, room: &str, now: Instant) {
+        self.rooms.insert(room.to_owned(), now);
+    }
+
+    /// Les salons dont les bannières sont à retirer, d'après cette liste. La
+    /// première fois, tous les salons lus : un lancement précédent a pu en
+    /// laisser. Ensuite, seulement ceux qui en ont reçu depuis. Comme sur
+    /// Android, une liste calculée moins de [`SETTLE`] après la dernière
+    /// bannière d'un salon ne dit rien de lui.
+    fn read(&mut self, update: &RoomsUpdate, built: Instant) -> Vec<String> {
+        let first = !std::mem::replace(&mut self.swept, true);
+        let mut gone = Vec::new();
+        for room in read_rooms(update) {
+            match self.rooms.get(room) {
+                Some(posted) if built < *posted + SETTLE => {}
+                Some(_) => {
+                    self.rooms.remove(room);
+                    gone.push(room.to_owned());
+                }
+                None if first => gone.push(room.to_owned()),
+                None => {}
+            }
+        }
+        gone.sort();
+        gone
+    }
+
+    /// Fin de session : toutes partent.
+    fn clear(&mut self) {
+        self.rooms.clear();
     }
 }
 
@@ -314,6 +370,9 @@ pub struct Alerts {
     /// Android : notifications de messages encore affichées (#491).
     #[cfg(target_os = "android")]
     shown: Mutex<Shown>,
+    /// Mac : salons dont des bannières restent peut-être affichées (#787).
+    #[cfg(target_os = "macos")]
+    banners: Mutex<Banners>,
     /// Android : numéro de la prochaine notification.
     #[cfg(target_os = "android")]
     next_id: AtomicI32,
@@ -335,6 +394,8 @@ impl Alerts {
             shown: Mutex::new(Shown::restore(&saved.displayed)),
             #[cfg(target_os = "android")]
             next_id: AtomicI32::new(first_id(now_ms())),
+            #[cfg(target_os = "macos")]
+            banners: Mutex::new(Banners::default()),
             saved: Mutex::new(saved),
             session: Mutex::new(None),
             active_room: Mutex::new(None),
@@ -478,6 +539,12 @@ impl Alerts {
         let change = badge.close();
         self.send_badge(change);
         drop(badge);
+        // Mac : les bannières de la session quittent le centre de notifications (#787).
+        #[cfg(target_os = "macos")]
+        {
+            self.banners.lock().unwrap().clear();
+            mac::remove_all();
+        }
         // Android : les notifications de la session ne restent pas affichées,
         // et la pastille du lanceur part avec elles (#491).
         #[cfg(target_os = "android")]
@@ -492,13 +559,19 @@ impl Alerts {
     /// encore affichées des salons qu'elle montre lus sont retirées (#491) :
     /// le lanceur du téléphone tire sa pastille d'elles. `built` : le moment où
     /// le calcul a commencé.
-    #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "macos")), allow(unused_variables))]
     pub fn rooms_listed(&self, update: &RoomsUpdate, built: Instant) {
         #[cfg(target_os = "android")]
         {
             let mut shown = self.shown.lock().unwrap();
             let read = shown.read(update, built);
             self.forget(&shown, &read);
+        }
+        // Mac : de même pour les bannières du centre de notifications (#787).
+        #[cfg(target_os = "macos")]
+        {
+            let read = self.banners.lock().unwrap().read(update, built);
+            mac::remove(read);
         }
     }
 
@@ -664,6 +737,9 @@ impl Alerts {
         #[cfg(target_os = "macos")]
         if mac::available() {
             mac::show(title, body, room_id, sound);
+            if let Some(room_id) = room_id {
+                self.banners.lock().unwrap().add(room_id, Instant::now());
+            }
             return;
         }
         let mut builder = self.app.notification().builder().title(title).body(body);
@@ -1320,6 +1396,44 @@ mod tests {
         assert_eq!(ids(&shown), [6]);
     }
 
+    /// Mac (#787) : la première liste retire les bannières de tous les salons
+    /// lus, laissées peut-être par un lancement précédent ; ensuite, seulement
+    /// celles des salons qui en ont reçu, une fois lus.
+    #[test]
+    fn bannieres_du_mac_retirees_quand_le_salon_est_lu() {
+        let posted = Instant::now();
+        let later = posted + SETTLE;
+        let mut banners = Banners::default();
+        banners.add("!non-lu:localhost", posted);
+        let update = listed(vec![
+            room("!ancien:localhost", false, 0),
+            room("!non-lu:localhost", true, 0),
+            room("!mention:localhost", false, 1),
+        ]);
+        assert_eq!(banners.read(&update, later), ["!ancien:localhost"]);
+        // Ensuite, un salon lu sans bannière de ce lancement ne demande rien.
+        assert!(banners.read(&update, later).is_empty());
+
+        // La bannière arrive, puis le salon est lu ailleurs.
+        let update = listed(vec![room("!non-lu:localhost", false, 0), room("!ancien:localhost", false, 0)]);
+        assert_eq!(banners.read(&update, later), ["!non-lu:localhost"]);
+        assert!(banners.read(&update, later).is_empty());
+    }
+
+    /// Mac : une liste calculée juste après la bannière ne la retire pas.
+    #[test]
+    fn banniere_du_mac_gardee_par_une_liste_trop_ancienne() {
+        let posted = Instant::now();
+        let mut banners = Banners::default();
+        banners.add("!salon:localhost", posted);
+        let read = listed(vec![room("!salon:localhost", false, 0)]);
+        assert!(banners.read(&read, posted + SETTLE - Duration::from_millis(1)).is_empty());
+        assert_eq!(banners.read(&read, posted + SETTLE), ["!salon:localhost"]);
+        banners.add("!salon:localhost", posted);
+        banners.clear();
+        assert!(banners.read(&read, posted + SETTLE).is_empty());
+    }
+
     /// Une liste calculée avant le message, ou juste après, dit encore le salon
     /// lu : elle ne retire pas la notification qui vient d'être affichée.
     #[test]
@@ -1838,9 +1952,13 @@ mod ios {
 
 #[cfg(all(target_os = "macos", not(sans_tauri)))]
 mod mac {
-    use std::sync::{
-        OnceLock,
-        atomic::{AtomicU64, Ordering},
+    use std::{
+        collections::HashSet,
+        ptr::NonNull,
+        sync::{
+            OnceLock,
+            atomic::{AtomicU64, Ordering},
+        },
     };
 
     use block2::{DynBlock, RcBlock};
@@ -1849,7 +1967,7 @@ mod mac {
         rc::Retained,
         runtime::{Bool, ProtocolObject},
     };
-    use objc2_foundation::{NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
+    use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationDefaultActionIdentifier,
         UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSound,
@@ -1908,6 +2026,35 @@ mod mac {
         });
         UNUserNotificationCenter::currentNotificationCenter()
             .addNotificationRequest_withCompletionHandler(&request, Some(&*done));
+    }
+
+    /// Retire du centre de notifications les bannières de ces salons (#787).
+    pub fn remove(rooms: Vec<String>) {
+        if rooms.is_empty() || !available() {
+            return;
+        }
+        let rooms: HashSet<String> = rooms.into_iter().collect();
+        let done = RcBlock::new(move |delivered: NonNull<NSArray<UNNotification>>| {
+            // SAFETY: macOS passe un tableau valide pendant l'appel.
+            let delivered = unsafe { delivered.as_ref() };
+            let ids: Vec<Retained<NSString>> = delivered
+                .iter()
+                .filter(|banner| rooms.contains(&banner.request().content().threadIdentifier().to_string()))
+                .map(|banner| banner.request().identifier())
+                .collect();
+            if !ids.is_empty() {
+                UNUserNotificationCenter::currentNotificationCenter()
+                    .removeDeliveredNotificationsWithIdentifiers(&NSArray::from_retained_slice(&ids));
+            }
+        });
+        UNUserNotificationCenter::currentNotificationCenter().getDeliveredNotificationsWithCompletionHandler(&done);
+    }
+
+    /// Fin de session : toutes les bannières d'Alpaga partent.
+    pub fn remove_all() {
+        if available() {
+            UNUserNotificationCenter::currentNotificationCenter().removeAllDeliveredNotifications();
+        }
     }
 
     pub fn listen_clicks(app: &AppHandle) {
