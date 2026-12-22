@@ -84,13 +84,14 @@ Sur l’écran de connexion, « Mode démo » ouvre Alpaga avec des données fic
 - **À gauche, les équipes.** Ce sont les espaces de Tchap. Le menu de la Suite numérique est aussi dans cette barre.
 - **Puis la liste des canaux de l’équipe.** Elle est rangée en sections :
   - Invitations ;
+  - Non lus, mentions en premier ;
   - Favoris ;
-  - Canaux ;
+  - Canaux, le canal Général en premier ;
   - Messages directs ;
   - vos propres sections ;
   - Basse priorité.
 
-  Ces sections sont les mêmes que dans Tchap. Les messages directs restent visibles quelle que soit l’équipe ouverte.
+  Ces sections sont les mêmes que dans Tchap. Les messages directs restent visibles quelle que soit l’équipe ouverte. Pour laisser chaque canal non lu dans sa section, décochez « Regrouper les non-lus en tête », dans les Préférences. Le bouton « … » d’une section choisit son tri, comme dans Mattermost : par nom, ou par activité récente. Par défaut, les messages directs sont triés par activité, et les autres sections par nom. Ce choix reste sur l’appareil.
 - **Au centre, la conversation** du canal ouvert.
 - **À droite**, quand vous en ouvrez un, le fil de discussion d’un message. Faites glisser le bord gauche de ce panneau pour l’élargir ou le rétrécir ; un double clic lui rend sa largeur de départ. Sans glisser, les boutons « Élargir le panneau » et « Rétrécir le panneau », en haut du panneau, la changent d’un clic. Au clavier, Tab atteint ce bord, et les flèches ← et → en changent la largeur. Alpaga retient la largeur choisie.
 
@@ -144,6 +145,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 - **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Vous les retrouvez sur tous vos appareils connectés à votre compte, le bureau comme le téléphone, et vous seul les voyez. Un message en cours d’envoi s’enregistre une fois parti.
 - **Joindre un fichier.** Touchez ou cliquez le trombone de la zone de saisie, glissez des fichiers sur la conversation, ou collez une image (Ctrl V, ⌘ V sur Mac). Chaque fichier s’affiche au-dessus de la zone de saisie, avec un bouton pour le retirer, et part quand vous envoyez le message. Un fichier peut faire 20 Mio au plus. Une photo part sans sa position ni le nom de l’appareil qui l’a prise.
 - **Recevoir une image ou un fichier.** L’antivirus de Tchap l’analyse d’abord : « Analyse antivirus… » s’affiche en attendant sa réponse. Ensuite, une image s’affiche dans le message, et un fichier apparaît en carte, avec son nom, son type et sa taille. Un fichier refusé par l’antivirus apparaît en rouge, sans aperçu : Alpaga ne le télécharge jamais. Cliquez une image pour l’ouvrir en grand et la copier ; « Télécharger » enregistre une pièce jointe dans votre dossier Téléchargements.
+- **Écouter un message vocal, regarder une vidéo.** Sur la carte d’un son ou d’une vidéo, après l’antivirus, le bouton « Écouter » (ou « Regarder ») le lit dans la conversation, avec lecture, pause, durée et avancée. Rien n’est téléchargé avant ce clic, et le fichier n’est jamais enregistré sur l’ordinateur. Si votre système ne sait pas lire ce format, la carte le dit : téléchargez alors le fichier.
 
 **Nouveaux messages.** Un canal qui a des messages non lus s’affiche en gras, avec leur nombre dans une pastille grise ; les canaux déjà lus passent en gris. Une pastille rouge passe avant la grise : elle compte les messages qui vous mentionnent et, pour une conversation privée, à deux ou à plusieurs, tous ses messages non lus. Un canal réglé sur « Tous les messages » garde la pastille grise : le rouge est pour les mentions. Une conversation privée marquée non lue depuis une autre application, sans nouveau message, montre un point, sans nombre. Les réponses dans les fils ne rendent pas un canal non lu : l’ouvrir suffit à le marquer comme lu, et les fils qui attendent restent dans « Fils de discussion ». Une réponse de fil qui vous mentionne garde la pastille rouge du canal jusqu’à ce que vous lisiez le fil. Pour ne pas oublier un canal, faites un clic droit sur son nom puis « Marquer comme non lu » : il reste en gras jusqu’à ce que vous y reveniez, ou que vous choisissiez « Marquer comme lu ». Tchap web voit la même marque. Pour reprendre plus tard à un message précis, choisissez « Marquer comme non lu » dans le menu « Plus d’actions » (⋯) de ce message, ou faites ⌥ clic sur lui (Alt clic sous Windows et Linux), comme dans Mattermost : le canal redevient non lu, et la ligne « Nouveaux messages » se pose au-dessus de ce message jusqu’à votre prochaine visite. Tchap web voit le canal non lu, mais pas l’endroit où reprendre, qui reste sur cet appareil le temps de la séance. Pour tout lire d’un coup, au retour de congés par exemple, choisissez « Tout marquer comme lu… » dans le menu de l’équipe (son nom, en haut de la liste) ou dans celui d’une de vos sections ; sur le téléphone, dans les options de l’équipe. Alpaga dit combien de canaux passeront en lus et demande confirmation. Les fils, et pour une équipe les messages directs, ne changent pas. Dans la colonne des équipes, la pastille rouge d’une équipe donne le total des mentions de ses canaux. Dans le canal, une ligne « Nouveaux messages » marque l’endroit où reprendre la lecture. Si d’autres messages arrivent pendant que vous lisez plus haut, le bouton « ↓ nouveaux messages » vous ramène en bas.
 
@@ -193,6 +195,8 @@ Ouvrez le menu de votre compte, puis « Notifications ». Ces réglages valent p
 - « Montrer le texte des messages ». Sans lui, la notification ne dit que qui écrit et où, pas ce qui est écrit.
 
 Les messages qui vous concernent suivent les règles de votre compte Tchap : messages privés, mentions, mots-clés, invitations.
+
+**Mots-clés.** Dans la même fenêtre, « Mots-clés » liste les mots que votre compte suit : un message qui en contient un vous prévient comme une mention. Tapez un mot puis « Ajouter », ou « Retirer » en face d’un mot. La casse ne compte pas. Ces mots sont enregistrés dans votre compte Tchap : ils valent aussi dans Tchap et sur vos autres appareils.
 
 **Canal par canal**, ouvrez le menu du canal (son nom, en haut) et choisissez « Par défaut », « Tous les messages », « Mentions et mots-clés » ou « Aucune ». Sur le téléphone, touchez le nom du canal, ou appuyez longuement sur le canal dans la liste, puis touchez « Notifications » : la feuille explique chaque choix et reste ouverte jusqu’à « Fermer » ; sa dernière ligne dit si les notifications sont activées ou coupées sur ce téléphone. Ce choix vaut aussi dans Tchap web et sur votre téléphone. Un canal sans notification n’a plus de pastille, et une cloche barrée le signale dans la liste.
 

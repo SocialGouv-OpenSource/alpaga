@@ -1,12 +1,17 @@
 # Alpaga dans le terminal (#635) : le moteur, compilé sans Tauri (`tui/`).
 # - Sur une PR et sur main, seulement si `tui/` ou le moteur changent, et à la demande (onglet
-#   Actions, « Run workflow »). Il n'est pas obligatoire : seul « npm run verifier » bloque une
-#   fusion. Une PR du moteur qui le fait échouer est réparée en avant par la session TUI : le
-#   correctif est presque toujours un `#[cfg(not(sans_tauri))]` (voir `src-tauri/src/moteur.rs`).
+#   Actions, « Run workflow »). Dans la file de fusion, c'est checks.yml qui l'appelle (job
+#   « TUI », `workflow_call`) quand l'entrée touche `tui/` ou le moteur, et la synthèse « npm
+#   run verifier » l'attend (#772) : une PR du moteur qui casse la TUI ne passe plus. Sur une
+#   PR, il n'est pas exigé : seul « npm run verifier » bloque une fusion. Le correctif est
+#   presque toujours un `#[cfg(not(sans_tauri))]` (voir `src-tauri/src/moteur.rs`).
 # - Linux : ni GTK ni WebKit dans les dépendances ni dans le binaire, mêmes versions du moteur
 #   que l'app, format, compilation, clippy de la TUI et ses essais sur le faux serveur Matrix.
-# - macOS : sur main et à la demande seulement, comme les autres jobs Mac (5 places pour
-#   l'organisation, décision du 14/12). Mac Intel, comme eux (#367).
+# - macOS : chaque nuit et à la demande seulement. Plus à chaque poussée sur main : presque
+#   toutes touchent le moteur, et chaque fusion relançait ce job, qui tenait en permanence une
+#   des 5 places Mac de l'organisation sans jamais finir, aux dépens de la file de fusion.
+#   Mac Intel, comme les autres (#367). La nuit, il enregistre le cache de Rust que relit le
+#   build des versions.
 # - Sur main et à la demande, les binaires optimisés sont gardés 30 jours : artefacts
 #   alpaga-tui-linux, et alpaga-tui-macos pour les Mac Apple Silicon.
 # Dépôt public : aucun droit par défaut, lecture du dépôt seulement, jeton non gardé. Seul main
@@ -30,12 +35,18 @@ on:
       - "src-tauri/Cargo.lock"
       - ".github/workflows/tui.yml"
   workflow_dispatch:
+  # Appelé par checks.yml dans la file de fusion (#772).
+  workflow_call:
+  # La TUI du Mac, chaque nuit sur main (3 h 41 UTC).
+  schedule:
+    - cron: "41 3 * * *"
 
 permissions: {}
 
-# Un nouveau commit sur une PR, ou sur main, remplace le lancement en cours.
+# Un nouveau commit sur une PR, ou sur main, remplace le lancement en cours. Le lancement de
+# nuit a son propre groupe : une poussée sur main ne l'annule pas.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  group: tui-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: true
 
 env:
@@ -45,6 +56,8 @@ env:
 jobs:
   linux:
     name: TUI sous Linux
+    # La nuit, seul le Mac tourne.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -118,11 +131,11 @@ jobs:
       # Sur main et à la demande : le binaire optimisé, à télécharger
       # (`gh run download <lancement> -n alpaga-tui-linux`).
       - name: Binaire optimisé
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: cargo build --manifest-path tui/Cargo.toml --locked --release -p alpaga-tui
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         with:
           name: alpaga-tui-linux
           path: tui/target/release/alpaga-tui
@@ -130,7 +143,7 @@ jobs:
 
   macos:
     name: TUI sur macOS
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt

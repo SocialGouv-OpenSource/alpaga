@@ -10,6 +10,7 @@ import {
   imageBox,
   imageMeta,
   knownVerdict,
+  playableType,
   scanAttachment,
 } from "./attachments";
 import type { Attachment, Message, MediaVerdict } from "./types";
@@ -161,3 +162,16 @@ describe("fichiers joints", () => {
     expect(formatMib(250 * 1024 * 1024 + 1)).toBe("250 Mio");
   });
 });
+
+describe("son ou vidéo lu dans la conversation (#779)", () => {
+  it("garde le type d’un son ou d’une vidéo, jamais un autre", () => {
+    expect(playableType("audio/ogg")).toBe("audio/ogg");
+    expect(playableType("Video/MP4")).toBe("video/mp4");
+    expect(playableType("audio/x-m4a")).toBe("audio/x-m4a");
+    expect(playableType("application/ogg")).toBe("application/ogg");
+    for (const refused of [null, "", "text/html", "image/svg+xml", "application/javascript", "audio/ogg;<script>", "audio/"]) {
+      expect(playableType(refused)).toBe("");
+    }
+  });
+});
+

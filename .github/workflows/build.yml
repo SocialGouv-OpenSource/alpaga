@@ -18,7 +18,7 @@
 #   Avec « essai-publication », un essai de publication, sans rien construire ni publier.
 #   Règle de l'équipe (#367) : un build d'essai seulement pour une PR qui change le job
 #   concerné. Pour macos, ios et toutes : le matin, avant 14 h UTC. L'après-midi, GitHub
-#   manque de Mac arm64, et un build macos en occupe un 45 à 54 minutes.
+#   manque de Mac arm64 ; seul l'assemblage du Mac (« macos ») tourne sur un Mac Intel (#775).
 # - le lundi et le jeudi matin, sur main : seulement le moteur du Mac, pour réchauffer le cache de
 #   Rust que les versions relisent (#690).
 # Ni les PR ni les envois sur main ne lancent ce workflow.
@@ -136,6 +136,9 @@ jobs:
   # un lien LTO d'une quinzaine de minutes). « macos » assemble ensuite les deux binaires. Le cache
   # de Rust n'est enregistré que par main (le lancement du lundi et du jeudi, ou à la demande) :
   # un tag ne relit que celui de main, et ne laisse plus 1 Go de cache par version.
+  # Sur un Mac arm64, malgré leur manque l'après-midi (#775) : mesuré le 21/12, un Mac Intel met
+  # 47 min à froid pour x86_64, dont 27 min pour le seul lien LTO, contre 17 min en tout sur arm64
+  # avec le cache. Ce serait plus de 10 min de plus à chaque version.
   macos-binaire:
     name: macos-binaire (${{ matrix.cible }})
     if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' || github.event_name == 'schedule' }}
@@ -183,7 +186,9 @@ jobs:
 
   macos:
     if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' }}
-    runs-on: macos-latest
+    # Mac Intel (#775) : lipo, paquets et notarisation ne compilent rien, et ce réservoir sert sans
+    # attendre l'après-midi (à la 0.4.11, ce job d'une minute a attendu 25 min un Mac arm64).
+    runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
     # Les secrets de signature ne servent qu'aux tags (README, « Publier une version »).
@@ -609,11 +614,51 @@ jobs:
             outils/verifier-apk.sh --debogage "$sortie/Alpaga-Android-debug.apk"
           fi
 
-  # Sur un tag : archive signée pour l'App Store, puis envoi sur TestFlight. Sur demande : build
-  # pour le simulateur, sans signature, zippé dans l'artefact alpaga-ios-simulateur, à installer
-  # avec `xcrun simctl install` (#445).
+  # Les six secrets de signature de l'iPhone sont-ils là ? Sur un tag seulement, sous Linux : sans
+  # eux, « ios » est sauté, et le résumé du lancement le dit (#746). L'iPhone se construit alors
+  # depuis le Mac (skill de l'équipe), et une version sans autre panne finit en vert. Ce job ne
+  # lit que la présence des secrets, jamais leur valeur, et ne sort qu'un oui ou un non.
+  ios-secrets:
+    name: Secrets de l'iPhone
+    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment: versions
+    timeout-minutes: 5
+    outputs:
+      presents: ${{ steps.verif.outputs.presents }}
+    steps:
+      - name: Vérifier les secrets de signature
+        id: verif
+        env:
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          manquants=""
+          for nom in IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION APPLE_API_KEY APPLE_API_ISSUER APPLE_API_PRIVATE_KEY; do
+            if [ -z "${!nom}" ]; then manquants="$manquants $nom"; fi
+          done
+          if [ -n "$manquants" ]; then
+            echo "presents=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::iPhone sauté : secrets absents :$manquants. Le build iPhone se fait depuis le Mac."
+            echo "**iPhone sauté** : secrets de signature absents de la CI ($manquants). Le build iPhone et TestFlight se font depuis le Mac (skill de l'équipe)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "presents=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Sur un tag : archive signée pour l'App Store, puis envoi sur TestFlight, si ses secrets sont
+  # là (« ios-secrets »). Sur demande : build pour le simulateur, sans signature, zippé dans
+  # l'artefact alpaga-ios-simulateur, à installer avec `xcrun simctl install` (#445).
   ios:
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'ios' || inputs.plateforme == 'toutes' }}
+    needs: ios-secrets
+    if: >-
+      ${{ !cancelled() && (needs.ios-secrets.outputs.presents == 'true' ||
+      (!(startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') &&
+      (inputs.plateforme == 'ios' || inputs.plateforme == 'toutes'))) }}
     runs-on: macos-latest
     permissions:
       contents: read # la copie du dépôt
@@ -636,26 +681,6 @@ jobs:
           version="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
           if [ "$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version de src-tauri/tauri.conf.json ($version)."
-            exit 1
-          fi
-
-      # Avant le build : sans eux, un tag échoue tout de suite.
-      - name: Vérifier les secrets de signature
-        if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') }}
-        env:
-          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
-        run: |
-          manquants=""
-          for nom in IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION APPLE_API_KEY APPLE_API_ISSUER APPLE_API_PRIVATE_KEY; do
-            if [ -z "${!nom}" ]; then manquants="$manquants $nom"; fi
-          done
-          if [ -n "$manquants" ]; then
-            echo "::error::Secrets absents :$manquants (README, « Publier une version »)."
             exit 1
           fi
 
@@ -725,7 +750,81 @@ jobs:
           (umask 077 && printf '%s\n' "$APPLE_API_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_"$APPLE_API_KEY".p8)
           xcrun altool --upload-app --type ios --file "${ipas[0]}" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
 
-  # Sur un tag v*, une fois les builds Windows, Mac et Linux réussis : version en brouillon de ce
+  # Barrières avant la publication (#816, #817) : l'app publiée doit démarrer. De la 0.4.7 à la
+  # 0.4.10, l'app Mac ne s'ouvrait pas (#756), et Windows n'était essayé qu'après coup. Chaque
+  # version part en Latest : un échec ici empêche la publication.
+  # Mac : le .dmg et l'archive de la mise à jour automatique, lancés comme par l'agent, sur un Mac
+  # Intel (le binaire est universel ; ce réservoir sert sans attendre l'après-midi).
+  essai-mac:
+    name: Démarrage de l'app Mac
+    needs: macos
+    if: ${{ !cancelled() && needs.macos.result == 'success' }}
+    runs-on: macos-26-intel
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: alpaga-macos
+          path: artefact
+
+      # L'archive de la mise à jour n'existe que si le build avait la clé de signature (tag).
+      - name: Lancer l'app du .dmg et celle de la mise à jour
+        run: |
+          dmg=$(find artefact -name '*.dmg' | head -1)
+          maj=$(find artefact -name '*.app.tar.gz' | head -1)
+          outils/essai-demarrage-mac.sh resultat "$dmg" ${maj:+"$maj"}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: demarrage-mac
+          path: resultat
+          retention-days: 7
+
+  # Windows : installation silencieuse du setup NSIS (utilisateur courant), lancement, puis
+  # désinstallation.
+  essai-windows:
+    name: Démarrage de l'app Windows
+    needs: windows
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: alpaga-windows
+          path: artefact
+
+      - name: Installer, lancer, désinstaller
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem artefact -Recurse -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Aucun setup NSIS dans les artefacts." }
+          ./outils/essai-demarrage-windows.ps1 -Installateur $setup.FullName -Sortie resultat
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: demarrage-windows
+          path: resultat
+          retention-days: 7
+
+  # Sur un tag v*, une fois les builds Windows, Mac et Linux réussis, et leurs essais de démarrage
+  # (#816, #817) : version en brouillon de ce
   # dépôt, invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job
   # échoue, « Re-run failed jobs » ne relance que lui.
   # Windows, Mac et Linux sont indispensables. L'APK n'est joint que si le job « android » a
@@ -795,8 +894,8 @@ jobs:
           path: sortie/${{ matrix.nom }}
 
   publication:
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' }}
-    needs: [windows, macos, linux, android]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.essai-mac.result == 'success' && needs.essai-windows.result == 'success' }}
+    needs: [windows, macos, linux, android, essai-mac, essai-windows]
     runs-on: ubuntu-latest
     # Écrire dans les versions du dépôt : créer la pré-version et y déposer les installateurs. Les
     # artefacts de cette exécution se téléchargent sans ce droit.

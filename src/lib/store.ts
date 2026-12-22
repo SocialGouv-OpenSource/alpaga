@@ -19,7 +19,14 @@ import {
   roomPermalink,
   type Permalink,
 } from "./permalinks";
-import { createTauriBackend, onUpdateProgress, updateCheck, updateInstall } from "./tauri";
+import {
+  createTauriBackend,
+  onUpdateProgress,
+  startupProbe,
+  startupProbeDone,
+  updateCheck,
+  updateInstall,
+} from "./tauri";
 import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploads";
 import type {
   Account,
@@ -362,6 +369,8 @@ export interface State {
   sendWithModifier: boolean;
   /** « Regrouper les non-lus en tête » (#649) : une section « Non lus » sous les Favoris. */
   unreadFirst: boolean;
+  /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
+  sectionSort: Record<string, SectionSort>;
   /**
    * Canal ouvert alors qu’il était non lu (#649) : il reste dans « Non lus » jusqu’à ce qu’on en
    * ouvre un autre, pour que sa ligne ne saute pas pendant qu’on le lit.
@@ -407,6 +416,7 @@ const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
+const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
 
 function load<T>(key: string, fallback: T): T {
@@ -468,6 +478,7 @@ export function previewSrc(eventId: string, index: number): string | undefined {
 export const mediaScan = (eventId: string) => backend.mediaScan(eventId);
 /** Image entière d’un message, pour la copier. */
 export const mediaImage = (eventId: string) => backend.mediaImage(eventId);
+export const mediaPlay = (eventId: string) => backend.mediaPlay(eventId);
 /** Téléphone : copie à partager, et feuille de partage d’iOS (#336, `mobile/keep.tsx`). */
 export const mediaExport = (eventId: string) => backend.mediaExport(eventId);
 export const mediaShare = (eventId: string) => backend.mediaShare(eventId);
@@ -565,6 +576,7 @@ let state: State = {
   sendWithModifier: load<boolean>(SEND_WITH_MODIFIER_KEY, false) === true,
   // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
+  sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadKept: null,
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
@@ -778,6 +790,21 @@ export function setSendWithModifier(sendWithModifier: boolean) {
 export function setUnreadFirst(unreadFirst: boolean) {
   setState({ unreadFirst });
   persist(UNREAD_FIRST_KEY, unreadFirst);
+}
+
+/**
+ * Tri d’une section de la barre latérale (#743), comme les catégories de Mattermost : par nom,
+ * ou par activité récente. Gardé sur cet appareil.
+ */
+export type SectionSort = "name" | "recent";
+
+/** Le tri par défaut : les messages directs par activité, le reste par nom. */
+export const defaultSectionSort = (sectionId: string): SectionSort => (sectionId === "dms" ? "recent" : "name");
+
+export function setSectionSort(sectionId: string, sort: SectionSort) {
+  const sectionSort = { ...state.sectionSort, [sectionId]: sort };
+  setState({ sectionSort });
+  persist(SECTION_SORT_KEY, sectionSort);
 }
 
 /** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */
@@ -1547,6 +1574,37 @@ export async function boot() {
   } catch (e) {
     notify(errorText(e));
   }
+}
+
+/**
+ * Lancement de l’app de bureau. Pour l’essai de démarrage d’une version (#816, #817), la CI la
+ * lance avec une variable d’environnement : elle passe alors en démo, sans session, et dit au
+ * moteur quand la liste des canaux et la conversation sont affichées. Rend vrai dans ce cas.
+ */
+export async function start(): Promise<boolean> {
+  let probing = false;
+  try {
+    probing = isTauri() && (await startupProbe());
+  } catch {
+    // Moteur sans cette commande : lancement ordinaire.
+  }
+  if (!probing) {
+    await boot();
+    return false;
+  }
+  await enterDemo();
+  const shown = () => ({
+    channels: document.querySelectorAll('nav[aria-label="Canaux"] .srow').length,
+    messages: document.querySelectorAll(".msg[data-id]").length,
+  });
+  // Le moteur se ferme de lui-même si rien ne s’affiche (`essai_demarrage.rs`).
+  const watch = window.setInterval(() => {
+    const { channels, messages } = shown();
+    if (!channels || !messages) return;
+    window.clearInterval(watch);
+    void startupProbeDone(channels, messages);
+  }, 100);
+  return true;
 }
 
 function switchBackend(next: Backend) {
@@ -3052,6 +3110,23 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+
+/** Mots-clés de notification du compte (#785) : ceux de Tchap, sur tous les appareils. */
+export const loadNotifyKeywords = (): Promise<string[]> => backend.notifyKeywords();
+
+/** Ajoute un mot-clé ; rend la liste à jour. L’erreur dit pourquoi il est refusé. */
+export async function addNotifyKeyword(keyword: string): Promise<string[]> {
+  const list = await backend.addNotifyKeyword(keyword);
+  announce(`Mot-clé « ${keyword.trim()} » ajouté.`);
+  return list;
+}
+
+/** Retire un mot-clé ; rend la liste à jour. */
+export async function removeNotifyKeyword(keyword: string): Promise<string[]> {
+  const list = await backend.removeNotifyKeyword(keyword);
+  announce(`Mot-clé « ${keyword} » retiré.`);
+  return list;
+}
 export const sendTestNotification = (): Promise<void> => backend.testNotification();
 
 export const loadAccount = (): Promise<Account> => backend.account();

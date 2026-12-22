@@ -449,6 +449,64 @@
   border: none;
   background: none;
 }
+/* Bloc de code (#788) : sa langue et « Copier », en haut à droite, au survol et au focus,
+   sur un fond qui cache le code dessous. Au doigt, sans survol : au-dessus du bloc, toujours. */
+.md-code {
+  position: relative;
+}
+.md-code-tools {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 2px 8px;
+  border-radius: 7px;
+  background: var(--code);
+  opacity: 0;
+}
+.md-code:hover .md-code-tools,
+.md-code-tools:focus-within {
+  opacity: 1;
+}
+.md-code-lang {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.md-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.md-code-copy:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+@media (hover: none) {
+  .md-code {
+    display: flex;
+    flex-direction: column-reverse;
+  }
+  .md-code-tools {
+    position: static;
+    justify-content: flex-end;
+    margin-bottom: 4px;
+    padding: 0;
+    background: none;
+    opacity: 1;
+  }
+}
 .md blockquote {
   padding: 2px 10px;
   border-left: 3px solid var(--field);
