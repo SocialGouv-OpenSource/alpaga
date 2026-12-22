@@ -53,8 +53,15 @@ async fn main() -> Result<()> {
 }
 
 async fn ouvrir() -> Result<()> {
+    // Avant d'ouvrir quoi que ce soit : la limite douce des fichiers ouverts
+    // (256 sur Mac) est trop basse pour la première connexion d'un compte
+    // chargé (#858, `open_files.rs`).
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let fichiers_ouverts = alpaga_moteur::open_files::raise();
     let (hote, mut evenements) = Hote::systeme()?;
     journal(hote.dossier())?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fichiers_ouverts.log();
     let dossier = hote.dossier().to_owned();
     let retour = hote.emetteur();
     let mut retours = hote.retours();
