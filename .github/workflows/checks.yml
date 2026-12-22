@@ -688,3 +688,31 @@ jobs:
       - run: npx playwright install webkit
       - run: npm run build
       - run: npx playwright test e2e/bureau/glisser-canal.spec.ts --project=bureau-webkit
+
+  # Un échec sur main ne se voit plus dans la file, et version.yml ne le regarde pas : un ticket
+  # le dit, comme pour l'audit (audit.yml).
+  glisser-ticket:
+    name: Ticket du glisser-déposer
+    needs: glisser-mac
+    if: ${{ !cancelled() && needs.glisser-mac.result == 'failure' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write # ouvrir ou compléter le ticket
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPOT: ${{ github.repository }}
+      LANCEMENT: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Ouvrir ou compléter le ticket
+        run: |
+          titre="P1 — Glisser-déposer cassé sur macOS (main)"
+          existant=$(gh issue list -R "$DEPOT" --state open --search "\"$titre\" in:title" --json number,title \
+            --jq ".[] | select(.title == \"$titre\") | .number" | head -1)
+          if [ -n "$existant" ]; then
+            gh issue comment "$existant" -R "$DEPOT" --body "Encore en échec sur $GITHUB_SHA : $LANCEMENT"
+          else
+            gh issue create -R "$DEPOT" --title "$titre" --label QUALITE --body "Le job « Glisser-déposer sur macOS » échoue sur main ($GITHUB_SHA) : $LANCEMENT
+
+          La file ne joue cet essai que sous WebKit Linux quand le Mac de l'utilisateur sert le job (checks.yml, « glisser-mac »). À corriger avant la prochaine version. Ticket ouvert par checks.yml."
+          fi
