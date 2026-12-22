@@ -13,6 +13,14 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.15 — 22 décembre 2026
+
+- **Sécurité.** La bibliothèque Matrix passe en 0.20.1, qui corrige six failles du chiffrement et de la vérification des sessions, dont des messages qui pouvaient partir en clair dans un salon chiffré tout juste créé. Mettez à jour.
+- **Signaler.** « Signaler… », dans le menu « Plus d’actions » d’un message, prévient l’équipe de modération de Tchap (message choquant, hameçonnage), avec un motif si vous le souhaitez.
+- **Position.** Une position partagée depuis Tchap s’affiche dans le message, avec un lien vers une carte.
+- **Visio.** Pour lancer une visio depuis un canal, cliquez sur « Visio » dans son en-tête puis « Lancer une visio », ou envoyez `/visio` : le lien d’une nouvelle salle Visio est posé dans la conversation.
+- **Première connexion.** Sur Mac et Linux, la première connexion d’un compte qui a beaucoup de canaux n’échoue plus par manque de fichiers ouverts.
+
 ## 0.4.14 — 22 décembre 2026
 
 - **Linux.** Alpaga ne gèle plus pendant la saisie sur les ordinateurs à carte graphique NVIDIA. La fenêtre se figeait après quelques phrases tapées, jusqu’au redémarrage de l’app.
