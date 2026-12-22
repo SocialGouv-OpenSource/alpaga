@@ -11,8 +11,11 @@
 //! n'a pas cette taille et cette empreinte n'est ni gardé ni lancé : ni le
 //! réseau, ni un mandataire, ni GitHub n'y changent rien.
 //!
-//! iterion ne reçoit d'Alpaga qu'un environnement réduit à quelques variables
-//! du système (`PASSED`) : rien de la session, rien du poste.
+//! Alpaga ne passe à iterion qu'un environnement réduit à quelques variables
+//! du système (`PASSED`), et le lance dans un dossier où un `.env` vide
+//! l'empêche d'aller lire ceux du poste. Rien ne le confine pour autant : il
+//! tourne avec les droits de l'agent. Ce qui protège, c'est que seul le
+//! binaire épinglé tourne.
 //!
 //! Bureau seulement : ni iOS ni Android ne lancent un second programme.
 
@@ -130,6 +133,8 @@ mod desktop {
     const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
     /// Intervalle entre deux regards sur un iterion qui tourne.
     const POLL: Duration = Duration::from_millis(50);
+    /// Délai laissé aux sorties d'iterion pour se fermer, une fois qu'il a fini.
+    const LINGER: Duration = Duration::from_secs(2);
     /// Octets gardés de chaque sortie d'iterion ; le reste est lu, puis oublié.
     const KEPT: usize = 1 << 20;
     /// Dossier des moteurs, dans les données locales de l'app.
@@ -137,9 +142,9 @@ mod desktop {
     /// Événement de l'interface : avancement du téléchargement.
     const PROGRESS: &str = "iterion-progress";
     /// Ce qu'iterion reçoit de l'environnement d'Alpaga : de quoi trouver le
-    /// système, ses certificats et le mandataire du poste. Rien d'autre ne passe.
+    /// système, ses certificats et le mandataire du poste. Rien d'autre ne
+    /// passe, pas même `PATH` : il lui sert à lancer `git` dans son dossier.
     const PASSED: &[&str] = &[
-        "PATH",
         "SYSTEMROOT",
         "WINDIR",
         "TEMP",
@@ -209,10 +214,16 @@ mod desktop {
                 let _ = handle.emit(PROGRESS, Progress { downloaded, total });
             }
         };
-        let path = install(&root, asset, &source, progress).await?;
-        answers(&path).await?;
+        ready(&root, asset, &source, progress).await?;
         tracing::info!("iterion {VERSION} prêt");
         Ok(state(&root, Some(asset)))
+    }
+
+    /// Le binaire de `asset` installé tel qu'épinglé, et qui répond sur ce poste.
+    async fn ready(root: &Path, asset: &Asset, source: &Source, progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
+        let path = install(root, asset, source, progress).await?;
+        answers(&path).await?;
+        Ok(path)
     }
 
     /// Le client qui lit GitHub, et rien d'autre : chaque redirection est
@@ -220,14 +231,9 @@ mod desktop {
     /// l'empreinte qui fait foi, pas le chemin.
     fn github() -> Result<Source> {
         let client = reqwest::Client::builder()
-            .redirect(redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() >= MAX_REDIRECTS {
-                    attempt.error("trop de redirections")
-                } else if !from_github(attempt.url()) {
-                    attempt.error("redirection hors de GitHub")
-                } else {
-                    attempt.follow()
-                }
+            .redirect(redirect::Policy::custom(|attempt| match refusal(attempt.previous().len(), attempt.url()) {
+                Some(why) => attempt.error(why),
+                None => attempt.follow(),
             }))
             .referer(false)
             .user_agent(USER_AGENT)
@@ -235,6 +241,18 @@ mod desktop {
             .build()
             .context("client HTTP du téléchargement d'iterion")?;
         Ok(Source { client, base: format!("{RELEASES}/{VERSION}"), patience: PATIENCE })
+    }
+
+    /// Pourquoi une redirection n'est pas suivie, après `previous` adresses
+    /// déjà visitées : une de trop, ou une adresse hors de GitHub.
+    fn refusal(previous: usize, url: &Url) -> Option<&'static str> {
+        if previous >= MAX_REDIRECTS {
+            Some("trop de redirections")
+        } else if !from_github(url) {
+            Some("redirection hors de GitHub")
+        } else {
+            None
+        }
     }
 
     /// Une adresse de GitHub, en HTTPS : la page de la version, puis là où
@@ -268,7 +286,13 @@ mod desktop {
         }
         let dir = path.parent().context("dossier d'iterion")?;
         crate::logs::create_private_dir(dir).context("création du dossier d'iterion")?;
-        let partial = dir.join(format!("{}.partiel", asset.name));
+        let partial = partial(dir, asset, std::process::id());
+        // Le reste d'un processus disparu, qui portait ce numéro.
+        if let Err(e) = fs::remove_file(&partial)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e).context("retrait d'un ancien téléchargement d'iterion");
+        }
         if let Err(e) = fetch(source, asset, &partial, &mut progress).await {
             // Rien d'un téléchargement refusé ne reste sur le disque.
             let _ = fs::remove_file(&partial);
@@ -276,11 +300,31 @@ mod desktop {
         }
         make_executable(&partial)?;
         fs::rename(&partial, &path).context("mise en place d'iterion")?;
+        remove_partials(dir, asset);
         let removed = remove_other_versions(&root.join(ENGINES), &version_dir());
         if removed > 0 {
             tracing::info!("iterion : {removed} version(s) précédente(s) retirée(s)");
         }
         Ok(path)
+    }
+
+    /// Le fichier où le processus `process` écrit son téléchargement : à lui
+    /// seul. Deux Alpaga qui installent en même temps n'écrivent jamais dans
+    /// le même fichier.
+    fn partial(dir: &Path, asset: &Asset, process: u32) -> PathBuf {
+        dir.join(format!("{}.partiel-{process}", asset.name))
+    }
+
+    /// Retire de `dir` les téléchargements restés là, quel que soit le
+    /// processus qui les a laissés.
+    fn remove_partials(dir: &Path, asset: &Asset) {
+        let prefix = format!("{}.partiel-", asset.name);
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
     }
 
     /// Télécharge `asset` dans `dest`, et le refuse s'il n'est pas tel qu'épinglé.
@@ -292,7 +336,7 @@ mod desktop {
         if !response.status().is_success() {
             bail!("téléchargement de {url} refusé\u{a0}: {}", response.status());
         }
-        let mut file = create_private_file(dest).context("création du fichier d'iterion")?;
+        let mut file = private_file().create_new(true).open(dest).context("création du fichier d'iterion")?;
         let mut hasher = Sha384::new();
         let mut received = 0u64;
         loop {
@@ -359,13 +403,14 @@ mod desktop {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
-    /// Un fichier neuf, réservé à la session de l'agent sur Mac et Linux.
-    fn create_private_file(path: &Path) -> std::io::Result<fs::File> {
+    /// De quoi ouvrir en écriture un fichier réservé à la session de l'agent
+    /// sur Mac et Linux.
+    fn private_file() -> fs::OpenOptions {
         let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options.open(path)
+        options
     }
 
     /// Mac et Linux : le droit de lancer le fichier, pour l'agent seul.
@@ -395,13 +440,17 @@ mod desktop {
 
     /// Le binaire se lance sur ce poste et annonce la version épinglée.
     async fn answers(binary: &Path) -> Result<()> {
+        confirms(&version(binary).await?)
+    }
+
+    /// Ce qu'iterion répond à `--version`, lancé dans son dossier.
+    async fn version(binary: &Path) -> Result<Output> {
         let dir = binary.parent().context("dossier d'iterion")?;
-        let mut command = command(binary, dir);
+        let mut command = command(binary, dir)?;
         command.arg("--version");
-        let output = tauri::async_runtime::spawn_blocking(move || run(command, CHECK_TIMEOUT))
+        tauri::async_runtime::spawn_blocking(move || run(command, CHECK_TIMEOUT))
             .await
-            .context("lancement d'iterion")??;
-        confirms(&output)
+            .context("lancement d'iterion")?
     }
 
     /// Ce qu'iterion a répondu à `--version` : il a fini sans erreur, et c'est
@@ -425,8 +474,9 @@ mod desktop {
     }
 
     /// La commande qui lance iterion : dans `dir`, sans entrée, sans fenêtre,
-    /// avec le seul environnement qui passe.
-    fn command(binary: &Path, dir: &Path) -> Command {
+    /// avec le seul environnement qui passe, et sans `.env` du poste.
+    fn command(binary: &Path, dir: &Path) -> Result<Command> {
+        fence(dir)?;
         let mut command = Command::new(binary);
         command.current_dir(dir).env_clear().envs(passed(std::env::vars_os())).stdin(Stdio::null());
         #[cfg(windows)]
@@ -435,7 +485,29 @@ mod desktop {
             // CREATE_NO_WINDOW : pas de console qui clignote.
             command.creation_flags(0x0800_0000);
         }
-        command
+        Ok(command)
+    }
+
+    /// Pose dans `dir` un `.env` vide. iterion charge le `.env` le plus proche
+    /// en remontant depuis son dossier, jusqu'à celui du dossier personnel, et
+    /// y prend des variables que son environnement ne pose pas ; un fichier
+    /// vide dans son dossier arrête la remontée. Un dossier à ce nom ne
+    /// l'arrêterait pas, et écrire à travers un lien viderait un autre
+    /// fichier : dans les deux cas, iterion n'est pas lancé.
+    fn fence(dir: &Path) -> Result<()> {
+        let path = dir.join(".env");
+        match fs::symlink_metadata(&path) {
+            Ok(found) if !found.is_file() => {
+                bail!("le «\u{a0}.env\u{a0}» du dossier d'iterion n'est pas un fichier\u{a0}: iterion n'est pas lancé")
+            }
+            Ok(found) if found.len() == 0 => Ok(()),
+            _ => private_file()
+                .create(true)
+                .truncate(true)
+                .open(&path)
+                .map(drop)
+                .context("création du .env vide du dossier d'iterion"),
+        }
     }
 
     /// Les variables de `vars` qu'iterion reçoit. Windows écrit leurs noms à
@@ -447,9 +519,13 @@ mod desktop {
         .collect()
     }
 
-    /// Lance la commande et attend sa fin, `limit` au plus : passé ce délai,
-    /// le processus est arrêté. Bloquant.
+    /// Lance la commande et attend sa fin, `limit` au plus, puis la fermeture
+    /// de ses sorties, `LINGER` au plus : au-delà, iterion et ses descendants
+    /// sont arrêtés (sous Windows, iterion seul). Bloquant.
     fn run(mut command: Command, limit: Duration) -> Result<Output> {
+        // Mac et Linux : son propre groupe de processus, pour l'arrêter avec ses descendants.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("lancement d'iterion")?;
         let stdout = drain(child.stdout.take());
         let stderr = drain(child.stderr.take());
@@ -459,13 +535,38 @@ mod desktop {
                 break status;
             }
             if started.elapsed() >= limit {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop(&mut child);
                 bail!("iterion n'a pas fini en {} s\u{a0}: arrêté", limit.as_secs());
             }
             std::thread::sleep(POLL);
         };
+        // Un descendant qui garde une sortie ouverte ne fait pas attendre davantage.
+        let ended = Instant::now();
+        while !(stdout.is_finished() && stderr.is_finished()) {
+            if ended.elapsed() >= LINGER {
+                stop(&mut child);
+                bail!("iterion a fini, mais un de ses descendants tourne encore\u{a0}: arrêté");
+            }
+            std::thread::sleep(POLL);
+        }
         Ok(Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
+    }
+
+    /// Arrête iterion et, sur Mac et Linux, le groupe de processus qu'il dirige.
+    fn stop(child: &mut std::process::Child) {
+        #[cfg(unix)]
+        {
+            unsafe extern "C" {
+                fn kill(pid: i32, signal: i32) -> i32;
+            }
+            if let Ok(group) = i32::try_from(child.id()) {
+                // SAFETY : kill(2) n'a pas d'autre effet que d'envoyer SIGKILL (9) au
+                // groupe `group`, celui qu'iterion dirige depuis `process_group(0)`.
+                unsafe { kill(-group, 9) };
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     /// Lit une sortie jusqu'au bout, dans un fil à part : un tuyau plein
@@ -527,6 +628,23 @@ mod desktop {
                 .await;
             let source = source(format!("{}/v", server.uri()));
             (server, source)
+        }
+
+        /// Attend un fait, dix secondes au plus.
+        async fn until(what: &str, mut seen: impl FnMut() -> bool) {
+            let started = Instant::now();
+            while !seen() {
+                assert!(started.elapsed() < Duration::from_secs(10), "jamais vu : {what}");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+
+        /// Le processus `pid` tourne encore (un processus fini mais pas encore relevé ne compte pas).
+        #[cfg(unix)]
+        fn running(pid: &str) -> bool {
+            let seen = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+            let state = String::from_utf8_lossy(&seen.stdout).trim().to_owned();
+            !state.is_empty() && !state.starts_with('Z')
         }
 
         /// La source des essais : sans mandataire, et vite lasse d'un serveur qui se tait.
@@ -741,12 +859,12 @@ mod desktop {
         fn seul_l_environnement_utile_passe() {
             let var = |name: &str| (OsString::from(name), OsString::from("valeur"));
             let given =
-                ["PATH", "Path", "SystemRoot", "https_proxy", "SSL_CERT_FILE", "HOME", "OPENAI_API_KEY", "PATHS"];
+                ["PATH", "Path", "SystemRoot", "https_proxy", "SSL_CERT_FILE", "HOME", "OPENAI_API_KEY", "TEMPS"];
             let names: Vec<String> = passed(given.into_iter().map(var))
                 .into_iter()
                 .map(|(name, _)| name.to_string_lossy().into_owned())
                 .collect();
-            assert_eq!(names, ["PATH", "Path", "SystemRoot", "https_proxy", "SSL_CERT_FILE"]);
+            assert_eq!(names, ["SystemRoot", "https_proxy", "SSL_CERT_FILE"]);
         }
 
         #[test]
@@ -763,7 +881,7 @@ mod desktop {
         #[test]
         fn une_sortie_plus_grosse_qu_un_tuyau_est_lue_jusqu_au_bout() {
             let dir = Dir::new("sortie");
-            let mut command = command(Path::new("/bin/sh"), &dir.0);
+            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
             command.args(["-c", "head -c 200000 /dev/zero; echo fin >&2"]);
             let output = run(command, Duration::from_secs(20)).unwrap();
             assert!(output.status.success());
@@ -775,7 +893,7 @@ mod desktop {
         #[test]
         fn une_sortie_enorme_est_lue_jusqu_au_bout_et_gardee_jusqu_au_plafond() {
             let dir = Dir::new("plafond");
-            let mut command = command(Path::new("/bin/sh"), &dir.0);
+            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
             // Une écriture refusée (tuyau fermé avant la fin) se voit au code de sortie.
             command.args(["-c", "head -c 3000000 /dev/zero || exit 9; echo fin >&2"]);
             let output = run(command, Duration::from_secs(20)).unwrap();
@@ -807,7 +925,7 @@ mod desktop {
         #[test]
         fn un_iterion_qui_ne_finit_pas_est_arrete_au_delai() {
             let dir = Dir::new("delai");
-            let mut command = command(Path::new("/bin/sh"), &dir.0);
+            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
             command.args(["-c", "exec sleep 30"]);
             let started = Instant::now();
             let stopped = run(command, Duration::from_millis(200)).unwrap_err();
@@ -821,7 +939,7 @@ mod desktop {
             let dir = Dir::new("environnement");
             // CARGO_MANIFEST_DIR est posé par cargo pour les essais, et ne passe pas.
             assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
-            let mut command = command(Path::new("/bin/sh"), &dir.0);
+            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
             command.args(["-c", "echo \"manifeste=${CARGO_MANIFEST_DIR:-absent}\"; pwd"]);
             let output = run(command, Duration::from_secs(20)).unwrap();
             let said = String::from_utf8_lossy(&output.stdout);
@@ -831,15 +949,245 @@ mod desktop {
             assert_eq!(cwd, fs::canonicalize(&dir.0).unwrap(), "iterion tourne dans son dossier");
         }
 
-        /// Le vrai chemin : GitHub, le binaire épinglé de ce poste, puis son lancement.
+        #[test]
+        fn le_dossier_de_lancement_recoit_un_env_vide() {
+            let dir = Dir::new("env-vide");
+            command(Path::new("/bin/sh"), &dir.0).unwrap();
+            let fence = dir.0.join(".env");
+            assert_eq!(fs::read(&fence).unwrap(), b"");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(fs::metadata(&fence).unwrap().permissions().mode() & 0o777, 0o600);
+            }
+            // Rempli entre-temps, il est vidé au lancement suivant.
+            fs::write(&fence, "OPENAI_API_KEY=sk-essai\n").unwrap();
+            command(Path::new("/bin/sh"), &dir.0).unwrap();
+            assert_eq!(fs::read(&fence).unwrap(), b"");
+        }
+
+        #[test]
+        fn un_env_qui_est_un_dossier_empeche_le_lancement() {
+            let dir = Dir::new("env-dossier");
+            fs::create_dir(dir.0.join(".env")).unwrap();
+            let refused = command(Path::new("/bin/sh"), &dir.0).unwrap_err();
+            assert!(format!("{refused:#}").contains("n'est pas un fichier"), "{refused:#}");
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn un_env_qui_est_un_lien_empeche_le_lancement_et_sa_cible_reste_intacte() {
+            let dir = Dir::new("env-lien");
+            let target = dir.0.join("ailleurs");
+            fs::write(&target, "contenu d'un autre fichier").unwrap();
+            std::os::unix::fs::symlink(&target, dir.0.join(".env")).unwrap();
+            let refused = command(Path::new("/bin/sh"), &dir.0).unwrap_err();
+            assert!(format!("{refused:#}").contains("n'est pas un fichier"), "{refused:#}");
+            assert_eq!(fs::read_to_string(&target).unwrap(), "contenu d'un autre fichier");
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn au_delai_les_descendants_d_iterion_sont_arretes_aussi() {
+            let dir = Dir::new("descendants");
+            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
+            // Un descendant qui survivrait trente secondes à l'arrêt de son parent.
+            command.args(["-c", "sleep 30 & echo $! > descendant; wait"]);
+            let stopped = run(command, Duration::from_secs(2)).unwrap_err();
+            assert!(format!("{stopped:#}").contains("arrêté"), "{stopped:#}");
+            let pid = fs::read_to_string(dir.0.join("descendant")).unwrap().trim().to_owned();
+            let started = Instant::now();
+            while running(&pid) {
+                assert!(started.elapsed() < Duration::from_secs(10), "le descendant {pid} tourne encore");
+                std::thread::sleep(POLL);
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn un_descendant_qui_garde_la_sortie_ne_fait_pas_attendre() {
+            let dir = Dir::new("sortie-gardee");
+            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
+            // Le processus lancé finit aussitôt ; son descendant garde la sortie trente secondes.
+            command.args(["-c", "sleep 30 & echo $! > descendant; echo fini"]);
+            let started = Instant::now();
+            let stopped = run(command, Duration::from_secs(60)).unwrap_err();
+            assert!(format!("{stopped:#}").contains("descendants tourne encore"), "{stopped:#}");
+            assert!(started.elapsed() < Duration::from_secs(20), "rendu sans attendre la fin du descendant");
+            // Lui aussi est arrêté.
+            let pid = fs::read_to_string(dir.0.join("descendant")).unwrap().trim().to_owned();
+            let stopping = Instant::now();
+            while running(&pid) {
+                assert!(stopping.elapsed() < Duration::from_secs(10), "le descendant {pid} tourne encore");
+                std::thread::sleep(POLL);
+            }
+        }
+
+        #[test]
+        fn une_redirection_de_trop_ou_hors_de_github_n_est_pas_suivie() {
+            let github = Url::parse("https://release-assets.githubusercontent.com/x").unwrap();
+            let elsewhere = Url::parse("https://exemple.fr/x").unwrap();
+            assert_eq!(refusal(0, &github), None);
+            assert_eq!(refusal(MAX_REDIRECTS - 1, &github), None);
+            assert_eq!(refusal(MAX_REDIRECTS, &github), Some("trop de redirections"));
+            assert_eq!(refusal(0, &elsewhere), Some("redirection hors de GitHub"));
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn le_client_de_github_refuse_une_redirection_hors_de_github() {
+            let dir = Dir::new("redirection");
+            let server = MockServer::start().await;
+            let elsewhere = format!("{}/ailleurs/iterion-essai", server.uri());
+            Mock::given(method("GET"))
+                .and(path("/v/iterion-essai"))
+                .respond_with(ResponseTemplate::new(302).insert_header("Location", elsewhere.as_str()))
+                .mount(&server)
+                .await;
+            // Le bon contenu attend là où la redirection mène : il n'est jamais demandé.
+            Mock::given(method("GET"))
+                .and(path("/ailleurs/iterion-essai"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(b"abc"))
+                .expect(0)
+                .mount(&server)
+                .await;
+            // Le vrai client, celui de `github()` ; seule l'adresse de départ est celle de l'essai.
+            let source =
+                Source { base: format!("{}/v", server.uri()), patience: Duration::from_secs(5), ..github().unwrap() };
+            let refused = install(&dir.0, &ESSAI, &source, |_, _| {}).await.unwrap_err();
+            assert!(format!("{refused:#}").contains("redirection hors de GitHub"), "{refused:#}");
+            assert_eq!(files(&dir.0), Vec::<String>::new());
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn deux_alpaga_qui_installent_ensemble_n_ecrivent_pas_dans_le_meme_fichier() {
+            let dir = Dir::new("ensemble");
+            let size: usize = 64 * 1024;
+            let good: Vec<u8> = (0..size).map(|i| ((i as u32).wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+            let sha384 = hex(&Sha384::digest(&good));
+            let asset = Asset {
+                os: "essai",
+                arch: "essai",
+                name: "iterion-ensemble",
+                size: size as u64,
+                sha384: Box::leak(sha384.into_boxed_str()),
+            };
+            let half = size / 2;
+
+            // Le serveur du premier : la première moitié, puis la seconde sur signal.
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            // Le premier attend sa seconde moitié le temps que le second soit refusé.
+            let first_source = Source {
+                patience: Duration::from_secs(10),
+                ..source(format!("http://{}/v", listener.local_addr().unwrap()))
+            };
+            let body = good.clone();
+            std::thread::spawn(move || {
+                let Ok((mut stream, _)) = listener.accept() else { return };
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n").as_bytes());
+                let _ = stream.write_all(&body[..half]);
+                let _ = stream.flush();
+                let _ = wait.recv();
+                let _ = stream.write_all(&body[half..]);
+                let _ = stream.flush();
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+                let _ = stream.read(&mut request);
+            });
+
+            // Le serveur du second : quatre kibioctets d'autre chose, puis plus rien.
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let second_source = source(format!("http://{}/v", listener.local_addr().unwrap()));
+            std::thread::spawn(move || {
+                let Ok((mut stream, _)) = listener.accept() else { return };
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n").as_bytes());
+                let _ = stream.write_all(&b"PIEGE-".repeat(683));
+                let _ = stream.flush();
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+                let _ = stream.read(&mut request);
+            });
+
+            let engine = binary(&dir.0, &asset).parent().unwrap().to_owned();
+            let mine = partial(&engine, &asset, std::process::id());
+            // Un autre Alpaga : un autre numéro de processus.
+            let theirs = partial(&engine, &asset, std::process::id().wrapping_add(1));
+            let first = install(&dir.0, &asset, &first_source, |_, _| {});
+            let second = async {
+                until("la première moitié écrite par le premier", || {
+                    fs::metadata(&mine).is_ok_and(|file| file.len() >= half as u64)
+                })
+                .await;
+                // Ce que ferait son `install` : télécharger, puis retirer son fichier refusé.
+                let refused = fetch(&second_source, &asset, &theirs, &mut |_, _| {}).await;
+                if refused.is_err() {
+                    let _ = fs::remove_file(&theirs);
+                }
+                go.send(()).unwrap();
+                refused
+            };
+            let (installed, refused) = tokio::join!(first, second);
+            assert!(refused.is_err(), "le second téléchargement, incomplet, est refusé");
+            let installed = installed.unwrap();
+            assert_eq!(fs::read(&installed).unwrap(), good, "le fichier installé est celui qui a été vérifié");
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn un_telechargement_ne_s_ecrit_que_dans_un_fichier_neuf() {
+            let dir = Dir::new("neuf");
+            let taken = dir.0.join("deja-la");
+            fs::write(&taken, "le fichier de quelqu'un d'autre").unwrap();
+            // Le bon contenu est servi, et lu : c'est l'écriture qui est refusée.
+            let (_server, source) = serving(b"abc", 200, 1).await;
+            let refused = fetch(&source, &ESSAI, &taken, &mut |_, _| {}).await.unwrap_err();
+            assert!(format!("{refused:#}").contains("création du fichier d'iterion"), "{refused:#}");
+            assert_eq!(fs::read_to_string(&taken).unwrap(), "le fichier de quelqu'un d'autre");
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn les_restes_de_telechargements_sont_retires() {
+            let dir = Dir::new("restes");
+            let engine = binary(&dir.0, &ESSAI).parent().unwrap().to_owned();
+            fs::create_dir_all(&engine).unwrap();
+            // Le reste d'un processus disparu qui portait ce numéro, et celui d'un autre.
+            fs::write(partial(&engine, &ESSAI, std::process::id()), b"reste").unwrap();
+            fs::write(partial(&engine, &ESSAI, std::process::id().wrapping_add(1)), b"reste").unwrap();
+            // Ni un autre fichier, ni un dossier à ce nom.
+            fs::write(engine.join("autre.partiel-1"), b"x").unwrap();
+            fs::create_dir(engine.join("iterion-essai.partiel-dossier")).unwrap();
+            let (_server, source) = serving(b"abc", 200, 1).await;
+            install(&dir.0, &ESSAI, &source, |_, _| {}).await.unwrap();
+            assert_eq!(files(&dir.0), ["autre.partiel-1", "iterion-essai", "iterion-essai.partiel-dossier"]);
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn un_binaire_installe_qui_ne_se_lance_pas_est_une_erreur() {
+            let dir = Dir::new("ne-se-lance-pas");
+            // Trois octets conformes à l'épinglage de l'essai, mais qui ne sont pas un programme.
+            let (_server, source) = serving(b"abc", 200, 1).await;
+            let refused = ready(&dir.0, &ESSAI, &source, |_, _| {}).await.unwrap_err();
+            assert!(format!("{refused:#}").contains("lancement d'iterion"), "{refused:#}");
+            assert_eq!(files(&dir.0), [".env", "iterion-essai"]);
+        }
+
+        /// Le vrai chemin : GitHub, le binaire épinglé de ce poste, puis son
+        /// lancement. Un `.env` posé plus haut dans l'arborescence, comme celui
+        /// d'un dossier personnel, n'est pas lu. À lancer à la main : son nom
+        /// reste hors du filtre que la CI applique aux essais contre Synapse.
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         #[ignore = "télécharge iterion depuis GitHub, environ 160 Mo"]
-        async fn reel_iterion_telecharge_verifie_et_repond() {
-            let dir = Dir::new("reel");
+        async fn vrai_iterion_telecharge_verifie_et_repond_sans_lire_de_env() {
+            let dir = Dir::new("vrai");
+            // iterion dit sur sa sortie d'erreur chaque adresse de mandataire qu'il trouve dans un `.env`.
+            fs::write(dir.0.join(".env"), "HTTPS_PROXY=http://mandataire.invalid:1\n").unwrap();
             let asset = current().expect("un binaire épinglé pour ce poste");
-            let installed = install(&dir.0, asset, &github().unwrap(), |_, _| {}).await.unwrap();
+            let installed = ready(&dir.0, asset, &github().unwrap(), |_, _| {}).await.unwrap();
             assert!(state(&dir.0, Some(asset)).installed);
-            answers(&installed).await.unwrap();
+            let output = version(&installed).await.unwrap();
+            confirms(&output).unwrap();
+            assert_eq!(String::from_utf8_lossy(&output.stderr), "", "iterion n'a lu aucun `.env` du poste");
         }
     }
 }

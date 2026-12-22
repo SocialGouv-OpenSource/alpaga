@@ -13,7 +13,11 @@
 # - `dossier` : où garder les binaires (environ 650 Mo). Sans lui, un dossier temporaire neuf.
 #   Le script n'y supprime rien, et reprend les fichiers déjà là.
 #
-# Il faut gh, avec GH_TOKEN ou GITHUB_TOKEN, cosign, sha256sum et sha384sum.
+# Il faut gh, avec GH_TOKEN ou GITHUB_TOKEN, cosign, sha256sum, sha384sum et od.
+#
+# Après un épinglage, lancer à la main l'essai du vrai binaire : il prouve, pour cette version,
+# qu'iterion se lance et ne lit aucun `.env` du poste.
+#   cargo test --manifest-path src-tauri/Cargo.toml --locked --lib vrai_iterion -- --ignored
 set -euo pipefail
 unset CDPATH
 
@@ -37,7 +41,7 @@ tag=$1
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || arret "« $tag » n'est pas une version vX.Y.Z"
 verificateur=$2/scripts/ci/verify-release-cli.sh
 [ -f "$verificateur" ] || arret "pas de vérificateur à $verificateur"
-for outil in gh cosign sha256sum sha384sum; do
+for outil in gh cosign sha256sum sha384sum od; do
   command -v "$outil" >/dev/null || arret "$outil manque"
 done
 [ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ] || arret "GH_TOKEN manque : le vérificateur lit le commit du tag par l'API"
@@ -65,6 +69,31 @@ done
 echo "epingler-iterion : $tag dans $dossier" >&2
 gh release download "$tag" --repo "$DEPOT" --dir "$dossier" --skip-existing "${motifs[@]}"
 
+# Les octets $3 à $3+$2 du fichier $1, en hexadécimal.
+octets() {
+  od -An -v -tx1 -j"$3" -N"$2" "$1" | tr -d ' \n'
+}
+
+# Le fichier $3 est bien un programme pour le système $1 et le processeur $2. La signature
+# prouve qui a publié un binaire, pas pour quelle plateforme : deux fichiers échangés sous le
+# nom l'un de l'autre passeraient le vérificateur.
+pour_la_cible() {
+  local debut
+  case "$1 $2" in
+    "linux x86_64") [ "$(octets "$3" 4 0)" = 7f454c46 ] && [ "$(octets "$3" 2 18)" = 3e00 ] ;;
+    "macos aarch64") [ "$(octets "$3" 8 0)" = cffaedfe0c000001 ] ;;
+    "macos x86_64") [ "$(octets "$3" 8 0)" = cffaedfe07000001 ] ;;
+    "windows x86_64")
+      [ "$(octets "$3" 2 0)" = 4d5a ] || return 1
+      # L'en-tête PE est à l'adresse écrite, petit-boutiste, à l'octet 60.
+      debut=$(octets "$3" 4 60)
+      debut=$((16#${debut:6:2}${debut:4:2}${debut:2:2}${debut:0:2}))
+      [ "$(octets "$3" 6 "$debut")" = 504500006486 ]
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 # Une ligne par binaire, « <sha256>  <nom> » : l'empreinte de la copie que cosign a vérifiée.
 verifies=$(bash "$verificateur" "$tag" "$dossier" "${binaires[@]}")
 
@@ -80,6 +109,7 @@ for cible in "${CIBLES[@]}"; do
   sha384=$(sha384sum <"$fichier" | awk '{ print $1 }')
   apres=$(sha256sum <"$fichier" | awk '{ print $1 }')
   [ "$avant" = "$attendu" ] && [ "$apres" = "$attendu" ] || arret "$nom a changé depuis sa vérification"
+  pour_la_cible "$os" "$arch" "$fichier" || arret "$nom n'est pas un programme pour $os $arch"
   [[ $sha384 =~ ^[0-9a-f]{96}$ ]] || arret "sha384sum a rendu « $sha384 » pour $nom"
   [[ $taille =~ ^[1-9][0-9]*$ ]] || arret "taille illisible pour $nom : « $taille »"
   entrees+="    Asset {
