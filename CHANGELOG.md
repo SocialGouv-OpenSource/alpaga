@@ -15,7 +15,7 @@ de description à la version publiée.
 
 ## 0.4.17 — 23 décembre 2026
 
-- **Messages vocaux.** Sur Mac et Windows, le micro de la zone de saisie enregistre un message vocal. Réécoutez-le, puis envoyez-le.
+- **Messages vocaux.** Sur Mac, cliquez sur le micro de la zone de saisie pour enregistrer un message vocal. Réécoutez-le, puis envoyez-le.
 - **Ignorer une personne.** Sur sa fiche (un clic sur son nom), « Ignorer cette personne… » masque ses messages et ses invitations, dans Alpaga comme dans Tchap. « Mon compte », puis « Personnes ignorées », permet de revenir en arrière.
 - **Répondre depuis une notification.** Sur Mac, « Répondre » envoie une réponse sans ouvrir Alpaga, dans le canal ou dans le fil du message. Les notifications d’un canal quittent aussi le centre de notifications quand vous l’avez lu.
 - **Messages.** Un message très long se replie, avec « Afficher plus ». Un clic sur « (modifié) » montre les versions successives d’un message. Un bloc de code qui annonce son langage est coloré.
