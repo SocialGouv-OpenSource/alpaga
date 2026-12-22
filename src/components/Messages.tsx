@@ -11,6 +11,7 @@ import {
   formatRelative,
   frenchList,
   mapLink,
+  nameColor,
   needsIsolation,
   plural,
   stripBidiControls,
@@ -528,6 +529,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   // Densité compacte (#793) : l’heure dans la marge à la place de l’avatar, le nom sur la
   // ligne du texte.
   const compact = useStore((s) => s.compact);
+  const nameColors = useStore((s) => s.nameColors);
   const classes = [
     "msg",
     compact && "compact",
@@ -618,7 +620,13 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         )}
         {!grouped && (
           <div className="msg-meta" id={`${id}-meta`}>
-            <button type="button" ref={author.nameRef} className="msg-name person-name" {...author.trigger}>
+            <button
+              type="button"
+              ref={author.nameRef}
+              className="msg-name person-name"
+              style={nameColors ? { color: nameColor(m.sender) } : undefined}
+              {...author.trigger}
+            >
               {m.senderName}
             </button>
             {!compact && <MessageTime className="msg-time" ts={m.ts} />}
@@ -775,7 +783,9 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
   return (
     <>
       {byDay(buildRows(items, after)).map(({ key, day, rows }) => (
-        <Fragment key={key}>
+        // Un bloc par jour : son séparateur reste collé en haut de la liste le temps de ses
+        // messages, puis le jour suivant le pousse (#954).
+        <div key={key} className="day-group">
           {day && (
             <div className="day" role="separator">
               <span>{formatDay(day.ts)}</span>
@@ -807,7 +817,7 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
               })}
             </div>
           )}
-        </Fragment>
+        </div>
       ))}
     </>
   );

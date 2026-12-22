@@ -17,45 +17,56 @@ const engine = vi.hoisted(() => ({
   progress: null as ((p: { downloaded: number; total: number | null }) => void) | null,
   /** Ce que le moteur a reçu, dans l'ordre. */
   calls: [] as string[],
+  /** Ce que le moteur dit de l'installation ; `null` : il ne répond pas. */
+  mode: "auto" as "auto" | "manual" | "dev" | null,
 }));
 
 vi.mock("./links", async (original) => ({ ...(await original<typeof import("./links")>()), isTauri: () => true }));
-vi.mock("./tauri", () => ({
-  createTauriBackend: (): Backend =>
-    new Proxy(
-      {
-        mode: "tauri",
-        on: async () => () => {},
-        sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
-        roomsSnapshot: async () => ({ teams: [], channels: [{ id: ROOM, aliases: [], encrypted: true } as unknown as Channel], sections: [], sectionOrder: [] }),
-        threadsParticipated: async () => ({ items: [], loading: false }),
-        savedMessages: async () => [],
-        draftLoad: async () => null,
-        draftSave: async (_room: string, _thread: string | null, draft: { text: string } | null) => void engine.calls.push(`brouillon:${draft?.text ?? ""}`),
-      } as Record<string, unknown>,
-      { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
-    ) as unknown as Backend,
-  startupProbe: async () => false,
-  startupProbeDone: async () => {},
-  updateCheck: () =>
-    new Promise((resolve, reject) => {
-      engine.calls.push("recherche");
-      engine.checks.push({ resolve, reject });
-    }),
-  updateInstall: () =>
-    new Promise<void>((_, reject) => {
-      engine.calls.push("installation");
-      engine.installs.push({ reject });
-    }),
-  onUpdateProgress: async (handler: (p: { downloaded: number; total: number | null }) => void) => {
-    engine.progress = handler;
-    return () => {
-      engine.progress = null;
-    };
-  },
-}));
+vi.mock("./tauri", () => {
+  // Le moteur simulé, par le contrat `Backend` (#913) comme par les fonctions gardées pour la démo dans l'app.
+  const updates = {
+    updateCheck: () =>
+      new Promise((resolve, reject) => {
+        engine.calls.push("recherche");
+        engine.checks.push({ resolve, reject });
+      }),
+    updateInstall: () =>
+      new Promise<void>((_, reject) => {
+        engine.calls.push("installation");
+        engine.installs.push({ reject });
+      }),
+    updateMode: async () => engine.mode ?? Promise.reject(new Error("commande inconnue")),
+    onUpdateProgress: async (handler: (p: { downloaded: number; total: number | null }) => void) => {
+      engine.progress = handler;
+      return () => {
+        engine.progress = null;
+      };
+    },
+  };
+  return {
+    createTauriBackend: (): Backend =>
+      new Proxy(
+        {
+          mode: "tauri",
+          on: async () => () => {},
+          sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
+          roomsSnapshot: async () => ({ teams: [], channels: [{ id: ROOM, aliases: [], encrypted: true } as unknown as Channel], sections: [], sectionOrder: [] }),
+          threadsParticipated: async () => ({ items: [], loading: false }),
+          savedMessages: async () => [],
+          draftLoad: async () => null,
+          draftSave: async (_room: string, _thread: string | null, draft: { text: string } | null) => void engine.calls.push(`brouillon:${draft?.text ?? ""}`),
+          ...updates,
+        } as Record<string, unknown>,
+        { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
+      ) as unknown as Backend,
+    startupProbe: async () => false,
+    startupProbeDone: async () => {},
+    ...updates,
+  };
+});
 
-const { UPDATE_INTERVAL, checkForUpdate, dismissUpdate, getState, installUpdate, setDraft, setState, start, startUpdateChecks } = await import("./store");
+const { UPDATE_INTERVAL, checkForUpdate, dismissUpdate, getState, installUpdate, loadUpdateMode, setDraft, setState, start, startUpdateChecks } =
+  await import("./store");
 
 const update = () => getState().update;
 /** Laisse passer les promesses en cours, sans avancer l'horloge. */
@@ -77,7 +88,8 @@ describe("mise à jour de l'app de bureau (#10)", () => {
     engine.installs.length = 0;
     engine.calls.length = 0;
     engine.progress = null;
-    setState({ update: { kind: "idle" }, updateDismissed: null });
+    engine.mode = "auto";
+    setState({ update: { kind: "idle" }, updateDismissed: null, updateMode: "auto" });
   });
 
   afterEach(() => {
@@ -192,6 +204,21 @@ describe("mise à jour de l'app de bureau (#10)", () => {
     expect(update()).toEqual({ kind: "failed", message: "réseau coupé", version: "0.5.0" });
     dismissUpdate();
     expect(getState().updateDismissed).toBe("0.5.0");
+  });
+
+  it("le paquet .deb et une compilation de développement se savent sans mise à jour (#918)", async () => {
+    expect(getState().updateMode).toBe("auto");
+    engine.mode = "manual";
+    await loadUpdateMode();
+    expect(getState().updateMode).toBe("manual");
+    engine.mode = "dev";
+    await loadUpdateMode();
+    expect(getState().updateMode).toBe("dev");
+
+    // Un moteur qui ne répond pas ne change rien : le bouton de recherche reste.
+    engine.mode = null;
+    await loadUpdateMode();
+    expect(getState().updateMode).toBe("dev");
   });
 
   it("une recherche qui répond pendant l'installation ne la remplace pas", async () => {
