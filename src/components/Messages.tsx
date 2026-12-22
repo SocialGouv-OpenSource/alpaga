@@ -35,6 +35,7 @@ import {
   copyMessageText,
   goToMessage,
   markUnreadFrom,
+  openModal,
   savedKey,
   setPinned,
   setState,
@@ -805,6 +806,7 @@ function NewMessagesLine() {
 }
 
 export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread, newFrom }: ListProps) {
+  const jumps = !threadRoot && !IS_MOBILE;
   // Une liste par jour, après son séparateur (RGAA 9.3) : un lecteur d'écran annonce
   // le nombre de messages du jour, et passe de l'un à l'autre.
   return (
@@ -814,7 +816,15 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
         // messages, puis le jour suivant le pousse (#954).
         <div key={key} className="day-group">
           {day && (
-            <div className="day" role="separator">
+            // Dans un canal, au bureau, un clic sur le jour mène au choix d’une date (#968), comme
+            // dans Element. Il reste un séparateur (RGAA 9.3, #954) : à la souris seulement, comme
+            // les contrôles des messages non choisis (#133) ; au clavier, /date fait de même.
+            <div
+              className={`day${jumps ? " day-jump" : ""}`}
+              role="separator"
+              title={jumps ? "Aller à une date" : undefined}
+              onClick={jumps ? () => openModal("go-to-date", roomId) : undefined}
+            >
               <span>{formatDay(day.ts)}</span>
             </div>
           )}
