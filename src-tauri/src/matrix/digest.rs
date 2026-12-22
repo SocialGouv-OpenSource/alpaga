@@ -30,6 +30,11 @@ mod output;
 /// Le workflow et la recette donnés à iterion.
 #[cfg(all(desktop, not(sans_tauri)))]
 mod recipe;
+/// Le rythme : quand une exécution est due.
+// squelette #1021 : à retirer par le lot C
+#[allow(dead_code)]
+#[cfg(all(desktop, not(sans_tauri)))]
+mod schedule;
 /// La clé du service : rangée avec son adresse, rendue à elle seule.
 mod secret;
 /// Sur le vrai binaire d'iterion, à la main, sur Mac ou Linux.
