@@ -75,6 +75,23 @@ grep -qx "sensibles=oui" "$D/sortie.txt" || { echo "ÉCHEC : sensibles=oui atten
 GITHUB_OUTPUT=$D/sortie.txt LISTE=liste.txt "$SCRIPT" v1.0.0 v1.0.0 > /dev/null
 [ "$(tail -1 "$D/sortie.txt")" = "sensibles=non" ] || { echo "ÉCHEC : sensibles=non attendu dans GITHUB_OUTPUT"; exit 1; }
 
+# La dernière version : le plus grand tag par numéro, même posé hors de la branche, comme le
+# fait publier.yml. `git describe` répondrait v1.0.0, le seul tag dans l'histoire de la branche.
+branche=$(git symbolic-ref --short HEAD)
+git checkout -q --detach HEAD~1 && git commit -q --allow-empty -m "version 1.0.9" && git tag v1.0.9
+git checkout -q --detach "$branche" && git commit -q --allow-empty -m "version 1.0.10" && git tag v1.0.10
+git checkout -q "$branche"
+dernier=$("$SCRIPT" --dernier-tag)
+[ "$dernier" = v1.0.10 ] || { echo "ÉCHEC : dernier tag v1.0.10 attendu, reçu « $dernier »"; exit 1; }
+# Sans argument, le script part de ce tag : depuis lui, rien n'a changé.
+sortie=$(LISTE=liste.txt "$SCRIPT")
+grep -qF 'Aucun chemin sensible n'"'"'a changé depuis `v1.0.10`' <<< "$sortie" || { echo "ÉCHEC : départ de v1.0.10 attendu"; echo "$sortie"; exit 1; }
+# Sans aucun tag de version, il le dit au lieu de comparer n'importe quoi.
+git tag -d v1.0.0 v1.0.9 v1.0.10 > /dev/null
+if "$SCRIPT" --dernier-tag > /dev/null 2>&1; then echo "ÉCHEC : sans tag, --dernier-tag devait échouer"; exit 1; fi
+if LISTE=liste.txt "$SCRIPT" > /dev/null 2>&1; then echo "ÉCHEC : sans tag ni argument, le script devait échouer"; exit 1; fi
+git tag v1.0.0 "$(git rev-list --max-parents=0 HEAD)"
+
 # La liste se vérifie : un chemin sans fichier est une erreur.
 LISTE=liste.txt "$SCRIPT" --verifier > /dev/null
 printf '[Perdu]\nsrc/parti.rs\n' >> liste.txt
