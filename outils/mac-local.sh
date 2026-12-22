@@ -1,0 +1,265 @@
+#!/bin/bash
+# Le Mac de l'utilisateur comme machine de la CI d'Alpaga, à côté de celles de GitHub (note
+# devops-mac-local.md). À lancer par l'utilisateur lui-même, avec son `gh` (droits
+# d'administration du dépôt) et son mot de passe macOS (sudo) :
+#
+#   outils/mac-local.sh installer [nombre de machines, 1 par défaut, 2 au plus]
+#   outils/mac-local.sh retirer
+#   outils/mac-local.sh etat
+#
+# installer :
+# 1. crée un compte macOS caché, « alpaga-ci », sans mot de passe connu, qui n'ouvre jamais de
+#    session : les jobs tournent sous ce compte, pas sous le vôtre ;
+# 2. y télécharge le runner officiel de GitHub (actions/runner, dernière version, empreinte
+#    SHA-256 vérifiée), l'enregistre sur le dépôt SocialGouv-OpenSource/alpaga seulement, avec
+#    l'étiquette « alpaga-mac » ;
+# 3. pose une garde, à root, que le compte ne peut ni modifier ni désactiver (le dossier du
+#    runner, son .env et le LaunchDaemon qui l'active sont à root) : avant chaque job, elle refuse
+#    tout ce qui n'est pas la file de fusion, main, un tag, la nuit ou un lancement à la demande
+#    (jamais une PR, donc jamais le code d'une PR venue d'un fork) ; après chaque job, elle vide
+#    le dossier de travail ;
+# 4. lance le runner au démarrage du Mac (LaunchDaemon), sans session ouverte ;
+# 5. toutes les 2 min, depuis votre session (LaunchAgent, avec votre `gh`), écrit dans la
+#    variable MAC_LOCAL du dépôt l'heure et le nombre de machines libres. Les workflows la lisent
+#    (vars.MAC_LOCAL, sans secret) et prennent les Mac de GitHub si elle a plus de 5 min : Mac en
+#    veille, éteint, capot fermé ou occupé.
+# Il ne change aucun réglage de votre Mac : à la fin, il propose ceux qui aident (veille), avec
+# ce que chacun change.
+# retirer : arrête le runner, le désenregistre de GitHub, supprime le LaunchDaemon, la garde et
+# le compte « alpaga-ci » avec son dossier. Rien d'autre n'a été touché.
+set -euo pipefail
+
+DEPOT=SocialGouv-OpenSource/alpaga
+COMPTE=alpaga-ci
+DOSSIER=/Users/$COMPTE
+ETIQUETTE=alpaga-mac
+GARDE=/usr/local/libexec/alpaga-garde.sh
+PLIST=/Library/LaunchDaemons/fr.gouv.social.alpaga.runner
+SIGNAL_DOSSIER="$HOME/Library/Application Support/alpaga-ci"
+SIGNAL_PLIST="$HOME/Library/LaunchAgents/fr.gouv.social.alpaga.signal.plist"
+CHEMIN=$DOSSIER/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
+action=${1:-}
+nombre=${2:-1}
+[[ "$nombre" =~ ^[12]$ ]] || { echo "1 ou 2 machines au plus." >&2; exit 2; }
+
+jeton() { gh api -X POST "repos/$DEPOT/actions/runners/$1-token" -q .token; }
+
+# Le LaunchDaemon d'un runner, à root, qui porte aussi les variables des hooks. Il lance
+# Runner.Listener en direct : run.sh recopie run-helper.sh dans le dossier du runner à chaque
+# démarrage, et ce dossier est à root. launchd relance le runner s'il s'arrête (KeepAlive).
+lancer() {
+  local n=$1 ici="$DOSSIER/runner-$1"
+  sudo launchctl bootout system "$PLIST.$n.plist" 2>/dev/null || true
+    sudo tee "$PLIST.$n.plist" >/dev/null <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>fr.gouv.social.alpaga.runner.$n</string>
+  <key>UserName</key><string>$COMPTE</string>
+  <key>WorkingDirectory</key><string>$ici</string>
+  <key>ProgramArguments</key><array><string>$ici/bin/Runner.Listener</string><string>run</string><string>--startuptype</string><string>service</string></array>
+  <key>EnvironmentVariables</key><dict>
+    <key>ACTIONS_RUNNER_HOOK_JOB_STARTED</key><string>$GARDE</string>
+    <key>ACTIONS_RUNNER_HOOK_JOB_COMPLETED</key><string>$GARDE.fin</string>
+    <key>PATH</key><string>$CHEMIN</string>
+    <key>HOME</key><string>$DOSSIER</string>
+    <key>USER</key><string>$COMPTE</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>Nice</key><integer>5</integer>
+  <key>StandardOutPath</key><string>$ici/runner.log</string>
+  <key>StandardErrorPath</key><string>$ici/runner.log</string>
+</dict></plist>
+PL
+    sudo launchctl bootstrap system "$PLIST.$n.plist"
+}
+
+installer() {
+  gh auth status >/dev/null || { echo "Il faut gh connecté au compte qui administre $DEPOT." >&2; exit 1; }
+  sudo -v
+  # Les commandes du compte se lancent depuis / : il ne peut pas entrer dans le dossier de
+  # l'utilisateur (chmod 700), d'où ce script est lancé.
+  cd /
+
+  if ! id "$COMPTE" >/dev/null 2>&1; then
+    echo "→ Compte macOS caché $COMPTE"
+    sudo sysadminctl -addUser "$COMPTE" -fullName "Alpaga CI" -shell /bin/zsh \
+      -password "$(openssl rand -base64 32)" -home "$DOSSIER" >/dev/null
+    sudo createhomedir -c -u "$COMPTE" >/dev/null
+    sudo dscl . create "/Users/$COMPTE" IsHidden 1
+  fi
+  # Le dossier du compte : lisible par vous (groupe staff, pour `etat`), jamais l'inverse.
+  sudo chmod 750 "$DOSSIER"
+
+  # Rust pour ce compte (les actions de la CI choisissent ensuite la version et les cibles) ; Node,
+  # lui, est posé par actions/setup-node dans le cache d'outils du runner. Xcode est celui du Mac.
+  if ! sudo -u "$COMPTE" test -x "$DOSSIER/.cargo/bin/rustup"; then
+    echo "→ rustup pour $COMPTE"
+    sudo -u "$COMPTE" -H bash -c 'curl --proto =https --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path' >/dev/null
+  fi
+
+  echo "→ Garde des jobs ($GARDE, à root)"
+  sudo mkdir -p "$(dirname "$GARDE")"
+  sudo tee "$GARDE" >/dev/null <<'GARDE'
+#!/bin/bash
+# Avant chaque job (ACTIONS_RUNNER_HOOK_JOB_STARTED) : seulement le dépôt d'Alpaga, et seulement
+# la file de fusion, main, un tag, la nuit ou un lancement à la demande.
+case "$GITHUB_REPOSITORY:$GITHUB_EVENT_NAME:$GITHUB_REF" in
+  SocialGouv-OpenSource/alpaga:merge_group:refs/heads/gh-readonly-queue/main/*) ;;
+  SocialGouv-OpenSource/alpaga:push:refs/heads/main | SocialGouv-OpenSource/alpaga:push:refs/tags/v*) ;;
+  SocialGouv-OpenSource/alpaga:schedule:refs/heads/main) ;;
+  SocialGouv-OpenSource/alpaga:workflow_dispatch:refs/heads/main | SocialGouv-OpenSource/alpaga:workflow_dispatch:refs/tags/v*) ;;
+  *) echo "Refusé sur ce Mac : $GITHUB_REPOSITORY, $GITHUB_EVENT_NAME, $GITHUB_REF." >&2; exit 1 ;;
+esac
+GARDE
+  sudo tee "$GARDE.fin" >/dev/null <<'FIN'
+#!/bin/bash
+# Après chaque job : le dossier de travail vidé (les caches de Rust et npm des actions restent).
+rm -rf "${GITHUB_WORKSPACE:?}"/* "${GITHUB_WORKSPACE:?}"/.[!.]* 2>/dev/null || true
+FIN
+  sudo chown root:wheel "$GARDE" "$GARDE.fin"
+  sudo chmod 755 "$GARDE" "$GARDE.fin"
+
+  echo "→ Runner officiel de GitHub"
+  version=$(gh api repos/actions/runner/releases/latest -q .tag_name)
+  fichier="actions-runner-osx-arm64-${version#v}.tar.gz"
+  empreinte=$(gh api repos/actions/runner/releases/latest -q ".assets[] | select(.name == \"$fichier\") | .digest" | sed 's/^sha256://')
+  [ -n "$empreinte" ] || { echo "Empreinte de $fichier introuvable." >&2; exit 1; }
+  # Hors du dossier temporaire de l'utilisateur, que le compte ne peut pas lire.
+  depot_archive=$(mktemp -d /tmp/alpaga-runner.XXXXXX)
+  chmod 755 "$depot_archive"
+  archive=$depot_archive/$fichier
+  curl -fsSL -o "$archive" "https://github.com/actions/runner/releases/download/$version/$fichier"
+  echo "$empreinte  $archive" | shasum -a 256 -c -
+  chmod 644 "$archive"
+
+  for n in $(seq 1 "$nombre"); do
+    ici="$DOSSIER/runner-$n"
+    if [ -e "$ici/.runner" ]; then echo "runner-$n déjà installé (outils/mac-local.sh retirer, pour repartir de zéro)."; continue; fi
+    sudo -u "$COMPTE" mkdir -p "$ici"
+    sudo -u "$COMPTE" tar -xzf "$archive" -C "$ici"
+    sudo -u "$COMPTE" bash -c "cd '$ici' && ./config.sh --unattended --replace \
+      --url 'https://github.com/$DEPOT' --token '$(jeton registration)' \
+      --name '$(scutil --get LocalHostName)-$n' --labels '$ETIQUETTE' --work _travail --disableupdate"
+    # Ce qui active la garde, hors de portée des jobs : le dossier du runner (programmes, run.sh,
+    # .env, identifiants) passe à root ; le compte n'y écrit plus que ses journaux et son dossier
+    # de travail. Les mêmes variables sont aussi dans le LaunchDaemon, à root.
+    sudo tee "$ici/.env" >/dev/null <<ENV
+ACTIONS_RUNNER_HOOK_JOB_STARTED=$GARDE
+ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$GARDE.fin
+PATH=$CHEMIN
+ENV
+    sudo -u "$COMPTE" mkdir -p "$ici/_diag" "$ici/_travail"
+    sudo chown -R root:staff "$ici"
+    sudo chmod -R go-w "$ici"
+    sudo chmod 640 "$ici/.credentials" "$ici/.credentials_rsaparams" 2>/dev/null || true
+    sudo chown -R "$COMPTE" "$ici/_diag" "$ici/_travail"
+    sudo touch "$ici/runner.log"
+    sudo chown "$COMPTE" "$ici/runner.log"
+    lancer "$n"
+  done
+  rm -rf "$depot_archive"
+
+  echo "→ Signal de disponibilité (variable MAC_LOCAL du dépôt, toutes les 2 min)"
+  mkdir -p "$SIGNAL_DOSSIER" "$(dirname "$SIGNAL_PLIST")"
+  cat > "$SIGNAL_DOSSIER/signal.sh" <<'SIGNAL'
+#!/bin/bash
+# « <heure en secondes> <machines libres> » dans la variable MAC_LOCAL du dépôt d'Alpaga.
+export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
+en_ligne=$(pgrep -u alpaga-ci -f Runner.Listener | wc -l | tr -d ' ')
+occupes=$(pgrep -u alpaga-ci -f Runner.Worker | wc -l | tr -d ' ')
+gh variable set MAC_LOCAL -R SocialGouv-OpenSource/alpaga -b "$(date +%s) $((en_ligne - occupes))"
+SIGNAL
+  chmod 755 "$SIGNAL_DOSSIER/signal.sh"
+  cat > "$SIGNAL_PLIST" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>fr.gouv.social.alpaga.signal</string>
+  <key>ProgramArguments</key><array><string>$SIGNAL_DOSSIER/signal.sh</string></array>
+  <key>StartInterval</key><integer>120</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>$SIGNAL_DOSSIER/signal.log</string>
+</dict></plist>
+PL
+  launchctl bootout "gui/$(id -u)" "$SIGNAL_PLIST" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$SIGNAL_PLIST"
+
+  echo "Installé : $nombre machine(s) « $ETIQUETTE » sous le compte $COMPTE. Retirer : outils/mac-local.sh retirer"
+  conseils
+}
+
+# Réglages du Mac qui aident, proposés et jamais appliqués par ce script.
+conseils() {
+  cat <<'CONSEILS'
+
+Réglages proposés (à vous de choisir ; aucun n'a été appliqué) :
+- Pas de veille sur secteur, écran éteint au bout de 10 min : les jobs ne s'arrêtent pas en
+  cours, et le Mac reste disponible capot ouvert. Capot fermé sans écran externe, il dort quand
+  même, et les jobs passent chez GitHub dans les 5 min.
+    sudo pmset -c sleep 0 displaysleep 10      (revenir : sudo pmset -c sleep 1)
+- Votre dossier fermé aux autres comptes du Mac, dont alpaga-ci :
+    chmod 700 "$HOME"                          (revenir : chmod 755 "$HOME")
+CONSEILS
+  ls -ld "$HOME" | grep -q '^drwx------' && echo "  (déjà fait pour votre dossier)"
+  return 0
+}
+
+retirer() {
+  sudo -v
+  cd /
+  for p in "$PLIST".*.plist; do
+    [ -e "$p" ] || continue
+    sudo launchctl bootout system "$p" 2>/dev/null || true
+    sudo rm -f "$p"
+  done
+  # Désenregistrés par l'API de GitHub : le dossier du runner est à root, et config.sh remove ne
+  # peut plus y effacer ses identifiants (il le fait avant de les retirer du serveur).
+  hote=$(scutil --get LocalHostName)
+  gh api "repos/$DEPOT/actions/runners" -q ".runners[] | select(.name | startswith(\"$hote-\")) | .id" |
+    while read -r id; do gh api -X DELETE "repos/$DEPOT/actions/runners/$id" && echo "Runner $id désenregistré."; done
+  launchctl bootout "gui/$(id -u)" "$SIGNAL_PLIST" 2>/dev/null || true
+  rm -rf "$SIGNAL_PLIST" "$SIGNAL_DOSSIER"
+  gh variable delete MAC_LOCAL -R "$DEPOT" 2>/dev/null || true
+  sudo rm -f "$GARDE" "$GARDE.fin"
+  if id "$COMPTE" >/dev/null 2>&1; then sudo sysadminctl -deleteUser "$COMPTE" >/dev/null; fi
+  sudo rm -rf "$DOSSIER"
+  echo "Retiré : runner, LaunchDaemon, garde, signal (LaunchAgent et variable MAC_LOCAL) et compte $COMPTE."
+}
+
+etat() {
+  gh api "repos/$DEPOT/actions/runners" -q '.runners[] | "\(.name) \(.status) occupé=\(.busy) \([.labels[].name] | join(","))"'
+  for ici in "$DOSSIER"/runner-*; do
+    n=${ici##*-}
+    active=oui
+    [ "$(stat -f %Su "$GARDE" 2>/dev/null)" = root ] || active="non (garde absente ou pas à root)"
+    [ "$(stat -f %Su "$ici" 2>/dev/null)" = root ] || active="non (dossier du runner pas à root)"
+    grep -qx "ACTIONS_RUNNER_HOOK_JOB_STARTED=$GARDE" "$ici/.env" 2>/dev/null || active="non (.env sans la garde)"
+    grep -q "<string>$GARDE</string>" "$PLIST.$n.plist" 2>/dev/null || active="non (LaunchDaemon sans la garde)"
+    echo "runner-$n : garde active : $active"
+  done 2>/dev/null
+  echo "MAC_LOCAL : $(gh variable get MAC_LOCAL -R "$DEPOT" 2>/dev/null || echo absente) (maintenant : $(date +%s))"
+}
+
+# relancer : réécrit et recharge les LaunchDaemons des runners déjà installés.
+relancer() {
+  sudo -v
+  cd /
+  for p in "$PLIST".*.plist; do
+    [ -e "$p" ] || continue
+    n=${p%.plist}; n=${n##*.}
+    lancer "$n"
+  done
+  echo "Relancé."
+}
+
+case "$action" in
+  installer) installer ;;
+  relancer) relancer ;;
+  retirer) retirer ;;
+  etat) etat ;;
+  *) echo "usage : outils/mac-local.sh installer [1|2] | relancer | retirer | etat" >&2; exit 2 ;;
+esac
