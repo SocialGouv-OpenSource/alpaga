@@ -1,7 +1,7 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useDialogFocus } from "../lib/focus";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
 import { errorText, fold, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
@@ -2121,18 +2121,36 @@ function IgnoredPeople() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => void loadIgnoredUsers(), []);
+  const title = useRef<HTMLHeadingElement>(null);
+  // La ligne qui part, et le bouton de sa voisine. Quand elle disparaît avec son bouton, le
+  // focus passe à ce bouton, ou au titre si la liste se vide : il ne tombe pas sur la page
+  // (RGAA 12.8). Rien ne bouge si le focus est allé ailleurs pendant l'attente.
+  const leaving = useRef<{ userId: string; next: HTMLElement | null } | null>(null);
+  useLayoutEffect(() => {
+    const gone = leaving.current;
+    if (!gone || ignored.includes(gone.userId)) return;
+    leaving.current = null;
+    if (focusIsLost()) (gone.next?.isConnected ? gone.next : title.current)?.focus();
+  }, [ignored]);
 
-  const stop = async (userId: string, name: string) => {
+  const stop = async (userId: string, name: string, button: HTMLElement) => {
+    // Pas de `disabled` pendant l'attente : le bouton perdrait le focus. Un second clic ne fait rien.
+    if (busy !== null) return;
     setBusy(userId);
     setError(null);
+    leaving.current = { userId, next: nearestRow(button) };
     const refusal = await setUserIgnored(userId, name, false);
     setBusy(null);
-    if (refusal) setError(refusal);
+    if (!refusal) return;
+    leaving.current = null;
+    setError(refusal);
   };
 
   return (
     <section className="account-section">
-      <h3>Personnes ignorées</h3>
+      <h3 ref={title} tabIndex={-1}>
+        Personnes ignorées
+      </h3>
       <p className="field-hint account-lead">
         {ignored.length > 0
           ? "Vous ne voyez ni leurs messages ni leurs invitations, dans Alpaga comme dans Tchap."
@@ -2153,9 +2171,9 @@ function IgnoredPeople() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  disabled={busy !== null}
+                  aria-disabled={busy !== null || undefined}
                   aria-label={`Ne plus ignorer ${name}`}
-                  onClick={() => void stop(userId, name)}
+                  onClick={(e) => void stop(userId, name, e.currentTarget)}
                 >
                   Ne plus ignorer
                 </button>

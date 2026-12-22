@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { copyText } from "../lib/clipboard";
+import { focusIsLost } from "../lib/focus";
 import { isExternalUser } from "../lib/permalinks";
 import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
@@ -175,9 +176,21 @@ export function PersonDetails({
     onWrite();
     askIgnore(person);
   };
+  // « Ne plus ignorer » laisse sa place à « Ignorer cette personne… », un autre bouton : le
+  // focus passe à celui-ci dès qu'il est rendu, au lieu de se perdre (RGAA 12.8).
+  const ignoreButton = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (ignored || !refocus.current) return;
+    refocus.current = false;
+    if (focusIsLost()) ignoreButton.current?.focus();
+  }, [ignored]);
   const stopIgnoring = async () => {
+    refocus.current = true;
     const refusal = await setUserIgnored(person.userId, person.name, false);
-    if (refusal) notify(refusal);
+    if (!refusal) return;
+    refocus.current = false;
+    notify(refusal);
   };
 
   const copy = async () => {
@@ -243,6 +256,7 @@ export function PersonDetails({
           </div>
         ) : (
           <button
+            ref={ignoreButton}
             type="button"
             className="btn btn-secondary person-card-write"
             style={{ marginTop: 8 }}

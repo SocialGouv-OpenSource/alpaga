@@ -46,11 +46,20 @@ export function focusAfter(el: HTMLElement, skip?: Element | null) {
  * avec le bouton retiré (RGAA 12.8).
  */
 export function focusBeforeRemoval(el: HTMLElement) {
-  const item = el.closest('[role="listitem"]');
+  (nearestRow(el) ?? el.closest(".rhs")?.querySelector<HTMLElement>(".rhs-title"))?.focus();
+}
+
+/** Le bouton de l'entrée de liste qui suit celle de `el` ; à défaut, de celle qui la précède. */
+export function nearestRow(el: HTMLElement): HTMLElement | null {
+  const item = el.closest('[role="listitem"], li');
   const near = item?.nextElementSibling ?? item?.previousElementSibling;
-  const target =
-    near?.querySelector<HTMLElement>("button") ?? el.closest(".rhs")?.querySelector<HTMLElement>(".rhs-title");
-  target?.focus();
+  return near?.querySelector<HTMLElement>("button") ?? null;
+}
+
+/** Le focus n'est plus nulle part : l'élément qui l'avait vient de disparaître. */
+export function focusIsLost() {
+  const active = document.activeElement;
+  return !active || active === document.body;
 }
 
 // Derniers éléments qui ont eu le focus : hors des fenêtres ; hors des menus
