@@ -56,6 +56,7 @@ Dans `matrix/`, un module par domaine :
 | `opengraph.rs`, `previews.rs` | Aperçus de liens : lecture de la page par l’expéditeur ; aperçus joints aux messages |
 | `threads.rs`, `mentions.rs`, `reminders.rs`, `saved.rs`, `drafts.rs` | « Mes fils », mentions récentes, rappels, messages enregistrés, brouillons |
 | `search.rs` | Recherche : index local chiffré |
+| `digest.rs` | Synthèse : réglages, clé du service et synthèses, chiffrés dans la base du compte |
 | `room_mentions.rs`, `pushers.rs` | Ignorer @room dans un canal ; diagnostic du push |
 | `startup.rs` | Mesures du démarrage et de la mémoire, dans le journal |
 
@@ -95,7 +96,7 @@ Une erreur à ces endroits déconnecte les agents, perd des données ou expose d
 | Connexion et SSO | `matrix/sso.rs`, `matrix/host.rs`, `matrix/http.rs`, `navigation.rs`, `login` et `logout` dans `matrix.rs`, `Welcome.tsx`, `lib/servers.ts` | Un lien de retour mal vérifié donnerait une session à un tiers ; une erreur empêche tout le monde de se connecter |
 | Session et trousseau | `storage.rs`, `restore` et `session_watch_task` dans `matrix.rs`, `SessionCipher.kt` (Android) | Le jeton d’accès ne doit jamais sortir du trousseau, ni aller dans un journal ou vers la page |
 | Chiffrement et clés | `recover`, `verification_*` dans `matrix.rs`, `lib/sas.ts`, les versions de `matrix-sdk`, `vodozemac`, `ruma` dans `Cargo.lock` | Une régression rend les messages illisibles, parfois sans retour possible |
-| Stockage local | la base du SDK et sa phrase de passe (`matrix.rs`), `matrix/saved.rs`, `matrix/search.rs`, `matrix/drafts.rs`, `backup.rs` | Tout ce qui est écrit sur le disque est chiffré ; un changement de format doit relire l’ancien, ou l’abandonner proprement |
+| Stockage local | la base du SDK et sa phrase de passe (`matrix.rs`), `matrix/saved.rs`, `matrix/search.rs`, `matrix/drafts.rs`, `matrix/digest.rs` (clé d’un service tiers), `backup.rs` | Tout ce qui est écrit sur le disque est chiffré ; un changement de format doit relire l’ancien, ou l’abandonner proprement |
 | Mise à jour automatique | `updates.rs`, `tauri.conf.json` (clé publique, adresses), `outils/preparer-mise-a-jour.sh`, `build.yml`, `version.yml` | Une mise à jour cassée ne se répare pas par une mise à jour : il faut que chaque agent réinstalle |
 | Droits de la page | `tauri.conf.json` (CSP), `src-tauri/capabilities/` | La page n’a le droit d’appeler que le moteur ; l’élargir ouvre l’app à ce qu’un message peut contenir |
 | Contenu reçu | `lib/markdown.tsx`, `matrix/antivirus.rs`, `matrix/previews.rs`, `media.rs` | Ce contenu vient d’autres comptes, peut-être malveillants |
@@ -133,6 +134,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
+| Synthèse (réglages, clé, synthèses gardées) | `digest_tests.rs` | | |
 | Notifications | `alerts_tests.rs`, `notify_tests.rs`, `room_mention_tests.rs` | | `bureau/notifications-canal.spec.ts` |
 | Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |

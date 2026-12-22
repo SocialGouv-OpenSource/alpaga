@@ -120,6 +120,7 @@ pub(crate) mod antivirus;
 mod channel_events_tests;
 pub(crate) mod compose;
 mod dates;
+pub(crate) mod digest;
 pub(crate) mod drafts;
 #[cfg(test)]
 mod drafts_tests;

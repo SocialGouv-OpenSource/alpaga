@@ -46,6 +46,7 @@ Deux cas sortent de ce modèle :
   - Un seul HTML est injecté : l’aperçu de la signature mail. L’app le construit elle-même, avec l’adresse échappée.
   - La CSP n’autorise que les scripts de l’app.
 - **À relire.** `src/lib/markdown.tsx` et ses tests (#36), `src/lib/signature.ts`, `src-tauri/tauri.conf.json`.
+- **Limite.** Parmi ces commandes, celles de la synthèse (#1020) : voir A5.
 
 **A2. Un message conçu pour figer l’app**, par un rendu très long.
 - **Défense.** Le texte rendu est limité à 10 000 caractères et à 16 niveaux d’imbrication. Les essais mesurent comment le temps de rendu croît avec la longueur.
@@ -64,7 +65,8 @@ Deux cas sortent de ce modèle :
 
 **A5. Du code dans la page enverrait des données vers un site tiers.**
 - **Défense.** La CSP limite les connexions de la page au moteur (`connect-src ipc:`). Elle interdit les formulaires et les objets. Les images ne peuvent venir que de l’app, du moteur et du logo de Tchap.
-- **À relire.** `src-tauri/tauri.conf.json`.
+- **Limite : la synthèse (#1018, #1020).** La CSP ne couvre pas ce que le moteur envoie lui-même. Du code injecté dans la page peut ranger, par `digest_configure`, sa propre adresse de service avec sa propre clé : la synthèse y enverrait ensuite les messages des canaux choisis, à chaque exécution, longtemps après le message piégé. Seule la défense du rendu des messages (A1) l’empêche. Ce que le moteur garantit : la clé saisie par l’agent ne part jamais vers une autre adresse que la sienne, et ne revient jamais à la page.
+- **À relire.** `src-tauri/tauri.conf.json` ; pour la synthèse, `digest_configure`, `key_serves` et `checked_url` dans `src-tauri/src/matrix/digest.rs`.
 
 ### B. Le réseau
 

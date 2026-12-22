@@ -91,7 +91,7 @@ fn is_sqlite(path: &Path) -> bool {
 
 /// Fichiers du dossier, sous-dossiers compris. Un sous-dossier ou une entrée
 /// disparus pendant la lecture (fichiers temporaires de l'index) sont passés.
-fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
+pub(super) fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,

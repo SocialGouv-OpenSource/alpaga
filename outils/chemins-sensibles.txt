@@ -60,6 +60,7 @@ src-tauri/src/matrix.rs ~ passphrase|sqlite_store
 src-tauri/src/matrix/search.rs ~ passphrase|store_key|keyring|sqlite
 src-tauri/src/matrix/saved.rs ~ passphrase|store_key|keyring
 src-tauri/src/matrix/drafts.rs ~ passphrase|store_key|keyring
+src-tauri/src/matrix/digest.rs
 src-tauri/Cargo.lock @ ^(rusqlite|libsqlite3-sys)
 
 [Mise à jour automatique et droits de la page]

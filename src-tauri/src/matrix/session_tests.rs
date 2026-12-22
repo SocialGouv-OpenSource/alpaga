@@ -284,6 +284,11 @@ impl Bench {
         events.iter().filter(|(name, _)| name == event).map(|(_, payload)| payload.clone()).collect()
     }
 
+    /// Tout ce que le moteur a envoyé à l'interface, quel que soit le nom.
+    pub(super) fn all_emitted(&self) -> Vec<(String, Value)> {
+        self.seen.events.lock().unwrap().clone()
+    }
+
     /// États de session envoyés à l'interface, dans l'ordre.
     fn session_kinds(&self) -> Vec<String> {
         let events = self.seen.events.lock().unwrap();

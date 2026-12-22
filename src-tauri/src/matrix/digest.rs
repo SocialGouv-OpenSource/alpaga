@@ -1,0 +1,520 @@
+//! Synthèse (#1018), ses réglages et ce qu'elle garde (#1020) : le service
+//! choisi et sa clé, les canaux à lire, la consigne, le rythme, puis les
+//! synthèses écrites, le repère « vu jusqu'à » et la dernière exécution.
+//!
+//! Tout reste sur l'appareil, chiffré comme les détails des messages
+//! enregistrés (`saved.rs`), et disparaît avec la base à la déconnexion, ou
+//! par « Désactiver et effacer ». La clé du service ne quitte jamais le
+//! moteur : la page sait seulement s'il y en a une (`hasKey`). Elle est
+//! rangée avec l'adresse pour laquelle elle a été saisie, et ne vaut que
+//! pour elle.
+
+use matrix_sdk::RoomState;
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use super::{Arc, Context, MatrixService, Result, RoomId, saved::SavedStore};
+use crate::texte;
+
+/// Les réglages, chiffrés dans la base du compte.
+const CONFIG_KEY: &[u8] = b"alpaga.digest.config";
+/// La clé du service.
+const SECRET_KEY: &[u8] = b"alpaga.digest.key";
+/// Les synthèses écrites.
+const ENTRIES_KEY: &[u8] = b"alpaga.digest.entries";
+/// Le repère « vu jusqu'à » (ms).
+const SEEN_KEY: &[u8] = b"alpaga.digest.seen";
+/// La dernière exécution.
+const LAST_RUN_KEY: &[u8] = b"alpaga.digest.last_run";
+/// Jusqu'où chaque canal a été lu.
+const CURSOR_KEY: &[u8] = b"alpaga.digest.cursor";
+/// Événement de l'interface : l'état de la synthèse a changé.
+const DIGEST_CHANGED: &str = "digest";
+/// La synthèse lance un programme à part, qui n'existe que sur le bureau.
+const AVAILABLE: bool = cfg!(desktop);
+
+const URL_CHARS: usize = 2048;
+const MODEL_CHARS: usize = 200;
+const SECRET_CHARS: usize = 512;
+const BRIEF_CHARS: usize = 8000;
+/// Un texte libre des réponses.
+const ANSWER_CHARS: usize = 2000;
+/// Une liste des réponses : ses éléments, et la longueur de chacun.
+const CHOICES: usize = 20;
+const CHOICE_CHARS: usize = 200;
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// Le service qui écrit les synthèses : une adresse compatible OpenAI.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestService {
+    pub base_url: String,
+    pub model: String,
+    pub effort: Option<String>,
+}
+
+/// Les canaux que la synthèse a le droit de lire.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum DigestScope {
+    Selected {
+        rooms: Vec<String>,
+    },
+    /// Tous, ceux rejoints plus tard compris.
+    All {
+        include_direct: bool,
+    },
+}
+
+/// Quand la synthèse s'écrit.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum DigestSchedule {
+    Manual,
+    Every {
+        hours: u8,
+    },
+    /// Chaque jour à `at` (« HH:MM »).
+    Daily {
+        at: String,
+    },
+}
+
+/// Les réponses aux questions de l'assistant, d'où la consigne est tirée.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestAnswers {
+    pub role: String,
+    pub matters: Vec<String>,
+    pub matters_more: String,
+    pub ignore: Vec<String>,
+    pub ignore_more: String,
+    /// `short` ou `detailed`.
+    pub length: String,
+    /// `priority` ou `channel`.
+    pub grouping: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestConfig {
+    pub service: DigestService,
+    pub scope: DigestScope,
+    /// La consigne de filtre et de synthèse.
+    pub brief: String,
+    pub answers: DigestAnswers,
+    pub schedule: DigestSchedule,
+    /// Une bannière à chaque synthèse.
+    pub banner: bool,
+}
+
+/// Un message cité par une synthèse.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestSource {
+    pub room_id: String,
+    pub room_name: String,
+    pub event_id: String,
+    pub thread_root: Option<String>,
+    pub sender: String,
+    pub sender_name: String,
+    pub ts: u64,
+    pub excerpt: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestItem {
+    pub title: String,
+    pub summary: String,
+    /// `act`, `important` ou `info`.
+    pub importance: String,
+    pub sources: Vec<DigestSource>,
+}
+
+/// Une synthèse : ce qu'elle retient des messages reçus de `from` à `to` (ms).
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestEntry {
+    pub id: String,
+    pub ts: u64,
+    pub title: String,
+    pub items: Vec<DigestItem>,
+    pub from: u64,
+    pub to: u64,
+    /// Canaux et messages lus.
+    pub rooms: u32,
+    pub messages: u32,
+    /// Des messages sont restés hors de la synthèse, faute de place.
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestRun {
+    pub ts: u64,
+    pub error: Option<String>,
+    /// Elle a trouvé de quoi écrire une synthèse.
+    pub found: bool,
+}
+
+/// Ce que la page sait de la synthèse. La clé du service n'y est pas.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestState {
+    pub available: bool,
+    pub enabled: bool,
+    pub has_key: bool,
+    pub config: Option<DigestConfig>,
+    pub entries: Vec<DigestEntry>,
+    pub running: bool,
+    pub last_run: Option<DigestRun>,
+    pub seen: u64,
+}
+
+#[cfg(not(sans_tauri))]
+#[tauri::command]
+pub async fn digest_state(service: tauri::State<'_, Arc<MatrixService>>) -> Result<DigestState, String> {
+    service.inner().clone().digest_state().await.map_err(crate::fail)
+}
+
+#[cfg(not(sans_tauri))]
+#[tauri::command]
+pub async fn digest_configure(
+    service: tauri::State<'_, Arc<MatrixService>>,
+    config: DigestConfig,
+    key: Option<String>,
+) -> Result<DigestState, String> {
+    service.inner().clone().digest_configure(config, key).await.map_err(crate::fail)
+}
+
+#[cfg(not(sans_tauri))]
+#[tauri::command]
+pub async fn digest_disable(service: tauri::State<'_, Arc<MatrixService>>) -> Result<DigestState, String> {
+    service.inner().clone().digest_disable().await.map_err(crate::fail)
+}
+
+#[cfg(not(sans_tauri))]
+#[tauri::command]
+pub async fn digest_seen(service: tauri::State<'_, Arc<MatrixService>>, ts: u64) -> Result<DigestState, String> {
+    service.inner().clone().digest_seen(ts).await.map_err(crate::fail)
+}
+
+impl MatrixService {
+    pub async fn digest_state(self: Arc<Self>) -> Result<DigestState> {
+        Ok(kept(&self.saved_store().await?).await?.state())
+    }
+
+    /// Range les réglages, et la clé si elle est donnée : la synthèse est
+    /// activée. Sans clé donnée, celle déjà rangée reste, si elle a été
+    /// saisie pour cette adresse.
+    pub async fn digest_configure(self: Arc<Self>, config: DigestConfig, key: Option<String>) -> Result<DigestState> {
+        let client = self.client().await?;
+        let joined = |room_id: &RoomId| client.get_room(room_id).is_some_and(|room| room.state() == RoomState::Joined);
+        let config = checked(AVAILABLE, config, joined)?;
+        let key = key.as_deref().map(checked_key).transpose()?;
+        let store = self.saved_store().await?;
+        // Lu avant toute écriture : une valeur illisible arrête la commande sans rien changer.
+        let kept = kept(&store).await?;
+        match key {
+            Some(key) => {
+                let bound = StoredKey { base_url: config.service.base_url.clone(), key: key.to_owned() };
+                store.write_value(SECRET_KEY, &bound).await?;
+            }
+            None if kept.key.is_none() => return Err(anyhow::anyhow!("Saisissez la clé du service.")),
+            None if !key_serves(kept.key.as_ref(), Some(&config)) => {
+                return Err(anyhow::anyhow!(
+                    "Adresse du service changée\u{a0}: saisissez de nouveau la clé de ce service."
+                ));
+            }
+            None => {}
+        }
+        // L'interface reçoit l'état réel même si cette écriture échoue : la clé a pu changer.
+        let written = store.write_value(CONFIG_KEY, &config).await;
+        let state = self.changed(&store).await?;
+        written.map(|()| state)
+    }
+
+    /// « Désactiver et effacer » : les valeurs de la synthèse sont retirées de
+    /// la base, sans être relues ; une valeur illisible s'efface aussi.
+    pub async fn digest_disable(self: Arc<Self>) -> Result<DigestState> {
+        let store = self.saved_store().await?;
+        for key in [CONFIG_KEY, SECRET_KEY, ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, CURSOR_KEY] {
+            store.remove_value(key).await?;
+        }
+        self.changed(&store).await
+    }
+
+    /// Avance le repère « vu jusqu'à », au plus jusqu'à la synthèse rangée la
+    /// plus récente ; il ne recule jamais.
+    pub async fn digest_seen(self: Arc<Self>, ts: u64) -> Result<DigestState> {
+        let store = self.saved_store().await?;
+        let kept = kept(&store).await?;
+        let latest = kept.entries.iter().map(|entry| entry.ts).max().unwrap_or(0);
+        let ts = ts.min(latest);
+        if ts <= kept.seen {
+            return Ok(kept.state());
+        }
+        store.write_value(SEEN_KEY, &ts).await?;
+        self.changed(&store).await
+    }
+
+    /// L'état après un changement, envoyé à l'interface. Le verrou de `store`
+    /// est encore tenu : deux changements de suite arrivent dans l'ordre.
+    async fn changed(&self, store: &SavedStore<'_>) -> Result<DigestState> {
+        let state = kept(store).await?.state();
+        self.app.emit(DIGEST_CHANGED, &state)?;
+        Ok(state)
+    }
+}
+
+/// La clé du service, avec l'adresse pour laquelle elle a été saisie. Elle ne
+/// s'affiche pas (ni `Debug`, ni type envoyé à la page).
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredKey {
+    base_url: String,
+    key: String,
+}
+
+/// La clé ne vaut que pour l'adresse où elle a été saisie : une autre adresse
+/// ne la reçoit jamais. Sans réglages, elle attend ceux de son adresse.
+fn key_serves(key: Option<&StoredKey>, config: Option<&DigestConfig>) -> bool {
+    key.is_some_and(|key| config.is_none_or(|config| key.base_url == config.service.base_url))
+}
+
+/// Ce que la base garde de la synthèse.
+struct Kept {
+    config: Option<DigestConfig>,
+    key: Option<StoredKey>,
+    entries: Vec<DigestEntry>,
+    last_run: Option<DigestRun>,
+    seen: u64,
+}
+
+impl Kept {
+    /// Ce que la page en sait. `running` : aucune exécution n'est pilotée d'ici.
+    fn state(self) -> DigestState {
+        DigestState {
+            available: AVAILABLE,
+            enabled: self.config.is_some(),
+            has_key: key_serves(self.key.as_ref(), self.config.as_ref()),
+            config: self.config,
+            entries: self.entries,
+            running: false,
+            last_run: self.last_run,
+            seen: self.seen,
+        }
+    }
+}
+
+/// Lit ce que l'état montre et la clé, pas le curseur ; une valeur illisible
+/// est une erreur qui la nomme, jamais une valeur par défaut.
+async fn kept(store: &SavedStore<'_>) -> Result<Kept> {
+    Ok(Kept {
+        config: store.read_value(CONFIG_KEY).await.context("réglages de la synthèse illisibles")?,
+        // La cause n'est pas jointe : une erreur de lecture cite la valeur lue, ici la clé.
+        key: store.read_value(SECRET_KEY).await.map_err(|_| anyhow::anyhow!("clé du service illisible"))?,
+        entries: store.read_value(ENTRIES_KEY).await.context("synthèses rangées illisibles")?,
+        last_run: store.read_value(LAST_RUN_KEY).await.context("dernière exécution de la synthèse illisible")?,
+        seen: store.read_value(SEEN_KEY).await.context("repère de lecture de la synthèse illisible")?,
+    })
+}
+
+/// Les réglages tels qu'ils sont rangés, ou le refus qui dit quoi corriger.
+/// `joined` : le compte a rejoint ce salon.
+fn checked(available: bool, mut config: DigestConfig, joined: impl Fn(&RoomId) -> bool) -> Result<DigestConfig> {
+    if !available {
+        return Err(anyhow::anyhow!(
+            "La synthèse n'existe que dans l'app de bureau\u{a0}: elle ne peut pas être activée sur cet appareil."
+        ));
+    }
+    config.service.base_url = checked_url(&config.service.base_url)?;
+    check_model(&config.service.model)?;
+    if let Some(effort) = &config.service.effort
+        && !EFFORTS.contains(&effort.as_str())
+    {
+        return Err(anyhow::anyhow!(
+            "Effort «\u{a0}{effort}\u{a0}» refusé\u{a0}: les valeurs possibles sont low, medium, high, xhigh et max."
+        ));
+    }
+    if config.brief.chars().all(texte::invisible) {
+        return Err(anyhow::anyhow!("Consigne refusée\u{a0}: elle est vide."));
+    }
+    if longer(&config.brief, BRIEF_CHARS) {
+        return Err(anyhow::anyhow!("Consigne refusée\u{a0}: elle dépasse {BRIEF_CHARS} caractères."));
+    }
+    if let DigestScope::Selected { rooms } = &config.scope {
+        check_rooms(rooms, joined)?;
+    }
+    check_schedule(&config.schedule)?;
+    check_answers(&config.answers)?;
+    Ok(config)
+}
+
+/// L'adresse du service telle qu'elle est rangée : normalisée, sans barre
+/// finale. En `https`, sans identifiant ni mot de passe, sans requête ni
+/// fragment : un secret peut s'y loger, et le chemin d'un appel s'ajoute à la
+/// fin. Une adresse `https` lisible a toujours un hôte. Aucun refus ne répète
+/// l'adresse.
+fn checked_url(base_url: &str) -> Result<String> {
+    let url = Url::parse(base_url).map_err(|e| {
+        let why = match e {
+            url::ParseError::RelativeUrlWithoutBase => "elle doit commencer par https://".to_owned(),
+            url::ParseError::EmptyHost => "il manque le nom du serveur".to_owned(),
+            other => other.to_string(),
+        };
+        anyhow::anyhow!("Adresse du service illisible\u{a0}: {why}.")
+    })?;
+    if url.scheme() != "https" {
+        return Err(anyhow::anyhow!("Adresse du service refusée\u{a0}: elle doit commencer par https://."));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(anyhow::anyhow!(
+            "Adresse du service refusée\u{a0}: elle ne doit contenir ni identifiant ni mot de passe."
+        ));
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(anyhow::anyhow!(
+            "Adresse du service refusée\u{a0}: elle ne doit porter ni requête (après «\u{a0}?\u{a0}») ni fragment (après «\u{a0}#\u{a0}»)."
+        ));
+    }
+    // Sans requête ni fragment, l'adresse finit par son chemin.
+    let kept = url.as_str().trim_end_matches('/');
+    if longer(kept, URL_CHARS) {
+        return Err(anyhow::anyhow!(
+            "Adresse du service refusée\u{a0}: elle dépasse {URL_CHARS} caractères, une fois ses caractères spéciaux encodés."
+        ));
+    }
+    Ok(kept.to_owned())
+}
+
+fn check_model(model: &str) -> Result<()> {
+    if model.is_empty() {
+        return Err(anyhow::anyhow!("Modèle refusé\u{a0}: il est vide."));
+    }
+    if longer(model, MODEL_CHARS) {
+        return Err(anyhow::anyhow!("Modèle refusé\u{a0}: il dépasse {MODEL_CHARS} caractères."));
+    }
+    if has_hidden(model) {
+        return Err(anyhow::anyhow!("Modèle refusé\u{a0}: il contient une espace ou un caractère invisible."));
+    }
+    Ok(())
+}
+
+/// La clé telle qu'elle est rangée, sans les blancs autour. Aucun message ne
+/// la répète.
+fn checked_key(key: &str) -> Result<&str> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(anyhow::anyhow!("Clé du service refusée\u{a0}: elle est vide."));
+    }
+    if longer(key, SECRET_CHARS) {
+        return Err(anyhow::anyhow!("Clé du service refusée\u{a0}: elle dépasse {SECRET_CHARS} caractères."));
+    }
+    if has_hidden(key) {
+        return Err(anyhow::anyhow!(
+            "Clé du service refusée\u{a0}: elle contient une espace ou un caractère invisible."
+        ));
+    }
+    Ok(key)
+}
+
+/// Les canaux choisis : au moins un, chacun rejoint par le compte, une seule fois.
+fn check_rooms(rooms: &[String], joined: impl Fn(&RoomId) -> bool) -> Result<()> {
+    if rooms.is_empty() {
+        return Err(anyhow::anyhow!("Canaux refusés\u{a0}: aucun canal n'est choisi."));
+    }
+    for (index, room) in rooms.iter().enumerate() {
+        let Ok(room_id) = RoomId::parse(room) else {
+            return Err(anyhow::anyhow!(
+                "Canal «\u{a0}{room}\u{a0}» refusé\u{a0}: ce n'est pas un identifiant de salon."
+            ));
+        };
+        if !joined(&room_id) {
+            return Err(anyhow::anyhow!("Canal «\u{a0}{room}\u{a0}» refusé\u{a0}: ce compte ne l'a pas rejoint."));
+        }
+        if rooms[..index].contains(room) {
+            return Err(anyhow::anyhow!("Canal «\u{a0}{room}\u{a0}» refusé\u{a0}: il est choisi deux fois."));
+        }
+    }
+    Ok(())
+}
+
+fn check_schedule(schedule: &DigestSchedule) -> Result<()> {
+    match schedule {
+        DigestSchedule::Manual => Ok(()),
+        DigestSchedule::Every { hours: 2 | 4 } => Ok(()),
+        DigestSchedule::Every { hours } => {
+            Err(anyhow::anyhow!("Rythme refusé\u{a0}: toutes les 2 ou 4 heures seulement, pas toutes les {hours}."))
+        }
+        DigestSchedule::Daily { at } if is_clock(at) => Ok(()),
+        DigestSchedule::Daily { at } => Err(anyhow::anyhow!(
+            "Heure «\u{a0}{at}\u{a0}» refusée\u{a0}: le format attendu est HH:MM, de 00:00 à 23:59."
+        )),
+    }
+}
+
+/// Une heure « HH:MM », de 00:00 à 23:59.
+fn is_clock(at: &str) -> bool {
+    let bytes = at.as_bytes();
+    bytes.len() == 5
+        && bytes[2] == b':'
+        && [0, 1, 3, 4].iter().all(|&at| bytes[at].is_ascii_digit())
+        && at[..2].parse::<u8>().is_ok_and(|hours| hours < 24)
+        && at[3..].parse::<u8>().is_ok_and(|minutes| minutes < 60)
+}
+
+fn check_answers(answers: &DigestAnswers) -> Result<()> {
+    if !["short", "detailed"].contains(&answers.length.as_str()) {
+        return Err(anyhow::anyhow!(
+            "Longueur «\u{a0}{}\u{a0}» refusée\u{a0}: les valeurs possibles sont short et detailed.",
+            answers.length
+        ));
+    }
+    if !["priority", "channel"].contains(&answers.grouping.as_str()) {
+        return Err(anyhow::anyhow!(
+            "Regroupement «\u{a0}{}\u{a0}» refusé\u{a0}: les valeurs possibles sont priority et channel.",
+            answers.grouping
+        ));
+    }
+    for (name, text) in
+        [("role", &answers.role), ("mattersMore", &answers.matters_more), ("ignoreMore", &answers.ignore_more)]
+    {
+        if longer(text, ANSWER_CHARS) {
+            return Err(anyhow::anyhow!(
+                "Réponse «\u{a0}{name}\u{a0}» refusée\u{a0}: elle dépasse {ANSWER_CHARS} caractères."
+            ));
+        }
+    }
+    for (name, list) in [("matters", &answers.matters), ("ignore", &answers.ignore)] {
+        if list.len() > CHOICES {
+            return Err(anyhow::anyhow!(
+                "Réponse «\u{a0}{name}\u{a0}» refusée\u{a0}: elle a plus de {CHOICES} éléments."
+            ));
+        }
+        if list.iter().any(|choice| longer(choice, CHOICE_CHARS)) {
+            return Err(anyhow::anyhow!(
+                "Réponse «\u{a0}{name}\u{a0}» refusée\u{a0}: un élément dépasse {CHOICE_CHARS} caractères."
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Plus de `max` caractères : pas des octets, une lettre accentuée compte pour une.
+fn longer(text: &str, max: usize) -> bool {
+    text.chars().count() > max
+}
+
+/// Une espace, un contrôle ou un caractère qui ne s'affiche pas (sens
+/// d'écriture, espace sans chasse, remplissage) : ni un nom de modèle ni une
+/// clé n'en contiennent.
+fn has_hidden(text: &str) -> bool {
+    text.chars().any(texte::invisible)
+}
+
+/// Sur le banc d'essai : réglages rangés, refus, effacement, forme du JSON.
+#[cfg(test)]
+#[path = "digest_tests.rs"]
+mod tests;
