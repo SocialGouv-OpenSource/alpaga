@@ -13,6 +13,7 @@ const section = (page: Page, nom: string) =>
 test("un canal glissé sur une section y est rangé ; une section qui ne le prend pas le laisse", async ({
   page,
   depart,
+  browserName,
 }) => {
   await ouvrirDemo(page, depart);
   await immobile(page);
@@ -21,7 +22,10 @@ test("un canal glissé sur une section y est rangé ; une section qui ne le pren
   await expect(section(page, "Migration Mattermost").getByRole("button", { name: /^café(,|$)/ })).toBeVisible();
   await expect(section(page, "Canaux").getByRole("button", { name: /^café(,|$)/ })).toHaveCount(0);
   // La rangée recréée reprend le focus que le clic lui avait donné : il ne tombe pas sur la page.
-  await expect(page.locator("body")).not.toBeFocused();
+  // WebKit sur Mac ne donne pas le focus à un bouton cliqué : il n'y a alors rien à rendre.
+  if (!(browserName === "webkit" && process.platform === "darwin")) {
+    await expect(page.locator("body")).not.toBeFocused();
+  }
 
   // Une conversation privée ne va pas dans « Canaux » : elle reste où elle est.
   await rangee(page, "Karim Benali").dragTo(canaux(page).getByRole("button", { name: "Canaux", exact: true }));
