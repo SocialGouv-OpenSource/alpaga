@@ -15,11 +15,17 @@ de description à la version publiée.
 
 ## 0.4.16 — 22 décembre 2026
 
-- Sur Mac, les notifications d'un canal quittent le centre de notifications quand vous l'avez lu. <!-- #813 -->
-- Sur la fiche d'une personne (un clic sur son nom), « Ignorer cette personne… » masque ses messages et ses invitations, dans Alpaga comme dans Tchap. « Mon compte », puis « Personnes ignorées », permet de revenir en arrière. <!-- #814 -->
-- Au téléphone, « Signaler… » est dans les actions d'un message (appui long). Un message illisible ou un sondage se signalent aussi. <!-- #876 -->
-- Dans l'image en grand, sur ordinateur, les flèches du clavier déplacent l'image zoomée. <!-- #901 -->
-- La précision d'une position partagée s'affiche correctement (« à 30 m près »). <!-- #919 -->
+- **Ignorer une personne.** Sur sa fiche (un clic sur son nom), « Ignorer cette personne… » masque ses messages et ses invitations, dans Alpaga comme dans Tchap. « Mon compte », puis « Personnes ignorées », permet de revenir en arrière.
+- **Messages longs.** Au-delà d’une vingtaine de lignes, un message se replie, avec « Afficher plus ».
+- **Densité.** Un affichage compact des messages, au choix dans « Apparence ».
+- **Emoji.** Choisissez la couleur de peau dans le sélecteur ; Alpaga la retient.
+- **Barre latérale.** Glissez un canal sur une section pour l’y ranger ; au clavier, « Ranger dans ».
+- **Mac.** Les notifications d’un canal quittent le centre de notifications quand vous l’avez lu.
+- **Image en grand.** Les flèches du clavier déplacent l’image zoomée.
+- **Position.** La précision d’une position partagée s’affiche correctement (« à 30 m près »).
+- **Téléphone.** « Signaler… » est dans les actions d’un message (appui long), et un son ou une vidéo illisible propose de garder le fichier.
+- **Linux.** Un clic sur l’icône ouvre ou range la fenêtre, et le menu s’ouvre au clic droit.
+- **Sécurité.** La fenêtre d’Alpaga refuse désormais le micro, la caméra et le partage d’écran.
 
 ## 0.4.15 — 22 décembre 2026
 
