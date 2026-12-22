@@ -28,6 +28,7 @@ Pour un bug, partez de ce que la personne voit :
 | `model.rs` | Les données envoyées à la page (leur pendant TypeScript : `src/lib/types.ts`) |
 | `storage.rs` | La session dans le trousseau du système |
 | `notifications.rs`, `toast.rs`, `icons.rs` | Bannières, pastille de l’icône, icône de la barre des menus |
+| `sound.rs` | Linux : le son choisi pour les bannières, gardé dans les réglages ; la page joue le son (`lib/notifySound.ts`), sauf si le bureau supprime la bannière. Mac et Windows gardent le son du système |
 | `updates.rs` | Mise à jour automatique de l’app de bureau |
 | `media.rs` | Protocole `alpaga-media://` : avatars et images servis à la page |
 | `logs.rs`, `journal_requetes.rs` | Journal du bureau dans un fichier ; une ligne par requête en erreur |
@@ -81,7 +82,7 @@ Une commande touche toujours six endroits : la méthode de `MatrixService`, la f
 | **Lecture** | `markReadSoon` (`store.ts`) → `mark_read` → `receipts.rs` choisit l’événement de l’accusé |
 | **Chiffrement et vérification** | Tout est dans le SDK. Le moteur ne fait que le piloter : `recover` (clé de récupération), `verification_*` (comparaison d’emojis, `lib/sas.ts`), `recovery_task`, `verification_task` |
 | **Notifications** | Le SDK évalue chaque événement avec les règles du compte (`register_notification_handler`, `matrix.rs`) → `notifications.rs` décide d’afficher une bannière et calcule la pastille |
-| **Mise à jour automatique** | `startUpdateChecks` (`store.ts`) → `update_check` (`updates.rs`) lit le `latest.json` de la dernière version → `update_install` vérifie la signature, installe et relance |
+| **Mise à jour automatique** | `startUpdateChecks` (`store.ts`), par le contrat `Backend` → `update_check` (`updates.rs`) lit le `latest.json` de la dernière version → `update_install` vérifie la signature, installe et relance |
 
 ## Les zones sensibles
 
@@ -124,17 +125,20 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Connexion, session, relance | `session_tests.rs`, `key_recovery_tests.rs` | `store-session.test.ts` | `commun/connexion.spec.ts` |
 | Vérification de la session | `reel_tests.rs` (contre un vrai serveur) |  | `commun/verification.spec.ts` (démo ouverte avec `?session-a-verifier`) |
 | Liste des salons, non-lus | `rooms_tests.rs`, `unread_tests.rs`, `notify_tests.rs` | `sections.test.ts`, `unread.test.ts`, `store.unread.test.ts` | `bureau/liste-non-lus.spec.ts`, `bureau/pastille.spec.ts` |
-| Messages, fils, lecture | `messages_tests.rs`, `threads_tests.rs`, `receipts_tests.rs`, `state_messages_tests.rs` | `rows.test.ts`, `readmarker.test.ts`, `store.threads.test.ts` | `bureau/parcours.spec.ts`, `bureau/repere-nouveaux.spec.ts` |
+| Messages, fils, lecture | `messages_tests.rs`, `threads_tests.rs`, `receipts_tests.rs`, `state_messages_tests.rs` | `rows.test.ts`, `readmarker.test.ts`, `store.threads.test.ts` | `bureau/parcours.spec.ts`, `bureau/repere-nouveaux.spec.ts`, `bureau/date-collee.spec.ts` |
 | Envoi, zone de saisie | `messages_tests.rs`, `drafts_tests.rs` | `commands.test.ts`, `store.commands.test.ts`, `mentions.test.ts`, `drafts.test.ts` | `bureau/commandes.spec.ts`, `commun/brouillons.spec.ts`, `commun/emoji.spec.ts` |
 | Pièces jointes | `files_tests.rs`, et les essais de `antivirus.rs`, `photos.rs`, `videos.rs` | `attachments.test.ts`, `store-uploads.test.ts` | `commun/pieces-jointes.spec.ts`, `commun/fichiers-refuses.spec.ts` |
+| Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
 | Notifications | `alerts_tests.rs`, `notify_tests.rs`, `room_mention_tests.rs` | | `bureau/notifications-canal.spec.ts` |
+| Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
-| Mise à jour automatique | les essais de `updates.rs` | `store.update.test.ts` (moteur simulé) | |
+| Mise à jour automatique | les essais de `updates.rs` | `store.update.test.ts` (moteur simulé) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`, ou `?paquet-deb`) |
 | Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs` | `markdown.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts` |
-| Accessibilité | | `a11y.test.ts` | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts` |
+| Accessibilité | | `a11y.test.ts` | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |
 | Typographie des textes | `typographie_tests.rs` | `typographie.test.ts` | |
+| Contraste renforcé du système | | | `bureau/contraste-renforce.spec.ts` |
 
 Le faux serveur ne chiffre pas. Le chiffrement de bout en bout et la vérification entre appareils sont essayés contre un vrai serveur (essais `reel_*`), et leurs écrans dans les navigateurs, où l’autre appareil est simulé par la démo (#890). Le même job joue la mise à jour d’une version à la suivante (#910) : le moteur de la version précédente écrit un profil (`profil_precedent_ecrit`), celui de la version candidate le rouvre (`profil_precedent_relu`). Le SSO de Tchap n’a aucun essai automatique. La recette ([`recette.md`](recette.md)) vérifie le tout à la main, avec deux comptes, avant chaque version.
 
@@ -154,8 +158,10 @@ Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
 **Dans l’interface**
 
 - **Un accusé de lecture programmé peut annuler un « non lu ».** `markReadSoon` attend 800 ms avant d’envoyer. Ce qui protège un canal marqué non lu doit être revérifié quand l’accusé part, pas seulement quand il est programmé (#768).
+- **Au téléphone, le texte grossit.** Sur iPhone, `src/mobile/textsize.ts` fait suivre à tout le texte la taille choisie dans les Réglages (Dynamic Type), jusqu’à 200 % (#953). Une case de taille fixe qui contient du texte doit grandir avec lui, ou le garder à sa taille dans `mobile.css`. Essai : `telephone/texte-grossi.spec.ts`.
 - **Une réponse tardive ne doit pas fermer la mauvaise fenêtre.** Après un `await`, vérifier que la fenêtre ouverte est encore celle de l’action, avant de la fermer (#822).
 - **Les textes suivent la typographie française.** Une espace insécable devant « : ; ? ! » et dans les guillemets. `typographie.test.ts` et `typographie_tests.rs` refusent le reste : lancez-les après tout changement de texte.
+- **Le jour collé en haut de la conversation peut cacher le focus.** Chromium s’arrête sous lui grâce à `scroll-padding-top`, WebKit l’ignore quand le focus fait défiler : `uncover` dans `messagelist.ts` rattrape (#954).
 - **Démo et moteur doivent rester d’accord.** Une méthode ajoutée à `Backend` sans son pendant dans `demo.ts` casse la démo, donc tous les essais de navigateur.
 - **Pas de nouveau `.css` sans raison.** Une PR qui touche un `.css` fait aussi tourner WebKit, et change souvent les captures de référence, à refaire depuis les artefacts `captures-linux-*` de la CI.
 

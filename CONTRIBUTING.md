@@ -49,6 +49,7 @@ Une équipe de maintenance travaille sur Alpaga à côté de l'équipe principal
 
 - Le champ **Équipe** du board fait foi, pas l'assignation. Un ticket « Maintenance » est à l'équipe de maintenance. Elle ne prend pas un ticket « Cœur », ni un ticket sans équipe.
 - L'équipe principale trie les nouveaux tickets et pose ce champ. Un ticket qui semble mal rangé : le dire en commentaire sur le ticket, sans le prendre.
+- Un ticket rangé « Maintenance » suit le modèle « Ticket de maintenance » (`.github/ISSUE_TEMPLATE/maintenance.md`) : comment reproduire, où regarder et quel essai lancer, et à quoi on reconnaît que c'est fini. S'il manque une de ces rubriques, la demander en commentaire avant de le prendre.
 - Sont à la maintenance :
   - les bugs, sauf les P0 ;
   - les essais instables. Il faut en trouver la cause : jamais un délai allongé ni une relance de l'essai ;
