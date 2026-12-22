@@ -2,8 +2,8 @@
 // Coloration syntaxique des blocs de code (#969) : ce que le coloriseur rend à la page, et
 // ce qu'il ne colore pas. Le code affiché reste celui du message, au caractère près.
 
-import { describe, expect, it } from "vitest";
-import { HIGHLIGHT_MAX_CHARS, highlight } from "./highlight";
+import { describe, expect, it, vi } from "vitest";
+import { HIGHLIGHT_MAX_CHARS, highlight, highlightLater } from "./highlight";
 
 const text = (tokens: { text: string }[] | null) => tokens?.map((token) => token.text).join("");
 const kinds = (tokens: { text: string; kind: string | null }[] | null) =>
@@ -47,5 +47,50 @@ describe("coloration du code (#969)", () => {
   it("garde les blancs et les lignes vides", () => {
     const code = "def f():\n\n    return  1\n\t# fin\n";
     expect(text(highlight(code, "python"))).toBe(code);
+  });
+
+  it("la longueur colorée est bornée : au-delà, le temps de coloration figerait la page", () => {
+    expect(HIGHLIGHT_MAX_CHARS).toBeLessThanOrEqual(2_000);
+    // Le pire cas connu, un seul caractère répété : coloré à cette longueur, pas au-delà.
+    expect(highlight("$".repeat(HIGHLIGHT_MAX_CHARS), "java")).not.toBeNull();
+    expect(highlight("$".repeat(HIGHLIGHT_MAX_CHARS + 1), "java")).toBeNull();
+  });
+
+  it("colore un bloc à la fois, en rendant la main à la page entre deux", () => {
+    vi.useFakeTimers();
+    try {
+      const done: string[] = [];
+      for (const name of ["a", "b", "c"]) highlightLater(`const ${name} = 1;`, "js", () => done.push(name));
+      // Un bloc qui ne peut pas être coloré répond tout de suite, sans prendre de tour.
+      highlightLater("PRINT 1", "cobol", (tokens) => done.push(`cobol:${tokens}`));
+      highlightLater("x".repeat(HIGHLIGHT_MAX_CHARS + 1), "js", (tokens) => done.push(`long:${tokens}`));
+      expect(done).toEqual(["cobol:null", "long:null"]);
+
+      vi.advanceTimersToNextTimer();
+      expect(done).toEqual(["cobol:null", "long:null", "a"]);
+      vi.advanceTimersToNextTimer();
+      expect(done).toEqual(["cobol:null", "long:null", "a", "b"]);
+      vi.runAllTimers();
+      expect(done).toEqual(["cobol:null", "long:null", "a", "b", "c"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("un bloc qui a quitté l'écran n'est pas coloré, et la file repart ensuite", () => {
+    vi.useFakeTimers();
+    try {
+      const done: string[] = [];
+      const cancel = highlightLater("const a = 1;", "js", () => done.push("a"));
+      highlightLater("const b = 1;", "js", () => done.push("b"));
+      cancel();
+      vi.runAllTimers();
+      expect(done).toEqual(["b"]);
+      highlightLater("const c = 1;", "js", () => done.push("c"));
+      vi.runAllTimers();
+      expect(done).toEqual(["b", "c"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

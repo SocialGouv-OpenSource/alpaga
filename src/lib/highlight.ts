@@ -45,10 +45,18 @@ export interface CodeToken {
   kind: string | null;
 }
 
-/** Au-delà, le bloc reste tel quel : colorer un très long code fige la page. */
-export const HIGHLIGHT_MAX_CHARS = 20_000;
+/**
+ * Au-delà, le bloc reste tel quel. La coloration tourne dans le fil de la page, et son temps
+ * croît comme le carré de la longueur pour certains codes (un seul caractère répété) : jusqu'à
+ * 2,4 s pour 20 000 caractères, mesuré sous Node. À 2 000, le pire mesuré est de 44 ms.
+ */
+export const HIGHLIGHT_MAX_CHARS = 2_000;
 
 const KIND = /^hljs-[a-z0-9_-]+$/;
+
+/** Ce bloc peut-il être coloré ? Sinon, inutile de le mettre dans la file. */
+const eligible = (code: string, lang: string) =>
+  code.length <= HIGHLIGHT_MAX_CHARS && !!hljs.getLanguage(lang.toLowerCase());
 
 /** Le texte de `node`, morceau par morceau, avec la classe `hljs-…` la plus proche. */
 function collect(node: Node, kind: string | null, out: CodeToken[]) {
@@ -71,7 +79,7 @@ function collect(node: Node, kind: string | null, out: CodeToken[]) {
  */
 export function highlight(code: string, lang: string): CodeToken[] | null {
   const language = lang.toLowerCase();
-  if (code.length > HIGHLIGHT_MAX_CHARS || !hljs.getLanguage(language)) return null;
+  if (!eligible(code, lang)) return null;
   let html: string;
   try {
     html = hljs.highlight(code, { language, ignoreIllegals: true }).value;
@@ -85,4 +93,42 @@ export function highlight(code: string, lang: string): CodeToken[] | null {
   collect(template.content, null, tokens);
   // Garde-fou : le code affiché est celui du message, au caractère près.
   return tokens.map((token) => token.text).join("") === code ? tokens : null;
+}
+
+// Un bloc à la fois, et la main rendue à la page entre deux : un message, ou un canal, plein
+// de blocs de code ne fige pas Alpaga, chaque bloc coûtant au plus quelques dizaines de ms.
+const waiting: Array<() => void> = [];
+let draining = false;
+
+function drain() {
+  const next = waiting.shift();
+  if (!next) {
+    draining = false;
+    return;
+  }
+  next();
+  setTimeout(drain, 0);
+}
+
+/**
+ * Colore `code` à son tour dans la file, puis appelle `done`. Un bloc qui ne peut pas être
+ * coloré répond tout de suite, sans attendre. Rend de quoi annuler : un bloc qui a quitté
+ * l'écran n'est pas coloré.
+ */
+export function highlightLater(code: string, lang: string, done: (tokens: CodeToken[] | null) => void): () => void {
+  if (!eligible(code, lang)) {
+    done(null);
+    return () => {};
+  }
+  let cancelled = false;
+  waiting.push(() => {
+    if (!cancelled) done(highlight(code, lang));
+  });
+  if (!draining) {
+    draining = true;
+    setTimeout(drain, 0);
+  }
+  return () => {
+    cancelled = true;
+  };
 }

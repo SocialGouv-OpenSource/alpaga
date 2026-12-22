@@ -804,12 +804,17 @@ function useHighlight(lang: string | undefined, text: string): CodeToken[] | nul
     setTokens(null);
     if (!lang) return;
     let live = true;
+    let cancel = () => {};
     import("./highlight").then(
-      (module) => live && setTokens(module.highlight(text, lang)),
+      (module) => {
+        // Un bloc à la fois, pour ne pas figer la page (voir `highlightLater`).
+        if (live) cancel = module.highlightLater(text, lang, (found) => live && setTokens(found));
+      },
       () => {},
     );
     return () => {
       live = false;
+      cancel();
     };
   }, [lang, text]);
   return tokens;
