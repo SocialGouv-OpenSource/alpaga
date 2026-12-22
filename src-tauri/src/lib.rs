@@ -716,7 +716,7 @@ pub fn run() {
             }
             let service = Arc::new(MatrixService::new(app.handle().clone(), alerts));
             app.manage(service.clone());
-            app.manage(ia::Demandes::default());
+            app.manage(ia::commandes::Demandes::default());
             // Téléphone : une copie partagée avant ce lancement ne sert plus (#336).
             if let Ok(dir) = export_dir(app.handle()) {
                 matrix::antivirus::clear_exports(&dir);
@@ -862,6 +862,9 @@ pub fn run() {
             matrix::saved::saved_import,
             ia::commandes::ia_etat,
             ia::commandes::ia_regler,
+            ia::commandes::ia_autoriser_salon,
+            ia::commandes::ia_journal,
+            ia::commandes::ia_effacer_journal,
             ia::commandes::ia_saisir_cle,
             ia::commandes::ia_effacer_cle,
             ia::commandes::ia_apercu,

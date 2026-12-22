@@ -134,6 +134,10 @@ mod messages_tests;
 #[cfg(test)]
 mod notify_tests;
 pub(crate) mod opengraph;
+// Prototype IA (hors tronc) : lecture des non-lus d'un salon, derrière la garde de `ia.rs`.
+mod non_lus;
+#[cfg(test)]
+mod non_lus_tests;
 mod photos;
 #[cfg(test)]
 mod polls_tests;
