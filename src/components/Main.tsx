@@ -693,8 +693,10 @@ export function Main() {
   const loaded = useStore((s) => s.channels.length > 0);
   // Nom du repère « contenu principal » : ce qui y est affiché, comme le titre de la fenêtre.
   const label = useStore(mainLabel);
+  // Conversation centrée (#1007) : messages et zone de saisie dans une colonne au milieu.
+  const centered = useStore((s) => s.centered);
   return (
-    <main className="main" aria-label={label} inert={drawer}>
+    <main className={centered ? "main centered" : "main"} aria-label={label} inert={drawer}>
       <DrawerToggle />
       {view === "threads" ? (
         <ThreadsView />

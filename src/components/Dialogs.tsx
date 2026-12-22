@@ -78,6 +78,7 @@ import {
   setEmoticons,
   addReminder,
   setLinkPreviews,
+  setCentered,
   setCompact,
   setNameColors,
   setSendWithModifier,
@@ -1181,6 +1182,7 @@ export function AppearanceDialog() {
   const sendWithModifier = useStore((s) => s.sendWithModifier);
   const unreadFirst = useStore((s) => s.unreadFirst);
   const compact = useStore((s) => s.compact);
+  const centered = useStore((s) => s.centered);
   const nameColors = useStore((s) => s.nameColors);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
@@ -1230,6 +1232,27 @@ export function AppearanceDialog() {
                   <span className="choice-title">Compact</span>
                   <span className="choice-desc">
                     Une ligne par message, l’heure au début : plus de messages à l’écran.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+          )}
+          {!IS_MOBILE && (
+            <fieldset className="choice-group">
+              <legend className="label">Largeur de la conversation</legend>
+              <label className={`choice${centered ? "" : " on"}`}>
+                <input type="radio" name="largeur" checked={!centered} onChange={() => setCentered(false)} />
+                <span>
+                  <span className="choice-title">Pleine largeur</span>
+                  <span className="choice-desc">Les messages occupent toute la largeur de la fenêtre.</span>
+                </span>
+              </label>
+              <label className={`choice${centered ? " on" : ""}`}>
+                <input type="radio" name="largeur" checked={centered} onChange={() => setCentered(true)} />
+                <span>
+                  <span className="choice-title">Centrée</span>
+                  <span className="choice-desc">
+                    Une colonne au milieu, aux lignes plus courtes : plus facile à lire sur un grand écran.
                   </span>
                 </span>
               </label>
