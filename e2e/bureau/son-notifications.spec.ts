@@ -107,7 +107,9 @@ test("un son choisi remplace celui d'Alpaga, jusqu'au retour", async ({ page, de
   // Fermée puis rouverte : le son choisi est retenu.
   ({ son } = await rouvrir(page));
   await expect(son.getByText("cloche.wav")).toBeVisible();
-  await son.getByRole("button", { name: "Revenir au son d’Alpaga" }).click();
+  // Au clavier : sur Mac, un clic ne donne pas le focus à un bouton, il n'y aurait rien à rendre.
+  await son.getByRole("button", { name: "Revenir au son d’Alpaga" }).focus();
+  await page.keyboard.press("Enter");
   await expect(son.getByText("le son d’Alpaga")).toBeVisible();
   await expect(son.getByRole("button", { name: "Revenir au son d’Alpaga" })).toHaveCount(0);
   // Le bouton parti, le focus passe à « Choisir un son… » (RGAA 12.8).
