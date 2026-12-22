@@ -23,7 +23,9 @@ import {
   askReminder,
   askForward,
   askReport,
+  askVersions,
   canReport,
+  canSeeVersions,
   canForward,
   canDelete,
   canEdit,
@@ -55,6 +57,7 @@ import {
   IconArrowDown,
   IconBookmark,
   IconClock,
+  IconHistory,
   IconCopy,
   IconFile,
   IconForward,
@@ -350,6 +353,24 @@ function Readers({ m }: { m: Message }) {
 const MSG_MENU_WIDTH = 220;
 
 /** Bouton « ⋯ » de la barre d’actions et son menu : modifier, copier le texte ou le lien, supprimer. */
+/**
+ * « (modifié) » ouvre l’historique des modifications (#965), comme dans Element. Tant que la
+ * modification n’est pas partie, il n’y a rien à relire : un simple texte.
+ */
+function EditedMark({ roomId, m }: { roomId: string; m: Message }) {
+  if (!canSeeVersions(m)) return <span className="msg-time">(modifié)</span>;
+  return (
+    <button
+      type="button"
+      className="msg-time msg-edited"
+      title="Voir l’historique des modifications"
+      onClick={() => askVersions(roomId, m)}
+    >
+      (modifié)
+    </button>
+  );
+}
+
 function MessageMenu({
   m,
   roomId,
@@ -455,6 +476,12 @@ function MessageMenu({
             <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askReminder(roomId, threadRoot, m))}>
               <IconClock />
               Me le rappeler…
+            </button>
+          )}
+          {canSeeVersions(m) && (
+            <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askVersions(roomId, m))}>
+              <IconHistory />
+              Historique des modifications
             </button>
           )}
           {unreadable && (
@@ -622,7 +649,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
               {m.senderName}
             </button>
             {!compact && <MessageTime className="msg-time" ts={m.ts} />}
-            {m.edited && <span className="msg-time">(modifié)</span>}
+            {m.edited && <EditedMark roomId={roomId} m={m} />}
             {pinned && (
               <span className="msg-flag">
                 <IconPin size={12} />

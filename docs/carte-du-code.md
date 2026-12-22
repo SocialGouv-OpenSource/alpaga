@@ -49,6 +49,7 @@ Dans `matrix/`, un module par domaine :
 | `receipts.rs` | Accusés de lecture et mentions non lues |
 | `room_rows.rs`, `access_rules.rs` | Liste des salons sans tout recalculer ; règles d’accès Tchap (étiquette EXT) |
 | `compose.rs`, `edits.rs`, `uploads.rs` | Contenu des messages envoyés ; modifier et supprimer ; fichiers joints |
+| `history.rs` | Historique des modifications d’un message, lu sur le serveur |
 | `photos.rs`, `videos.rs` | Photos et vidéos envoyées sans leur position ni leurs métadonnées |
 | `antivirus.rs` | Pièces jointes reçues : jamais téléchargées avant le feu vert de l’antivirus de Tchap |
 | `opengraph.rs`, `previews.rs` | Aperçus de liens : lecture de la page par l’expéditeur ; aperçus joints aux messages |
@@ -124,7 +125,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Connexion, session, relance | `session_tests.rs`, `key_recovery_tests.rs` | `store-session.test.ts` | `commun/connexion.spec.ts` |
 | Vérification de la session | `reel_tests.rs` (contre un vrai serveur) |  | `commun/verification.spec.ts` (démo ouverte avec `?session-a-verifier`) |
 | Liste des salons, non-lus | `rooms_tests.rs`, `unread_tests.rs`, `notify_tests.rs` | `sections.test.ts`, `unread.test.ts`, `store.unread.test.ts` | `bureau/liste-non-lus.spec.ts`, `bureau/pastille.spec.ts` |
-| Messages, fils, lecture | `messages_tests.rs`, `threads_tests.rs`, `receipts_tests.rs`, `state_messages_tests.rs` | `rows.test.ts`, `readmarker.test.ts`, `store.threads.test.ts` | `bureau/parcours.spec.ts`, `bureau/repere-nouveaux.spec.ts` |
+| Messages, fils, lecture | `messages_tests.rs`, `threads_tests.rs`, `receipts_tests.rs`, `state_messages_tests.rs`, et les essais de `history.rs` | `rows.test.ts`, `readmarker.test.ts`, `store.threads.test.ts` | `bureau/parcours.spec.ts`, `bureau/repere-nouveaux.spec.ts`, `commun/historique.spec.ts` |
 | Envoi, zone de saisie | `messages_tests.rs`, `drafts_tests.rs` | `commands.test.ts`, `store.commands.test.ts`, `mentions.test.ts`, `drafts.test.ts` | `bureau/commandes.spec.ts`, `commun/brouillons.spec.ts`, `commun/emoji.spec.ts` |
 | Pièces jointes | `files_tests.rs`, et les essais de `antivirus.rs`, `photos.rs`, `videos.rs` | `attachments.test.ts`, `store-uploads.test.ts` | `commun/pieces-jointes.spec.ts`, `commun/fichiers-refuses.spec.ts` |
 | Notifications | `alerts_tests.rs`, `notify_tests.rs`, `room_mention_tests.rs` | | `bureau/notifications-canal.spec.ts` |

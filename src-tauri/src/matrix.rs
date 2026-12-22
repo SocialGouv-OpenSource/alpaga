@@ -125,6 +125,7 @@ mod drafts_tests;
 pub(crate) mod edits;
 #[cfg(test)]
 mod files_tests;
+pub(crate) mod history;
 mod host;
 mod http;
 mod ignored;

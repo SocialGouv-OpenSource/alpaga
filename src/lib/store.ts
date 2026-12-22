@@ -42,6 +42,7 @@ import type {
   MemberRole,
   Members,
   Message,
+  MessageVersion,
   NewChannel,
   NewPoll,
   NotificationPrefs,
@@ -156,6 +157,8 @@ export type Modal =
   | "forward-message"
   /** Signaler le message `reporting` à la modération (#784) : motif et confirmation. */
   | "report-message"
+  /** Les versions du message `versionsOf` (#965), ouvertes par « (modifié) ». */
+  | "message-versions"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
   /** Ignorer la personne `ignoring` : confirmation (#783). */
@@ -229,6 +232,13 @@ export interface Reporting {
   body: string;
   /** Canal chiffré : la modération ne peut pas lire le message, seulement le motif. */
   encrypted: boolean;
+}
+
+/** Le message de la fenêtre « Historique des modifications » (#965). */
+export interface VersionsOf {
+  roomId: string;
+  eventId: string;
+  senderName: string;
 }
 
 export interface Deleting {
@@ -321,6 +331,7 @@ export interface State {
   ignoring: { userId: string; name: string } | null;
   forwarding: Forwarding | null;
   reporting: Reporting | null;
+  versionsOf: VersionsOf | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
@@ -601,6 +612,7 @@ let state: State = {
   ignoring: null,
   forwarding: null,
   reporting: null,
+  versionsOf: null,
   viewing: null,
   downloaded: {},
   composerFiles: {},
@@ -1142,6 +1154,7 @@ function emptyAccount(): Partial<State> {
     ignoring: null,
     forwarding: null,
     reporting: null,
+    versionsOf: null,
     viewing: null,
     downloaded: {},
     composerFiles: {},
@@ -2786,6 +2799,23 @@ export function askReport(roomId: string, m: Message) {
   };
   setState({ reporting, modal: "report-message", modalRoom: roomId });
 }
+
+/** Un message modifié, déjà sur le serveur : ses versions peuvent se relire (#965). */
+export const canSeeVersions = (m: Message) => m.edited && !!m.eventId && !m.sendState;
+
+/** « (modifié) » : ouvre l’historique des modifications du message. */
+export function askVersions(roomId: string, m: Message) {
+  if (!m.eventId) return;
+  setState({
+    versionsOf: { roomId, eventId: m.eventId, senderName: m.senderName },
+    modal: "message-versions",
+    modalRoom: roomId,
+  });
+}
+
+/** Les versions d’un message, de la plus récente à celle d’origine : lues sur le serveur à chaque ouverture. */
+export const loadMessageVersions = (roomId: string, eventId: string): Promise<MessageVersion[]> =>
+  backend.messageVersions(roomId, eventId);
 
 /** Envoie le signalement à la modération de Tchap ; rend l’erreur à afficher, ou null. */
 export async function confirmReport(reason: string): Promise<string | null> {

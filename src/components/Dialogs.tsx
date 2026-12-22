@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
-import { errorText, fold, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   announce,
@@ -36,6 +36,7 @@ import {
   loadNotifyKeywords,
   addNotifyKeyword,
   removeNotifyKeyword,
+  loadMessageVersions,
   loadPushers,
   loadRoomSettings,
   markAllRead,
@@ -95,6 +96,7 @@ import type {
   BrowseItem,
   Channel,
   Members,
+  MessageVersion,
   NotificationPrefs,
   NotifyMode,
   Person,
@@ -2238,6 +2240,7 @@ export function Modals() {
   if (modal === "leave-channel") return <LeaveChannelDialog />;
   if (modal === "ignore-person") return <IgnorePersonDialog />;
   if (modal === "report-message") return <ReportMessageDialog />;
+  if (modal === "message-versions") return <MessageVersionsDialog />;
   if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
@@ -2893,6 +2896,67 @@ export function DeleteMessageDialog() {
           <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>
             {busy ? "Suppression…" : "Supprimer"}
           </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Ce qu’est une version dans l’historique : la plus récente, une étape, ou le message d’origine. */
+const versionLabel = (version: MessageVersion, first: boolean) =>
+  version.original ? "Message d’origine" : first ? "Version actuelle" : "Modification";
+
+/**
+ * Historique des modifications d’un message (#965), ouvert par « (modifié) » : ses versions, de
+ * la plus récente à celle d’origine, avec leurs heures. Lues sur le serveur à chaque ouverture.
+ */
+export function MessageVersionsDialog() {
+  const target = useStore((s) => s.versionsOf);
+  const [versions, setVersions] = useState<MessageVersion[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!target) return;
+    let live = true;
+    loadMessageVersions(target.roomId, target.eventId).then(
+      (list) => live && setVersions(list),
+      (e) => live && setError(errorText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [target]);
+  if (!target) return null;
+
+  return (
+    <Overlay label="Historique des modifications" top={72}>
+      <div className="dialog">
+        <DialogHead title="Historique des modifications" sub={sentence`Message de ${target.senderName}`} />
+        <div className="dialog-body">
+          {error ? (
+            <div className="row-error" role="alert">
+              Historique illisible{"\u00a0"}: {error}
+            </div>
+          ) : versions === null ? (
+            <p role="status">Lecture des versions…</p>
+          ) : (
+            <ol className="versions">
+              {versions.map((version, i) => (
+                <li key={version.eventId} className="version">
+                  <div className="confirm-quote-meta">
+                    <strong>{versionLabel(version, i === 0)}</strong>
+                    <MessageTime ts={version.ts}>{formatFullDate(version.ts)}</MessageTime>
+                  </div>
+                  {version.body === null ? (
+                    <p className="version-text version-unreadable">
+                      Version illisible{"\u00a0"}: sa clé de déchiffrement n’est pas sur cet appareil.
+                    </p>
+                  ) : (
+                    <p className="version-text">{version.body}</p>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
         </div>
       </div>
     </Overlay>

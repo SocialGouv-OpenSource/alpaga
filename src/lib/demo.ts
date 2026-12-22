@@ -14,6 +14,7 @@ import type {
   MemberRole,
   Members,
   Message,
+  MessageVersion,
   NewChannel,
   NotificationPrefs,
   ParticipatedThread,
@@ -162,6 +163,13 @@ const REPORT_REFUSED =
  * `?refus-ouverture-session` dans l'adresse (essais, maquettes) : le système refuse de déclarer
  * Alpaga à l'ouverture de session, pour voir l'erreur sous la case d'« Apparence » (#895).
  */
+/**
+ * `?refus-historique` dans l'adresse (essais, maquettes) : Tchap ne rend pas les versions d'un
+ * message, pour voir l'erreur de la fenêtre « Historique des modifications » (#965).
+ */
+const VERSIONS_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-historique");
+
 const AUTOSTART_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-ouverture-session");
 
@@ -550,7 +558,8 @@ function seedMessages(): Record<string, Message[]> {
     // Deux positions partagées depuis Tchap (#782, #892) : celle d’un téléphone, avec sa
     // précision, puis un lieu choisi sur la carte, sans précision.
     "dm-nh": [
-      message("n1", "nh", "09:02", "Je suis arrivée au séminaire, je vous attends à l’entrée."),
+      // Modifié une fois (#965) : son historique est dans `demoVersions`.
+      { ...message("n1", "nh", "09:02", "Je suis arrivée au séminaire, je vous attends à l’entrée."), edited: true },
       located("n2", "nh", "09:03", { latitude: 48.8584, longitude: 2.2945, uncertainty: 30 }),
       message("n3", "nh", "09:05", "Et le déjeuner est ici, à dix minutes à pied."),
       located("n4", "nh", "09:05", { latitude: 48.85341, longitude: 2.3488, uncertainty: null }),
@@ -719,6 +728,14 @@ export function createDemoBackend(): Backend {
 
   // `?refus-signalement` : seul le premier signalement est refusé.
   let reportRefused = false;
+  // Historique des modifications (#965) : les versions de chaque message modifié, la plus
+  // récente d'abord. Un vrai serveur les garde ; la démo retient celles faites ici.
+  const demoVersions: Record<string, MessageVersion[]> = {
+    $n1: [
+      { eventId: "$n1-v1", ts: todayAt("09:04"), body: "Je suis arrivée au séminaire, je vous attends à l’entrée.", original: false },
+      { eventId: "$n1", ts: todayAt("09:02"), body: "Je suis arrivée au séminaire.", original: true },
+    ],
+  };
   // « Ouvrir Alpaga à l’ouverture de session » : décochée au départ, comme dans l’app.
   let autostart = false;
 
@@ -1028,6 +1045,13 @@ export function createDemoBackend(): Backend {
     editMessage: async (roomId, threadRoot, eventId, body, mentions) => {
       const target = findMessage(roomId, eventId);
       if (!target) throw new Error("message introuvable");
+      const versions = (demoVersions[eventId] ??= [{ eventId, ts: target.ts, body: target.body, original: true }]);
+      versions.unshift({
+        eventId: `${eventId}-v${versions.length}`,
+        ts: Date.now(),
+        body: mentions ? mentions.plain : body,
+        original: false,
+      });
       Object.assign(target, {
         body: mentions ? mentions.plain : body,
         html: mentions ? mentionHtml(body) : null,
@@ -1073,6 +1097,12 @@ export function createDemoBackend(): Backend {
         reportRefused = true;
         throw new Error("Tchap ne répond pas.");
       }
+    },
+    messageVersions: async (roomId, eventId) => {
+      const target = findMessage(roomId, eventId);
+      if (!target) throw new Error("message introuvable");
+      if (VERSIONS_REFUSED) throw new Error("Tchap ne répond pas.");
+      return demoVersions[eventId] ?? [{ eventId, ts: target.ts, body: target.body, original: true }];
     },
     // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
     forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
