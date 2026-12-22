@@ -43,7 +43,8 @@ export const startupProbe = () => invoke<boolean>("startup_probe");
 export const startupProbeDone = (channels: number, messages: number) =>
   invoke<void>("startup_probe_done", { channels, messages });
 
-// Mise à jour de l’app de bureau (#10) : hors du moteur commun, la démo n’en a pas.
+// Mise à jour de l’app de bureau (#10) : dans le contrat `Backend` (#913), et gardée ici pour la
+// démo lancée dans l’app (voir `store.ts`).
 export const updateCheck = () => invoke<AvailableUpdate | null>("update_check");
 /** Mac et Linux : Alpaga redémarre et la promesse ne se résout jamais. Windows : l’installateur le ferme. */
 export const updateInstall = () => invoke<void>("update_install");
@@ -166,6 +167,10 @@ export function createTauriBackend(): Backend {
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
     autostartEnabled,
     setAutostart,
+    updateCheck,
+    updateInstall,
+    onUpdateProgress,
+    updateMode,
     notifyKeywords: () => invoke<string[]>("notify_keywords"),
     addNotifyKeyword: (keyword) => invoke<string[]>("add_notify_keyword", { keyword }),
     removeNotifyKeyword: (keyword) => invoke<string[]>("remove_notify_keyword", { keyword }),

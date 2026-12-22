@@ -894,9 +894,16 @@ export function setLinkPreviews(linkPreviews: boolean) {
 export const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 let updateTimer: number | undefined;
 
-/** Bureau seulement (App.tsx). Dans un navigateur, la démo ne cherche rien. */
+/**
+ * Comme l’ouverture de session (#895) : la mise à jour est celle de l’ordinateur. La démo lancée
+ * dans l’app cherche donc la vraie ; dans un navigateur, la démo en simule une (#913).
+ */
+const updater = (): Pick<Backend, "updateCheck" | "updateInstall" | "onUpdateProgress" | "updateMode"> =>
+  isTauri() && backend.mode === "demo" ? { updateCheck, updateInstall, onUpdateProgress, updateMode } : backend;
+
+/** Bureau seulement (App.tsx). Dans un navigateur, la démo ne propose rien, sauf avec `?mise-a-jour`. */
 export function startUpdateChecks() {
-  if (!isTauri() || updateTimer !== undefined) return;
+  if (updateTimer !== undefined) return;
   void loadUpdateMode();
   void checkForUpdate();
   updateTimer = window.setInterval(() => void checkForUpdate(), UPDATE_INTERVAL);
@@ -909,7 +916,7 @@ export function startUpdateChecks() {
  */
 export async function loadUpdateMode() {
   try {
-    setState({ updateMode: await updateMode() });
+    setState({ updateMode: await updater().updateMode() });
   } catch {
     // Le bouton « Rechercher une mise à jour » reste, comme avant.
   }
@@ -923,7 +930,7 @@ export async function checkForUpdate(asked = false) {
   if (state.update.kind === "installing" || state.update.kind === "checking") return;
   if (asked) setState({ update: { kind: "checking" } });
   try {
-    const found = await updateCheck();
+    const found = await updater().updateCheck();
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
     setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
@@ -952,13 +959,13 @@ export async function installUpdate() {
   setState({ update: { kind: "installing", version, percent: null } });
   flushDrafts();
   await draftWrites;
-  const stop = await onUpdateProgress(({ downloaded, total }) => {
+  const stop = await updater().onUpdateProgress(({ downloaded, total }) => {
     if (state.update.kind !== "installing") return;
     const percent = total ? Math.min(100, Math.floor((downloaded * 100) / total)) : null;
     setState({ update: { ...state.update, percent } });
   });
   try {
-    await updateInstall();
+    await updater().updateInstall();
   } catch (e) {
     setState({ update: { kind: "failed", message: errorText(e), version } });
   } finally {

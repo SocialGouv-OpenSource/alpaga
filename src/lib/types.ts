@@ -777,6 +777,14 @@ export interface Backend {
   autostartEnabled(): Promise<boolean>;
   /** Déclare Alpaga au système, ou l’en retire. Rejetée quand le système refuse. */
   setAutostart(enabled: boolean): Promise<void>;
+  /** Mise à jour de l’app de bureau (#10) : une version plus récente, ou null. Dans le contrat depuis #913. */
+  updateCheck(): Promise<AvailableUpdate | null>;
+  /** L’installe. Mac et Linux : Alpaga redémarre et la promesse ne se résout jamais. Windows : l’installateur le ferme. */
+  updateInstall(): Promise<void>;
+  /** Suit l’avancée du téléchargement de la mise à jour ; rend de quoi arrêter de la suivre. */
+  onUpdateProgress(handler: (progress: UpdateProgress) => void): Promise<() => void>;
+  /** Cette installation se met-elle à jour seule (#918) ? Pas le paquet `.deb`, ni en développement. */
+  updateMode(): Promise<UpdateMode>;
   /**
    * Mots-clés de notification du compte (#785), par ordre alphabétique : des règles du compte,
    * les mêmes que dans Tchap. Ajouter et retirer rendent la liste à jour.
