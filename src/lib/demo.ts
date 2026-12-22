@@ -167,6 +167,12 @@ const AUTOSTART_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-ouverture-session");
 
 /**
+ * `?son-disparu` dans l'adresse (essais) : le fichier d'un son choisi disparaît de l'ordinateur.
+ * Comme le moteur, la démo l'oublie au moment de le lire, et revient au son d'Alpaga (#1027).
+ */
+const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(location.search).has("son-disparu");
+
+/**
  * `?marque-non-lu` dans l'adresse (essais, maquettes) : la conversation avec Karim Benali est
  * marquée non lue à la main, sans message à lire, pour voir son point (#491).
  */
@@ -1496,7 +1502,13 @@ export function createDemoBackend(): Backend {
       notificationPrefs = { ...prefs, volume, customSound: notificationPrefs.customSound, ownSound: true };
     },
     notificationSound: async () => {
-      if (!customSound) throw new Error("aucun son choisi");
+      // Les mêmes messages que le moteur (`custom_sound`, notifications.rs).
+      if (!customSound) throw new Error("Aucun son choisi\u00a0: les notifications jouent le son d’Alpaga.");
+      if (SOUND_GONE) {
+        customSound = null;
+        notificationPrefs = { ...notificationPrefs, customSound: null };
+        throw new Error("Le son choisi n’est plus là\u00a0: Alpaga joue le sien.");
+      }
       return customSound.slice(0);
     },
     setNotificationSound: async (bytes, sound) => {

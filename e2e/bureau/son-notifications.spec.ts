@@ -215,3 +215,20 @@ test("son coupé : ses réglages sont inactifs", async ({ page, depart }) => {
   await expect(son.getByRole("button", { name: "Choisir un son…" })).toBeDisabled();
   await expect(son.getByRole("button", { name: "Revenir au son d’Alpaga" })).toBeDisabled();
 });
+
+test("un son choisi dont le fichier a disparu : « Écouter » le dit, et la fenêtre revient au son d'Alpaga", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}son-disparu`);
+  const { son } = await ouvrirNotifications(page);
+  await choisir(son, "cloche.wav", "audio/wav", { wav: true });
+  await expect(son.getByText("cloche.wav")).toBeVisible();
+  await son.getByRole("button", { name: "Écouter" }).click();
+  await expect(son.getByRole("alert")).toHaveText(
+    "Le son ne se joue pas\u00a0: Le son choisi n’est plus là\u00a0: Alpaga joue le sien.",
+  );
+  // La fenêtre montre le son qui sera joué, sans attendre d'être rouverte.
+  await expect(son.getByText("le son d’Alpaga")).toBeVisible();
+  await expect(son.getByRole("button", { name: "Revenir au son d’Alpaga" })).toHaveCount(0);
+});

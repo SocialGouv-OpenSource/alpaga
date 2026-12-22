@@ -1012,7 +1012,7 @@ export function InviteDialog() {
                     <div className="browse-info ellipsis">
                       {personInfo(p, "Pas encore de compte Tchap : l’invitation partira par e-mail")}
                     </div>
-                    {state && state !== "busy" && state !== "done" && <div className="row-error">{state}</div>}
+                    {state && state !== "busy" && state !== "done" && <div className="row-error" role="alert">{state}</div>}
                   </div>
                   {member ? (
                     <span className="msg-time">{member.invited ? "Déjà invité" : "Déjà membre"}</span>
@@ -1142,7 +1142,7 @@ export function RoomSettingsDialog() {
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -1525,7 +1525,14 @@ function SoundSettings({
   };
   const listen = () => {
     setProblem(null);
-    previewNotificationSound(prefs).catch((e) => setProblem(`Le son ne se joue pas\u00a0: ${errorText(e)}`));
+    previewNotificationSound(prefs).catch((e) => {
+      setProblem(`Le son ne se joue pas\u00a0: ${errorText(e)}`);
+      // Le moteur a pu oublier un son choisi dont le fichier a disparu : la fenêtre montre
+      // alors le son qui sera joué, au lieu de l’ancien nom.
+      loadNotificationPrefs().then(replace, (r) =>
+        console.warn("réglages des notifications non relus\u00a0:", errorText(r)),
+      );
+    });
   };
   return (
     <div
@@ -2163,8 +2170,8 @@ export function AccountDialog() {
               }
             }}
           />
-          {error && <p className="row-error">{error}</p>}
-          {loadError && <p className="row-error">{loadError}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
+          {loadError && <p className="row-error" role="alert">{loadError}</p>}
           {!account && !loadError && <p className="field-hint">Chargement…</p>}
 
           {account && (
@@ -2970,7 +2977,7 @@ export function SectionNameDialog() {
               {channelName(channel)} y sera rangé.
             </p>
           )}
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -3010,7 +3017,7 @@ export function DeleteSectionDialog() {
             Ses canaux retournent dans Canaux, et ses messages directs dans Messages directs. La section disparaît
             aussi de Tchap web.
           </p>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -3885,7 +3892,7 @@ export function VisioDialog() {
               onChange={(e) => setInput(e.target.value)}
             />
             {input.trim() && !url ? (
-              <p className="row-error">Ce n’est pas un lien de salle Visio (visio.numerique.gouv.fr/abc-defg-hij).</p>
+              <p className="row-error" role="alert">Ce n’est pas un lien de salle Visio (visio.numerique.gouv.fr/abc-defg-hij).</p>
             ) : (
               <p className="field-hint">
                 Pas encore de salle ?{" "}
@@ -3896,7 +3903,7 @@ export function VisioDialog() {
               </p>
             )}
           </div>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -3969,7 +3976,7 @@ export function BookmarkDialog() {
               onChange={(e) => setLink(e.target.value)}
             />
             {link.trim() && !url ? (
-              <p className="row-error">Ce n’est pas une adresse web.</p>
+              <p className="row-error" role="alert">Ce n’est pas une adresse web.</p>
             ) : service ? (
               <p className="field-hint bookmark-hint">
                 <ServiceMark service={service} size={16} />
@@ -4004,7 +4011,7 @@ export function BookmarkDialog() {
               onChange={(e) => setTitle(e.target.value)}
             />
           </div>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler

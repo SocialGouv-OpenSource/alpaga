@@ -147,39 +147,44 @@ pub fn remove(dir: &Path) -> Result<()> {
     }
 }
 
-/// GNOME : « Ne pas déranger » coupe les bannières et leurs sons sans les
-/// fermer. Hors de GNOME, ou réglage illisible (avec une trace) : non.
+/// Le bureau coupe les bannières par un réglage : GNOME, « Ne pas déranger »
+/// (`show-banners`), qui ne ferme pas la bannière ; Cinnamon, notifications
+/// coupées pour toutes les apps (`display-notifications`), qui la ferme, mais
+/// trop tard pour [`DROPPED_WITHIN`] quand il est saturé. Hors de ces bureaux,
+/// ou réglage illisible (avec une trace) : non.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn gnome_banners_off() -> bool {
+pub fn desktop_silences_banners() -> bool {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    if !is_gnome(&desktop) {
-        return false;
-    }
-    let read = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.notifications", "show-banners"])
-        .output();
+    let Some((schema, key)) = silencing_setting(&desktop) else { return false };
+    let read = std::process::Command::new("gsettings").args(["get", schema, key]).output();
     match read {
         Ok(out) if out.status.success() => banners_off(&String::from_utf8_lossy(&out.stdout)),
         Ok(out) => {
-            tracing::warn!(
-                "réglage des bannières de GNOME illisible : {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
+            tracing::warn!("réglage {schema} {key} illisible : {}", String::from_utf8_lossy(&out.stderr).trim());
             false
         }
         Err(e) => {
-            tracing::warn!("réglage des bannières de GNOME illisible (gsettings) : {e}");
+            tracing::warn!("réglage {schema} {key} illisible (gsettings) : {e}");
             false
         }
     }
 }
 
-/// `XDG_CURRENT_DESKTOP` dit GNOME (« GNOME », « ubuntu:GNOME »…).
-fn is_gnome(desktop: &str) -> bool {
-    desktop.split(':').any(|part| part.eq_ignore_ascii_case("GNOME"))
+/// Le réglage qui coupe les bannières sur ce bureau, d'après `XDG_CURRENT_DESKTOP`
+/// (« GNOME », « ubuntu:GNOME », « X-Cinnamon »…).
+fn silencing_setting(desktop: &str) -> Option<(&'static str, &'static str)> {
+    let is = |name: &str| desktop.split(':').any(|part| part.eq_ignore_ascii_case(name));
+    if is("GNOME") {
+        Some(("org.gnome.desktop.notifications", "show-banners"))
+    } else if is("X-Cinnamon") || is("Cinnamon") {
+        Some(("org.cinnamon.desktop.notifications", "display-notifications"))
+    } else {
+        None
+    }
 }
 
-/// La valeur de `show-banners` dit les bannières coupées.
+/// La valeur du réglage (`show-banners`, `display-notifications`) dit les
+/// bannières coupées.
 fn banners_off(value: &str) -> bool {
     value.trim() == "false"
 }
@@ -272,12 +277,23 @@ mod tests {
     }
 
     #[test]
-    fn les_bannieres_de_gnome_coupees() {
-        for desktop in ["GNOME", "ubuntu:GNOME", "pop:GNOME", "gnome"] {
-            assert!(is_gnome(desktop), "{desktop}");
-        }
-        for desktop in ["", "X-Cinnamon", "KDE", "XFCE", "GNOME-Flashback-x"] {
-            assert!(!is_gnome(desktop), "{desktop}");
+    fn les_bannieres_coupees_par_le_bureau() {
+        const GNOME: (&str, &str) = ("org.gnome.desktop.notifications", "show-banners");
+        const CINNAMON: (&str, &str) = ("org.cinnamon.desktop.notifications", "display-notifications");
+        for (desktop, setting) in [
+            ("GNOME", Some(GNOME)),
+            ("ubuntu:GNOME", Some(GNOME)),
+            ("pop:GNOME", Some(GNOME)),
+            ("gnome", Some(GNOME)),
+            ("X-Cinnamon", Some(CINNAMON)),
+            ("Cinnamon", Some(CINNAMON)),
+            ("", None),
+            ("KDE", None),
+            ("XFCE", None),
+            ("GNOME-Flashback-x", None),
+            ("X-Cinnamon-x", None),
+        ] {
+            assert_eq!(silencing_setting(desktop), setting, "{desktop:?}");
         }
         assert!(banners_off("false\n"));
         assert!(!banners_off("true\n"));

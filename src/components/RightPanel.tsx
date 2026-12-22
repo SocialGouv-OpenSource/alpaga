@@ -666,7 +666,7 @@ function MemberRow({
           {confirm === "remove" && team && !m.invited && (
             <p className="member-note">La personne reste dans les canaux de l’équipe qu’elle a déjà rejoints.</p>
           )}
-          {error && <div className="row-error">{error}</div>}
+          {error && <div className="row-error" role="alert">{error}</div>}
         </div>
       )}
     </div>
