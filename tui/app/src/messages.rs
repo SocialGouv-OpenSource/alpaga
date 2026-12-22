@@ -236,6 +236,7 @@ mod tests {
                     state: "ready",
                 }),
                 poll: None,
+                location: None,
             }],
             at_start: true,
             read_marker: Some("id1".into()),

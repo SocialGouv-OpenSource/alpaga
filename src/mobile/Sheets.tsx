@@ -3,6 +3,7 @@
 
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  IconAlert,
   IconAt,
   IconBell,
   IconBellOff,
@@ -35,7 +36,9 @@ import { errorText, plural, quotePreview } from "../lib/format";
 import {
   askDelete,
   askForward,
+  askReport,
   canForward,
+  canReport,
   canCreateChannels,
   canDelete,
   canEdit,
@@ -242,6 +245,10 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           label={saved ? "Retirer des enregistrés" : "Enregistrer"}
           onClick={() => toggleSaved(sheet.roomId, threadRoot, m)}
         />
+      )}
+      {/* Signaler à la modération de Tchap (#825), comme sur ordinateur (#784). */}
+      {canReport(m) && (
+        <Action icon={<IconAlert size={20} />} label="Signaler…" onClick={() => askReport(sheet.roomId, m)} />
       )}
       {deletable && (
         <Action
