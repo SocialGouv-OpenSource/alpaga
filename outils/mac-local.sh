@@ -92,6 +92,10 @@ ENV
 # Le LaunchDaemon d'un runner, à root, qui porte aussi les variables des hooks. Il lance
 # Runner.Listener en direct : run.sh recopie run-helper.sh dans le dossier du runner à chaque
 # démarrage, et ce dossier est à root. launchd relance le runner s'il s'arrête (KeepAlive).
+# ProcessType Standard, et non Background : « Background » cantonne le job aux cœurs économes, à la
+# priorité 4, et un job ne peut pas en sortir. Mesuré le 23/12 : le binaire x86_64 a pris 1 h 04,
+# contre moins de 30 min chez GitHub, et un même calcul était 6 à 37 fois plus lent. Nice 5 suffit
+# à laisser passer d'abord ce que fait l'utilisateur.
 lancer() {
   local n=$1 ici="$DOSSIER/runner-$1"
   sudo launchctl bootout system "$PLIST.$n.plist" 2>/dev/null || true
@@ -112,7 +116,7 @@ lancer() {
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>ProcessType</key><string>Background</string>
+  <key>ProcessType</key><string>Standard</string>
   <key>Nice</key><integer>5</integer>
   <key>StandardOutPath</key><string>$ici/runner.log</string>
   <key>StandardErrorPath</key><string>$ici/runner.log</string>
@@ -334,6 +338,10 @@ etat() {
 # rien si tout va bien. Utilisé par relancer (qui ne lève la pause que si c'est vide) et etat.
 verifier() {
   local f p n ici attendus en_ligne
+  for p in "$PLIST".*.plist; do
+    [ -e "$p" ] && grep -A1 "<key>ProcessType</key>" "$p" | grep -q "<string>Background</string>" &&
+      echo "$(basename "$p" .plist) : jobs cantonnés aux cœurs économes (ProcessType Background)"
+  done
   for f in "$GARDE" "$FIN"; do
     case "$f" in *.sh) ;; *) echo "$f : le runner refuse un hook qui ne finit pas par .sh" ;; esac
     [ -x "$f" ] || { echo "$f absent ou non exécutable"; continue; }
@@ -370,6 +378,7 @@ verifier() {
 # tout va bien ; sinon elle reste, avec la raison.
 relancer() {
   sudo -v
+  if pgrep -u "$COMPTE" -f Runner.Worker >/dev/null; then echo "→ Un job tourne sur ce Mac : il est interrompu, à relancer chez GitHub."; fi
   cd /
   touch "$SIGNAL_DOSSIER/pause"
   poser_garde
