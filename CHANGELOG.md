@@ -13,6 +13,15 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.14 — 22 décembre 2026
+
+- **Linux.** Alpaga ne gèle plus pendant la saisie sur les ordinateurs à carte graphique NVIDIA. La fenêtre se figeait après quelques phrases tapées, jusqu’au redémarrage de l’app.
+- **Mots-clés.** Dans « Notifications », la liste « Mots-clés » permet de suivre un mot (un projet, une astreinte) : un message qui le contient vous prévient comme une mention, dans Alpaga et dans Tchap.
+- **Sons et vidéos.** Les messages vocaux et les vidéos s’écoutent et se regardent dans la conversation, avec « Écouter » ou « Regarder ».
+- **Blocs de code.** Un bouton « Copier » sur chaque bloc de code.
+- **Démarrage.** Au lancement, Alpaga affiche la liste et le canal ouvert avant de compléter son index de recherche.
+- **Non lu.** Un canal marqué comme non lu le reste quand on passe aussitôt à un autre canal.
+
 ## 0.4.13 — 22 décembre 2026
 
 - **Commandes « / ».** Tapez « / » dans la zone de saisie : Alpaga propose ses commandes, comme Mattermost. Une commande inconnue ou impossible ne part pas : la raison s’affiche, et votre texte reste.
