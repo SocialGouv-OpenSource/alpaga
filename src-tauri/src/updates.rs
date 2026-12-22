@@ -147,6 +147,8 @@ mod desktop {
             .clone()
             .context("aucune mise à jour en attente")?;
         update.timeout = Some(DOWNLOAD_TIMEOUT);
+        // Sous Windows, l'installateur arrête l'app sans sortie normale (#777).
+        crate::window_state::save(app);
         let handle = app.clone();
         let mut downloaded = 0u64;
         let mut shown = None;
