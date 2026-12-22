@@ -57,7 +57,8 @@
 }
 /* Repère « Nouveaux messages » (#358) : une ligne rouge, comme les pastilles des mentions,
    avant le premier message arrivé depuis la dernière lecture. 4,7:1 en clair, 7,6:1 en
-   sombre. Le salon qui s'ouvre dessus la laisse un peu sous le haut de la zone. */
+   sombre. Le salon qui s'ouvre dessus la laisse un peu sous le haut de la zone : sous le
+   jour collé (#954), qui réserve déjà 40 px. */
 .new-line {
   display: flex;
   align-items: center;
@@ -66,7 +67,7 @@
   color: var(--danger-text);
   font-size: 12px;
   font-weight: 700;
-  scroll-margin-top: 24px;
+  scroll-margin-top: 12px;
 }
 .new-line::before {
   content: "";
@@ -95,6 +96,21 @@
   font-size: 12px;
   font-weight: 600;
 }
+/* Le jour reste collé en haut de la liste le temps de ses messages, comme dans
+   Mattermost (#954) : en remontant, on sait de quel jour on lit. Chaque jour est un bloc
+   (.day-group), le suivant pousse le précédent. Fond plein : les messages passent dessous. */
+.day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+}
+/* Ce qui prend le focus, ou s'ouvre sur un message, s'arrête sous le jour collé, pas
+   dessous (WCAG 2.4.11). */
+.scroller,
+.rhs-list {
+  scroll-padding-top: 40px;
+}
 .day::before,
 .day::after {
   content: "";
@@ -104,6 +120,17 @@
 }
 .day span:first-letter {
   text-transform: uppercase;
+}
+/* Aller à une date (#968) : un clic sur le jour ; son texte se surligne au survol. */
+.day-jump span {
+  margin: -2px -6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.day-jump:hover span {
+  background: var(--hover);
+  color: var(--text);
 }
 .msg {
   position: relative;
@@ -182,6 +209,17 @@
 .msg-time {
   font-size: 12px;
   color: var(--muted);
+}
+/* « (modifié) » ouvre l’historique (#965) : un bouton qui garde l’allure de l’heure. */
+.msg-edited {
+  border: none;
+  background: none;
+  padding: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.msg-edited:hover {
+  text-decoration: underline;
 }
 .msg-flag {
   display: inline-flex;
@@ -267,6 +305,8 @@
 }
 .acts {
   position: absolute;
+  /* Au-dessus du jour collé (#954), qu'elle déborde quand le message est juste dessous. */
+  z-index: 2;
   top: -12px;
   right: 20px;
   display: flex;
@@ -481,6 +521,60 @@
   padding: 0;
   border: none;
   background: none;
+}
+/* Coloration du code (#969) : les classes de highlight.js, avec nos couleurs. Sur le fond
+   des blocs (--code), chacune fait au moins 4,5:1 : de 5,2 à 6,2 en clair, de 5,2 à 8,7 en
+   sombre. Le sens ne tient jamais à la couleur seule : c'est le code qui se lit. */
+.md-code {
+  --code-keyword: #8a2fb8;
+  --code-string: #1a6e36;
+  --code-number: #9a4a00;
+  --code-comment: #5f6672;
+  --code-title: #0b5cad;
+  --code-attr: #0a6c74;
+  --code-deletion: #b3261e;
+  --code-meta: #6a5a00;
+}
+:root[data-theme="dark"] .md-code {
+  --code-keyword: #d2a8ff;
+  --code-string: #8ddb8c;
+  --code-number: #f0a968;
+  --code-comment: #939cac;
+  --code-title: #79c0ff;
+  --code-attr: #6fd3dc;
+  --code-deletion: #ff9d94;
+  --code-meta: #d8c36a;
+}
+.md-code :is(.hljs-keyword, .hljs-built_in, .hljs-type, .hljs-literal, .hljs-selector-tag, .hljs-name) {
+  color: var(--code-keyword);
+}
+.md-code :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-char) {
+  color: var(--code-string);
+}
+.md-code :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-link) {
+  color: var(--code-number);
+}
+.md-code :is(.hljs-comment, .hljs-quote) {
+  color: var(--code-comment);
+  font-style: italic;
+}
+.md-code :is(.hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class) {
+  color: var(--code-title);
+}
+.md-code :is(.hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable, .hljs-property, .hljs-params) {
+  color: var(--code-attr);
+}
+.md-code .hljs-deletion {
+  color: var(--code-deletion);
+}
+.md-code :is(.hljs-meta, .hljs-doctag, .hljs-subst, .hljs-tag, .hljs-punctuation, .hljs-operator) {
+  color: var(--code-meta);
+}
+.md-code .hljs-emphasis {
+  font-style: italic;
+}
+.md-code .hljs-strong {
+  font-weight: 700;
 }
 /* Bloc de code (#788) : sa langue et « Copier », en haut à droite, au survol et au focus,
    sur un fond qui cache le code dessous. Au doigt, sans survol : au-dessus du bloc, toujours. */

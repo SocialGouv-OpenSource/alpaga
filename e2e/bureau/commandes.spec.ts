@@ -14,7 +14,7 @@ test("« / » ouvre la liste des commandes, filtrée par la frappe ; Entrée en 
   await ouvrirDemo(page, depart);
   await saisie(page).focus();
   await page.keyboard.type("/");
-  await expect(liste(page).getByRole("option")).toHaveCount(10);
+  await expect(liste(page).getByRole("option")).toHaveCount(11);
   await page.keyboard.type("m");
   await expect(liste(page).getByRole("option")).toHaveText([/^\/me action/, /^\/msg @personne/, /^\/mute/]);
   await expect(liste(page).getByRole("option").first()).toHaveAttribute("aria-selected", "true");

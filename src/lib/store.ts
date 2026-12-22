@@ -5,11 +5,21 @@ import { takeCameraPhotos } from "../mobile/camera";
 import { IS_MOBILE } from "../mobile/platform";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
-import { parseCommand, SHRUG, unknownCommand } from "./commands";
+import { parseCommand, parseDay, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
+import {
+  checkPlayable,
+  forgetChosenSound,
+  MAX_SOUND_BYTES,
+  playBlob,
+  playCue,
+  soundBlob,
+  soundName,
+  stopSound,
+} from "./notifySound";
 import {
   isExternalUser,
   isPermalinkTo,
@@ -29,6 +39,7 @@ import {
   startupProbeDone,
   updateCheck,
   updateInstall,
+  updateMode,
 } from "./tauri";
 import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploads";
 import type {
@@ -42,6 +53,7 @@ import type {
   MemberRole,
   Members,
   Message,
+  MessageVersion,
   NewChannel,
   NewPoll,
   NotificationPrefs,
@@ -62,11 +74,13 @@ import type {
   Section,
   SendOutcome,
   SessionState,
+  SoundCue,
   SyncResuming,
   Team,
   ThreadInfo,
   TimelineFocus,
   TimelineUpdate,
+  UpdateMode,
   VerificationUpdate,
 } from "./types";
 import { trimTimelines, visitedFirst } from "./timelines";
@@ -156,6 +170,8 @@ export type Modal =
   | "forward-message"
   /** Signaler le message `reporting` à la modération (#784) : motif et confirmation. */
   | "report-message"
+  /** Les versions du message `versionsOf` (#965), ouvertes par « (modifié) ». */
+  | "message-versions"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
   /** Ignorer la personne `ignoring` : confirmation (#783). */
@@ -168,6 +184,8 @@ export type Modal =
   | "about"
   /** « Me le rappeler » (#661) : l’heure du rappel du message `remindTarget`. */
   | "remind"
+  /** Aller à une date (#968) : le jour, dans le canal `modalRoom`. */
+  | "go-to-date"
   /** « Ne pas déranger » (#645) : la durée. */
   | "do-not-disturb"
   /** Image en grand : l’image du message `viewing`. */
@@ -229,6 +247,13 @@ export interface Reporting {
   body: string;
   /** Canal chiffré : la modération ne peut pas lire le message, seulement le motif. */
   encrypted: boolean;
+}
+
+/** Le message de la fenêtre « Historique des modifications » (#965). */
+export interface VersionsOf {
+  roomId: string;
+  eventId: string;
+  senderName: string;
 }
 
 export interface Deleting {
@@ -321,6 +346,7 @@ export interface State {
   ignoring: { userId: string; name: string } | null;
   forwarding: Forwarding | null;
   reporting: Reporting | null;
+  versionsOf: VersionsOf | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
@@ -406,6 +432,8 @@ export interface State {
    * pleine largeur, ou une colonne centrée aux lignes plus courtes. Bureau seulement.
    */
   centered: boolean;
+  /** « Noms en couleur » (#1008), comme dans Element : le nom de l'auteur à la teinte de son avatar. */
+  nameColors: boolean;
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
   sectionSort: Record<string, SectionSort>;
   /**
@@ -429,6 +457,8 @@ export interface State {
   update: UpdateStatus;
   /** Version dont l’avis a été fermé (« Plus tard ») : il revient au prochain lancement. */
   updateDismissed: string | null;
+  /** Cette installation se met-elle à jour seule (#918) ? « À propos » le dit quand ce n’est pas le cas. */
+  updateMode: UpdateMode;
 }
 
 /** Où en est la mise à jour de l’app de bureau (#10). */
@@ -456,6 +486,7 @@ const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const COMPACT_KEY = "alpaga.densiteCompacte";
 const CENTERED_KEY = "alpaga.conversationCentree";
+const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
 
@@ -607,6 +638,7 @@ let state: State = {
   ignoring: null,
   forwarding: null,
   reporting: null,
+  versionsOf: null,
   viewing: null,
   downloaded: {},
   composerFiles: {},
@@ -643,6 +675,7 @@ let state: State = {
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
   centered: !IS_MOBILE && load<boolean>(CENTERED_KEY, false) === true,
+  nameColors: load<boolean>(NAME_COLORS_KEY, false) === true,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadHeld: {},
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
@@ -651,6 +684,7 @@ let state: State = {
   threadsRead: {},
   update: { kind: "idle" },
   updateDismissed: null,
+  updateMode: "auto",
 };
 
 const listeners = new Set<() => void>();
@@ -890,6 +924,12 @@ export function setCentered(centered: boolean) {
   persist(CENTERED_KEY, centered);
 }
 
+/** « Noms en couleur » (#1008), sur cet appareil. */
+export function setNameColors(nameColors: boolean) {
+  setState({ nameColors });
+  persist(NAME_COLORS_KEY, nameColors);
+}
+
 /** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */
 export function setLinkPreviews(linkPreviews: boolean) {
   setState(linkPreviews ? { linkPreviews } : { linkPreviews, composerPreviews: {} });
@@ -906,14 +946,28 @@ let updateTimer: number | undefined;
  * Comme l’ouverture de session (#895) : la mise à jour est celle de l’ordinateur. La démo lancée
  * dans l’app cherche donc la vraie ; dans un navigateur, la démo en simule une (#913).
  */
-const updater = (): Pick<Backend, "updateCheck" | "updateInstall" | "onUpdateProgress"> =>
-  isTauri() && backend.mode === "demo" ? { updateCheck, updateInstall, onUpdateProgress } : backend;
+const updater = (): Pick<Backend, "updateCheck" | "updateInstall" | "onUpdateProgress" | "updateMode"> =>
+  isTauri() && backend.mode === "demo" ? { updateCheck, updateInstall, onUpdateProgress, updateMode } : backend;
 
 /** Bureau seulement (App.tsx). Dans un navigateur, la démo ne propose rien, sauf avec `?mise-a-jour`. */
 export function startUpdateChecks() {
   if (updateTimer !== undefined) return;
+  void loadUpdateMode();
   void checkForUpdate();
   updateTimer = window.setInterval(() => void checkForUpdate(), UPDATE_INTERVAL);
+}
+
+/**
+ * Le paquet `.deb` et une compilation de développement ne cherchent rien (#918) : le moteur
+ * répond alors « rien trouvé » à chaque recherche, et « À propos » ne doit pas en conclure
+ * qu’Alpaga est à jour. Sans réponse du moteur, l’app reste dite « à jour seule ».
+ */
+export async function loadUpdateMode() {
+  try {
+    setState({ updateMode: await updater().updateMode() });
+  } catch {
+    // Le bouton « Rechercher une mise à jour » reste, comme avant.
+  }
 }
 
 /**
@@ -1162,6 +1216,7 @@ function emptyAccount(): Partial<State> {
     ignoring: null,
     forwarding: null,
     reporting: null,
+    versionsOf: null,
     viewing: null,
     downloaded: {},
     composerFiles: {},
@@ -1422,6 +1477,7 @@ async function bind() {
     searchIndex: (searchIndex) => setState({ searchIndex }),
     reminders: (reminders) => setState({ reminders }),
     reminderDue: onReminderDue,
+    notificationSound: onNotificationSound,
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
@@ -2355,6 +2411,19 @@ async function runCommand(
     }
     case "visio":
       return startVisio(roomId, threadRoot);
+    case "date": {
+      if (threadRoot || !channel) return "/date va à un jour d’un canal : tapez-la dans le canal, pas dans un fil.";
+      if (!arg) {
+        openModal("go-to-date", roomId);
+        return null;
+      }
+      const day = parseDay(arg, Date.now());
+      if (day === null) return `Date incomprise : « ${arg} ». Écrivez par exemple « /date hier » ou « /date 14/12/2026 ».`;
+      const failure = await goToDate(roomId, day);
+      // La commande a été comprise : elle ne revient pas dans la zone de saisie.
+      if (failure) notify(failure);
+      return null;
+    }
     case "dnd": {
       const quiet = !!state.doNotDisturb;
       await (quiet ? stopDoNotDisturb() : startDoNotDisturb(null));
@@ -2807,6 +2876,23 @@ export function askReport(roomId: string, m: Message) {
   setState({ reporting, modal: "report-message", modalRoom: roomId });
 }
 
+/** Un message modifié, déjà sur le serveur : ses versions peuvent se relire (#965). */
+export const canSeeVersions = (m: Message) => m.edited && !!m.eventId && !m.sendState;
+
+/** « (modifié) » : ouvre l’historique des modifications du message. */
+export function askVersions(roomId: string, m: Message) {
+  if (!m.eventId) return;
+  setState({
+    versionsOf: { roomId, eventId: m.eventId, senderName: m.senderName },
+    modal: "message-versions",
+    modalRoom: roomId,
+  });
+}
+
+/** Les versions d’un message, de la plus récente à celle d’origine : lues sur le serveur à chaque ouverture. */
+export const loadMessageVersions = (roomId: string, eventId: string): Promise<MessageVersion[]> =>
+  backend.messageVersions(roomId, eventId);
+
 /** Envoie le signalement à la modération de Tchap ; rend l’erreur à afficher, ou null. */
 export async function confirmReport(reason: string): Promise<string | null> {
   const target = state.reporting;
@@ -2882,6 +2968,44 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
     }
   }
   showMessage(eventId);
+}
+
+// ---------------------------------------------------------------- aller à une date (#968)
+
+/**
+ * Ouvre le canal sur le premier message d’un jour (minuit, en ms), ou du jour suivant qui en
+ * a, comme « Aller au message » (#614). Le serveur donne le premier événement à partir de
+ * cet instant ; ce peut être une réaction ou un changement d’état, qui ne s’affiche pas :
+ * le premier message montré à partir de ce jour en tient lieu. Rend l’erreur à afficher.
+ */
+export async function goToDate(roomId: string, day: number): Promise<string | null> {
+  let eventId: string;
+  try {
+    eventId = await backend.eventAt(roomId, day);
+  } catch (e) {
+    return `Date introuvable : ${errorText(e)}`;
+  }
+  if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true);
+  const key = tlKey(roomId, null);
+  const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
+  // Le téléphone n’a pas de quoi revenir au direct : il cherche dans ce qui est chargé.
+  if (!loaded && !IS_MOBILE) {
+    try {
+      await backend.timelineFocus(roomId, eventId);
+    } catch (e) {
+      return `Date introuvable : ${errorText(e)}`;
+    }
+  }
+  // La timeline centrée arrive peu après : on l’attend jusqu’à 5 secondes.
+  for (let tries = 0; tries < 100; tries++) {
+    const first = state.timelines[key]?.items.find((m) => m.eventId && m.ts >= day);
+    if (first?.eventId) {
+      showMessage(first.eventId);
+      return null;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+  }
+  return "Aucun message affiché à partir de cette date.";
 }
 
 /** Un message très long replié (#789) se déplie quand on y mène : on y vient pour le lire. */
@@ -3302,6 +3426,53 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+
+/** Linux (#993) : le moteur vient de montrer une bannière sans son ; la page joue son son. */
+function onNotificationSound(cue: SoundCue) {
+  // Le moteur joue le son d’Alpaga : il a pu oublier un son choisi disparu, que la page
+  // garde encore en mémoire.
+  if (cue.custom === null) forgetChosenSound();
+  playCue(cue, () => backend.notificationSound()).catch((e) =>
+    console.warn("son de la bannière non joué\u00a0:", errorText(e)),
+  );
+}
+
+/** Arrête le son en cours : « Jouer un son » vient d’être décoché (#993). */
+export const stopNotificationSound = stopSound;
+
+/** Fait entendre le son réglé, depuis les réglages ; rejetée si la webview ne peut pas le lire. */
+export async function previewNotificationSound(prefs: NotificationPrefs): Promise<void> {
+  // Un clic : le son choisi est relu dans le moteur, qui dit s’il a disparu depuis.
+  forgetChosenSound();
+  const blob = await soundBlob(prefs.customSound?.type ?? null, () => backend.notificationSound());
+  await playBlob(blob, prefs.volume);
+}
+
+/**
+ * Retient un fichier de l’ordinateur comme son des bannières (#993), une fois vérifié :
+ * un son, de 2 Mo au plus, que la webview sait lire. Rend les réglages à jour ; l’erreur
+ * dit pourquoi il est refusé.
+ */
+export async function chooseNotificationSound(file: File): Promise<NotificationPrefs> {
+  if (!file.type.startsWith("audio/")) throw new Error("Ce fichier n’est pas un son.");
+  if (file.size === 0) throw new Error("Ce fichier est vide.");
+  if (file.size > MAX_SOUND_BYTES) throw new Error("Ce fichier dépasse 2\u00a0Mo\u00a0: choisissez un son plus court.");
+  await checkPlayable(file);
+  const name = soundName(file.name);
+  const prefs = await backend.setNotificationSound(await file.arrayBuffer(), { name, type: file.type });
+  forgetChosenSound();
+  announce(`Son des notifications\u00a0: ${prefs.customSound?.name ?? name}.`);
+  return prefs;
+}
+
+/** Revient au son d’Alpaga pour les bannières (#993) ; rend les réglages à jour. */
+export async function resetNotificationSound(): Promise<NotificationPrefs> {
+  const prefs = await backend.resetNotificationSound();
+  stopSound();
+  forgetChosenSound();
+  announce("Son des notifications\u00a0: le son d’Alpaga.");
+  return prefs;
+}
 
 // « Ouvrir Alpaga à l’ouverture de session » (#778, #895) : un réglage de l’ordinateur, pas du
 // compte. La démo lancée dans l’app lit et écrit donc la vraie case ; dans un navigateur, la

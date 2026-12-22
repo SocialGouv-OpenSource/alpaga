@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use url::Url;
 
 use crate::{
-    canaux::{AUTRES, Canal, Place, Salons, Tenu},
+    canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     hote::Evenement,
     messages::{Message, Timeline},
     serveurs::SERVEURS,
@@ -25,6 +25,15 @@ use crate::{
 /// Les fils où l'on participe : l'événement du moteur, et la réponse à
 /// [`Action::Fils`] sous le même nom (#930).
 pub const FILS: &str = "participated-threads";
+
+/// Les messages qui vous mentionnent : l'événement du moteur (la liste), et la
+/// réponse à [`Action::Mentions`] sous le même nom (#931).
+pub const MENTIONS: &str = "recent-mentions";
+
+/// L'événement de la TUI qui porte les réponses du moteur pour une
+/// conversation directe (#934) : personnes trouvées, conversation existante
+/// ou créée, erreur.
+pub const DIRECT: &str = "tui:direct";
 
 /// L'événement de la TUI elle-même qui porte les résultats d'une recherche.
 pub const RESULTATS: &str = "tui:recherche";
@@ -159,6 +168,75 @@ pub enum Action {
     Suite(Vec<Action>),
     /// Les fils où l'on participe (#930).
     Fils,
+    /// Les messages qui vous mentionnent (#931).
+    Mentions,
+    /// Cherche des personnes dans l'annuaire, pour une conversation directe (#934).
+    ChercherPersonnes(String),
+    /// La conversation directe avec cette personne, si elle existe.
+    TrouverDirect(String),
+    /// Le premier message à une personne : la conversation se crée avec lui.
+    DemarrerDirect {
+        user_id: String,
+        texte: String,
+    },
+}
+
+/// Une nouvelle conversation directe (#934), comme « Nouveau message » du
+/// bureau : chercher une personne, puis ouvrir la conversation qui existe, ou
+/// écrire le premier message, qui la crée.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Direct {
+    pub texte: String,
+    /// Le texte de la dernière recherche finie.
+    pub cherche: Option<String>,
+    pub personnes: Vec<Personne>,
+    pub choisi: usize,
+    /// Une demande au moteur est en cours.
+    pub en_cours: bool,
+    /// La personne choisie, sans conversation avec elle : le premier message s'écrit.
+    pub a: Option<Personne>,
+    pub message: String,
+    pub erreur: Option<String>,
+}
+
+/// Une personne de l'annuaire, comme le moteur la rend (`Person`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Personne {
+    /// Absent pour une adresse e-mail sans compte Tchap.
+    pub user_id: Option<String>,
+    pub name: String,
+    pub external: bool,
+}
+
+/// Une réponse du moteur pour [`Direct`], renvoyée par [`executer`].
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ReponseDirect {
+    texte: Option<String>,
+    personnes: Option<Vec<Personne>>,
+    user_id: Option<String>,
+    room_id: Option<String>,
+    erreur: Option<String>,
+}
+
+/// La vue « Mentions » (#931), comme le moteur la tient : les plus récentes
+/// d'abord.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListeMentions {
+    pub mentions: Vec<Resultat>,
+    pub choisi: usize,
+    /// Une première liste est arrivée.
+    pub recue: bool,
+    pub erreur: bool,
+}
+
+/// « Aller à » (Ctrl+K, #950) : le nom tapé et le canal choisi parmi ceux
+/// qu'il désigne, dans toutes les équipes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Aller {
+    pub texte: String,
+    pub choisi: usize,
 }
 
 /// La vue « Fils » : les fils où l'on participe, non lus d'abord (#930).
@@ -288,6 +366,12 @@ pub struct Appli {
     pub recherche: Option<Recherche>,
     /// La vue « Fils », ouverte par « f » depuis la liste des canaux.
     pub fils: Option<ListeFils>,
+    /// « Aller à », ouvert par Ctrl+K.
+    pub aller: Option<Aller>,
+    /// La vue « Mentions », ouverte par « m » depuis la liste des canaux.
+    pub mentions: Option<ListeMentions>,
+    /// Une nouvelle conversation directe, ouverte par « n ».
+    pub direct: Option<Direct>,
     pub quitter: bool,
 }
 
@@ -318,6 +402,9 @@ impl Appli {
             cle: Cle::default(),
             recherche: None,
             fils: None,
+            aller: None,
+            mentions: None,
+            direct: None,
             quitter: false,
         }
     }
@@ -333,6 +420,23 @@ impl Appli {
                     None
                 }
             };
+        }
+        if nom == DIRECT {
+            return self.reponse_direct(json);
+        }
+        if nom == MENTIONS {
+            if let Some(liste) = self.mentions.as_mut() {
+                match serde_json::from_str::<Vec<Resultat>>(json) {
+                    Ok(mentions) => {
+                        liste.choisi = liste.choisi.min(mentions.len().saturating_sub(1));
+                        liste.mentions = mentions;
+                        liste.erreur = false;
+                    }
+                    Err(_) => liste.erreur = true,
+                }
+                liste.recue = true;
+            }
+            return None;
         }
         if nom == FILS {
             match serde_json::from_str::<FilsRecus>(json) {
@@ -406,6 +510,9 @@ impl Appli {
                         self.tenu = None;
                         self.recherche = None;
                         self.fils = None;
+                        self.aller = None;
+                        self.mentions = None;
+                        self.direct = None;
                     }
                     self.session = session;
                 }
@@ -463,6 +570,14 @@ impl Appli {
         if matches!(self.session, Session::NeedsRecovery { .. }) || (ouverte && self.saisir_cle) {
             return self.touche_cle(cle, ctrl);
         }
+        // Ctrl+K, de partout : aller à un canal par son nom (#950).
+        if ouverte && ctrl && cle.code == KeyCode::Char('k') {
+            self.aller = Some(Aller::default());
+            return None;
+        }
+        if ouverte && self.aller.is_some() {
+            return self.touche_aller(cle, ctrl);
+        }
         // Une copie : les branches changent `self`.
         match self.session.clone() {
             Session::LoggedOut { .. } => match cle.code {
@@ -504,6 +619,8 @@ impl Appli {
             }
             Session::Ready { .. } if self.recherche.is_some() => self.touche_recherche(cle, ctrl),
             Session::Ready { .. } if self.fils.is_some() => self.touche_fils(cle),
+            Session::Ready { .. } if self.mentions.is_some() => self.touche_mentions(cle),
+            Session::Ready { .. } if self.direct.is_some() => self.touche_direct(cle, ctrl),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
@@ -514,6 +631,14 @@ impl Appli {
                 KeyCode::Char('f') => {
                     self.fils = Some(ListeFils { en_cours: true, ..Default::default() });
                     Some(Action::Fils)
+                }
+                KeyCode::Char('m') => {
+                    self.mentions = Some(ListeMentions::default());
+                    Some(Action::Mentions)
+                }
+                KeyCode::Char('n') => {
+                    self.direct = Some(Direct::default());
+                    None
                 }
                 KeyCode::Char('v') if !verified => {
                     self.verification = Some(Verification::Requested);
@@ -654,8 +779,183 @@ impl Appli {
         }
     }
 
-    /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil. La liste
-    /// passe à une équipe qui montre ce canal.
+    /// Les canaux et conversations que désigne le texte d'« Aller à », dans
+    /// toutes les équipes : ceux dont le nom commence par lui d'abord, puis les
+    /// plus récents. Sans texte, les plus récents.
+    pub fn destinations(&self) -> Vec<&Canal> {
+        let texte = self.aller.as_ref().map(|a| plier(a.texte.trim())).unwrap_or_default();
+        let mut canaux: Vec<(bool, &Canal)> = self
+            .salons
+            .channels
+            .iter()
+            .filter(|c| !c.invited)
+            .filter_map(|c| {
+                let nom = plier(&c.name);
+                let nom = nom.trim_start_matches('#').trim_start();
+                nom.contains(&texte).then_some((nom.starts_with(&texte), c))
+            })
+            .collect();
+        canaux.sort_by_key(|(debut, c)| (!debut, c.order));
+        canaux.into_iter().map(|(_, c)| c).collect()
+    }
+
+    /// « Aller à » : le nom se tape, ↑ ↓ choisissent, Entrée ouvre.
+    fn touche_aller(&mut self, cle: KeyEvent, ctrl: bool) -> Option<Action> {
+        let nombre = self.destinations().len();
+        let aller = self.aller.as_mut()?;
+        match cle.code {
+            KeyCode::Esc => {
+                self.aller = None;
+                None
+            }
+            KeyCode::Up => {
+                aller.choisi = aller.choisi.saturating_sub(1);
+                None
+            }
+            KeyCode::Down => {
+                if aller.choisi + 1 < nombre {
+                    aller.choisi += 1;
+                }
+                None
+            }
+            KeyCode::Backspace => {
+                aller.texte.pop();
+                aller.choisi = 0;
+                None
+            }
+            KeyCode::Char(c) if !ctrl => {
+                aller.texte.push(c);
+                aller.choisi = 0;
+                None
+            }
+            KeyCode::Enter => {
+                let choisi = aller.choisi;
+                let room_id = self.destinations().get(choisi)?.id.clone();
+                self.aller = None;
+                self.recherche = None;
+                self.fils = None;
+                self.mentions = None;
+                self.direct = None;
+                self.ouvrir_resultat(Resultat { room_id, ..Default::default() })
+            }
+            _ => None,
+        }
+    }
+
+    /// Une nouvelle conversation directe : le nom se tape, Entrée cherche,
+    /// puis ouvre la conversation avec la personne choisie ; sans
+    /// conversation, Entrée envoie le premier message, qui la crée.
+    fn touche_direct(&mut self, cle: KeyEvent, ctrl: bool) -> Option<Action> {
+        let direct = self.direct.as_mut()?;
+        if let Some(personne) = direct.a.clone() {
+            match cle.code {
+                KeyCode::Esc => {
+                    direct.a = None;
+                    direct.message.clear();
+                    direct.erreur = None;
+                }
+                KeyCode::Backspace => {
+                    direct.message.pop();
+                }
+                KeyCode::Char(c) if !ctrl => direct.message.push(c),
+                KeyCode::Enter if !direct.en_cours && !direct.message.trim().is_empty() => {
+                    direct.en_cours = true;
+                    direct.erreur = None;
+                    let texte = direct.message.trim().to_owned();
+                    return Some(Action::DemarrerDirect { user_id: personne.user_id?, texte });
+                }
+                _ => {}
+            }
+            return None;
+        }
+        match cle.code {
+            KeyCode::Esc => self.direct = None,
+            KeyCode::Up => direct.choisi = direct.choisi.saturating_sub(1),
+            KeyCode::Down => {
+                if direct.choisi + 1 < direct.personnes.len() {
+                    direct.choisi += 1;
+                }
+            }
+            KeyCode::Backspace => {
+                direct.texte.pop();
+            }
+            KeyCode::Char(c) if !ctrl => direct.texte.push(c),
+            KeyCode::Enter if !direct.en_cours => {
+                let texte = direct.texte.trim().to_owned();
+                direct.erreur = None;
+                if texte.chars().count() >= 2 && direct.cherche.as_deref() != Some(texte.as_str()) {
+                    direct.en_cours = true;
+                    return Some(Action::ChercherPersonnes(texte));
+                }
+                let user_id = direct.personnes.get(direct.choisi)?.user_id.clone()?;
+                direct.en_cours = true;
+                return Some(Action::TrouverDirect(user_id));
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Une réponse du moteur pour la conversation directe en cours.
+    fn reponse_direct(&mut self, json: &str) -> Option<Action> {
+        let direct = self.direct.as_mut()?;
+        let Ok(reponse) = serde_json::from_str::<ReponseDirect>(json) else {
+            tracing::warn!("réponse illisible pour la conversation directe");
+            return None;
+        };
+        direct.en_cours = false;
+        if let Some(erreur) = reponse.erreur {
+            direct.erreur = Some(erreur);
+            return None;
+        }
+        if let Some(personnes) = reponse.personnes {
+            // Une adresse e-mail sans compte Tchap ne s'ouvre pas ici.
+            direct.personnes = personnes.into_iter().filter(|p| p.user_id.is_some()).collect();
+            direct.cherche = reponse.texte;
+            direct.choisi = 0;
+            return None;
+        }
+        let user_id = reponse.user_id?;
+        match reponse.room_id {
+            Some(room_id) => {
+                self.direct = None;
+                self.ouvrir_resultat(Resultat { room_id, ..Default::default() })
+            }
+            None => {
+                direct.a = direct.personnes.iter().find(|p| p.user_id.as_deref() == Some(user_id.as_str())).cloned();
+                None
+            }
+        }
+    }
+
+    /// La vue « Mentions » : ↑ ↓ choisissent, Entrée ouvre le message dans
+    /// son canal, ou son fil.
+    fn touche_mentions(&mut self, cle: KeyEvent) -> Option<Action> {
+        let liste = self.mentions.as_mut()?;
+        match cle.code {
+            KeyCode::Esc => {
+                self.mentions = None;
+                None
+            }
+            KeyCode::Up => {
+                liste.choisi = liste.choisi.saturating_sub(1);
+                None
+            }
+            KeyCode::Down => {
+                if liste.choisi + 1 < liste.mentions.len() {
+                    liste.choisi += 1;
+                }
+                None
+            }
+            KeyCode::Enter => {
+                let mention = liste.mentions.get(liste.choisi)?.clone();
+                self.mentions = None;
+                self.ouvrir_resultat(mention)
+            }
+            _ => None,
+        }
+    }
+
     /// La vue « Fils » : ↑ ↓ choisissent, Entrée ouvre le fil dans son canal.
     fn touche_fils(&mut self, cle: KeyEvent) -> Option<Action> {
         let liste = self.fils.as_mut()?;
@@ -688,6 +988,8 @@ impl Appli {
         }
     }
 
+    /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil. La liste
+    /// passe à une équipe qui montre ce canal.
     fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
         if !self.canaux().iter().any(|c| c.id == resultat.room_id)
             && let Some(canal) = self.salons.channels.iter().find(|c| c.id == resultat.room_id)
@@ -887,6 +1189,18 @@ impl Appli {
             self.cle.0.push_str(texte.trim());
             return None;
         }
+        if let (Session::Ready { .. }, Some(direct)) = (&self.session, self.direct.as_mut()) {
+            match direct.a {
+                Some(_) => direct.message.push_str(texte),
+                None => direct.texte.push_str(texte.trim()),
+            }
+            return None;
+        }
+        if let (Session::Ready { .. }, Some(aller)) = (&self.session, self.aller.as_mut()) {
+            aller.texte.push_str(texte.trim());
+            aller.choisi = 0;
+            return None;
+        }
         if let (Session::Ready { .. }, Some(recherche)) = (&self.session, self.recherche.as_mut()) {
             recherche.texte.push_str(texte.trim());
             return None;
@@ -925,6 +1239,57 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             for action in actions {
                 executer(&service, retour, action);
             }
+        }
+        Action::ChercherPersonnes(texte) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let reponse = match service.search_people(texte.clone()).await {
+                    Ok(personnes) => serde_json::json!({ "texte": texte, "personnes": personnes }),
+                    Err(e) => {
+                        tracing::warn!("annuaire : {e:#}");
+                        serde_json::json!({ "erreur": "La recherche dans l’annuaire a échoué. Réessayez avec Entrée." })
+                    }
+                };
+                let _ = retour.send(Evenement { nom: DIRECT.to_owned(), json: reponse.to_string() });
+            });
+        }
+        Action::TrouverDirect(user_id) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let reponse = match service.direct_room(user_id.clone()).await {
+                    Ok(room_id) => serde_json::json!({ "userId": user_id, "roomId": room_id }),
+                    Err(e) => {
+                        tracing::warn!("conversation directe : {e:#}");
+                        serde_json::json!({ "erreur": "La conversation n’a pas pu être ouverte." })
+                    }
+                };
+                let _ = retour.send(Evenement { nom: DIRECT.to_owned(), json: reponse.to_string() });
+            });
+        }
+        Action::DemarrerDirect { user_id, texte } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let reponse = match service.start_direct(user_id.clone(), texte).await {
+                    Ok(room_id) => serde_json::json!({ "userId": user_id, "roomId": room_id }),
+                    // Les erreurs du moteur sont déjà en français (« C'est votre propre compte. »).
+                    Err(e) => serde_json::json!({ "erreur": format!("Envoi impossible : {e}") }),
+                };
+                let _ = retour.send(Evenement { nom: DIRECT.to_owned(), json: reponse.to_string() });
+            });
+        }
+        Action::Mentions => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                // Une erreur arrive comme une liste illisible : l'écran le dit.
+                let json = match service.mentions_list().await {
+                    Ok(mentions) => serde_json::to_string(&mentions).unwrap_or_default(),
+                    Err(e) => {
+                        tracing::warn!("mentions : {e:#}");
+                        "null".to_owned()
+                    }
+                };
+                let _ = retour.send(Evenement { nom: MENTIONS.to_owned(), json });
+            });
         }
         Action::Fils => {
             let retour = retour.clone();
@@ -1245,6 +1610,189 @@ mod tests {
         assert_eq!(appli.recherche.as_ref().unwrap().texte, "budget");
         appli.touche(touche(KeyCode::Esc));
         assert_eq!(appli.recherche, None);
+    }
+
+    /// Une conversation directe (#934) : chercher, choisir, puis ouvrir celle
+    /// qui existe, ou écrire le premier message, qui la crée.
+    #[test]
+    fn conversation_directe() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = serde_json::json!({
+            "channels": [{"id": "!a", "teamIds": [], "name": "Camille", "kind": "dm"}],
+        });
+        appli.recevoir("rooms", &rooms.to_string());
+        let taper = |appli: &mut Appli, texte: &str| {
+            for c in texte.chars() {
+                appli.touche(touche(KeyCode::Char(c)));
+            }
+        };
+
+        appli.touche(touche(KeyCode::Char('n')));
+        taper(&mut appli, "Ca");
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::ChercherPersonnes("Ca".into())));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), None, "une demande à la fois");
+        let personnes = serde_json::json!({
+            "texte": "Ca",
+            "personnes": [
+                {"userId": "@camille:serveur", "name": "Camille", "external": false},
+                {"userId": null, "name": "adresse@exemple.fr", "email": "adresse@exemple.fr"},
+                {"userId": "@carole:externe", "name": "Carole", "external": true}
+            ]
+        });
+        assert_eq!(appli.recevoir(DIRECT, &personnes.to_string()), None);
+        assert_eq!(appli.direct.as_ref().unwrap().personnes.len(), 2, "sans l'adresse sans compte");
+
+        // Une conversation existe : elle s'ouvre.
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::TrouverDirect("@camille:serveur".into())));
+        let trouvee = serde_json::json!({"userId": "@camille:serveur", "roomId": "!a"});
+        assert_eq!(
+            appli.recevoir(DIRECT, &trouvee.to_string()),
+            Some(Action::Ouvrir { room_id: "!a".into(), thread_root: None, fermer: vec![] })
+        );
+        assert_eq!(appli.direct, None);
+
+        // Aucune : le premier message la crée ; une erreur se lit, puis on réessaie.
+        appli.zone = Zone::Liste;
+        appli.touche(touche(KeyCode::Char('n')));
+        appli.coller(" Ca ");
+        appli.touche(touche(KeyCode::Enter));
+        appli.recevoir(DIRECT, &personnes.to_string());
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::TrouverDirect("@carole:externe".into())));
+        appli.recevoir(DIRECT, &serde_json::json!({"userId": "@carole:externe", "roomId": null}).to_string());
+        assert_eq!(appli.direct.as_ref().unwrap().a.as_ref().map(|p| p.name.as_str()), Some("Carole"));
+        taper(&mut appli, "Bonjour");
+        let demarrer = Some(Action::DemarrerDirect { user_id: "@carole:externe".into(), texte: "Bonjour".into() });
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), demarrer);
+        appli.recevoir(DIRECT, r#"{"erreur": "Envoi impossible : réseau"}"#);
+        assert_eq!(appli.direct.as_ref().unwrap().erreur.as_deref(), Some("Envoi impossible : réseau"));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), demarrer);
+        assert_eq!(
+            appli.recevoir(DIRECT, &serde_json::json!({"userId": "@carole:externe", "roomId": "!nouveau"}).to_string()),
+            Some(Action::Ouvrir { room_id: "!nouveau".into(), thread_root: None, fermer: vec![("!a".into(), None)] })
+        );
+
+        // Échap revient au choix de la personne, puis referme.
+        appli.zone = Zone::Liste;
+        appli.touche(touche(KeyCode::Char('n')));
+        appli.touche(touche(KeyCode::Esc));
+        assert_eq!(appli.direct, None);
+    }
+
+    /// La vue « Mentions » (#931) : « m », la liste du moteur, puis le
+    /// message choisi dans son fil ; une liste illisible est dite.
+    #[test]
+    fn mentions_recues() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = serde_json::json!({
+            "teams": [{"id": "!e1", "name": "Équipe 1"}, {"id": "!e2", "name": "Équipe 2"}],
+            "channels": [
+                {"id": "!a", "teamIds": ["!e1"], "name": "alpha", "kind": "team"},
+                {"id": "!c", "teamIds": ["!e2"], "name": "gamma", "kind": "team"}
+            ],
+        });
+        appli.recevoir("rooms", &rooms.to_string());
+        // Fermée, la vue ne garde rien de l'événement du moteur.
+        assert_eq!(appli.recevoir(MENTIONS, "[]"), None);
+        assert_eq!(appli.mentions, None);
+
+        assert_eq!(appli.touche(touche(KeyCode::Char('m'))), Some(Action::Mentions));
+        assert!(!appli.mentions.as_ref().unwrap().recue);
+        // Comme le moteur l'envoie (`SavedMessage`), les plus récentes d'abord.
+        let liste = serde_json::json!([
+            {"key": "k1", "roomId": "!a", "threadRoot": null, "sender": "@x:s", "senderName": "Camille",
+             "body": "@Agent tu peux relire ?", "ts": 1_766_000_000_000u64},
+            {"key": "k2", "roomId": "!c", "threadRoot": "$racine", "sender": "@y:s", "senderName": "Dominique",
+             "body": "Merci @Agent", "ts": 1_765_000_000_000u64}
+        ]);
+        assert_eq!(appli.recevoir(MENTIONS, &liste.to_string()), None);
+        let vue = appli.mentions.as_ref().unwrap();
+        assert_eq!((vue.recue, vue.erreur, vue.mentions.len()), (true, false, 2));
+
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Suite(vec![
+                Action::Ouvrir { room_id: "!c".into(), thread_root: None, fermer: vec![] },
+                Action::Ouvrir { room_id: "!c".into(), thread_root: Some("$racine".into()), fermer: vec![] },
+            ]))
+        );
+        assert_eq!(appli.mentions, None);
+        assert_eq!((appli.equipe.as_deref(), appli.zone), (Some("!e2"), Zone::Fil));
+
+        appli.zone = Zone::Liste;
+        appli.touche(touche(KeyCode::Char('m')));
+        appli.recevoir(MENTIONS, "null");
+        assert!(appli.mentions.as_ref().unwrap().erreur);
+        appli.touche(touche(KeyCode::Esc));
+        assert_eq!(appli.mentions, None);
+    }
+
+    /// « Aller à » (Ctrl+K, #950) : de partout, le nom tapé sans casse ni
+    /// accents, ceux qui commencent par lui d'abord, puis le canal ouvert dans
+    /// son équipe. Ctrl+K ne s'écrit pas dans la saisie du canal.
+    #[test]
+    fn aller_a_un_canal() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = serde_json::json!({
+            "teams": [{"id": "!e1", "name": "Équipe 1"}, {"id": "!e2", "name": "Équipe 2"}],
+            "channels": [
+                {"id": "!a", "teamIds": ["!e1"], "name": "Alpha", "kind": "team", "order": 5},
+                {"id": "!b", "teamIds": ["!e2"], "name": "Palpitant", "kind": "team", "order": 1},
+                {"id": "!c", "teamIds": ["!e2"], "name": "gamma", "kind": "team", "order": 2},
+                {"id": "!i", "teamIds": ["!e2"], "name": "alpes", "kind": "team", "invited": true}
+            ],
+        });
+        appli.recevoir("rooms", &rooms.to_string());
+        appli.touche(touche(KeyCode::Enter));
+        for c in "brouillon".chars() {
+            appli.touche(touche(KeyCode::Char(c)));
+        }
+
+        let ctrl_k = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL);
+        assert_eq!(appli.touche(ctrl_k), None);
+        assert!(appli.aller.is_some());
+        assert_eq!(appli.brouillon, "brouillon");
+        let noms = |appli: &Appli| appli.destinations().iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+        assert_eq!(noms(&appli), ["Palpitant", "gamma", "Alpha"], "sans texte, les plus récents");
+        for c in "ÂLP".chars() {
+            appli.touche(touche(KeyCode::Char(c)));
+        }
+        assert_eq!(noms(&appli), ["Alpha", "Palpitant"], "le début du nom d'abord, sans les invitations");
+        appli.touche(touche(KeyCode::Down));
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.aller.as_ref().unwrap().choisi, 1, "pas au-delà du dernier");
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Ouvrir { room_id: "!b".into(), thread_root: None, fermer: vec![("!a".into(), None)] })
+        );
+        assert_eq!(appli.aller, None);
+        assert_eq!((appli.equipe.as_deref(), appli.canal.as_deref()), (Some("!e2"), Some("!b")));
+
+        // Échap referme sans rien ouvrir ; un collage va dans le nom.
+        appli.touche(ctrl_k);
+        appli.coller(" gam ");
+        assert_eq!(noms(&appli), ["gamma"]);
+        appli.touche(touche(KeyCode::Esc));
+        assert_eq!(appli.aller, None);
     }
 
     /// La vue « Fils » (#930) : « f », la liste du moteur, non lus d'abord,

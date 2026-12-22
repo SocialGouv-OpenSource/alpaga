@@ -544,7 +544,9 @@ function RemindersPanel() {
         )}
         {reminders.length === 0 && (
           <EmptyState pose="cafe">
-            Aucun rappel. Dans le menu d’un message, « Me le rappeler… » vous préviendra à l’heure choisie.
+            {IS_MOBILE
+              ? "Aucun rappel. Appuyez longuement sur un message, puis « Me le rappeler… » : Alpaga vous préviendra à l’heure choisie."
+              : "Aucun rappel. Dans le menu d’un message, « Me le rappeler… » vous préviendra à l’heure choisie."}
           </EmptyState>
         )}
       </div>
@@ -664,7 +666,7 @@ function MemberRow({
           {confirm === "remove" && team && !m.invited && (
             <p className="member-note">La personne reste dans les canaux de l’équipe qu’elle a déjà rejoints.</p>
           )}
-          {error && <div className="row-error">{error}</div>}
+          {error && <div className="row-error" role="alert">{error}</div>}
         </div>
       )}
     </div>
@@ -753,7 +755,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
                 <div className="spinner" style={{ margin: "8px auto" }} />
               </div>
             )}
-            {error && <p className="empty">Impossible de lire les membres : {error}</p>}
+            {error && <p className="empty" role="alert">Impossible de lire les membres : {error}</p>}
             {info && (
               <>
                 <div className="members-group" id={presentId}>

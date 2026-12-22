@@ -10,6 +10,7 @@ import { TopBar } from "./components/TopBar";
 import { isTauri } from "./lib/links";
 import { initTheme } from "./lib/theme";
 import { IS_MOBILE } from "./mobile/platform";
+import { followSystemTextSize } from "./mobile/textsize";
 
 initTheme();
 
@@ -28,6 +29,8 @@ window.addEventListener("drop", (e) => {
 // Téléphone : interface mobile, chargée à part (le bureau ne la télécharge pas).
 const MobileApp = lazy(() => import("./mobile/MobileApp"));
 if (IS_MOBILE) document.documentElement.classList.add("mobile");
+// iPhone : la taille du texte choisie dans les Réglages (#953).
+if (IS_MOBILE) followSystemTextSize();
 
 // Mac : la barre de titre du système est transparente (tauri.conf.json) ; la
 // barre du haut d’Alpaga prend sa place (TopBar). Dans le navigateur, `?mac` la

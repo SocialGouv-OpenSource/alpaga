@@ -1,8 +1,9 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { dayStart } from "../lib/commands";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
-import { errorText, fold, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   announce,
@@ -13,11 +14,13 @@ import {
   changeAvatar,
   channelTitle,
   checkForUpdate,
+  chooseNotificationSound,
   closeModal,
   confirmDelete,
   confirmReport,
   createChannel,
   createPoll,
+  goToDate,
   createSection,
   forwardTo,
   deleteSection,
@@ -36,6 +39,7 @@ import {
   loadNotifyKeywords,
   addNotifyKeyword,
   removeNotifyKeyword,
+  loadMessageVersions,
   loadPushers,
   loadRoomSettings,
   markAllRead,
@@ -44,6 +48,7 @@ import {
   messagePerson,
   NO_FILTERS,
   unreadIn,
+  notify,
   notifyLevels,
   notifySaved,
   notifyScope,
@@ -57,14 +62,17 @@ import {
   openToExternals,
   OTHER_TEAM,
   pinLink,
+  previewNotificationSound,
   railTeams,
   removeAvatar,
   renameSection,
+  resetNotificationSound,
   saveAutostart,
   saveNotificationPrefs,
   saveRedList,
   saveRoomSettings,
   searchPeople,
+  stopNotificationSound,
   selectTeam,
   sendTestNotification,
   setEmoticons,
@@ -72,6 +80,7 @@ import {
   setLinkPreviews,
   setCentered,
   setCompact,
+  setNameColors,
   setSendWithModifier,
   setUnreadFirst,
   startDoNotDisturb,
@@ -96,6 +105,7 @@ import type {
   BrowseItem,
   Channel,
   Members,
+  MessageVersion,
   NotificationPrefs,
   NotifyMode,
   Person,
@@ -660,7 +670,7 @@ export function BrowseDialog() {
                   <div className="spinner" style={{ margin: "8px auto" }} />
                 </div>
               )}
-              {error && <p className="empty">Impossible de lire l’espace : {error}</p>}
+              {error && <p className="empty" role="alert">Impossible de lire l’espace : {error}</p>}
               {shown.map((b) => (
                 <div className="browse-row" key={b.id}>
                   <span className="browse-icon" aria-hidden="true">
@@ -984,7 +994,11 @@ export function InviteDialog() {
               <div className="spinner" style={{ margin: "8px auto" }} />
             </div>
           )}
-          {error && !searching && <p className="empty">{error}</p>}
+          {error && !searching && (
+            <p className="empty" role="alert">
+              {error}
+            </p>
+          )}
           {results && results.length === 0 && !searching && (
             <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
           )}
@@ -1008,7 +1022,7 @@ export function InviteDialog() {
                     <div className="browse-info ellipsis">
                       {personInfo(p, "Pas encore de compte Tchap : l’invitation partira par e-mail")}
                     </div>
-                    {state && state !== "busy" && state !== "done" && <div className="row-error">{state}</div>}
+                    {state && state !== "busy" && state !== "done" && <div className="row-error" role="alert">{state}</div>}
                   </div>
                   {member ? (
                     <span className="msg-time">{member.invited ? "Déjà invité" : "Déjà membre"}</span>
@@ -1138,7 +1152,7 @@ export function RoomSettingsDialog() {
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -1169,6 +1183,7 @@ export function AppearanceDialog() {
   const unreadFirst = useStore((s) => s.unreadFirst);
   const compact = useStore((s) => s.compact);
   const centered = useStore((s) => s.centered);
+  const nameColors = useStore((s) => s.nameColors);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
@@ -1243,6 +1258,15 @@ export function AppearanceDialog() {
               </label>
             </fieldset>
           )}
+          <label className={`choice${nameColors ? " on" : ""}`}>
+            <input type="checkbox" checked={nameColors} onChange={(e) => setNameColors(e.target.checked)} />
+            <span>
+              <span className="choice-title">Noms en couleur</span>
+              <span className="choice-desc">
+                Le nom de chaque auteur prend la couleur de son avatar : on suit mieux qui parle.
+              </span>
+            </span>
+          </label>
           <label className={`choice${emoticons ? " on" : ""}`}>
             <input type="checkbox" checked={emoticons} onChange={(e) => setEmoticons(e.target.checked)} />
             <span>
@@ -1479,6 +1503,146 @@ function LaunchAtLogin() {
   );
 }
 
+/**
+ * Le son des bannières, sous Linux (#993) : le volume, et le son joué, celui d’Alpaga ou
+ * un fichier choisi. La page le joue : un bureau comme Cinnamon ne joue pas le son qu’une
+ * bannière demande.
+ */
+function SoundSettings({
+  prefs,
+  disabled,
+  change,
+  replace,
+}: {
+  prefs: NotificationPrefs;
+  disabled: boolean;
+  change: (patch: Partial<NotificationPrefs>) => void;
+  replace: (prefs: NotificationPrefs) => void;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  const choose = useRef<HTMLButtonElement>(null);
+  const hint = useId();
+  // L’erreur du son, sous ses boutons : visible là où l’on vient d’agir, et annoncée.
+  const [problem, setProblem] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  // Un changement à la fois. Les boutons ne se désactivent pas pendant ce temps : un
+  // bouton désactivé perd le focus, qui tomberait sur la page (RGAA 12.8).
+  const busy = useRef(false);
+  const run = async (action: () => Promise<NotificationPrefs>) => {
+    if (busy.current) return;
+    busy.current = true;
+    setProblem(null);
+    setChecking(true);
+    try {
+      replace(await action());
+    } catch (e) {
+      setProblem(errorText(e));
+    } finally {
+      busy.current = false;
+      setChecking(false);
+    }
+  };
+  // « Revenir au son d’Alpaga » part avec le son choisi : le focus passe à « Choisir un
+  // son… », au lieu de tomber sur la page (RGAA 12.8).
+  const returning = useRef(false);
+  useLayoutEffect(() => {
+    if (!returning.current || prefs.customSound) return;
+    returning.current = false;
+    if (focusIsLost()) choose.current?.focus();
+  }, [prefs.customSound]);
+  const pick = (file: File | undefined) => {
+    // Le même fichier, choisi de nouveau, doit encore se voir.
+    if (picker.current) picker.current.value = "";
+    if (file) void run(() => chooseNotificationSound(file));
+  };
+  const listen = () => {
+    setProblem(null);
+    previewNotificationSound(prefs).catch((e) => {
+      setProblem(`Le son ne se joue pas. ${errorText(e)}`);
+      // Le moteur a pu oublier un son choisi dont le fichier a disparu : la fenêtre montre
+      // alors le son qui sera joué, au lieu de l’ancien nom.
+      loadNotificationPrefs().then(replace, (r) =>
+        console.warn("réglages des notifications non relus\u00a0:", errorText(r)),
+      );
+    });
+  };
+  return (
+    <div
+      role="group"
+      aria-label="Son des notifications"
+      style={{ display: "flex", flexDirection: "column", gap: 8, padding: "0 12px 4px 40px", opacity: disabled ? 0.55 : 1 }}
+    >
+      <label style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span>Volume</span>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          value={prefs.volume}
+          disabled={disabled}
+          aria-valuetext={`${prefs.volume}\u00a0%`}
+          style={{ flex: 1 }}
+          onChange={(e) => change({ volume: Number(e.target.value) })}
+        />
+        <span aria-hidden="true" style={{ minWidth: "4ch", textAlign: "right" }}>
+          {`${prefs.volume}\u00a0%`}
+        </span>
+      </label>
+      <p style={{ margin: 0, overflowWrap: "anywhere" }}>
+        Son{"\u00a0"}: <strong>{prefs.customSound?.name ?? "le son d’Alpaga"}</strong>
+      </p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button type="button" className="btn btn-secondary" disabled={disabled} onClick={listen}>
+          Écouter
+        </button>
+        <button
+          ref={choose}
+          type="button"
+          className="btn btn-secondary"
+          disabled={disabled}
+          aria-describedby={hint}
+          onClick={() => picker.current?.click()}
+        >
+          Choisir un son…
+        </button>
+        {prefs.customSound && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={disabled}
+            onClick={() => {
+              returning.current = true;
+              void run(resetNotificationSound);
+            }}
+          >
+            Revenir au son d’Alpaga
+          </button>
+        )}
+      </div>
+      <input
+        ref={picker}
+        type="file"
+        accept="audio/*"
+        hidden
+        aria-label="Fichier du son des notifications"
+        onChange={(e) => pick(e.target.files?.[0])}
+      />
+      <p role="status" className="field-hint" style={{ margin: 0 }}>
+        {checking ? "Vérification du son…" : ""}
+      </p>
+      {problem && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {problem}
+        </p>
+      )}
+      <p id={hint} className="field-hint" style={{ margin: 0 }}>
+        Un fichier MP3, OGG ou WAV de 2{"\u00a0"}Mo et 10{"\u00a0"}secondes au plus.
+      </p>
+    </div>
+  );
+}
+
 /** Notifications système : réglages propres à cet ordinateur, enregistrés aussitôt. */
 export function NotificationsDialog() {
   const mode = useStore((s) => s.mode);
@@ -1546,10 +1710,25 @@ export function NotificationsDialog() {
               type="checkbox"
               checked={!!prefs?.sound}
               disabled={off}
-              onChange={(e) => change({ sound: e.target.checked })}
+              onChange={(e) => {
+                if (!e.target.checked) stopNotificationSound();
+                change({ sound: e.target.checked });
+              }}
             />
             <span className="choice-title">Jouer un son</span>
           </label>
+          {/* Le son des bannières (#993) : sous Linux, la page le joue elle-même. */}
+          {!IS_MOBILE && prefs?.ownSound && (
+            <SoundSettings
+              prefs={prefs}
+              disabled={off || !prefs.sound}
+              change={change}
+              replace={(next) => {
+                setPrefs(next);
+                setTested(false);
+              }}
+            />
+          )}
           <label className={`choice plain${off ? " off" : ""}`}>
             <input
               type="checkbox"
@@ -1620,7 +1799,11 @@ export function NotificationsDialog() {
               </span>
             </div>
           )}
-          {error && <p className="row-error">{error}</p>}
+          {error && (
+            <p className="row-error" role="alert">
+              {error}
+            </p>
+          )}
           {tested && (
             <p className="field-hint" style={{ margin: 0 }}>
               {mode === "demo"
@@ -2019,8 +2202,8 @@ export function AccountDialog() {
               }
             }}
           />
-          {error && <p className="row-error">{error}</p>}
-          {loadError && <p className="row-error">{loadError}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
+          {loadError && <p className="row-error" role="alert">{loadError}</p>}
           {!account && !loadError && <p className="field-hint">Chargement…</p>}
 
           {account && (
@@ -2261,11 +2444,13 @@ export function Modals() {
   if (modal === "leave-channel") return <LeaveChannelDialog />;
   if (modal === "ignore-person") return <IgnorePersonDialog />;
   if (modal === "report-message") return <ReportMessageDialog />;
+  if (modal === "message-versions") return <MessageVersionsDialog />;
   if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
   if (modal === "remind") return <RemindDialog />;
+  if (modal === "go-to-date") return <GoToDateDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
@@ -2500,6 +2685,90 @@ function RemindDialog() {
   );
 }
 
+// ---------------------------------------------------------------- aller à une date (#968)
+
+/** Le même jour, `days` jours ou `months` mois plus tôt, à minuit. */
+function daysBefore(days: number, months = 0): number {
+  const d = new Date(dayStart(Date.now()));
+  d.setMonth(d.getMonth() - months, d.getDate() - days);
+  return d.getTime();
+}
+
+/** Jours proposés, comme dans Element. */
+const DATE_CHOICES = [
+  { label: "Aujourd’hui", day: () => daysBefore(0) },
+  { label: "Hier", day: () => daysBefore(1) },
+  { label: "Il y a une semaine", day: () => daysBefore(7) },
+  { label: "Il y a un mois", day: () => daysBefore(0, 1) },
+];
+
+/** Valeur d’un champ `date` : le jour de l’appareil. */
+function localDay(ts: number): string {
+  return localInput(ts).slice(0, 10);
+}
+
+/** « Aller à une date » : un jour proposé, d’un clic, ou une date choisie. */
+function GoToDateDialog() {
+  const roomId = useStore((s) => s.modalRoom);
+  const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
+  const [custom, setCustom] = useState(() => localDay(Date.now()));
+  const id = useId();
+  if (!roomId) return null;
+  const go = (day: number) => {
+    closeModal();
+    void goToDate(roomId, day).then((failure) => failure && notify(failure));
+  };
+  const chosen = new Date(`${custom}T00:00`).getTime();
+  const valid = Number.isFinite(chosen) && chosen <= Date.now();
+  return (
+    <Overlay label="Aller à une date" top={56}>
+      <div className="dialog">
+        <DialogHead
+          title="Aller à une date"
+          sub={channel ? sentence`Le premier message du jour, dans ${channelName(channel)}` : ""}
+        />
+        <div className="dialog-body">
+          <div className="quiet-choices" role="group" aria-label="Quel jour">
+            {DATE_CHOICES.map((choice, i) => (
+              <button
+                key={choice.label}
+                type="button"
+                className="btn btn-secondary"
+                autoFocus={i === 0}
+                onClick={() => go(choice.day())}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </div>
+          <label className="label" htmlFor={`${id}-day`}>
+            Une autre date
+          </label>
+          <form
+            className="remind-custom"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (valid) go(chosen);
+            }}
+          >
+            <input
+              id={`${id}-day`}
+              className="field"
+              type="date"
+              value={custom}
+              max={localDay(Date.now())}
+              onChange={(e) => setCustom(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary" disabled={!valid}>
+              Y aller
+            </button>
+          </form>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 // ---------------------------------------------------------------- à propos
 
 const SITE = "https://socialgouv-opensource.github.io/alpaga-website/";
@@ -2566,7 +2835,7 @@ function AboutPushers() {
     <details className="about-pushers">
       <summary>Notifications push : diagnostic</summary>
       {error ? (
-        <p className="about-update-status">Abonnements illisibles : {error}</p>
+        <p className="about-update-status" role="alert">Abonnements illisibles : {error}</p>
       ) : pushers === null ? (
         <p className="about-update-status">Lecture des abonnements…</p>
       ) : pushers.length === 0 ? (
@@ -2616,6 +2885,26 @@ function updateLine(update: UpdateStatus): string {
 /** Bureau : la mise à jour de l’app (#10). */
 function AboutUpdates() {
   const update = useStore((s) => s.update);
+  const mode = useStore((s) => s.updateMode);
+  // Le paquet `.deb` ne se remplace pas lui-même (#918) : une recherche répondrait toujours
+  // « Alpaga est à jour ». Le dire, et renvoyer au site.
+  if (mode !== "auto") {
+    return (
+      <div className="about-updates">
+        <p className="about-update-status">
+          {mode === "dev"
+            ? "Compilation de développement\u00a0: Alpaga ne cherche pas de nouvelle version."
+            : "Cette installation ne se met pas à jour toute seule. Chaque nouvelle version se télécharge sur le site d’Alpaga, et s’installe par-dessus celle-ci."}
+        </p>
+        {mode === "manual" && (
+          <button type="button" className="btn btn-secondary" onClick={() => openExternal(SITE)}>
+            Télécharger la dernière version
+            <IconExternal size={14} />
+          </button>
+        )}
+      </div>
+    );
+  }
   const canInstall = update.kind === "available" || (update.kind === "failed" && update.version !== null);
   return (
     <div className="about-updates">
@@ -2703,7 +2992,11 @@ export function NewMessageDialog() {
               <div className="spinner" style={{ margin: "8px auto" }} />
             </div>
           )}
-          {typing && error && !searching && <p className="empty">{error}</p>}
+          {typing && error && !searching && (
+            <p className="empty" role="alert">
+              {error}
+            </p>
+          )}
           {typing && results && results.length === 0 && !searching && (
             <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
           )}
@@ -2806,7 +3099,7 @@ export function SectionNameDialog() {
               {channelName(channel)} y sera rangé.
             </p>
           )}
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -2846,7 +3139,7 @@ export function DeleteSectionDialog() {
             Ses canaux retournent dans Canaux, et ses messages directs dans Messages directs. La section disparaît
             aussi de Tchap web.
           </p>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -2916,6 +3209,67 @@ export function DeleteMessageDialog() {
           <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>
             {busy ? "Suppression…" : "Supprimer"}
           </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Ce qu’est une version dans l’historique : la plus récente, une étape, ou le message d’origine. */
+const versionLabel = (version: MessageVersion, first: boolean) =>
+  version.original ? "Message d’origine" : first ? "Version actuelle" : "Modification";
+
+/**
+ * Historique des modifications d’un message (#965), ouvert par « (modifié) » : ses versions, de
+ * la plus récente à celle d’origine, avec leurs heures. Lues sur le serveur à chaque ouverture.
+ */
+export function MessageVersionsDialog() {
+  const target = useStore((s) => s.versionsOf);
+  const [versions, setVersions] = useState<MessageVersion[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!target) return;
+    let live = true;
+    loadMessageVersions(target.roomId, target.eventId).then(
+      (list) => live && setVersions(list),
+      (e) => live && setError(errorText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [target]);
+  if (!target) return null;
+
+  return (
+    <Overlay label="Historique des modifications" top={72}>
+      <div className="dialog">
+        <DialogHead title="Historique des modifications" sub={sentence`Message de ${target.senderName}`} />
+        <div className="dialog-body">
+          {error ? (
+            <div className="row-error" role="alert">
+              Historique illisible{"\u00a0"}: {error}
+            </div>
+          ) : versions === null ? (
+            <p role="status">Lecture des versions…</p>
+          ) : (
+            <ol className="versions">
+              {versions.map((version, i) => (
+                <li key={version.eventId} className="version">
+                  <div className="confirm-quote-meta">
+                    <strong>{versionLabel(version, i === 0)}</strong>
+                    <MessageTime ts={version.ts}>{formatFullDate(version.ts)}</MessageTime>
+                  </div>
+                  {version.body === null ? (
+                    <p className="version-text version-unreadable">
+                      Version illisible{"\u00a0"}: sa clé de déchiffrement n’est pas sur cet appareil.
+                    </p>
+                  ) : (
+                    <p className="version-text">{version.body}</p>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
         </div>
       </div>
     </Overlay>
@@ -3219,7 +3573,7 @@ function PollCreateDialog() {
       <div className="dialog">
         <DialogHead title="Créer un sondage" sub={channel ? sentence`Dans ${channelName(channel)}` : ""} />
         <form
-          className="dialog-body"
+          className="dialog-body poll-form"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
@@ -3720,9 +4074,13 @@ export function VisioDialog() {
               placeholder="https://visio.numerique.gouv.fr/abc-defg-hij"
               onChange={(e) => setInput(e.target.value)}
             />
-            {input.trim() && !url ? (
-              <p className="row-error">Ce n’est pas un lien de salle Visio (visio.numerique.gouv.fr/abc-defg-hij).</p>
-            ) : (
+            {/* L’erreur de saisie est dite sans couper la frappe (zone polie toujours montée). */}
+            <div aria-live="polite">
+              {input.trim() && !url && (
+                <p className="row-error">Ce n’est pas un lien de salle Visio (visio.numerique.gouv.fr/abc-defg-hij).</p>
+              )}
+            </div>
+            {input.trim() && !url ? null : (
               <p className="field-hint">
                 Pas encore de salle ?{" "}
                 <button type="button" className="btn-link" onClick={() => openExternal(VISIO_HOME)}>
@@ -3732,7 +4090,7 @@ export function VisioDialog() {
               </p>
             )}
           </div>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
@@ -3804,9 +4162,9 @@ export function BookmarkDialog() {
               placeholder="https://docs.numerique.gouv.fr/docs/…"
               onChange={(e) => setLink(e.target.value)}
             />
-            {link.trim() && !url ? (
-              <p className="row-error">Ce n’est pas une adresse web.</p>
-            ) : service ? (
+            {/* L’erreur de saisie est dite sans couper la frappe (zone polie toujours montée). */}
+            <div aria-live="polite">{link.trim() && !url && <p className="row-error">Ce n’est pas une adresse web.</p>}</div>
+            {link.trim() && !url ? null : service ? (
               <p className="field-hint bookmark-hint">
                 <ServiceMark service={service} size={16} />
                 {service.item}
@@ -3840,7 +4198,7 @@ export function BookmarkDialog() {
               onChange={(e) => setTitle(e.target.value)}
             />
           </div>
-          {error && <p className="row-error">{error}</p>}
+          {error && <p className="row-error" role="alert">{error}</p>}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
