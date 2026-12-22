@@ -21,8 +21,10 @@ import {
 } from "./permalinks";
 import { newVisioUrl } from "./suite";
 import {
+  autostartEnabled,
   createTauriBackend,
   onUpdateProgress,
+  setAutostart,
   startupProbe,
   startupProbeDone,
   updateCheck,
@@ -394,6 +396,11 @@ export interface State {
   sendWithModifier: boolean;
   /** « Regrouper les non-lus en tête » (#649) : une section « Non lus » sous les Favoris. */
   unreadFirst: boolean;
+  /**
+   * « Densité des messages » (#793), comme « Compact » dans Mattermost : une ligne par message,
+   * l'heure dans la marge à la place de l'avatar. Bureau seulement.
+   */
+  compact: boolean;
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
   sectionSort: Record<string, SectionSort>;
   /**
@@ -442,6 +449,7 @@ const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
+const COMPACT_KEY = "alpaga.densiteCompacte";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
 
@@ -627,6 +635,7 @@ let state: State = {
   sendWithModifier: load<boolean>(SEND_WITH_MODIFIER_KEY, false) === true,
   // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
+  compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadHeld: {},
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
@@ -860,6 +869,12 @@ export function setSectionSort(sectionId: string, sort: SectionSort) {
   const sectionSort = { ...state.sectionSort, [sectionId]: sort };
   setState({ sectionSort });
   persist(SECTION_SORT_KEY, sectionSort);
+}
+
+/** « Densité des messages » (#793) : compacte ou standard, sur cet ordinateur. */
+export function setCompact(compact: boolean) {
+  setState({ compact });
+  persist(COMPACT_KEY, compact);
 }
 
 /** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */
@@ -1584,6 +1599,7 @@ export async function openReminder(reminder: Reminder) {
     const m = state.timelines[key]?.items.find((x) => x.eventId === reminder.key);
     const el = m && document.querySelector<HTMLElement>(`.msg[data-id="${CSS.escape(m.id)}"]`);
     if (el) {
+      unfold(el);
       el.scrollIntoView({ block: "center" });
       el.classList.add("found");
       window.setTimeout(() => el.classList.remove("found"), 2000);
@@ -2848,12 +2864,18 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   showMessage(eventId);
 }
 
+/** Un message très long replié (#789) se déplie quand on y mène : on y vient pour le lire. */
+function unfold(message: HTMLElement) {
+  message.querySelector<HTMLButtonElement>('.msg-more[aria-expanded="false"]')?.click();
+}
+
 /** Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à venir. */
 function showMessage(eventId: string) {
   let tries = 0;
   const look = () => {
     const el = document.querySelector<HTMLElement>(`.msg[data-event-id="${CSS.escape(eventId)}"]`);
     if (el) {
+      unfold(el);
       el.scrollIntoView({ block: "center" });
       // Le focus va au message (RGAA 12.8) : la liste au clavier en fait le message choisi
       // (tabindex 0, `messagelist.ts`), et ↑/↓ repartent de lui.
@@ -3260,6 +3282,15 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+
+// « Ouvrir Alpaga à l’ouverture de session » (#778, #895) : un réglage de l’ordinateur, pas du
+// compte. La démo lancée dans l’app lit et écrit donc la vraie case ; dans un navigateur, la
+// démo la simule.
+const realAutostart = () => isTauri() && backend.mode === "demo";
+export const loadAutostart = (): Promise<boolean> =>
+  realAutostart() ? autostartEnabled() : backend.autostartEnabled();
+export const saveAutostart = (enabled: boolean): Promise<void> =>
+  realAutostart() ? setAutostart(enabled) : backend.setAutostart(enabled);
 
 /** Mots-clés de notification du compte (#785) : ceux de Tchap, sur tous les appareils. */
 export const loadNotifyKeywords = (): Promise<string[]> => backend.notifyKeywords();

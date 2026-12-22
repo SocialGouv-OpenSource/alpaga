@@ -36,7 +36,7 @@ import {
 } from "../lib/store";
 import { setDarkScreen } from "../lib/theme";
 import type { Attachment, Message } from "../lib/types";
-import { KeepButtons } from "../mobile/keep";
+import { canShare, KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { useViewerGestures } from "../mobile/zoom";
 import {
@@ -51,7 +51,7 @@ import {
   IconPlay,
   IconPlus,
 } from "./icons";
-import { useViewerZoom, ZOOM_STEP } from "./viewerZoom";
+import { PAN_STEP, useViewerZoom, ZOOM_STEP } from "./viewerZoom";
 import { Avatar } from "./ui";
 
 /** `local` : message pas encore parti, rien à analyser. */
@@ -278,7 +278,8 @@ function MessageImage({
  * revient sur la vignette. Au téléphone, les gestes du doigt (#336) : pincer ou
  * toucher deux fois pour zoomer, glisser vers le bas pour fermer. Au bureau (#781), ← et →
  * passent aux images voisines du canal, + − et 0 zooment, comme le double clic et le
- * pincement du pavé tactile ; l’image zoomée se déplace en la faisant glisser.
+ * pincement du pavé tactile ; l’image zoomée se déplace en la faisant glisser, ou avec les
+ * quatre flèches (#882, WCAG 2.1.1).
  */
 export function ImageViewer() {
   const viewing = useStore((s) => s.viewing);
@@ -333,19 +334,24 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
     if (IS_MOBILE) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-      // Le focus sur un bouton de la barre : ← et → restent aux images, pas au bouton.
-      const action: Record<string, () => void> = {
-        ArrowLeft: () => viewNeighbor(-1),
-        ArrowRight: () => viewNeighbor(1),
-        "+": () => zoom.current?.zoomBy(ZOOM_STEP),
-        "=": () => zoom.current?.zoomBy(ZOOM_STEP),
-        "-": () => zoom.current?.zoomBy(1 / ZOOM_STEP),
-        "0": () => zoom.current?.reset(),
+      // Zoomée, l’image défile sous les flèches (#882) : la partie hors du cadre s’atteint
+      // sans souris. Entière, ← et → passent aux images voisines, ↑ et ↓ ne font rien.
+      const pan = (dx: number, dy: number) => zoom.current?.panBy(dx * PAN_STEP, dy * PAN_STEP) ?? false;
+      const neighbor = (step: -1 | 1) => (viewNeighbor(step), true);
+      const zoomBy = (factor: number) => (zoom.current?.zoomBy(factor), true);
+      // Chaque touche dit si elle a servi. Le focus sur un bouton de la barre : ← et →
+      // restent aux images, pas au bouton.
+      const action: Record<string, () => boolean> = {
+        ArrowLeft: () => pan(-1, 0) || neighbor(-1),
+        ArrowRight: () => pan(1, 0) || neighbor(1),
+        ArrowUp: () => pan(0, -1),
+        ArrowDown: () => pan(0, 1),
+        "+": () => zoomBy(ZOOM_STEP),
+        "=": () => zoomBy(ZOOM_STEP),
+        "-": () => zoomBy(1 / ZOOM_STEP),
+        "0": () => (zoom.current?.reset(), true),
       };
-      const run = action[e.key];
-      if (!run) return;
-      e.preventDefault();
-      run();
+      if (action[e.key]?.()) e.preventDefault();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -500,11 +506,14 @@ function FileCard({
   const player = useRef<HTMLMediaElement | null>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const downloadButton = useRef<HTMLButtonElement>(null);
+  const unsupportedNote = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!asked.current) return;
     if (playback.kind === "ready") player.current?.focus();
     else if (playback.kind === "failed") retryButton.current?.focus();
-    else if (playback.kind === "unsupported") downloadButton.current?.focus();
+    // Au téléphone, le premier bouton pour garder le fichier ; sans lui (iPhone, #469), la
+    // phrase qui le dit (#835).
+    else if (playback.kind === "unsupported") (downloadButton.current ?? unsupportedNote.current)?.focus();
   }, [playback.kind]);
   const start = () => {
     asked.current = true;
@@ -533,7 +542,13 @@ function FileCard({
                 Chargement…
               </>
             ) : playback.kind === "unsupported" ? (
-              "Format illisible ici : téléchargez le fichier"
+              <span ref={unsupportedNote} tabIndex={-1}>
+                {!IS_MOBILE
+                  ? "Format illisible ici : téléchargez le fichier"
+                  : canShare()
+                    ? "Format illisible sur ce téléphone : enregistrez ou partagez le fichier"
+                    : "Format illisible sur ce téléphone : ouvrez le fichier depuis un ordinateur"}
+              </span>
             ) : playback.kind === "failed" ? (
               <>
                 Lecture impossible ·{" "}
@@ -563,7 +578,7 @@ function FileCard({
             <IconPlay />
           </button>
         )}
-        {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} />}
+        {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} firstRef={downloadButton} />}
         {scan === "clean" && !IS_MOBILE && (
           <button
             ref={downloadButton}

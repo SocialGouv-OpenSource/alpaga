@@ -4,7 +4,7 @@
 // de là. Sur iPhone, la feuille de partage propose aussi « Enregistrer l’image » et
 // « Enregistrer dans Fichiers ».
 
-import { useState } from "react";
+import { type Ref, useState } from "react";
 import { IconDownload, IconShareAndroid, IconShareIos } from "../components/icons";
 import { errorText } from "../lib/format";
 import { mediaExport, mediaShare, notify } from "../lib/store";
@@ -93,7 +93,16 @@ function androidSave(path: string): Promise<string> {
  * (Android 10 et plus) et « Partager ». `name` : le nom du fichier, dans le nom des
  * boutons, quand rien autour ne le dit.
  */
-export function KeepButtons({ eventId, name }: { eventId: string; name?: string }) {
+/** `firstRef` : le premier bouton, qui reçoit le focus quand un son est illisible (#835). */
+export function KeepButtons({
+  eventId,
+  name,
+  firstRef,
+}: {
+  eventId: string;
+  name?: string;
+  firstRef?: Ref<HTMLButtonElement>;
+}) {
   const [busy, setBusy] = useState(false);
   if (!canShare()) return null;
   const run = (action: (eventId: string) => Promise<void>) => async () => {
@@ -107,6 +116,7 @@ export function KeepButtons({ eventId, name }: { eventId: string; name?: string 
     <>
       {canSaveToDownloads() && (
         <button
+          ref={firstRef}
           type="button"
           className="icon-btn"
           aria-label={`Enregistrer${of} dans Téléchargements`}
@@ -118,6 +128,7 @@ export function KeepButtons({ eventId, name }: { eventId: string; name?: string 
         </button>
       )}
       <button
+        ref={canSaveToDownloads() ? undefined : firstRef}
         type="button"
         className="icon-btn"
         aria-label={`Partager${of}`}

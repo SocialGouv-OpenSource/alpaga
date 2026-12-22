@@ -6,6 +6,7 @@ import { captionOf } from "../lib/attachments";
 import { jumboEmoji } from "../lib/emoji";
 import {
   formatCoordinates,
+  formatUncertainty,
   formatDay,
   formatRelative,
   frenchList,
@@ -182,6 +183,69 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
   }
 }
 
+/** Textes qui peuvent se replier (#789) : ni sondage, ni image, ni fichier. */
+const FOLDABLE = new Set<Message["kind"]>(["text", "notice", "emote", "other"]);
+/** Hauteur d'un message replié : une vingtaine de lignes (#789). */
+const FOLD_HEIGHT = 420;
+
+/**
+ * Message très long (#789) : replié au-delà d'une vingtaine de lignes, comme dans Mattermost,
+ * avec « Afficher plus » et « Afficher moins ». Il ne se replie que s'il dépasse nettement,
+ * et se déplie quand le focus arrive sur un lien caché, ou quand « Aller au message » y mène
+ * (`showMessage`, dans le store).
+ */
+function Foldable({ id, children }: { id: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const [long, setLong] = useState(false);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const el = content.current;
+    if (!el) return;
+    const measure = () => setLong(el.offsetHeight > FOLD_HEIGHT * 1.25);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const folded = long && !open;
+  return (
+    <>
+      <div
+        ref={box}
+        id={`${id}-fold`}
+        className={folded ? "msg-fold folded" : "msg-fold"}
+        style={folded ? { maxHeight: FOLD_HEIGHT } : undefined}
+        onFocus={(e) => {
+          // Un lien sous le pli prend le focus : le message se déplie (RGAA 10.2).
+          const shown = box.current?.getBoundingClientRect();
+          if (folded && shown && e.target.getBoundingClientRect().bottom > shown.bottom) setOpen(true);
+        }}
+      >
+        <div ref={content}>{children}</div>
+      </div>
+      {long && (
+        <button
+          ref={more}
+          type="button"
+          className="btn-link msg-more"
+          aria-expanded={open}
+          aria-controls={`${id}-fold`}
+          onClick={() => {
+            setOpen(!open);
+            // Replié de nouveau : le bouton reste en vue, sous le pli.
+            if (open) requestAnimationFrame(() => more.current?.scrollIntoView({ block: "nearest" }));
+          }}
+        >
+          {open ? "Afficher moins" : "Afficher plus"}
+        </button>
+      )}
+    </>
+  );
+}
+
 /**
  * Position partagée depuis Tchap ou Element (#782) : ses coordonnées, et un lien vers
  * OpenStreetMap. Aucune carte n’est chargée à l’affichage : rien ne part vers un service
@@ -189,7 +253,7 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
  */
 function LocationCard({ location: { latitude, longitude, uncertainty } }: { location: SharedLocation }) {
   const coordinates = formatCoordinates(latitude, longitude);
-  const precision = uncertainty ? ` · à ${Math.round(uncertainty).toLocaleString("fr-FR")}{N}m près` : "";
+  const precision = formatUncertainty(uncertainty);
   return (
     <div className="attachment">
       <span className="attachment-type" aria-hidden="true">
@@ -199,7 +263,7 @@ function LocationCard({ location: { latitude, longitude, uncertainty } }: { loca
         <span className="attachment-name">Position partagée</span>
         <span className="attachment-meta">
           {coordinates}
-          {precision}
+          {precision && ` · ${precision}`}
         </span>
       </span>
       <button
@@ -461,8 +525,12 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   const author = usePersonCard({ userId: m.sender, name: m.senderName, avatar: m.senderAvatar });
   /** Sélecteur d’emoji ouvert pour réagir (#299) : la barre reste visible, comme pour le menu. */
   const [picking, setPicking] = useState(false);
+  // Densité compacte (#793) : l’heure dans la marge à la place de l’avatar, le nom sur la
+  // ligne du texte.
+  const compact = useStore((s) => s.compact);
   const classes = [
     "msg",
+    compact && "compact",
     grouped && "grouped",
     m.highlighted && "highlight",
     m.sendState === "sending" && "pending",
@@ -510,7 +578,11 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   // d'écran y annonce l'auteur, l'heure et le texte.
   const id = useId();
   const keyboard = !IS_MOBILE;
-  const label = grouped ? `${id}-who ${id}-when ${id}-text` : `${id}-meta ${id}-text`;
+  const label = grouped
+    ? `${id}-who ${id}-when ${id}-text`
+    : compact
+      ? `${id}-meta ${id}-when ${id}-text`
+      : `${id}-meta ${id}-text`;
   return (
     <div
       className={classes}
@@ -527,8 +599,8 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         void markUnreadFrom(roomId, m);
       }}
     >
-      <div className="msg-gutter" style={{ width: avatarSize }}>
-        {grouped ? (
+      <div className="msg-gutter" style={compact ? undefined : { width: avatarSize }}>
+        {grouped || compact ? (
           <MessageTime id={`${id}-when`} ts={m.ts} />
         ) : (
           // Doublon du nom pour la souris : hors du clavier et des lecteurs d’écran.
@@ -549,7 +621,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             <button type="button" ref={author.nameRef} className="msg-name person-name" {...author.trigger}>
               {m.senderName}
             </button>
-            <MessageTime className="msg-time" ts={m.ts} />
+            {!compact && <MessageTime className="msg-time" ts={m.ts} />}
             {m.edited && <span className="msg-time">(modifié)</span>}
             {pinned && (
               <span className="msg-flag">
@@ -580,7 +652,13 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         ) : (
           <div id={`${id}-text`}>
             {m.replyTo && <ReplyQuote reply={m.replyTo} roomId={roomId} threadRoot={threadRoot} />}
-            <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+            {FOLDABLE.has(m.kind) ? (
+              <Foldable id={id}>
+                <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+              </Foldable>
+            ) : (
+              <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+            )}
           </div>
         )}
         {/* Pendant l’envoi, la couleur atténuée (.pending) suffit : une ligne qui

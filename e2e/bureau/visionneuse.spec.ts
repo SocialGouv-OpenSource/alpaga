@@ -1,5 +1,6 @@
 // Image en grand (#781) : ← et →, ou deux boutons, passent aux images voisines du canal
 // sans refermer la vue ; + − et 0, ou deux boutons, zooment ; l'auteur et la date s'affichent.
+// Zoomée, l'image défile avec les quatre flèches (#882).
 import type { Locator } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
@@ -61,4 +62,54 @@ test("passer d'une image à l'autre et zoomer, sans refermer la vue", async ({ p
 
   await page.keyboard.press("Escape");
   await expect(vue).toHaveCount(0);
+});
+
+/** Le décalage de l'image zoomée, en pixels : --zoom-x et --zoom-y de la vue. */
+async function decalage(vue: Locator) {
+  return vue.evaluate((el: HTMLElement) => ({
+    x: parseFloat(el.style.getPropertyValue("--zoom-x")),
+    y: parseFloat(el.style.getPropertyValue("--zoom-y")),
+  }));
+}
+
+test("zoomée, l'image se déplace avec les quatre flèches (#882)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const zone = page.getByRole("main");
+  await joindreImages(zone, ["rouge.png", "bleu.png"]);
+  await zone.getByRole("textbox", { name: /^Message dans / }).press("Enter");
+
+  await zone.getByRole("button", { name: "Ouvrir bleu.png" }).click();
+  const vue = page.getByRole("dialog", { name: "bleu.png" });
+  await expect
+    .poll(() => vue.locator("img:not([hidden])").first().evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+
+  // Entière : ↑ et ↓ ne font rien, la vue reste sur la même image.
+  await page.keyboard.press("ArrowDown");
+  await expect(vue).toHaveAttribute("style", /--zoom: 1;/);
+  expect(await decalage(vue)).toEqual({ x: 0, y: 0 });
+
+  // Zoomée au clavier : → montre plus à droite, donc l'image part vers la gauche ; ↓ de même.
+  await page.keyboard.press("+");
+  await page.keyboard.press("+");
+  await expect(vue).toHaveAttribute("style", /--zoom: 2\.25;/);
+  const depuis = await decalage(vue);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await decalage(vue)).x).toBeLessThan(depuis.x);
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(async () => (await decalage(vue)).y).toBeLessThan(depuis.y);
+  // ← et ↑ la ramènent d'où elle vient.
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(() => decalage(vue)).toEqual(depuis);
+  // Les flèches n'ont pas changé d'image, et les deux boutons restent là pour le faire.
+  await expect(vue).toBeVisible();
+  await expect(vue.getByRole("button", { name: "Image précédente" })).toBeEnabled();
+
+  // « 0 » rend l'image entière et recentrée : ← passe de nouveau à l'image d'avant.
+  await page.keyboard.press("0");
+  await expect(vue).toHaveAttribute("style", /--zoom: 1;/);
+  expect(await decalage(vue)).toEqual({ x: 0, y: 0 });
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("dialog", { name: "rouge.png" })).toBeVisible();
 });
