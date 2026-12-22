@@ -156,6 +156,13 @@ const NOTIFY_REFUSED =
  */
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
 
+/**
+ * `?refus-signalement` dans l'adresse (essais, maquettes) : Tchap refuse le premier
+ * signalement, pour voir l'erreur de la fenêtre « Signaler le message » ; le suivant passe (#891).
+ */
+const REPORT_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-signalement");
+
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
   { id: "!atlas:demo", name: "Projet Atlas", avatar: "mxc://demo/atlas", memberCount: 34, canAddChannels: true },
@@ -669,6 +676,9 @@ export function createDemoBackend(): Backend {
   const myRoleIn = (seats: Seat[]) => seats.find((m) => m.userId === ME)?.role ?? "member";
   const emitRooms = () => handlers?.rooms(snapshot());
 
+  // `?refus-signalement` : seul le premier signalement est refusé.
+  let reportRefused = false;
+
   // Vérification simulée : l'autre appareil accepte, puis confirme.
   let verifyTimers: number[] = [];
   const stopVerify = () => {
@@ -997,6 +1007,10 @@ export function createDemoBackend(): Backend {
     // La démo n’a pas de serveur : le signalement ne va nulle part.
     reportMessage: async (roomId, eventId) => {
       if (!findMessage(roomId, eventId)) throw new Error("message introuvable");
+      if (REPORT_REFUSED && !reportRefused) {
+        reportRefused = true;
+        throw new Error("Tchap ne répond pas.");
+      }
     },
     // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
     forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
