@@ -119,6 +119,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - `/msg @personne message` ouvre la conversation directe avec la personne et y envoie le message ; `/invite @personne` l’invite dans le canal. Tapez « @ » et choisissez la personne dans la liste.
   - `/join canal` rejoint un canal de l’équipe, par son nom ou son adresse ; `/leave` quitte le canal, après confirmation.
   - `/mute` coupe ou rétablit les notifications du canal ; `/header description` change sa description ; `/dnd` active ou arrête « Ne pas déranger ».
+  - `/visio` pose dans la conversation le lien d’une nouvelle salle Visio.
   - Une commande inconnue ne part pas : Alpaga le dit, et le texte reste dans la zone de saisie. Pour envoyer un texte qui commence par « / », commencez-le par « // ».
 - **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code. Sur le téléphone, touchez « Aa » : la mise en forme s’ouvre sous la barre, et reste ouverte jusqu’à ce que vous la refermiez.
 - **Mentionner quelqu’un.** Tapez « @ » et choisissez une personne du canal dans la liste : elle est prévenue. Les modérateurs peuvent prévenir tout le canal avec « @room ». Quand un message vous cite, il est mis en avant.
@@ -139,7 +140,9 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 - **Aperçu d’un lien.** Quand vous écrivez un lien, Alpaga propose au-dessus de la zone de saisie une carte avec le titre et la description de la page : elle part avec le message. Le × la retire ; « Remettre l’aperçu », qui prend sa place tant que le lien est dans le texte, la fait revenir. Pour ne plus en avoir, décochez « Aperçus de liens », dans « Apparence ».
 - **Partager un message.** Le menu « Plus d’actions » propose aussi « Copier le texte » et « Copier le lien ». Le lien se colle dans un document.
 - **Transférer un message.** « Transférer… », dans le même menu (au téléphone, dans les actions du message), ouvre la liste de vos canaux et conversations : tapez quelques lettres, puis choisissez la destination. Le message y part de votre part, tel quel, avec sa mise en forme ou son fichier, sans prévenir de nouveau les personnes qu’il mentionnait. Un fichier d’un canal chiffré ne se transfère que vers un canal ou une conversation chiffrés.
+- **Signaler un message.** « Signaler… », dans le menu « Plus d’actions » du message d’une autre personne, prévient l’équipe de modération de Tchap : un message choquant, un hameçonnage. Écrivez un motif si vous le souhaitez, puis « Signaler ». Dans un canal chiffré, la modération ne peut pas lire le message : dites dans le motif ce qu’il contient. L’auteur du message n’est pas prévenu.
 - **Répondre à un sondage.** Un sondage créé dans Tchap s’affiche avec sa question et ses réponses. Cochez votre réponse : votre vote part aussitôt, et vous pouvez en changer jusqu’à la clôture. Selon le sondage, les votes se voient tout de suite, ou seulement une fois clos ; « Sondage clos » met la réponse gagnante en gras. Pour créer un sondage sur ordinateur, cliquez sur le bouton « Créer un sondage » de la zone de saisie : une question, de 2 à 20 réponses, des votes visibles tout de suite ou à la clôture, une ou plusieurs réponses possibles. Vous seul pouvez le clore, avec « Clore le sondage », sous ses réponses. Sur le téléphone, passez encore par Tchap.
+- **Position partagée.** Une position envoyée depuis Tchap ou Element s’affiche en carte : « Position partagée », ses coordonnées et, si elle est connue, sa précision. Le bouton à droite l’ouvre sur OpenStreetMap, dans le navigateur. Aucune carte n’est chargée avant ce clic.
 - **Ignorer une personne.** Cliquez sur son nom dans une conversation : sa fiche propose « Ignorer cette personne… ». Après confirmation, vous ne voyez plus ses messages ni ses invitations, dans Alpaga comme dans Tchap, sur tous vos appareils ; elle n’en est pas prévenue. Pour revenir en arrière, rouvrez sa fiche, ou « Mon compte », puis « Personnes ignorées ».
 - **Savoir qui a lu.** Les avatars des personnes qui ont lu un message s’affichent à droite de sa dernière ligne.
 - **Savoir qui écrit.** Sous la zone de saisie d’un canal, « Marie écrit… » signale qu’une personne est en train d’écrire. Les autres voient de même quand vous écrivez, mais pas ce que vous écrivez. Pour ne plus le signaler, décochez « Signaler quand j’écris », dans « Apparence ».
@@ -182,8 +185,9 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - de voir les membres, de changer leur rôle ou de les retirer ;
   - de modifier le nom et la description ;
   - de copier le lien du canal ;
-  - de voir ses fichiers (« Fichiers du canal »).
+  - de voir ses fichiers (« Fichiers du canal ») et ses messages épinglés (« Messages épinglés »).
 - **Retrouver un fichier.** « Fichiers du canal », dans le menu du canal, ou « Fichiers… » au clic droit sur un canal ou une conversation, ouvre à droite les images et documents partagés, les plus récents d’abord. Alpaga les cherche dans l’historique enregistré sur votre appareil, car le serveur ne lit pas les canaux chiffrés : le panneau dit jusqu’à quelle date il a cherché, et « Chercher plus loin » remonte encore. Rouvert pendant la même séance, il s’affiche aussitôt. Sur le téléphone, « Fichiers du canal » est dans le menu qui s’ouvre en touchant le nom du canal.
+- **Messages épinglés.** « Messages épinglés », dans le menu du canal, ou le nombre à côté de la punaise dans l’en-tête, ouvre à droite tous les messages épinglés du canal, avec ou sans lien, les plus récents d’abord. Un clic mène au message. Si vous pouvez épingler, la croix d’un message le retire des épinglés ; il reste dans le canal.
 - **Ranger un canal.** Vous pouvez le mettre en favori, en basse priorité, ou dans une de vos sections.
 - **Quitter un canal.** Choisissez « Quitter le canal… » dans le menu du canal, ou faites un clic droit sur son nom dans la liste (au téléphone, touchez le nom du canal). Alpaga vous dit d’abord comment y revenir : « Parcourir les canaux » pour un canal ouvert à l’équipe, une nouvelle invitation pour un canal sur invitation. Si vous en êtes le seul administrateur, il vous conseille de donner ce rôle à un autre membre avant de partir. Une conversation privée se quitte de la même façon.
 - **Liens Tchap.** Un lien vers un canal ou vers une personne s’ouvre directement dans Alpaga.
@@ -213,6 +217,8 @@ Dans cette fenêtre, « Ignorer les mentions de tout le canal (@room) » fait d�
 - s’il n’y a que des messages ordinaires non lus, sans mention, la pastille montre un point (« • » dans le Dock, point sur le bouton de la barre des tâches, alpaga à point dans la barre des menus). Pour ne compter que les mentions et les messages privés, choisissez « Mentions et messages privés seulement » dans « Notifications ».
 
 Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre compte, Ctrl+Q sous Windows et Linux, ⌘Q sur Mac, ou le clic droit sur son icône près de l’horloge.
+
+**Ouvrir Alpaga à l’ouverture de session.** Sur ordinateur, cochez cette case dans « Apparence » (menu de votre compte ; « Réglages… » sur Mac). Alpaga s’ouvre alors seul à chaque ouverture de session, fenêtre fermée : seule son icône apparaît, dans la barre des menus (Mac) ou près de l’horloge (Windows). La case est décochée au départ.
 
 **Sur iPhone**, l’icône d’Alpaga porte le nombre de messages qui vous attendent : ceux qui vous mentionnent, et les messages privés non lus. Ce nombre se met à jour quand Alpaga est ouvert, ou quand iOS le réveille en arrière-plan ; il demande d’avoir autorisé les notifications.
 
@@ -250,7 +256,7 @@ Le menu de votre compte, en bas de la barre des équipes, ouvre :
 Le bouton de la Suite numérique, dans la barre des équipes, mène aux outils de l’État dans votre navigateur : Visio, Docs, Grist, Fichiers, France Transfert.
 
 Dans un canal :
-- **Visio.** Associez une salle de visio au canal. Ensuite, « Rejoindre la visio », dans l’en-tête du canal, l’ouvre en un clic, pour tous ses membres.
+- **Visio.** Pour passer d’une discussion à un appel, cliquez sur « Visio », dans l’en-tête du canal, puis « Lancer une visio », ou envoyez `/visio` : Alpaga pose dans la conversation le lien d’une nouvelle salle Visio, que chacun ouvre dans son navigateur. La salle se crée quand une personne connectée par ProConnect suit le lien. Ce lien suffit pour entrer dans la salle : il n’est posé que dans la conversation où vous le demandez. Vous pouvez aussi associer une salle de visio au canal : ensuite, « Rejoindre la visio », dans l’en-tête du canal, l’ouvre en un clic, pour tous ses membres.
 - **Signets.** Épinglez des liens utiles en haut du canal, comme dans Tchap : tous ses membres les voient.
 
 ## Sur le téléphone

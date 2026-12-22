@@ -109,6 +109,18 @@ describe("marquer un canal comme non lu (#498)", () => {
     expect(getState().channels.find((c) => c.id === ROOM)?.unread).toBe(true);
   });
 
+  it("un accusé prévu avant la marque ne part pas non plus une fois le canal quitté (#827)", async () => {
+    rooms(true);
+    markCurrentRead();
+    await vi.advanceTimersByTimeAsync(100);
+    await setChannelUnread(ROOM, true);
+    // Quitté avant l'heure de l'accusé : la garde du canal ouvert ne joue plus.
+    await openChannel(OTHER);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toEqual([`non lu ${ROOM}`]);
+    expect(getState().channels.find((c) => c.id === ROOM)?.unread).toBe(true);
+  });
+
   it("en sortir puis y revenir le lit", async () => {
     await setChannelUnread(ROOM, true);
     rooms(true);

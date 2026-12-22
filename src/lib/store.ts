@@ -19,6 +19,7 @@ import {
   roomPermalink,
   type Permalink,
 } from "./permalinks";
+import { newVisioUrl } from "./suite";
 import {
   createTauriBackend,
   onUpdateProgress,
@@ -82,7 +83,9 @@ export type Rhs =
   | { kind: "reminders" }
   | { kind: "members"; scope: "channel" | "team" }
   /** Fichiers d’un canal (#671). */
-  | { kind: "files"; roomId: string };
+  | { kind: "files"; roomId: string }
+  /** Messages épinglés d’un canal (#780). */
+  | { kind: "pins"; roomId: string };
 /** Période d’une recherche, comptée depuis maintenant. */
 export type SearchDate = "all" | "today" | "week" | "month" | "year";
 
@@ -149,6 +152,8 @@ export type Modal =
   | "welcome"
   /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
   | "forward-message"
+  /** Signaler le message `reporting` à la modération (#784) : motif et confirmation. */
+  | "report-message"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
   /** Ignorer la personne `ignoring` : confirmation (#783). */
@@ -209,6 +214,19 @@ export interface Forwarding {
   body: string;
   /** Pièce jointe d’un canal chiffré : sa clé part avec elle, seulement vers un canal chiffré. */
   encryptedFile: boolean;
+}
+
+/** Le message de la fenêtre « Signaler » (#784). */
+export interface Reporting {
+  roomId: string;
+  eventId: string;
+  sender: string;
+  senderName: string;
+  senderAvatar: string | null;
+  ts: number;
+  body: string;
+  /** Canal chiffré : la modération ne peut pas lire le message, seulement le motif. */
+  encrypted: boolean;
 }
 
 export interface Deleting {
@@ -300,6 +318,7 @@ export interface State {
   /** La personne de la confirmation « Ignorer » (fenêtre `ignore-person`). */
   ignoring: { userId: string; name: string } | null;
   forwarding: Forwarding | null;
+  reporting: Reporting | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
@@ -550,6 +569,7 @@ let state: State = {
   ignoredUsers: [],
   ignoring: null,
   forwarding: null,
+  reporting: null,
   viewing: null,
   downloaded: {},
   composerFiles: {},
@@ -835,14 +855,14 @@ export function startUpdateChecks() {
 }
 
 /**
- * Cherche une version plus récente, sur le canal choisi. Une vérification automatique qui
+ * Cherche une version plus récente. Une vérification automatique qui
  * échoue (hors ligne, GitHub injoignable) ne dit rien ; celle demandée dans « À propos » le dit.
  */
 export async function checkForUpdate(asked = false) {
   if (state.update.kind === "installing" || state.update.kind === "checking") return;
   if (asked) setState({ update: { kind: "checking" } });
   try {
-    const found = await updateCheck(false);
+    const found = await updateCheck();
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
     setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
@@ -1079,6 +1099,7 @@ function emptyAccount(): Partial<State> {
     ignoredUsers: [],
     ignoring: null,
     forwarding: null,
+    reporting: null,
     viewing: null,
     downloaded: {},
     composerFiles: {},
@@ -1148,6 +1169,11 @@ export async function setChannelUnread(roomId: string, unread: boolean) {
   // redevient lu dès qu’on l’ouvre (#621).
   if (unread) {
     if (roomId === state.channelId && state.view === "channel") heldUnread = roomId;
+    // L'accusé de lecture prévu juste avant ne part plus, même si l'on quitte le canal avant
+    // son heure : la garde ci-dessus tombe en changeant de canal (#827).
+    const key = tlKey(roomId, null);
+    window.clearTimeout(markTimers.get(key));
+    markTimers.delete(key);
   } else {
     if (heldUnread === roomId) heldUnread = null;
     forgetUnreadFrom(roomId);
@@ -1841,6 +1867,16 @@ export function replyToLast(roomId: string): boolean {
 }
 
 /**
+ * « Messages épinglés » (#780), comme dans Mattermost : le panneau de droite liste ceux du
+ * canal, déjà chargés avec lui. Un second appel le referme.
+ */
+export function openPins(roomId: string) {
+  if (state.rhs?.kind === "pins" && state.rhs.roomId === roomId) return closeRhs();
+  closeRhs();
+  setState({ rhs: { kind: "pins", roomId } });
+}
+
+/**
  * Panneau « Fichiers » d’un canal (#671). Déjà parcouru pendant la séance : la liste est là
  * tout de suite, et se complète des fichiers arrivés depuis ; sinon, une première page.
  */
@@ -2244,6 +2280,8 @@ async function runCommand(
       notify(arg ? "Description du canal changée." : "Description du canal effacée.");
       return null;
     }
+    case "visio":
+      return startVisio(roomId, threadRoot);
     case "dnd": {
       const quiet = !!state.doNotDisturb;
       await (quiet ? stopDoNotDisturb() : startDoNotDisturb(null));
@@ -2669,6 +2707,38 @@ export async function forwardTo(toRoomId: string): Promise<string | null> {
   setState({ forwarding: null, modal: null, modalRoom: null });
   const to = state.channels.find((c) => c.id === toRoomId);
   notify(!to ? "Message transféré." : isDirect(to) ? `Message transféré à ${to.name}.` : `Message transféré dans ${channelTitle(to)}.`);
+  return null;
+}
+
+/** Un message d’un autre, déjà parti : il peut se signaler à la modération (#784). */
+export const canReport = (m: Message) => !!m.eventId && !m.sendState && !m.own && FORWARDABLE.has(m.kind);
+
+export function askReport(roomId: string, m: Message) {
+  if (!m.eventId) return;
+  const reporting: Reporting = {
+    roomId,
+    eventId: m.eventId,
+    sender: m.sender,
+    senderName: m.senderName,
+    senderAvatar: m.senderAvatar,
+    ts: m.ts,
+    body: stripReplyFallback(m.body) || m.attachment?.name || "",
+    encrypted: state.channels.find((c) => c.id === roomId)?.encrypted ?? true,
+  };
+  setState({ reporting, modal: "report-message", modalRoom: roomId });
+}
+
+/** Envoie le signalement à la modération de Tchap ; rend l’erreur à afficher, ou null. */
+export async function confirmReport(reason: string): Promise<string | null> {
+  const target = state.reporting;
+  if (!target) return null;
+  try {
+    await backend.reportMessage(target.roomId, target.eventId, reason);
+  } catch (e) {
+    return errorText(e);
+  }
+  setState({ reporting: null, modal: null, modalRoom: null });
+  notify("Message signalé à la modération de Tchap.");
   return null;
 }
 
@@ -3650,6 +3720,21 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
     if (!pinned) notify("Retiré des épinglés. Le message reste dans le canal.");
   } catch (e) {
     notify(errorText(e));
+  }
+}
+
+/**
+ * Visio en un clic (#840), comme la commande /visio de Tchap web : tire une nouvelle salle
+ * Visio et pose son lien dans la conversation, ou dans le fil. Le lien vaut clé d’accès à la
+ * salle : il ne part que là, dans un message qui dit ce qu’il ouvre. Rend l’erreur, ou null.
+ */
+export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
+  const url = newVisioUrl();
+  try {
+    await backend.sendMessage(roomId, threadRoot, `Visio : rejoignez la salle ${url}`);
+    return null;
+  } catch (e) {
+    return `Lien de visio non envoyé : ${errorText(e)}`;
   }
 }
 

@@ -54,6 +54,7 @@ flowchart LR
 | `share.rs` | iPhone : la feuille de partage d’iOS (`UIActivityViewController`) pour la copie d’une pièce jointe, effacée à sa fermeture (#336). L’interface ne la propose pas encore : elle attend le cycle de vie UIScene (#469). Sous Android, `MainActivity.kt` partage cette copie par le FileProvider, limité au dossier `partage` du cache, ou l’enregistre dans Téléchargements par MediaStore. |
 | `icons.rs` | Petites icônes dessinées à la volée (pastille de la barre des tâches de Windows, icône de la barre des menus du Mac). Bureau seulement. |
 | `logs.rs` | Journal du bureau dans un fichier : dossier des journaux de l’app, deux fichiers de 5 Mo au plus, effacés à la déconnexion (#345). Bureau seulement. |
+| `open_files.rs` | Mac et Linux : relève au lancement la limite douce des fichiers ouverts (256 pour une app lancée depuis le Finder) vers la limite dure, 10 240 au plus (#858). Sans cela, la première connexion d’un compte chargé échoue en « Too many open files ». |
 
 ### Synchronisation
 

@@ -230,8 +230,8 @@ pub struct Message {
     /// déjà nettoyée par le SDK, sans la citation des réponses. Absente pour
     /// un texte sans mise en forme.
     pub html: Option<String>,
-    /// `text`, `notice`, `emote`, `image`, `file`, `video`, `audio`, `utd`,
-    /// `redacted`, `membership` ou `other`.
+    /// `text`, `notice`, `emote`, `image`, `file`, `video`, `audio`,
+    /// `location`, `utd`, `redacted`, `membership` ou `other`.
     pub kind: &'static str,
     /// Pièce jointe d'une image, d'un fichier, d'une vidéo ou d'un son. Le
     /// corps du message est alors sa légende s'il diffère du nom du fichier.
@@ -258,6 +258,66 @@ pub struct Message {
     /// Sondage de Tchap ou d'Element (#627), avec ses votes : absent sinon.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub poll: Option<Poll>,
+    /// Position partagée (`m.location`, #782) : absente sinon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
+}
+
+/// Position partagée depuis Tchap ou Element (#782), lue dans son adresse
+/// `geo:` (RFC 5870). La page n'en tire qu'un lien vers une carte publique :
+/// rien n'est demandé à un service de cartes à l'affichage.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Location {
+    pub latitude: f64,
+    pub longitude: f64,
+    /// Précision, en mètres, si l'envoyeur l'a donnée.
+    pub uncertainty: Option<f64>,
+}
+
+impl Location {
+    /// `geo:48.8584,2.2945` ou `geo:48.8584,2.2945,35;u=20` ; rien pour une
+    /// adresse illisible ou hors des bornes de la Terre.
+    pub fn from_geo_uri(uri: &str) -> Option<Self> {
+        let uri = uri.trim();
+        let rest = uri.get(..4).filter(|scheme| scheme.eq_ignore_ascii_case("geo:")).and(uri.get(4..))?;
+        let mut parts = rest.split(';');
+        let mut coordinates = parts.next()?.split(',');
+        let latitude: f64 = coordinates.next()?.trim().parse().ok()?;
+        let longitude: f64 = coordinates.next()?.trim().parse().ok()?;
+        if !(latitude.is_finite() && longitude.is_finite())
+            || !(-90.0..=90.0).contains(&latitude)
+            || !(-180.0..=180.0).contains(&longitude)
+        {
+            return None;
+        }
+        let uncertainty = parts
+            .filter_map(|param| param.split_once('='))
+            .find(|(name, _)| name.trim().eq_ignore_ascii_case("u"))
+            .and_then(|(_, value)| value.trim().parse::<f64>().ok())
+            .filter(|meters| meters.is_finite() && *meters >= 0.0);
+        Some(Self { latitude, longitude, uncertainty })
+    }
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::Location;
+
+    #[test]
+    fn adresse_geo_lue() {
+        let tour = Location::from_geo_uri("geo:48.8584,2.2945").unwrap();
+        assert_eq!((tour.latitude, tour.longitude, tour.uncertainty), (48.8584, 2.2945, None));
+        let precise = Location::from_geo_uri("GEO:-33.8568,151.2153,12;u=25;crs=wgs84").unwrap();
+        assert_eq!((precise.latitude, precise.longitude, precise.uncertainty), (-33.8568, 151.2153, Some(25.0)));
+    }
+
+    #[test]
+    fn adresse_geo_refusee() {
+        for uri in ["", "geo:", "geo:48.8", "geo:abc,2", "geo:91,0", "geo:0,181", "geo:NaN,0", "https://example.org"] {
+            assert_eq!(Location::from_geo_uri(uri), None, "{uri}");
+        }
+    }
 }
 
 /// Sondage (MSC3381, comme Tchap et Element) et ses votes, tels que le SDK
