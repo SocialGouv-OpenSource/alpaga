@@ -649,6 +649,8 @@ export interface Backend {
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
   /** Ouvre le canal sur un message (#614) : une timeline centrée, sans les nouveaux messages. */
   timelineFocus(roomId: string, eventId: string): Promise<void>;
+  /** Aller à une date (#968) : le premier événement du salon à partir de `ts` (ms). */
+  eventAt(roomId: string, ts: number): Promise<string>;
   /** Canal ouvert sur un message : la suite, vers le dernier ; vrai quand elle est entière. */
   timelinePaginateForward(roomId: string): Promise<boolean>;
   /** `body` est du Markdown ; avec des mentions, il porte leurs liens et `mentions` le texte brut. */

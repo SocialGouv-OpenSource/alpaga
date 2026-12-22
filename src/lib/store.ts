@@ -5,7 +5,7 @@ import { takeCameraPhotos } from "../mobile/camera";
 import { IS_MOBILE } from "../mobile/platform";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
-import { parseCommand, SHRUG, unknownCommand } from "./commands";
+import { parseCommand, parseDay, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
@@ -168,6 +168,8 @@ export type Modal =
   | "about"
   /** « Me le rappeler » (#661) : l’heure du rappel du message `remindTarget`. */
   | "remind"
+  /** Aller à une date (#968) : le jour, dans le canal `modalRoom`. */
+  | "go-to-date"
   /** « Ne pas déranger » (#645) : la durée. */
   | "do-not-disturb"
   /** Image en grand : l’image du message `viewing`. */
@@ -2335,6 +2337,19 @@ async function runCommand(
     }
     case "visio":
       return startVisio(roomId, threadRoot);
+    case "date": {
+      if (threadRoot || !channel) return "/date va à un jour d’un canal : tapez-la dans le canal, pas dans un fil.";
+      if (!arg) {
+        openModal("go-to-date", roomId);
+        return null;
+      }
+      const day = parseDay(arg, Date.now());
+      if (day === null) return `Date incomprise : « ${arg} ». Écrivez par exemple « /date hier » ou « /date 14/12/2026 ».`;
+      const failure = await goToDate(roomId, day);
+      // La commande a été comprise : elle ne revient pas dans la zone de saisie.
+      if (failure) notify(failure);
+      return null;
+    }
     case "dnd": {
       const quiet = !!state.doNotDisturb;
       await (quiet ? stopDoNotDisturb() : startDoNotDisturb(null));
@@ -2862,6 +2877,44 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
     }
   }
   showMessage(eventId);
+}
+
+// ---------------------------------------------------------------- aller à une date (#968)
+
+/**
+ * Ouvre le canal sur le premier message d’un jour (minuit, en ms), ou du jour suivant qui en
+ * a, comme « Aller au message » (#614). Le serveur donne le premier événement à partir de
+ * cet instant ; ce peut être une réaction ou un changement d’état, qui ne s’affiche pas :
+ * le premier message montré à partir de ce jour en tient lieu. Rend l’erreur à afficher.
+ */
+export async function goToDate(roomId: string, day: number): Promise<string | null> {
+  let eventId: string;
+  try {
+    eventId = await backend.eventAt(roomId, day);
+  } catch (e) {
+    return `Date introuvable : ${errorText(e)}`;
+  }
+  if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true);
+  const key = tlKey(roomId, null);
+  const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
+  // Le téléphone n’a pas de quoi revenir au direct : il cherche dans ce qui est chargé.
+  if (!loaded && !IS_MOBILE) {
+    try {
+      await backend.timelineFocus(roomId, eventId);
+    } catch (e) {
+      return `Date introuvable : ${errorText(e)}`;
+    }
+  }
+  // La timeline centrée arrive peu après : on l’attend jusqu’à 5 secondes.
+  for (let tries = 0; tries < 100; tries++) {
+    const first = state.timelines[key]?.items.find((m) => m.eventId && m.ts >= day);
+    if (first?.eventId) {
+      showMessage(first.eventId);
+      return null;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+  }
+  return "Aucun message affiché à partir de cette date.";
 }
 
 /** Un message très long replié (#789) se déplie quand on y mène : on y vient pour le lire. */

@@ -1,6 +1,7 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { dayStart } from "../lib/commands";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
 import { errorText, fold, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
@@ -18,6 +19,7 @@ import {
   confirmReport,
   createChannel,
   createPoll,
+  goToDate,
   createSection,
   forwardTo,
   deleteSection,
@@ -44,6 +46,7 @@ import {
   messagePerson,
   NO_FILTERS,
   unreadIn,
+  notify,
   notifyLevels,
   notifySaved,
   notifyScope,
@@ -2243,6 +2246,7 @@ export function Modals() {
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
   if (modal === "remind") return <RemindDialog />;
+  if (modal === "go-to-date") return <GoToDateDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
@@ -2471,6 +2475,90 @@ function RemindDialog() {
               Programmer
             </button>
           </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+// ---------------------------------------------------------------- aller à une date (#968)
+
+/** Le même jour, `days` jours ou `months` mois plus tôt, à minuit. */
+function daysBefore(days: number, months = 0): number {
+  const d = new Date(dayStart(Date.now()));
+  d.setMonth(d.getMonth() - months, d.getDate() - days);
+  return d.getTime();
+}
+
+/** Jours proposés, comme dans Element. */
+const DATE_CHOICES = [
+  { label: "Aujourd’hui", day: () => daysBefore(0) },
+  { label: "Hier", day: () => daysBefore(1) },
+  { label: "Il y a une semaine", day: () => daysBefore(7) },
+  { label: "Il y a un mois", day: () => daysBefore(0, 1) },
+];
+
+/** Valeur d’un champ `date` : le jour de l’appareil. */
+function localDay(ts: number): string {
+  return localInput(ts).slice(0, 10);
+}
+
+/** « Aller à une date » : un jour proposé, d’un clic, ou une date choisie. */
+function GoToDateDialog() {
+  const roomId = useStore((s) => s.modalRoom);
+  const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
+  const [custom, setCustom] = useState(() => localDay(Date.now()));
+  const id = useId();
+  if (!roomId) return null;
+  const go = (day: number) => {
+    closeModal();
+    void goToDate(roomId, day).then((failure) => failure && notify(failure));
+  };
+  const chosen = new Date(`${custom}T00:00`).getTime();
+  const valid = Number.isFinite(chosen) && chosen <= Date.now();
+  return (
+    <Overlay label="Aller à une date" top={56}>
+      <div className="dialog">
+        <DialogHead
+          title="Aller à une date"
+          sub={channel ? sentence`Le premier message du jour, dans ${channelName(channel)}` : ""}
+        />
+        <div className="dialog-body">
+          <div className="quiet-choices" role="group" aria-label="Quel jour">
+            {DATE_CHOICES.map((choice, i) => (
+              <button
+                key={choice.label}
+                type="button"
+                className="btn btn-secondary"
+                autoFocus={i === 0}
+                onClick={() => go(choice.day())}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </div>
+          <label className="label" htmlFor={`${id}-day`}>
+            Une autre date
+          </label>
+          <form
+            className="remind-custom"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (valid) go(chosen);
+            }}
+          >
+            <input
+              id={`${id}-day`}
+              className="field"
+              type="date"
+              value={custom}
+              max={localDay(Date.now())}
+              onChange={(e) => setCustom(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary" disabled={!valid}>
+              Y aller
+            </button>
+          </form>
         </div>
       </div>
     </Overlay>

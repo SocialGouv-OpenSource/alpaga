@@ -105,6 +105,26 @@
 .day span:first-letter {
   text-transform: uppercase;
 }
+/* Aller à une date (#968) : le jour devient un bouton, à la même place que le texte. */
+.day-jump {
+  margin: -2px -6px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+/* Dans le bouton, le texte doit être un bloc pour que sa première lettre passe en capitale. */
+.day-jump span {
+  display: inline-block;
+}
+.day-jump:hover {
+  background: var(--hover);
+  color: var(--text);
+}
 .msg {
   position: relative;
   display: flex;

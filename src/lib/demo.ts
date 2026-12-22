@@ -915,6 +915,14 @@ export function createDemoBackend(): Backend {
     timelinePaginate: async () => true,
     // Tout l’historique de la démo est chargé : le message visé y est déjà (#614).
     timelineFocus: async () => {},
+    // Aller à une date (#968) : le premier message du canal à partir de cet instant.
+    eventAt: async (roomId, ts) => {
+      const first = (messages[roomId] ?? [])
+        .filter((m) => m.eventId && m.ts >= ts)
+        .sort((a, b) => a.ts - b.ts)[0];
+      if (!first?.eventId) throw new Error("aucun message à partir de cette date.");
+      return first.eventId;
+    },
     timelinePaginateForward: async () => true,
     uploadLimit: async () => 20 * 1024 * 1024,
     sendFile: (file, bytes) =>
