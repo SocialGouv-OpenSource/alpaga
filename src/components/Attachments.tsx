@@ -36,7 +36,7 @@ import {
 } from "../lib/store";
 import { setDarkScreen } from "../lib/theme";
 import type { Attachment, Message } from "../lib/types";
-import { KeepButtons } from "../mobile/keep";
+import { canShare, KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { useViewerGestures } from "../mobile/zoom";
 import {
@@ -500,11 +500,14 @@ function FileCard({
   const player = useRef<HTMLMediaElement | null>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const downloadButton = useRef<HTMLButtonElement>(null);
+  const unsupportedNote = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!asked.current) return;
     if (playback.kind === "ready") player.current?.focus();
     else if (playback.kind === "failed") retryButton.current?.focus();
-    else if (playback.kind === "unsupported") downloadButton.current?.focus();
+    // Au téléphone, le premier bouton pour garder le fichier ; sans lui (iPhone, #469), la
+    // phrase qui le dit (#835).
+    else if (playback.kind === "unsupported") (downloadButton.current ?? unsupportedNote.current)?.focus();
   }, [playback.kind]);
   const start = () => {
     asked.current = true;
@@ -533,7 +536,13 @@ function FileCard({
                 Chargement…
               </>
             ) : playback.kind === "unsupported" ? (
-              "Format illisible ici : téléchargez le fichier"
+              <span ref={unsupportedNote} tabIndex={-1}>
+                {!IS_MOBILE
+                  ? "Format illisible ici : téléchargez le fichier"
+                  : canShare()
+                    ? "Format illisible sur ce téléphone : enregistrez ou partagez le fichier"
+                    : "Format illisible sur ce téléphone : ouvrez-le depuis un ordinateur"}
+              </span>
             ) : playback.kind === "failed" ? (
               <>
                 Lecture impossible ·{" "}
@@ -563,7 +572,7 @@ function FileCard({
             <IconPlay />
           </button>
         )}
-        {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} />}
+        {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} firstRef={downloadButton} />}
         {scan === "clean" && !IS_MOBILE && (
           <button
             ref={downloadButton}
