@@ -1,7 +1,8 @@
 // Pièces jointes des messages (#143) : l’image, ou la carte du fichier. Rien
 // n’est téléchargé avant le feu vert de l’antivirus de Tchap ; un fichier
 // refusé garde sa carte, en rouge, sans aperçu. L’image s’ouvre en grand et se
-// copie ; une pièce jointe saine s’enregistre dans Téléchargements (#144).
+// copie ; une pièce jointe saine s’enregistre dans Téléchargements (#144). Un son ou
+// une vidéo se lit dans la conversation (#779), depuis la mémoire de la page.
 import { useEffect, useRef, useState } from "react";
 import {
   attachmentName,
@@ -12,13 +13,16 @@ import {
   imageBox,
   imageMeta,
   knownVerdict,
+  PLAY_LIMIT,
+  playableType,
   scanAttachment,
 } from "../lib/attachments";
 import { useDialogFocus } from "../lib/focus";
-import { formatTime } from "../lib/format";
+import { formatDay, formatTime } from "../lib/format";
 import {
   closeModal,
   mediaImage,
+  mediaPlay,
   mediaScan,
   mediaSrc,
   notify,
@@ -26,6 +30,8 @@ import {
   revealAttachment,
   saveAttachment,
   useStore,
+  viewerImages,
+  viewNeighbor,
   type Viewing,
 } from "../lib/store";
 import { setDarkScreen } from "../lib/theme";
@@ -33,7 +39,19 @@ import type { Attachment, Message } from "../lib/types";
 import { KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { useViewerGestures } from "../mobile/zoom";
-import { IconAlert, IconClose, IconCopy, IconDownload, IconFile } from "./icons";
+import {
+  IconAlert,
+  IconArrowLeft,
+  IconArrowRight,
+  IconClose,
+  IconCopy,
+  IconDownload,
+  IconFile,
+  IconMinus,
+  IconPlay,
+  IconPlus,
+} from "./icons";
+import { useViewerZoom, ZOOM_STEP } from "./viewerZoom";
 import { Avatar } from "./ui";
 
 /** `local` : message pas encore parti, rien à analyser. */
@@ -127,7 +145,41 @@ export function MessageAttachment({ m, attachment }: { m: Message; attachment: A
       />
     );
   }
-  return <FileCard eventId={m.eventId} attachment={attachment} scan={scan} retry={retry} />;
+  const playable = m.kind === "audio" || m.kind === "video" ? m.kind : null;
+  return <FileCard eventId={m.eventId} attachment={attachment} scan={scan} retry={retry} playable={playable} />;
+}
+
+/**
+ * Son ou vidéo à lire dans la conversation (#779) : rien n’est téléchargé avant « Lire ».
+ * Le moteur rend le fichier déchiffré après l’antivirus ; la page en fait un Blob, en
+ * mémoire, jamais écrit en clair sur le disque, et le libère quand le message disparaît.
+ */
+type Playback =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "failed" }
+  /** Le système ne sait pas lire ce format (Ogg sur un ancien macOS…) : reste le téléchargement. */
+  | { kind: "unsupported" }
+  | { kind: "ready"; url: string };
+
+function usePlayback(eventId: string | null, mimetype: string | null) {
+  const [playback, setPlayback] = useState<Playback>({ kind: "idle" });
+  useEffect(() => {
+    if (playback.kind !== "ready") return;
+    return () => URL.revokeObjectURL(playback.url);
+  }, [playback]);
+  const play = async () => {
+    if (!eventId || playback.kind === "loading") return;
+    setPlayback({ kind: "loading" });
+    try {
+      const bytes = await mediaPlay(eventId);
+      setPlayback({ kind: "ready", url: URL.createObjectURL(new Blob([bytes], { type: playableType(mimetype) })) });
+    } catch {
+      setPlayback({ kind: "failed" });
+    }
+  };
+  const unsupported = () => setPlayback({ kind: "unsupported" });
+  return { playback, play, unsupported };
 }
 
 /** Copie l’image entière d’un message ; le toast dit si c’est fait. */
@@ -224,12 +276,26 @@ function MessageImage({
  * Image en grand (#144) : par-dessus le reste de l’app. Le focus va sur
  * « Fermer » ; Échap, « Fermer » ou un clic sur le fond referment, et le focus
  * revient sur la vignette. Au téléphone, les gestes du doigt (#336) : pincer ou
- * toucher deux fois pour zoomer, glisser vers le bas pour fermer.
+ * toucher deux fois pour zoomer, glisser vers le bas pour fermer. Au bureau (#781), ← et →
+ * passent aux images voisines du canal, + − et 0 zooment, comme le double clic et le
+ * pincement du pavé tactile ; l’image zoomée se déplace en la faisant glisser.
  */
 export function ImageViewer() {
   const viewing = useStore((s) => s.viewing);
   const eventId = viewing?.message.eventId;
-  return viewing && eventId ? <Viewer key={eventId} viewing={viewing} eventId={eventId} /> : null;
+  // Sans clé : la fenêtre reste quand on passe d’une image à l’autre, le focus aussi.
+  return viewing && eventId ? <Viewer viewing={viewing} eventId={eventId} /> : null;
+}
+
+/** L’image d’un message dans la visionneuse : la vignette, déjà dans le cache, en attendant l’entière. */
+function ViewerImage({ eventId, name }: { eventId: string; name: string }) {
+  const [full, setFull] = useState(false);
+  return (
+    <>
+      {!full && <img src={mediaSrc(eventId)} alt={name} draggable={false} />}
+      <img src={mediaSrc(eventId, true)} alt={name} hidden={!full} draggable={false} onLoad={() => setFull(true)} />
+    </>
+  );
 }
 
 function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Viewing; eventId: string }) {
@@ -241,21 +307,93 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
     setDarkScreen(true);
     return () => setDarkScreen(false);
   }, []);
-  // La vignette, déjà dans le cache, en attendant l’image entière.
-  const [full, setFull] = useState(false);
   const download = useDownload(eventId);
   const name = attachmentName(attachment.name);
-  const meta = [m.senderName, formatTime(m.ts), attachment.size === null ? null : formatSize(attachment.size)]
+  // Les images voisines du canal (#781), au bureau.
+  // Sa place, « rang/nombre » : une chaîne, que le store compare sans rendu de trop.
+  const place = useStore((s) => {
+    if (IS_MOBILE) return "-1/0";
+    const images = viewerImages(s, eventId);
+    return `${images.findIndex((x) => x.eventId === eventId)}/${images.length}`;
+  });
+  const [at, count] = place.split("/").map(Number) as [number, number];
+  const position = count > 1 && at >= 0 ? `Image ${at + 1} sur ${count}` : null;
+  const zoom = useViewerZoom(shell, !IS_MOBILE, eventId);
+  // Au bout de la liste, la flèche qui avait le focus disparaît : il passe à l’autre, sinon à
+  // « Fermer », plutôt que de rester sur un bouton caché (RGAA 12.8).
+  useEffect(() => {
+    const root = shell.current;
+    const active = document.activeElement;
+    // Chromium ôte le focus d’un bouton désactivé (il va à la page) ; WebKit le lui laisse.
+    if (!root || (active && root.contains(active) && !(active instanceof HTMLButtonElement && active.disabled))) return;
+    const other = root.querySelector<HTMLButtonElement>(".viewer-nav:not(:disabled)");
+    (other ?? root.querySelector<HTMLButtonElement>(".viewer-close"))?.focus();
+  }, [at, count]);
+  useEffect(() => {
+    if (IS_MOBILE) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      // Le focus sur un bouton de la barre : ← et → restent aux images, pas au bouton.
+      const action: Record<string, () => void> = {
+        ArrowLeft: () => viewNeighbor(-1),
+        ArrowRight: () => viewNeighbor(1),
+        "+": () => zoom.current?.zoomBy(ZOOM_STEP),
+        "=": () => zoom.current?.zoomBy(ZOOM_STEP),
+        "-": () => zoom.current?.zoomBy(1 / ZOOM_STEP),
+        "0": () => zoom.current?.reset(),
+      };
+      const run = action[e.key];
+      if (!run) return;
+      e.preventDefault();
+      run();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [zoom]);
+  const meta = [
+    m.senderName,
+    `${formatDay(m.ts)} à ${formatTime(m.ts)}`,
+    attachment.size === null ? null : formatSize(attachment.size),
+    position,
+  ]
     .filter(Boolean)
     .join(" · ");
   return (
     <div ref={shell} className="viewer" role="dialog" aria-modal="true" aria-label={name}>
+      {/* L’image change sans que la fenêtre se ferme : son nom et sa place sont annoncés. */}
+      {position && (
+        <span className="sr-only" role="status">
+          {`${name}, ${position.toLowerCase()}`}
+        </span>
+      )}
       <div className="viewer-bar">
         <Avatar id={m.sender} name={m.senderName} size={32} avatar={m.senderAvatar} />
         <div className="viewer-who">
           <strong className="ellipsis">{name}</strong>
           <span className="ellipsis">{meta}</span>
         </div>
+        {!IS_MOBILE && (
+          <>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Dézoomer"
+              title="Dézoomer (−)"
+              onClick={() => zoom.current?.zoomBy(1 / ZOOM_STEP)}
+            >
+              <IconMinus size={20} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Zoomer"
+              title="Zoomer (+), ou double clic sur l’image"
+              onClick={() => zoom.current?.zoomBy(ZOOM_STEP)}
+            >
+              <IconPlus size={20} />
+            </button>
+          </>
+        )}
         {/* Téléphone : enregistrer (Android) et partager, par le système (#336). */}
         {IS_MOBILE ? (
           <KeepButtons eventId={eventId} />
@@ -280,7 +418,14 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
         >
           <IconCopy size={20} />
         </button>
-        <button type="button" className="icon-btn" aria-label="Fermer" title="Fermer (Échap)" onClick={closeModal} autoFocus>
+        <button
+          type="button"
+          className="icon-btn viewer-close"
+          aria-label="Fermer"
+          title="Fermer (Échap)"
+          onClick={closeModal}
+          autoFocus
+        >
           <IconClose size={20} />
         </button>
       </div>
@@ -294,8 +439,31 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
           closeModal();
         }}
       >
-        {!full && <img src={mediaSrc(eventId)} alt={name} />}
-        <img src={mediaSrc(eventId, true)} alt={name} hidden={!full} onLoad={() => setFull(true)} />
+        <ViewerImage key={eventId} eventId={eventId} name={name} />
+        {count > 1 && (
+          <>
+            <button
+              type="button"
+              className="icon-btn viewer-nav viewer-prev"
+              aria-label="Image précédente"
+              title="Image précédente (←)"
+              disabled={at <= 0}
+              onClick={() => viewNeighbor(-1)}
+            >
+              <IconArrowLeft size={22} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn viewer-nav viewer-next"
+              aria-label="Image suivante"
+              title="Image suivante (→)"
+              disabled={at < 0 || at >= count - 1}
+              onClick={() => viewNeighbor(1)}
+            >
+              <IconArrowRight size={22} />
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -306,54 +474,136 @@ function FileCard({
   attachment,
   scan,
   retry,
+  playable = null,
 }: {
   eventId: string | null;
   attachment: Attachment;
   scan: Scan;
   retry: () => void;
+  /** Son ou vidéo, à lire dans la conversation (#779). */
+  playable?: "audio" | "video" | null;
 }) {
   const blocked = scan === "blocked";
   const download = useDownload(eventId);
+  const { playback, play, unsupported } = usePlayback(eventId, attachment.mimetype);
   const name = attachmentName(attachment.name);
   const type = fileType(name);
+  const canPlay =
+    !!playable &&
+    scan === "clean" &&
+    !!eventId &&
+    (attachment.size === null || attachment.size <= PLAY_LIMIT) &&
+    (playback.kind === "idle" || playback.kind === "loading");
+  // Le bouton « Écouter » part une fois le son prêt : le focus suit (RGAA 12.8), vers le
+  // lecteur, « Réessayer » ou « Télécharger ». Seulement après un clic de la personne.
+  const asked = useRef(false);
+  const player = useRef<HTMLMediaElement | null>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const downloadButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!asked.current) return;
+    if (playback.kind === "ready") player.current?.focus();
+    else if (playback.kind === "failed") retryButton.current?.focus();
+    else if (playback.kind === "unsupported") downloadButton.current?.focus();
+  }, [playback.kind]);
+  const start = () => {
+    asked.current = true;
+    void play();
+  };
   return (
-    <div className={`attachment${blocked ? " blocked" : ""}`}>
-      <span className="attachment-type" aria-hidden="true">
-        {blocked ? <IconAlert size={20} /> : type || <IconFile size={18} />}
-      </span>
-      <span className="attachment-text">
-        <span className="attachment-name" title={name}>
-          {name}
+    <>
+      <div className={`attachment${blocked ? " blocked" : ""}`}>
+        <span className="attachment-type" aria-hidden="true">
+          {blocked ? <IconAlert size={20} /> : type || <IconFile size={18} />}
         </span>
-        <span className="attachment-meta">
-          {scan === "scanning" ? (
-            <Scanning />
-          ) : scan === "error" ? (
-            <Failed retry={retry} />
-          ) : blocked ? (
-            "Bloqué par l’antivirus de Tchap"
-          ) : download.busy ? (
-            <Downloading />
-          ) : download.name && eventId ? (
-            <Downloaded eventId={eventId} />
-          ) : (
-            fileMeta(attachment)
-          )}
+        <span className="attachment-text">
+          <span className="attachment-name" title={name}>
+            {name}
+          </span>
+          <span className="attachment-meta">
+            {scan === "scanning" ? (
+              <Scanning />
+            ) : scan === "error" ? (
+              <Failed retry={retry} />
+            ) : blocked ? (
+              "Bloqué par l’antivirus de Tchap"
+            ) : playback.kind === "loading" ? (
+              <>
+                <span className="spinner spinner-xs" aria-hidden="true" />
+                Chargement…
+              </>
+            ) : playback.kind === "unsupported" ? (
+              "Format illisible ici : téléchargez le fichier"
+            ) : playback.kind === "failed" ? (
+              <>
+                Lecture impossible ·{" "}
+                <button ref={retryButton} type="button" className="btn-link" onClick={start}>
+                  Réessayer
+                </button>
+              </>
+            ) : download.busy ? (
+              <Downloading />
+            ) : download.name && eventId ? (
+              <Downloaded eventId={eventId} />
+            ) : (
+              fileMeta(attachment)
+            )}
+          </span>
         </span>
-      </span>
-      {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} />}
-      {scan === "clean" && !IS_MOBILE && (
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label={`Télécharger ${name}`}
-          title="Télécharger"
-          disabled={download.busy}
-          onClick={() => void download.save()}
-        >
-          <IconDownload />
-        </button>
-      )}
-    </div>
+        {canPlay && (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={`${playable === "video" ? "Regarder" : "Écouter"} ${name}`}
+            title={playable === "video" ? "Regarder" : "Écouter"}
+            // Pendant le chargement, le bouton garde le focus : aria-disabled, pas disabled.
+            aria-disabled={playback.kind === "loading" || undefined}
+            onClick={start}
+          >
+            <IconPlay />
+          </button>
+        )}
+        {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} />}
+        {scan === "clean" && !IS_MOBILE && (
+          <button
+            ref={downloadButton}
+            type="button"
+            className="icon-btn"
+            aria-label={`Télécharger ${name}`}
+            title="Télécharger"
+            disabled={download.busy}
+            onClick={() => void download.save()}
+          >
+            <IconDownload />
+          </button>
+        )}
+      </div>
+      {playback.kind === "ready" &&
+        (playable === "video" ? (
+          <video
+            ref={(el) => {
+              player.current = el;
+            }}
+            className="attachment-player video"
+            src={playback.url}
+            controls
+            autoPlay
+            aria-label={`Vidéo ${name}`}
+            onError={unsupported}
+          />
+        ) : (
+          <audio
+            ref={(el) => {
+              player.current = el;
+            }}
+            className="attachment-player"
+            src={playback.url}
+            controls
+            autoPlay
+            aria-label={`Son ${name}`}
+            onError={unsupported}
+          />
+        ))}
+    </>
   );
 }

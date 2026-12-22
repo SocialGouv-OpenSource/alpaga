@@ -1,0 +1,94 @@
+# Garde de maintenance (#847). Une équipe de maintenance travaille sous le même compte GitHub que
+# l'équipe principale : GitHub ne distingue pas ses PR et ne peut pas y exiger de relecture. Un
+# arrêt contre l'erreur, pas une protection contre la malveillance.
+# - « Étiquette maintenance » : sur une PR dont la branche commence par `maintenance/`,
+#   l'étiquette `maintenance` est posée toute seule. Ce job écrit dans la PR : il ne prend pas le
+#   code de la PR, ni aucune copie du dépôt.
+# - « Garde de maintenance » (vérification exigée) : sur une PR `maintenance/…` ou étiquetée
+#   `maintenance`, elle échoue si la PR touche un chemin sensible (outils/chemins-sensibles.txt),
+#   `.github/`, un numéro de version ou CHANGELOG.md, sauf avec l'étiquette `relu-coeur`, que
+#   seule l'équipe principale pose (CONTRIBUTING.md). Elle se relance quand une étiquette est
+#   posée ou retirée. Le script et la liste sont ceux de main (SHA de base), jamais ceux de la
+#   PR. Toute autre PR passe d'emblée, et la file de fusion aussi : c'est une barrière de PR.
+# Mêmes règles que checks.yml : aucun droit par défaut, jeton non gardé dans la copie du dépôt,
+# actions épinglées par SHA, valeurs de l'événement en variables.
+name: Maintenance
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  merge_group:
+    types: [checks_requested]
+
+permissions: {}
+
+concurrency:
+  group: maintenance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  etiquette:
+    name: Étiquette maintenance
+    if: >-
+      github.event_name == 'pull_request' && startsWith(github.head_ref, 'maintenance/') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !contains(github.event.pull_request.labels.*.name, 'maintenance')
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write # poser l'étiquette
+    timeout-minutes: 5
+    steps:
+      - name: Poser l'étiquette maintenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPOT: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr edit "$PR" -R "$DEPOT" --add-label maintenance
+
+  garde:
+    name: Garde de maintenance
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie de main et les commits de la PR
+    timeout-minutes: 10
+    env:
+      EVENEMENT: ${{ github.event_name }}
+      BRANCHE: ${{ github.head_ref }}
+      ETIQUETTES: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+      BASE: ${{ github.event.pull_request.base.sha }}
+      TETE: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: PR concernée ?
+        id: concernee
+        run: |
+          if [ "$EVENEMENT" != pull_request ]; then
+            echo "File de fusion : la garde a eu lieu sur la PR."
+          elif [[ "$BRANCHE" != maintenance/* && ",$ETIQUETTES," != *,maintenance,* ]]; then
+            echo "PR de l'équipe principale : non concernée."
+          elif [[ ",$ETIQUETTES," == *,relu-coeur,* ]]; then
+            echo "PR de maintenance relue par l'équipe principale (étiquette relu-coeur)."
+            echo "**Garde de maintenance** : relue par l'équipe principale (relu-coeur)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "oui=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # main, pas la PR : le script et la liste qui tournent ici sont ceux déjà fusionnés.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.concernee.outputs.oui
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Ce que la PR touche
+        if: steps.concernee.outputs.oui
+        run: |
+          git fetch --quiet origin "$TETE"
+          base=$(git merge-base "$BASE" "$TETE")
+          if ! outils/garde-maintenance.sh "$base" "$TETE" > "$RUNNER_TEMP/garde.md"; then
+            cat "$RUNNER_TEMP/garde.md"
+            { echo "### Garde de maintenance"; cat "$RUNNER_TEMP/garde.md"; } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::PR de maintenance : relecture de l'équipe principale nécessaire (étiquette relu-coeur)."
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/garde.md"

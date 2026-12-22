@@ -3,7 +3,7 @@
 // bouton Retour ou par le retour du système (bouton ou geste d'Android).
 // L'interface seule : ni le moteur Rust, ni Tchap. Les données de la démo sont fictives.
 import type { Locator, Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { appuiLong, expect, ouvrirDemo, test } from "../outils";
 
 const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
 const ecranCanaux = (page: Page) => page.getByRole("region", { name: "Canaux" });
@@ -41,13 +41,12 @@ async function envoyer(page: Page, ecran: Locator, saisie: string, texte: string
 
 /**
  * Appui long sur un message : la feuille de ses actions. Le doigt se pose une fois le
- * message immobile et bien sous lui (`hover` l'attend) : à l'ouverture, la conversation
- * peut encore glisser vers le bas, et un appui posé à l'ancienne place du message
- * tomberait à côté, sans feuille (#446).
+ * message immobile et bien sous lui (`appuiLong` l'attend) : à l'ouverture, la conversation
+ * peut encore glisser, et un appui posé à l'ancienne place du message tomberait à côté,
+ * sans feuille (#446, #727).
  */
 async function actionsDuMessage(page: Page, message: Locator) {
-  await message.hover({ position: { x: 30, y: 10 } });
-  await page.mouse.down();
+  await appuiLong(page, message, { x: 30, y: 10 });
   const feuille = page.getByRole("dialog", { name: "Actions du message" });
   await expect(feuille).toBeVisible();
   await page.mouse.up();

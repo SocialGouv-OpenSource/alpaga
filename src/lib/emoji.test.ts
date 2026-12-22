@@ -8,6 +8,7 @@ import {
   emojiCodeBefore,
   emojiQuery,
   keyboardEmojiForCode,
+  jumboEmoji,
   onlyEmoji,
   reactionShortcut,
   searchEmoji,
@@ -224,6 +225,18 @@ describe("onlyEmoji", () => {
 
   it("ni lettres, ni chiffres seuls, ni blancs", () => {
     for (const t of ["", "a", "12", "#", "👍 ", "👍a"]) expect(onlyEmoji(t), t).toBe(false);
+  });
+});
+
+describe("jumboEmoji (#791)", () => {
+  it("un à trois emojis, blancs permis entre eux", () => {
+    for (const e of ["👍", " 🎉 ", "👍🏽", "🇫🇷", "👨‍👩‍👧", "1️⃣", "😀😍", "👍 👍 👍", "❤️❤️❤️"]) {
+      expect(jumboEmoji(e), e).toBe(true);
+    }
+  });
+
+  it("ni texte, ni plus de trois emojis", () => {
+    for (const t of ["", "  ", "Bravo 👍", "👍👍👍👍", "🇫🇷🇩🇪🇮🇹🇪🇸", "12", ":)"]) expect(jumboEmoji(t), t).toBe(false);
   });
 });
 

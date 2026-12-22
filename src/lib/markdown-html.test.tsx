@@ -142,6 +142,18 @@ describe("couleurs, listes et tableaux", () => {
   });
 });
 
+describe("blocs de code (#788)", () => {
+  const code = (html: string) => elements(parseHtml(html)).find((e) => e.tag === "code")?.attrs;
+  it("la langue d'Element : class=\"language-…\"", () => {
+    expect(code('<pre><code class="language-bash">echo ok</code></pre>')).toEqual({ lang: "bash" });
+    expect(code('<pre><code class="hljs language-c++">int a;</code></pre>')).toEqual({ lang: "c++" });
+  });
+  it("une classe sans langue, ou une langue douteuse, ne passe pas", () => {
+    expect(code('<pre><code class="hljs">x</code></pre>')).toBeUndefined();
+    expect(code('<pre><code class="language-<script>">x</code></pre>')).toBeUndefined();
+  });
+});
+
 describe("rendu", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -181,5 +193,17 @@ describe("rendu", () => {
     expect(bodies[0].textContent).toBe("**premier**");
     expect(bodies[0].querySelector("strong")).toBeNull();
     expect(bodies[1].querySelector("strong")?.textContent).toBe("second");
+  });
+
+  it("bloc de code : « Copier » copie son texte, avec sa langue dans le nom du bouton (#788)", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await act(async () => root.render(<RichBody body={"```bash\necho un\necho deux\n```"} />));
+    expect(container.querySelector(".md-code-lang")?.textContent).toBe("bash");
+    const button = container.querySelector<HTMLButtonElement>(".md-code-copy");
+    expect(button?.getAttribute("aria-label")).toBe("Copier le code bash");
+    await act(async () => button?.click());
+    expect(writeText).toHaveBeenCalledWith("echo un\necho deux");
+    expect(button?.textContent).toBe("Copié");
   });
 });

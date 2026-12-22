@@ -216,6 +216,22 @@ export function onlyEmoji(text: string): boolean {
   return EMOJI_ONLY.test(text) && PICTURE.test(text);
 }
 
+// Un emoji : drapeau (deux lettres régionales), touche (1️⃣), ou pictogramme avec sa
+// teinte, ses variantes et ses séquences (👨‍👩‍👧, 🏴󠁧󠁢󠁳󠁣󠁴󠁿).
+const ONE_EMOJI =
+  /\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*)*/gu;
+
+/**
+ * Un message fait seulement d’un à trois emojis, blancs permis entre eux (#791) :
+ * il s’affiche en grand, comme dans Mattermost et Element.
+ */
+export function jumboEmoji(text: string): boolean {
+  const compact = text.replace(/\s+/g, "");
+  if (!onlyEmoji(compact)) return false;
+  const count = compact.match(ONE_EMOJI)?.length ?? 0;
+  return count >= 1 && count <= 3;
+}
+
 /**
  * L’emoji de la barre de suggestions du clavier a pris la place du code en cours de frappe
  * (#227) : Gboard remplace « thumbsup » par « 👍 » et laisse le deux-points (« : 👍 »).

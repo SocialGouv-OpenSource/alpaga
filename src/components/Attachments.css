@@ -138,6 +138,19 @@ html.mobile .attach-acts {
   color: var(--error-text);
 }
 
+/* Son ou vidéo lu dans la conversation (#779) : les contrôles du navigateur, sous la carte. */
+.attachment-player {
+  display: block;
+  width: min(100%, 360px);
+  margin-top: 6px;
+}
+.attachment-player.video {
+  width: min(100%, 480px);
+  max-height: 360px;
+  border-radius: 10px;
+  background: #000;
+}
+
 /* ---------------------------------------------------------------- image en grand (#144) */
 /* Fond presque noir en clair comme en sombre (contraste du texte : 8,6:1). Au-dessus
    des fenêtres et des menus, sous le toast qui confirme la copie. */
@@ -193,6 +206,43 @@ html.mobile .attach-acts {
   border-radius: 6px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
 }
+/* Bureau (#781) : l’image zoomée (+ −, double clic, pincement du pavé tactile) se déplace en
+   la faisant glisser, sans sortir de la scène ; src/components/viewerZoom.ts pose --zoom. */
+html:not(.mobile) .viewer-stage {
+  position: relative;
+  overflow: hidden;
+}
+html:not(.mobile) .viewer-stage img {
+  transform: translate(var(--zoom-x, 0px), var(--zoom-y, 0px)) scale(var(--zoom, 1));
+  -webkit-user-select: none;
+  user-select: none;
+}
+html:not(.mobile) .viewer-zoomed .viewer-stage img {
+  cursor: grab;
+}
+html:not(.mobile) .viewer-dragging .viewer-stage img {
+  cursor: grabbing;
+}
+/* Images voisines du canal : deux boutons ronds, de part et d’autre de la scène. */
+.viewer-nav {
+  position: absolute;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+}
+.viewer-nav:disabled {
+  visibility: hidden;
+}
+.viewer-prev {
+  left: 12px;
+}
+.viewer-next {
+  right: 12px;
+}
+
 /* Téléphone : l’image prend toute la largeur ; ni « Copier l’image » ni partage pour l’instant,
    ils viendront avec le point 2 de #336. Glissée vers le bas pour fermer (#336), l’image laisse
    voir l’app par transparence, et le bandeau s’efface : src/mobile/zoom.ts pose --dismiss, de 0 à 1. */

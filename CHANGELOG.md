@@ -13,6 +13,31 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.15 — 22 décembre 2026
+
+- **Sécurité.** La bibliothèque Matrix passe en 0.20.1, qui corrige six failles du chiffrement et de la vérification des sessions, dont des messages qui pouvaient partir en clair dans un salon chiffré tout juste créé. Mettez à jour.
+- **Signaler.** « Signaler… », dans le menu « Plus d’actions » d’un message, prévient l’équipe de modération de Tchap (message choquant, hameçonnage), avec un motif si vous le souhaitez.
+- **Position.** Une position partagée depuis Tchap s’affiche dans le message, avec un lien vers une carte.
+- **Visio.** Pour lancer une visio depuis un canal, cliquez sur « Visio » dans son en-tête puis « Lancer une visio », ou envoyez `/visio` : le lien d’une nouvelle salle Visio est posé dans la conversation.
+- **Première connexion.** Sur Mac et Linux, la première connexion d’un compte qui a beaucoup de canaux n’échoue plus par manque de fichiers ouverts.
+
+## 0.4.14 — 22 décembre 2026
+
+- **Linux.** Alpaga ne gèle plus pendant la saisie sur les ordinateurs à carte graphique NVIDIA. La fenêtre se figeait après quelques phrases tapées, jusqu’au redémarrage de l’app.
+- **Mots-clés.** Dans « Notifications », la liste « Mots-clés » permet de suivre un mot (un projet, une astreinte) : un message qui le contient vous prévient comme une mention, dans Alpaga et dans Tchap.
+- **Sons et vidéos.** Les messages vocaux et les vidéos s’écoutent et se regardent dans la conversation, avec « Écouter » ou « Regarder ».
+- **Blocs de code.** Un bouton « Copier » sur chaque bloc de code.
+- **Démarrage.** Au lancement, Alpaga affiche la liste et le canal ouvert avant de compléter son index de recherche.
+- **Non lu.** Un canal marqué comme non lu le reste quand on passe aussitôt à un autre canal.
+
+## 0.4.13 — 22 décembre 2026
+
+- **Commandes « / ».** Tapez « / » dans la zone de saisie : Alpaga propose ses commandes, comme Mattermost. Une commande inconnue ou impossible ne part pas : la raison s’affiche, et votre texte reste.
+- **Démarrage.** Les règles d’accès des salons sont gardées sur l’appareil : au lancement, Alpaga fait beaucoup moins de requêtes au serveur.
+- **Accessibilité.** Les vues Mentions, Enregistrés, Brouillons et Rappels annoncent qu’elles sont ouvertes. Après une suppression, le focus passe à l’entrée voisine. ⌥ clic (Alt clic sous Windows et Linux) figure dans la liste des raccourcis.
+- **Windows.** Les installateurs des mises à jour précédentes ne s’accumulent plus dans le dossier temporaire.
+- **À propos.** La case « Recevoir les versions de test » disparaît : chaque version publiée est stable, et Alpaga vous propose toujours la dernière.
+
 ## 0.4.12 — 21 décembre 2026
 
 - **Liste des salons.** Les salons qui ont des messages à lire passent tout en haut de la liste, au-dessus des Favoris. Pour revenir à l’ancien classement, décochez « Regrouper les non-lus en tête » dans les Préférences.
