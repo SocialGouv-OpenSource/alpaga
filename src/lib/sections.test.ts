@@ -77,3 +77,33 @@ describe("non-lus en tête (#649)", () => {
     expect(canaux({ kept: null })).toEqual(["alpha", "zeta"]);
   });
 });
+
+describe("tri au choix par section (#743)", () => {
+  const liste = [
+    channel("zeta", { order: 1 }),
+    channel("alpha", { order: 3 }),
+    channel("mu", { order: 2 }),
+    channel("dm-b", { kind: "dm", peer: "@b:exemple.fr", order: 1 }),
+    channel("dm-a", { kind: "dm", peer: "@a:exemple.fr", order: 2 }),
+  ];
+  const ordre = (sorts: Record<string, "name" | "recent">) =>
+    Object.fromEntries(
+      buildSections(liste, TEAM, [], ORDER, [], null, sorts).map((s) => [s.id, s.items.map((c) => c.id)]),
+    );
+
+  it("par défaut : les canaux par nom, les messages directs par activité", () => {
+    expect(ordre({})).toMatchObject({ channels: ["alpha", "mu", "zeta"], dms: ["dm-b", "dm-a"] });
+  });
+
+  it("au choix : les canaux par activité, les messages directs par nom", () => {
+    expect(ordre({ channels: "recent", dms: "name" })).toMatchObject({
+      channels: ["zeta", "mu", "alpha"],
+      dms: ["dm-a", "dm-b"],
+    });
+  });
+
+  it("chaque section a son menu de tri, sauf « Non lus » et les Invitations", () => {
+    const sections = buildSections([...liste, channel("fav", { favourite: true })], TEAM, [], ORDER, [], null);
+    expect(sections.filter((s) => s.sortable).map((s) => s.id)).toEqual(["fav", "channels", "dms"]);
+  });
+});

@@ -720,3 +720,150 @@ async fn la_regle_d_acces_lue_est_gardee_pour_la_relance() {
     let asked = requests.iter().skip(asked_before).filter(|request| request.url.path().contains(RULES)).count();
     assert_eq!(asked, 0, "règle d'accès redemandée à la relance");
 }
+
+/// Salon sans règle d'accès (#735) : le serveur répond 404. Cette absence est
+/// gardée, et le salon n'est plus redemandé à la relance : avant, il l'était à
+/// chaque lancement. Une lecture refusée, elle, ne garde rien : elle est
+/// refaite à la relance. La page 404 d'un pare-feu n'est pas une absence de
+/// règle : elle ne se garde pas non plus.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_salon_sans_regle_d_acces_n_est_pas_redemande_a_la_relance() {
+    const ABSENT: &str = "!sans-regle:localhost";
+    const REFUSED: &str = "!lecture-refusee:localhost";
+    const FIREWALL: &str = "!page-pare-feu:localhost";
+    let rules_of =
+        |room: &str| format!(r"^/_matrix/client/v3/rooms/[^/]*{room}[^/]*/state/im\.vector\.room\.access_rules/?$");
+    let server = MatrixMockServer::new().await;
+    Mock::given(method("GET"))
+        .and(path_regex(rules_of("sans-regle")))
+        .respond_with(
+            ResponseTemplate::new(404).set_body_json(json!({ "errcode": "M_NOT_FOUND", "error": "Event not found." })),
+        )
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(rules_of("lecture-refusee")))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "Refusé." })))
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(rules_of("page-pare-feu")))
+        .respond_with(ResponseTemplate::new(404).set_body_string("<html><body>Introuvable</body></html>"))
+        .mount(server.server())
+        .await;
+    let mut bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    let room = |tag: &str| {
+        joined(
+            vec![
+                state(
+                    "m.room.create",
+                    "",
+                    OTHER,
+                    &format!("$creation-{tag}"),
+                    1,
+                    json!({ "creator": OTHER, "room_version": "10" }),
+                ),
+                state("m.room.member", me, me, &format!("$arrivee-{tag}"), 2, json!({ "membership": "join" })),
+            ],
+            vec![],
+        )
+    };
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s1", "rooms": { "join": {
+            ABSENT: room("absent"), REFUSED: room("refuse"), FIREWALL: room("pare-feu"),
+        } } }),
+    )
+    .await;
+
+    // Les deux salons sont lus ensemble, puis ce qui est su est gardé : l'absence, pas le refus.
+    let deadline = Instant::now() + PATIENCE;
+    let kept = loop {
+        let kept = bench.service.kept_access_rules().await;
+        if kept.contains_key(ABSENT) {
+            break kept;
+        }
+        assert!(Instant::now() < deadline, "absence de règle jamais gardée : {kept:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(kept.get(ABSENT), Some(&None), "{kept:?}");
+    assert!(!kept.contains_key(REFUSED), "une lecture refusée ne se garde pas : {kept:?}");
+    assert!(!kept.contains_key(FIREWALL), "la page d'un pare-feu n'est pas une absence de règle : {kept:?}");
+
+    // Relance : le salon en échec est relu, celui sans règle n'est pas redemandé.
+    bench.close_app().await;
+    server_quiet(&server).await;
+    bench.reopen_app();
+    let asked_before = requests_seen(&server).await;
+    bench.service.clone().restore().await;
+    let asked_since = |needle: &'static str| {
+        let server = &server;
+        async move {
+            let requests = server.server().received_requests().await.unwrap_or_default();
+            requests
+                .iter()
+                .skip(asked_before)
+                .filter(|request| request.url.path().contains("access_rules") && request.url.path().contains(needle))
+                .count()
+        }
+    };
+    let deadline = Instant::now() + PATIENCE;
+    while asked_since("lecture-refusee").await == 0 {
+        assert!(Instant::now() < deadline, "salon en échec jamais relu à la relance");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // Les salons à lire partent ensemble : le temps que l'autre serait parti aussi.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(asked_since("sans-regle").await, 0, "salon sans règle redemandé à la relance");
+}
+
+/// Salon resté sans réponse du serveur Matrix (#735) : ici la page d'un
+/// pare-feu, une fois. Il est relu un peu plus tard, dans la même session, et
+/// sa règle s'affiche alors.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_salon_sans_reponse_du_serveur_est_relu_plus_tard() {
+    const ROOM: &str = "!relu:localhost";
+    const RULES: &str = r"^/_matrix/client/v3/rooms/[^/]+/state/im\.vector\.room\.access_rules/?$";
+    let server = MatrixMockServer::new().await;
+    // La première lecture reçoit la page du pare-feu ; les suivantes, la règle. Un 404 :
+    // le SDK ne le relance pas de lui-même, c'est bien la relecture du moteur qui est essayée.
+    Mock::given(method("GET"))
+        .and(path_regex(RULES))
+        .respond_with(ResponseTemplate::new(404).set_body_string("<html><body>Introuvable</body></html>"))
+        .up_to_n_times(1)
+        .mount(server.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(RULES))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rule": "unrestricted" })))
+        .mount(server.server())
+        .await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    let events = vec![
+        state("m.room.create", "", OTHER, "$creation", 1, json!({ "creator": OTHER, "room_version": "10" })),
+        state("m.room.member", me, me, "$arrivee", 2, json!({ "membership": "join" })),
+    ];
+    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: joined(events, vec![]) } } })).await;
+
+    bench
+        .until_emitted(|| {
+            let metas = bench.emitted("room-meta");
+            if metas.iter().any(|meta| meta["roomId"] == ROOM && meta["external"] == true) {
+                Ok(())
+            } else {
+                Err(format!("règle jamais relue : {metas:?}"))
+            }
+        })
+        .await;
+    // Relue, elle est gardée comme les autres.
+    let deadline = Instant::now() + PATIENCE;
+    while bench.service.kept_access_rules().await.get(ROOM) != Some(&Some(true)) {
+        assert!(Instant::now() < deadline, "règle relue mais jamais gardée");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}

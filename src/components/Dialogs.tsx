@@ -28,6 +28,9 @@ import {
   loadAccount,
   loadMembers,
   loadNotificationPrefs,
+  loadNotifyKeywords,
+  addNotifyKeyword,
+  removeNotifyKeyword,
   loadPushers,
   loadRoomSettings,
   markAllRead,
@@ -65,7 +68,6 @@ import {
   setUnreadFirst,
   startDoNotDisturb,
   setSendTyping,
-  setTestVersions,
   setNotifyMode,
   setRoomMentionIgnored,
   setPinned,
@@ -1257,6 +1259,118 @@ export function AppearanceDialog() {
   );
 }
 
+/**
+ * Mots-clés de notification (#785), comme dans les préférences de Mattermost et d’Element : un
+ * message qui en contient un prévient comme une mention. Ce sont des règles du compte Tchap :
+ * elles valent aussi dans Tchap, et sur les autres appareils.
+ */
+function NotifyKeywords() {
+  const [keywords, setKeywords] = useState<string[] | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const id = useId();
+
+  useEffect(() => {
+    let alive = true;
+    loadNotifyKeywords().then(
+      (loaded) => alive && setKeywords(loaded),
+      (e) => alive && setError(errorText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const run = (change: Promise<string[]>, done?: () => void) => {
+    setBusy(true);
+    setError(null);
+    change
+      .then(
+        (list) => {
+          setKeywords(list);
+          done?.();
+        },
+        (e) => setError(errorText(e)),
+      )
+      .finally(() => {
+        setBusy(false);
+        // Le bouton « Retirer » a disparu avec sa ligne : le focus revient au champ.
+        field.current?.focus();
+      });
+  };
+
+  return (
+    <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
+      <legend className="label" style={{ padding: 0 }}>
+        Mots-clés
+      </legend>
+      <p className="field-hint" id={`${id}-aide`} style={{ margin: 0 }}>
+        Un message qui contient l’un de ces mots vous prévient, comme une mention. Ils sont enregistrés dans votre
+        compte Tchap : ils valent aussi dans Tchap et sur vos autres appareils.
+      </p>
+      {keywords && keywords.length > 0 && (
+        <ul
+          aria-label="Mots-clés suivis"
+          style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}
+        >
+          {keywords.map((keyword) => (
+            <li key={keyword} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32 }}>
+              <span className="ellipsis grow">{keyword}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={busy}
+                aria-label={`Retirer le mot-clé ${keyword}`}
+                onClick={() => run(removeNotifyKeyword(keyword))}
+              >
+                Retirer
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {keywords && keywords.length === 0 && (
+        <p className="field-hint" style={{ margin: 0 }}>
+          Aucun mot-clé pour l’instant.
+        </p>
+      )}
+      <form
+        style={{ display: "flex", gap: 8 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (draft.trim()) run(addNotifyKeyword(draft), () => setDraft(""));
+        }}
+      >
+        <label htmlFor={`${id}-mot`} className="sr-only">
+          Nouveau mot-clé
+        </label>
+        <input
+          id={`${id}-mot`}
+          ref={field}
+          className="field"
+          value={draft}
+          maxLength={60}
+          autoComplete="off"
+          placeholder="ex. : astreinte"
+          aria-describedby={`${id}-aide`}
+          disabled={!keywords}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <button type="submit" className="btn btn-secondary" disabled={busy || !keywords || !draft.trim()}>
+          Ajouter
+        </button>
+      </form>
+      {error && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 /** Notifications système : réglages propres à cet ordinateur, enregistrés aussitôt. */
 export function NotificationsDialog() {
   const mode = useStore((s) => s.mode);
@@ -1374,6 +1488,7 @@ export function NotificationsDialog() {
               </p>
             </fieldset>
           )}
+          <NotifyKeywords />
           <div className="note">
             <span>
               Vos réglages Tchap s’appliquent aussi : un canal en sourdine reste silencieux, un canal réglé sur « Tous
@@ -2256,10 +2371,9 @@ function updateLine(update: UpdateStatus): string {
   }
 }
 
-/** Bureau : la mise à jour de l’app et le canal des versions de test (#10). */
+/** Bureau : la mise à jour de l’app (#10). */
 function AboutUpdates() {
   const update = useStore((s) => s.update);
-  const testVersions = useStore((s) => s.testVersions);
   const canInstall = update.kind === "available" || (update.kind === "failed" && update.version !== null);
   return (
     <div className="about-updates">
@@ -2284,16 +2398,6 @@ function AboutUpdates() {
           Rechercher une mise à jour
         </button>
       )}
-      <label className={`choice${testVersions ? " on" : ""}`}>
-        <input type="checkbox" checked={testVersions} onChange={(e) => setTestVersions(e.target.checked)} />
-        <span>
-          <span className="choice-title">Recevoir les versions de test</span>
-          <span className="choice-desc">
-            Alpaga propose aussi les pré-versions, avant leur publication aux agents. Elles peuvent contenir des
-            défauts.
-          </span>
-        </span>
-      </label>
     </div>
   );
 }
