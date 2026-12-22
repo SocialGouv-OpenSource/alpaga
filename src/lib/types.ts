@@ -171,11 +171,20 @@ export type MessageKind =
   | "file"
   | "video"
   | "audio"
+  | "location"
   | "utd"
   | "redacted"
   | "membership"
   | "poll"
   | "other";
+
+/** Position partagée (`m.location`, #782), lue par le moteur dans son adresse `geo:`. */
+export interface SharedLocation {
+  latitude: number;
+  longitude: number;
+  /** Précision, en mètres, si l’envoyeur l’a donnée. */
+  uncertainty: number | null;
+}
 
 /** Sondage de Tchap ou d’Element (#627), avec ses votes : un par personne, le dernier. */
 export interface Poll {
@@ -269,6 +278,8 @@ export interface Message {
   replyTo?: ReplyTo;
   /** Sondage (#627) ; absent pour un autre message. */
   poll?: Poll;
+  /** Position partagée depuis Tchap ou Element (#782). */
+  location?: SharedLocation;
 }
 
 /** Message cité par une réponse (#602), retrouvé par le moteur. */

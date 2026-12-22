@@ -4200,6 +4200,7 @@ fn map_event(
     let mut link_previews = Vec::new();
     let mut reply_to = None;
     let mut poll = None;
+    let mut location = None;
     let (kind, body): (&'static str, String) = match event.content() {
         TimelineItemContent::MsgLike(msg) => {
             reply_to = msg.in_reply_to.as_ref().map(|reply| quoted(reply, names));
@@ -4251,6 +4252,11 @@ fn map_event(
                         MessageType::File(_) => "file",
                         MessageType::Video(_) => "video",
                         MessageType::Audio(_) => "audio",
+                        // Position partagée (#782) : texte ordinaire si son adresse est illisible.
+                        MessageType::Location(content) => {
+                            location = Location::from_geo_uri(&content.geo_uri);
+                            if location.is_some() { "location" } else { "text" }
+                        }
                         _ => "text",
                     };
                     (kind, message.body().to_owned())
@@ -4354,6 +4360,7 @@ fn map_event(
         readers_count,
         reply_to,
         poll,
+        location,
     })
 }
 

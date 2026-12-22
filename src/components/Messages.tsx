@@ -5,9 +5,11 @@ import { arrivedBelow, lastSeen, type Seen } from "../lib/arrived";
 import { captionOf } from "../lib/attachments";
 import { jumboEmoji } from "../lib/emoji";
 import {
+  formatCoordinates,
   formatDay,
   formatRelative,
   frenchList,
+  mapLink,
   needsIsolation,
   plural,
   stripBidiControls,
@@ -36,7 +38,8 @@ import {
   toggleSaved,
   useStore,
 } from "../lib/store";
-import type { Message, ReplyTo } from "../lib/types";
+import { openExternal } from "../lib/links";
+import type { Message, ReplyTo, SharedLocation } from "../lib/types";
 import { buildRows, byDay } from "../lib/rows";
 import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
@@ -53,6 +56,7 @@ import {
   IconForward,
   IconLink,
   IconLock,
+  IconMapPin,
   IconMore,
   IconPen,
   IconPin,
@@ -127,6 +131,9 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
       );
     case "redacted":
       return <div className="msg-notice">{m.body}</div>;
+    case "location":
+      if (m.location) return <LocationCard location={m.location} />;
+      return <RichBody body={m.body} html={null} after={after} />;
     case "image":
     case "file":
     case "video":
@@ -170,6 +177,39 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
       return jumboEmoji(body) ? <div className="msg-jumbo">{rich}</div> : rich;
     }
   }
+}
+
+/**
+ * Position partagée depuis Tchap ou Element (#782) : ses coordonnées, et un lien vers
+ * OpenStreetMap. Aucune carte n’est chargée à l’affichage : rien ne part vers un service
+ * tiers avant le clic. La carte reprend la forme de celle d’un fichier.
+ */
+function LocationCard({ location: { latitude, longitude, uncertainty } }: { location: SharedLocation }) {
+  const coordinates = formatCoordinates(latitude, longitude);
+  const precision = uncertainty ? ` · à ${Math.round(uncertainty).toLocaleString("fr-FR")}{N}m près` : "";
+  return (
+    <div className="attachment">
+      <span className="attachment-type" aria-hidden="true">
+        <IconMapPin size={20} />
+      </span>
+      <span className="attachment-text">
+        <span className="attachment-name">Position partagée</span>
+        <span className="attachment-meta">
+          {coordinates}
+          {precision}
+        </span>
+      </span>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={`Voir la position ${coordinates} sur OpenStreetMap`}
+        title="Voir sur OpenStreetMap"
+        onClick={() => openExternal(mapLink(latitude, longitude))}
+      >
+        <IconLink />
+      </button>
+    </div>
+  );
 }
 
 /**

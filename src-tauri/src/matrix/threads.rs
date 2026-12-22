@@ -323,6 +323,7 @@ impl MatrixService {
                 readers_count: 0,
                 reply_to: None,
                 poll: None,
+                location: None,
             },
         };
         Some((thread, latest))
@@ -511,6 +512,7 @@ mod tests {
                 readers_count: 0,
                 reply_to: None,
                 poll: None,
+                location: None,
             },
         }
     }
