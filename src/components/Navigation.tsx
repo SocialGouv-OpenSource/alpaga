@@ -560,19 +560,27 @@ const focusLost = () => !document.activeElement || document.activeElement === do
  * Rangée dont le bouton « … » doit reprendre le focus après un choix de son menu
  * (#386). Si le canal change de section, sa rangée est recréée ailleurs dans la liste :
  * c'est la nouvelle qui le reprend, en s'affichant. Le vœu ne vaut que quelques secondes.
+ * `main` : le bouton du canal lui-même, après un glisser-déposer (#743).
  */
-let refocusRow: { id: string; until: number } | null = null;
+let refocusRow: { id: string; until: number; main?: boolean } | null = null;
+
+/**
+ * Glisser une rangée (#743) : à la souris ou au pavé, pas au doigt, où l'appui long d'iOS la
+ * soulèverait. Au clavier comme au doigt, « Ranger dans » fait la même chose.
+ */
+const CAN_DRAG = typeof matchMedia === "function" && matchMedia("(pointer: fine)").matches;
 
 function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps) {
   const external = useStore((s) => isExternal(s, c));
   // Brouillon (#652) : un crayon, sauf sur le canal ouvert, où il se voit dans la zone de saisie.
   const draft = useStore((s) => !active && hasDraft(s, c.id));
   const more = useRef<HTMLButtonElement>(null);
+  const main = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const want = refocusRow;
     if (!want || want.id !== c.id || Date.now() > want.until || !focusLost()) return;
     refocusRow = null;
-    more.current?.focus();
+    (want.main ? main : more).current?.focus();
   }, [c.id]);
   // Canal en sourdine (#391), comme dans Mattermost : en retrait, sans gras, sans nombre ni
   // point, même non lu. Seule la pastille rouge de ses mentions se montre.
@@ -615,7 +623,9 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
         onClick={() => openChannel(c.id, true)}
         // Glisser vers une section (#743), comme dans Mattermost. Au clavier : « Ranger dans »,
         // dans le menu « … » de la rangée.
-        draggable={!c.invited}
+        ref={main}
+        data-row={c.id}
+        draggable={CAN_DRAG && !c.invited}
         onDragStart={(e) => {
           e.dataTransfer.setData(DRAG_TYPE, c.id);
           e.dataTransfer.effectAllowed = "move";
@@ -1243,6 +1253,10 @@ export function Sidebar() {
                 setDropOver(null);
                 if (!c || !target) return;
                 e.preventDefault();
+                // La rangée est recréée dans sa nouvelle section : si elle avait le focus (un clic le
+                // lui donne sous Windows et Linux), la nouvelle le reprend, au lieu de la page.
+                if (document.activeElement?.getAttribute("data-row") === c.id)
+                  refocusRow = { id: c.id, until: Date.now() + 5000, main: true };
                 void placeChannel(c.id, target);
                 announce(`${c.name} rangé dans ${section.label}`);
               }}

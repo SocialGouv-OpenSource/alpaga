@@ -20,6 +20,8 @@ test("un canal glissé sur une section y est rangé ; une section qui ne le pren
   await rangee(page, "café").dragTo(canaux(page).getByRole("button", { name: "Migration Mattermost", exact: true }));
   await expect(section(page, "Migration Mattermost").getByRole("button", { name: /^café(,|$)/ })).toBeVisible();
   await expect(section(page, "Canaux").getByRole("button", { name: /^café(,|$)/ })).toHaveCount(0);
+  // La rangée recréée reprend le focus que le clic lui avait donné : il ne tombe pas sur la page.
+  await expect(page.locator("body")).not.toBeFocused();
 
   // Une conversation privée ne va pas dans « Canaux » : elle reste où elle est.
   await rangee(page, "Karim Benali").dragTo(canaux(page).getByRole("button", { name: "Canaux", exact: true }));
