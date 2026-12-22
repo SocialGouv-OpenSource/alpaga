@@ -57,7 +57,8 @@
 }
 /* Repère « Nouveaux messages » (#358) : une ligne rouge, comme les pastilles des mentions,
    avant le premier message arrivé depuis la dernière lecture. 4,7:1 en clair, 7,6:1 en
-   sombre. Le salon qui s'ouvre dessus la laisse un peu sous le haut de la zone. */
+   sombre. Le salon qui s'ouvre dessus la laisse un peu sous le haut de la zone : sous le
+   jour collé (#954), qui réserve déjà 40 px. */
 .new-line {
   display: flex;
   align-items: center;
@@ -66,7 +67,7 @@
   color: var(--danger-text);
   font-size: 12px;
   font-weight: 700;
-  scroll-margin-top: 24px;
+  scroll-margin-top: 12px;
 }
 .new-line::before {
   content: "";
@@ -94,6 +95,21 @@
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
+}
+/* Le jour reste collé en haut de la liste le temps de ses messages, comme dans
+   Mattermost (#954) : en remontant, on sait de quel jour on lit. Chaque jour est un bloc
+   (.day-group), le suivant pousse le précédent. Fond plein : les messages passent dessous. */
+.day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+}
+/* Ce qui prend le focus, ou s'ouvre sur un message, s'arrête sous le jour collé, pas
+   dessous (WCAG 2.4.11). */
+.scroller,
+.rhs-list {
+  scroll-padding-top: 40px;
 }
 .day::before,
 .day::after {
@@ -287,6 +303,8 @@
 }
 .acts {
   position: absolute;
+  /* Au-dessus du jour collé (#954), qu'elle déborde quand le message est juste dessous. */
+  z-index: 2;
   top: -12px;
   right: 20px;
   display: flex;

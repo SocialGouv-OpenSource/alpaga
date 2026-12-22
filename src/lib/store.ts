@@ -11,6 +11,16 @@ import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, 
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import {
+  checkPlayable,
+  forgetChosenSound,
+  MAX_SOUND_BYTES,
+  playBlob,
+  playCue,
+  soundBlob,
+  soundName,
+  stopSound,
+} from "./notifySound";
+import {
   isExternalUser,
   isPermalinkTo,
   messagePermalink,
@@ -29,6 +39,7 @@ import {
   startupProbeDone,
   updateCheck,
   updateInstall,
+  updateMode,
 } from "./tauri";
 import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploads";
 import type {
@@ -62,11 +73,13 @@ import type {
   Section,
   SendOutcome,
   SessionState,
+  SoundCue,
   SyncResuming,
   Team,
   ThreadInfo,
   TimelineFocus,
   TimelineUpdate,
+  UpdateMode,
   VerificationUpdate,
 } from "./types";
 import { trimTimelines, visitedFirst } from "./timelines";
@@ -403,6 +416,8 @@ export interface State {
    * l'heure dans la marge à la place de l'avatar. Bureau seulement.
    */
   compact: boolean;
+  /** « Noms en couleur » (#1008), comme dans Element : le nom de l'auteur à la teinte de son avatar. */
+  nameColors: boolean;
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
   sectionSort: Record<string, SectionSort>;
   /**
@@ -426,6 +441,8 @@ export interface State {
   update: UpdateStatus;
   /** Version dont l’avis a été fermé (« Plus tard ») : il revient au prochain lancement. */
   updateDismissed: string | null;
+  /** Cette installation se met-elle à jour seule (#918) ? « À propos » le dit quand ce n’est pas le cas. */
+  updateMode: UpdateMode;
 }
 
 /** Où en est la mise à jour de l’app de bureau (#10). */
@@ -452,6 +469,7 @@ const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const COMPACT_KEY = "alpaga.densiteCompacte";
+const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
 
@@ -638,6 +656,7 @@ let state: State = {
   // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
+  nameColors: load<boolean>(NAME_COLORS_KEY, false) === true,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadHeld: {},
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
@@ -646,6 +665,7 @@ let state: State = {
   threadsRead: {},
   update: { kind: "idle" },
   updateDismissed: null,
+  updateMode: "auto",
 };
 
 const listeners = new Set<() => void>();
@@ -879,6 +899,12 @@ export function setCompact(compact: boolean) {
   persist(COMPACT_KEY, compact);
 }
 
+/** « Noms en couleur » (#1008), sur cet appareil. */
+export function setNameColors(nameColors: boolean) {
+  setState({ nameColors });
+  persist(NAME_COLORS_KEY, nameColors);
+}
+
 /** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */
 export function setLinkPreviews(linkPreviews: boolean) {
   setState(linkPreviews ? { linkPreviews } : { linkPreviews, composerPreviews: {} });
@@ -891,11 +917,32 @@ export function setLinkPreviews(linkPreviews: boolean) {
 export const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 let updateTimer: number | undefined;
 
-/** Bureau seulement (App.tsx). Dans un navigateur, la démo ne cherche rien. */
+/**
+ * Comme l’ouverture de session (#895) : la mise à jour est celle de l’ordinateur. La démo lancée
+ * dans l’app cherche donc la vraie ; dans un navigateur, la démo en simule une (#913).
+ */
+const updater = (): Pick<Backend, "updateCheck" | "updateInstall" | "onUpdateProgress" | "updateMode"> =>
+  isTauri() && backend.mode === "demo" ? { updateCheck, updateInstall, onUpdateProgress, updateMode } : backend;
+
+/** Bureau seulement (App.tsx). Dans un navigateur, la démo ne propose rien, sauf avec `?mise-a-jour`. */
 export function startUpdateChecks() {
-  if (!isTauri() || updateTimer !== undefined) return;
+  if (updateTimer !== undefined) return;
+  void loadUpdateMode();
   void checkForUpdate();
   updateTimer = window.setInterval(() => void checkForUpdate(), UPDATE_INTERVAL);
+}
+
+/**
+ * Le paquet `.deb` et une compilation de développement ne cherchent rien (#918) : le moteur
+ * répond alors « rien trouvé » à chaque recherche, et « À propos » ne doit pas en conclure
+ * qu’Alpaga est à jour. Sans réponse du moteur, l’app reste dite « à jour seule ».
+ */
+export async function loadUpdateMode() {
+  try {
+    setState({ updateMode: await updater().updateMode() });
+  } catch {
+    // Le bouton « Rechercher une mise à jour » reste, comme avant.
+  }
 }
 
 /**
@@ -906,7 +953,7 @@ export async function checkForUpdate(asked = false) {
   if (state.update.kind === "installing" || state.update.kind === "checking") return;
   if (asked) setState({ update: { kind: "checking" } });
   try {
-    const found = await updateCheck();
+    const found = await updater().updateCheck();
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
     setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
@@ -935,13 +982,13 @@ export async function installUpdate() {
   setState({ update: { kind: "installing", version, percent: null } });
   flushDrafts();
   await draftWrites;
-  const stop = await onUpdateProgress(({ downloaded, total }) => {
+  const stop = await updater().onUpdateProgress(({ downloaded, total }) => {
     if (state.update.kind !== "installing") return;
     const percent = total ? Math.min(100, Math.floor((downloaded * 100) / total)) : null;
     setState({ update: { ...state.update, percent } });
   });
   try {
-    await updateInstall();
+    await updater().updateInstall();
   } catch (e) {
     setState({ update: { kind: "failed", message: errorText(e), version } });
   } finally {
@@ -1404,6 +1451,7 @@ async function bind() {
     searchIndex: (searchIndex) => setState({ searchIndex }),
     reminders: (reminders) => setState({ reminders }),
     reminderDue: onReminderDue,
+    notificationSound: onNotificationSound,
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
@@ -3335,6 +3383,48 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+
+/** Linux (#993) : le moteur vient de montrer une bannière sans son ; la page joue son son. */
+function onNotificationSound(cue: SoundCue) {
+  playCue(cue, () => backend.notificationSound()).catch((e) =>
+    console.warn("son de la bannière non joué\u00a0:", errorText(e)),
+  );
+}
+
+/** Arrête le son en cours : « Jouer un son » vient d’être décoché (#993). */
+export const stopNotificationSound = stopSound;
+
+/** Fait entendre le son réglé, depuis les réglages ; rejetée si la webview ne peut pas le lire. */
+export async function previewNotificationSound(prefs: NotificationPrefs): Promise<void> {
+  const blob = await soundBlob(prefs.customSound?.type ?? null, () => backend.notificationSound());
+  await playBlob(blob, prefs.volume);
+}
+
+/**
+ * Retient un fichier de l’ordinateur comme son des bannières (#993), une fois vérifié :
+ * un son, de 2 Mo au plus, que la webview sait lire. Rend les réglages à jour ; l’erreur
+ * dit pourquoi il est refusé.
+ */
+export async function chooseNotificationSound(file: File): Promise<NotificationPrefs> {
+  if (!file.type.startsWith("audio/")) throw new Error("Ce fichier n’est pas un son.");
+  if (file.size === 0) throw new Error("Ce fichier est vide.");
+  if (file.size > MAX_SOUND_BYTES) throw new Error("Ce fichier dépasse 2\u00a0Mo\u00a0: choisissez un son plus court.");
+  await checkPlayable(file);
+  const name = soundName(file.name);
+  const prefs = await backend.setNotificationSound(await file.arrayBuffer(), { name, type: file.type });
+  forgetChosenSound();
+  announce(`Son des notifications\u00a0: ${prefs.customSound?.name ?? name}.`);
+  return prefs;
+}
+
+/** Revient au son d’Alpaga pour les bannières (#993) ; rend les réglages à jour. */
+export async function resetNotificationSound(): Promise<NotificationPrefs> {
+  const prefs = await backend.resetNotificationSound();
+  stopSound();
+  forgetChosenSound();
+  announce("Son des notifications\u00a0: le son d’Alpaga.");
+  return prefs;
+}
 
 // « Ouvrir Alpaga à l’ouverture de session » (#778, #895) : un réglage de l’ordinateur, pas du
 // compte. La démo lancée dans l’app lit et écrit donc la vraie case ; dans un navigateur, la
