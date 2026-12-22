@@ -42,8 +42,8 @@ test("/date : « hier » va au premier message, une date incomprise est dite (#9
   await expect(saisie(page)).toHaveValue("");
   await expect(premier(page)).toBeFocused();
 
-  // Sans date : le choix s'ouvre.
-  await saisie(page).fill("/date");
+  // Sans date : le choix s'ouvre. L'espace ferme la liste des commandes, où Entrée choisirait.
+  await saisie(page).fill("/date ");
   await saisie(page).press("Enter");
   await expect(page.getByRole("dialog", { name: "Aller à une date" })).toBeVisible();
 });
