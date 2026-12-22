@@ -121,11 +121,12 @@ export async function soundBlob(custom: string | null, load: () => Promise<Array
 }
 
 /** La lecture en cours : une nouvelle l'arrête, pour que deux sons ne se superposent pas. */
-let playing: { audio: HTMLAudioElement; end: () => void } | null = null;
+let playing: { audio: HTMLAudioElement; end: () => void; stopped: boolean } | null = null;
 
 /** Arrête le son en cours, s'il y en a un. */
 export function stopSound() {
   if (!playing) return;
+  playing.stopped = true;
   playing.audio.pause();
   playing.end();
 }
@@ -140,6 +141,7 @@ export async function playBlob(blob: Blob, volume: number): Promise<void> {
   audio.volume = level;
   const current = {
     audio,
+    stopped: false,
     end: () => {
       URL.revokeObjectURL(url);
       if (playing === current) playing = null;
@@ -152,6 +154,8 @@ export async function playBlob(blob: Blob, volume: number): Promise<void> {
     await audio.play();
   } catch (e) {
     current.end();
+    // Arrêtée par la lecture suivante avant d'avoir commencé : ce n'est pas un échec.
+    if (current.stopped) return;
     throw e;
   }
 }

@@ -62,7 +62,7 @@ async function choisir(son: Locator, nom: string, type: string, contenu: Contenu
 /** Note chaque lecture : sa source, son volume, le type et la taille du son, et l'élément. */
 async function noterLesLectures(page: Page) {
   await page.addInitScript(() => {
-    const lectures: { src: string; volume: number; type?: string; taille?: number }[] = [];
+    const lectures: { src: string; volume: number; type?: string; taille?: number; issue?: string }[] = [];
     const lecteurs: HTMLMediaElement[] = [];
     Object.assign(window, { lectures, lecteurs });
     const play = HTMLMediaElement.prototype.play;
@@ -73,12 +73,17 @@ async function noterLesLectures(page: Page) {
       void fetch(this.src)
         .then((r) => r.blob())
         .then((son) => Object.assign(lecture, { type: son.type, taille: son.size }));
-      return play.call(this);
+      const lancee = play.call(this);
+      lancee.then(
+        () => (lecture.issue = "jouée"),
+        () => (lecture.issue = "interrompue"),
+      );
+      return lancee;
     };
   });
 }
 
-type Lecture = { src: string; volume: number; type?: string; taille?: number };
+type Lecture = { src: string; volume: number; type?: string; taille?: number; issue?: string };
 const lectures = (page: Page) => page.evaluate(() => (window as unknown as { lectures: Lecture[] }).lectures);
 
 test("le volume du son des notifications est retenu", async ({ page, depart }) => {
@@ -187,6 +192,13 @@ test("« Écouter » joue le son réglé, à son volume, un à la fois", async (
     page.evaluate(() => (window as unknown as { lecteurs: HTMLMediaElement[] }).lecteurs.map((l) => !l.paused));
   await ecouter.click();
   await expect.poll(enCours).toEqual([false, false, false, true]);
+  // Deux clics rapprochés : la lecture arrêtée par la suivante avant d'avoir commencé n'est
+  // pas une erreur, rien n'est annoncé.
+  await ecouter.dblclick();
+  await expect.poll(async () => (await lectures(page)).length).toBe(6);
+  await expect.poll(async () => (await lectures(page)).slice(4).map((l) => l.issue ?? "")).not.toContain("");
+  await page.evaluate(() => new Promise((fini) => requestAnimationFrame(() => requestAnimationFrame(fini))));
+  await expect(son.getByRole("alert")).toHaveCount(0);
 });
 
 test("son coupé : ses réglages sont inactifs", async ({ page, depart }) => {

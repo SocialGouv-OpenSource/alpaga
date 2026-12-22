@@ -40,6 +40,7 @@ const PARTIAL: &str = "notification-sound.partial";
 /// Une bannière que le bureau ferme dans ce délai a été supprimée par lui
 /// (Cinnamon, notifications coupées pour toutes les apps ou pour Alpaga) : pas
 /// de son. Personne ne ferme une bannière aussi vite.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const DROPPED_WITHIN: Duration = Duration::from_millis(300);
 
 /// Le son choisi : son nom, montré dans les réglages, et son type, dont la page

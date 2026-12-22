@@ -131,6 +131,13 @@ pub struct PrefsView {
     pub own_sound: bool,
 }
 
+/// Une erreur de fichier, montrée sans son chemin, qui contient le nom de la
+/// session : le détail va dans le journal.
+fn hidden_path(error: anyhow::Error, shown: &str) -> anyhow::Error {
+    tracing::warn!("{shown} {error:#}");
+    anyhow::anyhow!("{shown}")
+}
+
 /// Un son choisi dont le fichier manque (effacé à la main, réglages restaurés
 /// sans lui, écriture interrompue) est oublié, avec une trace : sinon, plus
 /// aucune bannière ne sonnerait. Vrai s'il a été oublié.
@@ -493,12 +500,19 @@ impl Alerts {
 
     /// Les réglages pour la page, avec le son choisi (#993).
     pub fn prefs_view(&self) -> PrefsView {
-        let saved = self.saved.lock().unwrap();
-        PrefsView {
+        let dir = self.settings_dir().ok();
+        let mut saved = self.saved.lock().unwrap();
+        let forgotten = forget_missing_sound(&mut saved, dir);
+        let view = PrefsView {
             prefs: saved.notifications,
             custom_sound: saved.custom_sound.clone(),
             own_sound: cfg!(target_os = "linux"),
+        };
+        drop(saved);
+        if forgotten {
+            self.save();
         }
+        view
     }
 
     /// Le dossier des réglages, où le son choisi est rangé (#993).
@@ -512,11 +526,16 @@ impl Alerts {
     /// pas lire le fichier de l'un sous le type de l'autre.
     pub fn custom_sound(&self) -> anyhow::Result<Vec<u8>> {
         let dir = self.settings_dir()?;
-        let saved = self.saved.lock().unwrap();
+        let mut saved = self.saved.lock().unwrap();
         if saved.custom_sound.is_none() {
             anyhow::bail!("aucun son choisi");
         }
-        sound::read(dir)
+        if forget_missing_sound(&mut saved, Some(dir)) {
+            drop(saved);
+            self.save();
+            anyhow::bail!("Le son choisi n’est plus là\u{a0}: Alpaga joue le sien.");
+        }
+        sound::read(dir).map_err(|e| hidden_path(e, "Le son choisi ne se lit pas."))
     }
 
     /// Retient le son choisi par la personne, à la place du précédent (#993).
@@ -525,10 +544,10 @@ impl Alerts {
         let dir = self.settings_dir()?;
         {
             let mut saved = self.saved.lock().unwrap();
-            sound::write(dir, bytes)?;
+            sound::write(dir, bytes).map_err(|e| hidden_path(e, "Le son n’a pas pu être enregistré."))?;
             saved.custom_sound = Some(chosen);
         }
-        self.try_save()?;
+        self.try_save().map_err(|e| hidden_path(e, "Les réglages n’ont pas pu être enregistrés."))?;
         Ok(self.prefs_view())
     }
 
@@ -537,10 +556,10 @@ impl Alerts {
         let dir = self.settings_dir()?;
         {
             let mut saved = self.saved.lock().unwrap();
-            sound::remove(dir)?;
+            sound::remove(dir).map_err(|e| hidden_path(e, "Le son choisi n’a pas pu être retiré."))?;
             saved.custom_sound = None;
         }
-        self.try_save()?;
+        self.try_save().map_err(|e| hidden_path(e, "Les réglages n’ont pas pu être enregistrés."))?;
         Ok(self.prefs_view())
     }
 
@@ -1834,6 +1853,15 @@ mod tests {
         // La page renvoie les réglages avec le son choisi : il n'y entre pas.
         let back: NotificationPrefs = serde_json::from_value(view).unwrap();
         assert_eq!(back, prefs);
+    }
+
+    /// Une erreur de fichier se montre sans son chemin, qui contient le nom de
+    /// la session ; le détail reste dans le journal (#993).
+    #[test]
+    fn file_errors_are_shown_without_their_path() {
+        let error = anyhow::anyhow!("No such file").context("écriture de /home/camille/.config/alpaga/son");
+        let shown = hidden_path(error, "Le son n’a pas pu être enregistré.");
+        assert_eq!(format!("{shown:#}"), "Le son n’a pas pu être enregistré.");
     }
 
     /// Un son choisi dont le fichier manque, ou n'est qu'un lien, est oublié :
