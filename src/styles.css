@@ -76,6 +76,16 @@
   --mark: #ffe8a3;
   --error-bg: #fdecea;
   --error-text: #8a1f14;
+  /* Noms des auteurs en couleur (#1008) : la teinte de l’avatar, à 4,5:1 au moins sur les
+     fonds des messages (survol, mention, sélection). */
+  --name-0: #7a4fd6;
+  --name-1: #1f7a5c;
+  --name-2: #b04e1e;
+  --name-3: #2b5cd6;
+  --name-4: #a3326b;
+  --name-5: #3d6b8c;
+  --name-6: #6b5b1f;
+  --name-7: #0e7490;
   color-scheme: light;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -148,6 +158,14 @@
   --primary-disabled-text: #9a90b8;
   --selected: #221e38;
   --selected-line: #4a3c85;
+  --name-0: #aa8ee5;
+  --name-1: #70aa97;
+  --name-2: #cf8f70;
+  --name-3: #7c9ae6;
+  --name-4: #ca88a9;
+  --name-5: #83a0b5;
+  --name-6: #a69d79;
+  --name-7: #65a6b8;
 }
 /* Contraste renforcé (#956) : « Augmenter le contraste » du Mac et de l’iPhone, ou le
    contraste élevé de Windows. Textes atténués à 7:1 au moins sur les fonds du contenu
