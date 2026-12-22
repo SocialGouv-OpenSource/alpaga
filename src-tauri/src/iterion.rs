@@ -520,8 +520,9 @@ mod desktop {
     }
 
     /// Lance la commande et attend sa fin, `limit` au plus, puis la fermeture
-    /// de ses sorties, `LINGER` au plus : au-delà, iterion et ses descendants
-    /// sont arrêtés (sous Windows, iterion seul). Bloquant.
+    /// de ses sorties, `LINGER` au plus : au-delà, iterion est arrêté, avec
+    /// ceux de ses descendants restés dans son groupe de processus (sous
+    /// Windows, iterion seul). Bloquant.
     fn run(mut command: Command, limit: Duration) -> Result<Output> {
         // Mac et Linux : son propre groupe de processus, pour l'arrêter avec ses descendants.
         #[cfg(unix)]
@@ -1185,6 +1186,17 @@ mod desktop {
             let asset = current().expect("un binaire épinglé pour ce poste");
             let installed = ready(&dir.0, asset, &github().unwrap(), |_, _| {}).await.unwrap();
             assert!(state(&dir.0, Some(asset)).installed);
+            // Le témoin : lancée sans la barrière, à la même profondeur, cette version
+            // d'iterion lit bien ce `.env` et le dit. Sans lui, l'essai ne prouverait rien.
+            let bare = dir.0.join("temoin").join("sans-barriere");
+            fs::create_dir_all(&bare).unwrap();
+            let mut witness = Command::new(&installed);
+            witness.current_dir(&bare).env_clear().stdin(Stdio::null()).arg("--version");
+            let told = run(witness, CHECK_TIMEOUT).unwrap();
+            assert!(
+                String::from_utf8_lossy(&told.stderr).contains(".env"),
+                "sans la barrière, iterion ne dit plus qu'il lit un `.env` : cet essai ne prouve plus rien"
+            );
             let output = version(&installed).await.unwrap();
             confirms(&output).unwrap();
             assert_eq!(String::from_utf8_lossy(&output.stderr), "", "iterion n'a lu aucun `.env` du poste");
