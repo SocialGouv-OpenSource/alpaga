@@ -70,6 +70,22 @@ function arrange(root: HTMLElement) {
   }
 }
 
+/**
+ * Le jour collé en haut de la liste (#954) ne cache pas ce qui prend le focus (WCAG 2.4.11).
+ * Chromium s'arrête sous lui grâce à `scroll-padding-top` ; WebKit l'ignore quand le focus
+ * fait défiler : la liste remonte alors juste ce qu'il faut.
+ */
+function uncover(root: HTMLElement, el: HTMLElement) {
+  const top = root.getBoundingClientRect().top;
+  let covered = top;
+  for (const day of root.querySelectorAll<HTMLElement>(".day")) {
+    const box = day.getBoundingClientRect();
+    if (box.top <= top + 1) covered = Math.max(covered, box.bottom);
+  }
+  const gap = covered - el.getBoundingClientRect().top;
+  if (gap > 0) root.scrollBy({ top: -(gap + 4) });
+}
+
 /** Tient l'ordre de Tab de la liste `ref` (bureau seulement). */
 export function useMessageList(ref: RefObject<HTMLElement | null>) {
   useEffect(() => {
@@ -86,6 +102,7 @@ export function useMessageList(ref: RefObject<HTMLElement | null>) {
     const onFocusIn = (e: FocusEvent) => {
       const msg = e.target instanceof Element ? e.target.closest<HTMLElement>(MESSAGE) : null;
       if (!msg?.dataset.id) return;
+      uncover(root, e.target as HTMLElement);
       const from = e.relatedTarget instanceof Node ? e.relatedTarget : null;
       if (backwards && e.target !== msg && !(from && msg.contains(from))) {
         msg.focus();

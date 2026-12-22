@@ -76,6 +76,16 @@
   --mark: #ffe8a3;
   --error-bg: #fdecea;
   --error-text: #8a1f14;
+  /* Noms des auteurs en couleur (#1008) : la teinte de l’avatar, à 4,5:1 au moins sur les
+     fonds des messages (survol, mention, sélection). */
+  --name-0: #7a4fd6;
+  --name-1: #1f7a5c;
+  --name-2: #b04e1e;
+  --name-3: #2b5cd6;
+  --name-4: #a3326b;
+  --name-5: #3d6b8c;
+  --name-6: #6b5b1f;
+  --name-7: #0e7490;
   color-scheme: light;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -148,6 +158,58 @@
   --primary-disabled-text: #9a90b8;
   --selected: #221e38;
   --selected-line: #4a3c85;
+  --name-0: #aa8ee5;
+  --name-1: #70aa97;
+  --name-2: #cf8f70;
+  --name-3: #7c9ae6;
+  --name-4: #ca88a9;
+  --name-5: #83a0b5;
+  --name-6: #a69d79;
+  --name-7: #65a6b8;
+}
+/* Contraste renforcé (#956) : « Augmenter le contraste » du Mac et de l’iPhone, ou le
+   contraste élevé de Windows. Textes atténués à 7:1 au moins sur les fonds du contenu
+   et de la colonne, traits et bords à 3:1 au moins, liens et focus plus soutenus.
+   `:root` puis `:root[data-theme="dark"]` : chaque bloc l’emporte sur celui de son thème. */
+@media (prefers-contrast: more) {
+  :root {
+    --text-2: #1f2329;
+    --muted: #3d434c;
+    --line: #878d96;
+    --line-soft: #b4b9c1;
+    --field: #878d96;
+    --field-edge: #5f6672;
+    --side-text: #1f2329;
+    --side-muted: #3d434c;
+    --side-active: #c9ced6;
+    --side-line: #878d96;
+    --side-field-line: #878d96;
+    --side-field-line-hover: #5f6672;
+    --focus: #5b34ad;
+    --link: #5b34ad;
+    --link-hover: #46268a;
+    --accent-line: #7044c8;
+    --selected-line: #7044c8;
+  }
+  :root[data-theme="dark"] {
+    --text-2: #e3e7ee;
+    --muted: #c2c9d5;
+    --line: #6b7589;
+    --line-soft: #4a5568;
+    --field: #6b7589;
+    --field-edge: #939cac;
+    --side-text: #e3e7ee;
+    --side-muted: #c8d1e0;
+    --side-active: #3f5585;
+    --side-line: #6b7fa6;
+    --side-field-line: #6b7fa6;
+    --side-field-line-hover: #8b9bbd;
+    --focus: #c3adff;
+    --link: #d5c2ff;
+    --link-hover: #e6dbff;
+    --accent-line: #9d80f0;
+    --selected-line: #9d80f0;
+  }
 }
 /* Avant le chargement du script : fond sombre si le système l’est, sans attendre. */
 @media (prefers-color-scheme: dark) {
