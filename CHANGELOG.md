@@ -13,6 +13,13 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.14 — 22 décembre 2026
+
+- Dans « Notifications », la liste « Mots-clés » permet de suivre un mot (un projet, une astreinte) : un message qui le contient vous prévient comme une mention, dans Alpaga et dans Tchap. <!-- #811 -->
+- Les messages vocaux et les vidéos s'écoutent et se regardent dans la conversation, avec « Écouter » ou « Regarder ». <!-- #824 -->
+- Au lancement, Alpaga affiche la liste et le canal ouvert avant de compléter son index de recherche. <!-- #833 -->
+- Un canal marqué comme non lu le reste quand on passe aussitôt à un autre canal. <!-- #854 -->
+
 ## 0.4.13 — 22 décembre 2026
 
 - **Commandes « / ».** Tapez « / » dans la zone de saisie : Alpaga propose ses commandes, comme Mattermost. Une commande inconnue ou impossible ne part pas : la raison s’affiche, et votre texte reste.
