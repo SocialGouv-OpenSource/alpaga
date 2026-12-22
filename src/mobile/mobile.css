@@ -883,6 +883,27 @@ html.mobile .dialog-wide {
 html.mobile .dialog-foot {
   flex-wrap: wrap;
 }
+/* La fenêtre suit la hauteur visible (--app-h), comme .m-sheet-backdrop : sur l’iPhone,
+   le clavier ne rétrécit que la zone visible et cachait le bas de la fenêtre (#701). */
+html.mobile .overlay {
+  bottom: auto;
+  height: var(--app-h, 100%);
+}
+/* Créer un sondage (#701) : « Créer le sondage » reste au-dessus du clavier, la liste
+   des réponses défile dessous ; « Ajouter une réponse » a la taille d’un doigt. */
+html.mobile .poll-form .dialog-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--raised);
+  padding-bottom: calc(12px + var(--sab)) !important;
+}
+html.keyboard .poll-form .dialog-foot {
+  padding-bottom: 12px !important;
+}
+html.mobile .poll-form-answers .btn-link {
+  min-height: 44px;
+}
 /* « Me le rappeler » (#699) : à 375 px, le champ de l’heure poussait « Programmer » hors de
    l’écran. Le champ prend toute la largeur, le bouton passe dessous. */
 html.mobile .remind-custom {

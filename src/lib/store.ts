@@ -5,7 +5,7 @@ import { takeCameraPhotos } from "../mobile/camera";
 import { IS_MOBILE } from "../mobile/platform";
 import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
-import { parseCommand, SHRUG, unknownCommand } from "./commands";
+import { parseCommand, parseDay, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
@@ -53,6 +53,7 @@ import type {
   MemberRole,
   Members,
   Message,
+  MessageVersion,
   NewChannel,
   NewPoll,
   NotificationPrefs,
@@ -169,6 +170,8 @@ export type Modal =
   | "forward-message"
   /** Signaler le message `reporting` à la modération (#784) : motif et confirmation. */
   | "report-message"
+  /** Les versions du message `versionsOf` (#965), ouvertes par « (modifié) ». */
+  | "message-versions"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
   /** Ignorer la personne `ignoring` : confirmation (#783). */
@@ -181,6 +184,8 @@ export type Modal =
   | "about"
   /** « Me le rappeler » (#661) : l’heure du rappel du message `remindTarget`. */
   | "remind"
+  /** Aller à une date (#968) : le jour, dans le canal `modalRoom`. */
+  | "go-to-date"
   /** « Ne pas déranger » (#645) : la durée. */
   | "do-not-disturb"
   /** Image en grand : l’image du message `viewing`. */
@@ -242,6 +247,13 @@ export interface Reporting {
   body: string;
   /** Canal chiffré : la modération ne peut pas lire le message, seulement le motif. */
   encrypted: boolean;
+}
+
+/** Le message de la fenêtre « Historique des modifications » (#965). */
+export interface VersionsOf {
+  roomId: string;
+  eventId: string;
+  senderName: string;
 }
 
 export interface Deleting {
@@ -334,6 +346,7 @@ export interface State {
   ignoring: { userId: string; name: string } | null;
   forwarding: Forwarding | null;
   reporting: Reporting | null;
+  versionsOf: VersionsOf | null;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
@@ -619,6 +632,7 @@ let state: State = {
   ignoring: null,
   forwarding: null,
   reporting: null,
+  versionsOf: null,
   viewing: null,
   downloaded: {},
   composerFiles: {},
@@ -1189,6 +1203,7 @@ function emptyAccount(): Partial<State> {
     ignoring: null,
     forwarding: null,
     reporting: null,
+    versionsOf: null,
     viewing: null,
     downloaded: {},
     composerFiles: {},
@@ -2383,6 +2398,19 @@ async function runCommand(
     }
     case "visio":
       return startVisio(roomId, threadRoot);
+    case "date": {
+      if (threadRoot || !channel) return "/date va à un jour d’un canal : tapez-la dans le canal, pas dans un fil.";
+      if (!arg) {
+        openModal("go-to-date", roomId);
+        return null;
+      }
+      const day = parseDay(arg, Date.now());
+      if (day === null) return `Date incomprise : « ${arg} ». Écrivez par exemple « /date hier » ou « /date 14/12/2026 ».`;
+      const failure = await goToDate(roomId, day);
+      // La commande a été comprise : elle ne revient pas dans la zone de saisie.
+      if (failure) notify(failure);
+      return null;
+    }
     case "dnd": {
       const quiet = !!state.doNotDisturb;
       await (quiet ? stopDoNotDisturb() : startDoNotDisturb(null));
@@ -2835,6 +2863,23 @@ export function askReport(roomId: string, m: Message) {
   setState({ reporting, modal: "report-message", modalRoom: roomId });
 }
 
+/** Un message modifié, déjà sur le serveur : ses versions peuvent se relire (#965). */
+export const canSeeVersions = (m: Message) => m.edited && !!m.eventId && !m.sendState;
+
+/** « (modifié) » : ouvre l’historique des modifications du message. */
+export function askVersions(roomId: string, m: Message) {
+  if (!m.eventId) return;
+  setState({
+    versionsOf: { roomId, eventId: m.eventId, senderName: m.senderName },
+    modal: "message-versions",
+    modalRoom: roomId,
+  });
+}
+
+/** Les versions d’un message, de la plus récente à celle d’origine : lues sur le serveur à chaque ouverture. */
+export const loadMessageVersions = (roomId: string, eventId: string): Promise<MessageVersion[]> =>
+  backend.messageVersions(roomId, eventId);
+
 /** Envoie le signalement à la modération de Tchap ; rend l’erreur à afficher, ou null. */
 export async function confirmReport(reason: string): Promise<string | null> {
   const target = state.reporting;
@@ -2910,6 +2955,44 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
     }
   }
   showMessage(eventId);
+}
+
+// ---------------------------------------------------------------- aller à une date (#968)
+
+/**
+ * Ouvre le canal sur le premier message d’un jour (minuit, en ms), ou du jour suivant qui en
+ * a, comme « Aller au message » (#614). Le serveur donne le premier événement à partir de
+ * cet instant ; ce peut être une réaction ou un changement d’état, qui ne s’affiche pas :
+ * le premier message montré à partir de ce jour en tient lieu. Rend l’erreur à afficher.
+ */
+export async function goToDate(roomId: string, day: number): Promise<string | null> {
+  let eventId: string;
+  try {
+    eventId = await backend.eventAt(roomId, day);
+  } catch (e) {
+    return `Date introuvable : ${errorText(e)}`;
+  }
+  if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true);
+  const key = tlKey(roomId, null);
+  const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
+  // Le téléphone n’a pas de quoi revenir au direct : il cherche dans ce qui est chargé.
+  if (!loaded && !IS_MOBILE) {
+    try {
+      await backend.timelineFocus(roomId, eventId);
+    } catch (e) {
+      return `Date introuvable : ${errorText(e)}`;
+    }
+  }
+  // La timeline centrée arrive peu après : on l’attend jusqu’à 5 secondes.
+  for (let tries = 0; tries < 100; tries++) {
+    const first = state.timelines[key]?.items.find((m) => m.eventId && m.ts >= day);
+    if (first?.eventId) {
+      showMessage(first.eventId);
+      return null;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+  }
+  return "Aucun message affiché à partir de cette date.";
 }
 
 /** Un message très long replié (#789) se déplie quand on y mène : on y vient pour le lire. */
@@ -3333,6 +3416,9 @@ export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> =
 
 /** Linux (#993) : le moteur vient de montrer une bannière sans son ; la page joue son son. */
 function onNotificationSound(cue: SoundCue) {
+  // Le moteur joue le son d’Alpaga : il a pu oublier un son choisi disparu, que la page
+  // garde encore en mémoire.
+  if (cue.custom === null) forgetChosenSound();
   playCue(cue, () => backend.notificationSound()).catch((e) =>
     console.warn("son de la bannière non joué\u00a0:", errorText(e)),
   );
@@ -3343,6 +3429,8 @@ export const stopNotificationSound = stopSound;
 
 /** Fait entendre le son réglé, depuis les réglages ; rejetée si la webview ne peut pas le lire. */
 export async function previewNotificationSound(prefs: NotificationPrefs): Promise<void> {
+  // Un clic : le son choisi est relu dans le moteur, qui dit s’il a disparu depuis.
+  forgetChosenSound();
   const blob = await soundBlob(prefs.customSound?.type ?? null, () => backend.notificationSound());
   await playBlob(blob, prefs.volume);
 }

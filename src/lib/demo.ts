@@ -14,6 +14,7 @@ import type {
   MemberRole,
   Members,
   Message,
+  MessageVersion,
   NewChannel,
   NotificationPrefs,
   ParticipatedThread,
@@ -163,8 +164,22 @@ const REPORT_REFUSED =
  * `?refus-ouverture-session` dans l'adresse (essais, maquettes) : le système refuse de déclarer
  * Alpaga à l'ouverture de session, pour voir l'erreur sous la case d'« Apparence » (#895).
  */
+/**
+ * `?refus-historique` dans l'adresse (essais, maquettes) : Tchap ne rend pas les versions d'un
+ * message, pour voir l'erreur de la fenêtre « Historique des modifications » (#965).
+ */
+const VERSIONS_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-historique");
+
 const AUTOSTART_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-ouverture-session");
+
+/**
+ * `?son-disparu` dans l'adresse (essais) : le fichier d'un son choisi disparaît de l'ordinateur
+ * après sa première lecture. Comme le moteur, la démo l'oublie à la lecture suivante et à la
+ * réouverture des réglages, et revient au son d'Alpaga (#1027).
+ */
+const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(location.search).has("son-disparu");
 
 /**
  * `?marque-non-lu` dans l'adresse (essais, maquettes) : la conversation avec Karim Benali est
@@ -578,7 +593,8 @@ function seedMessages(): Record<string, Message[]> {
     // Deux positions partagées depuis Tchap (#782, #892) : celle d’un téléphone, avec sa
     // précision, puis un lieu choisi sur la carte, sans précision.
     "dm-nh": [
-      message("n1", "nh", "09:02", "Je suis arrivée au séminaire, je vous attends à l’entrée."),
+      // Modifié une fois (#965) : son historique est dans `demoVersions`.
+      { ...message("n1", "nh", "09:02", "Je suis arrivée au séminaire, je vous attends à l’entrée."), edited: true },
       located("n2", "nh", "09:03", { latitude: 48.8584, longitude: 2.2945, uncertainty: 30 }),
       message("n3", "nh", "09:05", "Et le déjeuner est ici, à dix minutes à pied."),
       located("n4", "nh", "09:05", { latitude: 48.85341, longitude: 2.3488, uncertainty: null }),
@@ -699,6 +715,8 @@ export function createDemoBackend(): Backend {
   };
   /** Son choisi pour les bannières (#993), en mémoire. */
   let customSound: ArrayBuffer | null = null;
+  /** `?son-disparu` : le fichier du son choisi a disparu, après sa première lecture (#1027). */
+  let soundGone = false;
   /** Mots-clés de notification du compte de démo (#785). */
   let keywords = ["astreinte", "séminaire"];
   const sortedKeywords = () => [...keywords].sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
@@ -759,6 +777,14 @@ export function createDemoBackend(): Backend {
 
   // `?refus-signalement` : seul le premier signalement est refusé.
   let reportRefused = false;
+  // Historique des modifications (#965) : les versions de chaque message modifié, la plus
+  // récente d'abord. Un vrai serveur les garde ; la démo retient celles faites ici.
+  const demoVersions: Record<string, MessageVersion[]> = {
+    $n1: [
+      { eventId: "$n1-v1", ts: todayAt("09:04"), body: "Je suis arrivée au séminaire, je vous attends à l’entrée.", original: false },
+      { eventId: "$n1", ts: todayAt("09:02"), body: "Je suis arrivée au séminaire.", original: true },
+    ],
+  };
   // « Ouvrir Alpaga à l’ouverture de session » : décochée au départ, comme dans l’app.
   let autostart = false;
   // `?mise-a-jour` : qui suit l'avancée, et combien d'installations ont commencé.
@@ -968,6 +994,14 @@ export function createDemoBackend(): Backend {
     timelinePaginate: async () => true,
     // Tout l’historique de la démo est chargé : le message visé y est déjà (#614).
     timelineFocus: async () => {},
+    // Aller à une date (#968) : le premier message du canal à partir de cet instant.
+    eventAt: async (roomId, ts) => {
+      const first = (messages[roomId] ?? [])
+        .filter((m) => m.eventId && m.ts >= ts)
+        .sort((a, b) => a.ts - b.ts)[0];
+      if (!first?.eventId) throw new Error("aucun message à partir de cette date.");
+      return first.eventId;
+    },
     timelinePaginateForward: async () => true,
     uploadLimit: async () => 20 * 1024 * 1024,
     sendFile: (file, bytes) =>
@@ -1085,6 +1119,13 @@ export function createDemoBackend(): Backend {
     editMessage: async (roomId, threadRoot, eventId, body, mentions) => {
       const target = findMessage(roomId, eventId);
       if (!target) throw new Error("message introuvable");
+      const versions = (demoVersions[eventId] ??= [{ eventId, ts: target.ts, body: target.body, original: true }]);
+      versions.unshift({
+        eventId: `${eventId}-v${versions.length}`,
+        ts: Date.now(),
+        body: mentions ? mentions.plain : body,
+        original: false,
+      });
       Object.assign(target, {
         body: mentions ? mentions.plain : body,
         html: mentions ? mentionHtml(body) : null,
@@ -1130,6 +1171,12 @@ export function createDemoBackend(): Backend {
         reportRefused = true;
         throw new Error("Tchap ne répond pas.");
       }
+    },
+    messageVersions: async (roomId, eventId) => {
+      const target = findMessage(roomId, eventId);
+      if (!target) throw new Error("message introuvable");
+      if (VERSIONS_REFUSED) throw new Error("Tchap ne répond pas.");
+      return demoVersions[eventId] ?? [{ eventId, ts: target.ts, body: target.body, original: true }];
     },
     // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
     forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
@@ -1505,7 +1552,14 @@ export function createDemoBackend(): Backend {
       c.ignoreRoomMention = ignored;
       later(emitRooms);
     },
-    notificationPrefs: async () => ({ ...notificationPrefs }),
+    notificationPrefs: async () => {
+      // Comme `prefs_view` du moteur : un son choisi disparu est oublié.
+      if (soundGone && customSound) {
+        customSound = null;
+        notificationPrefs = { ...notificationPrefs, customSound: null };
+      }
+      return { ...notificationPrefs };
+    },
     // La démo n’a pas de serveur : aucun abonnement push.
     pushers: async () => [],
     doNotDisturb: async () => (quiet && (quiet.until === null || quiet.until > Date.now()) ? quiet : null),
@@ -1519,11 +1573,19 @@ export function createDemoBackend(): Backend {
       notificationPrefs = { ...prefs, volume, customSound: notificationPrefs.customSound, ownSound: true };
     },
     notificationSound: async () => {
-      if (!customSound) throw new Error("aucun son choisi");
+      // Les mêmes messages que le moteur (`custom_sound`, notifications.rs).
+      if (!customSound) throw new Error("Aucun son choisi\u00a0: les notifications jouent le son d’Alpaga.");
+      if (soundGone) {
+        customSound = null;
+        notificationPrefs = { ...notificationPrefs, customSound: null };
+        throw new Error("Le son choisi n’est plus là\u00a0: les notifications joueront le son d’Alpaga.");
+      }
+      soundGone = SOUND_GONE;
       return customSound.slice(0);
     },
     setNotificationSound: async (bytes, sound) => {
       customSound = bytes.slice(0);
+      soundGone = false;
       // Le nom arrive nettoyé par la page (`soundName`), comme le moteur le garde.
       notificationPrefs = { ...notificationPrefs, customSound: { ...sound } };
       return { ...notificationPrefs };
