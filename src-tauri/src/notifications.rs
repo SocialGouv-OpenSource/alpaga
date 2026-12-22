@@ -25,6 +25,7 @@ use matrix_sdk::{
         events::{
             AnyStrippedStateEvent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
             room::{
+                encrypted::Relation as EncryptedRelation,
                 member::MembershipState,
                 message::{MessageType, Relation},
             },
@@ -627,6 +628,7 @@ impl Alerts {
         let room_id = room.room_id().to_string();
         let highlight = notification.actions.iter().any(Action::is_highlight);
         let targets = room.direct_targets().len();
+        let mut reply = None;
         let (title, body) = match &notification.event {
             RawAnySyncOrStrippedTimelineEvent::Sync(raw) => {
                 let Ok(event) = raw.deserialize() else { return false };
@@ -652,6 +654,8 @@ impl Alerts {
                 {
                     return false;
                 }
+                // Un message : sa bannière porte « Répondre » (#967).
+                reply = Some(BannerReply { thread_root: thread_root(&event) });
                 let sender = member_name(&room, event.sender()).await;
                 compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
             }
@@ -672,7 +676,7 @@ impl Alerts {
             }
         };
         tracing::debug!(%room_id, highlight, direct = targets > 0, "bannière");
-        self.show(&title, &body, Some(&room_id), self.prefs().sound);
+        self.banner(&title, &body, Some(&room_id), self.prefs().sound, reply.as_ref());
         true
     }
 
@@ -718,7 +722,17 @@ impl Alerts {
         true
     }
 
+    /// Une bannière qui n'attend pas de réponse : essai, rappel, invitation, résumé.
     fn show(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool) {
+        self.banner(title, body, room_id, sound, None);
+    }
+
+    /// `reply` : la bannière d'un message, à laquelle on peut répondre sans
+    /// ouvrir Alpaga (#967). Sur Mac seulement pour l'instant : ailleurs, la
+    /// bannière ne fait qu'ouvrir le canal.
+    fn banner(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool, reply: Option<&BannerReply>) {
+        #[cfg(not(target_os = "macos"))]
+        let _ = reply;
         // Windows : une bannière qui porte le lien de son salon (#683, `toast.rs`), pour
         // qu'un clic ouvre la conversation, même depuis le centre de notifications ; sans
         // salon (l'essai), un lien qui ramène Alpaga. L'app installée seulement : son
@@ -736,7 +750,7 @@ impl Alerts {
         }
         #[cfg(target_os = "macos")]
         if mac::available() {
-            mac::show(title, body, room_id, sound);
+            mac::show(title, body, room_id, sound, reply);
             if let Some(room_id) = room_id {
                 self.banners.lock().unwrap().add(room_id, Instant::now());
             }
@@ -1093,6 +1107,81 @@ async fn chosen_by_user(room: &Room, event: &Raw<AnySyncTimelineEvent>) -> bool 
 /// Cet événement peut-il avoir sa bannière ? Jamais un événement du canal
 /// (arrivée, départ, nom, sujet, droits…), même si une règle du compte le
 /// fait notifier (#500). Pour `matrix/channel_events_tests.rs`.
+/// Ce à quoi répond le champ « Répondre » d'une bannière (#967).
+// Lu sur Mac seulement, tant que les autres plateformes n'ont pas ce champ.
+#[cfg_attr(not(all(target_os = "macos", not(sans_tauri))), allow(dead_code))]
+#[derive(Clone, Debug, Default, PartialEq)]
+struct BannerReply {
+    /// Le fil du message signalé : la réponse y part. Sans fil, elle part
+    /// dans le canal.
+    thread_root: Option<String>,
+}
+
+/// Le fil d'un message, d'après sa relation. Un message resté chiffré la
+/// porte en clair.
+fn thread_root(event: &AnySyncTimelineEvent) -> Option<String> {
+    let AnySyncTimelineEvent::MessageLike(event) = event else { return None };
+    match event {
+        AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(message)) => {
+            match &message.content.relates_to {
+                Some(Relation::Thread(thread)) => Some(thread.event_id.to_string()),
+                _ => None,
+            }
+        }
+        AnySyncMessageLikeEvent::RoomEncrypted(SyncMessageLikeEvent::Original(encrypted)) => {
+            match &encrypted.content.relates_to {
+                Some(EncryptedRelation::Thread(thread)) => Some(thread.event_id.to_string()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// L'identifiant d'une bannière : unique, suivi du fil de son message s'il en
+/// a un. « Répondre » le relit, même après une relance d'Alpaga : la bannière
+/// reste dans le centre de notifications, pas la mémoire du processus.
+#[cfg(any(all(target_os = "macos", not(sans_tauri)), test))]
+fn banner_id(process: u32, number: u64, reply: Option<&BannerReply>) -> String {
+    match reply.and_then(|reply| reply.thread_root.as_deref()) {
+        Some(root) => format!("alpaga-{process}-{number} {root}"),
+        None => format!("alpaga-{process}-{number}"),
+    }
+}
+
+/// Le fil gardé dans l'identifiant d'une bannière par `banner_id`.
+#[cfg(any(all(target_os = "macos", not(sans_tauri)), test))]
+fn banner_thread(id: &str) -> Option<&str> {
+    id.split_once(' ').map(|(_, root)| root).filter(|root| root.starts_with('$'))
+}
+
+/// Le texte tapé dans le champ « Répondre », sans blancs autour ; rien s'il
+/// est vide.
+#[cfg(any(all(target_os = "macos", not(sans_tauri)), test))]
+fn reply_text(typed: &str) -> Option<String> {
+    let text = typed.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// « Répondre » sur la bannière d'un message (#967) : le texte part dans le
+/// canal, ou dans le fil du message, comme s'il était tapé dans Alpaga. Une
+/// fois dans la file d'envoi, il suit son sort habituel (hors ligne, il part
+/// au retour du réseau). S'il n'y entre pas (session fermée, canal quitté),
+/// une bannière le dit et rend le texte : un clic ouvre le canal.
+#[cfg(all(target_os = "macos", not(sans_tauri)))]
+fn send_reply(app: &AppHandle, room_id: String, thread_root: Option<String>, typed: &str) {
+    let Some(text) = reply_text(typed) else { return };
+    let service = app.state::<std::sync::Arc<crate::matrix::MatrixService>>().inner().clone();
+    let alerts = app.state::<std::sync::Arc<Alerts>>().inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let sent = service.send_message(room_id.clone(), thread_root, text.clone(), None, Vec::new(), None).await;
+        if let Err(e) = sent {
+            tracing::warn!("réponse depuis la bannière non envoyée : {e:#}");
+            alerts.show("Réponse non envoyée", &text, Some(&room_id), false);
+        }
+    });
+}
+
 #[cfg(test)]
 pub(crate) fn can_announce(event: &AnySyncTimelineEvent) -> bool {
     describe(event).is_some()
@@ -1282,6 +1371,66 @@ fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_u
 
 #[cfg(test)]
 mod tests {
+    /// « Répondre » sur une bannière (#967) : la réponse part dans le fil du
+    /// message signalé, s'il en a un, même quand il est resté chiffré.
+    #[test]
+    fn la_reponse_a_une_banniere_part_dans_le_fil_du_message() {
+        let event = |kind: &str, content: serde_json::Value| -> AnySyncTimelineEvent {
+            serde_json::from_value(serde_json::json!({
+                "type": kind, "sender": "@autre:exemple.org", "event_id": "$message", "origin_server_ts": 1,
+                "content": content,
+            }))
+            .unwrap()
+        };
+        let in_thread = serde_json::json!({ "rel_type": "m.thread", "event_id": "$racine" });
+        let text = |relation: Option<&serde_json::Value>| {
+            let mut content = serde_json::json!({ "msgtype": "m.text", "body": "Bonjour" });
+            if let Some(relation) = relation {
+                content["m.relates_to"] = relation.clone();
+            }
+            event("m.room.message", content)
+        };
+        assert_eq!(thread_root(&text(None)), None);
+        assert_eq!(thread_root(&text(Some(&in_thread))).as_deref(), Some("$racine"));
+        // Une réponse citée dans le canal n'est pas un fil.
+        let quoted = serde_json::json!({ "m.in_reply_to": { "event_id": "$question" } });
+        assert_eq!(thread_root(&text(Some(&quoted))), None);
+        let encrypted = event(
+            "m.room.encrypted",
+            serde_json::json!({
+                "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+                "device_id": "APPAREIL", "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
+                "session_id": "session", "m.relates_to": in_thread,
+            }),
+        );
+        assert_eq!(thread_root(&encrypted).as_deref(), Some("$racine"));
+    }
+
+    /// Le fil voyage dans l'identifiant de la bannière : elle reste dans le
+    /// centre de notifications après une relance d'Alpaga.
+    #[test]
+    fn l_identifiant_d_une_banniere_garde_le_fil_de_son_message() {
+        let in_thread = BannerReply { thread_root: Some("$racine:exemple.org".to_owned()) };
+        let id = banner_id(42, 7, Some(&in_thread));
+        assert_eq!(id, "alpaga-42-7 $racine:exemple.org");
+        assert_eq!(banner_thread(&id), Some("$racine:exemple.org"));
+        // Dans le canal, ou sans réponse possible : l'identifiant d'avant.
+        for reply in [Some(&BannerReply::default()), None] {
+            let id = banner_id(42, 8, reply);
+            assert_eq!(id, "alpaga-42-8");
+            assert_eq!(banner_thread(&id), None);
+        }
+        // Un identifiant d'une autre forme ne désigne aucun fil.
+        assert_eq!(banner_thread("alpaga-42-9 pas un message"), None);
+    }
+
+    #[test]
+    fn une_reponse_vide_ne_part_pas() {
+        assert_eq!(reply_text("  D'accord, à demain \n").as_deref(), Some("D'accord, à demain"));
+        assert_eq!(reply_text(" \n\t"), None);
+        assert_eq!(reply_text(""), None);
+    }
+
     #[test]
     fn sortie_de_veille_quelques_bannieres_puis_une_seule() {
         let mut wake = WakeCatchUp::new(0);
@@ -1969,13 +2118,22 @@ mod mac {
         rc::Retained,
         runtime::{Bool, ProtocolObject},
     };
-    use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
+    use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSSet, NSString};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationDefaultActionIdentifier,
-        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSound,
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
+        UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
+        UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions, UNNotificationRequest,
+        UNNotificationResponse, UNNotificationSound, UNTextInputNotificationAction, UNTextInputNotificationResponse,
         UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
     use tauri::{AppHandle, Emitter};
+
+    use super::{BannerReply, banner_id, banner_thread, send_reply};
+
+    /// La catégorie des bannières de message : elles portent « Répondre » (#967).
+    const MESSAGE_CATEGORY: &str = "fr.gouv.social.alpaga.message";
+    /// L'action « Répondre », avec son champ de texte.
+    const REPLY_ACTION: &str = "fr.gouv.social.alpaga.repondre";
 
     /// Alpaga tourne depuis son paquet `.app`. Sans paquet,
     /// UNUserNotificationCenter arrête le processus.
@@ -2005,7 +2163,7 @@ mod mac {
             .requestAuthorizationWithOptions_completionHandler(options, &done);
     }
 
-    pub fn show(title: &str, body: &str, room_id: Option<&str>, sound: bool) {
+    pub fn show(title: &str, body: &str, room_id: Option<&str>, sound: bool, reply: Option<&BannerReply>) {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(title));
@@ -2017,7 +2175,12 @@ mod mac {
         if sound {
             content.setSound(Some(&UNNotificationSound::defaultSound()));
         }
-        let id = format!("alpaga-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        // « Répondre » : seulement pour un message, dans un canal connu.
+        let reply = reply.filter(|_| room_id.is_some());
+        if reply.is_some() {
+            content.setCategoryIdentifier(&NSString::from_str(MESSAGE_CATEGORY));
+        }
+        let id = banner_id(std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed), reply);
         let request =
             UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
         let done = RcBlock::new(|error: *mut NSError| {
@@ -2063,6 +2226,26 @@ mod mac {
         if !available() {
             return;
         }
+        // « Répondre » (#967) : un champ de texte sous la bannière d'un message.
+        // Sans l'option « au premier plan », Alpaga reste où il est.
+        let reply =
+            UNTextInputNotificationAction::actionWithIdentifier_title_options_textInputButtonTitle_textInputPlaceholder(
+                &NSString::from_str(REPLY_ACTION),
+                &NSString::from_str("Répondre"),
+                UNNotificationActionOptions::empty(),
+                &NSString::from_str("Envoyer"),
+                &NSString::from_str("Votre réponse"),
+            );
+        let actions: Retained<NSArray<UNNotificationAction>> =
+            NSArray::from_retained_slice(&[Retained::into_super(reply)]);
+        let category = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+            &NSString::from_str(MESSAGE_CATEGORY),
+            &actions,
+            &NSArray::new(),
+            UNNotificationCategoryOptions::empty(),
+        );
+        UNUserNotificationCenter::currentNotificationCenter()
+            .setNotificationCategories(&NSSet::from_retained_slice(&[category]));
         let delegate = Delegate::alloc().set_ivars(Ivars { app: app.clone() });
         // SAFETY: init de NSObject, sur un objet tout juste alloué.
         let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
@@ -2110,13 +2293,21 @@ mod mac {
             ) {
                 // SAFETY: constante de UserNotifications, valide tout le long du processus.
                 let default_action = unsafe { UNNotificationDefaultActionIdentifier };
+                let app = &self.ivars().app;
+                let request = response.notification().request();
+                let room_id = request.content().threadIdentifier().to_string();
                 if response.actionIdentifier().isEqualToString(default_action) {
-                    let app = &self.ivars().app;
                     crate::show_main(app);
-                    let room_id = response.notification().request().content().threadIdentifier().to_string();
                     if !room_id.is_empty() {
                         let _ = app.emit("open-room", room_id);
                     }
+                } else if response.actionIdentifier().to_string() == REPLY_ACTION
+                    && !room_id.is_empty()
+                    && let Some(typed) = response.downcast_ref::<UNTextInputNotificationResponse>()
+                {
+                    // « Répondre » (#967) : le texte part sans ouvrir Alpaga.
+                    let id = request.identifier().to_string();
+                    send_reply(app, room_id, banner_thread(&id).map(str::to_owned), &typed.userText().to_string());
                 }
                 handler.call(());
             }
