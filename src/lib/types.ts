@@ -171,11 +171,20 @@ export type MessageKind =
   | "file"
   | "video"
   | "audio"
+  | "location"
   | "utd"
   | "redacted"
   | "membership"
   | "poll"
   | "other";
+
+/** Position partagée (`m.location`, #782), lue par le moteur dans son adresse `geo:`. */
+export interface SharedLocation {
+  latitude: number;
+  longitude: number;
+  /** Précision, en mètres, si l’envoyeur l’a donnée. */
+  uncertainty: number | null;
+}
 
 /** Sondage de Tchap ou d’Element (#627), avec ses votes : un par personne, le dernier. */
 export interface Poll {
@@ -269,6 +278,8 @@ export interface Message {
   replyTo?: ReplyTo;
   /** Sondage (#627) ; absent pour un autre message. */
   poll?: Poll;
+  /** Position partagée depuis Tchap ou Element (#782). */
+  location?: SharedLocation;
 }
 
 /** Message cité par une réponse (#602), retrouvé par le moteur. */
@@ -602,6 +613,8 @@ export interface Backend {
   mediaScan(eventId: string): Promise<MediaVerdict>;
   /** Image entière d’un message, après le feu vert de l’antivirus (copie). */
   mediaImage(eventId: string): Promise<ArrayBuffer>;
+  /** Son ou vidéo d’un message, après le feu vert de l’antivirus, à lire en mémoire (#779). */
+  mediaPlay(eventId: string): Promise<ArrayBuffer>;
   /** Enregistre la pièce jointe d’un message dans Téléchargements ; rend le nom du fichier écrit. */
   mediaSave(eventId: string): Promise<string>;
   /** Montre dans son dossier le fichier enregistré pour ce message. */
@@ -648,6 +661,8 @@ export interface Backend {
     /** Message cité (#603) : la réponse porte `m.in_reply_to`, comme dans Tchap. */
     replyTo?: string | null,
   ): Promise<void>;
+  /** « /me » (#742) : une action à la troisième personne (`m.emote`), en Markdown. */
+  sendEmote(roomId: string, threadRoot: string | null, body: string): Promise<void>;
   /** Aperçu d’un lien écrit dans la zone de saisie (#16) : la page lue par le moteur. */
   linkPreview(url: string): Promise<PagePreview | null>;
   toggleReaction(roomId: string, threadRoot: string | null, eventId: string, key: string): Promise<void>;
@@ -663,6 +678,8 @@ export interface Backend {
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
   /** Transfère un message vers un autre canal ou une conversation (#616), tel quel. */
   forwardMessage(roomId: string, threadRoot: string | null, eventId: string, toRoomId: string): Promise<void>;
+  /** Signale un message à la modération du serveur (#784) ; `reason` : le motif, vide s’il n’y en a pas. */
+  reportMessage(roomId: string, eventId: string, reason: string): Promise<void>;
   /** Vote à un sondage (#627), ou change son vote : `answers` remplace le vote précédent. */
   pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
   /** Crée un sondage dans le canal (#637), au format de Tchap. */
@@ -744,6 +761,13 @@ export interface Backend {
   /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */
   setDoNotDisturb(quiet: DoNotDisturb | null): Promise<DoNotDisturb | null>;
   setNotificationPrefs(prefs: NotificationPrefs): Promise<void>;
+  /**
+   * Mots-clés de notification du compte (#785), par ordre alphabétique : des règles du compte,
+   * les mêmes que dans Tchap. Ajouter et retirer rendent la liste à jour.
+   */
+  notifyKeywords(): Promise<string[]>;
+  addNotifyKeyword(keyword: string): Promise<string[]>;
+  removeNotifyKeyword(keyword: string): Promise<string[]>;
   testNotification(): Promise<void>;
   account(): Promise<Account>;
   /** Photo déjà recadrée ; rend sa nouvelle adresse `mxc://`. */

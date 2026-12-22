@@ -168,3 +168,18 @@ export function plainPreview(body: string): string {
 export function quotePreview(body: string): string {
   return plainPreview(body).replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1");
 }
+
+/**
+ * Coordonnées d’une position partagée (#782), à la française : « 48,8584° N, 2,2945° E ».
+ * Cinq décimales au plus, soit le mètre.
+ */
+export function formatCoordinates(latitude: number, longitude: number): string {
+  const degrees = (value: number, positive: string, negative: string) =>
+    `${Math.abs(value).toLocaleString("fr-FR", { maximumFractionDigits: 5 })}° ${value < 0 ? negative : positive}`;
+  return `${degrees(latitude, "N", "S")}, ${degrees(longitude, "E", "O")}`;
+}
+
+/** Adresse de la position sur OpenStreetMap (#782), ouverte seulement au clic. */
+export function mapLink(latitude: number, longitude: number): string {
+  return `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`;
+}

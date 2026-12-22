@@ -72,6 +72,35 @@ function visioRoom(code: string): string {
   return `${flat.slice(0, 3)}-${flat.slice(3, 7)}-${flat.slice(7)}`;
 }
 
+/** Les lettres d’un code de salle tiré par Alpaga. */
+const ROOM_LETTERS = "abcdefghijklmnopqrstuvwxyz";
+/** Au-delà, un octet est rejeté : 234 = 26 × 9, pour que chaque lettre ait la même chance. */
+const UNBIASED = 234;
+
+/**
+ * Code d’une nouvelle salle Visio (#840), comme ceux de Visio : trois lettres, quatre, trois.
+ * Aucune API : la salle naît quand une personne connectée par ProConnect ouvre son lien.
+ *
+ * Le lien vaut clé d’accès à la salle : le tirage vient du générateur cryptographique du
+ * système (`crypto.getRandomValues`), jamais de `Math.random`, et sans biais. Dix lettres :
+ * 26¹⁰ codes, soit environ 47 bits, la limite du format de Visio.
+ */
+export function newVisioRoom(random: (count: number) => ArrayLike<number> = systemRandom): string {
+  let letters = "";
+  while (letters.length < 10) {
+    for (const byte of Array.from(random(16))) {
+      if (byte < UNBIASED && letters.length < 10) letters += ROOM_LETTERS[byte % ROOM_LETTERS.length];
+    }
+  }
+  return visioRoom(letters);
+}
+
+/** `count` octets du générateur cryptographique du système. */
+const systemRandom = (count: number) => crypto.getRandomValues(new Uint8Array(count));
+
+/** Lien d’une nouvelle salle Visio, tirée au hasard (`newVisioRoom`). */
+export const newVisioUrl = () => `${VISIO_HOME}${newVisioRoom()}`;
+
 export interface SuiteLink {
   service: SuiteService;
   href: string;

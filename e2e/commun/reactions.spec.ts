@@ -3,7 +3,7 @@
 // réactions. Au téléphone : « Plus de réactions » dans la feuille d'actions. Les réactions
 // rapides sont les emojis récents d'abord.
 import type { Locator, Page } from "@playwright/test";
-import { contrastesFaibles, expect, ouvrirDemo, test } from "../outils";
+import { appuiLong, contrastesFaibles, expect, ouvrirDemo, test } from "../outils";
 
 /** Le dernier message de #général. */
 async function dernierMessage(page: Page, mobile: boolean) {
@@ -107,8 +107,7 @@ test("téléphone, clavier ouvert : la feuille et les résultats restent au-dess
   await ouvrirDemo(page, depart);
   const message = await dernierMessage(page, true);
   // Appui long, comme au doigt, une fois le message immobile et sous le doigt (#446).
-  await message.hover({ position: { x: 30, y: 10 } });
-  await page.mouse.down();
+  await appuiLong(page, message, { x: 30, y: 10 });
   const feuille = page.getByRole("dialog", { name: "Actions du message" });
   await expect(feuille).toBeVisible();
   await page.mouse.up();
@@ -140,8 +139,7 @@ test("téléphone, clavier ouvert : la feuille et les résultats restent au-dess
 async function chercherDansLaFeuille(page: Page) {
   const message = await dernierMessage(page, true);
   // Le doigt se pose une fois le message immobile et sous lui (#446).
-  await message.hover({ position: { x: 30, y: 10 } });
-  await page.mouse.down();
+  await appuiLong(page, message, { x: 30, y: 10 });
   const feuille = page.getByRole("dialog", { name: "Actions du message" });
   await expect(feuille).toBeVisible();
   await page.mouse.up();

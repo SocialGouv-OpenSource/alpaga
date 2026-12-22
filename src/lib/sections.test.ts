@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { buildSections } from "../components/Navigation";
+import type { HeldPlace } from "./store";
 import type { Channel } from "./types";
 
 const TEAM = "!equipe:exemple.fr";
@@ -39,7 +40,7 @@ const channels = [
   channel("f-favori-lu", { favourite: true }),
 ];
 const ORDER = ["channels", "dms"];
-const ids = (unreadFirst: { kept: string | null } | null) =>
+const ids = (unreadFirst: { held: Record<string, HeldPlace> } | null) =>
   Object.fromEntries(
     buildSections(channels, TEAM, [], ORDER, [], unreadFirst).map((s) => [s.id, s.items.map((c) => c.id)]),
   );
@@ -52,28 +53,72 @@ describe("non-lus en tête (#649)", () => {
   });
 
   it("activé : « Non lus » sous les Invitations, au-dessus des Favoris, mentions en premier (#766)", () => {
-    const sections = buildSections(channels, TEAM, [], ORDER, [], { kept: null });
+    const sections = buildSections(channels, TEAM, [], ORDER, [], { held: {} });
     expect(sections.map((s) => s.id)).toEqual(["invites", "unread", "fav", "channels", "dms"]);
-    expect(ids({ kept: null }).fav).toEqual(["f-favori-lu"]);
-    const byId = ids({ kept: null });
+    expect(ids({ held: {} }).fav).toEqual(["f-favori-lu"]);
+    const byId = ids({ held: {} });
     expect(byId.unread).toEqual(["c-mention", "d-favori-non-lu", "b-non-lu"]);
     expect(byId.channels).toEqual(["a-lu"]);
     expect(byId.invites).toEqual(["e-invitation"]);
   });
 
   it("le canal ouvert, lu pendant qu'on le lit, reste dans « Non lus »", () => {
-    expect(ids({ kept: "a-lu" }).unread).toContain("a-lu");
-    expect(ids({ kept: "a-lu" }).channels).toEqual([]);
+    expect(ids({ held: { "a-lu": true } }).unread).toContain("a-lu");
+    expect(ids({ held: { "a-lu": true } }).channels).toEqual([]);
+  });
+
+  it("un canal devenu non lu sous les yeux reste dans sa section jusqu'au prochain canal ouvert (#857)", () => {
+    const byId = ids({ held: { "b-non-lu": false } });
+    expect(byId.unread).not.toContain("b-non-lu");
+    expect(byId.channels).toEqual(["a-lu", "b-non-lu"]);
+  });
+
+  it("un canal mentionné, lu une fois ouvert, garde son rang en tête de « Non lus » (#857)", () => {
+    const lu = channels.map((c) => (c.id === "c-mention" ? { ...c, unread: false, mentions: 0 } : c));
+    const rangs = (held: Record<string, HeldPlace>) =>
+      buildSections(lu, TEAM, [], ORDER, [], { held }).find((x) => x.id === "unread")!.items.map((c) => c.id);
+    expect(rangs({ "c-mention": "mention" })).toEqual(["c-mention", "d-favori-non-lu", "b-non-lu"]);
+    expect(rangs({})).toEqual(["d-favori-non-lu", "b-non-lu"]);
   });
 
   it("dans « Canaux », le Général de l'équipe d'abord, puis les autres par nom (#766)", () => {
     const liste = [channel("zeta"), channel("Général", { unread: true }), channel("alpha")];
-    const canaux = (unreadFirst: { kept: string | null } | null) =>
+    const canaux = (unreadFirst: { held: Record<string, boolean> } | null) =>
       buildSections(liste, TEAM, [], ORDER, [], unreadFirst)
         .find((s) => s.id === "channels")
         ?.items.map((c) => c.name);
     expect(canaux(null)).toEqual(["Général", "alpha", "zeta"]);
     // Lu, il revient en tête de « Canaux » ; non lu, il est dans « Non lus ».
-    expect(canaux({ kept: null })).toEqual(["alpha", "zeta"]);
+    expect(canaux({ held: {} })).toEqual(["alpha", "zeta"]);
+  });
+});
+
+describe("tri au choix par section (#743)", () => {
+  const liste = [
+    channel("zeta", { order: 1 }),
+    channel("alpha", { order: 3 }),
+    channel("mu", { order: 2 }),
+    channel("dm-b", { kind: "dm", peer: "@b:exemple.fr", order: 1 }),
+    channel("dm-a", { kind: "dm", peer: "@a:exemple.fr", order: 2 }),
+  ];
+  const ordre = (sorts: Record<string, "name" | "recent">) =>
+    Object.fromEntries(
+      buildSections(liste, TEAM, [], ORDER, [], null, sorts).map((s) => [s.id, s.items.map((c) => c.id)]),
+    );
+
+  it("par défaut : les canaux par nom, les messages directs par activité", () => {
+    expect(ordre({})).toMatchObject({ channels: ["alpha", "mu", "zeta"], dms: ["dm-b", "dm-a"] });
+  });
+
+  it("au choix : les canaux par activité, les messages directs par nom", () => {
+    expect(ordre({ channels: "recent", dms: "name" })).toMatchObject({
+      channels: ["zeta", "mu", "alpha"],
+      dms: ["dm-a", "dm-b"],
+    });
+  });
+
+  it("chaque section a son menu de tri, sauf « Non lus » et les Invitations", () => {
+    const sections = buildSections([...liste, channel("fav", { favourite: true })], TEAM, [], ORDER, [], null);
+    expect(sections.filter((s) => s.sortable).map((s) => s.id)).toEqual(["fav", "channels", "dms"]);
   });
 });
