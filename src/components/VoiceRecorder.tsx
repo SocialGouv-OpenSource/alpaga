@@ -11,6 +11,14 @@ import { IconSend, IconTrash } from "./icons";
 
 /** Au-delà, l'enregistrement s'arrête de lui-même, comme dans Element. */
 export const VOICE_MAX_MS = 5 * 60 * 1000;
+/**
+ * L'enregistreur doit avoir démarré dans ce délai, micro compris : sinon le micro est coupé,
+ * « Enregistrement impossible » s'affiche et la zone de saisie est rendue. Un démarrage
+ * suspendu sans erreur ne doit jamais la bloquer.
+ */
+export const VOICE_START_MS = 5000;
+/** Ce que dit l'enregistreur qui n'a pas démarré à temps. */
+export const VOICE_NO_ANSWER = "Enregistrement impossible : le micro ne répond pas. Réessayez dans un instant.";
 /** Points de l'onde envoyée, comme Element. */
 const WAVEFORM_POINTS = 100;
 /** Un relevé du niveau du son tous les… */
@@ -95,6 +103,16 @@ export function VoiceRecorder({ roomId, threadRoot, onDone }: Props) {
       void context?.close().catch(() => {});
       void microphoneDone();
     };
+    // Pas démarré à temps : tout est arrêté, et la zone de saisie reprend la main.
+    let live = false;
+    const startup = window.setTimeout(() => {
+      if (live || cancelled) return;
+      cancelled = true;
+      if (recorder?.state === "recording") recorder.stop();
+      release();
+      notify(VOICE_NO_ANSWER);
+      done.current();
+    }, VOICE_START_MS);
     void (async () => {
       try {
         await allowMicrophone();
@@ -121,7 +139,7 @@ export function VoiceRecorder({ roomId, threadRoot, onDone }: Props) {
         analyser.fftSize = 1024;
         context.createMediaStreamSource(stream).connect(analyser);
         const sample = new Uint8Array(analyser.fftSize);
-        const started = Date.now();
+        let started = Date.now();
         timer = window.setInterval(() => {
           analyser.getByteTimeDomainData(sample);
           let sum = 0;
@@ -140,9 +158,16 @@ export function VoiceRecorder({ roomId, threadRoot, onDone }: Props) {
           announce(`Message vocal enregistré : ${voiceDuration(duration)}. Réécoutez-le, envoyez-le ou jetez-le.`);
         };
         stopRef.current = () => recorder?.state === "recording" && recorder.stop();
+        // L'enregistrement n'est en cours qu'une fois que l'enregistreur le dit.
+        recorder.onstart = () => {
+          if (cancelled) return;
+          live = true;
+          window.clearTimeout(startup);
+          started = Date.now();
+          setPhase({ kind: "recording", started });
+          announce("Enregistrement du message vocal en cours.");
+        };
         recorder.start(250);
-        setPhase({ kind: "recording", started });
-        announce("Enregistrement du message vocal en cours.");
       } catch (e) {
         recorder = null;
         release();
@@ -154,6 +179,7 @@ export function VoiceRecorder({ roomId, threadRoot, onDone }: Props) {
     })();
     return () => {
       cancelled = true;
+      window.clearTimeout(startup);
       if (recorder?.state === "recording") recorder.stop();
       release();
     };
