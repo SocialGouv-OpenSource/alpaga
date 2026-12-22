@@ -9,6 +9,9 @@
 #    posé seul sous le tag vX.Y.Z, hors de toute branche. Puis build.yml sur ce tag, qui publie.
 # 4. Ensuite, à la main : outils/preparer-version.sh --rattraper ouvre la PR qui remet main au
 #    numéro. Elle ne publie rien et ne bloque rien.
+# À blanc (case cochée) : tout jusqu'au commit de version, créé et signé par l'API, mais ni tag
+# ni build. C'est l'essai de la voie complète avant la première vraie publication, et après
+# chaque retouche de ce workflow ou de preparer-version.sh.
 # Un tag posé avec le jeton du workflow ne lance aucun workflow : d'où le lancement explicite de
 # build.yml, comme dans version.yml.
 name: Publier
@@ -23,6 +26,10 @@ on:
         default: correctif
       sensibles:
         description: Publier même si la version touche un chemin sensible (connexion, session, chiffrement, données, mise à jour)
+        type: boolean
+        default: false
+      a_blanc:
+        description: À blanc (le commit de version est créé et sa signature vérifiée, mais aucun tag n'est posé et rien n'est publié)
         type: boolean
         default: false
 
@@ -47,6 +54,7 @@ jobs:
       DEPOT: ${{ github.repository }}
       SAUT: ${{ inputs.saut }}
       SENSIBLES_ACCEPTES: ${{ inputs.sensibles }}
+      A_BLANC: ${{ inputs.a_blanc }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,7 +87,12 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
           # On ne continue que sur un « sensibles=non » explicite, ou case cochée : si la sortie du
           # script change un jour, la publication s'arrête au lieu de passer.
+          # À blanc, rien n'est publié : on signale sans s'arrêter, pour essayer la suite.
           if ! grep -qx 'sensibles=non' "$GITHUB_OUTPUT" && [ "$SENSIBLES_ACCEPTES" != true ]; then
+            if [ "$A_BLANC" = true ]; then
+              echo "::warning::Chemins sensibles touchés : une vraie publication s'arrêterait ici."
+              exit 0
+            fi
             echo "::error::La version touche des chemins sensibles, ou leur liste n'a pas pu être lue (résumé du lancement). Relire, puis relancer avec la case « Publier même si… » cochée."
             exit 1
           fi
@@ -90,4 +103,6 @@ jobs:
           # git ne pousse rien. Ce git config ne sert qu'au commit d'essai local du script.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          outils/preparer-version.sh "$SAUT" --tag | tee -a "$GITHUB_STEP_SUMMARY"
+          options=(--tag)
+          [ "$A_BLANC" = true ] && options+=(--a-blanc)
+          outils/preparer-version.sh "$SAUT" "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

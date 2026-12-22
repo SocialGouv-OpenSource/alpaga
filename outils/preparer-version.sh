@@ -18,7 +18,9 @@
 # --tag : au lieu d'une PR, le commit de version (main + numéros + CHANGELOG), créé et signé
 #   par l'API de GitHub, est posé seul sous le tag vX.Y.Z, hors de toute branche, et build.yml
 #   est lancé sur ce tag. La version part sans attendre la file de fusion. Seulement depuis
-#   publier.yml (refusé ailleurs, sauf avec --essai).
+#   publier.yml (refusé ailleurs, sauf avec --essai). Avec --a-blanc en plus, le commit de
+#   version est créé et sa signature vérifiée, mais aucun tag n'est posé et rien n'est publié :
+#   l'essai de la voie complète, sans ses effets (le commit, que rien ne désigne, disparaît).
 # --rattraper : la PR qui remet main au numéro du dernier tag, avec sa section du CHANGELOG,
 #   quand ce tag a été posé par --tag. Elle ne publie rien (version.yml voit le tag déjà posé)
 #   et traverse la file en quelques minutes (outils/version-seule.sh).
@@ -28,16 +30,22 @@ set -euo pipefail
 DEPOT=SocialGouv-OpenSource/alpaga
 saut=correctif
 essai=0
+a_blanc=0
 fin=pr
 for a in "$@"; do
   case "$a" in
     correctif | mineure | majeure) saut=$a ;;
     --essai) essai=1 ;;
     --tag) fin=tag ;;
+    --a-blanc) a_blanc=1 ;;
     --rattraper) fin=rattraper ;;
-    *) echo "usage : outils/preparer-version.sh [correctif|mineure|majeure] [--tag|--rattraper] [--essai]" >&2; exit 2 ;;
+    *) echo "usage : outils/preparer-version.sh [correctif|mineure|majeure] [--tag [--a-blanc]|--rattraper] [--essai]" >&2; exit 2 ;;
   esac
 done
+if [ "$a_blanc" = 1 ] && [ "$fin" != tag ]; then
+  echo "--a-blanc ne va qu'avec --tag." >&2
+  exit 2
+fi
 
 # --tag publie : seulement depuis publier.yml, qui a vérifié main et les chemins sensibles.
 if [ "$fin" = tag ] && [ "$essai" = 0 ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
@@ -172,6 +180,10 @@ if [ "$fin" = tag ]; then
     exit 1
   fi
   echo "Commit de version $commit, signé par GitHub."
+  if [ "$a_blanc" = 1 ]; then
+    echo "À blanc : le tag $tag n'est pas posé, build.yml n'est pas lancé, rien n'est publié."
+    exit 0
+  fi
   gh api -X POST "repos/$DEPOT/git/refs" -f "ref=refs/tags/$tag" -f "sha=$commit" -q .ref
   echo "Tag $tag posé sur $commit (main $base + numéros), hors de toute branche."
   gh workflow run build.yml -R "$DEPOT" --ref "$tag" -f plateforme=toutes
