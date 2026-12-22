@@ -2514,7 +2514,7 @@ function AboutDialog() {
             <IconExternal size={14} />
           </button>
         </div>
-        {!IS_MOBILE && isTauri() && <AboutUpdates />}
+        {!IS_MOBILE && <AboutUpdates />}
         {isTauri() && <AboutPushers />}
       </div>
     </Overlay>
