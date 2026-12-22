@@ -31,6 +31,7 @@ Pour un bug, partez de ce que la personne voit :
 | `updates.rs` | Mise à jour automatique de l’app de bureau |
 | `media.rs` | Protocole `alpaga-media://` : avatars et images servis à la page |
 | `logs.rs`, `journal_requetes.rs` | Journal du bureau dans un fichier ; une ligne par requête en erreur |
+| `open_files.rs` | Mac et Linux : la limite des fichiers ouverts, relevée au lancement |
 | `navigation.rs`, `browser.rs` | La fenêtre ne quitte jamais l’app ; les liens s’ouvrent dans le navigateur du système |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element |
 | `texte.rs` | Caractères invisibles, une seule liste pour le moteur et la page |
