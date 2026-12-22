@@ -954,10 +954,12 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let builder = {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
         let builder = builder.icon(tray_icon(app));
-        // Clic gauche : la fenêtre ; clic droit : le menu.
+        // Clic gauche : ouvre la fenêtre, ou la range si elle est à l'écran ;
+        // clic droit : le menu. Sous Linux, les clics n'arrivent qu'avec
+        // `linux-ksni` (Cargo.toml) : avec libappindicator, tout clic ouvre le menu.
         builder.show_menu_on_left_click(false).on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                crate::show_main(tray.app_handle());
+                crate::toggle_main(tray.app_handle());
             }
         })
     };
