@@ -142,6 +142,27 @@
 .msg:where(:hover, :focus-visible) .msg-gutter time {
   visibility: visible;
 }
+/* Densité compacte (#793), comme « Compact » dans Mattermost : pas d’avatar, l’heure en
+   début de ligne, le nom sur la ligne du texte, des marges réduites. Un nouvel auteur garde
+   un peu d’air au-dessus de lui. */
+.msg.compact {
+  gap: 8px;
+  padding: 1px 20px;
+}
+.msg.compact:not(.grouped) {
+  padding-top: 5px;
+}
+.msg.compact .msg-gutter {
+  width: 44px;
+  padding-top: 1px;
+}
+.msg.compact:not(.grouped) .msg-gutter time {
+  visibility: visible;
+}
+.msg.compact .msg-meta {
+  float: left;
+  margin-right: 8px;
+}
 .msg-body {
   position: relative;
   flex: 1;

@@ -394,6 +394,11 @@ export interface State {
   sendWithModifier: boolean;
   /** « Regrouper les non-lus en tête » (#649) : une section « Non lus » sous les Favoris. */
   unreadFirst: boolean;
+  /**
+   * « Densité des messages » (#793), comme « Compact » dans Mattermost : une ligne par message,
+   * l'heure dans la marge à la place de l'avatar. Bureau seulement.
+   */
+  compact: boolean;
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
   sectionSort: Record<string, SectionSort>;
   /**
@@ -442,6 +447,7 @@ const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
+const COMPACT_KEY = "alpaga.densiteCompacte";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
 
@@ -627,6 +633,7 @@ let state: State = {
   sendWithModifier: load<boolean>(SEND_WITH_MODIFIER_KEY, false) === true,
   // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
+  compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadHeld: {},
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
@@ -860,6 +867,12 @@ export function setSectionSort(sectionId: string, sort: SectionSort) {
   const sectionSort = { ...state.sectionSort, [sectionId]: sort };
   setState({ sectionSort });
   persist(SECTION_SORT_KEY, sectionSort);
+}
+
+/** « Densité des messages » (#793) : compacte ou standard, sur cet ordinateur. */
+export function setCompact(compact: boolean) {
+  setState({ compact });
+  persist(COMPACT_KEY, compact);
 }
 
 /** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */
