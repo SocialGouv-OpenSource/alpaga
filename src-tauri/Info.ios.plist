@@ -37,6 +37,26 @@
 	<array>
 		<string>fetch</string>
 	</array>
+	<!-- Cycle de vie UIScene (#469), avec la classe de scène de tao : sans lui, la feuille de
+	     partage d'iOS prenait en portrait la géométrie du paysage et sortait de l'écran. Une
+	     seule scène ; tao y reçoit aussi les liens (retour de connexion) et le premier plan. -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+					<key>UISceneDelegateClassName</key>
+					<string>TaoSceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>fr.gouv.social.alpaga.actualisation</string>
