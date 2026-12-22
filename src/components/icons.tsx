@@ -212,6 +212,14 @@ export const IconMic = ({ size }: P) => (
     <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
   </Icon>
 );
+/** Horloge remontée : l’historique des modifications d’un message (#965). */
+export const IconHistory = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M3 12a9 9 0 1 0 3-6.7" />
+    <path d="M3 4v4h4" />
+    <path d="M12 7v5l3 2" />
+  </Icon>
+);
 /** Horloge : un rappel (#661). */
 export const IconClock = ({ size }: P) => (
   <Icon size={size}>

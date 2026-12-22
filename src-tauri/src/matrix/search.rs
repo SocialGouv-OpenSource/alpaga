@@ -211,9 +211,9 @@ mod desktop {
     };
 
     use anyhow::Context;
-    use futures_util::StreamExt;
+    use futures_util::{StreamExt, stream};
     use matrix_sdk::{
-        Client, deserialized_responses::TimelineEvent, event_cache::SearchBackfillStrategy,
+        Client, Room, deserialized_responses::TimelineEvent, event_cache::SearchBackfillStrategy, ruma::OwnedEventId,
         search_index::SearchIndexStoreKind,
     };
     use matrix_sdk_ui::sync_service::SyncService;
@@ -321,9 +321,11 @@ mod desktop {
         match room_id {
             Some(room_id) => {
                 let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(room_id)?).context("salon introuvable")?;
-                let mut pages = Box::pin(room.search_messages_events(query.to_owned()));
+                let mut pages = Box::pin(room.search_messages(query.to_owned()));
                 while let Some(page) = pages.next().await {
-                    for event in page.context("recherche dans l'index")? {
+                    let page = page.context("recherche dans l'index")?.events;
+                    let ids = page.into_iter().map(|(_, event_id)| (room.clone(), event_id)).collect();
+                    for (room, event) in load_page(ids).await {
                         if let Some(hit) = hit(service, &room, &event).await {
                             found.push(hit);
                         }
@@ -334,10 +336,14 @@ mod desktop {
                 }
             }
             None => {
-                let mut pages = Box::pin(client.search_messages(query.to_owned()).build_events());
+                let mut pages = Box::pin(client.search_messages(query.to_owned()).build());
                 while let Some(page) = pages.next().await {
-                    for (room_id, event) in page.context("recherche dans l'index")? {
-                        let Some(room) = client.get_room(&room_id) else { continue };
+                    let page = page.context("recherche dans l'index")?;
+                    let ids = page
+                        .into_iter()
+                        .filter_map(|(room_id, _, event_id)| Some((client.get_room(&room_id)?, event_id)))
+                        .collect();
+                    for (room, event) in load_page(ids).await {
                         if let Some(hit) = hit(service, &room, &event).await {
                             found.push(hit);
                         }
@@ -350,6 +356,28 @@ mod desktop {
         }
         found.truncate(MAX_RESULTS);
         Ok(found)
+    }
+
+    /// Chargements simultanés des messages absents du cache d'événements.
+    const EVENT_LOADS: usize = 8;
+
+    /// Les messages d'une page de résultats, dans son ordre. L'index ne garde
+    /// que leurs identifiants : chacun est relu dans le cache d'événements,
+    /// sinon demandé au serveur. Celui que ni l'un ni l'autre ne rendent (pas
+    /// encore dans le cache, 404, pare-feu de Tchap, salon quitté) est écarté
+    /// et noté au journal. Avec le chargement du SDK, un seul faisait échouer
+    /// toute la recherche qui le contenait.
+    pub async fn load_page(found: Vec<(Room, OwnedEventId)>) -> Vec<(Room, TimelineEvent)> {
+        let loads = found.into_iter().map(|(room, event_id)| async move {
+            match room.load_or_fetch_event(&event_id, None).await {
+                Ok(event) => Some((room, event)),
+                Err(e) => {
+                    tracing::warn!(room_id = %room.room_id(), "recherche : un résultat illisible est écarté : {e}");
+                    None
+                }
+            }
+        });
+        stream::iter(loads).buffered(EVENT_LOADS).filter_map(|loaded| async move { loaded }).collect().await
     }
 
     /// Un résultat tel que l'interface le montre ; rien pour un message illisible ou supprimé.
@@ -386,6 +414,9 @@ mod desktop {
 #[cfg(desktop)]
 #[cfg_attr(test, allow(unused_imports))]
 pub(super) use desktop::{backfill, index_on_disk, index_store};
+// Pour `search_tests` seulement.
+#[cfg(all(test, desktop))]
+pub(super) use desktop::load_page;
 
 #[cfg(test)]
 mod tests {
