@@ -936,8 +936,8 @@ export function Composer({
                   <IconMic />
                 </button>
               )}
-              {/* Sondage (#637) : dans le canal, au bureau ; ni dans un fil ni au téléphone pour l’instant. */}
-              {canAttach && !threadRoot && !IS_MOBILE && (
+              {/* Sondage (#637), au téléphone aussi (#701) : dans le canal, pas dans un fil. */}
+              {canAttach && !threadRoot && (
                 <button
                   type="button"
                   className="icon-btn"

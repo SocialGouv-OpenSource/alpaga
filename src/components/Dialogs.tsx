@@ -3383,7 +3383,7 @@ function PollCreateDialog() {
       <div className="dialog">
         <DialogHead title="Créer un sondage" sub={channel ? sentence`Dans ${channelName(channel)}` : ""} />
         <form
-          className="dialog-body"
+          className="dialog-body poll-form"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
