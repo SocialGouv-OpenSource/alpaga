@@ -90,7 +90,18 @@ test("photo : recadrée en carré avant l'envoi, déplacée au clavier, puis ret
   await choisirPhoto(compte);
   await expect(enregistrer).toBeEnabled();
   await enregistrer.click();
-  await expect(compte.getByRole("button", { name: "Changer la photo" })).toBeVisible();
+  // L'état de la fenêtre après l'envoi, dit en entier. Cet essai a échoué une fois dans la CI
+  // sans que le journal dise où la fenêtre en était, et 200 passages ne l'ont pas reproduit :
+  // la prochaine fois, l'échec montrera si le cadrage est resté, si une erreur s'affiche, ou
+  // si la fenêtre s'est fermée.
+  await expect
+    .poll(async () => ({
+      fenetre: await compte.isVisible(),
+      cadrage: await cadre.isVisible(),
+      erreurs: await compte.locator(".row-error").allTextContents(),
+      boutons: await compte.locator(".account-photo button, .cropper-actions button").allTextContents(),
+    }))
+    .toEqual({ fenetre: true, cadrage: false, erreurs: [], boutons: ["Changer la photo", "Retirer"] });
   await expect(profil.locator("img.ready")).toHaveCount(1);
   expect(await photoEnvoyee(profil.locator("img"))).toEqual({
     type: "image/jpeg",
