@@ -224,10 +224,11 @@ Dans cette fenêtre, « Ignorer les mentions de tout le canal (@room) » fait d�
 
 **Quand vous fermez la fenêtre**, Alpaga reste ouvert pour vous prévenir :
 - une pastille s’affiche sur son icône ;
-- son icône reste dans la barre des menus (Mac) ou près de l’horloge (Windows) ;
+- son icône reste dans la barre des menus (Mac), près de l’horloge (Windows) ou dans la zone de notification (Linux) ;
+- sous Windows et Linux, un clic sur cette icône rouvre la fenêtre, ou la range si elle est déjà à l’écran ; le clic droit ouvre son menu, « Ouvrir Alpaga » ou « Quitter Alpaga » ;
 - s’il n’y a que des messages ordinaires non lus, sans mention, la pastille montre un point (« • » dans le Dock, point sur le bouton de la barre des tâches, alpaga à point dans la barre des menus). Pour ne compter que les mentions et les messages privés, choisissez « Mentions et messages privés seulement » dans « Notifications ».
 
-Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre compte, Ctrl+Q sous Windows et Linux, ⌘Q sur Mac, ou le clic droit sur son icône près de l’horloge.
+Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre compte, Ctrl+Q sous Windows et Linux, ⌘Q sur Mac, ou le clic droit sur son icône près de l’horloge ou dans la zone de notification.
 
 **Ouvrir Alpaga à l’ouverture de session.** Sur ordinateur, cochez cette case dans « Apparence » (menu de votre compte ; « Réglages… » sur Mac). Alpaga s’ouvre alors seul à chaque ouverture de session, fenêtre fermée : seule son icône apparaît, dans la barre des menus (Mac) ou près de l’horloge (Windows). La case est décochée au départ.
 

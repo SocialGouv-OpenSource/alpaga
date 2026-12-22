@@ -695,6 +695,28 @@ pub(crate) fn show_main(app: &AppHandle) {
     }
 }
 
+/// Range la fenêtre sans quitter : Alpaga continue de prévenir des nouveaux
+/// messages (bouton de fermeture, clic sur l'icône de la zone de notification).
+fn hide_main(app: &AppHandle) {
+    #[cfg(desktop)]
+    window_state::save(app);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    app.state::<Arc<Alerts>>().closed_to_background();
+    advance_read_markers(app);
+}
+
+/// Clic sur l'icône près de l'horloge (Windows) ou dans la zone de
+/// notification (Linux) : ouvre la fenêtre, ou la range si elle est à l'écran.
+#[cfg(all(desktop, not(target_os = "macos")))]
+pub(crate) fn toggle_main(app: &AppHandle) {
+    let on_screen = app
+        .get_webview_window("main")
+        .is_some_and(|window| window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false));
+    if on_screen { hide_main(app) } else { show_main(app) }
+}
+
 /// Android : reqwest vérifie les certificats avec `rustls-platform-verifier`,
 /// qui interroge le système en Java. Il doit connaître la machine virtuelle et
 /// le contexte de l'app avant la première connexion ; sans quoi la connexion
@@ -854,11 +876,7 @@ pub fn run() {
                 && window.label() == "main"
             {
                 api.prevent_close();
-                #[cfg(desktop)]
-                window_state::save(window.app_handle());
-                let _ = window.hide();
-                window.state::<Arc<Alerts>>().closed_to_background();
-                advance_read_markers(window.app_handle());
+                hide_main(window.app_handle());
             }
             // Téléphone : en arrière-plan (Android onPause, iOS), le canal
             // ouvert est lu jusqu'ici (#390).
