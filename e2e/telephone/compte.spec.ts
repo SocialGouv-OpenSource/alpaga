@@ -48,6 +48,7 @@ test("l'onglet Compte : qui est connecté, puis ses réglages et la sortie, en t
     "Notifications",
     "Apparence",
     "Messages enregistrés",
+    "Rappels",
     "À propos d’Alpaga",
     "Quitter la démo",
   ]);
