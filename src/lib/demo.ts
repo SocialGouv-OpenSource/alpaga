@@ -156,6 +156,15 @@ const NOTIFY_REFUSED =
  */
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
 
+/**
+ * `?session-a-verifier` dans l'adresse (essais, maquettes) : la démo s'ouvre sur « Vérifiez
+ * cette session », comme après une connexion sur un nouvel appareil (#890). Une clé de
+ * récupération qui commence par « Es » est acceptée, toute autre est refusée, avec le
+ * message du moteur. Le canal « général » finit par un message chiffré illisible.
+ */
+const UNVERIFIED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("session-a-verifier");
+
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
   { id: "!atlas:demo", name: "Projet Atlas", avatar: "mxc://demo/atlas", memberCount: 34, canAddChannels: true },
@@ -588,11 +597,19 @@ function demoDrafts() {
 
 export function createDemoBackend(): Backend {
   let handlers: BackendEvents | null = null;
-  let session: SessionState = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
+  let session: SessionState = UNVERIFIED
+    ? { kind: "needsRecovery", userId: ME }
+    : { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
   const channels = joinedChannels();
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
   const browseOnly = browseOnlyChannels();
   const messages = withDemoReaders(seedMessages());
+  if (UNVERIFIED) {
+    messages.general.push({
+      ...message("g-utd", "kb", "08:50", "Message chiffré : la clé n’est pas encore disponible sur cet appareil."),
+      kind: "utd",
+    });
+  }
   const replies = seedReplies();
   // Dernière position lue de chaque canal, comme le moteur (#366) : ici, le premier message
   // qui la suit. Elle ne bouge pas pendant la visite, et passe après le dernier message
@@ -782,8 +799,27 @@ export function createDemoBackend(): Backend {
     roomsSnapshot: async () => snapshot(),
     login: async () => {},
     cancelLogin: async () => {},
-    recover: async () => {},
-    skipRecovery: async () => {},
+    // Comme le moteur : une clé refusée ramène à l’écran de vérification, avec son erreur.
+    recover: async (key) => {
+      if (!UNVERIFIED) return;
+      if (!key.trim().startsWith("Es")) {
+        session = {
+          kind: "needsRecovery",
+          userId: ME,
+          error: "Clé de récupération incorrecte. Vérifiez-la et réessayez.",
+        };
+        handlers?.session(session);
+        throw new Error("clé de récupération refusée");
+      }
+      session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
+      handlers?.session(session);
+    },
+    // « Plus tard » : la session s’ouvre sans être vérifiée.
+    skipRecovery: async () => {
+      if (!UNVERIFIED || session.kind !== "needsRecovery") return;
+      session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: false };
+      handlers?.session(session);
+    },
     verificationStart: async () => {
       stopVerify();
       step(0, () => handlers?.verification({ stage: "requested" }));
