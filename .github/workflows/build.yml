@@ -157,12 +157,36 @@ jobs:
             push:refs/tags/v* | workflow_dispatch:refs/tags/v* | workflow_dispatch:refs/heads/main) admis=oui ;;
             *) admis=non ;;
           esac
-          read -r heure libres <<< "${MAC_LOCAL:-0 0}"
+          # MAC_LOCAL : « <heure> <machines libres> <raison> » (outils/mac-local.sh).
+          read -r heure libres raison <<< "${MAC_LOCAL:-0 0}"
           [[ "$heure" =~ ^[0-9]+$ ]] || heure=0
           [[ "$libres" =~ ^[0-9]+$ ]] || libres=0
           age=$(( $(date +%s) - heure ))
-          if [ "$admis" != oui ] || [ "$age" -lt 0 ] || [ "$age" -ge 300 ]; then libres=0; fi
-          echo "Signal du Mac : « ${MAC_LOCAL:-absent} », il y a ${age} s ; $EVENEMENT sur $REF → $libres machine(s) libre(s) prise(s) en compte" | tee -a "$GITHUB_STEP_SUMMARY"
+          # La raison du choix, dans le résumé du lancement ; un avertissement si le Mac de
+          # l'utilisateur devait servir mais ne le peut pas (sinon rien ne le signale).
+          niveau=notice
+          if [ "$admis" != oui ]; then
+            libres=0; pourquoi="$EVENEMENT sur $REF n'est pas admis sur le Mac de l'utilisateur"
+          elif [ -z "$MAC_LOCAL" ]; then
+            niveau=warning; pourquoi="pas de signal MAC_LOCAL (outils/mac-local.sh n'est pas installé)"
+          elif [ "$age" -lt 0 ] || [ "$age" -ge 300 ]; then
+            libres=0; niveau=warning; pourquoi="signal du Mac périmé (il y a ${age} s) : le Mac dort ou son agent ne tourne pas"
+          elif [ "$libres" -lt 1 ]; then
+            case "$raison" in
+              occupé|pause) ;;
+              *) niveau=warning ;;
+            esac
+            pourquoi="aucune machine libre sur le Mac de l'utilisateur (${raison:-raison non donnée})"
+          else
+            pourquoi="${libres} machine(s) libre(s), signal il y a ${age} s"
+          fi
+          case "$libres" in
+            0) lieu="tout chez GitHub" ;;
+            1) lieu="aarch64 et la TUI arm64 sur le Mac de l'utilisateur, x86_64 chez GitHub" ;;
+            *) lieu="les binaires Mac et la TUI arm64 sur le Mac de l'utilisateur" ;;
+          esac
+          echo "::$niveau title=Choix du Mac::$lieu : $pourquoi"
+          echo "**Choix du Mac : $lieu.** $pourquoi (MAC_LOCAL « ${MAC_LOCAL:-absent} »)." >> "$GITHUB_STEP_SUMMARY"
           echo "libres=$libres" >> "$GITHUB_OUTPUT"
 
   # Le moteur du Mac, une architecture par job, en parallèle (#690) : le build universel en série
