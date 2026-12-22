@@ -46,7 +46,8 @@ export const startupProbeDone = (channels: number, messages: number) =>
 export const updateCheck = () => invoke<AvailableUpdate | null>("update_check");
 /** Mac et Linux : Alpaga redémarre et la promesse ne se résout jamais. Windows : l’installateur le ferme. */
 export const updateInstall = () => invoke<void>("update_install");
-// Ouvrir Alpaga à l’ouverture de session (#778) : ce que le système a enregistré.
+// Ouvrir Alpaga à l’ouverture de session (#778) : ce que le système a enregistré. Dans le
+// contrat `Backend` (#895), et gardé ici pour la démo lancée dans l’app (voir `store.ts`).
 export const autostartEnabled = () => invoke<boolean>("autostart_enabled");
 export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
 export const onUpdateProgress = (handler: (progress: UpdateProgress) => void) =>
@@ -160,6 +161,8 @@ export function createTauriBackend(): Backend {
     notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
     pushers: () => invoke<PusherInfo[]>("pushers_list"),
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
+    autostartEnabled,
+    setAutostart,
     notifyKeywords: () => invoke<string[]>("notify_keywords"),
     addNotifyKeyword: (keyword) => invoke<string[]>("add_notify_keyword", { keyword }),
     removeNotifyKeyword: (keyword) => invoke<string[]>("remove_notify_keyword", { keyword }),
