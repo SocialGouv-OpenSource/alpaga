@@ -39,7 +39,7 @@ const channels = [
   channel("f-favori-lu", { favourite: true }),
 ];
 const ORDER = ["channels", "dms"];
-const ids = (unreadFirst: { kept: string | null } | null) =>
+const ids = (unreadFirst: { held: Record<string, boolean> } | null) =>
   Object.fromEntries(
     buildSections(channels, TEAM, [], ORDER, [], unreadFirst).map((s) => [s.id, s.items.map((c) => c.id)]),
   );
@@ -52,29 +52,35 @@ describe("non-lus en tête (#649)", () => {
   });
 
   it("activé : « Non lus » sous les Invitations, au-dessus des Favoris, mentions en premier (#766)", () => {
-    const sections = buildSections(channels, TEAM, [], ORDER, [], { kept: null });
+    const sections = buildSections(channels, TEAM, [], ORDER, [], { held: {} });
     expect(sections.map((s) => s.id)).toEqual(["invites", "unread", "fav", "channels", "dms"]);
-    expect(ids({ kept: null }).fav).toEqual(["f-favori-lu"]);
-    const byId = ids({ kept: null });
+    expect(ids({ held: {} }).fav).toEqual(["f-favori-lu"]);
+    const byId = ids({ held: {} });
     expect(byId.unread).toEqual(["c-mention", "d-favori-non-lu", "b-non-lu"]);
     expect(byId.channels).toEqual(["a-lu"]);
     expect(byId.invites).toEqual(["e-invitation"]);
   });
 
   it("le canal ouvert, lu pendant qu'on le lit, reste dans « Non lus »", () => {
-    expect(ids({ kept: "a-lu" }).unread).toContain("a-lu");
-    expect(ids({ kept: "a-lu" }).channels).toEqual([]);
+    expect(ids({ held: { "a-lu": true } }).unread).toContain("a-lu");
+    expect(ids({ held: { "a-lu": true } }).channels).toEqual([]);
+  });
+
+  it("un canal devenu non lu sous les yeux reste dans sa section jusqu'au prochain canal ouvert (#857)", () => {
+    const byId = ids({ held: { "b-non-lu": false } });
+    expect(byId.unread).not.toContain("b-non-lu");
+    expect(byId.channels).toEqual(["a-lu", "b-non-lu"]);
   });
 
   it("dans « Canaux », le Général de l'équipe d'abord, puis les autres par nom (#766)", () => {
     const liste = [channel("zeta"), channel("Général", { unread: true }), channel("alpha")];
-    const canaux = (unreadFirst: { kept: string | null } | null) =>
+    const canaux = (unreadFirst: { held: Record<string, boolean> } | null) =>
       buildSections(liste, TEAM, [], ORDER, [], unreadFirst)
         .find((s) => s.id === "channels")
         ?.items.map((c) => c.name);
     expect(canaux(null)).toEqual(["Général", "alpha", "zeta"]);
     // Lu, il revient en tête de « Canaux » ; non lu, il est dans « Non lus ».
-    expect(canaux({ kept: null })).toEqual(["alpha", "zeta"]);
+    expect(canaux({ held: {} })).toEqual(["alpha", "zeta"]);
   });
 });
 

@@ -386,11 +386,12 @@ export interface SidebarSection {
 }
 
 /**
- * « Regrouper les non-lus en tête » (#649) : la section « Non lus », et le canal ouvert qui y
- * était, gardé jusqu’à ce qu’on en ouvre un autre (sa ligne ne saute pas sous le pointeur).
+ * « Regrouper les non-lus en tête » (#649) : la section « Non lus ». `held` : les places
+ * gelées jusqu’au prochain canal ouvert (#857), dans « Non lus » (vrai) ou hors (faux), pour
+ * qu’une ligne ne saute pas sous le pointeur.
  */
 export interface UnreadFirst {
-  kept: string | null;
+  held: Record<string, boolean>;
 }
 
 /** Non lu, pour la section « Non lus » : un non-lu ou une mention. */
@@ -419,7 +420,7 @@ export function buildSections(
   const visible = channels.filter((c) => inTeam(c, teamId));
   const invites = visible.filter((c) => c.invited);
   const unread = unreadFirst
-    ? visible.filter((c) => !c.invited && (isUnread(c) || c.id === unreadFirst.kept))
+    ? visible.filter((c) => !c.invited && (unreadFirst.held[c.id] ?? isUnread(c)))
     : [];
   const apart = new Set(unread.map((c) => c.id));
   const custom = new Map(sections.map((x) => [x.id, x]));
@@ -471,7 +472,7 @@ export function buildSections(
  */
 export function stepChannel(step: 1 | -1, unreadOnly: boolean): boolean {
   const s = getState();
-  const unreadFirst = s.unreadFirst ? { kept: s.unreadKept } : null;
+  const unreadFirst = s.unreadFirst ? { held: s.unreadHeld } : null;
   const rows = buildSections(
     s.channels,
     s.teamId,
@@ -1053,8 +1054,8 @@ export function Sidebar() {
   const team = rail.find((t) => t.id === teamId) ?? firstTeam(rail);
   // « Regrouper les non-lus en tête » (#649).
   const grouping = useStore((s) => s.unreadFirst);
-  const kept = useStore((s) => s.unreadKept);
-  const unreadFirst = useMemo(() => (grouping ? { kept } : null), [grouping, kept]);
+  const held = useStore((s) => s.unreadHeld);
+  const unreadFirst = useMemo(() => (grouping ? { held } : null), [grouping, held]);
   const sorts = useStore((s) => s.sectionSort);
   const sections = useMemo(
     () => buildSections(channels, teamId, customSections, sectionOrder, teams, unreadFirst, sorts),
