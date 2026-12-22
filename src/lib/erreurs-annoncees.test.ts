@@ -2,7 +2,9 @@
 // téléphone) qui apparaît doit être dite par un lecteur d'écran. Elle porte `role="alert"`, ou se
 // trouve dans une zone déjà annoncée (`role="alert"`, `role="status"`, `aria-live` autre que
 // « off »). Sans cela, une personne qui ne voit pas l'écran ne sait pas que son action a échoué.
-// Une classe calculée (ternaire, gabarit) se juge sur le texte de son expression.
+// Une classe calculée (ternaire, gabarit) se juge sur le texte de son expression ; une classe
+// rangée dans une variable n'est pas vue. Une zone cachée (`aria-hidden`, `hidden`) ou coupée
+// (`aria-live="off"`) n'annonce rien, quel que soit son rôle.
 //
 // L'essai lit le JSX des composants (fichiers .tsx de src/), sans les essais.
 
@@ -18,8 +20,10 @@ const sources = import.meta.glob<string>(["../**/*.tsx", "!../**/*.test.tsx"], {
 /** La valeur d'un attribut JSX écrit en chaîne, ou en gabarit sans substitution. */
 function valeur(attributs: ts.JsxAttributes, nom: string): string | null {
   for (const a of attributs.properties) {
-    if (!ts.isJsxAttribute(a) || a.name.getText() !== nom || !a.initializer) continue;
+    if (!ts.isJsxAttribute(a) || a.name.getText() !== nom) continue;
+    // Un attribut sans valeur (`hidden`) est présent : vrai.
     const init = a.initializer;
+    if (!init) return "true";
     if (ts.isStringLiteral(init)) return init.text;
     if (ts.isJsxExpression(init) && init.expression) {
       const e = init.expression;
@@ -52,7 +56,10 @@ function annonce(n: ts.Node): boolean {
     if (!o) continue;
     const role = valeur(o.attributes, "role");
     const live = valeur(o.attributes, "aria-live");
-    if (role === "alert" || role === "status" || (live !== null && live !== "off")) return true;
+    if (valeur(o.attributes, "aria-hidden") === "true" || valeur(o.attributes, "hidden") !== null || live === "off") {
+      return false;
+    }
+    if (role === "alert" || role === "status" || live === "polite" || live === "assertive") return true;
   }
   return false;
 }
@@ -98,5 +105,10 @@ describe("erreurs annoncées (#1027)", () => {
     expect(muettes("x.tsx", 'const a = <div aria-live="off"><p className="row-error">{e}</p></div>;')).toEqual(["x.tsx:1"]);
     expect(muettes("x.tsx", 'const a = <p className="m-sheet-error">{e}</p>;')).toEqual(["x.tsx:1"]);
     expect(muettes("x.tsx", 'const a = <p className="row-errors">{e}</p>;')).toEqual([]);
+    // Une zone dont l'annonce n'est pas sûre, ou coupée, ou cachée.
+    expect(muettes("x.tsx", 'const a = <div aria-live={x}><p className="row-error">{e}</p></div>;')).toEqual(["x.tsx:1"]);
+    expect(muettes("x.tsx", 'const a = <div role="status" aria-live="off"><p className="row-error">{e}</p></div>;')).toEqual(["x.tsx:1"]);
+    expect(muettes("x.tsx", 'const a = <div aria-live="polite" aria-hidden="true"><p className="row-error">{e}</p></div>;')).toEqual(["x.tsx:1"]);
+    expect(muettes("x.tsx", 'const a = <div role="alert" hidden><p className="row-error">{e}</p></div>;')).toEqual(["x.tsx:1"]);
   });
 });
