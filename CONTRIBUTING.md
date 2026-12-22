@@ -14,6 +14,7 @@ Tout travail part d'un ticket du board « Alpaga Board » : https://github.com/o
   - Done : terminé.
 - **Priorité** : de P0 (urgent) à P3 (pour plus tard). On prend d'abord les P0, puis les P1.
 - **Spécialité** : la session de l'équipe ALPAGA qui porte le ticket (ALPAGA, DESKTOP, MOBILE, DESIGN, QUALITE, DEVOPS ou RELEASE).
+- **Équipe** : Cœur (l'équipe principale, ALPAGA) ou Maintenance. C'est ce champ qui dit à quelle équipe est un ticket. Voir « Équipe de maintenance ».
 - **Date de début** et **Date de fin** : le jour où le ticket passe en In progress, puis en Done. La vue Roadmap du board les affiche.
 
 Un ticket ouvert sans priorité est classé par la session de coordination, ALPAGA.
@@ -25,7 +26,7 @@ Un ticket ouvert sans priorité est classé par la session de coordination, ALPA
 3. Ouvrir tout de suite une PR en brouillon, avec « Closes #N » dans sa description. Le travail en cours se voit alors sur le ticket.
 4. Pour abandonner : retirer son assignation, repasser le ticket en Ready, et dire en commentaire où on en est.
 
-Les sessions de l'équipe ALPAGA travaillent sous le compte gary-van-woerkens. Un ticket qui lui est assigné est donc pris par cette équipe.
+L'équipe ALPAGA et l'équipe de maintenance travaillent toutes deux sous le compte gary-van-woerkens. Un ticket qui lui est assigné est donc pris, et c'est le champ **Équipe** du board qui dit par laquelle des deux.
 
 Quand deux travaux se recoupent, le dire sur le ticket et se mettre d'accord avant de continuer.
 
@@ -39,6 +40,48 @@ Quand deux travaux se recoupent, le dire sur le ticket et se mettre d'accord ava
 - Le README n'a qu'un rédacteur. Si une PR change ce qu'il doit dire, ajouter au corps du commit de fusion une ligne « Pour le README : … ».
 - Aucune dépendance nouvelle sans accord : la proposer d'abord dans le ticket.
 - Certains fichiers sont touchés par beaucoup de monde, comme `src/styles.css` et `src-tauri/src/matrix.rs` : les modifier par petites retouches.
+
+## Équipe de maintenance
+
+Une équipe de maintenance travaille sur Alpaga à côté de l'équipe principale, ALPAGA. Les deux équipes partagent le même compte GitHub : GitHub ne les distingue pas. Trois choses le font à sa place : le champ **Équipe** du board, le nom de la branche, et une vérification sur la PR. Les règles ci-dessus valent pour les deux équipes ; cette section dit ce qui s'y ajoute pour la maintenance.
+
+### Ses tickets
+
+- Le champ **Équipe** du board fait foi, pas l'assignation. Un ticket « Maintenance » est à l'équipe de maintenance. Elle ne prend pas un ticket « Cœur », ni un ticket sans équipe.
+- L'équipe principale trie les nouveaux tickets et pose ce champ. Un ticket qui semble mal rangé : le dire en commentaire sur le ticket, sans le prendre.
+- Sont à la maintenance :
+  - les bugs, sauf les P0 ;
+  - les essais instables. Il faut en trouver la cause : jamais un délai allongé ni une relance de l'essai ;
+  - les montées mineures de dépendances. Jamais matrix-sdk, ni ce qui touche le chiffrement ou le stockage : la liste de ces paquets est dans `outils/chemins-sensibles.txt` (lignes « Cargo.lock ») ;
+  - les petites retouches d'interface et d'accessibilité ;
+  - la documentation.
+- Restent à l'équipe principale : les P0, les chemins sensibles (connexion, session, chiffrement, données gardées sur l'appareil, mise à jour automatique), les pipelines, les versions, l'architecture et les nouvelles fonctions.
+
+### Ses branches et ses PR
+
+- La branche s'appelle `maintenance/<N>-<mot>`, où N est le numéro du ticket : par exemple `maintenance/123-focus-recherche`. L'étiquette `maintenance` se pose alors toute seule sur la PR.
+- Trois PR de maintenance ouvertes au plus. Les deux équipes en gardent neuf au plus, ensemble, dans la file de fusion.
+- Avant de commencer, lire `docs/carte-du-code.md` : le fichier à toucher, l'essai à lancer, les zones sensibles et les pièges déjà rencontrés.
+
+### Ce qui demande une relecture
+
+La vérification « Garde de maintenance » fait échouer une PR de maintenance qui touche :
+
+- un chemin sensible de `outils/chemins-sensibles.txt` ;
+- le dossier `.github/` ;
+- un numéro de version de l'app ;
+- `CHANGELOG.md`.
+
+Elle dit dans son résumé ce qu'elle a trouvé. Deux issues :
+
+- retirer ce changement de la PR, s'il n'est pas nécessaire au ticket ;
+- sinon, demander la relecture de l'équipe principale, par un commentaire sur la PR qui dit pourquoi ce fichier doit changer. Après relecture, un membre de l'équipe principale pose l'étiquette `relu-coeur`, et la vérification se relance seule.
+
+L'étiquette `relu-coeur` n'est posée que par l'équipe principale, jamais par la maintenance. La garde arrête une erreur, pas une tricherie : la tenir est l'affaire de chacun.
+
+### Se parler
+
+Les deux équipes se parlent par les tickets et les PR : une question, un recoupement ou un doute s'écrivent en commentaire, là où l'autre équipe les lira.
 
 ## Le dépôt est public
 
