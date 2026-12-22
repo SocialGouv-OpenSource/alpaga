@@ -31,6 +31,7 @@ import {
   personName,
   loadAccount,
   loadMembers,
+  loadAutostart,
   loadNotificationPrefs,
   loadNotifyKeywords,
   addNotifyKeyword,
@@ -59,6 +60,7 @@ import {
   railTeams,
   removeAvatar,
   renameSection,
+  saveAutostart,
   saveNotificationPrefs,
   saveRedList,
   saveRoomSettings,
@@ -84,7 +86,6 @@ import {
 } from "../lib/store";
 import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal } from "../lib/links";
-import { autostartEnabled, setAutostart } from "../lib/tauri";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
@@ -1276,7 +1277,7 @@ export function AppearanceDialog() {
               </span>
             </span>
           </label>
-          {!IS_MOBILE && isTauri() && <LaunchAtLogin />}
+          {!IS_MOBILE && <LaunchAtLogin />}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-primary" onClick={closeModal}>
               Terminé
@@ -1402,14 +1403,14 @@ function NotifyKeywords() {
 
 /**
  * « Ouvrir Alpaga à l’ouverture de session » (#778), décochée par défaut. L’état est celui
- * que le système a enregistré, relu à chaque ouverture du dialogue.
+ * que le système a enregistré, relu à chaque ouverture du dialogue. La démo a la sienne (#895).
  */
 function LaunchAtLogin() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    autostartEnabled().then(
+    loadAutostart().then(
       (on) => live && setEnabled(on),
       () => live && setEnabled(false),
     );
@@ -1421,7 +1422,7 @@ function LaunchAtLogin() {
     setEnabled(on);
     setError(null);
     try {
-      await setAutostart(on);
+      await saveAutostart(on);
     } catch (e) {
       setEnabled(!on);
       setError(`Réglage non enregistré : ${errorText(e)}`);

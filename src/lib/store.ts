@@ -21,8 +21,10 @@ import {
 } from "./permalinks";
 import { newVisioUrl } from "./suite";
 import {
+  autostartEnabled,
   createTauriBackend,
   onUpdateProgress,
+  setAutostart,
   startupProbe,
   startupProbeDone,
   updateCheck,
@@ -3280,6 +3282,15 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+
+// « Ouvrir Alpaga à l’ouverture de session » (#778, #895) : un réglage de l’ordinateur, pas du
+// compte. La démo lancée dans l’app lit et écrit donc la vraie case ; dans un navigateur, la
+// démo la simule.
+const realAutostart = () => isTauri() && backend.mode === "demo";
+export const loadAutostart = (): Promise<boolean> =>
+  realAutostart() ? autostartEnabled() : backend.autostartEnabled();
+export const saveAutostart = (enabled: boolean): Promise<void> =>
+  realAutostart() ? setAutostart(enabled) : backend.setAutostart(enabled);
 
 /** Mots-clés de notification du compte (#785) : ceux de Tchap, sur tous les appareils. */
 export const loadNotifyKeywords = (): Promise<string[]> => backend.notifyKeywords();

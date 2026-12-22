@@ -158,6 +158,13 @@ const REPORT_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-signalement");
 
 /**
+ * `?refus-ouverture-session` dans l'adresse (essais, maquettes) : le système refuse de déclarer
+ * Alpaga à l'ouverture de session, pour voir l'erreur sous la case d'« Apparence » (#895).
+ */
+const AUTOSTART_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-ouverture-session");
+
+/**
  * `?marque-non-lu` dans l'adresse (essais, maquettes) : la conversation avec Karim Benali est
  * marquée non lue à la main, sans message à lire, pour voir son point (#491).
  */
@@ -697,6 +704,8 @@ export function createDemoBackend(): Backend {
 
   // `?refus-signalement` : seul le premier signalement est refusé.
   let reportRefused = false;
+  // « Ouvrir Alpaga à l’ouverture de session » : décochée au départ, comme dans l’app.
+  let autostart = false;
 
   // Vérification simulée : l'autre appareil accepte, puis confirme.
   let verifyTimers: number[] = [];
@@ -1426,6 +1435,11 @@ export function createDemoBackend(): Backend {
     },
     setNotificationPrefs: async (prefs) => {
       notificationPrefs = { ...prefs };
+    },
+    autostartEnabled: async () => autostart,
+    setAutostart: async (enabled) => {
+      if (AUTOSTART_REFUSED) throw new Error("le système a refusé.");
+      autostart = enabled;
     },
     notifyKeywords: async () => sortedKeywords(),
     addNotifyKeyword: async (keyword) => {
