@@ -391,10 +391,11 @@ export interface State {
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
   sectionSort: Record<string, SectionSort>;
   /**
-   * Canal ouvert alors qu’il était non lu (#649) : il reste dans « Non lus » jusqu’à ce qu’on en
-   * ouvre un autre, pour que sa ligne ne saute pas pendant qu’on le lit.
+   * Places gelées dans la liste (#649, #857), comme dans Mattermost : dans « Non lus » (vrai, ou
+   * « mention » pour y garder aussi son rang parmi les mentionnés) ou dans sa section (faux). Le canal ouvert, et ceux marqués lus ou non lus depuis un menu, y
+   * restent jusqu’à ce qu’on ouvre un autre canal : une ligne ne saute pas sous le pointeur.
    */
-  unreadKept: string | null;
+  unreadHeld: Record<string, HeldPlace>;
   /**
    * « Signaler quand j’écris » (#605) : la zone de saisie envoie `m.typing`, comme Tchap.
    * Coupé, rien ne part ; qui écrit chez les autres s’affiche toujours.
@@ -619,7 +620,7 @@ let state: State = {
   // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
-  unreadKept: null,
+  unreadHeld: {},
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
   composerPreviews: {},
   removedPreviews: {},
@@ -667,6 +668,10 @@ const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true })
 export const isGeneral = (c: Channel) => /^#?\s*general\b/.test(fold(c.name));
 export const byName = (a: Channel, b: Channel) =>
   Number(isGeneral(b)) - Number(isGeneral(a)) || collator.compare(a.name, b.name);
+/** Place gelée d’un canal (#857) : hors de « Non lus », dedans, ou dedans parmi les mentionnés. */
+export type HeldPlace = boolean | "mention";
+const heldPlace = (c: Channel): HeldPlace => (c.mentions > 0 ? "mention" : c.unread);
+
 export const byRecency = (a: Channel, b: Channel) => a.order - b.order;
 
 /** Le canal a un message commencé et pas envoyé (#652). */
@@ -1175,8 +1180,11 @@ function onRooms(update: RoomsUpdate) {
  */
 let heldUnread: string | null = null;
 
-/** « Marquer comme non lu » ou « Marquer comme lu », depuis le menu d’un canal (#498). */
-export async function setChannelUnread(roomId: string, unread: boolean) {
+/**
+ * « Marquer comme non lu » ou « Marquer comme lu », depuis le menu d’un canal (#498). `hold` :
+ * le canal garde sa place dans la liste jusqu’au prochain canal ouvert (#857).
+ */
+export async function setChannelUnread(roomId: string, unread: boolean, hold = true) {
   // La garde ne vaut que pour le canal où l’on est : marqué depuis la liste, un autre canal
   // redevient lu dès qu’on l’ouvre (#621).
   if (unread) {
@@ -1190,6 +1198,9 @@ export async function setChannelUnread(roomId: string, unread: boolean) {
     if (heldUnread === roomId) heldUnread = null;
     forgetUnreadFrom(roomId);
   }
+  const before = state.channels.find((c) => c.id === roomId);
+  if (hold && before && !(roomId in state.unreadHeld))
+    setState((s) => ({ unreadHeld: { ...s.unreadHeld, [roomId]: heldPlace(before) } }));
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? { ...c, unread } : c)) }));
   try {
     await (unread ? backend.setMarkedUnread(roomId, true) : backend.markRead(roomId));
@@ -1241,7 +1252,8 @@ export function unreadIn(s: State, scope: string): Channel[] {
 export async function markAllRead(scope: string) {
   const targets = unreadIn(state, scope);
   setState({ modal: null, modalRoom: null });
-  await Promise.all(targets.map((c) => setChannelUnread(c.id, false)));
+  // Tout lire d’un coup vide « Non lus » aussitôt : rien n’y reste gelé.
+  await Promise.all(targets.map((c) => setChannelUnread(c.id, false, false)));
   announce(targets.length === 1 ? "1 canal marqué comme lu." : `${targets.length} canaux marqués comme lus.`);
 }
 
@@ -1789,8 +1801,11 @@ export async function openChannel(roomId: string, byUser = false) {
     modal: null,
     lastChannel: { ...st.lastChannel, [teamId]: roomId },
     rhs: staleThread ? null : st.rhs,
-    // « Non lus » (#649) : le canal ouvert y reste le temps de la lecture ; le précédent rejoint sa section.
-    unreadKept: channel && (channel.unread || channel.mentions > 0) ? roomId : st.unreadKept === roomId ? roomId : null,
+    // Places gelées (#649, #857) : le canal ouvert garde la sienne, dans « Non lus » ou dans sa
+    // section, le temps de la lecture ; les autres rejoignent la leur.
+    unreadHeld: {
+      [roomId]: roomId in st.unreadHeld ? st.unreadHeld[roomId] : !!channel && heldPlace(channel),
+    },
   }));
   // Quitter un canal : le moteur avance sa position lue (#366). La démo fait de même.
   if (previous && previous !== roomId) {

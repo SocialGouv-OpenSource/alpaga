@@ -352,8 +352,8 @@ export function Home() {
   // Mêmes sections que sur le bureau (et que Tchap web) ; les vides ne prennent pas de place.
   // « Regrouper les non-lus en tête » (#649), comme sur le bureau.
   const grouping = useStore((s) => s.unreadFirst);
-  const kept = useStore((s) => s.unreadKept);
-  const unreadFirst = useMemo(() => (grouping ? { kept } : null), [grouping, kept]);
+  const held = useStore((s) => s.unreadHeld);
+  const unreadFirst = useMemo(() => (grouping ? { held } : null), [grouping, held]);
   const sections = useMemo(
     () =>
       buildSections(channels, team?.id ?? "", custom, order, teams, unreadFirst).filter((x) => x.items.length > 0),
