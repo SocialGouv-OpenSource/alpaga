@@ -1,5 +1,5 @@
-// Son des bannières (#993) : sur l'ordinateur, la page le joue, et la bannière du système
-// reste muette. Dans « Notifications », sous « Jouer un son » : le volume, le son joué (celui
+// Son des bannières (#993) : sous Linux, la page le joue (la démo montre ces réglages comme
+// sous Linux). Dans « Notifications », sous « Jouer un son » : le volume, le son joué (celui
 // d'Alpaga, ou un fichier de l'ordinateur, vérifié avant d'être retenu), « Écouter » et le
 // retour au son d'Alpaga. Les choix sont enregistrés aussitôt.
 import type { Locator, Page } from "@playwright/test";
@@ -19,9 +19,9 @@ async function rouvrir(page: Page) {
   return ouvrirNotifications(page);
 }
 
-/** Ce qu'on choisit : un vrai WAV (un quart de seconde de silence, à 8 kHz sur 8 bits) suivi
- * de `zeros` octets nuls, ou ce texte. */
-type Contenu = { wav: true; zeros?: number } | { texte: string };
+/** Ce qu'on choisit : un vrai WAV de silence, à 8 kHz sur 8 bits, de `secondes` (un quart de
+ * seconde par défaut) et suivi de `zeros` octets nuls, ou ce texte. */
+type Contenu = { wav: true; secondes?: number; zeros?: number } | { texte: string };
 
 /** Choisit un fichier, fabriqué dans la page, dans le champ caché du son. */
 async function choisir(son: Locator, nom: string, type: string, contenu: Contenu) {
@@ -31,7 +31,7 @@ async function choisir(son: Locator, nom: string, type: string, contenu: Contenu
       if ("texte" in contenu) {
         partie = contenu.texte;
       } else {
-        const echantillons = 2000;
+        const echantillons = Math.round(8000 * (contenu.secondes ?? 0.25));
         const octets = new DataView(new ArrayBuffer(44 + echantillons + (contenu.zeros ?? 0)));
         const texte = (debut: number, mot: string) =>
           [...mot].forEach((lettre, i) => octets.setUint8(debut + i, lettre.charCodeAt(0)));
@@ -58,6 +58,28 @@ async function choisir(son: Locator, nom: string, type: string, contenu: Contenu
     { nom, type, contenu },
   );
 }
+
+/** Note chaque lecture : sa source, son volume, le type et la taille du son, et l'élément. */
+async function noterLesLectures(page: Page) {
+  await page.addInitScript(() => {
+    const lectures: { src: string; volume: number; type?: string; taille?: number }[] = [];
+    const lecteurs: HTMLMediaElement[] = [];
+    Object.assign(window, { lectures, lecteurs });
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+      const lecture: (typeof lectures)[number] = { src: this.src, volume: this.volume };
+      lectures.push(lecture);
+      lecteurs.push(this);
+      void fetch(this.src)
+        .then((r) => r.blob())
+        .then((son) => Object.assign(lecture, { type: son.type, taille: son.size }));
+      return play.call(this);
+    };
+  });
+}
+
+type Lecture = { src: string; volume: number; type?: string; taille?: number };
+const lectures = (page: Page) => page.evaluate(() => (window as unknown as { lectures: Lecture[] }).lectures);
 
 test("le volume du son des notifications est retenu", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
@@ -94,45 +116,85 @@ test("un son choisi remplace celui d'Alpaga, jusqu'au retour", async ({ page, de
   await expect(son.getByText("le son d’Alpaga")).toBeVisible();
 });
 
-test("un fichier qui n'est pas un son, illisible ou trop gros est refusé", async ({ page, depart }) => {
+test("un fichier vide, qui n'est pas un son, illisible, trop gros ou trop long est refusé", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
-  const { fenetre, son } = await ouvrirNotifications(page);
-  await choisir(son, "notes.txt", "text/plain", { texte: "bonjour" });
-  await expect(fenetre.getByText("Ce fichier n’est pas un son.")).toBeVisible();
-  await choisir(son, "faux.wav", "audio/wav", { texte: "pas un son" });
-  await expect(
-    fenetre.getByText("Alpaga ne sait pas lire ce fichier\u00a0: choisissez un son en MP3, OGG ou WAV."),
-  ).toBeVisible();
-  await choisir(son, "long.wav", "audio/wav", { wav: true, zeros: 2 * 1024 * 1024 });
-  await expect(fenetre.getByText("Ce fichier dépasse 2\u00a0Mo\u00a0: choisissez un son plus court.")).toBeVisible();
+  const { son } = await ouvrirNotifications(page);
+  const refus = son.getByRole("alert");
+  // L'erreur s'affiche sous les boutons du son, là où l'on vient d'agir, et elle est annoncée.
+  const refuse = async (nom: string, type: string, contenu: Contenu, message: string) => {
+    await choisir(son, nom, type, contenu);
+    await expect(refus).toHaveText(message);
+    await expect(refus).toBeInViewport();
+  };
+  await refuse("notes.txt", "text/plain", { texte: "bonjour" }, "Ce fichier n’est pas un son.");
+  await refuse("vide.wav", "audio/wav", { texte: "" }, "Ce fichier est vide.");
+  await refuse(
+    "faux.wav",
+    "audio/wav",
+    { texte: "pas un son" },
+    "Alpaga ne sait pas lire ce fichier\u00a0: choisissez un son en MP3, OGG ou WAV.",
+  );
+  await refuse(
+    "long.wav",
+    "audio/wav",
+    { wav: true, zeros: 2 * 1024 * 1024 },
+    "Ce fichier dépasse 2\u00a0Mo\u00a0: choisissez un son plus court.",
+  );
+  await refuse(
+    "chanson.wav",
+    "audio/wav",
+    { wav: true, secondes: 11 },
+    "Ce son dure plus de 10\u00a0s\u00a0: choisissez un son plus court.",
+  );
   // Rien n'a remplacé le son d'Alpaga.
   await expect(son.getByText("le son d’Alpaga")).toBeVisible();
 });
 
-test("« Écouter » joue le son réglé, à son volume", async ({ page, depart }) => {
-  // Chaque lecture est notée : sa source et son volume.
-  await page.addInitScript(() => {
-    const lectures: { src: string; volume: number }[] = [];
-    Object.assign(window, { lectures });
-    const play = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
-      lectures.push({ src: this.src, volume: this.volume });
-      return play.call(this);
-    };
-  });
+test("un nom de son est nettoyé et ne déborde pas de la fenêtre", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const { fenetre, son } = await ouvrirNotifications(page);
+  await choisir(son, `${"a".repeat(140)}\u202e.wav`, "audio/wav", { wav: true });
+  const nom = son.locator("strong");
+  await expect(nom).toHaveText(`${"a".repeat(99)}…`);
+  const corps = fenetre.locator(".dialog-body");
+  expect(await corps.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test("« Écouter » joue le son réglé, à son volume, un à la fois", async ({ page, depart }) => {
+  await noterLesLectures(page);
   await ouvrirDemo(page, depart);
   const { son } = await ouvrirNotifications(page);
-  const lectures = () => page.evaluate(() => (window as unknown as { lectures: { volume: number }[] }).lectures);
+  const ecouter = son.getByRole("button", { name: "Écouter" });
   await son.getByRole("slider", { name: "Volume" }).fill("40");
-  await son.getByRole("button", { name: "Écouter" }).click();
-  await expect.poll(lectures).toEqual([expect.objectContaining({ src: expect.stringMatching(/^blob:/), volume: 0.4 })]);
+  await ecouter.click();
+  await expect
+    .poll(() => lectures(page))
+    .toEqual([expect.objectContaining({ src: expect.stringMatching(/^blob:/), volume: 0.4, type: "audio/wav" })]);
+  // Un son choisi : c'est lui qu'« Écouter » joue.
+  await choisir(son, "cloche.wav", "audio/wav", { wav: true, secondes: 3 });
+  await expect(son.getByText("cloche.wav")).toBeVisible();
+  await ecouter.click();
+  await expect.poll(async () => (await lectures(page))[1]).toMatchObject({ type: "audio/wav", taille: 44 + 24_000 });
+  // Un autre son du même type : le nouveau est joué, pas l'ancien gardé en mémoire.
+  await choisir(son, "gong.wav", "audio/wav", { wav: true, secondes: 2 });
+  await expect(son.getByText("gong.wav")).toBeVisible();
+  await ecouter.click();
+  await expect.poll(async () => (await lectures(page))[2]).toMatchObject({ taille: 44 + 16_000 });
+  // La lecture précédente s'arrête : deux sons ne se superposent pas.
+  const enCours = () =>
+    page.evaluate(() => (window as unknown as { lecteurs: HTMLMediaElement[] }).lecteurs.map((l) => !l.paused));
+  await ecouter.click();
+  await expect.poll(enCours).toEqual([false, false, false, true]);
 });
 
 test("son coupé : ses réglages sont inactifs", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const { fenetre, son } = await ouvrirNotifications(page);
+  await choisir(son, "cloche.wav", "audio/wav", { wav: true });
+  await expect(son.getByText("cloche.wav")).toBeVisible();
   await fenetre.getByRole("checkbox", { name: "Jouer un son" }).uncheck();
   await expect(son.getByRole("slider", { name: "Volume" })).toBeDisabled();
   await expect(son.getByRole("button", { name: "Écouter" })).toBeDisabled();
   await expect(son.getByRole("button", { name: "Choisir un son…" })).toBeDisabled();
+  await expect(son.getByRole("button", { name: "Revenir au son d’Alpaga" })).toBeDisabled();
 });

@@ -28,7 +28,7 @@ Pour un bug, partez de ce que la personne voit :
 | `model.rs` | Les données envoyées à la page (leur pendant TypeScript : `src/lib/types.ts`) |
 | `storage.rs` | La session dans le trousseau du système |
 | `notifications.rs`, `toast.rs`, `icons.rs` | Bannières, pastille de l’icône, icône de la barre des menus |
-| `sound.rs` | Ordinateur : le son choisi pour les bannières, gardé dans les réglages ; la page joue le son (`lib/notifySound.ts`), la bannière du système reste muette |
+| `sound.rs` | Linux : le son choisi pour les bannières, gardé dans les réglages ; la page joue le son (`lib/notifySound.ts`), sauf si le bureau supprime la bannière. Mac et Windows gardent le son du système |
 | `updates.rs` | Mise à jour automatique de l’app de bureau |
 | `media.rs` | Protocole `alpaga-media://` : avatars et images servis à la page |
 | `logs.rs`, `journal_requetes.rs` | Journal du bureau dans un fichier ; une ligne par requête en erreur |

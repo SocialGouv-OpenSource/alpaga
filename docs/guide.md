@@ -208,7 +208,7 @@ Ouvrez le menu de votre compte, puis « Notifications ». Ces réglages valent p
 - « Jouer un son » ;
 - « Montrer le texte des messages ». Sans lui, la notification ne dit que qui écrit et où, pas ce qui est écrit.
 
-**Le son, sur ordinateur.** Alpaga joue lui-même le son de ses notifications, même fenêtre fermée : il s’entend aussi sur les bureaux Linux qui ne jouent pas celui des applications, comme Cinnamon sous Linux Mint. Sous « Jouer un son », réglez le volume, puis « Écouter » pour l’essayer. Le son d’Alpaga est joué par défaut ; « Choisir un son… » prend à la place un fichier de votre ordinateur, en MP3, OGG ou WAV, de 2 Mo au plus. Alpaga le garde, même si le fichier d’origine est déplacé ou effacé. « Revenir au son d’Alpaga » l’oublie. Sur le téléphone, le son reste celui du système.
+**Le son, sous Linux.** Alpaga joue lui-même le son de ses notifications, même fenêtre fermée : certains bureaux, comme Cinnamon sous Linux Mint, ne jouent pas celui des applications. Il se tait quand le bureau ne montre pas la notification : notifications coupées dans ses paramètres, ou « Ne pas déranger » de GNOME. Sous « Jouer un son », réglez le volume, puis « Écouter » pour l’essayer. Le son d’Alpaga est joué par défaut ; « Choisir un son… » prend à la place un fichier de votre ordinateur, en MP3, OGG ou WAV, de 2 Mo et 10 secondes au plus. Alpaga le garde, même si le fichier d’origine est déplacé ou effacé. « Revenir au son d’Alpaga » l’oublie. Sur Mac, sous Windows et sur le téléphone, le son est celui du système : il se règle dans les réglages du système, et se tait avec son mode « Ne pas déranger ».
 
 Les messages qui vous concernent suivent les règles de votre compte Tchap : messages privés, mentions, mots-clés, invitations.
 

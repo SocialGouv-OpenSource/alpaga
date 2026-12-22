@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { alpagaChime, audioVolume, forgetChosenSound, soundBlob } from "./notifySound";
+import { alpagaChime, audioVolume, forgetChosenSound, playCue, soundBlob, soundName } from "./notifySound";
 
 function samples(wav: Uint8Array): Int16Array {
   return new Int16Array(wav.buffer.slice(44));
@@ -89,5 +89,57 @@ describe("le son à jouer (#993)", () => {
       throw new Error("le son choisi ne se lit pas");
     });
     await expect(soundBlob("audio/ogg", load)).rejects.toThrow("le son choisi ne se lit pas");
+  });
+});
+
+describe("le son d'une bannière (#993)", () => {
+  beforeEach(() => forgetChosenSound());
+
+  it("est joué au volume demandé par le moteur, avec le son qu'il désigne", async () => {
+    const bytes = new Uint8Array([7, 7]).buffer;
+    const load = vi.fn(async () => bytes);
+    const play = vi.fn(async (_blob: Blob, _volume: number) => {});
+    await playCue({ volume: 35, custom: "audio/ogg" }, load, play);
+    expect(play).toHaveBeenCalledTimes(1);
+    const [blob, volume] = play.mock.calls[0];
+    expect(volume).toBe(35);
+    expect(blob.type).toBe("audio/ogg");
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([7, 7]));
+    await playCue({ volume: 60, custom: null }, load, play);
+    expect(play.mock.calls[1][0].type).toBe("audio/wav");
+    expect(play.mock.calls[1][1]).toBe(60);
+  });
+
+  it("un son choisi pendant un chargement n'est pas masqué par l'ancien", async () => {
+    let finish: (bytes: ArrayBuffer) => void = () => {};
+    const slow = () => new Promise<ArrayBuffer>((resolve) => (finish = resolve));
+    const pending = soundBlob("audio/mpeg", slow);
+    // Un nouveau son est choisi pendant la lecture de l'ancien.
+    forgetChosenSound();
+    finish(new Uint8Array([1]).buffer);
+    expect(new Uint8Array(await (await pending).arrayBuffer())).toEqual(new Uint8Array([1]));
+    const load = vi.fn(async () => new Uint8Array([2]).buffer);
+    const next = await soundBlob("audio/mpeg", load);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(new Uint8Array(await next.arrayBuffer())).toEqual(new Uint8Array([2]));
+  });
+});
+
+describe("le nom d'un son choisi (#993), comme le moteur le garde", () => {
+  it("sur une ligne, sans contrôle ni caractère du sens d'écriture", () => {
+    expect(soundName("  Cloche\u202e  douce.ogg\n")).toBe("Cloche douce.ogg");
+    expect(soundName("a\u0007b.wav")).toBe("ab.wav");
+  });
+
+  it("coupé à 100 caractères, et « Son choisi » sans rien de lisible", () => {
+    const long = soundName("é".repeat(300));
+    expect([...long]).toHaveLength(100);
+    expect(long.endsWith("…")).toBe(true);
+    expect(soundName("\u200b \u202e")).toBe("Son choisi");
+  });
+
+  it("une moitié de caractère seule devient « � »", () => {
+    expect(soundName("son\ud83d.wav")).toBe("son\ufffd.wav");
+    expect(soundName("son\ud83d\ude00.wav")).toBe("son\ud83d\ude00.wav");
   });
 });

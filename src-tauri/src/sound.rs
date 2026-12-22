@@ -1,10 +1,12 @@
-//! Son des bannières, sur l'ordinateur (#993).
+//! Son des bannières, sous Linux (#993).
 //!
-//! La page joue le son, et la bannière du système reste muette : sans cela, il
-//! s'entendrait deux fois. Un bureau ne joue pas toujours le son qu'une bannière
-//! demande. Cinnamon l'ignore, et ne joue le sien que s'il est activé dans ses
-//! réglages, ce que Linux Mint ne fait pas d'origine ; il annonce pourtant qu'il
-//! sait jouer un son. Seul un son joué par Alpaga s'entend donc partout.
+//! Un bureau Linux ne joue pas toujours le son qu'une bannière demande. Cinnamon
+//! l'ignore, et ne joue le sien que s'il est activé dans ses réglages, ce que
+//! Linux Mint ne fait pas d'origine ; il annonce pourtant qu'il sait jouer un
+//! son. Sous Linux, la bannière ne demande donc aucun son, et la page joue celui
+//! qui est réglé, sauf si le bureau a supprimé la bannière. Sur Mac et Windows,
+//! la bannière garde le son du système, qui suit le « Ne pas déranger » du
+//! système.
 //!
 //! Sans son choisi, la page joue le son d'Alpaga, qu'elle fabrique elle-même
 //! (`src/lib/notifySound.ts`). Un son choisi par la personne est copié dans le
@@ -13,8 +15,9 @@
 
 use std::{
     fs,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use anyhow::{Context, Result, bail};
@@ -34,6 +37,10 @@ const FILE: &str = "notification-sound";
 /// Le fichier en cours d'écriture : un son à moitié écrit ne remplace jamais
 /// le précédent.
 const PARTIAL: &str = "notification-sound.partial";
+/// Une bannière que le bureau ferme dans ce délai a été supprimée par lui
+/// (Cinnamon, notifications coupées pour toutes les apps ou pour Alpaga) : pas
+/// de son. Personne ne ferme une bannière aussi vite.
+pub const DROPPED_WITHIN: Duration = Duration::from_millis(300);
 
 /// Le son choisi : son nom, montré dans les réglages, et son type, dont la page
 /// a besoin pour le lire.
@@ -91,19 +98,42 @@ pub fn path(dir: &Path) -> PathBuf {
     dir.join(FILE)
 }
 
-/// Range le son choisi, à la place du précédent.
+/// Le son choisi est là : un fichier, pas un lien.
+pub fn present(dir: &Path) -> bool {
+    fs::symlink_metadata(path(dir)).is_ok_and(|meta| meta.is_file())
+}
+
+/// Range le son choisi, à la place du précédent. Le fichier partiel est créé
+/// neuf : un lien posé à sa place n'est pas suivi.
 pub fn write(dir: &Path, bytes: &[u8]) -> Result<()> {
     fs::create_dir_all(dir).with_context(|| format!("dossier des réglages {}", dir.display()))?;
     let partial = dir.join(PARTIAL);
-    fs::write(&partial, bytes).with_context(|| format!("écriture de {}", partial.display()))?;
+    match fs::remove_file(&partial) {
+        Err(e) if e.kind() != ErrorKind::NotFound => {
+            return Err(e).with_context(|| format!("retrait de {}", partial.display()));
+        }
+        _ => {}
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+        .and_then(|mut file| file.write_all(bytes))
+        .with_context(|| format!("écriture de {}", partial.display()))?;
     let path = path(dir);
     fs::rename(&partial, &path).with_context(|| format!("remplacement de {}", path.display()))
 }
 
-/// Les octets du son choisi.
+/// Les octets du son choisi. Un lien posé à sa place n'est pas suivi.
 pub fn read(dir: &Path) -> Result<Vec<u8>> {
     let path = path(dir);
-    fs::read(&path).with_context(|| format!("le son choisi ne se lit pas ({})", path.display()))
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() => {
+            fs::read(&path).with_context(|| format!("le son choisi ne se lit pas ({})", path.display()))
+        }
+        Ok(_) => bail!("le son choisi n'est pas un fichier ({})", path.display()),
+        Err(e) => Err(e).with_context(|| format!("le son choisi est introuvable ({})", path.display())),
+    }
 }
 
 /// Retire le son choisi : la page revient au son d'Alpaga. Déjà absent : rien
@@ -114,6 +144,43 @@ pub fn remove(dir: &Path) -> Result<()> {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(e).with_context(|| format!("retrait de {}", path.display())),
         _ => Ok(()),
     }
+}
+
+/// GNOME : « Ne pas déranger » coupe les bannières et leurs sons sans les
+/// fermer. Hors de GNOME, ou réglage illisible (avec une trace) : non.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn gnome_banners_off() -> bool {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if !is_gnome(&desktop) {
+        return false;
+    }
+    let read = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.notifications", "show-banners"])
+        .output();
+    match read {
+        Ok(out) if out.status.success() => banners_off(&String::from_utf8_lossy(&out.stdout)),
+        Ok(out) => {
+            tracing::warn!(
+                "réglage des bannières de GNOME illisible : {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            false
+        }
+        Err(e) => {
+            tracing::warn!("réglage des bannières de GNOME illisible (gsettings) : {e}");
+            false
+        }
+    }
+}
+
+/// `XDG_CURRENT_DESKTOP` dit GNOME (« GNOME », « ubuntu:GNOME »…).
+fn is_gnome(desktop: &str) -> bool {
+    desktop.split(':').any(|part| part.eq_ignore_ascii_case("GNOME"))
+}
+
+/// La valeur de `show-banners` dit les bannières coupées.
+fn banners_off(value: &str) -> bool {
+    value.trim() == "false"
 }
 
 #[cfg(test)]
@@ -177,8 +244,42 @@ mod tests {
         remove(&dir).unwrap();
         assert!(!path(&dir).exists());
         let error = format!("{:#}", read(&dir).unwrap_err());
-        assert!(error.starts_with("le son choisi ne se lit pas"), "{error}");
+        assert!(error.starts_with("le son choisi est introuvable"), "{error}");
         // Déjà retiré : rien à faire.
         remove(&dir).unwrap();
+    }
+
+    /// Un lien posé à la place du fichier partiel ou du son n'est pas suivi :
+    /// rien n'est écrit ni lu hors du dossier des réglages.
+    #[cfg(unix)]
+    #[test]
+    fn les_liens_ne_sont_pas_suivis() {
+        let dir = scratch().join("reglages");
+        fs::create_dir_all(&dir).unwrap();
+        let outside = dir.parent().unwrap().join("dehors");
+        fs::write(&outside, b"intact").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join(PARTIAL)).unwrap();
+        write(&dir, b"son").unwrap();
+        assert_eq!(fs::read(&outside).unwrap(), b"intact", "le lien partiel n'est pas suivi");
+        assert!(present(&dir));
+        assert_eq!(read(&dir).unwrap(), b"son");
+        fs::remove_file(path(&dir)).unwrap();
+        std::os::unix::fs::symlink(&outside, path(&dir)).unwrap();
+        assert!(!present(&dir), "un lien n'est pas le son choisi");
+        let error = format!("{:#}", read(&dir).unwrap_err());
+        assert!(error.starts_with("le son choisi n'est pas un fichier"), "{error}");
+    }
+
+    #[test]
+    fn les_bannieres_de_gnome_coupees() {
+        for desktop in ["GNOME", "ubuntu:GNOME", "pop:GNOME", "gnome"] {
+            assert!(is_gnome(desktop), "{desktop}");
+        }
+        for desktop in ["", "X-Cinnamon", "KDE", "XFCE", "GNOME-Flashback-x"] {
+            assert!(!is_gnome(desktop), "{desktop}");
+        }
+        assert!(banners_off("false\n"));
+        assert!(!banners_off("true\n"));
+        assert!(!banners_off(""));
     }
 }

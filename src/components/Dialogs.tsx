@@ -68,6 +68,7 @@ import {
   saveRedList,
   saveRoomSettings,
   searchPeople,
+  stopNotificationSound,
   selectTeam,
   sendTestNotification,
   setEmoticons,
@@ -1460,39 +1461,42 @@ function LaunchAtLogin() {
 }
 
 /**
- * Le son des bannières, sur l’ordinateur (#993) : le volume, et le son joué, celui
- * d’Alpaga ou un fichier choisi. La page le joue : un bureau comme Cinnamon ne joue pas
- * le son qu’une bannière demande.
+ * Le son des bannières, sous Linux (#993) : le volume, et le son joué, celui d’Alpaga ou
+ * un fichier choisi. La page le joue : un bureau comme Cinnamon ne joue pas le son qu’une
+ * bannière demande.
  */
 function SoundSettings({
   prefs,
   disabled,
   change,
   replace,
-  setError,
 }: {
   prefs: NotificationPrefs;
   disabled: boolean;
   change: (patch: Partial<NotificationPrefs>) => void;
   replace: (prefs: NotificationPrefs) => void;
-  setError: (error: string | null) => void;
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const choose = useRef<HTMLButtonElement>(null);
   const hint = useId();
+  // L’erreur du son, sous ses boutons : visible là où l’on vient d’agir, et annoncée.
+  const [problem, setProblem] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
   // Un changement à la fois. Les boutons ne se désactivent pas pendant ce temps : un
   // bouton désactivé perd le focus, qui tomberait sur la page (RGAA 12.8).
   const busy = useRef(false);
   const run = async (action: () => Promise<NotificationPrefs>) => {
     if (busy.current) return;
     busy.current = true;
-    setError(null);
+    setProblem(null);
+    setChecking(true);
     try {
       replace(await action());
     } catch (e) {
-      setError(errorText(e));
+      setProblem(errorText(e));
     } finally {
       busy.current = false;
+      setChecking(false);
     }
   };
   // « Revenir au son d’Alpaga » part avec le son choisi : le focus passe à « Choisir un
@@ -1509,8 +1513,8 @@ function SoundSettings({
     if (file) void run(() => chooseNotificationSound(file));
   };
   const listen = () => {
-    setError(null);
-    previewNotificationSound(prefs).catch((e) => setError(`Le son ne se joue pas\u00a0: ${errorText(e)}`));
+    setProblem(null);
+    previewNotificationSound(prefs).catch((e) => setProblem(`Le son ne se joue pas\u00a0: ${errorText(e)}`));
   };
   return (
     <div
@@ -1535,7 +1539,7 @@ function SoundSettings({
           {`${prefs.volume}\u00a0%`}
         </span>
       </label>
-      <p style={{ margin: 0 }}>
+      <p style={{ margin: 0, overflowWrap: "anywhere" }}>
         Son{"\u00a0"}: <strong>{prefs.customSound?.name ?? "le son d’Alpaga"}</strong>
       </p>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -1574,8 +1578,16 @@ function SoundSettings({
         aria-label="Fichier du son des notifications"
         onChange={(e) => pick(e.target.files?.[0])}
       />
+      <p role="status" className="field-hint" style={{ margin: 0 }}>
+        {checking ? "Vérification du son…" : ""}
+      </p>
+      {problem && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {problem}
+        </p>
+      )}
       <p id={hint} className="field-hint" style={{ margin: 0 }}>
-        Un fichier MP3, OGG ou WAV de 2{"\u00a0"}Mo au plus.
+        Un fichier MP3, OGG ou WAV de 2{"\u00a0"}Mo et 10{"\u00a0"}secondes au plus.
       </p>
     </div>
   );
@@ -1648,12 +1660,15 @@ export function NotificationsDialog() {
               type="checkbox"
               checked={!!prefs?.sound}
               disabled={off}
-              onChange={(e) => change({ sound: e.target.checked })}
+              onChange={(e) => {
+                if (!e.target.checked) stopNotificationSound();
+                change({ sound: e.target.checked });
+              }}
             />
             <span className="choice-title">Jouer un son</span>
           </label>
-          {/* Le son des bannières (#993) : sur l'ordinateur, la page le joue elle-même. */}
-          {!IS_MOBILE && prefs && prefs.volume !== undefined && (
+          {/* Le son des bannières (#993) : sous Linux, la page le joue elle-même. */}
+          {!IS_MOBILE && prefs?.ownSound && (
             <SoundSettings
               prefs={prefs}
               disabled={off || !prefs.sound}
@@ -1662,7 +1677,6 @@ export function NotificationsDialog() {
                 setPrefs(next);
                 setTested(false);
               }}
-              setError={setError}
             />
           )}
           <label className={`choice plain${off ? " off" : ""}`}>
@@ -1735,7 +1749,11 @@ export function NotificationsDialog() {
               </span>
             </div>
           )}
-          {error && <p className="row-error">{error}</p>}
+          {error && (
+            <p className="row-error" role="alert">
+              {error}
+            </p>
+          )}
           {tested && (
             <p className="field-hint" style={{ margin: 0 }}>
               {mode === "demo"

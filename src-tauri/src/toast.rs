@@ -18,11 +18,13 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
-/// La bannière, en XML de toast : le titre, le texte et le lien ouvert au clic.
-/// Elle est muette : la page joue le son réglé (#993).
-pub fn toast_xml(title: &str, body: &str, link: &str) -> String {
+/// La bannière, en XML de toast : le titre, le texte, le son de Windows (ou
+/// aucun), et le lien ouvert au clic.
+pub fn toast_xml(title: &str, body: &str, link: &str, sound: bool) -> String {
+    let audio =
+        if sound { r#"<audio src="ms-winsoundevent:Notification.Default"/>"# } else { r#"<audio silent="true"/>"# };
     format!(
-        r#"<toast activationType="protocol" launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>"#,
+        r#"<toast activationType="protocol" launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{audio}</toast>"#,
         escape(link),
         escape(title),
         escape(body),
@@ -31,14 +33,14 @@ pub fn toast_xml(title: &str, body: &str, link: &str) -> String {
 
 /// Montre la bannière, au nom de l'app installée (`app_id`, son identifiant).
 #[cfg(windows)]
-pub fn show(app_id: &str, title: &str, body: &str, link: &str) -> windows::core::Result<()> {
+pub fn show(app_id: &str, title: &str, body: &str, link: &str, sound: bool) -> windows::core::Result<()> {
     use windows::{
         Data::Xml::Dom::XmlDocument,
         UI::Notifications::{ToastNotification, ToastNotificationManager},
         core::HSTRING,
     };
     let xml = XmlDocument::new()?;
-    xml.LoadXml(&HSTRING::from(toast_xml(title, body, link)))?;
+    xml.LoadXml(&HSTRING::from(toast_xml(title, body, link, sound)))?;
     let toast = ToastNotification::CreateToastNotification(&xml)?;
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id))?.Show(&toast)
 }
@@ -48,15 +50,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn la_banniere_porte_son_lien_et_reste_muette() {
-        let xml = toast_xml("Camille <Dupont>", "Tu viens & tu ramènes \"ça\" ?", &crate::matrix::room_link("!a:b"));
+    fn la_banniere_porte_son_lien_et_son_son() {
+        let xml =
+            toast_xml("Camille <Dupont>", "Tu viens & tu ramènes \"ça\" ?", &crate::matrix::room_link("!a:b"), true);
         assert!(
             xml.starts_with(r#"<toast activationType="protocol" launch="fr.gouv.social.alpaga://salon?id=%21a%3Ab">"#),
             "{xml}"
         );
         assert!(xml.contains("<text>Camille &lt;Dupont&gt;</text>"), "{xml}");
         assert!(xml.contains("<text>Tu viens &amp; tu ramènes &quot;ça&quot; ?</text>"), "{xml}");
-        // La page joue le son réglé (#993) : le toast n'en joue aucun.
-        assert!(xml.ends_with(r#"<audio silent="true"/></toast>"#), "{xml}");
+        assert!(xml.contains(r#"<audio src="ms-winsoundevent:Notification.Default"/>"#), "{xml}");
+        assert!(toast_xml("t", "b", "l", false).contains(r#"<audio silent="true"/>"#));
     }
 }

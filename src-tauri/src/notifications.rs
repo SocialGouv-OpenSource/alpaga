@@ -72,10 +72,11 @@ pub const SETTLE: Duration = Duration::from_secs(2);
 #[cfg(any(target_os = "android", test))]
 const MAX_DISPLAYED: usize = 50;
 
-/// Téléphone : le son des notifications du système. Sur l'ordinateur, la page
-/// joue celui que la personne a réglé, et la bannière reste muette (#993,
-/// `sound.rs`).
-#[cfg(mobile)]
+#[cfg(target_os = "macos")]
+const SOUND: &str = "NSUserNotificationDefaultSoundName";
+/// Linux : aucun son n'est demandé au bureau, qui ne le joue pas toujours ; la
+/// page joue celui qui est réglé (#993, `sound.rs`).
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const SOUND: &str = "Default";
 
 /// Réglages des notifications, propres à cet ordinateur.
@@ -91,8 +92,15 @@ pub struct NotificationPrefs {
     /// réglages d'avant #358 : la pastille reste comme elle était.
     #[serde(default = "BadgeCount::before_358")]
     pub badge: BadgeCount,
-    /// Ordinateur (#993) : volume du son des bannières, de 0 à 100.
+    /// Linux (#993) : volume du son des bannières, de 0 à 100.
+    #[serde(deserialize_with = "volume_up_to_100")]
     pub volume: u8,
+}
+
+/// Le volume lu dans le fichier des réglages ou reçu de la page : au-delà de
+/// 100, 100. Un nombre trop grand ne fait pas perdre les autres réglages.
+fn volume_up_to_100<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    u64::deserialize(deserializer).map(|volume| volume.min(100) as u8)
 }
 
 impl Default for NotificationPrefs {
@@ -102,15 +110,10 @@ impl Default for NotificationPrefs {
 }
 
 impl NotificationPrefs {
-    /// Les réglages reçus de la page, ramenés à ce qu'ils peuvent valoir.
-    fn sanitized(self) -> Self {
-        Self { volume: self.volume.min(100), ..self }
-    }
-
     /// Ce que la page reçoit pour jouer le son d'une bannière (#993).
-    #[cfg_attr(not(desktop), allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn cue(self, custom: Option<&sound::Chosen>) -> sound::Cue {
-        sound::Cue { volume: self.volume.min(100), custom: custom.map(|chosen| chosen.mime.clone()) }
+        sound::Cue { volume: self.volume, custom: custom.map(|chosen| chosen.mime.clone()) }
     }
 }
 
@@ -123,6 +126,21 @@ pub struct PrefsView {
     #[serde(flatten)]
     pub prefs: NotificationPrefs,
     pub custom_sound: Option<sound::Chosen>,
+    /// Alpaga joue lui-même le son des bannières (Linux) : la page montre son
+    /// volume et le son choisi. Ailleurs, c'est le son du système.
+    pub own_sound: bool,
+}
+
+/// Un son choisi dont le fichier manque (effacé à la main, réglages restaurés
+/// sans lui, écriture interrompue) est oublié, avec une trace : sinon, plus
+/// aucune bannière ne sonnerait. Vrai s'il a été oublié.
+fn forget_missing_sound(saved: &mut Saved, dir: Option<&std::path::Path>) -> bool {
+    if saved.custom_sound.is_none() || dir.is_some_and(sound::present) {
+        return false;
+    }
+    tracing::warn!("son choisi introuvable dans les réglages : retour au son d'Alpaga");
+    saved.custom_sound = None;
+    true
 }
 
 /// Ce que compte la pastille de l'app (#358).
@@ -410,12 +428,13 @@ pub struct Alerts {
 impl Alerts {
     pub fn new(app: AppHandle) -> Self {
         let path = app.path().app_config_dir().ok().map(|dir| dir.join("preferences.json"));
-        let saved: Saved = path
+        let mut saved: Saved = path
             .as_ref()
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        Self {
+        let forgotten = forget_missing_sound(&mut saved, path.as_deref().and_then(std::path::Path::parent));
+        let alerts = Self {
             app,
             path,
             #[cfg(target_os = "android")]
@@ -431,7 +450,11 @@ impl Alerts {
             badge: Mutex::new(BadgeState::default()),
             catching_up: AtomicBool::new(false),
             wake: Mutex::new(None),
+        };
+        if forgotten {
+            alerts.save();
         }
+        alerts
     }
 
     pub fn prefs(&self) -> NotificationPrefs {
@@ -471,7 +494,11 @@ impl Alerts {
     /// Les réglages pour la page, avec le son choisi (#993).
     pub fn prefs_view(&self) -> PrefsView {
         let saved = self.saved.lock().unwrap();
-        PrefsView { prefs: saved.notifications, custom_sound: saved.custom_sound.clone() }
+        PrefsView {
+            prefs: saved.notifications,
+            custom_sound: saved.custom_sound.clone(),
+            own_sound: cfg!(target_os = "linux"),
+        }
     }
 
     /// Le dossier des réglages, où le son choisi est rangé (#993).
@@ -501,7 +528,7 @@ impl Alerts {
             sound::write(dir, bytes)?;
             saved.custom_sound = Some(chosen);
         }
-        self.save();
+        self.try_save()?;
         Ok(self.prefs_view())
     }
 
@@ -513,12 +540,11 @@ impl Alerts {
             sound::remove(dir)?;
             saved.custom_sound = None;
         }
-        self.save();
+        self.try_save()?;
         Ok(self.prefs_view())
     }
 
     pub fn set_prefs(&self, prefs: NotificationPrefs) {
-        let prefs = prefs.sanitized();
         self.saved.lock().unwrap().notifications = prefs;
         self.save();
         // La pastille suit aussitôt ce qu'elle doit compter, sous le même
@@ -529,18 +555,22 @@ impl Alerts {
     }
 
     fn save(&self) {
-        let Some(path) = &self.path else { return };
-        let json = serde_json::to_vec_pretty(&*self.saved.lock().unwrap());
-        let written = json.map_err(anyhow::Error::from).and_then(|json| {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            std::fs::write(path, json)?;
-            Ok(())
-        });
-        if let Err(e) = written {
+        if let Err(e) = self.try_save() {
             tracing::warn!("préférences non enregistrées : {e:#}");
         }
+    }
+
+    /// Écrit les réglages. Le verrou est tenu jusqu'à la fin de l'écriture :
+    /// de deux écritures rapprochées, la dernière reste sur le disque.
+    fn try_save(&self) -> anyhow::Result<()> {
+        let Some(path) = &self.path else { return Ok(()) };
+        let saved = self.saved.lock().unwrap();
+        let json = serde_json::to_vec_pretty(&*saved)?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, json)?;
+        Ok(())
     }
 
     pub fn set_active_room(&self, room_id: Option<String>) {
@@ -797,12 +827,6 @@ impl Alerts {
     }
 
     fn show(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool) {
-        // Ordinateur (#993) : la page joue le son réglé, et la bannière du système
-        // reste muette, pour ne pas l'entendre deux fois.
-        #[cfg(desktop)]
-        if sound {
-            self.play_sound();
-        }
         // Windows : une bannière qui porte le lien de son salon (#683, `toast.rs`), pour
         // qu'un clic ouvre la conversation, même depuis le centre de notifications ; sans
         // salon (l'essai), un lien qui ramène Alpaga. L'app installée seulement : son
@@ -810,7 +834,7 @@ impl Alerts {
         #[cfg(windows)]
         if !tauri::is_dev() {
             let link = room_id.map_or_else(crate::matrix::app_link, crate::matrix::room_link);
-            match crate::toast::show(&self.app.config().identifier, title, body, &link) {
+            match crate::toast::show(&self.app.config().identifier, title, body, &link, sound) {
                 Ok(()) => {
                     self.flash();
                     return;
@@ -820,7 +844,7 @@ impl Alerts {
         }
         #[cfg(target_os = "macos")]
         if mac::available() {
-            mac::show(title, body, room_id);
+            mac::show(title, body, room_id, sound);
             if let Some(room_id) = room_id {
                 self.banners.lock().unwrap().add(room_id, Instant::now());
             }
@@ -840,14 +864,29 @@ impl Alerts {
         if let Some(room_id) = room_id {
             builder = builder.extra("roomId", room_id);
         }
-        #[cfg(mobile)]
+        #[cfg(not(target_os = "linux"))]
         if sound {
             builder = builder.sound(SOUND);
+        }
+        // Linux (#993) : le bureau ne joue pas toujours le son qu'une bannière demande
+        // (Cinnamon l'ignore) ; la page joue celui qui est réglé. Une bannière que le
+        // bureau ferme aussitôt a été supprimée par lui (Cinnamon, notifications
+        // coupées) : elle reste muette, comme le serait son propre son.
+        #[cfg(target_os = "linux")]
+        let closed = sound.then(|| std::sync::Arc::new(AtomicBool::new(false)));
+        #[cfg(target_os = "linux")]
+        if let Some(closed) = &closed {
+            let closed = closed.clone();
+            builder = builder.on_close(move || closed.store(true, Ordering::Relaxed));
         }
         match builder.show() {
             Ok(()) => {
                 #[cfg(target_os = "android")]
                 self.displayed(room_id, id);
+                #[cfg(target_os = "linux")]
+                if let Some(closed) = closed {
+                    self.play_sound_unless_dropped(closed);
+                }
             }
             Err(e) => {
                 // Android : sans activité, après un retrait des apps récentes
@@ -864,17 +903,43 @@ impl Alerts {
         self.flash();
     }
 
-    /// Ordinateur (#993) : demande à la page de jouer le son réglé. Elle le joue
-    /// même fenêtre fermée : la page reste chargée tant qu'Alpaga est ouvert.
-    #[cfg(desktop)]
-    fn play_sound(&self) {
-        let cue = {
-            let saved = self.saved.lock().unwrap();
-            saved.notifications.cue(saved.custom_sound.as_ref())
-        };
-        if let Err(e) = self.app.emit("notification-sound", cue) {
-            tracing::warn!("son de la bannière non demandé à la page : {e}");
+    /// Linux (#993) : demande à la page de jouer le son réglé, sauf si le bureau
+    /// a supprimé la bannière : fermée dans les [`sound::DROPPED_WITHIN`] qui
+    /// suivent, ou bannières coupées par « Ne pas déranger » de GNOME. La page le
+    /// joue même fenêtre fermée : elle reste chargée tant qu'Alpaga est ouvert.
+    #[cfg(target_os = "linux")]
+    fn play_sound_unless_dropped(&self, closed: std::sync::Arc<AtomicBool>) {
+        let cue = self.sound_cue();
+        let app = self.app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            std::thread::sleep(sound::DROPPED_WITHIN);
+            if closed.load(Ordering::Relaxed) {
+                tracing::debug!("bannière fermée aussitôt par le bureau : pas de son");
+                return;
+            }
+            if sound::gnome_banners_off() {
+                tracing::debug!("bannières coupées dans GNOME : pas de son");
+                return;
+            }
+            if let Err(e) = app.emit("notification-sound", cue) {
+                tracing::warn!("son de la bannière non demandé à la page : {e}");
+            }
+        });
+    }
+
+    /// Le son à jouer. Un son choisi dont le fichier a disparu est oublié, avec
+    /// une trace : la page joue alors celui d'Alpaga, et les réglages le disent.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn sound_cue(&self) -> sound::Cue {
+        let dir = self.settings_dir().ok();
+        let mut saved = self.saved.lock().unwrap();
+        let forgotten = forget_missing_sound(&mut saved, dir);
+        let cue = saved.notifications.cue(saved.custom_sound.as_ref());
+        drop(saved);
+        if forgotten {
+            self.save();
         }
+        cue
     }
 
     /// Windows : le bouton de la barre des tâches clignote jusqu'au retour.
@@ -1723,7 +1788,8 @@ mod tests {
     }
 
     /// Le son des bannières (#993) : un fichier de réglages d'avant lui prend le
-    /// volume par défaut et le son d'Alpaga ; le volume reste entre 0 et 100.
+    /// volume par défaut et le son d'Alpaga ; un volume au-delà de 100, écrit à
+    /// la main ou reçu de la page, vaut 100, sans faire perdre les autres réglages.
     #[test]
     fn sound_settings_defaults_and_bounds() {
         let old: Saved =
@@ -1734,25 +1800,33 @@ mod tests {
         let written = serde_json::to_value(&old).unwrap();
         assert_eq!(written["notifications"]["volume"], sound::DEFAULT_VOLUME);
         assert!(written.get("customSound").is_none(), "{written}");
-        for (asked, kept) in [(0, 0), (35, 35), (100, 100), (101, 100), (255, 100)] {
-            let prefs = NotificationPrefs { volume: asked, ..NotificationPrefs::default() };
-            assert_eq!(prefs.sanitized().volume, kept, "volume {asked}");
+        for (asked, kept) in [(0, 0), (35, 35), (100, 100), (101, 100), (255, 100), (300, 100), (u64::MAX, 100)] {
+            let json =
+                format!(r#"{{"notifications":{{"sound":false,"volume":{asked}}},"doNotDisturb":{{"until":null}}}}"#);
+            let saved: Saved = serde_json::from_str(&json).unwrap_or_else(|e| panic!("volume {asked} : {e}"));
+            assert_eq!(saved.notifications.volume, kept, "volume {asked}");
+            assert!(!saved.notifications.sound, "les autres réglages restent (volume {asked})");
+            assert!(saved.do_not_disturb.is_some(), "« Ne pas déranger » reste (volume {asked})");
+            let prefs: NotificationPrefs = serde_json::from_str(&format!(r#"{{"volume":{asked}}}"#)).unwrap();
             assert_eq!(prefs.cue(None).volume, kept, "son joué au volume {asked}");
         }
     }
 
     /// Ce que la page reçoit et renvoie (#993) : le son choisi est montré avec
     /// les réglages, joué avec son type, et ignoré quand la page renvoie les
-    /// réglages ; il ne change que par ses propres commandes.
+    /// réglages ; il ne change que par ses propres commandes. Le moteur dit à la
+    /// page s'il joue lui-même le son (Linux).
     #[test]
     fn custom_sound_is_shown_played_and_never_set_by_prefs() {
         let chosen = sound::Chosen { name: "Cloche.ogg".to_owned(), mime: "audio/ogg".to_owned() };
         let prefs = NotificationPrefs { volume: 40, ..NotificationPrefs::default() };
-        let view = serde_json::to_value(PrefsView { prefs, custom_sound: Some(chosen.clone()) }).unwrap();
+        let view =
+            serde_json::to_value(PrefsView { prefs, custom_sound: Some(chosen.clone()), own_sound: true }).unwrap();
         assert_eq!(view["volume"], 40);
+        assert_eq!(view["ownSound"], true);
         assert_eq!(view["customSound"], serde_json::json!({ "name": "Cloche.ogg", "type": "audio/ogg" }));
         assert_eq!(
-            serde_json::to_value(PrefsView { prefs, custom_sound: None }).unwrap()["customSound"],
+            serde_json::to_value(PrefsView { prefs, custom_sound: None, own_sound: false }).unwrap()["customSound"],
             serde_json::Value::Null
         );
         assert_eq!(prefs.cue(Some(&chosen)), sound::Cue { volume: 40, custom: Some("audio/ogg".to_owned()) });
@@ -1760,6 +1834,32 @@ mod tests {
         // La page renvoie les réglages avec le son choisi : il n'y entre pas.
         let back: NotificationPrefs = serde_json::from_value(view).unwrap();
         assert_eq!(back, prefs);
+    }
+
+    /// Un son choisi dont le fichier manque, ou n'est qu'un lien, est oublié :
+    /// la page joue alors le son d'Alpaga au lieu de rester muette (#993).
+    #[test]
+    fn missing_custom_sound_is_forgotten() {
+        let dir = std::env::temp_dir().join(format!("alpaga-oubli-{}", crate::storage::random_hex(8).unwrap()));
+        assert!(!dir.exists());
+        let chosen = || Some(sound::Chosen { name: "a.ogg".to_owned(), mime: "audio/ogg".to_owned() });
+        let mut saved = Saved { custom_sound: chosen(), ..Saved::default() };
+        assert!(forget_missing_sound(&mut saved, Some(&dir)), "fichier absent");
+        assert_eq!(saved.custom_sound, None);
+        assert!(!forget_missing_sound(&mut saved, Some(&dir)), "rien à oublier");
+        sound::write(&dir, b"son").unwrap();
+        let mut saved = Saved { custom_sound: chosen(), ..Saved::default() };
+        assert!(!forget_missing_sound(&mut saved, Some(&dir)), "fichier présent");
+        assert_eq!(saved.custom_sound, chosen());
+        assert!(forget_missing_sound(&mut saved, None), "pas de dossier des réglages");
+        #[cfg(unix)]
+        {
+            sound::remove(&dir).unwrap();
+            std::fs::write(dir.join("ailleurs"), b"x").unwrap();
+            std::os::unix::fs::symlink(dir.join("ailleurs"), sound::path(&dir)).unwrap();
+            let mut saved = Saved { custom_sound: chosen(), ..Saved::default() };
+            assert!(forget_missing_sound(&mut saved, Some(&dir)), "un lien n'est pas le son choisi");
+        }
     }
 
     /// La pastille ne change que pendant une session : un compte parti avant
@@ -2110,8 +2210,8 @@ mod mac {
     use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationDefaultActionIdentifier,
-        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter,
-        UNUserNotificationCenterDelegate,
+        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSound,
+        UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
     use tauri::{AppHandle, Emitter};
 
@@ -2143,8 +2243,7 @@ mod mac {
             .requestAuthorizationWithOptions_completionHandler(options, &done);
     }
 
-    /// La bannière, muette : la page joue le son réglé (#993).
-    pub fn show(title: &str, body: &str, room_id: Option<&str>) {
+    pub fn show(title: &str, body: &str, room_id: Option<&str>, sound: bool) {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(title));
@@ -2152,6 +2251,9 @@ mod mac {
         if let Some(room_id) = room_id {
             // Les bannières d'un canal se regroupent, et le clic retrouve le canal.
             content.setThreadIdentifier(&NSString::from_str(room_id));
+        }
+        if sound {
+            content.setSound(Some(&UNNotificationSound::defaultSound()));
         }
         let id = format!("alpaga-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let request =

@@ -665,6 +665,8 @@ export function createDemoBackend(): Backend {
     badge: "all",
     volume: 80,
     customSound: null,
+    // Les réglages du son se voient dans la démo, comme sous Linux.
+    ownSound: true,
   };
   /** Son choisi pour les bannières (#993), en mémoire. */
   let customSound: ArrayBuffer | null = null;
@@ -1460,7 +1462,7 @@ export function createDemoBackend(): Backend {
     setNotificationPrefs: async (prefs) => {
       // Comme le moteur : le volume borné, et le son choisi ne change que par ses commandes.
       const volume = Math.min(100, Math.max(0, Math.round(prefs.volume)));
-      notificationPrefs = { ...prefs, volume, customSound: notificationPrefs.customSound };
+      notificationPrefs = { ...prefs, volume, customSound: notificationPrefs.customSound, ownSound: true };
     },
     notificationSound: async () => {
       if (!customSound) throw new Error("aucun son choisi");
@@ -1468,6 +1470,7 @@ export function createDemoBackend(): Backend {
     },
     setNotificationSound: async (bytes, sound) => {
       customSound = bytes.slice(0);
+      // Le nom arrive nettoyé par la page (`soundName`), comme le moteur le garde.
       notificationPrefs = { ...notificationPrefs, customSound: { ...sound } };
       return { ...notificationPrefs };
     },

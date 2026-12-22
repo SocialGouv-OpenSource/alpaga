@@ -10,7 +10,16 @@ import { createDemoBackend } from "./demo";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
-import { checkPlayable, forgetChosenSound, MAX_SOUND_BYTES, playBlob, soundBlob } from "./notifySound";
+import {
+  checkPlayable,
+  forgetChosenSound,
+  MAX_SOUND_BYTES,
+  playBlob,
+  playCue,
+  soundBlob,
+  soundName,
+  stopSound,
+} from "./notifySound";
 import {
   isExternalUser,
   isPermalinkTo,
@@ -3286,12 +3295,15 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
 
-/** Ordinateur (#993) : le moteur vient de montrer une bannière muette ; la page joue son son. */
+/** Linux (#993) : le moteur vient de montrer une bannière sans son ; la page joue son son. */
 function onNotificationSound(cue: SoundCue) {
-  soundBlob(cue.custom, () => backend.notificationSound())
-    .then((blob) => playBlob(blob, cue.volume))
-    .catch((e) => console.warn("son de la bannière non joué\u00a0:", errorText(e)));
+  playCue(cue, () => backend.notificationSound()).catch((e) =>
+    console.warn("son de la bannière non joué\u00a0:", errorText(e)),
+  );
 }
+
+/** Arrête le son en cours : « Jouer un son » vient d’être décoché (#993). */
+export const stopNotificationSound = stopSound;
 
 /** Fait entendre le son réglé, depuis les réglages ; rejetée si la webview ne peut pas le lire. */
 export async function previewNotificationSound(prefs: NotificationPrefs): Promise<void> {
@@ -3309,15 +3321,17 @@ export async function chooseNotificationSound(file: File): Promise<NotificationP
   if (file.size === 0) throw new Error("Ce fichier est vide.");
   if (file.size > MAX_SOUND_BYTES) throw new Error("Ce fichier dépasse 2\u00a0Mo\u00a0: choisissez un son plus court.");
   await checkPlayable(file);
-  const prefs = await backend.setNotificationSound(await file.arrayBuffer(), { name: file.name, type: file.type });
+  const name = soundName(file.name);
+  const prefs = await backend.setNotificationSound(await file.arrayBuffer(), { name, type: file.type });
   forgetChosenSound();
-  announce(`Son des notifications\u00a0: ${prefs.customSound?.name ?? file.name}.`);
+  announce(`Son des notifications\u00a0: ${prefs.customSound?.name ?? name}.`);
   return prefs;
 }
 
 /** Revient au son d’Alpaga pour les bannières (#993) ; rend les réglages à jour. */
 export async function resetNotificationSound(): Promise<NotificationPrefs> {
   const prefs = await backend.resetNotificationSound();
+  stopSound();
   forgetChosenSound();
   announce("Son des notifications\u00a0: le son d’Alpaga.");
   return prefs;
