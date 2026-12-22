@@ -13,6 +13,10 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.17 — 22 décembre 2026
+
+- (aucune ligne « Pour les agents » dans les PR depuis v0.4.16)
+
 ## 0.4.16 — 22 décembre 2026
 
 - **Ignorer une personne.** Sur sa fiche (un clic sur son nom), « Ignorer cette personne… » masque ses messages et ses invitations, dans Alpaga comme dans Tchap. « Mon compte », puis « Personnes ignorées », permet de revenir en arrière.
