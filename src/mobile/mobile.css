@@ -883,6 +883,15 @@ html.mobile .dialog-wide {
 html.mobile .dialog-foot {
   flex-wrap: wrap;
 }
+/* « Me le rappeler » (#699) : à 375 px, le champ de l’heure poussait « Programmer » hors de
+   l’écran. Le champ prend toute la largeur, le bouton passe dessous. */
+html.mobile .remind-custom {
+  flex-wrap: wrap;
+}
+html.mobile .remind-custom .field {
+  flex-basis: 100%;
+  min-width: 0;
+}
 /* À propos d’Alpaga : plein écran lui aussi, contenu centré. */
 html.mobile .dialog.about {
   width: 100%;
