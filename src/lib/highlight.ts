@@ -106,8 +106,12 @@ function drain() {
     draining = false;
     return;
   }
-  next();
-  setTimeout(drain, 0);
+  // Une erreur dans un bloc n'arrête pas la file : les suivants sont colorés quand même.
+  try {
+    next();
+  } finally {
+    setTimeout(drain, 0);
+  }
 }
 
 /**

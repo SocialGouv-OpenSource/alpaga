@@ -93,4 +93,20 @@ describe("coloration du code (#969)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("une erreur dans un bloc n'arrête pas la file", () => {
+    vi.useFakeTimers();
+    try {
+      const done: string[] = [];
+      highlightLater("const a = 1;", "js", () => {
+        throw new Error("le bloc a disparu");
+      });
+      highlightLater("const b = 1;", "js", () => done.push("b"));
+      expect(() => vi.advanceTimersToNextTimer()).toThrow("le bloc a disparu");
+      vi.runAllTimers();
+      expect(done).toEqual(["b"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
