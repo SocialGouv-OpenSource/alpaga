@@ -175,6 +175,13 @@ const AUTOSTART_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-ouverture-session");
 
 /**
+ * `?son-disparu` dans l'adresse (essais) : le fichier d'un son choisi disparaît de l'ordinateur
+ * après sa première lecture. Comme le moteur, la démo l'oublie à la lecture suivante et à la
+ * réouverture des réglages, et revient au son d'Alpaga (#1027).
+ */
+const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(location.search).has("son-disparu");
+
+/**
  * `?marque-non-lu` dans l'adresse (essais, maquettes) : la conversation avec Karim Benali est
  * marquée non lue à la main, sans message à lire, pour voir son point (#491).
  */
@@ -693,6 +700,8 @@ export function createDemoBackend(): Backend {
   };
   /** Son choisi pour les bannières (#993), en mémoire. */
   let customSound: ArrayBuffer | null = null;
+  /** `?son-disparu` : le fichier du son choisi a disparu, après sa première lecture (#1027). */
+  let soundGone = false;
   /** Mots-clés de notification du compte de démo (#785). */
   let keywords = ["astreinte", "séminaire"];
   const sortedKeywords = () => [...keywords].sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
@@ -1520,7 +1529,14 @@ export function createDemoBackend(): Backend {
       c.ignoreRoomMention = ignored;
       later(emitRooms);
     },
-    notificationPrefs: async () => ({ ...notificationPrefs }),
+    notificationPrefs: async () => {
+      // Comme `prefs_view` du moteur : un son choisi disparu est oublié.
+      if (soundGone && customSound) {
+        customSound = null;
+        notificationPrefs = { ...notificationPrefs, customSound: null };
+      }
+      return { ...notificationPrefs };
+    },
     // La démo n’a pas de serveur : aucun abonnement push.
     pushers: async () => [],
     doNotDisturb: async () => (quiet && (quiet.until === null || quiet.until > Date.now()) ? quiet : null),
@@ -1534,11 +1550,19 @@ export function createDemoBackend(): Backend {
       notificationPrefs = { ...prefs, volume, customSound: notificationPrefs.customSound, ownSound: true };
     },
     notificationSound: async () => {
-      if (!customSound) throw new Error("aucun son choisi");
+      // Les mêmes messages que le moteur (`custom_sound`, notifications.rs).
+      if (!customSound) throw new Error("Aucun son choisi\u00a0: les notifications jouent le son d’Alpaga.");
+      if (soundGone) {
+        customSound = null;
+        notificationPrefs = { ...notificationPrefs, customSound: null };
+        throw new Error("Le son choisi n’est plus là\u00a0: les notifications joueront le son d’Alpaga.");
+      }
+      soundGone = SOUND_GONE;
       return customSound.slice(0);
     },
     setNotificationSound: async (bytes, sound) => {
       customSound = bytes.slice(0);
+      soundGone = false;
       // Le nom arrive nettoyé par la page (`soundName`), comme le moteur le garde.
       notificationPrefs = { ...notificationPrefs, customSound: { ...sound } };
       return { ...notificationPrefs };
