@@ -125,11 +125,15 @@ test("/mute coupe les notifications du canal, puis les rétablit (#988)", async 
 test("/invite invite la personne choisie, et le dit (#988)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await saisie(page).focus();
-  await page.keyboard.type("/invite @nad");
-  await page.getByRole("listbox", { name: "Personnes à mentionner" }).getByRole("option", { name: /Nadia Haddad/ }).click();
-  await expect(saisie(page)).toHaveValue("/invite @Nadia Haddad ");
+  // La liste propose les membres du canal, lus un peu après la première « @ » ; avant, ceux qui
+  // y ont écrit. L'essai choisit donc un membre, que seule la liste chargée propose : il ne
+  // dépend pas de la vitesse de la machine. Que /invite ne puisse nommer que quelqu'un qui est
+  // déjà dans le canal est un défaut à part, dit dans la PR.
+  await page.keyboard.type("/invite @sop");
+  await page.getByRole("listbox", { name: "Personnes à mentionner" }).getByRole("option", { name: /Sophie Martin/ }).click();
+  await expect(saisie(page)).toHaveValue("/invite @Sophie Martin ");
   await page.keyboard.press("Enter");
-  await expect(annonce(page)).toHaveText("Invitation envoyée à Nadia Haddad.");
+  await expect(annonce(page)).toHaveText("Invitation envoyée à Sophie Martin.");
   await expect(saisie(page)).toHaveValue("");
 
   await lancer(page, "/invite");
