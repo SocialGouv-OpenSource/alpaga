@@ -1,0 +1,79 @@
+// Onglets « Fils » et « Mentions » du téléphone (#985), en mode démo : ce que
+// parcours.spec.ts ne joue pas. Dans « Fils », les fils qui ont de nouvelles réponses, et
+// leur lecture ; dans « Mentions », les filtres, et un message trouvé dans un fil.
+import type { Page } from "@playwright/test";
+import { expect, ouvrirDemo, test } from "../outils";
+
+const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
+const fil = (page: Page) => page.getByRole("complementary", { name: "Fil de discussion" });
+
+test("onglet Fils : les fils aux nouvelles réponses en tête, marqués « Nouveau » ; ouvrir un fil le marque lu, et la pastille baisse (#985)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const onglet = onglets(page).getByRole("button", { name: /^Fils/ });
+  await expect(onglet).toHaveAccessibleName("Fils, 2 fils non lus");
+  await onglet.tap();
+  const fils = page.getByRole("region", { name: "Fils de discussion" });
+  const cartes = fils.getByRole("listitem");
+  // Trois fils où l'on a participé ; les deux qui ont de nouvelles réponses passent devant.
+  await expect(cartes).toHaveCount(3);
+  await expect(cartes.nth(0)).toContainText("Nouveau");
+  await expect(cartes.nth(1)).toContainText("Nouveau");
+  await expect(cartes.nth(2)).not.toContainText("Nouveau");
+  await expect(cartes.nth(2)).toContainText("#front-end");
+
+  const produit = fils.getByRole("button", { name: /^#équipe-produit/ });
+  await expect(produit).toContainText("3 réponses");
+  await produit.tap();
+  await expect(fil(page)).toContainText("tu peux relire la maquette avant jeudi ?");
+  // Lu : il n'en reste qu'un de nouveau, et la pastille de l'onglet le dit.
+  await expect(onglet).toHaveAccessibleName("Fils, 1 fil non lu");
+
+  // Le fil s'est ouvert sur son canal : deux retours du système ramènent à l'onglet.
+  await page.goBack();
+  await expect(fil(page)).toBeHidden();
+  await expect(page.getByRole("region", { name: "#équipe-produit", exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("region", { name: "#équipe-produit", exact: true })).toBeHidden();
+  await expect(fils.getByRole("heading", { level: 1, name: "Fils de discussion" })).toBeVisible();
+  await expect(produit).not.toContainText("Nouveau");
+  await expect(fils.locator(".m-card.fresh")).toHaveCount(1);
+  await expect(fils.locator(".m-card.fresh")).toContainText("#atlas-dev");
+});
+
+test("onglet Mentions : filtrées par auteur ; une mention dans un fil ouvre son canal et ce fil, et les filtres attendent au retour (#985)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: /^Mentions/ }).tap();
+  const mentions = page.getByRole("complementary", { name: "Mentions" });
+  const trouves = mentions.getByRole("list", { name: "Messages trouvés" }).getByRole("listitem");
+  // « Mentions de moi » est allumé d'office : quatre messages citent le compte, ou tout le canal.
+  await expect(mentions.getByRole("button", { name: "Mentions de moi" })).toHaveAttribute("aria-pressed", "true");
+  await expect(trouves).toHaveCount(4);
+
+  const auteur = mentions.getByRole("combobox", { name: "Messages de" });
+  await auteur.selectOption("Karim Benali");
+  await expect(trouves).toHaveCount(2);
+  await expect(trouves.nth(0)).toContainText("incident clos, post-mortem demain 10 h.");
+  await expect(trouves.nth(0)).toContainText("dans un fil");
+  await expect(trouves.nth(1)).toContainText("tu nous fais le point");
+
+  await trouves.nth(0).getByRole("button").tap();
+  const canal = page.getByRole("region", { name: "#incidents-prod", exact: true });
+  await expect(fil(page)).toContainText("incident clos, post-mortem demain 10 h.");
+  await expect(fil(page)).toContainText("dans #incidents-prod");
+  await expect(canal).toHaveAttribute("inert", "");
+
+  await page.goBack();
+  await expect(fil(page)).toBeHidden();
+  await page.goBack();
+  await expect(canal).toBeHidden();
+  // L'onglet est resté tel qu'on l'a quitté.
+  await expect(mentions.getByRole("heading", { level: 1, name: "Mentions" })).toBeVisible();
+  await expect(auteur).toHaveValue(/.+/);
+  await expect(trouves).toHaveCount(2);
+});
