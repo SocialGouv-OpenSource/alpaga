@@ -151,17 +151,17 @@ const NOTIFY_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-notifications");
 
 /**
- * `?marque-non-lu` dans l'adresse (essais, maquettes) : la conversation avec Karim Benali est
- * marquée non lue à la main, sans message à lire, pour voir son point (#491).
- */
-const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
-
-/**
  * `?refus-signalement` dans l'adresse (essais, maquettes) : Tchap refuse le premier
  * signalement, pour voir l'erreur de la fenêtre « Signaler le message » ; le suivant passe (#891).
  */
 const REPORT_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-signalement");
+
+/**
+ * `?marque-non-lu` dans l'adresse (essais, maquettes) : la conversation avec Karim Benali est
+ * marquée non lue à la main, sans message à lire, pour voir son point (#491).
+ */
+const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
 
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
