@@ -686,3 +686,12 @@
 .msg.editing .readers {
   --ring: var(--selected);
 }
+
+/* Conversation centrée (#1007), comme « Affichage du canal » dans Mattermost : les messages
+   et la zone de saisie dans une colonne de 800 px au plus, au milieu. Sur un grand écran,
+   les lignes restent courtes, autour de 90 caractères (WCAG 1.4.8). */
+.main.centered :is(.scroller-inner, .composer-wrap) {
+  width: 100%;
+  max-width: 800px;
+  margin-inline: auto;
+}

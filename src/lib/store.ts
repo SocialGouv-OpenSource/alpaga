@@ -401,6 +401,11 @@ export interface State {
    * l'heure dans la marge à la place de l'avatar. Bureau seulement.
    */
   compact: boolean;
+  /**
+   * « Largeur de la conversation » (#1007), comme « Affichage du canal » dans Mattermost :
+   * pleine largeur, ou une colonne centrée aux lignes plus courtes. Bureau seulement.
+   */
+  centered: boolean;
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
   sectionSort: Record<string, SectionSort>;
   /**
@@ -450,6 +455,7 @@ const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
 const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const COMPACT_KEY = "alpaga.densiteCompacte";
+const CENTERED_KEY = "alpaga.conversationCentree";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
 
@@ -636,6 +642,7 @@ let state: State = {
   // Activé par défaut depuis #766 ; un choix « non » déjà enregistré est gardé.
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
+  centered: !IS_MOBILE && load<boolean>(CENTERED_KEY, false) === true,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadHeld: {},
   sendTyping: load<boolean>(SEND_TYPING_KEY, true) !== false,
@@ -875,6 +882,12 @@ export function setSectionSort(sectionId: string, sort: SectionSort) {
 export function setCompact(compact: boolean) {
   setState({ compact });
   persist(COMPACT_KEY, compact);
+}
+
+/** « Largeur de la conversation » (#1007) : centrée ou pleine largeur, sur cet ordinateur. */
+export function setCentered(centered: boolean) {
+  setState({ centered });
+  persist(CENTERED_KEY, centered);
 }
 
 /** « Aperçus de liens » (#16) ; coupés, les aperçus proposés disparaissent. */
