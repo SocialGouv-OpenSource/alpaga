@@ -15,6 +15,7 @@ mod capture;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
+mod iterion;
 #[cfg(desktop)]
 mod logs;
 mod matrix;
@@ -1036,6 +1037,8 @@ pub fn run() {
             updates::update_check,
             updates::update_install,
             updates::update_mode,
+            iterion::iterion_state,
+            iterion::iterion_install,
             autostart::autostart_enabled,
             autostart::set_autostart,
             matrix::threads::threads_participated,

@@ -1,9 +1,9 @@
 # Chemins sensibles d'Alpaga (#820).
 #
 # Une version qui touche l'un d'eux change la connexion, la session, le chiffrement, les
-# données gardées sur l'appareil ou la mise à jour automatique. `outils/chemins-sensibles.sh`
-# lit cette liste et dit ce qui a changé depuis le dernier tag ; le workflow « Chemins
-# sensibles » l'écrit dans la PR de version.
+# données gardées sur l'appareil, la mise à jour automatique ou le programme qu'Alpaga
+# télécharge et lance. `outils/chemins-sensibles.sh` lit cette liste et dit ce qui a changé
+# depuis le dernier tag ; le workflow « Chemins sensibles » l'écrit dans la PR de version.
 #
 # Une ligne par règle, sous le titre de sa famille, entre crochets. Cinq formes :
 #
@@ -78,3 +78,9 @@ outils/preparer-mise-a-jour.sh
 outils/assembler-latest-json.sh
 .github/workflows/version.yml
 .github/workflows/build.yml ~ sign|secrets\.|latest\.json|gh release|prerelease|notar
+
+[Moteur d'IA téléchargé]
+src-tauri/src/iterion.rs
+src-tauri/src/iterion/pin.rs
+src-tauri/src/logs.rs fn create_private_dir
+outils/epingler-iterion.sh
