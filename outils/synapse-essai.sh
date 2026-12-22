@@ -1,12 +1,13 @@
 #!/bin/bash
-# Synapse jetable pour l'essai de bout en bout (#489) : un vrai serveur Matrix, quatre comptes
+# Synapse jetable pour l'essai de bout en bout (#489) : un vrai serveur Matrix, cinq comptes
 # créés à chaque lancement, la synchronisation simplifiée (MSC4186) que l'app utilise.
 #
 # Usage : outils/synapse-essai.sh demarrer <fichier d'environnement>
 #         outils/synapse-essai.sh arreter
 # Le fichier d'environnement (sourçable) donne : ALPAGA_ESSAI_SERVEUR, ALPAGA_ESSAI_UTILISATEUR_A
-# à _D (alice et bob ; carole et david pour la clé de récupération et la vérification entre
-# sessions, #845), ALPAGA_ESSAI_MOT_DE_PASSE. Les comptes n'existent que le temps du
+# à _E (alice et bob ; carole et david pour la clé de récupération et la vérification entre
+# sessions, #845 ; emile pour le profil qu'une version laisse à la suivante, #910),
+# ALPAGA_ESSAI_MOT_DE_PASSE. Les comptes n'existent que le temps du
 # lancement ; le serveur ne parle qu'à localhost et n'envoie rien dehors (pas de statistiques,
 # pas de fédération).
 # Prérequis : docker. Sur un runner de GitHub, rien d'autre.
@@ -62,7 +63,7 @@ done
 curl -fsS "$SERVEUR/_matrix/client/versions" >/dev/null || { docker logs "$NOM" | tail -30; echo "Synapse ne démarre pas" >&2; exit 1; }
 
 MOT_DE_PASSE=$(openssl rand -hex 12)
-for u in alice bob carole david; do
+for u in alice bob carole david emile; do
   docker exec "$NOM" register_new_matrix_user -c /data/homeserver.yaml -u "$u" -p "$MOT_DE_PASSE" --no-admin "http://localhost:8008" >/dev/null
 done
 
@@ -81,6 +82,7 @@ export ALPAGA_ESSAI_UTILISATEUR_A=alice
 export ALPAGA_ESSAI_UTILISATEUR_B=bob
 export ALPAGA_ESSAI_UTILISATEUR_C=carole
 export ALPAGA_ESSAI_UTILISATEUR_D=david
+export ALPAGA_ESSAI_UTILISATEUR_E=emile
 export ALPAGA_ESSAI_MOT_DE_PASSE=$MOT_DE_PASSE
 ENV
-echo "Synapse prêt sur $SERVEUR : comptes alice, bob, carole et david, synchronisation simplifiée disponible"
+echo "Synapse prêt sur $SERVEUR : comptes alice, bob, carole, david et emile, synchronisation simplifiée disponible"
