@@ -511,7 +511,7 @@ function FileCard({
     if (!asked.current) return;
     if (playback.kind === "ready") player.current?.focus();
     else if (playback.kind === "failed") retryButton.current?.focus();
-    // Au téléphone, le premier bouton pour garder le fichier ; sans lui (iPhone, #469), la
+    // Au téléphone, le premier bouton pour garder le fichier ; sans lui (pas de partage), la
     // phrase qui le dit (#835).
     else if (playback.kind === "unsupported") (downloadButton.current ?? unsupportedNote.current)?.focus();
   }, [playback.kind]);

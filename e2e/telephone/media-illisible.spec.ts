@@ -1,6 +1,6 @@
 // Son illisible au téléphone (#835) : « Écouter » disparaît, et le focus ne tombe pas dans
-// le vide. Sous Android, il va au premier bouton pour garder le fichier ; sur iPhone, sans
-// partage avant #469, à la phrase qui dit quoi faire.
+// le vide : il va au premier bouton pour garder le fichier. Sous Android, « Enregistrer dans
+// Téléchargements » ; sur iPhone, « Partager » (#469).
 import type { Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
@@ -45,9 +45,9 @@ test("Android : le focus va à « Enregistrer dans Téléchargements »", async 
   await expect(canal.getByRole("button", { name: "Enregistrer inconnu.wav dans Téléchargements" })).toBeFocused();
 });
 
-test("iPhone : le focus va à la phrase qui dit quoi faire (#469)", async ({ page, depart, browserName }) => {
+test("iPhone : le focus va à « Partager » (#469)", async ({ page, depart, browserName }) => {
   test.skip(browserName !== "webkit", "iPhone");
   const canal = await envoyerSonIllisible(page, depart);
-  const phrase = canal.getByText("Format illisible sur ce téléphone : ouvrez le fichier depuis un ordinateur");
-  await expect(phrase).toBeFocused();
+  await expect(canal.getByText("Format illisible sur ce téléphone : enregistrez ou partagez le fichier")).toBeVisible();
+  await expect(canal.getByRole("button", { name: "Partager inconnu.wav" })).toBeFocused();
 });
