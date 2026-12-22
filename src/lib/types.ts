@@ -555,6 +555,12 @@ export interface AvailableUpdate {
   notes: string | null;
 }
 
+/**
+ * Comment cette installation reçoit ses nouvelles versions (#918) : seule (`auto`), à la main
+ * depuis le site pour le paquet `.deb` (`manual`), ou pas du tout en développement (`dev`).
+ */
+export type UpdateMode = "auto" | "manual" | "dev";
+
 /** Avancée du téléchargement d’une mise à jour, en octets. */
 export interface UpdateProgress {
   downloaded: number;
@@ -779,6 +785,8 @@ export interface Backend {
   updateInstall(): Promise<void>;
   /** Suit l’avancée du téléchargement de la mise à jour ; rend de quoi arrêter de la suivre. */
   onUpdateProgress(handler: (progress: UpdateProgress) => void): Promise<() => void>;
+  /** Cette installation se met-elle à jour seule (#918) ? Pas le paquet `.deb`, ni en développement. */
+  updateMode(): Promise<UpdateMode>;
   /**
    * Mots-clés de notification du compte (#785), par ordre alphabétique : des règles du compte,
    * les mêmes que dans Tchap. Ajouter et retirer rendent la liste à jour.

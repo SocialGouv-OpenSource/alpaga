@@ -64,7 +64,7 @@ L’app pour Android est en test. Depuis la 0.3.0, elle est jointe à chaque ver
 
 Rien ne s’installe sans votre clic. Dans « À propos d’Alpaga », le bouton « Rechercher une mise à jour » cherche tout de suite.
 
-**Avec le paquet `.deb` de Linux et sur Android**, Alpaga ne se met pas à jour tout seul. Téléchargez chaque nouvelle version sur le site, et refaites les étapes de l’installation. Sur Android, la nouvelle version s’installe par-dessus la précédente, et vous restez connecté.
+**Avec le paquet `.deb` de Linux et sur Android**, Alpaga ne se met pas à jour tout seul. Téléchargez chaque nouvelle version sur le site, et refaites les étapes de l’installation. Sous Linux, « À propos d’Alpaga » vous le rappelle, avec un bouton « Télécharger la dernière version » qui ouvre le site. Sur Android, la nouvelle version s’installe par-dessus la précédente, et vous restez connecté.
 
 **Sur iPhone**, TestFlight vous propose chaque nouvelle version.
 

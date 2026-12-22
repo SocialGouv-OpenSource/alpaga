@@ -187,6 +187,11 @@ const UNVERIFIED =
  * « Réessayer » va jusqu'à 100 %, puis attend, comme l'app qui redémarre.
  */
 const UPDATE_OFFERED = typeof location !== "undefined" && new URLSearchParams(location.search).has("mise-a-jour");
+/**
+ * `?paquet-deb` dans l'adresse (essais, maquettes) : la démo se dit installée par le paquet
+ * `.deb`, qui ne se met pas à jour seul, pour voir ce qu'en dit « À propos » (#918).
+ */
+const UPDATE_MANUAL = typeof location !== "undefined" && new URLSearchParams(location.search).has("paquet-deb");
 const DEMO_UPDATE = "9.9.0";
 
 const TEAMS: Team[] = [
@@ -1494,6 +1499,7 @@ export function createDemoBackend(): Backend {
         );
         if (failing) window.setTimeout(() => reject(new Error("le téléchargement a été interrompu.")), 2500);
       }),
+    updateMode: async () => (UPDATE_MANUAL ? "manual" : "auto"),
     onUpdateProgress: async (handler) => {
       updateProgress = handler;
       return () => {

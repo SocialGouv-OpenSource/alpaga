@@ -29,6 +29,7 @@ import {
   startupProbeDone,
   updateCheck,
   updateInstall,
+  updateMode,
 } from "./tauri";
 import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploads";
 import type {
@@ -67,6 +68,7 @@ import type {
   ThreadInfo,
   TimelineFocus,
   TimelineUpdate,
+  UpdateMode,
   VerificationUpdate,
 } from "./types";
 import { trimTimelines, visitedFirst } from "./timelines";
@@ -426,6 +428,8 @@ export interface State {
   update: UpdateStatus;
   /** Version dont l’avis a été fermé (« Plus tard ») : il revient au prochain lancement. */
   updateDismissed: string | null;
+  /** Cette installation se met-elle à jour seule (#918) ? « À propos » le dit quand ce n’est pas le cas. */
+  updateMode: UpdateMode;
 }
 
 /** Où en est la mise à jour de l’app de bureau (#10). */
@@ -648,6 +652,7 @@ let state: State = {
   threadsRead: {},
   update: { kind: "idle" },
   updateDismissed: null,
+  updateMode: "auto",
 };
 
 const listeners = new Set<() => void>();
@@ -903,14 +908,28 @@ let updateTimer: number | undefined;
  * Comme l’ouverture de session (#895) : la mise à jour est celle de l’ordinateur. La démo lancée
  * dans l’app cherche donc la vraie ; dans un navigateur, la démo en simule une (#913).
  */
-const updater = (): Pick<Backend, "updateCheck" | "updateInstall" | "onUpdateProgress"> =>
-  isTauri() && backend.mode === "demo" ? { updateCheck, updateInstall, onUpdateProgress } : backend;
+const updater = (): Pick<Backend, "updateCheck" | "updateInstall" | "onUpdateProgress" | "updateMode"> =>
+  isTauri() && backend.mode === "demo" ? { updateCheck, updateInstall, onUpdateProgress, updateMode } : backend;
 
 /** Bureau seulement (App.tsx). Dans un navigateur, la démo ne propose rien, sauf avec `?mise-a-jour`. */
 export function startUpdateChecks() {
   if (updateTimer !== undefined) return;
+  void loadUpdateMode();
   void checkForUpdate();
   updateTimer = window.setInterval(() => void checkForUpdate(), UPDATE_INTERVAL);
+}
+
+/**
+ * Le paquet `.deb` et une compilation de développement ne cherchent rien (#918) : le moteur
+ * répond alors « rien trouvé » à chaque recherche, et « À propos » ne doit pas en conclure
+ * qu’Alpaga est à jour. Sans réponse du moteur, l’app reste dite « à jour seule ».
+ */
+export async function loadUpdateMode() {
+  try {
+    setState({ updateMode: await updater().updateMode() });
+  } catch {
+    // Le bouton « Rechercher une mise à jour » reste, comme avant.
+  }
 }
 
 /**

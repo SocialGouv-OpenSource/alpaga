@@ -14,10 +14,11 @@
 //! publique de `tauri.conf.json` (`plugins.updater.pubkey`). Le greffon ne
 //! propose qu'une version plus récente que celle qui tourne.
 //!
-//! Mac, Windows et AppImage Linux. Le paquet `.deb` se met à jour par le
-//! système, et le téléphone par TestFlight et l'APK. Une compilation de
-//! développement ne cherche rien : elle remplacerait l'app par une version
-//! publiée.
+//! Mac, Windows et AppImage Linux. Le paquet `.deb` ne se met pas à jour
+//! seul : chaque version se télécharge sur le site, et « À propos d'Alpaga » le
+//! dit (`update_mode`, #918). Le téléphone passe par TestFlight et l'APK. Une
+//! compilation de développement ne cherche rien : elle remplacerait l'app par
+//! une version publiée.
 
 // Téléphone : seules les deux commandes servent, et répondent qu'il n'y a rien.
 #![cfg_attr(mobile, allow(dead_code))]
@@ -44,6 +45,43 @@ pub struct Available {
 struct Progress {
     downloaded: u64,
     total: Option<u64>,
+}
+
+/// Comment cette installation reçoit ses nouvelles versions (#918).
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    /// Alpaga cherche, propose et installe.
+    Auto,
+    /// Rien n'est cherché : chaque version se télécharge et s'installe à la
+    /// main. Le paquet `.deb` sous Linux.
+    Manual,
+    /// Compilation de développement : rien n'est cherché.
+    Dev,
+}
+
+/// `dev` : compilation de développement. `appimage` : lancé depuis une
+/// AppImage, seule forme qui se remplace elle-même sous Linux.
+fn mode_of(dev: bool, linux: bool, appimage: bool) -> Mode {
+    if dev {
+        Mode::Dev
+    } else if linux && !appimage {
+        Mode::Manual
+    } else {
+        Mode::Auto
+    }
+}
+
+/// Dit à l'interface si cette installation se met à jour seule. Sans cela,
+/// « Rechercher une mise à jour » répondait « Alpaga est à jour » à qui a
+/// installé le paquet `.deb`, même avec une version plus récente publiée.
+#[tauri::command]
+pub fn update_mode() -> Mode {
+    #[cfg(desktop)]
+    let mode = desktop::mode();
+    #[cfg(mobile)]
+    let mode = Mode::Manual;
+    mode
 }
 
 /// Cherche une version plus récente. Rien sur le téléphone, ni dans une
@@ -91,7 +129,7 @@ mod desktop {
     use tauri_plugin_updater::{Update, UpdaterExt};
     use url::Url;
 
-    use super::{Available, Progress, STABLE};
+    use super::{Available, Mode, Progress, STABLE, mode_of};
 
     /// Délai pour lire `latest.json`.
     const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -103,16 +141,14 @@ mod desktop {
     #[derive(Default)]
     pub struct Pending(Mutex<Option<Update>>);
 
+    pub fn mode() -> Mode {
+        mode_of(cfg!(debug_assertions), cfg!(target_os = "linux"), std::env::var_os("APPIMAGE").is_some())
+    }
+
     /// Faux dans une compilation de développement, et sous Linux hors d'une
-    /// AppImage : le paquet `.deb` se met à jour par le système.
+    /// AppImage : le paquet `.deb` ne se remplace pas lui-même.
     fn supported() -> bool {
-        if cfg!(debug_assertions) {
-            return false;
-        }
-        if cfg!(target_os = "linux") {
-            return std::env::var_os("APPIMAGE").is_some();
-        }
-        true
+        mode() == Mode::Auto
     }
 
     pub async fn check(app: &AppHandle) -> Result<Option<Available>> {
@@ -412,6 +448,23 @@ mod tests {
         assert_eq!(left, ["Alpaga-0.4.9-updater-fichier", "Alpaga-cache", "Autre-1.0.0-updater-x"]);
         assert_eq!(remove_leftovers(&dir.join("absent"), "Alpaga"), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn seule_une_app_publiee_hors_du_paquet_deb_se_met_a_jour_seule() {
+        // Mac et Windows.
+        assert_eq!(mode_of(false, false, false), Mode::Auto);
+        // Linux : l'AppImage se remplace elle-même, pas le paquet `.deb`.
+        assert_eq!(mode_of(false, true, true), Mode::Auto);
+        assert_eq!(mode_of(false, true, false), Mode::Manual);
+        // Une compilation de développement ne cherche rien, où qu'elle tourne.
+        for (linux, appimage) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(mode_of(true, linux, appimage), Mode::Dev);
+        }
+        assert_eq!(
+            serde_json::to_value([Mode::Auto, Mode::Manual, Mode::Dev]).unwrap(),
+            serde_json::json!(["auto", "manual", "dev"])
+        );
     }
 
     #[test]

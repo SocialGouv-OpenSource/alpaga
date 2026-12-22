@@ -977,6 +977,7 @@ pub fn run() {
             navigation::open_link,
             updates::update_check,
             updates::update_install,
+            updates::update_mode,
             autostart::autostart_enabled,
             autostart::set_autostart,
             matrix::threads::threads_participated,

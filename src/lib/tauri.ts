@@ -31,6 +31,7 @@ import type {
   SyncResuming,
   TimelineUpdate,
   TypingUpdate,
+  UpdateMode,
   UpdateProgress,
   UploadProgress,
   VerificationUpdate,
@@ -47,6 +48,8 @@ export const startupProbeDone = (channels: number, messages: number) =>
 export const updateCheck = () => invoke<AvailableUpdate | null>("update_check");
 /** Mac et Linux : Alpaga redémarre et la promesse ne se résout jamais. Windows : l’installateur le ferme. */
 export const updateInstall = () => invoke<void>("update_install");
+/** Cette installation se met-elle à jour seule (#918) ? Pas le paquet `.deb`, ni en développement. */
+export const updateMode = () => invoke<UpdateMode>("update_mode");
 // Ouvrir Alpaga à l’ouverture de session (#778) : ce que le système a enregistré. Dans le
 // contrat `Backend` (#895), et gardé ici pour la démo lancée dans l’app (voir `store.ts`).
 export const autostartEnabled = () => invoke<boolean>("autostart_enabled");
@@ -167,6 +170,7 @@ export function createTauriBackend(): Backend {
     updateCheck,
     updateInstall,
     onUpdateProgress,
+    updateMode,
     notifyKeywords: () => invoke<string[]>("notify_keywords"),
     addNotifyKeyword: (keyword) => invoke<string[]>("add_notify_keyword", { keyword }),
     removeNotifyKeyword: (keyword) => invoke<string[]>("remove_notify_keyword", { keyword }),
