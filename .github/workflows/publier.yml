@@ -1,0 +1,66 @@
+# Publier une version sans PR de version (#860, voie courte) : à la demande, sur main (onglet
+# Actions, « Run workflow », ou `gh workflow run publier.yml -f saut=correctif`).
+# 1. Le commit de main doit avoir passé la file de fusion : « npm run verifier » vert sur lui.
+# 2. outils/preparer-version.sh --tag : le numéro suivant (du plus grand du dernier tag et de
+#    main), le build de l'iPhone + 1 et la section du CHANGELOG (lignes « Pour les agents » des
+#    PR fusionnées depuis le dernier tag), dans un commit posé seul sous le tag vX.Y.Z, hors de
+#    toute branche. Puis build.yml sur ce tag, qui publie.
+# 3. Ensuite, à la main : outils/preparer-version.sh --rattraper ouvre la PR qui remet main au
+#    numéro. Elle ne publie rien et ne bloque rien.
+# Un tag posé avec le jeton du workflow ne lance aucun workflow : d'où le lancement explicite de
+# build.yml, comme dans version.yml.
+name: Publier
+
+on:
+  workflow_dispatch:
+    inputs:
+      saut:
+        description: Numéro suivant
+        type: choice
+        options: [correctif, mineure, majeure]
+        default: correctif
+
+permissions: {}
+
+concurrency:
+  group: version
+  cancel-in-progress: false
+
+jobs:
+  publier:
+    name: Poser le tag de la version et lancer le build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # pousser le tag (le commit de version, hors de toute branche)
+      actions: write # lancer build.yml sur ce tag
+      pull-requests: read # les lignes « Pour les agents » des PR
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPOT: ${{ github.repository }}
+      SAUT: ${{ inputs.saut }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # La file de fusion a essayé cet arbre : « npm run verifier » vert sur le commit de main.
+      - name: Le commit de main a passé la file
+        run: |
+          etat=$(gh api "repos/$DEPOT/commits/$GITHUB_SHA/check-runs?check_name=npm%20run%20verifier" \
+            --jq '[.check_runs[] | .conclusion] | if index("success") then "success" else (.[0] // "absent") end')
+          if [ "$etat" != success ]; then
+            echo "::error::« npm run verifier » n'est pas vert sur $GITHUB_SHA ($etat) : attendre la fin de la vérification de main."
+            exit 1
+          fi
+          echo "« npm run verifier » vert sur $GITHUB_SHA."
+
+      - name: Tag de la version et build
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # git push du tag avec le jeton de ce job, sans le garder dans la copie du dépôt.
+          gh auth setup-git
+          outils/preparer-version.sh "$SAUT" --tag | tee -a "$GITHUB_STEP_SUMMARY"
