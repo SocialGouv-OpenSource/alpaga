@@ -529,12 +529,12 @@ impl Alerts {
         let dir = self.settings_dir()?;
         let mut saved = self.saved.lock().unwrap();
         if saved.custom_sound.is_none() {
-            anyhow::bail!("aucun son choisi");
+            anyhow::bail!("Aucun son choisi\u{a0}: les notifications jouent le son d’Alpaga.");
         }
         if forget_missing_sound(&mut saved, Some(dir)) {
             drop(saved);
             self.save();
-            anyhow::bail!("Le son choisi n’est plus là\u{a0}: Alpaga joue le sien.");
+            anyhow::bail!("Le son choisi n’est plus là\u{a0}: les notifications joueront le son d’Alpaga.");
         }
         sound::read(dir).map_err(|e| hidden_path(e, "Le son choisi ne se lit pas."))
     }
@@ -938,7 +938,7 @@ impl Alerts {
 
     /// Linux (#993) : demande à la page de jouer le son réglé, sauf si le bureau
     /// a supprimé la bannière : fermée dans les [`sound::DROPPED_WITHIN`] qui
-    /// suivent, ou bannières coupées par « Ne pas déranger » de GNOME. La page le
+    /// suivent, ou bannières coupées par un réglage du bureau (GNOME, Cinnamon). La page le
     /// joue même fenêtre fermée : elle reste chargée tant qu'Alpaga est ouvert.
     #[cfg(target_os = "linux")]
     fn play_sound_unless_dropped(&self, closed: std::sync::Arc<AtomicBool>) {
@@ -950,8 +950,8 @@ impl Alerts {
                 tracing::debug!("bannière fermée aussitôt par le bureau : pas de son");
                 return;
             }
-            if sound::gnome_banners_off() {
-                tracing::debug!("bannières coupées dans GNOME : pas de son");
+            if sound::desktop_silences_banners() {
+                tracing::debug!("bannières coupées par le bureau : pas de son");
                 return;
             }
             if let Err(e) = app.emit("notification-sound", cue) {

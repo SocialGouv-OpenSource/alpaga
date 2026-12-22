@@ -575,6 +575,16 @@ export interface OutgoingFile {
 /** Issue d’un envoi : parti, ou retenu, sans rien envoyer, parce que le moteur n’a pas pu le nettoyer de sa position (#450). */
 export type SendOutcome = "sent" | "uncleaned";
 
+/** Une version d’un message (#965) : son texte d’origine, ou celui d’une modification. */
+export interface MessageVersion {
+  eventId: string;
+  ts: number;
+  /** Absent si cette version n’a pas pu être déchiffrée. */
+  body: string | null;
+  /** Le message tel qu’il a été envoyé, avant toute modification. */
+  original: boolean;
+}
+
 /** Version plus récente de l’app de bureau, trouvée par le moteur (#10). */
 export interface AvailableUpdate {
   version: string;
@@ -684,6 +694,8 @@ export interface Backend {
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
   /** Ouvre le canal sur un message (#614) : une timeline centrée, sans les nouveaux messages. */
   timelineFocus(roomId: string, eventId: string): Promise<void>;
+  /** Aller à une date (#968) : le premier événement du salon à partir de `ts` (ms). */
+  eventAt(roomId: string, ts: number): Promise<string>;
   /** Canal ouvert sur un message : la suite, vers le dernier ; vrai quand elle est entière. */
   timelinePaginateForward(roomId: string): Promise<boolean>;
   /** `body` est du Markdown ; avec des mentions, il porte leurs liens et `mentions` le texte brut. */
@@ -715,6 +727,8 @@ export interface Backend {
   forwardMessage(roomId: string, threadRoot: string | null, eventId: string, toRoomId: string): Promise<void>;
   /** Signale un message à la modération du serveur (#784) ; `reason` : le motif, vide s’il n’y en a pas. */
   reportMessage(roomId: string, eventId: string, reason: string): Promise<void>;
+  /** Les versions d’un message modifié (#965), de la plus récente à celle d’origine. Lues sur le serveur. */
+  messageVersions(roomId: string, eventId: string): Promise<MessageVersion[]>;
   /** Vote à un sondage (#627), ou change son vote : `answers` remplace le vote précédent. */
   pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
   /** Crée un sondage dans le canal (#637), au format de Tchap. */

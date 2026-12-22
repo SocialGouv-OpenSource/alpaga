@@ -24,7 +24,9 @@ import {
   askReminder,
   askForward,
   askReport,
+  askVersions,
   canReport,
+  canSeeVersions,
   canForward,
   canDelete,
   canEdit,
@@ -33,6 +35,7 @@ import {
   copyMessageText,
   goToMessage,
   markUnreadFrom,
+  openModal,
   savedKey,
   setPinned,
   setState,
@@ -56,6 +59,7 @@ import {
   IconArrowDown,
   IconBookmark,
   IconClock,
+  IconHistory,
   IconCopy,
   IconFile,
   IconForward,
@@ -351,6 +355,24 @@ function Readers({ m }: { m: Message }) {
 const MSG_MENU_WIDTH = 220;
 
 /** Bouton « ⋯ » de la barre d’actions et son menu : modifier, copier le texte ou le lien, supprimer. */
+/**
+ * « (modifié) » ouvre l’historique des modifications (#965), comme dans Element. Tant que la
+ * modification n’est pas partie, il n’y a rien à relire : un simple texte.
+ */
+function EditedMark({ roomId, m }: { roomId: string; m: Message }) {
+  if (!canSeeVersions(m)) return <span className="msg-time">(modifié)</span>;
+  return (
+    <button
+      type="button"
+      className="msg-time msg-edited"
+      title="Voir l’historique des modifications"
+      onClick={() => askVersions(roomId, m)}
+    >
+      (modifié)
+    </button>
+  );
+}
+
 function MessageMenu({
   m,
   roomId,
@@ -456,6 +478,12 @@ function MessageMenu({
             <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askReminder(roomId, threadRoot, m))}>
               <IconClock />
               Me le rappeler…
+            </button>
+          )}
+          {canSeeVersions(m) && (
+            <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askVersions(roomId, m))}>
+              <IconHistory />
+              Historique des modifications
             </button>
           )}
           {unreadable && (
@@ -630,7 +658,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
               {m.senderName}
             </button>
             {!compact && <MessageTime className="msg-time" ts={m.ts} />}
-            {m.edited && <span className="msg-time">(modifié)</span>}
+            {m.edited && <EditedMark roomId={roomId} m={m} />}
             {pinned && (
               <span className="msg-flag">
                 <IconPin size={12} />
@@ -778,6 +806,7 @@ function NewMessagesLine() {
 }
 
 export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread, newFrom }: ListProps) {
+  const jumps = !threadRoot && !IS_MOBILE;
   // Une liste par jour, après son séparateur (RGAA 9.3) : un lecteur d'écran annonce
   // le nombre de messages du jour, et passe de l'un à l'autre.
   return (
@@ -787,7 +816,15 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
         // messages, puis le jour suivant le pousse (#954).
         <div key={key} className="day-group">
           {day && (
-            <div className="day" role="separator">
+            // Dans un canal, au bureau, un clic sur le jour mène au choix d’une date (#968), comme
+            // dans Element. Il reste un séparateur (RGAA 9.3, #954) : à la souris seulement, comme
+            // les contrôles des messages non choisis (#133) ; au clavier, /date fait de même.
+            <div
+              className={`day${jumps ? " day-jump" : ""}`}
+              role="separator"
+              title={jumps ? "Aller à une date" : undefined}
+              onClick={jumps ? () => openModal("go-to-date", roomId) : undefined}
+            >
               <span>{formatDay(day.ts)}</span>
             </div>
           )}
