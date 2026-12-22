@@ -1,7 +1,7 @@
 // « Regrouper les non-lus en tête » (#649) : la section « Non lus » de la barre latérale.
 
 import { describe, expect, it } from "vitest";
-import { buildSections } from "../components/Navigation";
+import { buildSections, dropPlacement } from "../components/Navigation";
 import type { HeldPlace } from "./store";
 import type { Channel } from "./types";
 
@@ -120,5 +120,34 @@ describe("tri au choix par section (#743)", () => {
   it("chaque section a son menu de tri, sauf « Non lus » et les Invitations", () => {
     const sections = buildSections([...liste, channel("fav", { favourite: true })], TEAM, [], ORDER, [], null);
     expect(sections.filter((s) => s.sortable).map((s) => s.id)).toEqual(["fav", "channels", "dms"]);
+  });
+});
+
+describe("glisser un canal sur une section (#743)", () => {
+  const perso = [{ id: "perso", name: "Projets", spaceId: TEAM }];
+  const canal = channel("canal");
+  const direct = channel("direct", { kind: "dm", peer: "@a:exemple.fr" });
+  const range = channel("range", { section: "perso" });
+  const drop = (id: string, c: Channel, custom = false) => dropPlacement({ id, custom }, c, perso);
+
+  it("Favoris, Basse priorité et les sections personnelles prennent tout canal", () => {
+    expect(drop("fav", canal)).toBe("fav");
+    expect(drop("low", direct)).toBe("low");
+    expect(drop("perso", canal, true)).toBe("perso");
+  });
+
+  it("Canaux ne prend que les canaux, Messages directs que les conversations", () => {
+    expect(drop("channels", range)).toBe("none");
+    expect(drop("channels", direct)).toBeNull();
+    expect(drop("dms", channel("direct-range", { kind: "dm", favourite: true }))).toBe("none");
+    expect(drop("dms", canal)).toBeNull();
+  });
+
+  it("ni Invitations, ni Non lus, ni la section où il est déjà ; pas une invitation", () => {
+    expect(drop("invites", canal)).toBeNull();
+    expect(drop("unread", canal)).toBeNull();
+    expect(drop("channels", canal)).toBeNull();
+    expect(drop("perso", range, true)).toBeNull();
+    expect(drop("fav", channel("invite", { invited: true }))).toBeNull();
   });
 });
