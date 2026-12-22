@@ -168,7 +168,7 @@ fn allow_microphone_once(app: AppHandle) {
 fn microphone_done(app: AppHandle) {
     capture::microphone_done();
     #[cfg(target_os = "macos")]
-    capture::watch(&app);
+    capture::release(&app);
     #[cfg(not(target_os = "macos"))]
     let _ = app;
 }

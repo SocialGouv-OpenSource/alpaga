@@ -129,7 +129,7 @@ fn decide_for(kind: PermissionKind, now: Instant, granted: bool) -> PermissionRe
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::watch;
+pub use mac::{release, watch};
 
 /// Mac : l'état de capture du micro de la WKWebView, relevé et arrêté par le moteur.
 #[cfg(target_os = "macos")]
@@ -162,13 +162,14 @@ mod mac {
         })
     }
 
-    /// Relève la capture du micro de la fenêtre, et l'arrête hors d'un enregistrement.
-    fn check(app: &AppHandle) {
+    /// Relève la capture du micro de la fenêtre, et l'arrête hors d'un enregistrement ;
+    /// `force` : l'arrête sans la relever, à la fin d'un enregistrement.
+    fn check(app: &AppHandle, force: bool) {
         let Some(window) = app.get_webview_window("main") else {
             return;
         };
         // `with_webview` passe par le fil principal, comme tout appel à WebKit.
-        let _ = window.with_webview(|webview| {
+        let _ = window.with_webview(move |webview| {
             let wk = webview.inner().cast::<AnyObject>();
             if wk.is_null() || !can_stop_capture() {
                 return;
@@ -177,8 +178,11 @@ mod mac {
             // est un `WKMediaCaptureState` (NSInteger), présent d'après `can_stop_capture`.
             unsafe {
                 let state: isize = msg_send![wk, microphoneCaptureState];
-                if MICRO.lock().unwrap().must_stop(state != CAPTURE_NONE, Instant::now()) {
+                let stray = MICRO.lock().unwrap().must_stop(state != CAPTURE_NONE, Instant::now());
+                if stray && !force {
                     tracing::warn!("capture du micro hors d'un message vocal : arrêtée par le moteur");
+                }
+                if stray || force {
                     let done: Option<&Block<dyn Fn()>> = None;
                     let _: () = msg_send![wk, setMicrophoneCaptureState: CAPTURE_NONE, completionHandler: done];
                 }
@@ -186,10 +190,15 @@ mod mac {
         });
     }
 
+    /// Fin d'un enregistrement : la capture est arrêtée, qu'elle paraisse ouverte ou non.
+    pub fn release(app: &AppHandle) {
+        check(app, true);
+    }
+
     /// Relève aussitôt ; au premier appel, lance aussi le relevé régulier.
     pub fn watch(app: &AppHandle) {
         static STARTED: AtomicBool = AtomicBool::new(false);
-        check(app);
+        check(app, false);
         if STARTED.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -197,7 +206,7 @@ mod mac {
         tauri::async_runtime::spawn(async move {
             loop {
                 tokio::time::sleep(WATCH_EVERY).await;
-                check(&app);
+                check(&app, false);
             }
         });
     }
