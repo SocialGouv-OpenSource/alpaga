@@ -120,7 +120,13 @@ test("sélecteur d'emoji : catégories de 44 px de haut, toute la largeur partag
   // touche une fois arrivée.
   await expect(selecteur.getByRole("listbox", { name: "Emoji" })).toBeVisible();
   await immobile(page);
-  const categories = await boutons(selecteur);
+  const tous = await boutons(selecteur);
+  // Le bouton de la couleur de peau (#792), dans la recherche : 44 × 44 px, fond d'avant.
+  const teinte = tous.find((b) => b.nom.startsWith("Couleur de peau"));
+  expect(teinte?.h).toBe(44);
+  expect(teinte?.l).toBe(44);
+  expect(teinte?.fond).toBe("content-box");
+  const categories = tous.filter((b) => b !== teinte);
   expect(categories).toHaveLength(9);
   for (const c of categories) {
     expect(c.h, c.nom).toBe(44);
@@ -134,4 +140,9 @@ test("sélecteur d'emoji : catégories de 44 px de haut, toute la largeur partag
   await expect(selecteur.getByRole("group", { name: "Drapeaux" })).toBeInViewport();
   const recherche = selecteur.getByRole("combobox", { name: "Rechercher un emoji" });
   expect((await recherche.boundingBox())?.height).toBeGreaterThanOrEqual(32);
+  // Les six teintes : 44 px de haut et de large.
+  await selecteur.getByRole("button", { name: /^Couleur de peau/ }).tap();
+  const teintes = await boutons(selecteur.getByRole("group", { name: "Couleur de peau" }));
+  expect(teintes).toHaveLength(6);
+  for (const t of teintes) expect([t.l, t.h], t.nom).toEqual([44, 44]);
 });
