@@ -28,6 +28,7 @@ Pour un bug, partez de ce que la personne voit :
 | `model.rs` | Les données envoyées à la page (leur pendant TypeScript : `src/lib/types.ts`) |
 | `storage.rs` | La session dans le trousseau du système |
 | `notifications.rs`, `toast.rs`, `icons.rs` | Bannières, pastille de l’icône, icône de la barre des menus |
+| `sound.rs` | Ordinateur : le son choisi pour les bannières, gardé dans les réglages ; la page joue le son (`lib/notifySound.ts`), la bannière du système reste muette |
 | `updates.rs` | Mise à jour automatique de l’app de bureau |
 | `media.rs` | Protocole `alpaga-media://` : avatars et images servis à la page |
 | `logs.rs`, `journal_requetes.rs` | Journal du bureau dans un fichier ; une ligne par requête en erreur |
@@ -128,6 +129,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Envoi, zone de saisie | `messages_tests.rs`, `drafts_tests.rs` | `commands.test.ts`, `store.commands.test.ts`, `mentions.test.ts`, `drafts.test.ts` | `bureau/commandes.spec.ts`, `commun/brouillons.spec.ts`, `commun/emoji.spec.ts` |
 | Pièces jointes | `files_tests.rs`, et les essais de `antivirus.rs`, `photos.rs`, `videos.rs` | `attachments.test.ts`, `store-uploads.test.ts` | `commun/pieces-jointes.spec.ts`, `commun/fichiers-refuses.spec.ts` |
 | Notifications | `alerts_tests.rs`, `notify_tests.rs`, `room_mention_tests.rs` | | `bureau/notifications-canal.spec.ts` |
+| Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
 | Mise à jour automatique | les essais de `updates.rs` | `store.update.test.ts` (moteur simulé) | |

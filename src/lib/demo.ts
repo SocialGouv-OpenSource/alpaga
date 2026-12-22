@@ -658,7 +658,16 @@ export function createDemoBackend(): Backend {
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
   const drafts = demoDrafts();
-  let notificationPrefs: NotificationPrefs = { enabled: true, sound: true, preview: true, badge: "all" };
+  let notificationPrefs: NotificationPrefs = {
+    enabled: true,
+    sound: true,
+    preview: true,
+    badge: "all",
+    volume: 80,
+    customSound: null,
+  };
+  /** Son choisi pour les bannières (#993), en mémoire. */
+  let customSound: ArrayBuffer | null = null;
   /** Mots-clés de notification du compte de démo (#785). */
   let keywords = ["astreinte", "séminaire"];
   const sortedKeywords = () => [...keywords].sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
@@ -1449,7 +1458,23 @@ export function createDemoBackend(): Backend {
       return quiet;
     },
     setNotificationPrefs: async (prefs) => {
-      notificationPrefs = { ...prefs };
+      // Comme le moteur : le volume borné, et le son choisi ne change que par ses commandes.
+      const volume = Math.min(100, Math.max(0, Math.round(prefs.volume)));
+      notificationPrefs = { ...prefs, volume, customSound: notificationPrefs.customSound };
+    },
+    notificationSound: async () => {
+      if (!customSound) throw new Error("aucun son choisi");
+      return customSound.slice(0);
+    },
+    setNotificationSound: async (bytes, sound) => {
+      customSound = bytes.slice(0);
+      notificationPrefs = { ...notificationPrefs, customSound: { ...sound } };
+      return { ...notificationPrefs };
+    },
+    resetNotificationSound: async () => {
+      customSound = null;
+      notificationPrefs = { ...notificationPrefs, customSound: null };
+      return { ...notificationPrefs };
     },
     autostartEnabled: async () => autostart,
     setAutostart: async (enabled) => {

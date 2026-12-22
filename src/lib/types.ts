@@ -483,6 +483,25 @@ export interface NotificationPrefs {
   preview: boolean;
   /** Ce que compte la pastille de l'app (#358). */
   badge: "mentions" | "all";
+  /** Ordinateur (#993) : volume du son des bannières, de 0 à 100. */
+  volume: number;
+  /**
+   * Ordinateur (#993) : le son choisi pour les bannières ; null, le son d'Alpaga. Il ne
+   * change que par `setNotificationSound` et `resetNotificationSound`.
+   */
+  customSound: ChosenSound | null;
+}
+
+/** Un son choisi pour les bannières (#993) : son nom et son type. */
+export interface ChosenSound {
+  name: string;
+  type: string;
+}
+
+/** Ordinateur (#993) : le son d'une bannière à jouer ; `custom`, le type du son choisi. */
+export interface SoundCue {
+  volume: number;
+  custom: string | null;
 }
 
 export interface BackendEvents {
@@ -507,6 +526,8 @@ export interface BackendEvents {
   reminders(list: Reminder[]): void;
   /** Un rappel vient d’échoir : sa bannière est montrée ; un clic ouvrira son salon. */
   reminderDue(reminder: Reminder): void;
+  /** Ordinateur (#993) : une bannière vient d’être montrée, muette ; la page joue son son. */
+  notificationSound(cue: SoundCue): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
   /** Avancée de l’envoi d’un fichier joint. */
@@ -767,6 +788,12 @@ export interface Backend {
   /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */
   setDoNotDisturb(quiet: DoNotDisturb | null): Promise<DoNotDisturb | null>;
   setNotificationPrefs(prefs: NotificationPrefs): Promise<void>;
+  /** Ordinateur (#993) : les octets du son choisi pour les bannières. */
+  notificationSound(): Promise<ArrayBuffer>;
+  /** Retient ce son pour les bannières ; rend les réglages à jour. L’erreur dit pourquoi il est refusé. */
+  setNotificationSound(bytes: ArrayBuffer, sound: ChosenSound): Promise<NotificationPrefs>;
+  /** Revient au son d’Alpaga ; rend les réglages à jour. */
+  resetNotificationSound(): Promise<NotificationPrefs>;
   /** « Ouvrir Alpaga à l’ouverture de session » (#778), au bureau : ce que le système a enregistré. */
   autostartEnabled(): Promise<boolean>;
   /** Déclare Alpaga au système, ou l’en retire. Rejetée quand le système refuse. */
