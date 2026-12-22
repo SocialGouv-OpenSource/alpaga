@@ -20,6 +20,8 @@ mod media;
 mod model;
 mod navigation;
 mod notifications;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod open_files;
 #[cfg(target_os = "ios")]
 mod refresh;
 mod sections;
@@ -708,6 +710,9 @@ fn desactiver_dmabuf_webkit() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Avant d'ouvrir quoi que ce soit : la limite des fichiers ouverts (#858).
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let open_files = open_files::raise();
     #[cfg(target_os = "linux")]
     desactiver_dmabuf_webkit();
     // Origine des durées du démarrage, dans le journal (#703).
@@ -763,6 +768,8 @@ pub fn run() {
             let probing = essai_demarrage::marker().is_some();
             #[cfg(desktop)]
             logs::init(filter, if probing { None } else { app.path().app_log_dir().ok() });
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            open_files.log();
             // Les installateurs des mises à jour précédentes, laissés dans le dossier temporaire (#747).
             #[cfg(desktop)]
             if !probing {
