@@ -13,6 +13,13 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.15 — 22 décembre 2026
+
+- « Signaler… », dans le menu « Plus d'actions » d'un message, prévient l'équipe de modération de Tchap (message choquant, hameçonnage), avec un motif si vous le souhaitez. <!-- #822 -->
+- Une position partagée depuis Tchap s'affiche dans le message, avec un lien vers une carte. <!-- #832 -->
+- Pour lancer une visio depuis un canal, cliquez sur « Visio » dans son en-tête puis « Lancer une visio », ou envoyez `/visio` : le lien d'une nouvelle salle Visio est posé dans la conversation. <!-- #843 -->
+- Sur Mac et Linux, la première connexion d'un compte qui a beaucoup de canaux n'échoue plus par manque de fichiers ouverts. <!-- #864 -->
+
 ## 0.4.14 — 22 décembre 2026
 
 - **Linux.** Alpaga ne gèle plus pendant la saisie sur les ordinateurs à carte graphique NVIDIA. La fenêtre se figeait après quelques phrases tapées, jusqu’au redémarrage de l’app.
