@@ -15,6 +15,7 @@ import { focusComposer } from "../lib/focus";
 import { formatFullDate } from "../lib/format";
 import {
   apercuIa,
+  arreterEvaluationIa,
   arreterResume,
   autoriserSalonIa,
   effacerCleIa,
@@ -22,8 +23,11 @@ import {
   iaExclusion,
   iaResumable,
   journalIa,
+  lancerEvaluationIa,
   lancerResume,
+  montrerGrilleIa,
   oublierResume,
+  prevoirEvaluationIa,
   reglerIa,
   saisirCleIa,
   useIa,
@@ -453,7 +457,116 @@ function IaJournal() {
   );
 }
 
-/** Réglages du prototype : désactivé par défaut ; fournisseur, modèle, clé, salons autorisés, journal. */
+/** Le nom d'un fichier, sans son dossier. */
+const fichier = (chemin: string) => chemin.split(/[\\/]/).pop() ?? chemin;
+
+/**
+ * L'évaluation du français : les vingt conversations fictives passent par le modèle des
+ * réglages, et par un second s'il est donné. L'agent confirme le nombre de demandes ; la
+ * grille à noter s'écrit dans Téléchargements.
+ */
+function IaEvaluationBloc({ modele, fournisseur }: { modele: string; fournisseur: string }) {
+  const evaluation = useIa((m) => m.evaluation);
+  const [second, setSecond] = useState("");
+  const [prevues, setPrevues] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const id = useId();
+  const enCours = evaluation?.etat === "cours";
+
+  const prevoir = async () => {
+    setError(null);
+    const suite = await prevoirEvaluationIa(second);
+    if ("refus" in suite) setError(suite.refus.message);
+    else setPrevues(suite.demandes);
+  };
+  const lancer = () => {
+    setPrevues(null);
+    void lancerEvaluationIa(second);
+  };
+  const rapport = evaluation?.rapport;
+  return (
+    <div className="ia-eval">
+      <h3 className="label">Évaluer le français</h3>
+      <p className="field-hint">
+        Les vingt conversations fictives passent par le modèle des réglages ({modele}), et par un second si vous en
+        nommez un. Les réponses sont rangées à côté des points attendus, dans une grille à noter, sans dire quel modèle
+        a répondu.
+      </p>
+      <label htmlFor={`${id}-second`} className="label">
+        Second modèle à comparer (facultatif)
+      </label>
+      <input
+        id={`${id}-second`}
+        className="field"
+        value={second}
+        spellCheck={false}
+        autoComplete="off"
+        disabled={enCours}
+        onChange={(e) => {
+          setSecond(e.target.value);
+          setPrevues(null);
+        }}
+      />
+      {prevues === null && !enCours && (
+        <button type="button" className="btn btn-secondary btn-sm ia-eval-go" onClick={() => void prevoir()}>
+          Préparer l’évaluation…
+        </button>
+      )}
+      {prevues !== null && !enCours && (
+        <div className="note warn" role="alert">
+          <IconAlert />
+          <span>
+            {prevues} demandes vont partir vers {fournisseur}, une toutes les deux secondes : les vingt conversations
+            fictives, une fois par modèle. Rien d’autre ne part.
+            <span className="ia-eval-actions">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPrevues(null)}>
+                Annuler l’évaluation
+              </button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={lancer}>
+                Envoyer les {prevues} demandes
+              </button>
+            </span>
+          </span>
+        </div>
+      )}
+      <p className="field-hint" role="status">
+        {enCours &&
+          (evaluation.total > 0
+            ? `Évaluation en cours : ${evaluation.faite} demandes sur ${evaluation.total}.`
+            : "Évaluation en cours…")}
+        {evaluation?.etat === "arrete" && "Évaluation arrêtée. Aucune grille n’a été écrite."}
+        {evaluation?.etat === "fini" &&
+          rapport &&
+          `Évaluation terminée : ${pluriel(rapport.demandes, "demande", "demandes")}${rapport.erreurs > 0 ? `, dont ${pluriel(rapport.erreurs, "sans réponse", "sans réponse")}` : ""}.`}
+      </p>
+      {enCours && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={arreterEvaluationIa}>
+          Arrêter l’évaluation
+        </button>
+      )}
+      {evaluation?.etat === "fini" && rapport && (
+        <div className="note">
+          <IconInfo />
+          <span>
+            Trois fichiers sont dans Téléchargements : la grille à lire (<kbd>{fichier(rapport.grille)}</kbd>), les
+            notes à remplir (<kbd>{fichier(rapport.notes)}</kbd>) et la clé qui dit quelle lettre est quel modèle (
+            <kbd>{fichier(rapport.cle)}</kbd>). Ne donnez pas la clé aux personnes qui notent.{" "}
+            <button type="button" className="btn-link" onClick={async () => setError(await montrerGrilleIa())}>
+              Montrer la grille dans son dossier
+            </button>
+          </span>
+        </div>
+      )}
+      {(error || evaluation?.etat === "erreur") && (
+        <div className="row-error" role="alert">
+          {error ?? evaluation?.erreur}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Réglages du prototype : désactivé par défaut ; fournisseur, modèle, clé, salons autorisés, évaluation, journal. */
 export function IaSettingsDialog() {
   const etat = useIa((m) => m.etat);
   const channels = useStore((s) => s.channels);
@@ -605,6 +718,7 @@ export function IaSettingsDialog() {
               </ul>
             )}
           </div>
+          <IaEvaluationBloc modele={etat.modele} fournisseur={fournisseur.nom} />
           <IaJournal />
           {error && (
             <div className="row-error" role="alert">

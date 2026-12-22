@@ -135,8 +135,10 @@ mod messages_tests;
 mod notify_tests;
 pub(crate) mod opengraph;
 // Prototype IA (hors tronc) : lecture des non-lus d'un salon, derrière la garde de `ia.rs`.
+// Pas dans la TUI, qui n'a pas ce module.
+#[cfg(not(sans_tauri))]
 mod non_lus;
-#[cfg(test)]
+#[cfg(all(test, not(sans_tauri)))]
 mod non_lus_tests;
 mod photos;
 #[cfg(test)]
@@ -1341,6 +1343,10 @@ impl MatrixService {
             let _ = std::fs::remove_dir_all(&dir);
         }
         self.app.clear_session();
+        // Prototype IA (hors tronc) : ses réglages, ses clés et son journal ne
+        // survivent pas à la session.
+        #[cfg(not(sans_tauri))]
+        crate::ia::oublier(self.app.as_ref());
         self.session_kept.store(false, Ordering::Relaxed);
         *self.saved_cipher.lock().await = None;
         if let Some(alerts) = &self.alerts {

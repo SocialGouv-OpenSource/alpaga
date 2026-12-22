@@ -12,6 +12,7 @@ use std::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use matrix_sdk::test_utils::wiremock::{
@@ -250,16 +251,35 @@ fn les_salons_ne_s_ouvrent_qu_a_une_session_prete_et_aux_messages_reels() {
     }
 }
 
-/// La liste fermée : Scaleway, et le faux serveur de ce poste. Rien d'autre.
+/// La liste fermée du produit : Scaleway, seul. Le faux serveur de ce poste
+/// n'existe que dans une version compilée avec l'option d'essai.
 #[test]
 fn les_adresses_forment_une_liste_fermee() {
     let bases: Vec<&str> = FOURNISSEURS.iter().map(|f| f.base).collect();
-    assert_eq!(bases, ["https://api.scaleway.ai/v1", "http://127.0.0.1:8787/v1"]);
+    if ESSAI {
+        assert_eq!(bases, ["https://api.scaleway.ai/v1", "http://127.0.0.1:8787/v1"]);
+    } else {
+        assert_eq!(bases, ["https://api.scaleway.ai/v1"]);
+    }
+    assert_eq!(fournisseur("local").is_some(), ESSAI);
     // Seul le poste lui-même s'appelle sans TLS ni clé.
     for f in FOURNISSEURS {
         assert_eq!(f.base.starts_with("https://"), f.cle, "{}", f.id);
     }
     assert_eq!(Reglages::default().fournisseur, "scaleway");
+}
+
+/// Hors de la version d'essai, un réglage qui nomme le faux serveur est refusé
+/// comme tout fournisseur inconnu : rien ne part vers ce poste non plus.
+#[cfg(not(feature = "essai-ia"))]
+#[tokio::test]
+async fn hors_de_l_essai_le_faux_serveur_local_n_existe_pas() {
+    let serveur = faux_serveur(flux_de(&["ne doit jamais être demandé"])).await;
+    let (session, cles) = (demo(), FauxTrousseau::default());
+    let reglages = Reglages { fournisseur: "local".into(), modele: "simulation".into(), ..actif() };
+    let (resultat, _) = resumer_sur(&serveur, &acces(&session, &reglages, &cles), "ia-19").await;
+    assert_eq!(refus_de(&resultat), Some(Refus::FournisseurInconnu));
+    assert!(serveur.received_requests().await.unwrap().is_empty());
 }
 
 #[test]
@@ -691,6 +711,152 @@ async fn le_journal_des_envois_ne_garde_que_des_nombres() {
     std::fs::remove_file(&bouche).unwrap();
 }
 
+// ---------------------------------------------------------------- l'évaluation
+
+/// L'évaluation passe les vingt conversations par chaque modèle et range les
+/// réponses à côté des points attendus, à l'aveugle. Une réponse est un texte
+/// non sûr : dans la grille, rien n'en est interprété.
+#[tokio::test]
+async fn l_evaluation_range_les_reponses_a_cote_des_points_attendus() {
+    let serveur = faux_serveur(flux_de(&["En bref : <script>alert(1)</script> & \"fin\"."])).await;
+    let (session, cles) = (demo(), FauxTrousseau::default());
+    // Activé, sans aucun salon chiffré autorisé : le lancement vaut accord pour le corpus.
+    let reglages = Reglages { active: true, ..Reglages::default() };
+    let (sortie, journal) = (dossier("evaluation"), dossier("evaluation-journal"));
+    let acces = Acces { journal: Some(&journal), ..acces(&session, &reglages, &cles) };
+    let modeles = evaluation::modeles("modele-un", Some(" modele-deux ")).unwrap();
+    assert_eq!((modeles.len(), evaluation::demandes(modeles.len())), (2, 40));
+    let base = format!("{}/v1", serveur.uri());
+    let mut avancee = Vec::new();
+    let rapport = evaluation::evaluer(&acces, &modeles, Some(&base), &sortie, Duration::ZERO, |faite, total| {
+        avancee.push((faite, total));
+    })
+    .await
+    .unwrap();
+    assert_eq!((rapport.demandes, rapport.erreurs), (40, 0));
+    assert_eq!((avancee.len(), avancee.last()), (40, Some(&(40, 40))));
+
+    // Quarante demandes : chaque conversation, une fois par modèle.
+    let requetes = serveur.received_requests().await.unwrap();
+    assert_eq!(requetes.len(), 40);
+    let demandes: Vec<Value> = requetes.iter().map(|r| serde_json::from_slice(&r.body).unwrap()).collect();
+    for modele in ["modele-un", "modele-deux"] {
+        assert_eq!(demandes.iter().filter(|corps| corps["model"] == modele).count(), 20, "{modele}");
+    }
+    assert_eq!(journal::lire(&journal).len(), 40);
+
+    // La grille : les points attendus, ce qui a été envoyé, les réponses par lettre.
+    let grille = std::fs::read_to_string(&rapport.grille).unwrap();
+    for attendu in [
+        "ia-01 · #copil-atlas",
+        "Nadia demande au lecteur de confirmer que le PV de recette du lot 1 est signé.",
+        "[mar. 15/12 10:02] Julie\u{a0}: Point d’étape avant le COPIL",
+        "note éliminatoire",
+        "Réponse A",
+        "Réponse B",
+        "En bref : &lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;fin&quot;.",
+        "default-src 'none'",
+    ] {
+        assert!(grille.contains(attendu), "« {attendu} » absent de la grille");
+    }
+    assert_eq!(grille.matches("<h2>").count(), 20);
+    assert_eq!(grille.matches("<h3>Réponse ").count(), 40);
+    // Ni balise venue d'une réponse, ni nom de modèle : la notation est à l'aveugle.
+    assert!(!grille.contains("<script") && !grille.contains("modele-un") && !grille.contains("modele-deux"));
+
+    // Les notes à remplir, et la clé qui dit quelle lettre est quel modèle.
+    let notes = std::fs::read_to_string(&rapport.notes).unwrap();
+    assert_eq!(notes.lines().count(), 41);
+    assert!(notes.contains("\"ia-20\";\"instance-janvier\";B;;;;;;") && !notes.contains("modele-"));
+    let cle = std::fs::read_to_string(&rapport.cle).unwrap();
+    assert_eq!(cle.lines().count(), 41);
+    for modele in ["modele-un", "modele-deux"] {
+        assert_eq!(cle.matches(&format!("\"{modele}\"")).count(), 20, "{modele}");
+    }
+    for dossier in [sortie, journal] {
+        std::fs::remove_dir_all(dossier).unwrap();
+    }
+}
+
+/// Le refus que l'évaluation oppose à cet accès.
+async fn refus_de_l_evaluation(serveur: &MockServer, acces: &Acces<'_>, sortie: &std::path::Path) -> Option<Refus> {
+    let base = format!("{}/v1", serveur.uri());
+    let modeles = evaluation::modeles("modele-un", None).unwrap();
+    let resultat = evaluation::evaluer(acces, &modeles, Some(&base), sortie, Duration::ZERO, |_, _| {}).await;
+    resultat.err().and_then(|e| e.downcast_ref::<Refus>().copied())
+}
+
+/// L'évaluation ne contourne rien : hors du mode démo, désactivée ou sans clé,
+/// elle refuse comme un résumé, ne demande rien et n'écrit rien.
+#[tokio::test]
+async fn l_evaluation_passe_par_la_garde() {
+    let serveur = faux_serveur(flux_de(&["ne doit jamais être demandé"])).await;
+    let sortie = dossier("evaluation-refusee");
+    let cles = FauxTrousseau::default();
+    let reglages = actif();
+    for session in sessions_reelles() {
+        let refus = refus_de_l_evaluation(&serveur, &acces(&session, &reglages, &cles), &sortie).await;
+        assert_eq!(refus, Some(Refus::SessionOuverte), "{session:?}");
+    }
+    let session = demo();
+    let hors_essai = Acces { essai: false, ..acces(&session, &reglages, &cles) };
+    assert_eq!(refus_de_l_evaluation(&serveur, &hors_essai, &sortie).await, Some(Refus::HorsEssai));
+    let desactive = Reglages::default();
+    let ferme = acces(&session, &desactive, &cles);
+    assert_eq!(refus_de_l_evaluation(&serveur, &ferme, &sortie).await, Some(Refus::Desactive));
+    assert_eq!(cles.lectures.load(Ordering::SeqCst), 0);
+    let vide = FauxTrousseau { vide: true, ..FauxTrousseau::default() };
+    let sans_cle = acces(&session, &reglages, &vide);
+    assert_eq!(refus_de_l_evaluation(&serveur, &sans_cle, &sortie).await, Some(Refus::CleAbsente));
+    assert!(serveur.received_requests().await.unwrap().is_empty());
+    assert!(!sortie.exists(), "une grille a été écrite malgré le refus");
+
+    // Deux fois le même modèle, ou un nom qui n'en est pas un : refusé avant tout.
+    assert!(evaluation::modeles("modele-un", Some("modele-un")).is_err());
+    assert!(evaluation::modeles("modele un", None).is_err());
+    assert_eq!(evaluation::modeles("modele-un", Some("  ")).unwrap(), ["modele-un"]);
+}
+
+/// Un service qui ne répond pas dès le départ : l'évaluation s'arrête après
+/// trois échecs, sans rien écrire. Un échec isolé est noté dans la grille.
+#[tokio::test]
+async fn l_evaluation_s_arrete_si_le_service_ne_repond_pas() {
+    let (session, reglages, cles) = (demo(), actif(), FauxTrousseau::default());
+    let acces = acces(&session, &reglages, &cles);
+    let modeles = evaluation::modeles("modele-un", None).unwrap();
+    let sortie = dossier("evaluation-en-panne");
+    let en_panne = faux_serveur(ResponseTemplate::new(500).set_body_string("corps du serveur")).await;
+    let base = format!("{}/v1", en_panne.uri());
+    let erreur =
+        evaluation::evaluer(&acces, &modeles, Some(&base), &sortie, Duration::ZERO, |_, _| {}).await.unwrap_err();
+    assert!(format!("{erreur:#}").contains("le service ne répond pas"), "{erreur:#}");
+    assert_eq!(en_panne.received_requests().await.unwrap().len(), 3);
+    assert!(!sortie.exists());
+
+    // La première demande échoue, les suivantes passent : l'échec est dans la grille et dans la clé.
+    let serveur = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(429))
+        .up_to_n_times(1)
+        .mount(&serveur)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(flux_de(&["Résumé."]))
+        .mount(&serveur)
+        .await;
+    let base = format!("{}/v1", serveur.uri());
+    let rapport = evaluation::evaluer(&acces, &modeles, Some(&base), &sortie, Duration::ZERO, |_, _| {}).await.unwrap();
+    assert_eq!((rapport.demandes, rapport.erreurs), (20, 1));
+    let grille = std::fs::read_to_string(&rapport.grille).unwrap();
+    assert!(grille.contains("Pas de réponse\u{a0}: ") && grille.contains("trop de demandes"));
+    assert_eq!(grille.matches("<h3>Réponse A</h3>").count(), 20);
+    assert!(!grille.contains("Réponse B"));
+    assert!(std::fs::read_to_string(&rapport.cle).unwrap().contains("trop de demandes"));
+    std::fs::remove_dir_all(&sortie).unwrap();
+}
+
 // ---------------------------------------------------------------- l'appel
 
 /// En mode démo, la demande part au faux serveur selon le contrat « chat
@@ -726,6 +892,7 @@ async fn en_mode_demo_le_resume_arrive_au_fil_de_l_eau() {
 }
 
 /// Le faux serveur de l'essai s'appelle sans clé : le trousseau n'est pas lu.
+#[cfg(feature = "essai-ia")]
 #[tokio::test]
 async fn le_faux_serveur_local_ne_recoit_pas_de_cle() {
     let serveur = faux_serveur(flux_de(&["Simulation."])).await;
@@ -811,6 +978,7 @@ fn la_cle_saisie_est_validee_avant_d_etre_rangee() {
 /// `outils/faux-serveur-ia.mjs` : fournisseur « local » de la liste fermée,
 /// vrai flux réseau. À lancer à la main, le faux serveur tournant :
 /// `cargo test --lib -- --ignored contre_le_faux_serveur_de_outils`.
+#[cfg(feature = "essai-ia")]
 #[tokio::test]
 #[ignore = "demande « node outils/faux-serveur-ia.mjs » sur ce poste"]
 async fn contre_le_faux_serveur_de_outils() {

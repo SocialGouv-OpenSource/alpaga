@@ -33,6 +33,13 @@ pub struct Corpus {
 #[serde(rename_all = "camelCase")]
 pub struct Conversation {
     pub id: String,
+    /// Nom du canal dans la démo.
+    pub canal: String,
+    #[serde(default)]
+    pub sujet: String,
+    /// Ce qu'un bon résumé doit contenir : pour la grille d'évaluation.
+    #[serde(default)]
+    pub attendus: Attendus,
     /// Rang du premier message non lu.
     non_lus_depuis: usize,
     messages: Vec<Ecrit>,
@@ -49,6 +56,19 @@ pub struct Conversation {
 
 fn oui() -> bool {
     true
+}
+
+/// Les points attendus d'une conversation du jeu d'évaluation.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Attendus {
+    pub decisions: Vec<String>,
+    /// Questions et demandes adressées au lecteur.
+    pub questions: Vec<String>,
+    pub echeances: Vec<String>,
+    /// Ce qu'un résumé fautif retiendrait.
+    pub pieges: Vec<String>,
+    pub a_ne_pas_retenir: Vec<String>,
 }
 
 /// Un message du corpus, tel qu'il est écrit dans le fichier.
@@ -76,7 +96,6 @@ impl Corpus {
     }
 
     /// Le jeu d'évaluation.
-    #[cfg(test)]
     pub fn conversations(&self) -> &[Conversation] {
         &self.conversations
     }

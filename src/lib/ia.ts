@@ -119,6 +119,32 @@ export interface IaLigne {
   erreur: string | null;
 }
 
+/** Les trois fichiers d'une évaluation, dans Téléchargements. */
+export interface IaRapport {
+  /** La grille à lire : points attendus et réponses, à l'aveugle. */
+  grille: string;
+  /** Les notes à remplir, une ligne par réponse. */
+  notes: string;
+  /** Quelle lettre est quel modèle : pas pour les personnes qui notent. */
+  cle: string;
+  demandes: number;
+  erreurs: number;
+}
+
+/** L'évaluation du français : les vingt conversations fictives, par un ou deux modèles. */
+export interface IaEvaluation {
+  etat: "cours" | "fini" | "erreur" | "arrete";
+  faite: number;
+  total: number;
+  rapport: IaRapport | null;
+  erreur: string | null;
+}
+
+type IaAvancee =
+  | { kind: "avance"; faite: number; total: number }
+  | { kind: "fin"; rapport: IaRapport }
+  | { kind: "erreur"; message: string };
+
 type IaEvenement =
   | { kind: "texte"; demande: number; texte: string }
   | { kind: "partie"; demande: number; faite: number; total: number }
@@ -138,6 +164,12 @@ interface Moteur {
   journal(): Promise<IaLigne[]>;
   effacerJournal(): Promise<void>;
   ecouter(recevoir: (e: IaEvenement) => void): void;
+  /** Combien de demandes l'évaluation ferait partir ; refuse comme elle. */
+  evaluationPrevue(secondModele: string | null): Promise<number>;
+  evaluer(secondModele: string | null, decalage: number): Promise<number>;
+  arreterEvaluation(): Promise<void>;
+  montrerGrille(): Promise<void>;
+  ecouterEvaluation(recevoir: (e: IaAvancee) => void): void;
 }
 
 const moteurTauri: Moteur = {
@@ -152,6 +184,11 @@ const moteurTauri: Moteur = {
   journal: () => invoke<IaLigne[]>("ia_journal"),
   effacerJournal: () => invoke<void>("ia_effacer_journal"),
   ecouter: (recevoir) => void listen<IaEvenement>("ia-resume", (e) => recevoir(e.payload)),
+  evaluationPrevue: (secondModele) => invoke<number>("ia_evaluation_prevue", { secondModele }),
+  evaluer: (secondModele, decalage) => invoke<number>("ia_evaluer", { secondModele, decalage }),
+  arreterEvaluation: () => invoke<void>("ia_arreter_evaluation"),
+  montrerGrille: () => invoke<void>("ia_montrer_grille"),
+  ecouterEvaluation: (recevoir) => void listen<IaAvancee>("ia-evaluation", (e) => recevoir(e.payload)),
 };
 
 /** Ce que le moteur refuse ou rate : un objet `{ code, message }`, ou un texte. */
@@ -205,6 +242,8 @@ function moteurSimule(): Moteur & { depart: IaEtat } {
     salonsAutorises: [],
   };
   let recevoir: (e: IaEvenement) => void = () => {};
+  let recevoirAvancee: (e: IaAvancee) => void = () => {};
+  let evaluationSimulee = 0;
   const minuteries = new Map<number, number>();
   const journal: IaLigne[] = [];
   const copie = () => structuredClone(etat);
@@ -330,6 +369,35 @@ function moteurSimule(): Moteur & { depart: IaEtat } {
     ecouter: (f) => {
       recevoir = f;
     },
+    // L'évaluation simulée : la même garde, une avancée, et des noms de fichiers sans fichier.
+    evaluationPrevue: async (second) => {
+      if (!etat.active) refuser("desactive", "Le résumé par IA est désactivé dans les réglages.");
+      const f = fournisseur();
+      if (f.cle && !f.cleEnregistree) refuser("cleAbsente", "Aucune clé d’API n’est enregistrée pour ce fournisseur.");
+      return corpus.conversations.length * (second ? 2 : 1);
+    },
+    evaluer: async (second) => {
+      const total = corpus.conversations.length * (second ? 2 : 1);
+      let faite = 0;
+      evaluationSimulee = window.setInterval(() => {
+        faite += 1;
+        if (faite < total) recevoirAvancee({ kind: "avance", faite, total });
+        else {
+          window.clearInterval(evaluationSimulee);
+          const nom = "(simulation, aucun fichier écrit) alpaga-evaluation-ia";
+          recevoirAvancee({
+            kind: "fin",
+            rapport: { grille: `${nom}.html`, notes: `${nom}-notes.csv`, cle: `${nom}-cle.csv`, demandes: total, erreurs: 0 },
+          });
+        }
+      }, 40);
+      return total;
+    },
+    arreterEvaluation: async () => window.clearInterval(evaluationSimulee),
+    montrerGrille: async () => {},
+    ecouterEvaluation: (f) => {
+      recevoirAvancee = f;
+    },
   };
 }
 
@@ -342,16 +410,19 @@ interface Memoire {
   etat: IaEtat | null;
   /** Résumés de la session, par conversation. Jamais écrits nulle part. */
   resumes: Record<string, IaResume>;
+  /** L'évaluation en cours ou finie, s'il y en a une. */
+  evaluation: IaEvaluation | null;
 }
 
 // Simulation dans le navigateur : l'état est connu dès la création de la démo.
-let memoire: Memoire = { etat: simule?.depart ?? null, resumes: {} };
+let memoire: Memoire = { etat: simule?.depart ?? null, resumes: {}, evaluation: null };
 const abonnes = new Set<() => void>();
 let prochaine = 1;
 let ecoute = false;
 if (simule) {
   ecoute = true;
   simule.ecouter((e) => recevoir(e));
+  simule.ecouterEvaluation((e) => recevoirAvancee(e));
 }
 
 function poser(suite: Partial<Memoire>) {
@@ -409,6 +480,7 @@ export async function chargerIa(): Promise<IaEtat | null> {
   if (!ecoute) {
     ecoute = true;
     moteur.ecouter(recevoir);
+    moteur.ecouterEvaluation(recevoirAvancee);
   }
   try {
     poser({ etat: await moteur.etat() });
@@ -500,6 +572,59 @@ export async function journalIa(): Promise<IaLigne[]> {
 export async function effacerJournalIa(): Promise<string | null> {
   if (!moteur) return ABSENT;
   return moteur.effacerJournal().then(
+    () => null,
+    (e) => refusDe(e).message,
+  );
+}
+
+// ---------------------------------------------------------------- l'évaluation
+
+function recevoirAvancee(e: IaAvancee) {
+  const evaluation = memoire.evaluation;
+  // Arrêtée par l'agent : ce qui arrive encore est ignoré.
+  if (!evaluation || evaluation.etat !== "cours") return;
+  const suite: IaEvaluation =
+    e.kind === "avance"
+      ? { ...evaluation, faite: e.faite, total: e.total }
+      : e.kind === "fin"
+        ? { ...evaluation, etat: "fini", faite: e.rapport.demandes, rapport: e.rapport }
+        : { ...evaluation, etat: "erreur", erreur: e.message };
+  poser({ evaluation: suite });
+}
+
+/** Combien de demandes partiraient, ou pourquoi le moteur refuse. Rien n'est envoyé. */
+export async function prevoirEvaluationIa(secondModele: string): Promise<{ demandes: number } | { refus: IaRefus }> {
+  if (!moteur) return { refus: { code: "horsEssai", message: ABSENT } };
+  try {
+    return { demandes: await moteur.evaluationPrevue(secondModele.trim() || null) };
+  } catch (e) {
+    return { refus: refusDe(e) };
+  }
+}
+
+/** Après confirmation de l'agent : les vingt conversations fictives partent, une par une. */
+export async function lancerEvaluationIa(secondModele: string) {
+  if (!moteur) return;
+  poser({ evaluation: { etat: "cours", faite: 0, total: 0, rapport: null, erreur: null } });
+  try {
+    const total = await moteur.evaluer(secondModele.trim() || null, decalage());
+    if (memoire.evaluation?.etat === "cours") poser({ evaluation: { ...memoire.evaluation, total } });
+  } catch (e) {
+    poser({ evaluation: { etat: "erreur", faite: 0, total: 0, rapport: null, erreur: refusDe(e).message } });
+  }
+}
+
+export function arreterEvaluationIa() {
+  const evaluation = memoire.evaluation;
+  if (evaluation?.etat !== "cours") return;
+  void moteur?.arreterEvaluation().catch(() => {});
+  poser({ evaluation: { ...evaluation, etat: "arrete" } });
+}
+
+/** Montre la grille dans son dossier ; rend le message d'erreur, ou `null`. */
+export async function montrerGrilleIa(): Promise<string | null> {
+  if (!moteur) return ABSENT;
+  return moteur.montrerGrille().then(
     () => null,
     (e) => refusDe(e).message,
   );

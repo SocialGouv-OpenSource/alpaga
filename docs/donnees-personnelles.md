@@ -145,7 +145,7 @@ Le résumé ne part que sur un geste de l’agent, dans un canal, après un aper
 
 ### Vers qui
 
-Un seul fournisseur réel figure dans la liste fermée du code : **Scaleway** (`api.scaleway.ai`), par son API compatible « chat completions ». L’adresse ne vient jamais d’un réglage libre, et une redirection n’est pas suivie. La version d’essai y ajoute un faux serveur sur le poste lui-même (`127.0.0.1`), sans modèle, pour montrer ce qui part.
+Un seul fournisseur figure dans la liste fermée du produit : **Scaleway** (`api.scaleway.ai`), par son API compatible « chat completions ». L’adresse ne vient jamais d’un réglage libre, et une redirection n’est pas suivie. Un faux serveur sur le poste lui-même (`127.0.0.1`), sans modèle, sert à montrer ce qui part : il n’existe que dans une version compilée avec l’option d’essai, jamais dans le produit.
 
 Ce que le fournisseur fait de ce qu’il reçoit (durée de conservation, journaux, localisation, sous-traitance) relève de ses engagements et de l’avis demandé : cette page ne l’affirme pas.
 
@@ -153,9 +153,9 @@ Ce que le fournisseur fait de ce qu’il reçoit (durée de conservation, journa
 
 | Donnée | Où | Protection | Effacée |
 | --- | --- | --- | --- |
-| Réglages : activé ou non, fournisseur, modèle, salons chiffrés autorisés (leurs identifiants) | `ia.json`, dossier de données de l’app | Aucune | Par l’agent, salon par salon ; **pas encore à la déconnexion** |
-| Clé d’API de l’agent | Trousseau du système, à côté de la session | Celle du système | Par l’agent (« Effacer la clé ») ; **pas encore à la déconnexion** |
-| Journal des envois : date, identifiant du salon, fournisseur, modèle, nombre de messages, de caractères et de demandes, durée, issue. Ni texte, ni prénom, ni résumé, ni clé | `ia-envois.jsonl`, dossier de données de l’app, 500 lignes au plus | Aucune | Par l’agent (« Effacer le journal ») ; **pas encore à la déconnexion** |
+| Réglages : activé ou non, fournisseur, modèle, salons chiffrés autorisés (leurs identifiants) | `ia.json`, dossier de données de l’app | Aucune | Par l’agent, salon par salon, et à la fin de la session (déconnexion, session fermée ailleurs, jeton refusé) |
+| Clé d’API de l’agent | Trousseau du système, à côté de la session | Celle du système | Par l’agent (« Effacer la clé »), et à la fin de la session |
+| Journal des envois : date, identifiant du salon, fournisseur, modèle, nombre de messages, de caractères et de demandes, durée, issue. Ni texte, ni prénom, ni résumé, ni clé | `ia-envois.jsonl`, dossier de données de l’app, 500 lignes au plus | Aucune | Par l’agent (« Effacer le journal »), et à la fin de la session |
 | Le résumé | Mémoire de la page, le temps de l’afficher | — | À la fermeture du résumé, du canal ou de l’app. Jamais écrit : ni base, ni fichier, ni journal |
 | Le texte envoyé | Mémoire du moteur, le temps de la demande | — | À la fin de la demande |
 
@@ -163,9 +163,12 @@ La clé se saisit dans une fenêtre du système, hors de la page : l’interface
 
 Le journal de l’app (`alpaga.log`) reçoit une ligne par résumé : le nombre de messages et le nom du fournisseur. Une erreur y est écrite par le code de réponse du serveur, jamais par son corps.
 
+### L’évaluation du français
+
+Pour juger un modèle, la version d’essai sait passer les vingt conversations fictives par le modèle des réglages, et par un second : quarante demandes au plus, après une confirmation qui en dit le nombre. Elle passe par la même garde que le résumé, et n’envoie donc que des fictions. Elle écrit trois fichiers dans Téléchargements : la grille (ce qui a été envoyé, les points attendus, les réponses désignées par une lettre), les notes à remplir, et la clé qui dit quelle lettre est quel modèle. Ces fichiers ne contiennent que du texte fictif et des réponses de modèle ; ils restent jusqu’à ce que l’agent les supprime.
+
 ### Limites connues du prototype
 
-- Les réglages, la clé et le journal des envois ne sont pas effacés à la déconnexion. À faire avant toute version réelle.
 - Le journal des envois garde l’identifiant du salon : il dit dans quels salons l’agent a demandé un résumé.
 - Le nettoyage ne reconnaît que les membres du salon (voir plus haut).
 - Les autres participants d’un salon ne sont pas informés qu’un collègue en demande un résumé. L’information des agents est une des questions de la demande d’avis.

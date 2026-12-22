@@ -29,6 +29,7 @@ pub mod cle;
 pub mod commandes;
 pub mod corpus;
 pub mod envoi;
+pub mod evaluation;
 pub mod flux;
 #[cfg(test)]
 mod ia_tests;
@@ -73,8 +74,11 @@ pub struct Fournisseur {
 }
 
 /// La liste fermée des adresses : un réglage piégé n'envoie rien ailleurs.
-/// Un seul fournisseur réel, Scaleway. Les noms de modèles viennent de l'étude
-/// du 21/12/2026 ; ils changent, et le réglage accepte un autre nom.
+/// Un seul fournisseur, Scaleway. Les noms de modèles viennent de l'étude du
+/// 21/12/2026 ; ils changent, et le réglage accepte un autre nom.
+///
+/// Le faux serveur local n'est pas dans la liste du produit : il n'existe que
+/// dans une version compilée avec l'option d'essai.
 pub const FOURNISSEURS: &[Fournisseur] = &[
     Fournisseur {
         id: "scaleway",
@@ -85,6 +89,7 @@ pub const FOURNISSEURS: &[Fournisseur] = &[
         cle: true,
     },
     // L'essai sans clé ni modèle : `node outils/faux-serveur-ia.mjs`.
+    #[cfg(feature = "essai-ia")]
     Fournisseur {
         id: "local",
         nom: "Faux serveur local",
@@ -151,6 +156,21 @@ impl Reglages {
         std::fs::create_dir_all(dossier)?;
         std::fs::write(dossier.join(FICHIER), serde_json::to_vec_pretty(self)?)
             .context("réglages de l’IA non enregistrés")
+    }
+}
+
+/// À la fin d'une session Tchap (déconnexion, session fermée ailleurs, jeton
+/// refusé) : les réglages du résumé, les salons autorisés, le journal des
+/// envois et les clés d'API partent avec elle, comme la base locale.
+pub fn oublier(hote: &dyn crate::matrix::Host) {
+    if let Ok(dossier) = hote.data_dir() {
+        let _ = std::fs::remove_file(dossier.join(FICHIER));
+        if let Err(e) = journal::effacer(&dossier) {
+            tracing::warn!("journal des envois non effacé : {e:#}");
+        }
+    }
+    for fournisseur in FOURNISSEURS.iter().filter(|f| f.cle) {
+        hote.clear_secret(&compte(fournisseur));
     }
 }
 

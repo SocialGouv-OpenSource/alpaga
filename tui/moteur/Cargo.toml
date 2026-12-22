@@ -10,6 +10,11 @@ license = "MIT"
 edition = "2024"
 publish = false
 
+# `storage.rs` regarde cette option de l'app (prototype IA, version d'essai) :
+# déclarée ici pour que la compilation la connaisse, jamais activée.
+[features]
+essai-ia = []
+
 [lib]
 name = "alpaga_moteur"
 path = "../../src-tauri/src/moteur.rs"

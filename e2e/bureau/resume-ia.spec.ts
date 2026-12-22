@@ -135,3 +135,27 @@ test("jamais dans un message direct ni dans un salon ouvert à des externes", as
   await expect(apercu).toBeHidden();
   await expect(resume(page)).toHaveCount(0);
 });
+
+test("évaluation : refusée si désactivée, puis confirmée, suivie, et ses trois fichiers", async ({ page, depart }) => {
+  await ouvrir(page, depart);
+  const reglages = await ouvrirReglages(page);
+  const preparer = reglages.getByRole("button", { name: "Préparer l’évaluation…" });
+  // Réglage désactivé : le moteur refuse, rien n'est proposé à envoyer.
+  await preparer.click();
+  await expect(reglages.getByRole("alert")).toHaveText("Le résumé par IA est désactivé dans les réglages.");
+  await reglages.getByRole("checkbox", { name: /^Proposer « Résumer les non-lus »/ }).check();
+  await reglages.getByRole("radio", { name: /^Faux serveur local/ }).check();
+  await reglages.getByRole("textbox", { name: "Second modèle à comparer (facultatif)" }).fill("autre-modele");
+
+  // L'agent voit combien de demandes partent, et vers qui, avant de confirmer.
+  await preparer.click();
+  await expect(reglages.getByText(/^40 demandes vont partir vers Faux serveur local/)).toBeVisible();
+  expect(await sansNom(reglages)).toEqual([]);
+  expect(await contrastesFaibles(page, ".ia-eval")).toEqual([]);
+  await reglages.getByRole("button", { name: "Envoyer les 40 demandes" }).click();
+
+  await expect(reglages.getByText("Évaluation terminée : 40 demandes.")).toBeVisible();
+  await expect(reglages.getByText(/Ne donnez pas la clé aux personnes qui notent\./)).toBeVisible();
+  await expect(reglages.getByRole("button", { name: "Montrer la grille dans son dossier" })).toBeVisible();
+  expect(await contrastesFaibles(page, ".ia-eval")).toEqual([]);
+});

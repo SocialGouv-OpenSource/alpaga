@@ -24,7 +24,9 @@ use super::{
     unread_tests::{OTHER, message, open_session, state, sync},
 };
 use crate::{
-    ia::{Acces, Avance, Cles, Fournisseur, MESSAGES_REELS, Refus, Reglages, Salon, envoi::Limites, resumer_vers},
+    ia::{
+        Acces, Avance, Cles, Fournisseur, MESSAGES_REELS, Refus, Reglages, Salon, envoi::Limites, journal, resumer_vers,
+    },
     model::SessionState,
 };
 
@@ -359,4 +361,40 @@ async fn les_exclusions_valent_pour_les_salons() {
     }
     assert!(modele.received_requests().await.unwrap().is_empty());
     assert_eq!(cles.0.load(Ordering::SeqCst), 0);
+}
+
+/// À la fin de la session, rien du résumé ne reste : ni réglages, ni salons
+/// autorisés, ni journal des envois, ni clé d'API dans le trousseau.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_la_deconnexion_reglages_cle_et_journal_du_resume_sont_effaces() {
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    server.mock_logout().ok().mount().await;
+    let dossier = bench.data_dir().to_owned();
+    let regles = Reglages { active: true, salons_autorises: vec!["!salon:localhost".into()], ..Reglages::default() };
+    regles.ecrire(&dossier).unwrap();
+    let ligne = journal::Ligne {
+        id: 1,
+        salon: "!salon:localhost".into(),
+        fournisseur: "Scaleway".into(),
+        hote: "api.scaleway.ai".into(),
+        modele: "modele".into(),
+        messages: 3,
+        caracteres: 120,
+        demandes: 1,
+        issue: "ok".into(),
+        duree_ms: Some(900),
+        erreur: None,
+    };
+    journal::ouvrir(&dossier, &ligne).unwrap();
+    assert_eq!((Reglages::lire(&dossier), journal::lire(&dossier).len()), (regles, 1));
+    assert!(bench.secrets_cleared().is_empty());
+
+    bench.service.clone().logout().await.unwrap();
+
+    assert!(!dossier.join("ia.json").exists() && !dossier.join("ia-envois.jsonl").exists());
+    assert_eq!(Reglages::lire(&dossier), Reglages::default());
+    assert!(journal::lire(&dossier).is_empty());
+    // La clé de chaque fournisseur qui en demande une.
+    assert_eq!(bench.secrets_cleared(), ["ia-scaleway"]);
 }

@@ -62,6 +62,8 @@ struct Seen {
     page_opened: Notify,
     /// La session « dans le trousseau ».
     session: Mutex<Option<StoredSession>>,
+    /// Autres secrets effacés du « trousseau » (prototype IA), par leur compte.
+    secrets_cleared: Mutex<Vec<String>>,
     /// Trousseau illisible (verrouillé, accès refusé).
     locked: AtomicBool,
     /// Pas de trousseau du tout (#540) : Linux sans Secret Service.
@@ -114,6 +116,10 @@ impl Host for FakeHost {
 
     fn clear_session(&self) {
         *self.seen.session.lock().unwrap() = None;
+    }
+
+    fn clear_secret(&self, account: &str) {
+        self.seen.secrets_cleared.lock().unwrap().push(account.to_owned());
     }
 
     fn download_dir(&self) -> Result<PathBuf> {
@@ -221,6 +227,16 @@ impl Bench {
         let (held, released) = &self.seen.badge_held;
         *held.lock().unwrap() = hold;
         released.notify_all();
+    }
+
+    /// Dossier de données de l'app.
+    pub(super) fn data_dir(&self) -> &Path {
+        &self.root
+    }
+
+    /// Comptes des autres secrets effacés du « trousseau », dans l'ordre.
+    pub(super) fn secrets_cleared(&self) -> Vec<String> {
+        self.seen.secrets_cleared.lock().unwrap().clone()
     }
 
     /// Non-lus reçus par la pastille, dans l'ordre.

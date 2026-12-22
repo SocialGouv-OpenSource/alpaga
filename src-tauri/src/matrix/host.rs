@@ -39,6 +39,9 @@ pub trait Host: Send + Sync {
     fn load_session(&self) -> Result<Option<StoredSession>>;
     fn save_session(&self, session: &StoredSession) -> Result<()>;
     fn clear_session(&self);
+    /// Efface un autre secret du trousseau : la clé d'API d'un fournisseur
+    /// d'IA (prototype, `ia.rs`). Hors de l'app, il n'y en a pas.
+    fn clear_secret(&self, _account: &str) {}
     /// Dossier où vont les pièces jointes enregistrées : Téléchargements.
     fn download_dir(&self) -> Result<PathBuf>;
     /// Montre un fichier dans son dossier (Finder, Explorateur…).
@@ -80,6 +83,12 @@ impl Host for AppHandle {
 
     fn clear_session(&self) {
         storage::clear();
+    }
+
+    fn clear_secret(&self, account: &str) {
+        if let Err(e) = storage::secret_clear(account) {
+            tracing::warn!("secret {account} non effacé du trousseau : {e:#}");
+        }
     }
 
     fn download_dir(&self) -> Result<PathBuf> {

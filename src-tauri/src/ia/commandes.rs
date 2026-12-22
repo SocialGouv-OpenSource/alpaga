@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::{
     Acces, Apercu, Avance, ESSAI, FOURNISSEURS, MESSAGES_REELS, Refus, Reglages, Trousseau, apercu, autoriser, cle,
-    compte, corpus::corpus, envoi::Limites, hote, journal, modele_valide, resumer,
+    compte, corpus::corpus, envoi::Limites, evaluation, hote, journal, modele_valide, resumer,
 };
 use crate::{matrix::MatrixService, model::SessionState, storage};
 
@@ -64,10 +64,23 @@ pub enum Evenement {
     },
 }
 
+/// Ce que la page reçoit pendant une évaluation, par l'événement `ia-evaluation`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Evaluation {
+    Avance { faite: usize, total: usize },
+    Fin { rapport: evaluation::Rapport },
+    Erreur { message: String },
+}
+
 /// Les résumés en cours, pour pouvoir les arrêter.
 #[derive(Default)]
 pub struct Demandes {
     en_cours: Mutex<HashMap<u64, tauri::async_runtime::JoinHandle<()>>>,
+    /// L'évaluation en cours : une seule à la fois.
+    evaluation: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    /// La dernière grille écrite, pour la montrer dans son dossier.
+    grille: Mutex<Option<PathBuf>>,
     /// Une seule fenêtre de saisie de clé à la fois.
     saisie: AtomicBool,
 }
@@ -302,4 +315,94 @@ pub fn ia_journal(app: AppHandle) -> Result<Vec<journal::Ligne>, Echec> {
 #[tauri::command]
 pub fn ia_effacer_journal(app: AppHandle) -> Result<(), Echec> {
     Ok(journal::effacer(&dossier(&app)?)?)
+}
+
+/// Délai entre deux demandes d'une évaluation : le service limite le débit.
+const PAUSE_EVALUATION: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Combien de demandes une évaluation ferait partir, pour la confirmation de
+/// l'agent. Refuse comme `ia_evaluer` : rien n'est envoyé.
+#[tauri::command]
+pub fn ia_evaluation_prevue(
+    app: AppHandle,
+    service: State<'_, Arc<MatrixService>>,
+    second_modele: Option<String>,
+) -> Result<usize, Echec> {
+    let dossier = dossier(&app)?;
+    let reglages = Reglages::lire(&dossier);
+    let session = service.session_state();
+    let modeles = evaluation::modeles(&reglages.modele, second_modele.as_deref())?;
+    let premiere = corpus().conversations().first().map_or("", |c| c.id.as_str());
+    autoriser(&acces(&session, &reglages, service.inner(), None, 0), premiere)?;
+    Ok(evaluation::demandes(modeles.len()))
+}
+
+/// L'évaluation du français : les vingt conversations fictives par le modèle
+/// des réglages, et par un second s'il est donné. L'avancée et la fin arrivent
+/// par l'événement `ia-evaluation` ; la grille va dans Téléchargements.
+#[tauri::command]
+pub fn ia_evaluer(
+    app: AppHandle,
+    service: State<'_, Arc<MatrixService>>,
+    demandes: State<'_, Demandes>,
+    second_modele: Option<String>,
+    decalage: i32,
+) -> Result<usize, Echec> {
+    let dossier = dossier(&app)?;
+    let sortie = app
+        .path()
+        .download_dir()
+        .map_err(|e| Echec { code: "erreur", message: format!("dossier Téléchargements introuvable\u{a0}: {e}") })?;
+    let reglages = Reglages::lire(&dossier);
+    let session = service.session_state();
+    let service = service.inner().clone();
+    let modeles = evaluation::modeles(&reglages.modele, second_modele.as_deref())?;
+    // La garde, tout de suite : un refus n'attend pas l'événement.
+    let premiere = corpus().conversations().first().map_or("", |c| c.id.as_str());
+    autoriser(&acces(&session, &reglages, &service, Some(&dossier), decalage), premiere)?;
+    let mut en_cours = demandes.evaluation.lock().unwrap_or_else(PoisonError::into_inner);
+    if en_cours.as_ref().is_some_and(|tache| !tache.inner().is_finished()) {
+        return Err(Echec { code: "erreur", message: "Une évaluation est déjà en cours.".into() });
+    }
+    let total = evaluation::demandes(modeles.len());
+    let emetteur = app.clone();
+    *en_cours = Some(tauri::async_runtime::spawn(async move {
+        let acces = acces(&session, &reglages, &service, Some(&dossier), decalage);
+        let vers_la_page = emetteur.clone();
+        let resultat = evaluation::evaluer(&acces, &modeles, None, &sortie, PAUSE_EVALUATION, |faite, total| {
+            let _ = vers_la_page.emit("ia-evaluation", Evaluation::Avance { faite, total });
+        })
+        .await;
+        let fin = match resultat {
+            Ok(rapport) => {
+                let etat = emetteur.state::<Demandes>();
+                *etat.grille.lock().unwrap_or_else(PoisonError::into_inner) = Some(rapport.grille.clone());
+                Evaluation::Fin { rapport }
+            }
+            Err(e) => {
+                tracing::warn!("évaluation échouée : {e:#}");
+                Evaluation::Erreur { message: format!("{e:#}") }
+            }
+        };
+        let _ = emetteur.emit("ia-evaluation", fin);
+    }));
+    Ok(total)
+}
+
+/// Arrête l'évaluation en cours : les réponses déjà reçues sont perdues.
+#[tauri::command]
+pub fn ia_arreter_evaluation(demandes: State<'_, Demandes>) {
+    if let Some(tache) = demandes.evaluation.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        tache.abort();
+    }
+}
+
+/// Montre la dernière grille écrite dans son dossier.
+#[tauri::command]
+pub fn ia_montrer_grille(demandes: State<'_, Demandes>) -> Result<(), Echec> {
+    let grille = demandes.grille.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let grille =
+        grille.ok_or_else(|| Echec { code: "erreur", message: "Aucune grille n’a été écrite.".into() })?;
+    tauri_plugin_opener::reveal_item_in_dir(&grille)
+        .map_err(|e| Echec { code: "erreur", message: format!("dossier non ouvert\u{a0}: {e}") })
 }

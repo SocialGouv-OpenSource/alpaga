@@ -167,7 +167,7 @@ Cette partie décrit la branche du prototype « Résumer les non-lus ». Elle n�
 - **À relire.** `IaPanel` dans `src/components/Ia.tsx` ; `CONSIGNE` dans `src-tauri/src/ia.rs`.
 
 **F3. Un réglage piégé envoie le texte ailleurs** (attaquant A par une faille de la page, ou D).
-- **Défense.** La page ne donne jamais d’adresse : le moteur choisit dans une liste fermée, par un identifiant. HTTPS seulement vers un fournisseur réel, aucune redirection suivie, nom de modèle limité à des lettres, chiffres et `. _ : / -`.
+- **Défense.** La page ne donne jamais d’adresse : le moteur choisit dans une liste fermée, par un identifiant. Dans le produit, cette liste n’a qu’une entrée, Scaleway ; le faux serveur du poste n’y entre que dans une version compilée avec l’option d’essai. HTTPS seulement vers un fournisseur réel, aucune redirection suivie, nom de modèle limité à des lettres, chiffres et `. _ : / -`.
 - **À relire.** `FOURNISSEURS` et `modele_valide` dans `src-tauri/src/ia.rs` ; `client` dans `src-tauri/src/ia/flux.rs`.
 
 **F4. Vol de la clé d’API de l’agent** (attaquants A et D).
@@ -177,13 +177,18 @@ Cette partie décrit la branche du prototype « Résumer les non-lus ». Elle n�
 
 **F5. Le contenu d’un salon reste sur le poste après le résumé** (attaquant D).
 - **Défense.** Le résumé et le texte envoyé ne vivent qu’en mémoire. Le journal des envois ne garde que des nombres, le salon et le destinataire ; les essais vérifient qu’aucun mot des messages n’y entre.
-- **Limite.** Le journal dit dans quels salons un résumé a été demandé, et n’est pas encore effacé à la déconnexion.
-- **À relire.** `src-tauri/src/ia/journal.rs` ; `le_journal_des_envois_ne_garde_que_des_nombres` dans les essais.
+  - À la fin de la session, les réglages, les salons autorisés, le journal des envois et la clé d’API sont effacés, comme la base locale.
+- **Limite.** Tant que la session dure, le journal dit dans quels salons un résumé a été demandé.
+- **À relire.** `src-tauri/src/ia/journal.rs` ; `oublier` dans `src-tauri/src/ia.rs`, appelée par `teardown` dans `src-tauri/src/matrix.rs` ; `le_journal_des_envois_ne_garde_que_des_nombres` et `a_la_deconnexion_reglages_cle_et_journal_du_resume_sont_effaces` dans les essais.
 
 **F6. Le résumé d’un salon sort ce que ses membres n’ont pas choisi de partager** : un message direct, un salon ouvert à des externes, un salon chiffré.
 - **Défense.** Le moteur exclut les messages directs et les salons ouverts à des externes, et tout salon dont la règle d’accès n’est pas connue. Un salon chiffré demande un accord de l’agent, salon par salon, distinct de l’envoi. Rien n’est lu d’un salon exclu.
 - **Limite.** L’accord est celui de l’agent qui résume, pas celui des autres membres.
 - **À relire.** `exclusions` dans `src-tauri/src/ia.rs` ; `salon_ia` dans `src-tauri/src/matrix/non_lus.rs`.
+
+**F8. La grille d’évaluation exécute ce qu’un modèle a écrit.** L’évaluation range des réponses de modèle dans une page HTML que l’agent ouvre dans son navigateur.
+- **Défense.** Tout le texte de la grille est échappé ; la page porte une politique qui interdit scripts, images et requêtes (`default-src 'none'`). L’évaluation passe par la garde F1 et n’envoie que les conversations fictives.
+- **À relire.** `ecrire` dans `src-tauri/src/ia/evaluation.rs` ; `l_evaluation_range_les_reponses_a_cote_des_points_attendus` dans les essais.
 
 **F7. Le texte envoyé désigne des personnes plus qu’il ne faut.**
 - **Défense.** Identifiants Tchap, adresses e-mail, numéros de téléphone et noms complets des membres sont remplacés avant l’envoi ; l’aperçu montre le texte exact et compte les remplacements.

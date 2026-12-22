@@ -273,3 +273,24 @@
   display: block;
   margin-top: 8px;
 }
+
+/* Évaluation du français : un champ, une confirmation, une avancée. */
+.ia-eval {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ia-eval .field-hint {
+  margin: 0;
+}
+.ia-eval .field-hint:empty {
+  display: none;
+}
+.ia-eval-go {
+  align-self: flex-start;
+}
+.ia-eval-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
