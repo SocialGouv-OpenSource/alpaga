@@ -147,6 +147,49 @@ Deux cas sortent de ce modèle :
   - Aucun secret n’est présent dans l’historique (#38).
   - Le dépôt est public. L’analyse des secrets de GitHub est activée, ainsi que le blocage des envois qui en contiennent.
 
+### F. Le résumé par un modèle de langue (prototype, hors de main)
+
+Cette partie décrit la branche du prototype « Résumer les non-lus ». Elle n’est ni fusionnée ni distribuée ; les défenses ont été vérifiées dans cette branche, le 22 décembre 2026. Un nouvel acteur entre dans le modèle : **le fournisseur du modèle**, qui reçoit en clair ce que l’agent lui envoie. Ce qu’il en fait n’est pas une menace que le code traite : c’est l’objet de la demande d’avis. Ce qui part est décrit dans [donnees-personnelles.md](donnees-personnelles.md).
+
+**F1. Un message réel part vers un modèle avant les avis.**
+- **Défense.**
+  - Sans l’option de compilation `essai-ia`, le moteur refuse toute demande ; avec elle, la connexion à Tchap est fermée et le trousseau a son propre service.
+  - En mode démo, la page ne donne qu’un identifiant : le moteur n’envoie que le corpus fictif qu’il embarque.
+  - La lecture des vrais salons est fermée par la constante `MESSAGES_REELS`, fausse : toute session ouverte ou en préparation est refusée, quels que soient les réglages.
+- **À relire.** `autoriser` dans `src-tauri/src/ia.rs` ; `hors_du_mode_demo_rien_ne_part` dans `src-tauri/src/ia/ia_tests.rs` ; `derriere_la_garde_les_salons_restent_fermes_tant_que_la_constante_est_fausse` dans `src-tauri/src/matrix/non_lus_tests.rs` ; `login` dans `src-tauri/src/lib.rs` ; `SERVICE` dans `src-tauri/src/storage.rs`.
+
+**F2. Un message piégé dicte sa réponse au modèle** (attaquant A) : faire annoncer une fausse décision, glisser un lien, faire taire un point.
+- **Défense.**
+  - Le résumé s’affiche comme du texte brut : ni Markdown, ni lien cliquable, ni image, ni bouton tiré de son contenu. Il ne déclenche aucune action, et la page n’a pas accès au réseau (A5).
+  - Il est marqué « Généré par IA », dit qu’il peut se tromper et renvoie aux messages.
+  - La consigne dit au modèle que les messages sont des données, et de signaler une instruction sans la suivre.
+- **Limite.** Rien n’empêche un modèle d’obéir quand même : le texte du résumé peut être faux. La défense est qu’il ne peut rien faire, et que l’agent garde les messages sous les yeux. Une conversation du jeu d’évaluation contient un tel piège (`ia-18`).
+- **À relire.** `IaPanel` dans `src/components/Ia.tsx` ; `CONSIGNE` dans `src-tauri/src/ia.rs`.
+
+**F3. Un réglage piégé envoie le texte ailleurs** (attaquant A par une faille de la page, ou D).
+- **Défense.** La page ne donne jamais d’adresse : le moteur choisit dans une liste fermée, par un identifiant. HTTPS seulement vers un fournisseur réel, aucune redirection suivie, nom de modèle limité à des lettres, chiffres et `. _ : / -`.
+- **À relire.** `FOURNISSEURS` et `modele_valide` dans `src-tauri/src/ia.rs` ; `client` dans `src-tauri/src/ia/flux.rs`.
+
+**F4. Vol de la clé d’API de l’agent** (attaquants A et D).
+- **Défense.** La clé se saisit dans une fenêtre du système, hors de la page, et va dans le trousseau (D1). Aucune commande ne la rend à la page. Elle n’est écrite ni dans les réglages, ni dans un journal, ni dans un message d’erreur.
+- **Limite.** La fenêtre de saisie n’a encore été vue fonctionner sur aucune plateforme.
+- **À relire.** `src-tauri/src/ia/cle.rs` ; `ia_saisir_cle` dans `src-tauri/src/ia/commandes.rs` ; `un_refus_du_serveur_ne_cite_ni_son_corps_ni_la_cle` dans les essais.
+
+**F5. Le contenu d’un salon reste sur le poste après le résumé** (attaquant D).
+- **Défense.** Le résumé et le texte envoyé ne vivent qu’en mémoire. Le journal des envois ne garde que des nombres, le salon et le destinataire ; les essais vérifient qu’aucun mot des messages n’y entre.
+- **Limite.** Le journal dit dans quels salons un résumé a été demandé, et n’est pas encore effacé à la déconnexion.
+- **À relire.** `src-tauri/src/ia/journal.rs` ; `le_journal_des_envois_ne_garde_que_des_nombres` dans les essais.
+
+**F6. Le résumé d’un salon sort ce que ses membres n’ont pas choisi de partager** : un message direct, un salon ouvert à des externes, un salon chiffré.
+- **Défense.** Le moteur exclut les messages directs et les salons ouverts à des externes, et tout salon dont la règle d’accès n’est pas connue. Un salon chiffré demande un accord de l’agent, salon par salon, distinct de l’envoi. Rien n’est lu d’un salon exclu.
+- **Limite.** L’accord est celui de l’agent qui résume, pas celui des autres membres.
+- **À relire.** `exclusions` dans `src-tauri/src/ia.rs` ; `salon_ia` dans `src-tauri/src/matrix/non_lus.rs`.
+
+**F7. Le texte envoyé désigne des personnes plus qu’il ne faut.**
+- **Défense.** Identifiants Tchap, adresses e-mail, numéros de téléphone et noms complets des membres sont remplacés avant l’envoi ; l’aperçu montre le texte exact et compte les remplacements.
+- **Limite.** Un tiers cité dans un message, un nom de famille seul, un numéro de dossier ne sont pas reconnus.
+- **À relire.** `src-tauri/src/ia/nettoyage.rs` et ses essais.
+
 ## Ce qui n’est pas encore couvert
 
 - **La passerelle push**, qui n’est pas encore dans main. Sa revue est dans #41, et la limite de débit dans #169.

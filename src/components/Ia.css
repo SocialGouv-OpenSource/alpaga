@@ -155,3 +155,121 @@
   flex: 1;
   min-width: 0;
 }
+
+/* Canal où le résumé n'est jamais proposé : message direct, salon ouvert à des externes. */
+.ia-offer-off {
+  margin: 0;
+  background: var(--code);
+  color: var(--text-2);
+  border-bottom-color: var(--line);
+}
+.ia-offer-off .icon {
+  color: var(--muted);
+}
+
+/* Le titre du résumé porte la marque « Généré par IA » ; il reçoit le focus quand le résumé commence. */
+.ia-summary-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ia-summary-head h2:focus-visible,
+.ia-text:focus-visible,
+.ia-exact pre:focus-visible,
+.ia-journal-scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* L'aperçu et les réglages défilent dans la fenêtre, pas la fenêtre dans l'écran. */
+.ia-preview .dialog-body,
+.ia-settings {
+  max-height: min(68vh, 640px);
+  overflow-y: auto;
+}
+.ia-notes {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.ia-exact .field-hint {
+  margin: 8px 0 0;
+}
+
+/* Salons chiffrés autorisés. */
+.ia-salons {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.ia-salons li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.ia-salons li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.ia-salons .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Journal des envois : un tableau, qui défile s'il est long. */
+.ia-journal-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ia-journal-head h3,
+.ia-settings h3 {
+  margin: 0;
+}
+.ia-journal .field-hint {
+  margin: 2px 0 0;
+}
+.ia-journal-scroll {
+  margin-top: 8px;
+  max-height: 200px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.ia-journal table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.ia-journal th,
+.ia-journal td {
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line-soft);
+}
+.ia-journal th {
+  position: sticky;
+  top: 0;
+  background: var(--raised);
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ia-journal tr:last-child td {
+  border-bottom: none;
+}
+
+/* « Autoriser » : sous l'explication, loin du bouton d'envoi. */
+.ia-allow {
+  display: block;
+  margin-top: 8px;
+}

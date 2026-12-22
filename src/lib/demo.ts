@@ -601,14 +601,15 @@ function iaSeed(): { channels: Channel[]; messages: Record<string, Message[]>; f
   for (const c of ia.canaux) {
     const list = c.messages.map((m, i) => {
       const id = `${c.id}-${i + 1}`;
+      const reactions = (m.reactions ?? []).map(([key, count]) => [String(key), Number(count)] as [string, number]);
       const base = m.piece
         ? attached(id, m.de, "00:00", "file", { name: m.piece }, m.texte)
-        : message(id, m.de, "00:00", m.texte);
+        : message(id, m.de, "00:00", m.texte, reactions);
       if (m.piece) {
         DEMO_SCANS[`$${id}`] = ["clean", 400];
         DEMO_FILES[`$${id}`] = m.piece;
       }
-      return { ...base, ts: new Date(m.le).getTime() };
+      return { ...base, ts: new Date(m.le).getTime(), edited: m.modifie === true };
     });
     const fresh = list.slice(c.nonLusDepuis);
     seed.messages[c.id] = list;
@@ -618,7 +619,11 @@ function iaSeed(): { channels: Channel[]; messages: Record<string, Message[]>; f
         id: c.id,
         teamIds: [IA_EQUIPE],
         name: c.canal,
-        kind: "team",
+        // Les deux salons hors du jeu d'évaluation : un message direct, un salon ouvert aux externes.
+        kind: c.direct ? "dm" : "team",
+        peer: c.direct && c.avec ? `@${c.avec}:demo` : null,
+        external: c.externes === true,
+        encrypted: c.chiffre !== false,
         unread: true,
         mentions: fresh.filter((m) => m.highlighted).length,
         topic: c.sujet,

@@ -20,12 +20,11 @@ const lent = process.argv.includes("--lent");
 const panne = process.argv.includes("--panne");
 const corpus = JSON.parse(readFileSync(new URL("../src/lib/ia-conversations.json", import.meta.url), "utf8"));
 
-/** La conversation fictive dont le premier message non lu figure dans le texte reçu. */
+/** La conversation fictive dont un message non lu figure dans le texte reçu. */
 function reconnaitre(texte) {
-  return corpus.conversations.find((c) => {
-    const premier = c.messages[c.nonLusDepuis]?.texte.split("\n")[0];
-    return premier && texte.includes(premier);
-  });
+  return [...corpus.conversations, ...(corpus.horsEvaluation ?? [])].find((c) =>
+    c.messages.slice(c.nonLusDepuis).some((m) => texte.includes(m.texte.split("\n")[0])),
+  );
 }
 
 function liste(points) {
@@ -36,7 +35,7 @@ function reponse(conversation) {
   if (!conversation) {
     return "[Simulation : aucun modèle n’a été appelé.]\nCe texte ne vient pas d’une conversation fictive connue du faux serveur.";
   }
-  const a = conversation.attendus;
+  const a = conversation.attendus ?? {};
   return [
     "[Simulation : aucun modèle n’a été appelé. Voici les points attendus de cette conversation fictive.]",
     `En bref : ${conversation.sujet}.`,

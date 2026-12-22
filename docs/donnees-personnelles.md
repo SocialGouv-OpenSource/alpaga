@@ -104,6 +104,73 @@ L’abonnement demande au serveur le format `event_id_only`. Le serveur n’envo
 - **Apple** voit, pour chaque notification, l’iPhone visé, l’heure et ce que montre le tableau.
 - **Google (FCM)** ne voit rien. Alpaga n’a pas de push sur Android : il prévient seulement quand il tourne, au premier plan ou en arrière-plan, où un service le garde connecté tant qu’une session est ouverte (#205). Si un push Android arrive, cette page sera à revoir.
 
+## Résumé des non-lus par un modèle de langue (prototype, hors de main)
+
+Cette section décrit la branche du prototype « Résumer les non-lus » (`src-tauri/src/ia.rs`), qui n’est ni fusionnée ni distribuée. Rien de ce qui suit n’existe dans une version publiée. Elle est écrite pour la demande d’avis à la sécurité des systèmes d’information et au délégué à la protection des données : **tant que ces avis ne sont pas rendus, aucun message réel ne part vers un modèle**, et le code le garantit.
+
+### Ce qui garantit qu’aucun message réel ne part
+
+- La version publiée est compilée sans l’option `essai-ia` : le moteur y refuse toute demande de résumé, et l’interface ne la propose pas.
+- Dans la version d’essai, la connexion à Tchap est fermée. Seul le mode démo existe, et le moteur n’envoie que le texte de conversations fictives qu’il embarque (`src/lib/ia-conversations.json`). La page ne lui donne qu’un identifiant.
+- La lecture des vrais non-lus d’un salon est écrite et essayée contre un faux serveur Matrix, mais fermée par une constante du code (`ia::MESSAGES_REELS`, fausse) : dès qu’une session Tchap existe ou se prépare, tout est refusé. L’ouvrir demande de changer le code, donc une revue.
+- Les essais du moteur le vérifient : pour chaque état de session, aucune requête ne part et le trousseau n’est pas lu (`src-tauri/src/ia/ia_tests.rs`, `src-tauri/src/matrix/non_lus_tests.rs`).
+
+### Ce qui partirait, le jour où les avis le permettent
+
+Le résumé ne part que sur un geste de l’agent, dans un canal, après un aperçu qu’il confirme. Aucun traitement de fond, aucun envoi automatique.
+
+| | Part vers le fournisseur | Reste sur l’appareil |
+| --- | --- | --- |
+| Texte des messages non lus du canal, réponses des fils comprises | Oui, déchiffré, après nettoyage | — |
+| Auteur de chaque message | Son prénom ; l’initiale du nom si deux auteurs ont le même prénom | Identifiant Tchap, nom complet, service |
+| Date et heure de chaque message | Oui, à l’heure de l’appareil | — |
+| Réactions | L’emoji et le nombre de personnes | Qui a réagi |
+| Pièces jointes | Seulement le fait qu’il y en avait une | Le fichier et son nom |
+| Messages lus, messages supprimés, messages que l’appareil ne sait pas déchiffrer | Non | Oui |
+| Nom du canal, de l’équipe, identifiants du salon et des messages | Non | Oui |
+| Clé d’API de l’agent | Oui, dans l’en-tête de la requête, comme toute clé d’API | Dans le trousseau |
+| Adresse IP du poste, heure, taille de la demande | Vues par le fournisseur, comme par tout service en ligne | — |
+
+**Le nettoyage du texte** (`src-tauri/src/ia/nettoyage.rs`) remplace, avant l’envoi : un identifiant Tchap par le prénom de la personne, ou par « une personne » ; une adresse e-mail par « [adresse] » ; un numéro de téléphone français par « [téléphone] » ; le nom complet d’un membre du salon par son prénom. L’aperçu dit combien de remplacements ont été faits et montre le texte exact.
+
+**Ce que le nettoyage ne sait pas faire** : reconnaître le nom d’une personne qui n’est pas membre du salon (un usager, un tiers), un nom de famille écrit seul, un numéro de dossier ou d’allocataire, une donnée de santé. Le contenu d’un message reste ce que son auteur a écrit. C’est une question posée au délégué à la protection des données, pas un problème résolu.
+
+**Les exclusions** (`ia::exclusions`), appliquées par le moteur avant toute lecture :
+
+- un message direct, à deux ou à plusieurs, n’est jamais résumé ;
+- un salon ouvert à des externes n’est jamais résumé ; si la règle d’accès du salon n’est pas connue, il est traité comme tel ;
+- un salon chiffré n’est résumé que si l’agent l’a autorisé, pour ce salon, par un geste distinct de l’envoi. Il retire cette autorisation quand il veut.
+
+**La taille** : au plus 300 messages par résumé, les plus récents ; au plus 2 000 caractères par message ; au-delà de 24 000 caractères, plusieurs demandes successives, puis une demande qui réunit leurs relevés. L’aperçu le dit.
+
+### Vers qui
+
+Un seul fournisseur réel figure dans la liste fermée du code : **Scaleway** (`api.scaleway.ai`), par son API compatible « chat completions ». L’adresse ne vient jamais d’un réglage libre, et une redirection n’est pas suivie. La version d’essai y ajoute un faux serveur sur le poste lui-même (`127.0.0.1`), sans modèle, pour montrer ce qui part.
+
+Ce que le fournisseur fait de ce qu’il reçoit (durée de conservation, journaux, localisation, sous-traitance) relève de ses engagements et de l’avis demandé : cette page ne l’affirme pas.
+
+### Ce que le prototype garde sur l’appareil
+
+| Donnée | Où | Protection | Effacée |
+| --- | --- | --- | --- |
+| Réglages : activé ou non, fournisseur, modèle, salons chiffrés autorisés (leurs identifiants) | `ia.json`, dossier de données de l’app | Aucune | Par l’agent, salon par salon ; **pas encore à la déconnexion** |
+| Clé d’API de l’agent | Trousseau du système, à côté de la session | Celle du système | Par l’agent (« Effacer la clé ») ; **pas encore à la déconnexion** |
+| Journal des envois : date, identifiant du salon, fournisseur, modèle, nombre de messages, de caractères et de demandes, durée, issue. Ni texte, ni prénom, ni résumé, ni clé | `ia-envois.jsonl`, dossier de données de l’app, 500 lignes au plus | Aucune | Par l’agent (« Effacer le journal ») ; **pas encore à la déconnexion** |
+| Le résumé | Mémoire de la page, le temps de l’afficher | — | À la fermeture du résumé, du canal ou de l’app. Jamais écrit : ni base, ni fichier, ni journal |
+| Le texte envoyé | Mémoire du moteur, le temps de la demande | — | À la fin de la demande |
+
+La clé se saisit dans une fenêtre du système, hors de la page : l’interface ne la reçoit jamais, et le moteur ne la rend à personne.
+
+Le journal de l’app (`alpaga.log`) reçoit une ligne par résumé : le nombre de messages et le nom du fournisseur. Une erreur y est écrite par le code de réponse du serveur, jamais par son corps.
+
+### Limites connues du prototype
+
+- Les réglages, la clé et le journal des envois ne sont pas effacés à la déconnexion. À faire avant toute version réelle.
+- Le journal des envois garde l’identifiant du salon : il dit dans quels salons l’agent a demandé un résumé.
+- Le nettoyage ne reconnaît que les membres du salon (voir plus haut).
+- Les autres participants d’un salon ne sont pas informés qu’un collègue en demande un résumé. L’information des agents est une des questions de la demande d’avis.
+- La saisie de la clé hors de la page n’a été vue fonctionner sur aucune plateforme : écrite pour Mac, Windows et Linux, jamais ouverte par une personne.
+
 ## Ce qu’Alpaga ne fait pas
 
 - **Pas de statistiques d’usage ni de rapports d’erreur.** Les dépendances (`package.json`, `Cargo.lock`) ne contiennent aucune bibliothèque de mesure, de suivi ou de rapport d’erreur.
