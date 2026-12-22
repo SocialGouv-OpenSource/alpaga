@@ -34,7 +34,7 @@ Pour un bug, partez de ce que la personne voit :
 | `logs.rs`, `journal_requetes.rs` | Journal du bureau dans un fichier ; une ligne par requête en erreur |
 | `open_files.rs` | Mac et Linux : la limite des fichiers ouverts, relevée au lancement |
 | `navigation.rs`, `browser.rs` | La fenêtre ne quitte jamais l’app ; les liens s’ouvrent dans le navigateur du système |
-| `capture.rs` | Micro, caméra et partage d’écran refusés à toute page de la fenêtre (#875) |
+| `capture.rs` | Micro, caméra et partage d’écran refusés à toute page de la fenêtre (#875) ; le micro accordé une fois après un clic de l’agent, pour un message vocal (#964) |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element |
 | `texte.rs` | Caractères invisibles, une seule liste pour le moteur et la page |
 | `app_menu.rs` | Mac : la barre des menus |
@@ -64,6 +64,7 @@ Dans `matrix/`, un module par domaine :
 - `lib/store.ts` : l’état et toutes les actions. Les composants le lisent avec `useStore()` et n’appellent jamais le moteur eux-mêmes.
 - `lib/types.ts` : le contrat `Backend`. `lib/tauri.ts` l’appelle par `invoke` ; `lib/demo.ts` le simule.
 - `lib/markdown.tsx` : mise en forme des messages, sans jamais injecter de HTML reçu.
+- `lib/highlight.ts` : coloration des blocs de code (highlight.js, chargé à part). Sa sortie est relue en texte et en classes `hljs-…`, jamais injectée.
 - Le reste de `lib/` : de petites fonctions pures, chacune avec son fichier d’essais à côté (`x.ts`, `x.test.ts`).
 
 ### Ajouter ou changer une commande
@@ -128,19 +129,20 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Messages, fils, lecture | `messages_tests.rs`, `threads_tests.rs`, `receipts_tests.rs`, `state_messages_tests.rs` | `rows.test.ts`, `readmarker.test.ts`, `store.threads.test.ts` | `bureau/parcours.spec.ts`, `bureau/repere-nouveaux.spec.ts`, `bureau/date-collee.spec.ts` |
 | Envoi, zone de saisie | `messages_tests.rs`, `drafts_tests.rs` | `commands.test.ts`, `store.commands.test.ts`, `mentions.test.ts`, `drafts.test.ts` | `bureau/commandes.spec.ts`, `commun/brouillons.spec.ts`, `commun/emoji.spec.ts` |
 | Pièces jointes | `files_tests.rs`, et les essais de `antivirus.rs`, `photos.rs`, `videos.rs` | `attachments.test.ts`, `store-uploads.test.ts` | `commun/pieces-jointes.spec.ts`, `commun/fichiers-refuses.spec.ts` |
+| Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
 | Notifications | `alerts_tests.rs`, `notify_tests.rs`, `room_mention_tests.rs` | | `bureau/notifications-canal.spec.ts` |
 | Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
 | Mise à jour automatique | les essais de `updates.rs` | `store.update.test.ts` (moteur simulé) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`, ou `?paquet-deb`) |
-| Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs` | `markdown.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts` |
+| Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs` | `markdown.test.ts`, `highlight.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts`, `bureau/coloration-code.spec.ts` |
 | Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |
 | Typographie des textes | `typographie_tests.rs` | `typographie.test.ts` | |
 | Contraste renforcé du système | | | `bureau/contraste-renforce.spec.ts` |
 
-Le faux serveur ne chiffre pas. Le chiffrement de bout en bout et la vérification entre appareils sont essayés contre un vrai serveur (essais `reel_*`), et leurs écrans dans les navigateurs, où l’autre appareil est simulé par la démo (#890). Le SSO de Tchap n’a aucun essai automatique. La recette ([`recette.md`](recette.md)) vérifie le tout à la main, avec deux comptes, avant chaque version.
+Le faux serveur ne chiffre pas. Le chiffrement de bout en bout et la vérification entre appareils sont essayés contre un vrai serveur (essais `reel_*`), et leurs écrans dans les navigateurs, où l’autre appareil est simulé par la démo (#890). Le même job joue la mise à jour d’une version à la suivante (#910) : le moteur de la version précédente écrit un profil (`profil_precedent_ecrit`), celui de la version candidate le rouvre (`profil_precedent_relu`). Le SSO de Tchap n’a aucun essai automatique. La recette ([`recette.md`](recette.md)) vérifie le tout à la main, avec deux comptes, avant chaque version.
 
 ## Les pièges déjà rencontrés
 

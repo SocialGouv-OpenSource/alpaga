@@ -70,6 +70,7 @@ test("barre de la zone de saisie : cibles de 44 × 44, « Envoyer » compris ; m
   expect(liste.map((b) => b.nom)).toEqual([
     "Mise en forme",
     "Joindre un fichier",
+    "Créer un sondage",
     "Insérer un emoji",
     "Mentionner quelqu’un",
     "Envoyer",
