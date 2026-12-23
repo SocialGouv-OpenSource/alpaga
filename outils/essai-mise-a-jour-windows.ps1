@@ -218,6 +218,9 @@ $attendue = (Get-Item $Candidat).VersionInfo.ProductVersion
 if (-not $attendue) { Echec "le setup candidat ne dit pas sa version" }
 $attendue = $attendue.Trim()
 if (Trouver-Alpaga) { Echec "Alpaga est déjà installé : l'essai ne prouverait rien" }
+# L'essai efface à la fin les données qu'il a créées : jamais celles de quelqu'un, gardées après
+# une désinstallation.
+foreach ($dossier in $donnees) { if (Test-Path $dossier) { Echec "Alpaga a déjà des données sur ce poste ($dossier) : l'essai les effacerait" } }
 Essayer "l'app se ferme" $true
 Essayer "l'app reste ouverte" $false
 Write-Host "OK"
