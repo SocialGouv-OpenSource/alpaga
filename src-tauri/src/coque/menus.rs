@@ -16,6 +16,7 @@ use super::{registre::Registered, reglage::Settings};
 
 /// Ce que le menu porte : rien, tant qu'aucune intégration du registre n'est
 /// allumée ; sinon les entrées fixes, et les clés de celles qui s'ouvrent seules.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn wanted(settings: &Settings, registry: &[Registered]) -> Option<Vec<&'static str>> {
     settings.require_any(registry).ok()?;
     let openers = registry.iter().map(|(integration, _)| *integration).filter(|integration| integration.opens_alone);
@@ -139,13 +140,16 @@ mod tests {
     use super::*;
     use crate::coque::{essais, registre};
 
-    /// Registre vide : le menu est celui du chat, même si un fichier de réglages
-    /// nomme une intégration que l'app ne connaît pas.
+    /// Sans intégration allumée, le menu est celui du chat, même si un fichier de réglages
+    /// nomme une intégration que l'app ne connaît pas, ou en nomme une sans l'allumer.
     #[test]
     fn le_menu_ne_change_qu_avec_une_integration_allumee() {
         let named = Settings::read(br#"{"tableau":true,"notes":true}"#);
         assert_eq!(wanted(&Settings::default(), &registre::all()), None);
         assert_eq!(wanted(&named, &registre::all()), None);
+        let mut off = Settings::default();
+        registre::all().iter().for_each(|(integration, _)| off.set(integration.key, false));
+        assert_eq!(wanted(&off, &registre::all()), None);
         assert_eq!(wanted(&Settings::default(), &essais::registry()), None);
         assert_eq!(wanted(&Settings::read(br#"{"notes":true}"#), &essais::registry()), Some(vec![]));
         assert_eq!(wanted(&named, &essais::registry()), Some(vec!["tableau"]));

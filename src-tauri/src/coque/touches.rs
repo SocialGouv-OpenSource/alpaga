@@ -8,6 +8,8 @@
 //! Quand le focus est dans la page du chat, c'est elle qui les lit
 //! (`src/coque/onglets.ts`), avec la même règle.
 
+#![cfg_attr(not(windows), allow(dead_code))]
+
 const TAB: u32 = 0x09;
 const ONE: u32 = 0x31;
 const NINE: u32 = 0x39;
