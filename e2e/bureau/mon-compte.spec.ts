@@ -1,7 +1,7 @@
 // « Mon compte » (#945), en mode démo : la photo, recadrée avant l'envoi ; la liste rouge ;
 // l'identifiant et la signature mail, à copier.
 import type { Locator, Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { expect, guetter, ouvrirDemo, test } from "../outils";
 
 async function monCompte(page: Page) {
   await page.getByRole("button", { name: "Mon compte", exact: true }).click();
@@ -172,8 +172,9 @@ test("identifiant et signature mail : copiés, et la copie est confirmée (#945)
   // L'identifiant du compte.
   const identifiant = (await compte.locator(".account-id .ellipsis").textContent()) ?? "";
   expect(identifiant).toMatch(/^@[^:]+:.+$/);
+  const copieDe = await guetter(compte.locator(".account-id"));
   await compte.getByRole("button", { name: "Copier l’identifiant" }).click();
-  await expect(compte.locator(".account-id")).toContainText("✓");
+  await expect.poll(copieDe).toContainEqual(expect.stringContaining("✓"));
   if (browserName === "chromium") expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(identifiant);
 
   // L'aperçu de la signature : un lien vers soi sur Tchap, qui ne s'ouvre pas et n'arrête pas Tab.
@@ -189,8 +190,9 @@ test("identifiant et signature mail : copiés, et la copie est confirmée (#945)
 
   // « Copier la signature » : le bouton le confirme, puis reprend son nom.
   const copier = compte.getByRole("button", { name: "Copier la signature" });
+  const noms = await guetter(copier);
   await copier.click();
-  await expect(compte.getByRole("button", { name: "Signature copiée ✓" })).toBeVisible();
+  await expect.poll(noms).toContain("Signature copiée ✓");
   await expect(compte.locator(".row-error")).toHaveCount(0);
   // WebKit ne laisse relire le presse-papiers qu'au geste de l'utilisateur : la confirmation suffit.
   if (browserName === "chromium") {

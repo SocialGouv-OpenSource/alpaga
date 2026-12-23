@@ -2,7 +2,7 @@
 // dans Chromium, base de WebView2 sous Windows, et WebKit, moteur de l'app sur Mac.
 // L'interface seule : ni le moteur Rust, ni Tchap. Les données de la démo sont fictives.
 import type { Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { expect, guetter, ouvrirDemo, test } from "../outils";
 
 const canaux = (page: Page) => page.getByRole("navigation", { name: "Canaux" });
 const titre = (page: Page, nom: string) => page.getByRole("heading", { level: 1, name: nom });
@@ -102,11 +102,12 @@ test("chercher un message avec ⌘ K, tous les résultats avec ⌘ Entrée, puis
   // Après les canaux et les personnes : les messages les plus récents qui contiennent le texte.
   const message = allerA.getByRole("option", { name: /Revue de code ouverte/ });
   await expect(message).toBeVisible();
-  // Le message ouvre son canal, dans une autre équipe, et y est surligné.
+  // Le message ouvre son canal, dans une autre équipe, et y est surligné deux secondes.
+  const surlignes = await guetter(page.locator("body"), ".msg.found");
   await message.click();
   await expect(allerA).toBeHidden();
   await expect(titre(page, "#atlas-dev")).toBeVisible();
-  await expect(page.getByRole("main").locator(".msg.found")).toContainText("Revue de code ouverte");
+  await expect.poll(surlignes).toContainEqual(expect.stringContaining("Revue de code ouverte"));
 
   // ⌘ Entrée : tous les messages trouvés, dans le panneau de recherche.
   await page.keyboard.press("ControlOrMeta+k");
@@ -304,8 +305,9 @@ test("fichiers joints : joindre, retirer, envoyer avant le texte, refuser", asyn
 
   // Les fichiers partent d'abord, chacun en événement à part, puis le texte.
   await saisie.fill("Le compte rendu de jeudi");
+  const etapes = await guetter(fichiers);
   await page.getByRole("button", { name: "Envoyer" }).click();
-  await expect(fichiers).toContainText("Envoi…");
+  await expect.poll(etapes).toContainEqual(expect.stringContaining("Envoi…"));
   const conversation = page.getByRole("main");
   await expect(conversation.locator(".attachment", { hasText: "compte-rendu.pdf" })).toBeVisible();
   await expect(conversation.getByText("Le compte rendu de jeudi")).toBeVisible();
@@ -372,12 +374,12 @@ test("aller au message depuis un résultat de recherche (#614)", async ({ page, 
   const panneau = page.getByRole("complementary", { name: "Recherche" });
   const resultat = panneau.locator(".result").first();
   await expect(resultat).toBeVisible();
+  const signales = await guetter(page.locator("body"), ".msg.found");
   await resultat.click();
-  // Le message s'ouvre au milieu de l'écran, signalé deux secondes.
-  const trouve = page.locator(".msg.found");
-  await expect(trouve).toBeVisible();
-  await expect(trouve).toBeInViewport();
-  await expect(trouve).toHaveCount(0, { timeout: 5000 });
+  // Le message s'ouvre au milieu de l'écran, avec le focus, signalé deux secondes.
+  await expect.poll(async () => (await signales()).length).toBeGreaterThan(0);
+  await expect(page.locator(".msg:focus")).toBeInViewport();
+  await expect(page.locator(".msg.found")).toHaveCount(0);
 });
 
 test("« Ne pas déranger » pendant une heure, puis l'arrêter (#645)", async ({ page, depart }) => {

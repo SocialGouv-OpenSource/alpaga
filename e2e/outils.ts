@@ -64,6 +64,28 @@ export async function ouvrirDemo(page: Page, depart: string) {
 }
 
 /**
+ * Retient, à partir de maintenant, chaque texte que prend `zone`, ou chaque élément de la zone
+ * désigné par `selecteur` (CSS). À poser avant le geste, pour un état qui ne dure qu'une ou deux
+ * secondes : une annonce vidée puis redite, « Copié », un message signalé. Un `expect` qui le
+ * cherche après coup le manque si la machine se fige entre le geste et sa première lecture. La
+ * page, elle, le note au moment où il passe : `await expect.poll(vus).toContain("Copié")`.
+ * La zone doit rester la même du geste à la lecture.
+ */
+export async function guetter(zone: Locator, selecteur?: string): Promise<() => Promise<string[]>> {
+  const notes = await zone.evaluateHandle((el, selecteur) => {
+    const textes: string[] = [];
+    new MutationObserver(() => {
+      for (const e of selecteur ? el.querySelectorAll(selecteur) : [el]) {
+        const texte = e.textContent ?? "";
+        if (texte !== textes.at(-1)) textes.push(texte);
+      }
+    }).observe(el, { subtree: true, childList: true, characterData: true, attributeFilter: ["class"] });
+    return textes;
+  }, selecteur);
+  return () => notes.jsonValue();
+}
+
+/**
  * Attend la fin des animations de la page : l'écran d'un canal qui glisse, une feuille qui
  * monte. Avant un geste posé à une place mesurée : sous charge, une animation tarde à
  * partir, Playwright croit sa cible arrêtée à sa place de départ, et le geste tombe à côté

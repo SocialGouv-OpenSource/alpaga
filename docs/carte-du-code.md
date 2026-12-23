@@ -182,6 +182,7 @@ Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
 - **Entrée n’envoie que ce qui est déjà joint.** Un fichier n’entre dans la zone de saisie qu’après sa lecture (`attachFiles`). Un essai qui presse Entrée aussitôt n’envoie rien sur une machine lente : attendre d’abord son bouton « Retirer … » (#1034).
 - **Les animations faussent les gestes.** Au téléphone, un appui long ou un clic lancé pendant qu’un écran glisse tombe à côté. Attendre que l’écran soit en place avant le geste (#727, #796).
 - **Sur une machine saturée, un tap devient un appui long.** Le navigateur lève le doigt en retard : à partir de 450 ms, l’app ouvre la feuille de l’appui long, à raison. L’essai s’arrête alors sur « Le tap a duré … ms » (`tapBref`, `e2e/outils.ts`). L’app n’est pas en cause : relancer avec moins de processus (`--workers`), sans délai de plus (#889).
+- **Un état bref se note, il ne se guette pas.** « Copié », une annonce vidée puis redite, un message surligné durent une à trois secondes : si la machine se fige, `expect` arrive trop tard (#1135). `guetter` (`e2e/outils.ts`), posé avant le geste, le fait noter par la page.
 - **Le SDK relance de lui-même les erreurs 5xx.** Un faux serveur qui répond 500 fait durer l’essai, et sa seconde réponse peut masquer ce qu’on voulait essayer. Pour simuler un échec sans relance, répondre 4xx.
 - **Un essai qui passe seul peut échouer dans la suite entière.** La machine est plus chargée, et les ordres changent. Avant de pousser un changement du moteur, lancer toute la suite, deux fois.
 
