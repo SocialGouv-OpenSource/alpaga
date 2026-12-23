@@ -741,19 +741,24 @@ impl MatrixService {
         })
     }
 
-    /// Chaque réponse de synchronisation traitée (salon rejoint, quitté, état
-    /// changé : règle d'accès, `m.direct`) fait recalculer la liste des
+    /// Chaque salon d'une réponse de synchronisation (rejoint, quitté, état
+    /// changé : règle d'accès) fait recalculer sa ligne de la liste des
     /// salons, et avec elle les canaux de la synthèse
-    /// ([`Self::digest_rooms_listed`]). La liste seule ne suffit pas : un
-    /// salon quitté en sort sans la faire recalculer, et un salon rejoint peut
-    /// y entrer avant que la session le dise rejoint.
+    /// ([`Self::digest_rooms_listed`]) ; les autres lignes sont reprises
+    /// (#702), et une réponse vide ne recalcule rien. La liste seule ne
+    /// suffit pas : un salon quitté en sort sans la faire recalculer, et un
+    /// salon rejoint peut y entrer avant que la session le dise rejoint.
+    /// Un changement de `m.direct` arrive par la ligne du salon, que le SDK
+    /// met à jour (`direct_targets` est dans son empreinte).
     pub(super) async fn digest_rooms_task(self: Arc<Self>, client: Client) {
         use tokio::sync::broadcast::error::RecvError;
         let mut updates = client.subscribe_to_all_room_updates();
         loop {
             match updates.recv().await {
                 Ok(updates) => {
-                    self.rooms_refresh.notify_one();
+                    for room_id in updates.joined.keys().chain(updates.left.keys()).chain(updates.invited.keys()) {
+                        self.rooms_refresh.room(room_id.as_str());
+                    }
                     // Un salon quitté sort des réglages sans attendre la liste.
                     if !updates.left.is_empty() {
                         self.clone().digest_rooms_listed(client.clone()).await;
@@ -845,7 +850,7 @@ pub fn exclusion(room: RoomFacts) -> Option<DigestExclusion> {
         Some(DigestExclusion::Direct)
     } else {
         match room.rule {
-            None => Some(DigestExclusion::UnknownRule),
+            None | Some(AccessRule::Unknown) => Some(DigestExclusion::UnknownRule),
             Some(AccessRule::External) => Some(DigestExclusion::External),
             Some(_) => None,
         }

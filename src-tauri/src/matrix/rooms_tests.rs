@@ -870,3 +870,58 @@ async fn un_salon_sans_reponse_du_serveur_est_relu_plus_tard() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
+
+/// La tâche qui suit les canaux de la synthèse (#1033) ne demande que les
+/// lignes des salons d'une réponse de synchronisation, jamais toute la liste
+/// (#702) : ni pour une réponse vide, ni pour un message dans un salon. On
+/// compte les demandes de recalcul de tous les salons, pas les lignes
+/// refaites : la tâche des fils en demande aussi, salon par salon, au gré du
+/// cache d'événements.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_synchro_ne_fait_pas_recalculer_toute_la_liste() {
+    use std::sync::atomic::Ordering;
+    const SALONS: usize = 60;
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    let mut join = serde_json::Map::new();
+    for i in 0..SALONS {
+        let events = vec![
+            state(
+                "m.room.create",
+                "",
+                OTHER,
+                &format!("$creation-{i}"),
+                1,
+                json!({ "creator": OTHER, "room_version": "10" }),
+            ),
+            state("m.room.member", me, me, &format!("$arrivee-{i}"), 2, json!({ "membership": "join" })),
+            state("m.room.name", "", OTHER, &format!("$nom-{i}"), 3, json!({ "name": format!("salon {i}") })),
+            state("im.vector.room.access_rules", "", OTHER, &format!("$acces-{i}"), 4, json!({ "rule": "restricted" })),
+        ];
+        join.insert(format!("!salon-{i}:localhost"), joined(events, vec![]));
+    }
+    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": join } })).await;
+    rooms_when(&bench, "liste complète", |rooms| rooms["channels"].as_array().is_some_and(|c| c.len() == SALONS)).await;
+    server_quiet(&server).await;
+
+    let before = bench.service.rooms_refresh.all_requests.load(Ordering::Relaxed);
+    sync(&bench, &server, json!({ "next_batch": "vide" })).await;
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "m1", "rooms": { "join": { "!salon-9:localhost": {
+            "timeline": { "events": [{ "type": "m.room.message", "sender": OTHER, "event_id": "$message",
+                "origin_server_ts": 100, "content": { "msgtype": "m.text", "body": "Bonjour" } }], "limited": false },
+            "unread_notifications": { "notification_count": 1, "highlight_count": 0 },
+        } } } }),
+    )
+    .await;
+    rooms_when(&bench, "message lu dans la liste", |rooms| {
+        channel(rooms, "!salon-9:localhost").is_some_and(|c| c["unread"] == json!(true))
+    })
+    .await;
+    let all = bench.service.rooms_refresh.all_requests.load(Ordering::Relaxed) - before;
+    assert_eq!(all, 0, "recalculs de toute la liste pour une réponse vide puis un message dans 1 salon sur {SALONS}");
+}

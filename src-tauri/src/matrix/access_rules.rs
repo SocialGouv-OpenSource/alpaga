@@ -39,31 +39,35 @@ use crate::model::RoomMeta;
 pub enum AccessRule {
     /// Le salon n'en a pas, ou elle ne dit rien.
     Absent,
-    /// Les externes n'y sont pas admis : `restricted`, ou une valeur inconnue.
+    /// Les externes n'y sont pas admis : `restricted`.
     Restricted,
     /// Les externes y sont admis : `unrestricted`.
     External,
     /// Un message direct : `direct`, posé par le serveur Tchap à sa création,
     /// que le compte le liste ou non dans `m.direct`.
     Direct,
+    /// Une valeur que le moteur ne connaît pas, ou qui n'est pas un texte :
+    /// rien ne dit si les externes y sont admis, et la synthèse ne le lit pas.
+    Unknown,
 }
 
 impl AccessRule {
     /// La règle que dit le contenu de l'événement.
     pub(super) fn of(content: Option<&serde_json::Value>) -> Self {
-        match content.and_then(|content| content.get("rule")).and_then(|rule| rule.as_str()) {
+        match content.and_then(|content| content.get("rule")).map(|rule| rule.as_str()) {
             None => Self::Absent,
-            Some("unrestricted") => Self::External,
-            Some("direct") => Self::Direct,
-            Some(_) => Self::Restricted,
+            Some(Some("restricted")) => Self::Restricted,
+            Some(Some("unrestricted")) => Self::External,
+            Some(Some("direct")) => Self::Direct,
+            Some(_) => Self::Unknown,
         }
     }
 
     /// Ce que la liste des salons en montre (colonne EXT) : `Some(true)` si
-    /// les externes sont admis, `None` sans règle.
+    /// les externes sont admis, `None` sans règle ou pour une règle inconnue.
     pub fn external(self) -> Option<bool> {
         match self {
-            Self::Absent => None,
+            Self::Absent | Self::Unknown => None,
             Self::External => Some(true),
             Self::Restricted | Self::Direct => Some(false),
         }

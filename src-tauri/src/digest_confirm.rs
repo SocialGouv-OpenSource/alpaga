@@ -89,8 +89,10 @@ pub(crate) fn page_allowed(url: &Url, dev: Option<&Url>) -> bool {
 }
 
 /// La fenêtre telle que [`open`] la crée : sa page, son garde de navigation,
-/// et le refus du micro, de la caméra et du partage d'écran. Elle ne
-/// s'agrandit pas : la fenêtre principale ne peut pas la déformer ainsi.
+/// et le refus du micro, de la caméra et du partage d'écran.
+/// `maximizable(false)` : sous Windows et Mac, la fenêtre principale ne peut
+/// pas l'agrandir ; sous Linux, tao l'ignore (risque écrit dans
+/// `docs/securite.md`).
 fn window_builder<R: Runtime, M: Manager<R>>(manager: &M, dev: Option<Url>) -> WebviewWindowBuilder<'_, R, M> {
     WebviewWindowBuilder::new(manager, WINDOW, WebviewUrl::App(PAGE.into()))
         .title("Confirmer l'adresse du service de synthèse – Alpaga")
@@ -259,7 +261,8 @@ mod tests {
             assert!(acl_refusal(&response), "{cmd} : {response:?}");
         }
         // La barre de titre de la page (Mac) : déplacer et agrandir. Elles
-        // passent les capacités ; la fenêtre de confirmation ne s'agrandit pas.
+        // passent les capacités, et peuvent viser la fenêtre de confirmation
+        // (risque écrit dans `docs/securite.md`).
         for cmd in ["plugin:window|start_dragging", "plugin:window|internal_toggle_maximize"] {
             let response = call(&main, cmd, json!({}));
             assert!(!acl_refusal(&response), "{cmd} : {response:?}");

@@ -59,18 +59,28 @@ impl Dirty {
 pub(super) struct RoomsRefresh {
     notify: Notify,
     dirty: Mutex<Dirty>,
+    /// Demandes de recalcul de tous les salons, pour les essais.
+    #[cfg(test)]
+    pub all_requests: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for RoomsRefresh {
     fn default() -> Self {
         // La première liste se calcule en entier.
-        Self { notify: Notify::new(), dirty: Mutex::new(Dirty::all()) }
+        Self {
+            notify: Notify::new(),
+            dirty: Mutex::new(Dirty::all()),
+            #[cfg(test)]
+            all_requests: std::sync::atomic::AtomicUsize::new(0),
+        }
     }
 }
 
 impl RoomsRefresh {
     /// Tous les salons sont à recalculer (le nom reste celui de `Notify`).
     pub fn notify_one(&self) {
+        #[cfg(test)]
+        self.all_requests.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.dirty.lock().unwrap().all = true;
         self.notify.notify_one();
     }

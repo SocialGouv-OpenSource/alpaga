@@ -61,6 +61,7 @@ src-tauri/src/matrix/search.rs ~ passphrase|store_key|keyring|sqlite
 src-tauri/src/matrix/saved.rs ~ passphrase|store_key|keyring
 src-tauri/src/matrix/drafts.rs ~ passphrase|store_key|keyring
 src-tauri/src/matrix/digest.rs
+src-tauri/src/matrix/access_rules.rs
 src-tauri/Cargo.lock @ ^(rusqlite|libsqlite3-sys)
 
 [Mise à jour automatique et droits de la page]
@@ -75,6 +76,8 @@ src-tauri/src/zoom.rs
 src-tauri/src/zoom-clavier.js
 confirmer-adresse.html
 src/confirmer-adresse.ts
+src/confirmer-adresse.css
+src-tauri/src/lib.rs fn ^(set_window_theme|main_window|run)$
 src-tauri/tauri.conf.json ~ csp|pubkey|endpoints|latest\.json|updater|installMode|capabilit|dangerous|assetProtocol|schemes|identifier
 src-tauri/tauri.ios.conf.json ! "(version|bundleVersion)":
 src-tauri/tauri.android.conf.json ! "version":

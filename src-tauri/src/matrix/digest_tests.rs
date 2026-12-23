@@ -1799,3 +1799,59 @@ async fn un_canal_quitte_puis_rejoint_attend_un_geste() {
         assert_eq!(back.pending_rooms, if all { vec![second.to_owned()] } else { Vec::new() }, "tous={all}");
     }
 }
+
+/// Un salon que le compte ajoute à ses messages directs (`m.direct`, donnée
+/// du compte, sans rien dans le salon lui-même) devient un message direct
+/// pour la synthèse, et la page en est prévenue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_salon_devenu_message_direct_par_m_direct_est_annonce_exclu() {
+    let server = MatrixMockServer::new().await;
+    let bench = digest_bench(&server).await;
+    activate(&bench, all_scope(), KEY).await;
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "direct", "account_data": { "events": [{ "type": "m.direct", "content": { OTHER: [ROOM] } }] } }),
+    )
+    .await;
+    let direct = json!([{ "roomId": ROOM, "reason": "direct" }]);
+    bench
+        .until_emitted(|| {
+            let last = bench.emitted("digest").last().cloned().unwrap();
+            if last["excludedRooms"] == direct { Ok(()) } else { Err(format!("dernière annonce : {last}")) }
+        })
+        .await;
+}
+
+/// Une règle d'accès que le moteur ne connaît pas, ou qui n'est pas un texte,
+/// ne dit pas si les externes sont admis : le canal est refusé, comme une
+/// règle pas encore lue. `restricted` reste admis, `unrestricted` refusé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_regle_d_acces_inconnue_est_refusee() {
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_room(&server).await;
+    let cases = [
+        (json!({ "rule": "restricted" }), None),
+        (json!({ "rule": "unrestricted" }), Some("ouvert aux externes")),
+        (json!({ "rule": "public" }), Some("règle d'accès")),
+        (json!({ "rule": "Unrestricted" }), Some("règle d'accès")),
+        (json!({ "rule": "unrestricted " }), Some("règle d'accès")),
+        (json!({ "rule": 1 }), Some("règle d'accès")),
+        (json!({ "rule": ["unrestricted"] }), Some("règle d'accès")),
+        (json!({ "rule": null }), Some("règle d'accès")),
+    ];
+    for (n, (content, refused)) in cases.into_iter().enumerate() {
+        let event = json!({ "type": "im.vector.room.access_rules", "state_key": "", "sender": OTHER,
+            "event_id": format!("$acces-{n}"), "origin_server_ts": 100 + n, "content": content });
+        let body = json!({ "state": { "events": [event] }, "timeline": { "events": [], "limited": false } });
+        sync(&bench, &server, json!({ "next_batch": format!("regle-{n}"), "rooms": { "join": { ROOM: body } } })).await;
+        let result = configure(&bench, config()).await;
+        match refused {
+            None => assert!(result.is_ok(), "{content} : {:?}", result.map(|_| ()).map_err(|e| format!("{e:#}"))),
+            Some(why) => {
+                let message = format!("{:#}", result.err().unwrap_or_else(|| panic!("{content} admis")));
+                assert!(message.contains(why), "{content} : {message}");
+            }
+        }
+    }
+}
