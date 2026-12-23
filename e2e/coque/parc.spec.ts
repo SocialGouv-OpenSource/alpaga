@@ -413,6 +413,22 @@ test("mouvement réduit : la fiche s'ouvre et se ferme sans animation", async ({
   await expect(tuile(page, "Dune")).toBeFocused();
 });
 
+test("le bas des lettres (g, p, q) tient dans la tuile, avec la police de Windows aussi", async ({ page }) => {
+  await ouvrirParc(page);
+  // Segoe UI, en parts du corps : elle monte de 1,079 et descend de 0,251.
+  const manques = await page.locator("#mur span").evaluateAll((textes) =>
+    textes.map((texte) => {
+      const style = getComputedStyle(texte);
+      const corps = parseFloat(style.fontSize);
+      const ligne = parseFloat(style.lineHeight) / corps;
+      const sousLaLigne = (ligne + 1.079 - 0.251) / 2 + 0.251 - ligne;
+      return sousLaLigne - parseFloat(style.paddingBottom) / corps;
+    }),
+  );
+  expect(manques.length).toBeGreaterThan(20);
+  expect(Math.max(...manques)).toBeLessThanOrEqual(0);
+});
+
 test.describe("dans la barre", () => {
   test("l'onglet arrive vide, le chat devant ; son action ouvre la page", async ({ page }) => {
     await ouvrir(page, "parc");
