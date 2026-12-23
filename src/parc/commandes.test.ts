@@ -66,6 +66,7 @@ describe("commandes du PARC", () => {
     for (const phrase of ["Dézoome", "dézoomer", "retour", "Fermez la fiche"]) expect(lire(phrase), phrase).toEqual({ action: "retour" });
     for (const phrase of ["Retour au mur", "accueil", "affiche tout", "vue d’ensemble", "dézoome complètement", "  "])
       expect(lire(phrase), phrase).toEqual({ action: "mur" });
+    for (const phrase of ["Coupe le micro", "arrêtez le micro", "stop micro"]) expect(lire(phrase), phrase).toEqual({ action: "silence" });
     expect(lire("Fiche suivante")).toEqual({ action: "bouger", sens: 1 });
     expect(lire("page précédente")).toEqual({ action: "bouger", sens: -1 });
   });

@@ -13,7 +13,7 @@ use serde_json::json;
 use tauri::AppHandle;
 
 use super::{
-    Behaviour, CHAT, EmptyState, Followup, OpenError, Pending, Phase, SHELL, Shell, Status, commandes,
+    Behaviour, CHAT, EmptyState, Followup, MAX_WAITING, OpenError, Pending, Phase, SHELL, Shell, Status, commandes,
     declaration::{
         Action, Closing, Empty, Icon, Integration, MAX_CLOSING, Network, OPEN_ACTION, Permission, SHELL_GENRE,
     },
@@ -385,6 +385,97 @@ fn le_plein_ecran_se_declare() {
     assert_eq!(asks(&TABLEAU, &format!("{}/index.html", TABLEAU.origin())), [true, true]);
     assert_eq!(asks(&TABLEAU, "https://exemple.org/"), [false, false]);
     assert_eq!(asks(&NOTES, &page()), [false, false]);
+}
+
+/// L'écoute d'ordres : ouverte sur demande pour l'onglet devant, et coupée par
+/// la coque dès qu'il n'y est plus. La page n'a pas voix au chapitre.
+#[test]
+fn l_ecoute_ne_tient_que_devant() {
+    use super::NotListening;
+    const EAR: Integration = {
+        let mut integration = NOTES;
+        integration.key = "oreille";
+        integration.scheme = "alpaga-oreille";
+        integration.permissions = &[Permission::Microphone];
+        integration.listens = true;
+        integration
+    };
+    assert_eq!(EAR.faults(), Vec::<String>::new());
+    let mut deaf = NOTES;
+    deaf.listens = true;
+    assert_eq!(deaf.faults(), ["écoute sans la permission du micro"]);
+
+    let shell = Shell::new();
+    shell.reserve(&EAR, notes()).unwrap();
+    shell.reserve(&NOTES, notes()).unwrap();
+    // Le chat devant, un onglet qui ne le déclare pas : non.
+    assert_eq!(shell.listen("oreille"), Err(NotListening::NotFront));
+    shell.bring("notes");
+    assert_eq!(shell.listen("notes"), Err(NotListening::NotFront));
+    shell.bring("oreille");
+    assert!(shell.listening().is_none() && shell.listen("oreille").is_ok());
+    assert_eq!(shell.listening(), Some("oreille"));
+    // Devant, rien ne le coupe sans le demander.
+    assert!(shell.stop_listening(true).is_none());
+    // Demandé (bouton, trois minutes sans ordre, fenêtre réduite) : coupé, une fois.
+    assert!(shell.stop_listening(false).is_some() && shell.stop_listening(false).is_none());
+
+    // Tout ce qui le retire de devant le coupe : le chat (notification, lien,
+    // ⌘1), un autre onglet, la fermeture demandée (croix, fenêtre fermée,
+    // session finie, case décochée), un onglet qui prend le micro.
+    let cutting: [fn(&Shell); 4] = [
+        |shell| assert!(shell.bring(CHAT)),
+        |shell| assert!(shell.bring("notes")),
+        |shell| shell.0.lock().unwrap().tabs[0].closing = Some(false),
+        |shell| assert!(shell.reserve(&STUDIO, notes()).is_ok()),
+    ];
+    for cut in cutting {
+        shell.0.lock().unwrap().tabs[0].closing = None;
+        shell.bring("oreille");
+        shell.listen("oreille").unwrap();
+        cut(&shell);
+        assert_eq!(shell.stop_listening(true).map(|(key, _)| key), Some("oreille"));
+        assert!(shell.listening().is_none());
+    }
+    // Un seul onglet à la fois tient le micro : il ne s'ouvre pas, même devant.
+    shell.0.lock().unwrap().tabs[0].closing = None;
+    shell.bring("oreille");
+    assert_eq!(shell.listen("oreille"), Err(NotListening::MicrophoneTaken));
+    shell.finish("studio");
+    assert!(shell.listen("oreille").is_ok());
+    // Sa page finie, l'écoute l'est aussi.
+    shell.finish("oreille");
+    let _ = shell.stop_listening(true);
+    assert!(shell.listening().is_none());
+}
+
+/// Une page qui se recharge ne perd rien de ce que le moteur lui dit : c'est gardé,
+/// puis rendu dans l'ordre, une fois. Une page refaite ne reçoit rien d'une autre.
+#[test]
+fn ce_qui_est_dit_a_une_page_qui_se_recharge_attend_son_retour() {
+    let shell = Shell::new();
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert_eq!(shell.hold("notes", "un".into()), Some("un".into()));
+    shell.reload("notes");
+    // Une seconde coupure n'efface pas ce qui attend déjà.
+    assert_eq!(shell.hold("notes", "deux".into()), None);
+    shell.reload("notes");
+    assert_eq!(shell.hold("notes", "trois".into()), None);
+    assert_eq!(shell.reloaded("notes"), ["deux", "trois"]);
+    assert!(shell.reloaded("notes").is_empty());
+    assert_eq!(shell.hold("notes", "quatre".into()), Some("quatre".into()));
+    // Bornée : une page qui ne revient pas ne fait pas grossir la liste sans fin.
+    shell.reload("notes");
+    for _ in 0..100 {
+        shell.hold("notes", "encore".into());
+    }
+    assert_eq!(shell.reloaded("notes").len(), MAX_WAITING);
+    // Fermée pendant le rechargement, puis rouverte : page neuve, rien n'attend.
+    shell.reload("notes");
+    shell.hold("notes", "perdu".into());
+    shell.finish("notes");
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert!(shell.reloaded("notes").is_empty());
 }
 
 /// S'ouvrir seule demande une action qui ouvre, dans l'état vide.

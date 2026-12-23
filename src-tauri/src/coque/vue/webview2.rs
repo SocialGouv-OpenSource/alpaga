@@ -314,6 +314,21 @@ pub fn set_accessible(key: &str, accessible: bool) -> Option<bool> {
     .flatten()
 }
 
+/// Coupe le micro. WebView2 n'a pas de quoi l'arrêter dans une page : on la
+/// recharge, et la capture meurt avec elle, quoi qu'elle fasse. À la page de
+/// retrouver sa place (`mur.js`) ; le reste lui est redit (`page_ready`). Faux si
+/// elle ne se recharge pas.
+pub fn mute(key: &str) -> bool {
+    with(key, |view| match view.reload() {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::error!("coque : page de l'onglet non rechargée, micro peut-être ouvert : {error}");
+            false
+        }
+    })
+    .unwrap_or(false)
+}
+
 pub fn destroy(key: &str) {
     // Sortie de la table d'abord : la détruire peut faire tourner des rappels.
     let view = VIEWS.with(|views| views.borrow_mut().remove(key));

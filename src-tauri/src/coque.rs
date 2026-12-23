@@ -95,6 +95,9 @@ const DEFAULT_TOP: f64 = 40.0;
 /// WebView2 à elle, avec un dossier neuf.
 const BUILDING: Duration = Duration::from_secs(if cfg!(windows) { 30 } else { 10 });
 
+/// Scripts gardés, au plus, pour une page qui se recharge.
+const MAX_WAITING: usize = 32;
+
 /// Ce qu'une intégration calcule sans retenir la coque.
 pub type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -128,6 +131,8 @@ pub trait Behaviour: Send + Sync + 'static {
     /// On ferme sa page : elle a le délai de sa déclaration pour finir, puis
     /// sa vue est détruite. Elle peut finir plus tôt avec [`close`].
     fn closing(&self, app: &AppHandle, why: &str);
+    /// La coque a coupé son écoute (`why` : pour le journal, et pour la page).
+    fn silenced(&self, _app: &AppHandle, _why: &str) {}
     /// Sa vue est détruite.
     fn closed(&self, app: &AppHandle);
     /// On quitte l'app, sa vue est détruite : un dernier geste, deux secondes
@@ -218,6 +223,8 @@ struct Open {
     received: usize,
     refused: usize,
     counting: bool,
+    /// Sa page se recharge : ce que le moteur lui dit attend qu'elle soit revenue.
+    reloading: Option<Vec<String>>,
 }
 
 impl Open {
@@ -240,6 +247,7 @@ impl Open {
             received: 0,
             refused: 0,
             counting: false,
+            reloading: None,
         }
     }
 
@@ -257,6 +265,8 @@ struct Inner {
     top: f64,
     /// L'onglet qui a tout l'écran. Toujours celui qui est devant.
     full: Option<&'static str>,
+    /// L'onglet qui écoute des ordres au micro. Toujours celui qui est devant.
+    listening: Option<&'static str>,
     /// Les onglets épinglés ont été refaits, une fois par lancement.
     restored: bool,
 }
@@ -388,7 +398,14 @@ struct Finished {
 
 impl Shell {
     const fn new() -> Self {
-        Self(Mutex::new(Inner { tabs: Vec::new(), active: None, top: DEFAULT_TOP, full: None, restored: false }))
+        Self(Mutex::new(Inner {
+            tabs: Vec::new(),
+            active: None,
+            top: DEFAULT_TOP,
+            full: None,
+            listening: None,
+            restored: false,
+        }))
     }
 
     fn state(&self) -> ShellState {
@@ -436,6 +453,7 @@ impl Shell {
                 tab.closing = None;
                 tab.status = Status::default();
                 tab.failure = None;
+                tab.reloading = None;
                 tab.received = 0;
                 tab.refused = 0;
                 Ok(tab.page)
@@ -602,6 +620,37 @@ impl Shell {
         self.front_view() == Some(key) && self.full().is_none()
     }
 
+    /// La page de cet onglet se recharge.
+    fn reload(&self, key: &str) {
+        let mut inner = self.0.lock().unwrap();
+        if let Some(tab) = inner.tabs.iter_mut().find(|tab| tab.key() == key && tab.loaded) {
+            tab.reloading.get_or_insert_with(Vec::new);
+        }
+    }
+
+    /// Un script pour la page de cet onglet. Rendu s'il peut partir ; gardé si elle se
+    /// recharge, car il se perdrait avec la page d'avant.
+    fn hold(&self, key: &str, script: String) -> Option<String> {
+        let mut inner = self.0.lock().unwrap();
+        match inner.tabs.iter_mut().find(|tab| tab.key() == key).and_then(|tab| tab.reloading.as_mut()) {
+            Some(waiting) => {
+                if waiting.len() < MAX_WAITING {
+                    waiting.push(script);
+                }
+                None
+            }
+            None => Some(script),
+        }
+    }
+
+    /// Sa page est revenue : ce qui l'attendait, dans l'ordre.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn reloaded(&self, key: &str) -> Vec<String> {
+        let mut inner = self.0.lock().unwrap();
+        let tab = inner.tabs.iter_mut().find(|tab| tab.key() == key);
+        tab.and_then(|tab| tab.reloading.take()).unwrap_or_default()
+    }
+
     fn full(&self) -> Option<&'static str> {
         self.0.lock().unwrap().full
     }
@@ -619,6 +668,47 @@ impl Shell {
         true
     }
 
+    /// Ouvre l'écoute de cet onglet : il doit la déclarer, être devant avec sa
+    /// page, et aucun autre onglet ouvert ne doit se servir du micro.
+    fn listen(&self, key: &str) -> Result<(), NotListening> {
+        let front = self.front_view() == Some(key);
+        let mut inner = self.0.lock().unwrap();
+        let Some(tab) = inner.tabs.iter().find(|tab| tab.key() == key) else { return Err(NotListening::NotFront) };
+        if !tab.integration.listens || !front || tab.closing.is_some() {
+            return Err(NotListening::NotFront);
+        }
+        let busy = |tab: &Open| tab.loaded && tab.key() != key && tab.integration.allows(Permission::Microphone);
+        if inner.tabs.iter().any(busy) {
+            return Err(NotListening::MicrophoneTaken);
+        }
+        inner.listening = Some(tab.key());
+        Ok(())
+    }
+
+    fn listening(&self) -> Option<&'static str> {
+        self.0.lock().unwrap().listening
+    }
+
+    /// Ferme l'écoute : `only_if_gone`, seulement si son onglet n'est plus
+    /// devant avec sa page, s'il se ferme, ou si un autre prend le micro.
+    fn stop_listening(&self, only_if_gone: bool) -> Option<(&'static str, Arc<dyn Behaviour>)> {
+        let front = self.front_view();
+        let mut inner = self.0.lock().unwrap();
+        let key = inner.listening?;
+        let Some(tab) = inner.tabs.iter().find(|tab| tab.key() == key) else {
+            inner.listening = None;
+            return None;
+        };
+        let taken = |tab: &Open| tab.loaded && tab.key() != key && tab.integration.allows(Permission::Microphone);
+        let stays = front == Some(key) && tab.closing.is_none() && !inner.tabs.iter().any(taken);
+        if only_if_gone && stays {
+            return None;
+        }
+        let behaviour = tab.behaviour.clone();
+        inner.listening = None;
+        Some((key, behaviour))
+    }
+
     /// Sort du plein écran : `only_if_gone`, seulement si son onglet n'est plus
     /// devant avec sa page, ou se ferme. Rend l'onglet qui l'avait.
     fn leave_full(&self, only_if_gone: bool) -> Option<&'static str> {
@@ -632,6 +722,15 @@ impl Shell {
         inner.full = None;
         Some(key)
     }
+}
+
+/// Pourquoi un onglet n'écoute pas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotListening {
+    /// Il n'est pas devant, ou ne le déclare pas.
+    NotFront,
+    /// Un autre onglet se sert du micro.
+    MicrophoneTaken,
 }
 
 /// Un onglet recouvre le chat : il n'est plus « à l'écran ». Vaut pour tout
@@ -839,11 +938,15 @@ fn leave_fullscreen(app: &AppHandle, only_if_gone: bool, why: &str) {
 }
 
 /// La page vient de se charger, ou de se recharger : elle ne sait plus si elle a
-/// tout l'écran. On le lui redit, sinon Échap ne l'en sortirait plus. Seule la vue
-/// de Windows le signale.
+/// tout l'écran. On le lui redit, sinon Échap ne l'en sortirait plus. Puis ce que
+/// le moteur lui a dit pendant qu'elle se rechargeait. Seule la vue de Windows le signale.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn page_ready(app: &AppHandle, key: &'static str) {
+    let waiting = SHELL.reloaded(key);
     tell_fullscreen(app, key, SHELL.full() == Some(key));
+    for script in waiting {
+        eval(app, key, script);
+    }
 }
 
 /// Dit à la page si elle a tout l'écran (`page.js`).
@@ -851,8 +954,53 @@ fn tell_fullscreen(app: &AppHandle, key: &'static str, on: bool) {
     eval(app, key, format!("window.dispatchEvent(new CustomEvent('alpaga-plein-ecran', {{ detail: {on} }}))"));
 }
 
-/// Ce qu'une intégration annonce d'elle-même. L'onglet le dit en texte. Aucune n'annonce encore rien.
-#[allow(dead_code)]
+/// Ouvre l'écoute de cet onglet, sur un geste de la personne. Tant qu'elle est
+/// fermée, la page n'obtient pas le micro.
+#[cfg_attr(not(feature = "voix"), allow(dead_code))]
+pub fn listen_to(key: &str) -> Result<(), NotListening> {
+    SHELL.listen(key)?;
+    tracing::info!("coque : l'onglet «\u{a0}{key}\u{a0}» écoute");
+    Ok(())
+}
+
+/// Coupe l'écoute, si elle est ouverte. Le micro est coupé dans la vue
+/// elle-même : la page n'a rien à faire, ni à décider.
+#[cfg_attr(not(feature = "voix"), allow(dead_code))]
+pub fn stop_listening(app: &AppHandle, why: &str) {
+    cut(app, false, why);
+}
+
+/// L'onglet qui écoute, s'il y en a un.
+#[cfg_attr(not(feature = "voix"), allow(dead_code))]
+pub fn listening() -> Option<&'static str> {
+    SHELL.listening()
+}
+
+fn cut(app: &AppHandle, only_if_gone: bool, why: &str) {
+    let Some((key, behaviour)) = SHELL.stop_listening(only_if_gone) else { return };
+    tracing::info!("coque : l'onglet «\u{a0}{key}\u{a0}» n'écoute plus ({why})");
+    // Avant tout le reste : la raison, dite juste après, attend alors la page revenue.
+    if vue::MUTE_RELOADS {
+        SHELL.reload(key);
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        // Pas rechargée : personne ne dirait qu'elle est revenue.
+        if !vue::mute(key) && vue::MUTE_RELOADS {
+            page_ready(&handle, key);
+        }
+    });
+    behaviour.silenced(app, why);
+}
+
+/// La page peut-elle avoir le micro à l'instant ? Celle qui écoute des ordres,
+/// seulement pendant que la coque l'écoute.
+fn microphone_open(integration: &Integration) -> bool {
+    !integration.listens || SHELL.listening() == Some(integration.key)
+}
+
+/// Ce qu'une intégration annonce d'elle-même. L'onglet le dit en texte.
+#[cfg_attr(not(feature = "voix"), allow(dead_code))]
 pub fn status(app: &AppHandle, key: &str, status: Status) {
     let before = SHELL.state();
     SHELL.note(key, status);
@@ -862,11 +1010,12 @@ pub fn status(app: &AppHandle, key: &str, status: Status) {
 }
 
 /// Exécute un script dans la page de l'onglet de cette intégration. Faux si
-/// elle n'est plus là.
+/// elle n'est plus là. Si elle se recharge, il attend qu'elle soit revenue.
 pub fn eval(app: &AppHandle, key: &'static str, script: String) -> bool {
     if !SHELL.is_loaded(key) {
         return false;
     }
+    let Some(script) = SHELL.hold(key, script) else { return true };
     app.run_on_main_thread(move || vue::eval(key, &script)).is_ok()
 }
 
@@ -896,6 +1045,7 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
     };
     tracing::info!("coque : fermeture de l'onglet «\u{a0}{key}\u{a0}» demandée ({why})");
     source::abandon(key);
+    cut(app, true, why);
     leave_fullscreen(app, true, why);
     emit(app);
     behaviour.closing(app, why);
@@ -1035,6 +1185,7 @@ pub fn menu(app: &AppHandle, id: &str) {
 /// Place les vues et donne le focus selon l'onglet devant, puis prévient la barre.
 fn apply(app: &AppHandle, why: &'static str) {
     COVERED.store(SHELL.covered(), Ordering::Relaxed);
+    cut(app, true, why);
     leave_fullscreen(app, true, why);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -1123,6 +1274,17 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
                     });
                 });
             }
+        }
+        // Réduite ou masquée, la fenêtre perd le focus sans autre événement. Elle
+        // peut aussi le perdre et rester à l'écran : l'écoute continue alors.
+        tauri::WindowEvent::Focused(false) if SHELL.listening().is_some() => {
+            let window = window.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                if window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false) {
+                    cut(window.app_handle(), false, "fenêtre réduite ou masquée");
+                }
+            });
         }
         _ => {}
     }

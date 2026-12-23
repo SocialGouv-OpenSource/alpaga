@@ -6,7 +6,7 @@ export interface Produit {
   alias?: string[];
 }
 export type Commande =
-  | { action: "mur" | "retour" | "vide" | "inconnu" }
+  | { action: "mur" | "retour" | "silence" | "vide" | "inconnu" }
   | { action: "bouger"; sens: 1 | -1 }
   | { action: "choisir"; n: number }
   | { action: "groupe"; ids: number[]; titre: string; departement?: string; confirmer?: boolean };

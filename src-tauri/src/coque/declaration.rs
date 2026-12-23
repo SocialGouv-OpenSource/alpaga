@@ -230,6 +230,9 @@ pub struct Integration {
     /// Elle peut demander tout l'écran : la barre d'onglets se retire, le temps
     /// que son onglet reste devant. La coque décide, et en sort d'elle-même.
     pub fullscreen: bool,
+    /// Elle ne se sert du micro que pour écouter des ordres : la coque ne l'ouvre que sur
+    /// demande, quand son onglet est devant, et le coupe dès qu'il n'y est plus.
+    pub listens: bool,
     /// Son profil de données, à part de celui du chat. Sans profil, rien n'est
     /// gardé d'une ouverture à l'autre.
     pub profile: Option<[u8; 16]>,
@@ -277,6 +280,7 @@ impl Integration {
             source: None,
             messages: &[],
             fullscreen: false,
+            listens: false,
             profile: None,
             title: "",
             icon: Icon::Message,
@@ -345,6 +349,7 @@ impl Integration {
         // Ce que le moteur lit pour elle ne doit pas pouvoir repartir d'elle.
         check(self.source.is_none() || self.network == Network::None, "source lue pour une page qui a son réseau");
         check(self.own_code || self.allows(Permission::Microphone), "code d'un autre éditeur, sans droit au micro");
+        check(!self.listens || self.allows(Permission::Microphone), "écoute sans la permission du micro");
         check(self.single, "plusieurs exemplaires\u{a0}: pas encore");
         check(
             self.busy_closing

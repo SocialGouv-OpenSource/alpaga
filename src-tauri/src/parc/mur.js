@@ -2,6 +2,8 @@
 // geste pour remonter (Échap). La page ne joint que ses propres fichiers ; elle peut seulement
 // demander au moteur de relire les produits, s'il a où les lire.
 
+import { Ecoute } from "./ecoute.js";
+import { creerProches, merite } from "./oreille.js";
 import { AUDIENCES, PHASES, creerCommandes, departementsDe } from "./commandes.js";
 
 const $ = (id) => document.getElementById(id);
@@ -93,8 +95,11 @@ function dire(texte, genre = "") {
 }
 const repos = () => dire(tactile.matches ? "Touchez un produit ou un département  ·  balayez pour passer au suivant" : plein ? "Échap quitte le plein écran  ·  / pour écrire une commande  ·  ? pour l’aide" : "Échap remonte d’un niveau  ·  / pour écrire une commande  ·  ? pour l’aide");
 
+/** Pendant que la page retrouve sa place, rien ne bouge : c'est la même page qui continue. */
+let sansBouger = false;
+
 function animer(noeud, images, duree, delai = 0) {
-  if (immobile.matches) return null;
+  if (immobile.matches || sansBouger) return null;
   return noeud.animate(images, { duration: duree, delay: delai, easing: "cubic-bezier(.2,.8,.26,1)", fill: "backwards" });
 }
 
@@ -163,8 +168,11 @@ function disposer(encore = true) {
   // Sous Windows, une barre de défilement qui paraît prend sa place sur les tuiles.
   if (encore === true && mur.clientWidth !== dedans) disposer(false);
 }
+/** Taille de la scène quand le panneau a été décalé : à une autre taille, il reprend sa place. */
+let tailleDuDecalage = "";
+const tailleDeLaScene = () => `${scene.clientWidth} ${scene.clientHeight}`;
 new ResizeObserver(() => {
-  poserLeBas(null);
+  if (tailleDeLaScene() !== tailleDuDecalage) poserLeBas(null);
   disposer();
 }).observe(scene);
 
@@ -308,6 +316,7 @@ function poserLeBas(bas) {
   panneau.style.translate = "";
   if (bas === null) return;
   const [p, v] = [panneau, voile].map((noeud) => noeud.getBoundingClientRect());
+  tailleDuDecalage = tailleDeLaScene();
   panneau.style.translate = `0 ${Math.max(bas - p.bottom, v.top - p.top)}px`;
 }
 
@@ -405,25 +414,28 @@ function bouger(sens) {
   } else if (departements.length) ouvrirDepartement(sens > 0 ? departements[0] : departements.at(-1));
 }
 
-/** Fait ce que dit une commande. */
+/** Fait ce que dit un texte. Rend vrai si l'ordre a eu un effet. */
 function lancer(texte) {
   const suite = interpreter(texte);
   switch (suite.action) {
     case "mur":
       champ.value = "";
       allerAuMur();
-      return;
+      return true;
     case "retour":
       remonter();
-      return;
+      return true;
     case "bouger":
       bouger(suite.sens);
-      return;
+      return true;
+    case "silence":
+      if (ecoute?.etat !== "ferme") ecoute?.basculer();
+      return true;
     case "choisir": {
       const i = groupe && choisi < 0 && suite.n >= 1 && suite.n <= PAR_PAGE ? groupe.ids[page * PAR_PAGE + suite.n - 1] : undefined;
       if (i === undefined) return echouer("Choisissez un numéro affiché, ou un nom de produit.");
       ouvrir(i);
-      return;
+      return true;
     }
     case "groupe":
       if (!suite.ids.length) return echouer(`${suite.titre}\u00a0: aucun produit.`);
@@ -431,7 +443,7 @@ function lancer(texte) {
         groupe = null;
         ouvrir(suite.ids[0]);
       } else ouvrirGroupe(suite);
-      return;
+      return true;
     case "vide":
       return echouer("Précisez le nom du produit après la commande.");
     default:
@@ -441,6 +453,41 @@ function lancer(texte) {
 
 function echouer(texte) {
   dire(texte, "erreur");
+  return false;
+}
+
+// ----------------------------------------------------------------- la voix
+
+let ecoute = null;
+let proches = () => [];
+/** Le rang de chaque produit dans la liste du moteur, qui n'est pas rangée par département. */
+let rangs = [];
+
+/** Le bouton du micro, s'il y a de quoi écouter. Son signe reste visible à tous les niveaux. */
+function preparerLaVoix() {
+  const micro = $("micro");
+  micro.hidden = false;
+  ecoute = new Ecoute({
+    dire,
+    montrer(etat, niveau) {
+      micro.setAttribute("aria-pressed", String(etat !== "ferme"));
+      micro.dataset.etat = etat;
+      micro.querySelector("span").textContent = { ferme: "Parler", ouverture: "Ouverture…", ouvert: "Micro ouvert, couper" }[etat];
+      micro.style.setProperty("--niveau", niveau);
+    },
+    comprendre(texte, seconde) {
+      const suite = interpreter(texte);
+      // Un nom rare, mal écrit : le moteur relit la phrase avec les noms qui lui ressemblent.
+      const incertain = suite.action === "inconnu" || suite.confirmer;
+      if (incertain && !seconde && merite(texte)) return proches(texte).map((i) => rangs[i]);
+      // Une conversation autour du micro ne doit pas effacer ce qui est affiché.
+      if (suite.action === "inconnu" && !merite(texte)) return null;
+      const fait = lancer(texte);
+      $("etat").prepend(`Entendu «\u00a0${texte}\u00a0». `);
+      return fait;
+    },
+  });
+  micro.onclick = () => ecoute.basculer();
 }
 
 // ---------------------------------------------------------- le plein écran
@@ -453,11 +500,14 @@ function demanderLePleinEcran(oui) {
     dire("Le plein écran n’est pas disponible ici.", "erreur");
   }
 }
-window.addEventListener("alpaga-plein-ecran", (e) => {
-  if ((e.detail === true) === plein) return;
-  plein = !plein;
+function poserLePleinEcran(oui) {
+  plein = oui;
   document.documentElement.toggleAttribute("data-plein", plein);
   $("plein").querySelector("span").textContent = plein ? "Quitter le plein écran" : "Plein écran";
+}
+window.addEventListener("alpaga-plein-ecran", (e) => {
+  if ((e.detail === true) === plein) return;
+  poserLePleinEcran(!plein);
   disposer();
   if (choisi < 0 && !groupe) repos();
 });
@@ -501,6 +551,9 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     champ.focus();
     champ.select();
+  } else if (e.key === " " && ecoute && !e.target.closest?.("button")) {
+    e.preventDefault();
+    if (!e.repeat) ecoute.basculer();
   } else if (e.key === "?") $("aide").click();
   else if (groupe && choisi < 0 && /^[1-9]$/.test(e.key)) lancer(e.key);
 });
@@ -568,6 +621,116 @@ scene.addEventListener(
   { passive: false },
 );
 
+// --------------------------------------------------- la page qui se recharge
+
+// Sous Windows, couper le micro recharge la page : c'est ce qui garantit qu'il est fermé. Elle
+// retrouve alors ce qu'elle montrait, sans que rien ne bouge. `sessionStorage` ne vaut que pour
+// cette vue et disparaît avec elle. Rien de ce qui a été entendu n'y entre.
+const PLACE = "parc-place";
+/** Pourquoi la coque a coupé le micro, si elle l'a dit avant que la page ne soit prête. */
+let coupure = null;
+window.addEventListener("alpaga-voix", ({ detail }) => {
+  if (!ecoute && detail.etat === "coupe") coupure = detail.raison;
+});
+
+/** Un produit : son rang et son nom. Deux produits peuvent porter le même nom, et la liste changer. */
+const signaler = (i) => (produits[i] ? [i, produits[i].nom] : null);
+const reconnaitre = (signe) => (!signe ? -1 : produits[signe[0]]?.nom === signe[1] ? signe[0] : produits.findIndex((p) => p.nom === signe[1]));
+
+/** De quoi retrouver un élément dans la page refaite. */
+function reperer(noeud) {
+  if (!noeud || noeud === document.body) return null;
+  if (noeud.id) return { id: noeud.id };
+  if (tuiles.includes(noeud)) return { tuile: signaler(tuiles.indexOf(noeud)) };
+  if (noeud.dataset.departement) return { departement: noeud.dataset.departement };
+  for (const dans of [panneau, guide]) {
+    const rang = [...dans.querySelectorAll("button")].indexOf(noeud);
+    if (rang >= 0) return { dans: dans.id, rang };
+  }
+  return null;
+}
+function retrouver(repere) {
+  if (!repere) return null;
+  if (repere.id) return $(repere.id);
+  if (repere.tuile) return tuiles[reconnaitre(repere.tuile)] ?? null;
+  if (repere.departement) return [...$("departements").children].find((filtre) => filtre.dataset.departement === repere.departement) ?? null;
+  return $(repere.dans)?.querySelectorAll("button")[repere.rang] ?? null;
+}
+
+window.addEventListener("pagehide", () => {
+  if (!document.documentElement.dataset.pret) return;
+  const place = {
+    fiche: signaler(choisi),
+    groupe: groupe && { titre: groupe.titre, departement: groupe.departement, produits: groupe.ids.map(signaler) },
+    page,
+    plein,
+    commande: [champ.value, champ.selectionStart, champ.selectionEnd],
+    focus: reperer(document.activeElement),
+    depart: reperer(depart),
+    defile: [mur.scrollTop, panneau.scrollTop, document.documentElement.scrollTop],
+    decale: panneau.style.translate,
+    aide: guide.open,
+    // Elle écoutait encore : la coque dira pourquoi elle a coupé. Sinon, la page a fermé
+    // d'elle-même, et sa phrase reste.
+    ecoutait: !!ecoute && (ecoute.etat !== "ferme" || ecoute.reprise === true),
+    adieu: ecoute?.adieu?.[0] === $("etat").textContent ? ecoute.adieu : null,
+  };
+  try {
+    sessionStorage.setItem(PLACE, JSON.stringify(place));
+  } catch {
+    // Sans mémoire, la page reviendra au mur.
+  }
+});
+
+/** Ce que la page montrait avant de se recharger ; `null` à la première ouverture. */
+function relireLaPlace() {
+  try {
+    const place = JSON.parse(sessionStorage.getItem(PLACE));
+    return place && typeof place === "object" ? place : null;
+  } catch {
+    return null;
+  }
+}
+/** Elle ne sert qu'une fois. */
+function oublierLaPlace() {
+  try {
+    sessionStorage.removeItem(PLACE);
+  } catch {
+    // Rien n'y était.
+  }
+}
+
+/** Remet la page où elle était. Un produit ou une liste qui n'existent plus : le mur. */
+function reprendre(place) {
+  sansBouger = true;
+  document.documentElement.toggleAttribute("data-sans-bouger", true);
+  try {
+    const [texte, debut, fin] = place.commande;
+    champ.value = texte;
+    choisi = reconnaitre(place.fiche);
+    const suite = place.groupe && { ...place.groupe, ids: place.groupe.produits.map(reconnaitre).filter((i) => i >= 0) };
+    groupe = suite?.ids.length && (choisi < 0 || suite.ids.includes(choisi)) ? suite : null;
+    page = groupe ? Math.max(0, Math.min(place.page, Math.ceil(groupe.ids.length / PAR_PAGE) - 1)) : 0;
+    if (choisi >= 0 || groupe) montrer();
+    // Une page plus courte garde ses boutons où était la main (`poserLeBas`).
+    tailleDuDecalage = tailleDeLaScene();
+    panneau.style.translate = place.decale ?? "";
+    depart = retrouver(place.depart);
+    if (place.aide) guide.showModal();
+    retrouver(place.focus)?.focus({ preventScroll: true });
+    if (document.activeElement === champ) champ.setSelectionRange(debut, fin);
+    [mur.scrollTop, panneau.scrollTop, document.documentElement.scrollTop] = place.defile;
+  } catch {
+    // Une place illisible : on n'en garde rien.
+    [choisi, groupe, page, depart] = [-1, null, 0, null];
+    montrer();
+  }
+  sansBouger = false;
+  // Les styles sont posés avant de rendre leurs transitions aux boutons.
+  void mur.offsetWidth;
+  document.documentElement.removeAttribute("data-sans-bouger");
+}
+
 // ------------------------------------------------------------- l'ouverture
 
 function exemples() {
@@ -613,6 +776,8 @@ function installer(donnees) {
   $("titre").textContent = donnees.titre;
   $("entete").textContent = donnees.entete;
   $("total").textContent = produits.length;
+  rangs = produits.map((p) => donnees.produits.indexOf(p));
+  proches = creerProches(produits);
   batirLeMur();
   exemples();
 }
@@ -689,11 +854,19 @@ async function demarrer() {
   const reponse = await fetch("parc.json");
   if (!reponse.ok) throw new Error(`parc.json : ${reponse.status}`);
   const donnees = await reponse.json();
+  const place = relireLaPlace();
   // Avant de bâtir le mur : ses tuiles se mesurent selon la place que le bandeau lui laisse.
+  if (place) poserLePleinEcran(place.plein === true);
   direLaSource(donnees);
   installer(donnees);
   montres = empreinte(donnees);
-  repos();
+  if (donnees.voix) preparerLaVoix();
+  if (place) reprendre(place);
+  // Une seule phrase, dite une fois : pourquoi le micro s'est coupé, ou l'état habituel.
+  if (ecoute && place?.ecoutait) ecoute.reprendre(coupure);
+  else if (place?.adieu) dire(...place.adieu);
+  else repos();
+  oublierLaPlace();
   document.documentElement.dataset.pret = "oui";
   // Les derniers produits lus sont là ; on demande ceux du moment.
   if (donnees.lecture) {

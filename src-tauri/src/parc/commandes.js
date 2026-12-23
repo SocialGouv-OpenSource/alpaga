@@ -52,6 +52,7 @@ function distance(a, b) {
 const RETOUR = /^(dezoom(e|er|ez)?|retour|revenir|reviens|revenez|retourenarriere|(fermer?|fermez)lafiche|precedentniveau)$/;
 const MUR =
   /^((retour|revenir)?(au|surle|le)?mur|(retoural?)?accueil|(affiche[rz]?)?tout(afficher)?|(retourala)?vuedensemble|touslesproduits|dezoome[rz]?(tout|completement))$/;
+const SILENCE = /^(arrete[rz]?|coupe[rz]?|stop)(le)?micro$/;
 const SUIVANT = /^(fiche|produit|page|choix|le|la)?(suivant|suivante|apres)$/;
 const PRECEDENT = /^(fiche|produit|page|choix|le|la)?(precedent|precedente|avant)$/;
 const ORDRE = [
@@ -100,7 +101,7 @@ export const departementsDe = (produits) => [...new Set(produits.map((p) => p.de
 
 /**
  * Prépare l'interprétation des commandes pour ces produits. La fonction rendue lit un texte
- * et dit quoi faire : `mur`, `retour`, `bouger`, `choisir`, `groupe`, `vide` ou `inconnu`.
+ * et dit quoi faire : `mur`, `retour`, `silence`, `bouger`, `choisir`, `groupe`, `vide` ou `inconnu`.
  */
 export function creerCommandes(produits) {
   const departements = departementsDe(produits);
@@ -121,6 +122,7 @@ export function creerCommandes(produits) {
   return function interpreter(texte) {
     const commande = normaliser(texte);
     if (!commande || MUR.test(commande)) return { action: "mur" };
+    if (SILENCE.test(commande)) return { action: "silence" };
     if (RETOUR.test(commande)) return { action: "retour" };
     if (SUIVANT.test(commande)) return { action: "bouger", sens: 1 };
     if (PRECEDENT.test(commande)) return { action: "bouger", sens: -1 };
