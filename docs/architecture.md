@@ -95,6 +95,17 @@ Le moteur prévient l’interface par 10 événements : `session` (état de la s
 
 Les identifiants reçus de la page (salons, personnes, événements) sont relus par les types de `ruma` avant usage ; ce que la page envoie est traité comme non sûr (voir [`securite.md`](securite.md)).
 
+### Rejoindre un appel de groupe (#1161)
+
+**Éteint** : aucune commande n'y mène, et l'onglet n'est pas au registre de la coque. Prévu pour le Mac.
+
+1. `appel::join` vérifie le réglage, puis que l'écran d'appel est dans l'app. `matrix/appel.rs` vérifie qu'un appel est en cours, lit le service de jetons annoncé par le serveur, puis l'adresse du serveur vidéo.
+2. La coque ouvre l'onglet avec ces adresses pour seul réseau. Avant les scripts de la page, elle pose `appel/captures.js` (pas de partage d'écran) et `appel/pont.js`.
+3. La page parle l'« API des widgets » de Matrix. Le pont passe ses messages au moteur, qui les donne au pilote du SDK (`WidgetDriver`, option `experimental-widgets`, sur le bureau seulement). `matrix/appel/droits.rs` dit ce qu'elle peut lire et envoyer.
+4. Le moteur suit les présences du compte dans l'appel. À la fin, il retire celles dont le serveur n'a pas confirmé le retrait.
+
+Deux fichiers nomment Element Call : `appel/element_call.rs` (ses fichiers, ses demandes à l'app) et `matrix/appel/element_call.rs` (son adresse, ses réglages). Le reste sert à tout écran d'appel qui parle l'API des widgets.
+
 ### Ajouter une commande
 
 1. La méthode dans `MatrixService` : dans `matrix.rs`, ou dans un module de `matrix/` pour un domaine à part (comme `edits.rs`). Ses types vont dans `model.rs` s’il en faut.

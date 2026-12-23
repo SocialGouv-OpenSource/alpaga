@@ -73,6 +73,21 @@ Deux permissions ont été retirées :
 
 À la fin de la connexion, le navigateur rouvre Alpaga par `fr.gouv.social.alpaga://sso?state=…`. Le moteur n'accepte que ce schéma, l'hôte `sso` et le code aléatoire de la connexion en cours. Ce code fait 128 bits, tirés de l'aléa du système, et ne sert qu'une fois. Tout autre lien est ignoré ; le journal note l'hôte, sans le reste de l'adresse. Ce contrôle est dans `src-tauri/src/matrix/sso.rs`, avec ses essais (#56).
 
+### Appel de groupe dans un onglet (#1161)
+
+**Éteint.** Le moteur est là, mais rien n'y mène : ni case, ni bouton, ni commande, et l'écran d'appel n'est pas dans l'app. Essai : `l_onglet_d_appel_est_eteint`.
+
+L'écran d'un appel est une page web d'un autre éditeur, posée dans un onglet de la coque (`src-tauri/src/coque/`), avec sa propre origine. Le chat, lui, garde ses règles : ni réseau, ni caméra.
+
+- **On rejoint, on ne lance pas.** Sans appel en cours, rien n'est demandé au réseau et rien ne s'ouvre. Si l'appel se finit pendant que la page attend, la présence qu'elle écrirait ne part pas. Et la page n'a jamais le droit d'envoyer l'événement qui fait sonner l'appel chez les membres du salon. Essais : `sans_appel_en_cours_rien_ne_part`, `la_page_ne_lance_jamais_un_appel`.
+- **Ce que la page n'a pas.** Ni le jeton d'accès du compte, ni les clés des salons, ni les commandes du moteur. Elle parle au salon par le pilote de widget du SDK, qui n'accorde que les événements d'un appel : pas les messages, pas les réglages, et comme seul état la présence d'appel de ce compte. Essais : `la_page_n_ecrit_que_la_presence_du_compte`, `rien_au_dela_de_l_appel`, `aucune_commande_du_moteur_ne_passe_par_le_canal_de_l_appel`.
+- **Ce qu'elle a.** Un jeton OpenID, qui prouve l'identité du compte sans donner accès à ses données ; les clés de l'appel lui-même ; le nom des membres du salon ; les réactions du salon ; et le droit de supprimer un message, dont elle se sert pour baisser la main. Ce droit n'est pas limité à ses propres réactions : le SDK ne sait pas le restreindre.
+- **Réseau.** Trois adresses, lues par le moteur avant l'ouverture : le service de jetons du serveur du compte en `https`, et le serveur vidéo en `wss` et `https`. Une adresse illisible, et rien ne s'ouvre. Essais : `le_reseau_de_la_page_se_limite_aux_serveurs_lus`, `sans_adresse_lisible_pas_d_onglet`.
+- **Lire l'adresse du serveur vidéo.** Le moteur échange un jeton OpenID contre l'adresse, comme la page le fera, seulement sur « Rejoindre ». Il ne suit aucun renvoi, borne la réponse, et jette le jeton reçu. Essais : `ce_qui_part_au_service_de_jetons`, `un_renvoi_n_est_jamais_suivi`.
+- **Micro et caméra.** Accordés à cet onglet seul, et relâchés avec sa vue, détruite dès que l'appel finit : appel raccroché, onglet ou fenêtre fermés, session finie, app quittée, pilote arrêté. Deux secondes au plus. Essais : `raccrocher_attend_le_depart_du_salon`, `la_page_qui_a_fini_ferme_l_onglet`. Le relâchement par macOS reste à constater avec un vrai appel.
+- **Partage d'écran.** Refusé. Sur Mac, la vue web ne transmet pas cette demande au filtre de la coque : `appel/captures.js` retire donc la fonction à la page avant ses scripts. Ce n'est pas une barrière contre une page qui chercherait à la retrouver dans un cadre neuf. Essai : `src/appel/scripts.test.ts`.
+- **Données et journal.** La page ne garde rien d'un appel à l'autre. Elle n'écrit aucun texte dans le journal : une erreur de connexion peut porter un jeton. Il ne reçoit d'elle que le nom d'un serveur refusé.
+
 ### Commandes du moteur
 
 L'interface dispose de 65 commandes, dont les deux de « Mes fils » (#59), les trois de « Modifier et supprimer » (#68) : `message_edit`, `message_redact` et `room_rights`, les quatre des messages enregistrés (#101, #26) : `saved_list`, `saved_add`, `saved_remove` et `saved_import`, les six des pièces jointes (#143, #144, #146) : `media_scan`, `media_image`, `media_save`, `media_reveal`, `media_upload_limit` et `media_send`, et les deux des brouillons (#317) : `draft_load` et `draft_save`.
