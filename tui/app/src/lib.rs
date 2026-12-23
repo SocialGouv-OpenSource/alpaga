@@ -5,6 +5,7 @@
 pub mod canaux;
 pub mod citations;
 pub mod etat;
+pub mod fichiers;
 pub mod hote;
 pub mod liens;
 pub mod messages;

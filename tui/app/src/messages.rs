@@ -91,6 +91,11 @@ impl Message {
             && self.kind != "redacted"
     }
 
+    /// Un message dont la pièce jointe s'enregistre (#937).
+    pub fn enregistrable(&self) -> bool {
+        self.attachment.is_some() && self.event_id.is_some() && self.send_state.is_none()
+    }
+
     /// Un de ses messages texte déjà partis : les seuls qu'on peut modifier,
     /// comme le bureau (`canEdit`).
     pub fn modifiable(&self) -> bool {

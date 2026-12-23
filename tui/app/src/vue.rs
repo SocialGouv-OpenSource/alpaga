@@ -13,7 +13,8 @@ use ratatui::{
 use crate::{
     canaux::Canal,
     etat::{
-        Aller, Appli, Direct, ListeFils, ListeMentions, Parcours, Recherche, Resultat, Session, Verification, Vue, Zone,
+        Aller, Appli, Direct, Jointe, ListeFils, ListeMentions, Parcours, Recherche, Resultat, Session, Verification,
+        Vue, Zone,
     },
     messages, sas,
     serveurs::SERVEURS,
@@ -73,18 +74,19 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                 _ if appli.edition.is_some() => "Entrée : enregistrer la modification   Échap : annuler",
                 _ if appli.en_main().is_some() => &aide_message,
                 Zone::Canal => {
-                    "Entrée : envoyer   ↑ ↓ : choisir un message, puis Entrée : son fil   PgPréc : plus anciens   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
-                    "Entrée : répondre dans le fil   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+U : effacer   Échap : fermer le fil"
+                    "Entrée : répondre dans le fil   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
                 }
             }
         }
     };
-    // Un refus du moteur prend la place de l'aide, jusqu'à la touche suivante.
-    let derniere = match &appli.avis {
-        Some(avis) => Line::from(avis.clone().red()),
-        None => Line::from(touches.dim()),
+    // Un refus du moteur, ou une nouvelle, prend la place de l'aide jusqu'à la touche suivante.
+    let derniere = match (&appli.avis, &appli.info) {
+        (Some(avis), _) => Line::from(avis.clone().red()),
+        (None, Some(info)) => Line::from(info.clone().green()),
+        (None, None) => Line::from(touches.dim()),
     };
     frame.render_widget(derniere, aide);
 
@@ -94,6 +96,17 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         fenetre_aller(frame, appli, aller);
     } else if let (Some(direct), Session::Ready { .. }) = (&appli.direct, &appli.session) {
         fenetre_direct(frame, direct);
+    } else if let Some(envoi) = &appli.position {
+        let lignes = vec![
+            Line::from(envoi.nom().bold()),
+            Line::from(
+                "Cette photo ou cette vidéo contient peut-être le lieu où elle a été prise, et Alpaga n’a pas pu le retirer. Rien n’est parti.",
+            ),
+        ];
+        let consigne = groupes(&["Ctrl+E : envoyer quand même", "Échap : ne pas envoyer"]).bold();
+        fenetre(frame, "Envoyer ce fichier ?", lignes, Line::from(consigne));
+    } else if let Some(jointe) = &appli.jointe {
+        fenetre_jointe(frame, jointe);
     } else if appli.aide {
         fenetre_aide(frame);
     } else if let Some(invitation) = &appli.invitation {
@@ -200,6 +213,23 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 16] = [
     ("d", "se déconnecter"),
     ("q", "quitter"),
 ];
+
+/// « Joindre un fichier » (Ctrl+F, #937) : la fin du chemin, s'il est long.
+fn fenetre_jointe(frame: &mut Frame, jointe: &Jointe) {
+    let place = usize::from(frame.area().width.saturating_sub(10).min(70)).max(1);
+    let total = jointe.texte.chars().count();
+    let visible: String = jointe.texte.chars().skip(total.saturating_sub(place)).collect();
+    let mut lignes = vec![
+        Line::from("Tapez le chemin du fichier, ou glissez-le dans le terminal.".dim()),
+        Line::from(""),
+        Line::from(vec![Span::raw("› "), Span::raw(visible), Span::raw("▏")]),
+    ];
+    if let Some(erreur) = &jointe.erreur {
+        lignes.push(Line::from(erreur.clone().red()));
+    }
+    let consigne = Line::from(groupes(&["Entrée : envoyer", "Tab : compléter", "Échap : annuler"]).dim());
+    fenetre(frame, "Joindre un fichier", lignes, consigne);
+}
 
 /// Les canaux de l'équipe (#936) : dix au plus autour du choisi, avec leur
 /// nombre de membres et leur sujet.
@@ -716,6 +746,9 @@ fn aide_du_message(appli: &Appli) -> String {
     let mut touches = Vec::new();
     if appli.zone == Zone::Canal {
         touches.push("Entrée : son fil");
+    }
+    if message.enregistrable() {
+        touches.push("s : enregistrer");
     }
     if message.modifiable() {
         touches.push("e : modifier");

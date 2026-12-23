@@ -7,7 +7,7 @@
 //! ajouté au modèle ne la gêne pas. Les essais sérialisent le vrai modèle pour
 //! vérifier qu'elle le lit toujours.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use alpaga_moteur::{MatrixService, matrix::URL_SCHEME};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -18,6 +18,7 @@ use url::Url;
 use crate::{
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
+    fichiers,
     hote::Evenement,
     messages::{Message, Timeline},
     serveurs::SERVEURS,
@@ -42,6 +43,17 @@ pub const BROUILLON: &str = "tui:brouillon";
 /// équipe, puis le canal rejoint.
 pub const PARCOURS: &str = "tui:parcours";
 pub const REJOINT: &str = "tui:rejoint";
+
+/// Une nouvelle à dire en bas de l'écran (un texte simple) : fichier
+/// enregistré, fichier envoyé (#937).
+pub const INFO: &str = "tui:info";
+
+/// Une photo ou une vidéo que le moteur n'a pas pu nettoyer de sa position :
+/// rien n'est parti, la TUI demande (#937, #450).
+pub const POSITION: &str = "tui:position";
+
+/// L'avancée d'un envoi, donnée par le moteur.
+const AVANCEE: &str = "upload-progress";
 
 /// L'événement de la TUI qui porte les réponses du moteur pour une
 /// conversation directe (#934) : personnes trouvées, conversation existante
@@ -177,6 +189,10 @@ pub enum Action {
         room_id: String,
         non_lu: bool,
     },
+    /// Enregistre la pièce jointe d'un message dans Téléchargements (#937).
+    Enregistrer(String),
+    /// Envoie un fichier dans un canal ou un fil (#937).
+    Joindre(Envoi),
     /// Lit les canaux d'une équipe (#936).
     Parcourir(String),
     /// Rejoint un canal, ou accepte son invitation (#936).
@@ -232,6 +248,36 @@ pub struct Edition {
     /// Le texte de départ : inchangé, rien ne part.
     pub origine: String,
     pub citees: Vec<Citee>,
+}
+
+/// Un fichier à envoyer (#937).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Envoi {
+    pub room_id: String,
+    pub thread_root: Option<String>,
+    pub chemin: PathBuf,
+    /// L'envoyer même si le moteur n'a pas pu en retirer la position.
+    pub malgre_la_position: bool,
+}
+
+impl Envoi {
+    pub fn nom(&self) -> String {
+        self.chemin.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
+/// « Joindre un fichier » (Ctrl+F, #937) : le chemin tapé, collé ou glissé.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Jointe {
+    pub texte: String,
+    pub erreur: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Avancee {
+    /// Le nom du fichier, que la TUI donne pour identifiant.
+    id: String,
+    percent: u8,
 }
 
 /// Les canaux d'une équipe, ouverts par « p » (#936).
@@ -502,6 +548,12 @@ pub struct Appli {
     pub edition: Option<Edition>,
     /// « Supprimer ce message ? » est affiché (#932).
     pub suppression: Option<Suppression>,
+    /// « Joindre un fichier », ouvert par Ctrl+F (#937).
+    pub jointe: Option<Jointe>,
+    /// « Envoyer avec sa position ? » est affiché (#937).
+    pub position: Option<Envoi>,
+    /// Une nouvelle, à la place de la ligne d'aide jusqu'à la touche suivante.
+    pub info: Option<String>,
     /// Les canaux d'une équipe, ouverts par « p » (#936).
     pub parcours: Option<Parcours>,
     /// « Rejoindre ce canal ? », sur une invitation (#936).
@@ -563,6 +615,9 @@ impl Appli {
             brouillons: HashMap::new(),
             edition: None,
             suppression: None,
+            jointe: None,
+            position: None,
+            info: None,
             parcours: None,
             invitation: None,
             attendu: None,
@@ -666,6 +721,21 @@ impl Appli {
             }
             return self.suivre_la_saisie(Self::ouvrir_l_attendu);
         }
+        if nom == INFO {
+            self.info = Some(json.to_owned());
+            return None;
+        }
+        if nom == AVANCEE {
+            if let Ok(Avancee { id, percent }) = serde_json::from_str(json) {
+                self.info = Some(format!("Envoi de {id} : {percent} %"));
+            }
+            return None;
+        }
+        if nom == POSITION {
+            self.info = None;
+            self.position = serde_json::from_str(json).ok();
+            return None;
+        }
         if nom == PARCOURS {
             self.parcours_recu(json);
             return None;
@@ -700,6 +770,9 @@ impl Appli {
                         self.vider_la_saisie();
                         self.brouillons.clear();
                         self.suppression = None;
+                        self.jointe = None;
+                        self.position = None;
+                        self.info = None;
                         self.parcours = None;
                         self.invitation = None;
                         self.attendu = None;
@@ -828,6 +901,7 @@ impl Appli {
             return None;
         }
         self.avis = None;
+        self.info = None;
         if self.verification.is_some() {
             return self.touche_verification(cle);
         }
@@ -838,6 +912,22 @@ impl Appli {
         // L'aide : une touche la referme, sans rien faire d'autre.
         if std::mem::take(&mut self.aide) {
             return None;
+        }
+        // « Envoyer avec sa position ? » arrive pendant qu'on écrit peut-être :
+        // seuls Ctrl+E et Échap y répondent, une lettre ne l'envoie pas.
+        if let Some(envoi) = self.position.take() {
+            match cle.code {
+                KeyCode::Char('e') if ctrl => {
+                    self.info = Some(format!("Envoi de {}…", envoi.nom()));
+                    return Some(Action::Joindre(Envoi { malgre_la_position: true, ..envoi }));
+                }
+                KeyCode::Esc => {}
+                _ => self.position = Some(envoi),
+            }
+            return None;
+        }
+        if ouverte && self.jointe.is_some() {
+            return self.touche_jointe(cle, ctrl);
         }
         // Une invitation : « o » la prend, « r » la refuse, toute autre touche referme.
         if let Some(Invitation { room_id, .. }) = self.invitation.take() {
@@ -1523,6 +1613,15 @@ impl Appli {
                 let cle = REACTIONS[usize::from(c as u8 - b'1')].to_owned();
                 Some(Action::Reagir { room_id, thread_root, event_id, cle })
             }
+            KeyCode::Char('f') if ctrl => {
+                self.jointe = Some(Jointe::default());
+                None
+            }
+            KeyCode::Char('s') if !ctrl && self.en_main().is_some_and(Message::enregistrable) => {
+                let event_id = self.en_main()?.event_id.clone()?;
+                self.info = Some("Téléchargement…".into());
+                Some(Action::Enregistrer(event_id))
+            }
             // « e » reprend son message dans la saisie, pour le modifier (#932).
             KeyCode::Char('e') if !ctrl && self.en_main().is_some_and(Message::modifiable) => {
                 let message = self.en_main()?;
@@ -1546,6 +1645,41 @@ impl Appli {
         }
     }
 
+    /// « Joindre un fichier » : le chemin se tape, Tab le complète, Entrée envoie.
+    fn touche_jointe(&mut self, cle: KeyEvent, ctrl: bool) -> Option<Action> {
+        let (room_id, thread_root) = self.lieu()?;
+        let jointe = self.jointe.as_mut()?;
+        jointe.erreur = None;
+        match cle.code {
+            KeyCode::Esc => self.jointe = None,
+            KeyCode::Tab => jointe.texte = fichiers::completer(&jointe.texte),
+            KeyCode::Backspace => {
+                jointe.texte.pop();
+            }
+            KeyCode::Char('u') if ctrl => jointe.texte.clear(),
+            KeyCode::Char(c) if !ctrl => jointe.texte.push(c),
+            KeyCode::Enter if !jointe.texte.trim().is_empty() => {
+                let chemin = fichiers::chemin(&jointe.texte);
+                let erreur = match std::fs::metadata(&chemin) {
+                    Ok(m) if m.is_dir() => "C’est un dossier : choisissez un fichier.",
+                    Ok(m) if !m.is_file() => "Ce n’est pas un fichier ordinaire.",
+                    Ok(m) if m.len() == 0 => "Ce fichier est vide.",
+                    Ok(_) => {
+                        let envoi = Envoi { room_id, thread_root, chemin, malgre_la_position: false };
+                        self.jointe = None;
+                        self.info = Some(format!("Envoi de {}…", envoi.nom()));
+                        return Some(Action::Joindre(envoi));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => "Aucun fichier à ce chemin.",
+                    Err(_) => "Ce fichier ne peut pas être lu.",
+                };
+                jointe.erreur = Some(erreur.into());
+            }
+            _ => {}
+        }
+        None
+    }
+
     /// Le message choisi, tant que rien ne s'écrit : les touches 1 à 6, « e »
     /// et Suppr agissent sur lui.
     pub fn en_main(&self) -> Option<&Message> {
@@ -1561,6 +1695,7 @@ impl Appli {
     /// dans la saisie si le canal est encore là et que rien ne s'y écrit.
     fn refus(&mut self, json: &str) {
         let Ok(refus) = serde_json::from_str::<Refus>(json) else { return };
+        self.info = None;
         self.avis = Some(refus.avis);
         self.attendu = None;
         let Some(edition) = refus.edition else { return };
@@ -1674,7 +1809,11 @@ impl Appli {
             recherche.texte.push_str(texte.trim());
             return None;
         }
-        if self.suppression.is_some() {
+        if self.suppression.is_some() || self.position.is_some() {
+            return None;
+        }
+        if let Some(jointe) = self.jointe.as_mut() {
+            jointe.texte.push_str(texte.trim());
             return None;
         }
         if matches!(self.session, Session::Ready { .. }) && self.zone != Zone::Liste {
@@ -1715,6 +1854,36 @@ pub async fn garder_brouillon(service: Arc<MatrixService>, brouillon: Brouillon)
     if let Err(e) = garde.await {
         tracing::warn!("brouillon non gardé : {e:#}");
     }
+}
+
+/// Lit le fichier et l'envoie (#937). Trop gros pour le serveur, il n'est même
+/// pas lu. Rend l'avis, ou la question sur sa position.
+async fn joindre(service: Arc<MatrixService>, envoi: Envoi) -> anyhow::Result<Evenement> {
+    let nom = envoi.nom();
+    // `Upload` du moteur.
+    let description = serde_json::from_value(serde_json::json!({
+        "id": nom,
+        "roomId": envoi.room_id,
+        "threadRoot": envoi.thread_root,
+        "name": nom,
+        "mimetype": fichiers::type_de(&envoi.chemin),
+        "width": null,
+        "height": null,
+        "sendUncleaned": envoi.malgre_la_position,
+    }))?;
+    let limite = service.upload_limit().await?;
+    let taille = tokio::fs::metadata(&envoi.chemin).await?.len();
+    if taille > limite {
+        let mo = |octets: u64| octets.div_ceil(1024 * 1024);
+        anyhow::bail!("{} Mo, pour {} Mo au plus", mo(taille), mo(limite));
+    }
+    let octets = tokio::fs::read(&envoi.chemin).await?;
+    let issue = service.send_file(description, octets).await?;
+    Ok(if serde_json::to_value(issue)? == "uncleaned" {
+        Evenement { nom: POSITION.to_owned(), json: serde_json::to_string(&envoi)? }
+    } else {
+        Evenement { nom: INFO.to_owned(), json: format!("{nom} est envoyé.") }
+    })
 }
 
 /// Un refus du moteur, à dire à l'écran.
@@ -1867,6 +2036,42 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 }
                 if let Err(e) = service.clone().timeline_open(room_id, thread_root).await {
                     tracing::warn!("ouverture : {e:#}");
+                }
+            });
+        }
+        Action::Enregistrer(event_id) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                match service.media_save(event_id).await {
+                    Ok(nom) => {
+                        let json = format!("Enregistré dans Téléchargements : {nom}");
+                        let _ = retour.send(Evenement { nom: INFO.to_owned(), json });
+                    }
+                    Err(e) => {
+                        tracing::warn!("enregistrement : {e:#}");
+                        prevenir(
+                            &retour,
+                            &Refus { avis: format!("Fichier non enregistré : {e}"), ..Default::default() },
+                        );
+                    }
+                }
+            });
+        }
+        Action::Joindre(envoi) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let nom = envoi.nom();
+                match joindre(service, envoi).await {
+                    Ok(evenement) => {
+                        let _ = retour.send(evenement);
+                    }
+                    Err(e) => {
+                        tracing::warn!("fichier joint : {e:#}");
+                        prevenir(
+                            &retour,
+                            &Refus { avis: format!("{nom} n’est pas parti : {e}"), ..Default::default() },
+                        );
+                    }
                 }
             });
         }
@@ -2528,6 +2733,78 @@ mod tests {
         );
         assert_eq!(appli.zone, Zone::Liste);
         assert!(appli.canal_ouvert.is_none());
+    }
+
+    /// Enregistrer une pièce jointe, en envoyer une (#937) : le chemin est
+    /// vérifié avant l'envoi, et la position d'une photo demande un vrai accord.
+    #[test]
+    fn pieces_jointes() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        appli.recevoir("rooms", r#"{"channels": [{"id": "!s", "name": "salon", "kind": "team"}]}"#);
+        appli.touche(touche(KeyCode::Enter));
+        let timeline = r#"{"roomId": "!s", "items": [
+            {"id": "t", "eventId": "$t", "kind": "text", "body": "x"},
+            {"id": "f", "eventId": "$f", "kind": "file", "body": "note.pdf", "attachment": {"name": "note.pdf"}}]}"#;
+        appli.recevoir("timeline", timeline);
+        appli.touche(touche(KeyCode::Up));
+        assert_eq!(appli.touche(touche(KeyCode::Char('s'))), Some(Action::Enregistrer("$f".into())));
+        appli.recevoir(INFO, "Enregistré dans Téléchargements : note.pdf");
+        assert_eq!(appli.info.as_deref(), Some("Enregistré dans Téléchargements : note.pdf"));
+        // Un message sans pièce jointe : « s » s'écrit.
+        appli.touche(touche(KeyCode::Up));
+        assert_eq!((appli.touche(touche(KeyCode::Char('s'))), appli.info.is_none()), (None, true));
+        assert_eq!(appli.brouillon, "s");
+
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let dossier = std::env::temp_dir().join(format!("alpaga-tui-jointe-{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).unwrap();
+        let chemin = dossier.join("photo.jpg");
+        std::fs::write(&chemin, b"x").unwrap();
+        appli.touche(ctrl('f'));
+        appli.coller(&dossier.to_string_lossy());
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), None);
+        assert!(appli.jointe.as_ref().unwrap().erreur.as_ref().unwrap().contains("dossier"));
+        appli.coller("/absent");
+        appli.touche(touche(KeyCode::Enter));
+        assert!(appli.jointe.as_ref().unwrap().erreur.as_ref().unwrap().contains("Aucun fichier"));
+        appli.touche(ctrl('u'));
+        appli.coller(&dossier.join("ph").to_string_lossy());
+        appli.touche(touche(KeyCode::Tab));
+        let envoi = Envoi { room_id: "!s".into(), thread_root: None, chemin, malgre_la_position: false };
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::Joindre(envoi.clone())));
+        assert_eq!((appli.jointe.is_none(), appli.brouillon.as_str()), (true, "s"), "la saisie reste");
+        std::fs::remove_dir_all(&dossier).unwrap();
+        appli.recevoir(AVANCEE, r#"{"id": "photo.jpg", "percent": 40}"#);
+        assert_eq!(appli.info.as_deref(), Some("Envoi de photo.jpg : 40 %"));
+
+        // La question arrive pendant qu'on écrit : ni une lettre ni Entrée ne l'envoient.
+        let question = serde_json::to_string(&envoi).unwrap();
+        appli.recevoir(POSITION, &question);
+        for code in [KeyCode::Char('o'), KeyCode::Char('e'), KeyCode::Enter] {
+            assert_eq!(appli.touche(touche(code)), None);
+        }
+        assert!(appli.position.is_some());
+        let accord = Envoi { malgre_la_position: true, ..envoi };
+        assert_eq!(appli.touche(ctrl('e')), Some(Action::Joindre(accord)));
+        appli.recevoir(POSITION, &question);
+        assert_eq!(appli.touche(touche(KeyCode::Esc)), None);
+        assert_eq!((appli.position.is_none(), appli.brouillon.as_str()), (true, "s"));
+    }
+
+    /// La description du fichier se lit comme l'`Upload` du moteur : l'envoi va
+    /// jusqu'au moteur, qui refuse faute de session.
+    #[tokio::test]
+    async fn envoi_lu_par_le_moteur() {
+        let (hote, _recus) = crate::hote::Hote::essai(std::env::temp_dir());
+        let service = Arc::new(MatrixService::with_host(Box::new(hote), None));
+        let erreur = joindre(service, Envoi::default()).await.unwrap_err();
+        assert!(erreur.to_string().contains("connecté"), "{erreur}");
     }
 
     /// Rejoindre un canal de l'équipe (#936) : il s'ouvre une fois que la liste
