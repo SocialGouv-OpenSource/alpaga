@@ -90,6 +90,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                     "Entrée ou Tab : insérer   ↑ ↓ : choisir   Échap : fermer la liste"
                 }
                 _ if appli.edition.is_some() => "Entrée : enregistrer la modification   Échap : annuler",
+                _ if appli.cite().is_some() => "Entrée : envoyer la réponse   Échap : ne plus citer ce message",
                 _ if appli.en_main().is_some() => &aide_message,
                 Zone::Canal => {
                     "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
@@ -761,11 +762,13 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     frame.render_widget(Paragraph::new(Text::from(visibles)), haut);
 
     let consigne = if actif && appli.edition.is_some() {
-        "Modifier le message"
+        "Modifier le message".to_owned()
+    } else if let Some(cite) = appli.cite().filter(|_| actif) {
+        format!("Répondre à {} : {}", cite.nom, cite.extrait)
     } else if vue.thread_root.is_some() {
-        "Répondre dans le fil"
+        "Répondre dans le fil".to_owned()
     } else {
-        "Message"
+        "Message".to_owned()
     };
     let mut saisie = Block::default().borders(Borders::TOP).title(format!(" {consigne} "));
     if let Some(qui) = appli.qui_ecrit(&vue.room_id).filter(|_| vue.thread_root.is_none()) {
@@ -811,6 +814,9 @@ fn aide_du_message(appli: &Appli) -> String {
     let mut touches = Vec::new();
     if appli.zone == Zone::Canal {
         touches.push("Entrée : son fil");
+    }
+    if message.gardable() {
+        touches.push("a : répondre");
     }
     if message.votable() {
         touches.push("v : voter");
