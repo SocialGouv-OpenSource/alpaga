@@ -13,6 +13,12 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.21 — 23 décembre 2026
+
+- Un canal quitté depuis Tchap ou un autre appareil ne reste plus dans la liste après une longue absence. Si le canal ouvert disparaît, Alpaga dit pourquoi. <!-- #1099 -->
+- Dans la version terminal, tapez « @ » et choisissez une personne du canal pour la mentionner : elle est maintenant prévenue. <!-- #1121 -->
+- Dans la version terminal, « x » permet de quitter le canal choisi dans la liste, après une confirmation qui dit comment y revenir. <!-- #1122 -->
+
 ## 0.4.20 — 23 décembre 2026
 
 - **Messages cités.** Quand on revient dans un canal, ou après un saut à une date, un message cité ne reste plus bloqué sur « Recherche du message cité… ». En affichage compact, la citation, le code et les listes ne recouvrent plus le nom de l’auteur.
