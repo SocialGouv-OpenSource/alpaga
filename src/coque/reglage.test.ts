@@ -13,12 +13,6 @@ function moteur(depart: CaseReglage[], refuse = false) {
       garde = garde.map((c) => (c.cle === cle ? { ...c, actif } : c));
       return Promise.resolve();
     },
-    garder(cle: string, secret: string) {
-      if (refuse) return Promise.reject(new Error("refusé"));
-      const etat = secret ? ("garde" as const) : ("absent" as const);
-      garde = garde.map((c) => (c.cle === cle && c.secret ? { ...c, secret: { ...c.secret, etat } } : c));
-      return Promise.resolve();
-    },
   };
 }
 
@@ -51,17 +45,6 @@ describe("réglage des intégrations", () => {
     expect(vus).toBe(2);
     // Une clé que ce poste ne voit pas reste éteinte.
     expect(reglage.actif("absente")).toBe(false);
-  });
-
-  it("un secret est confié au moteur ; la page n'en connaît que l'état", async () => {
-    const secret = { libelle: "Clé", pour: "grist.exemple.fr", etat: "absent" as const };
-    const reglage = creerReglage(moteur([{ ...une("notes", true), secret }]));
-    await reglage.lire();
-    await reglage.garder("notes", "cle-fictive");
-    expect(reglage.cases()[0].secret?.etat).toBe("garde");
-    expect(JSON.stringify(reglage.cases())).not.toContain("cle-fictive");
-    await reglage.garder("notes", "");
-    expect(reglage.cases()[0].secret?.etat).toBe("absent");
   });
 
   it("reste éteint si le moteur ne répond pas ou refuse", async () => {

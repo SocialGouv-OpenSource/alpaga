@@ -9,7 +9,7 @@
 //! La coque ne connaît aucune intégration. Elle reçoit une déclaration
 //! ([`declaration::Integration`]) et n'accorde à l'onglet que ce qu'elle dit :
 //!
-//! - **son origine** : `<schéma>://localhost`, servie à sa seule vue ;
+//! - **son origine** : la sienne, tirée de son schéma, servie à sa seule vue ;
 //! - **ses fichiers** : le dossier déclaré, et rien hors de lui (`fichiers.rs`) ;
 //! - **navigation, nouvelles fenêtres, téléchargements** : refusés ;
 //! - **permissions** : celles déclarées, rien d'autre ;
@@ -32,6 +32,10 @@
 //! (`reglage.rs`). Ce que la coque gère seule se lit dans le journal (lignes
 //! « coque : … »).
 
+// Hors du Mac et de Windows, il n'y a pas de vue à poser : la coque compile, n'ouvre rien, et une
+// part de son code n'y sert pas.
+#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+
 #[cfg(test)]
 pub(crate) mod commandes;
 pub mod declaration;
@@ -45,6 +49,7 @@ pub mod registre;
 pub mod reglage;
 pub mod regles;
 pub mod reseau;
+mod touches;
 mod vue;
 
 use std::{
@@ -53,7 +58,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex, Once,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -82,6 +87,13 @@ pub const CHAT: &str = "chat";
 
 /// Hauteur de la barre d'onglets tant que la page ne l'a pas mesurée.
 const DEFAULT_TOP: f64 = 40.0;
+
+/// Temps laissé à une vue pour se créer. Sous Windows, la première démarre un
+/// WebView2 à elle, avec un dossier neuf.
+const BUILDING: Duration = Duration::from_secs(if cfg!(windows) { 30 } else { 10 });
+
+/// Scripts gardés, au plus, pour une page qui se recharge.
+const MAX_WAITING: usize = 32;
 
 /// Ce qu'une intégration calcule sans retenir la coque.
 pub type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -116,19 +128,8 @@ pub trait Behaviour: Send + Sync + 'static {
     /// On ferme sa page : elle a le délai de sa déclaration pour finir, puis
     /// sa vue est détruite. Elle peut finir plus tôt avec [`close`].
     fn closing(&self, app: &AppHandle, why: &str);
-    /// La coque a coupé son écoute (`why` : pour le journal). Pas appelé quand
-    /// c'est l'intégration qui l'arrête.
+    /// La coque a coupé son écoute (`why` : pour le journal, et pour la page).
     fn silenced(&self, _app: &AppHandle, _why: &str) {}
-    /// Le secret que cette intégration attend dans les réglages, s'il en faut
-    /// un sur ce poste. Jamais sa valeur. Appelé hors du fil principal : le
-    /// trousseau peut faire attendre.
-    fn secret(&self, _app: &AppHandle) -> Option<Secret> {
-        None
-    }
-    /// Garde le secret saisi, ou l'efface s'il est vide. Hors du fil principal.
-    fn keep_secret(&self, _app: &AppHandle, _typed: &str) -> Result<(), String> {
-        Err("Cette fonction n’attend aucun secret.".into())
-    }
     /// Sa vue est détruite.
     fn closed(&self, app: &AppHandle);
     /// On quitte l'app, sa vue est détruite : un dernier geste, deux secondes
@@ -140,28 +141,6 @@ pub trait Behaviour: Send + Sync + 'static {
     /// Une action de son état vide. `dark` : le thème du chat, pour la page
     /// qui s'ouvrirait.
     fn act(&self, app: &AppHandle, action: String, dark: bool) -> Pending<Result<Followup, String>>;
-}
-
-/// Un secret, tel que les réglages le montrent : à quoi il sert, et s'il est là.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Secret {
-    pub libelle: &'static str,
-    /// Le serveur qui le recevra, et lui seul.
-    pub pour: String,
-    pub etat: SecretState,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub enum SecretState {
-    #[serde(rename = "absent")]
-    Absent,
-    #[serde(rename = "garde")]
-    Kept,
-    /// Gardé pour un autre serveur : il ne sera pas envoyé à celui-ci.
-    #[serde(rename = "autre")]
-    Other,
-    #[serde(rename = "illisible")]
-    Unreadable,
 }
 
 /// Ce qu'il faut pour ouvrir la page d'un onglet.
@@ -226,32 +205,46 @@ struct Open {
     behaviour: Arc<dyn Behaviour>,
     /// Sa page est chargée, dans une vue. Sinon l'onglet est vide.
     loaded: bool,
+    /// Le numéro de cette page, jamais repris : rouverte, une page en a un autre.
+    page: u64,
     pinned: bool,
     /// La fermeture de sa page est demandée ; vrai si l'onglet s'en va avec elle.
     closing: Option<bool>,
     status: Status,
     /// Son état vide, tel que son intégration l'a donné la dernière fois.
     empty: EmptyState,
+    /// Pourquoi sa page ne s'est pas ouverte, la dernière fois.
+    failure: Option<String>,
     /// Messages de sa page arrivés au canal, ceux qu'il a refusés, et s'il
     /// reste à le dire.
     received: usize,
     refused: usize,
     counting: bool,
+    /// Sa page se recharge : ce que le moteur lui dit attend qu'elle soit revenue.
+    reloading: Option<Vec<String>>,
 }
 
 impl Open {
+    fn next_page() -> u64 {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        LAST.fetch_add(1, Ordering::Relaxed)
+    }
+
     fn new(integration: &'static Integration, behaviour: Arc<dyn Behaviour>, loaded: bool, pinned: bool) -> Self {
         Self {
             integration,
             behaviour,
             loaded,
+            page: Self::next_page(),
             pinned,
             closing: None,
             status: Status::default(),
             empty: EmptyState::default(),
+            failure: None,
             received: 0,
             refused: 0,
             counting: false,
+            reloading: None,
         }
     }
 
@@ -314,6 +307,8 @@ pub struct TabState {
     pub apres_fermeture: Option<&'static str>,
     pub alerte: Option<String>,
     pub vide: Option<EmptyState>,
+    /// Pourquoi sa page ne s'est pas ouverte, à dire dans l'onglet vide.
+    pub echec: Option<String>,
 }
 
 /// Ce que la barre d'onglets affiche. Sans autre onglet que le chat, la liste
@@ -343,6 +338,7 @@ fn chat_tab() -> TabState {
         apres_fermeture: None,
         alerte: None,
         vide: None,
+        echec: None,
     }
 }
 
@@ -385,6 +381,7 @@ fn tab_state(tab: &Open) -> TabState {
         apres_fermeture: closing.map(|closing| closing.done),
         alerte: tab.status.alert.clone().filter(|_| tab.loaded),
         vide: empty,
+        echec: tab.failure.clone().filter(|_| !tab.loaded),
     }
 }
 
@@ -440,22 +437,31 @@ impl Shell {
 
     /// Réserve la page d'un onglet. Un seul exemplaire : refusé si cette
     /// intégration a déjà sa page. Un onglet vide de cette intégration prend
-    /// la page à sa place ; sinon un onglet de plus arrive en bout de barre.
-    fn reserve(&self, integration: &'static Integration, behaviour: Arc<dyn Behaviour>) -> Result<(), OpenError> {
+    /// la page à sa place ; sinon un onglet de plus arrive en bout de barre. Rend
+    /// le numéro de cette page.
+    fn reserve(&self, integration: &'static Integration, behaviour: Arc<dyn Behaviour>) -> Result<u64, OpenError> {
         let mut inner = self.0.lock().unwrap();
         match inner.tabs.iter_mut().find(|tab| tab.key() == integration.key) {
-            Some(tab) if tab.loaded => return Err(OpenError::AlreadyOpen),
+            Some(tab) if tab.loaded => Err(OpenError::AlreadyOpen),
             Some(tab) => {
                 tab.loaded = true;
+                tab.page = Open::next_page();
                 tab.behaviour = behaviour;
                 tab.closing = None;
                 tab.status = Status::default();
+                tab.failure = None;
+                tab.reloading = None;
                 tab.received = 0;
                 tab.refused = 0;
+                Ok(tab.page)
             }
-            None => inner.tabs.push(Open::new(integration, behaviour, true, false)),
+            None => {
+                let tab = Open::new(integration, behaviour, true, false);
+                let page = tab.page;
+                inner.tabs.push(tab);
+                Ok(page)
+            }
         }
-        Ok(())
     }
 
     /// Met un onglet devant, ou le chat. Faux si rien ne change.
@@ -469,7 +475,6 @@ impl Shell {
         true
     }
 
-    #[cfg_attr(not(feature = "voix"), allow(dead_code))]
     fn note(&self, key: &str, status: Status) {
         let mut inner = self.0.lock().unwrap();
         if let Some(tab) = inner.tabs.iter_mut().find(|tab| tab.key() == key && tab.loaded) {
@@ -481,8 +486,17 @@ impl Shell {
     /// il s'en va, et s'il était devant, son voisin de gauche le remplace,
     /// donc le chat en dernier recours.
     fn finish(&self, key: &str) -> Option<Finished> {
+        self.finish_if(key, |_| true)
+    }
+
+    /// Comme [`Shell::finish`], si l'onglet a toujours cette page.
+    fn finish_page(&self, key: &str, page: u64) -> Option<Finished> {
+        self.finish_if(key, |current| current == page)
+    }
+
+    fn finish_if(&self, key: &str, wanted: impl Fn(u64) -> bool) -> Option<Finished> {
         let mut inner = self.0.lock().unwrap();
-        let index = inner.tabs.iter().position(|tab| tab.key() == key && tab.loaded)?;
+        let index = inner.tabs.iter().position(|tab| tab.key() == key && tab.loaded && wanted(tab.page))?;
         let tab = &mut inner.tabs[index];
         let finished =
             Finished { behaviour: tab.behaviour.clone(), key: tab.key(), told: counts(tab.received, tab.refused) };
@@ -502,6 +516,22 @@ impl Shell {
         let Some(index) = inner.tabs.iter().position(|tab| tab.key() == key && !tab.loaded) else { return false };
         Self::drop_tab(&mut inner, index);
         true
+    }
+
+    /// La page ne s'est pas ouverte. L'onglet redevient vide, avec la raison et de
+    /// quoi réessayer, s'il a sa place sans page ; sinon il s'en va.
+    fn fail(&self, key: &str, why: String) {
+        let mut inner = self.0.lock().unwrap();
+        let Some(index) = inner.tabs.iter().position(|tab| tab.key() == key && tab.loaded) else { return };
+        let tab = &mut inner.tabs[index];
+        if tab.pinned || tab.integration.opens_alone {
+            tab.loaded = false;
+            tab.closing = None;
+            tab.status = Status::default();
+            tab.failure = Some(why);
+        } else {
+            Self::drop_tab(&mut inner, index);
+        }
     }
 
     fn drop_tab(inner: &mut Inner, index: usize) {
@@ -580,6 +610,37 @@ impl Shell {
     /// focus par ce chemin, et ne choisit pas où il va.
     fn gives_back(&self, key: &str) -> bool {
         self.front_view() == Some(key) && self.full().is_none()
+    }
+
+    /// La page de cet onglet se recharge.
+    fn reload(&self, key: &str) {
+        let mut inner = self.0.lock().unwrap();
+        if let Some(tab) = inner.tabs.iter_mut().find(|tab| tab.key() == key && tab.loaded) {
+            tab.reloading.get_or_insert_with(Vec::new);
+        }
+    }
+
+    /// Un script pour la page de cet onglet. Rendu s'il peut partir ; gardé si elle se
+    /// recharge, car il se perdrait avec la page d'avant.
+    fn hold(&self, key: &str, script: String) -> Option<String> {
+        let mut inner = self.0.lock().unwrap();
+        match inner.tabs.iter_mut().find(|tab| tab.key() == key).and_then(|tab| tab.reloading.as_mut()) {
+            Some(waiting) => {
+                if waiting.len() < MAX_WAITING {
+                    waiting.push(script);
+                }
+                None
+            }
+            None => Some(script),
+        }
+    }
+
+    /// Sa page est revenue : ce qui l'attendait, dans l'ordre.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn reloaded(&self, key: &str) -> Vec<String> {
+        let mut inner = self.0.lock().unwrap();
+        let tab = inner.tabs.iter_mut().find(|tab| tab.key() == key);
+        tab.and_then(|tab| tab.reloading.take()).unwrap_or_default()
     }
 
     fn full(&self) -> Option<&'static str> {
@@ -711,6 +772,17 @@ fn counts(received: usize, refused: usize) -> String {
 
 // -------------------------------------------------------------- les onglets
 
+/// Le micro et la caméra ne vont qu'aux systèmes où la vue web demande d'abord
+/// son accord à l'app : ailleurs, une intégration qui les déclare n'ouvre pas
+/// d'onglet.
+fn suits(integration: &Integration, asks_before_capture: bool) -> Result<(), String> {
+    let captures = integration.allows(Permission::Microphone) || integration.allows(Permission::Camera);
+    if captures && !asks_before_capture {
+        return Err("le micro et la caméra demandent macOS 12 ou une version plus récente".into());
+    }
+    Ok(())
+}
+
 /// Pose la vue d'un onglet dans la fenêtre du chat, sous la barre, et le met
 /// devant. Attend que la vue existe. Refuse une intégration éteinte, une
 /// ouverture qui sort de sa déclaration, et un second exemplaire.
@@ -718,12 +790,13 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
     let Opening { integration, url, bridge, hosts, root, generated, behaviour } = opening;
     let failed = |message: String| OpenError::Failed(anyhow::Error::msg(message));
     reglage::current(app).require(integration.key).map_err(failed)?;
+    suits(integration, vue::asks_before_capture()).map_err(failed)?;
     let rules = Arc::new(Rules::new(integration, hosts, root, generated).map_err(failed)?);
     if !rules.navigation(&url) {
         return Err(failed("adresse de la page hors de l'origine de l'intégration".into()));
     }
     restore(app);
-    SHELL.reserve(integration, behaviour.clone())?;
+    let page = SHELL.reserve(integration, behaviour.clone())?;
 
     let key = integration.key;
     let spec = vue::Spec {
@@ -745,6 +818,10 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
             }
         }),
         refused: Box::new(move || received(key, false)),
+        gone: Box::new(move |app, why| {
+            tracing::warn!("coque : onglet «\u{a0}{key}\u{a0}»\u{a0}: {why}");
+            close_page(app, key, page);
+        }),
         top: SHELL.0.lock().unwrap().top,
     };
     let (done, built) = std::sync::mpsc::channel();
@@ -753,15 +830,14 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
         let _ = done.send(vue::build(&handle, spec));
     });
     let result = match posted {
-        Ok(()) => match built.recv_timeout(Duration::from_secs(10)) {
+        Ok(()) => match built.recv_timeout(BUILDING) {
             Ok(result) => result,
             Err(_) => Err(anyhow::anyhow!("la vue de l'onglet ne s'est pas ouverte")),
         },
         Err(error) => Err(error.into()),
     };
     if let Err(error) = result {
-        // L'onglet redevient ce qu'il était : vide s'il est épinglé, absent sinon.
-        SHELL.finish(key);
+        SHELL.fail(key, format!("L’onglet ne s’est pas ouvert\u{a0}: {error:#}"));
         let _ = app.run_on_main_thread(move || vue::destroy(key));
         emit(app);
         return Err(OpenError::Failed(error));
@@ -851,6 +927,18 @@ fn leave_fullscreen(app: &AppHandle, only_if_gone: bool, why: &str) {
     emit(app);
 }
 
+/// La page vient de se charger, ou de se recharger : elle ne sait plus si elle a
+/// tout l'écran. On le lui redit, sinon Échap ne l'en sortirait plus. Puis ce que
+/// le moteur lui a dit pendant qu'elle se rechargeait. Seule la vue de Windows le signale.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn page_ready(app: &AppHandle, key: &'static str) {
+    let waiting = SHELL.reloaded(key);
+    tell_fullscreen(app, key, SHELL.full() == Some(key));
+    for script in waiting {
+        eval(app, key, script);
+    }
+}
+
 /// Dit à la page si elle a tout l'écran (`page.js`).
 fn tell_fullscreen(app: &AppHandle, key: &'static str, on: bool) {
     eval(app, key, format!("window.dispatchEvent(new CustomEvent('alpaga-plein-ecran', {{ detail: {on} }}))"));
@@ -881,7 +969,17 @@ pub fn listening() -> Option<&'static str> {
 fn cut(app: &AppHandle, only_if_gone: bool, why: &str) {
     let Some((key, behaviour)) = SHELL.stop_listening(only_if_gone) else { return };
     tracing::info!("coque : l'onglet «\u{a0}{key}\u{a0}» n'écoute plus ({why})");
-    let _ = app.run_on_main_thread(move || vue::mute(key));
+    // Avant tout le reste : la raison, dite juste après, attend alors la page revenue.
+    if vue::MUTE_RELOADS {
+        SHELL.reload(key);
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        // Pas rechargée : personne ne dirait qu'elle est revenue.
+        if !vue::mute(key) && vue::MUTE_RELOADS {
+            page_ready(&handle, key);
+        }
+    });
     behaviour.silenced(app, why);
 }
 
@@ -902,9 +1000,13 @@ pub fn status(app: &AppHandle, key: &str, status: Status) {
 }
 
 /// Exécute un script dans la page de l'onglet de cette intégration. Faux si
-/// elle n'est plus là.
+/// elle n'est plus là. Si elle se recharge, il attend qu'elle soit revenue.
 pub fn eval(app: &AppHandle, key: &'static str, script: String) -> bool {
-    SHELL.is_loaded(key) && app.run_on_main_thread(move || vue::eval(key, &script)).is_ok()
+    if !SHELL.is_loaded(key) {
+        return false;
+    }
+    let Some(script) = SHELL.hold(key, script) else { return true };
+    app.run_on_main_thread(move || vue::eval(key, &script)).is_ok()
 }
 
 /// Ferme un onglet. Sa page, si elle est chargée, a le délai de sa déclaration
@@ -919,7 +1021,7 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
         apply(app, "onglet fermé");
         return;
     }
-    let (behaviour, key, delay) = {
+    let (behaviour, key, page, delay) = {
         let mut inner = SHELL.0.lock().unwrap();
         let Some(tab) = inner.tabs.iter_mut().find(|tab| tab.key() == key && tab.loaded) else { return };
         let leaves = how != Close::Page;
@@ -929,7 +1031,7 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
             return;
         }
         tab.closing = Some(leaves);
-        (tab.behaviour.clone(), tab.key(), tab.integration.closing.min(MAX_CLOSING))
+        (tab.behaviour.clone(), tab.key(), tab.page, tab.integration.closing.min(MAX_CLOSING))
     };
     tracing::info!("coque : fermeture de l'onglet «\u{a0}{key}\u{a0}» demandée ({why})");
     cut(app, true, why);
@@ -939,7 +1041,7 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(delay).await;
-        close(&app, key);
+        close_page(&app, key, page);
     });
 }
 
@@ -947,7 +1049,17 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
 /// destruction attend le prochain tour de la boucle : on peut être ici dans un
 /// appel venu de la vue elle-même. Épinglé, l'onglet reste, vide.
 pub fn close(app: &AppHandle, key: &str) {
-    let Some(Finished { behaviour, key, told }) = SHELL.finish(key) else { return };
+    finished(app, SHELL.finish(key));
+}
+
+/// Comme [`close`], pour cette page et elle seule. Un délai ou un rappel de la
+/// vue peut arriver après sa fin : l'onglet, rouvert entre-temps, en a une autre.
+fn close_page(app: &AppHandle, key: &str, page: u64) {
+    finished(app, SHELL.finish_page(key, page));
+}
+
+fn finished(app: &AppHandle, finished: Option<Finished>) {
+    let Some(Finished { behaviour, key, told }) = finished else { return };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let _ = handle.run_on_main_thread(move || {
@@ -1004,9 +1116,9 @@ pub fn show_chat(app: &AppHandle) {
 /// contexte : « tab-open- » suivi de sa clé.
 pub(crate) const OPEN_MENU: &str = "tab-open-";
 
-/// « Ouvrir Le PARC », dans le menu : met son onglet devant, ou l'ouvre, comme
+/// « Ouvrir … », dans le menu : met son onglet devant, ou l'ouvre, comme
 /// l'action de son état vide.
-fn open_alone(app: &AppHandle, key: &str) {
+fn open_alone(app: &AppHandle, key: &str, dark: bool) {
     let known = registre::all().into_iter().find(|(integration, _)| integration.key == key && integration.opens_alone);
     let Some((integration, behaviour)) = known else { return };
     if reglage::current(app).require(key).is_err() {
@@ -1022,7 +1134,7 @@ fn open_alone(app: &AppHandle, key: &str) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = behaviour.act(&app, OPEN_ACTION.to_owned(), false).await {
+        if let Err(error) = behaviour.act(&app, OPEN_ACTION.to_owned(), dark).await {
             tracing::warn!("coque : onglet «\u{a0}{}\u{a0}» non ouvert : {error}", integration.key);
             // L'onglet vide reste, avec de quoi réessayer.
             activate(&app, integration.key);
@@ -1030,10 +1142,11 @@ fn open_alone(app: &AppHandle, key: &str) {
     });
 }
 
-/// Un choix du menu de l'app, actif même quand le focus est dans la page d'un
-/// onglet : onglet suivant ou précédent, aller à l'onglet n, fermer l'onglet.
+/// Un choix du menu de l'app, ou sous Windows la touche qui le vaut
+/// (`touches.rs`), actif même quand le focus est dans la page d'un onglet :
+/// onglet suivant ou précédent, aller à l'onglet n, fermer l'onglet.
 pub fn menu(app: &AppHandle, id: &str) {
-    if reglage::current(app).require_any().is_err() {
+    if gate(app).is_err() {
         return;
     }
     let target = match id {
@@ -1047,7 +1160,7 @@ pub fn menu(app: &AppHandle, id: &str) {
             None
         }
         other if other.starts_with(OPEN_MENU) => {
-            open_alone(app, &other[OPEN_MENU.len()..]);
+            open_alone(app, &other[OPEN_MENU.len()..], false);
             None
         }
         other => other.strip_prefix("tab-").and_then(|rank| rank.parse().ok()).and_then(|rank| SHELL.at(rank)),
@@ -1138,6 +1251,18 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
         tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
             layout(window.app_handle(), "fenêtre redimensionnée");
         }
+        // Sous Windows, le focus revient toujours au chat quand la fenêtre le
+        // reprend. S'il était dans la page de l'onglet, on l'y remet, après lui.
+        tauri::WindowEvent::Focused(true) => {
+            if let Some(key) = SHELL.front_view().filter(|key| vue::had_focus(key)) {
+                let app = window.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = app.run_on_main_thread(move || {
+                        vue::focus(key);
+                    });
+                });
+            }
+        }
         // Réduite ou masquée, la fenêtre perd le focus sans autre événement. Elle
         // peut aussi le perdre et rester à l'écran : l'écoute continue alors.
         tauri::WindowEvent::Focused(false) if SHELL.listening().is_some() => {
@@ -1221,22 +1346,18 @@ pub const AVAILABLE: bool = vue::AVAILABLE;
 
 // ------------------------------------------------------------- commandes
 //
-// Toutes refusent tant qu'aucune intégration n'est allumée.
+// Toutes refusent tant qu'aucune intégration du registre n'est allumée, sauf
+// `coque_reglages`, qui rend alors les cases qui existent.
 
 fn gate(app: &AppHandle) -> Result<(), String> {
-    reglage::current(app).require_any()
+    reglage::current(app).require_any(&registre::all())
 }
 
 /// Les cases des réglages, une par intégration que ce poste peut voir. Aucune
 /// là où un onglet ne peut pas exister.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn coque_reglages(app: AppHandle) -> Vec<SettingBox> {
-    let mut boxes = boxes(&app);
-    // Éteinte, elle n'a rien à demander au trousseau.
-    for one in boxes.iter_mut().filter(|one| one.actif) {
-        one.secret = behaviour_of(one.cle).and_then(|behaviour| behaviour.secret(&app));
-    }
-    boxes
+    boxes(&app)
 }
 
 fn boxes(app: &AppHandle) -> Vec<SettingBox> {
@@ -1246,30 +1367,13 @@ fn boxes(app: &AppHandle) -> Vec<SettingBox> {
     reglage::current(app).boxes(registre::all().iter().map(|(integration, _)| *integration))
 }
 
-fn behaviour_of(key: &str) -> Option<Arc<dyn Behaviour>> {
-    registre::all().into_iter().find(|(integration, _)| integration.key == key).map(|(_, behaviour)| behaviour)
-}
-
-/// Règle une intégration : l'allume ou l'éteint, ou garde le secret saisi (vide :
-/// l'efface). Le secret ne fait que passer : rien ne le rend, rien ne le note.
+/// Allume ou éteint une intégration.
 #[tauri::command]
-pub async fn coque_regler(
-    app: AppHandle,
-    cle: String,
-    actif: Option<bool>,
-    secret: Option<String>,
-) -> Result<(), String> {
+pub async fn coque_regler(app: AppHandle, cle: String, actif: bool) -> Result<(), String> {
     if !boxes(&app).iter().any(|one| one.cle == cle) {
         return Err("Cette fonction n’existe pas sur ce poste.".into());
     }
     let lost = "Alpaga n’a pas pu enregistrer ce réglage.";
-    if let Some(secret) = secret {
-        let behaviour = behaviour_of(&cle).ok_or(lost)?;
-        let handle = app.clone();
-        tokio::task::spawn_blocking(move || behaviour.keep_secret(&handle, &secret)).await.map_err(|_| lost)??;
-        tracing::info!("coque : secret de «\u{a0}{cle}\u{a0}» changé");
-    }
-    let Some(actif) = actif else { return Ok(()) };
     // Allumer ou éteindre touche aux vues : sur le fil principal.
     let (done, wait) = tokio::sync::oneshot::channel();
     app.clone().run_on_main_thread(move || drop(done.send(switch(&app, &cle, actif)))).map_err(|_| lost)?;
@@ -1284,6 +1388,16 @@ fn switch(app: &AppHandle, key: &str, on: bool) -> Result<(), String> {
     } else {
         switched_off(app, key);
     }
+    Ok(())
+}
+
+/// Le bouton « Ouvrir » des réglages : comme l'entrée du menu, qui n'existe pas
+/// partout. `sombre` : le thème du chat.
+#[tauri::command]
+pub fn coque_ouvrir(app: AppHandle, cle: String, sombre: bool) -> Result<(), String> {
+    gate(&app)?;
+    reglage::current(&app).require(&cle)?;
+    open_alone(&app, &cle, sombre);
     Ok(())
 }
 

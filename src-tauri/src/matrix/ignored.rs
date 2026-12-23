@@ -131,6 +131,7 @@ impl MatrixService {
 
 #[cfg(test)]
 mod tests {
+    use crate::matrix::session_tests::mock_server;
     use std::sync::{Arc, Mutex};
 
     use matrix_sdk::test_utils::{
@@ -188,7 +189,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn une_personne_s_ignore_dans_le_compte_puis_ne_l_est_plus() {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let stored = account(&server, Some(json!({ "ignored_users": { KNOWN: {} } }))).await;
         let bench = open_session(&server).await;
 
@@ -218,7 +219,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn un_compte_sans_liste_en_recoit_une() {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let stored = account(&server, None).await;
         let bench = open_session(&server).await;
         assert_eq!(bench.service.ignored_users().await.unwrap(), Vec::<String>::new());
@@ -229,7 +230,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn ce_que_ce_client_ne_sait_pas_lire_reste_dans_la_liste() {
         const ODD: &str = "pas-un-identifiant";
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         // Un identifiant mal formé et un champ inconnu, écrits par un autre client.
         let content = json!({ "ignored_users": { KNOWN: { "depuis": 12 }, ODD: {} }, "org.exemple.note": "à garder" });
         let stored = account(&server, Some(content)).await;
@@ -252,7 +253,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn une_liste_illisible_ou_injoignable_n_est_jamais_ecrasee() {
         // Illisible : `ignored_users` n'est pas un objet.
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let stored = account(&server, Some(json!({ "ignored_users": "illisible" }))).await;
         let bench = open_session(&server).await;
         assert!(bench.service.ignored_users().await.is_err());
@@ -261,7 +262,7 @@ mod tests {
         assert_eq!(*stored.lock().unwrap(), Some(json!({ "ignored_users": "illisible" })));
 
         // Injoignable : le serveur ne rend pas la liste (ici, une réponse qui n'est pas du Matrix).
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         Mock::given(method("PUT"))
             .and(path_regex(LIST))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
@@ -275,7 +276,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn deux_changements_en_meme_temps_ne_s_ecrasent_pas() {
         const THIRD: &str = "@tiers:localhost";
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let stored = account(&server, Some(json!({ "ignored_users": { KNOWN: {} } }))).await;
         let bench = open_session(&server).await;
 

@@ -1,13 +1,15 @@
 // Le PARC : le mur, la liste d'un département, la fiche d'un produit. Trois niveaux, le même
 // geste pour remonter (Échap). La page ne joint que ses propres fichiers.
 
-import { Ecoute } from "./ecoute.js";
+import { Ecoute, MICRO_COUPE } from "./ecoute.js";
 import { creerProches, merite } from "./oreille.js";
 import { AUDIENCES, PHASES, creerCommandes, departementsDe } from "./commandes.js";
 
 const $ = (id) => document.getElementById(id);
 const [mur, voile, panneau, champ, guide, scene, cible] = ["mur", "voile", "panneau", "commande", "guide", "scene", "cible"].map($);
 const immobile = matchMedia("(prefers-reduced-motion: reduce)");
+/** Un écran que l'on touche, sans souris. */
+const tactile = matchMedia("(pointer: coarse)");
 const PAR_PAGE = 12;
 /** Couleurs prévues pour les départements (`parc.css`). Au-delà, elles se répètent : le nom reste écrit. */
 const TONS = 8;
@@ -45,22 +47,58 @@ const pluriel = (n) => `${n} produit${n > 1 ? "s" : ""}`;
 const ton = (departement) => departements.indexOf(departement) % TONS;
 const decrire = (p) => `${p.nom}, département ${p.departement}, ${PHASES[p.phase]}`;
 
+const VOYELLE = "[aeiouyàâäéèêëîïôöùûüœæ]";
+const CONSONNE = "(?![aeiouyàâäéèêëîïôöùûüœæ])\\p{L}";
 /**
- * Un nom à écrire dans une tuile : des césures possibles dans les mots longs, entre une
- * voyelle et la syllabe suivante, jamais à moins de trois lettres d'un bout. Le navigateur
- * n'en trouve pas dans les sigles ni les capitales. Le nom dit, lui, reste entier.
+ * Où un mot long peut se couper, trois lettres au moins de chaque côté : avant une syllabe
+ * (« écu|reuils », « champi|gnon »), ou entre deux consonnes qui ne vont pas ensemble
+ * (« champignon|nière »).
+ */
+const SYLLABE = new RegExp(
+  `(?<=\\p{L}{2}${VOYELLE})(?=(?:gn|(?:${CONSONNE})[rlh]?)${VOYELLE}\\p{L})` +
+    `|(?<=\\p{L}${VOYELLE}(?:${CONSONNE}))(?=(?!h)(?:${CONSONNE})${VOYELLE}\\p{L})(?<!g(?=n))(?<![bcdfgkptv](?=[rl]))`,
+  "giu",
+);
+/**
+ * Un nom à écrire dans une tuile, avec ses traits d'union possibles. Le navigateur n'en trouve
+ * pas dans les sigles ni les capitales. Ce qui n'a pas de syllabe, un code par exemple, en
+ * reçoit de dix en dix. Le nom dit, lui, reste entier.
  */
 const cesures = (nom) =>
-  nom.replace(/\p{L}{9,}/gu, (mot) => mot.replace(/(?<=\p{L}{2}[aeiouyàâäéèêëîïôöùûü])(?=[^aeiouyàâäéèêëîïôöùûü][aeiouyàâäéèêëîïôöùûürlh]\p{L})/giu, "\u00ad"));
+  nom.replace(/\p{L}{9,}/gu, (mot) => mot.replace(SYLLABE, "\u00ad")).replace(/[^\s\u00ad-]{15,}/gu, (bloc) => bloc.replace(/.{10}(?=.{3})/gu, "$&\u00ad"));
+
+/**
+ * La largeur du plus long morceau qui ne se coupe pas, en tailles de texte, avec la vraie police.
+ * Mesuré à la plus petite taille du mur : une police y est souvent plus large, en proportion.
+ */
+function mesurer() {
+  const regle = el("div", "mesure");
+  const ajouter = (nom, classe) => {
+    for (const bout of nom.split(/(?<=[\s-])/u))
+      bout.split("\u00ad").forEach((morceau, i, tous) => regle.append(el("span", classe, morceau.trim() + (i < tous.length - 1 ? "\u2010" : ""))));
+  };
+  produits.forEach((p) => ajouter(cesures(p.nom), "nom"));
+  departements.forEach((d) => ajouter(cesures(d), "departement"));
+  scene.append(regle);
+  // Le trait d'union est celui du navigateur, plus large que le tiret dans certaines polices.
+  const large = (classe) => Math.max(0, ...[...regle.getElementsByClassName(classe)].map((bout) => bout.getBoundingClientRect().width)) / PETIT;
+  // Le département a son nombre de produits à côté de lui.
+  const vu = Math.max(large("nom"), large("departement") + 0.4 + 0.65 * String(produits.length).length);
+  regle.remove();
+  return vu;
+}
 
 function dire(texte, genre = "") {
   $("etat").textContent = texte;
   $("etat").dataset.genre = genre;
 }
-const repos = () => dire(plein ? "Échap quitte le plein écran  ·  / pour écrire une commande  ·  ? pour l’aide" : "Échap remonte d’un niveau  ·  / pour écrire une commande  ·  ? pour l’aide");
+const repos = () => dire(tactile.matches ? "Touchez un produit ou un département  ·  balayez pour passer au suivant" : plein ? "Échap quitte le plein écran  ·  / pour écrire une commande  ·  ? pour l’aide" : "Échap remonte d’un niveau  ·  / pour écrire une commande  ·  ? pour l’aide");
+
+/** Pendant que la page retrouve sa place, rien ne bouge : c'est la même page qui continue. */
+let sansBouger = false;
 
 function animer(noeud, images, duree, delai = 0) {
-  if (immobile.matches) return null;
+  if (immobile.matches || sansBouger) return null;
   return noeud.animate(images, { duration: duree, delay: delai, easing: "cubic-bezier(.2,.8,.26,1)", fill: "backwards" });
 }
 
@@ -78,7 +116,7 @@ function batirLeMur() {
     rang.setAttribute("aria-label", `${departement}, ${pluriel(siens.length)}`);
     const repere = el("div", "repere");
     repere.setAttribute("aria-hidden", "true");
-    repere.append(el("span", "", departement), el("b", "", siens.length));
+    repere.append(el("span", "", cesures(departement)), el("b", "", siens.length));
     rang.dataset.ton = ton(departement);
     rang.append(repere);
     for (const i of siens) {
@@ -96,32 +134,46 @@ function batirLeMur() {
     filtre.append(el("b", "", siens.length));
     $("departements").append(filtre);
   });
+  morceau = mesurer();
   disposer();
 }
 
 /** Taille d'une tuile, en tailles de texte : deux lignes de treize lettres environ. */
 const [LARGE, HAUTE] = [7.6, 2.75];
 const [PETIT, GRAND] = [14, 48];
+/** Le plus long morceau de nom, en tailles de texte (`mesurer`), et le bord de sa tuile en pixels. */
+let morceau = 0;
+const BORD = 9;
 /**
  * Le texte du mur suit la fenêtre : le plus grand où tout tient, et jamais moins de 14 px.
- * Si tout ne tient pas à 14 px, le mur défile ; il ne rétrécit plus.
+ * Si tout ne tient pas à 14 px, le mur défile ; il ne rétrécit plus. Les colonnes sont assez
+ * larges pour que rien ne se coupe sans trait d'union.
  */
-function disposer() {
+function disposer(encore = true) {
   const cases = produits.length + departements.length;
   const style = getComputedStyle(mur);
   const [ecart, marge] = [parseFloat(style.columnGap), 2 * parseFloat(style.paddingTop)];
-  const [largeur, hauteur] = [mur.clientWidth - marge, scene.clientHeight - marge];
+  const dedans = mur.clientWidth;
+  const [largeur, hauteur] = [dedans - marge, scene.clientHeight - marge];
   if (!cases || largeur <= 0) return;
-  const colonnes = (taille) => Math.max(1, Math.floor((largeur + ecart) / (LARGE * taille + ecart)));
-  // En plein écran, on touche les tuiles : 44 px de haut au moins (`parc.css`).
-  const haute = (taille) => Math.max(HAUTE * taille, plein ? 44 : 0);
+  const colonnes = (taille) => Math.max(1, Math.floor((largeur + ecart) / (Math.max(LARGE * taille, morceau * taille + BORD) + ecart)));
+  // En plein écran, ou sans souris, on touche les tuiles : 44 px de haut au moins (`parc.css`).
+  const haute = (taille) => Math.max(HAUTE * taille, plein || tactile.matches ? 44 : 0);
   const tient = (taille) => Math.ceil(cases / colonnes(taille)) * (haute(taille) + ecart) - ecart <= hauteur;
   let taille = GRAND;
   while (taille > PETIT && !tient(taille)) taille -= 0.5;
   mur.style.fontSize = `${taille}px`;
   mur.style.setProperty("--colonnes", Math.min(colonnes(taille), cases));
+  // Sous Windows, une barre de défilement qui paraît prend sa place sur les tuiles.
+  if (encore === true && mur.clientWidth !== dedans) disposer(false);
 }
-new ResizeObserver(disposer).observe(scene);
+/** Taille de la scène quand le panneau a été décalé : à une autre taille, il reprend sa place. */
+let tailleDuDecalage = "";
+const tailleDeLaScene = () => `${scene.clientWidth} ${scene.clientHeight}`;
+new ResizeObserver(() => {
+  if (tailleDeLaScene() !== tailleDuDecalage) poserLeBas(null);
+  disposer();
+}).observe(scene);
 
 /** Dernier pas vers le haut ou le bas : la tuile atteinte, et la colonne que l'on suit. */
 let colonneSuivie = { tuile: null, x: 0 };
@@ -205,7 +257,7 @@ function remplirLePanneau() {
     option.dataset.ton = ton(p.departement);
     const etiquette = el("span", "etiquette numero", p.departement);
     etiquette.dataset.numero = n + 1;
-    option.append(etiquette, el("strong", "", p.nom), el("small", "", PHASES[p.phase]));
+    option.append(etiquette, el("strong", "", cesures(p.nom)), el("small", "", PHASES[p.phase]));
     const ligne = el("li");
     ligne.append(option);
     liste.append(ligne);
@@ -219,7 +271,11 @@ function montrer(source = -1) {
   const ouvert = choisi >= 0 || groupe !== null;
   const etaitOuvert = !voile.hidden && !voile.inert;
   const dansLeChamp = document.activeElement === champ;
+  const etaitFiche = panneau.classList.contains("fiche");
+  // Une fiche en remplace une autre, ou une page de liste : le panneau est déjà là.
+  const enPlace = ouvert && etaitOuvert && etaitFiche === choisi >= 0;
   for (const noeud of [voile, panneau, cible]) noeud.getAnimations().forEach((a) => a.cancel());
+  laisserLesAppuis();
   cible.hidden = true;
   const gardes = new Set(choisi >= 0 ? [choisi] : ids());
   tuiles.forEach((tuile, i) => {
@@ -233,8 +289,10 @@ function montrer(source = -1) {
   voile.inert = !ouvert;
   if (ouvert) {
     voile.hidden = false;
+    const bas = enPlace ? panneau.getBoundingClientRect().bottom : null;
     remplirLePanneau();
     panneau.scrollTop = 0;
+    poserLeBas(bas);
     // Une commande écrite laisse le focus au champ, pour la suivante : l'état la dit.
     if (!dansLeChamp && !guide.open) panneau.focus({ preventScroll: true });
   } else {
@@ -245,7 +303,34 @@ function montrer(source = -1) {
       return;
     }
   }
-  agrandir(tuiles[source], !ouvert);
+  if (enPlace) animer(panneau, [{ opacity: 0.4 }, { opacity: 1 }], 200);
+  else agrandir(tuiles[source], !ouvert);
+}
+
+/**
+ * Garde le bas du panneau, donc ses boutons « Précédent » et « Suivant », là où il était : le
+ * contenu change de hauteur, et le doigt appuie plusieurs fois au même endroit.
+ */
+function poserLeBas(bas) {
+  panneau.style.translate = "";
+  if (bas === null) return;
+  const [p, v] = [panneau, voile].map((noeud) => noeud.getBoundingClientRect());
+  tailleDuDecalage = tailleDeLaScene();
+  panneau.style.translate = `0 ${Math.max(bas - p.bottom, v.top - p.top)}px`;
+}
+
+/**
+ * Entre le mur, une liste et une fiche, tout change de place : un second appui trop rapide
+ * tomberait sur autre chose. Il ne touche rien, avec ou sans animation.
+ */
+let attente;
+function retenirLesAppuis(duree) {
+  scene.classList.add("bouge");
+  attente = setTimeout(laisserLesAppuis, duree);
+}
+function laisserLesAppuis() {
+  clearTimeout(attente);
+  scene.classList.remove("bouge");
 }
 
 function agrandir(tuile, fermeture) {
@@ -268,6 +353,7 @@ function agrandir(tuile, fermeture) {
     { opacity: 0, transform: origine },
     { opacity: 1, transform: "none" },
   ];
+  retenirLesAppuis(tuile && !fermeture ? 500 : 300);
   if (fermeture) {
     const fin = animer(panneau, route.reverse(), 240);
     animer(voile, [{ opacity: 1 }, { opacity: 0 }], 240);
@@ -413,10 +499,14 @@ function demanderLePleinEcran(oui) {
     dire("Le plein écran n’est pas disponible ici.", "erreur");
   }
 }
-window.addEventListener("alpaga-plein-ecran", (e) => {
-  plein = e.detail === true;
+function poserLePleinEcran(oui) {
+  plein = oui;
   document.documentElement.toggleAttribute("data-plein", plein);
   $("plein").querySelector("span").textContent = plein ? "Quitter le plein écran" : "Plein écran";
+}
+window.addEventListener("alpaga-plein-ecran", (e) => {
+  if ((e.detail === true) === plein) return;
+  poserLePleinEcran(!plein);
   disposer();
   if (choisi < 0 && !groupe) repos();
 });
@@ -471,10 +561,23 @@ window.addEventListener("keydown", (e) => {
 // le suit est retenu.
 let geste = null;
 let retenu = 0;
+// Un doigt qui se repose commence un autre geste : son clic compte.
+window.addEventListener("pointerdown", () => (retenu = 0), true);
 scene.addEventListener("pointerdown", (e) => {
   if (e.isPrimary) geste = { x: e.clientX, y: e.clientY, id: e.pointerId };
 });
 window.addEventListener("pointercancel", () => (geste = null));
+// Un doigt qui glisse de côté ne fait rien défiler, mais Chromium garde son élan : l'appui suivant ne
+// servirait qu'à l'arrêter, et son clic se perdrait. De haut en bas, le défilement reste au moteur.
+scene.addEventListener(
+  "touchmove",
+  (e) => {
+    if (!geste || !e.cancelable || e.touches.length > 1) return;
+    const [{ clientX, clientY }] = e.touches;
+    if (Math.abs(clientX - geste.x) > Math.abs(clientY - geste.y)) e.preventDefault();
+  },
+  { passive: false },
+);
 window.addEventListener("pointerup", (e) => {
   if (geste?.id !== e.pointerId) return;
   const [dx, dy] = [e.clientX - geste.x, e.clientY - geste.y];
@@ -495,10 +598,11 @@ scene.addEventListener(
 );
 
 // Balayage à deux doigts du pavé tactile : des coups de molette horizontaux. Un seul pas par
-// geste : l'élan qui suit ne compte pas, tant que la molette ne s'est pas tue.
+// geste : l'élan qui suit ne compte pas, tant que la molette ne s'est pas tue. Le silence se juge à
+// l'heure des coups : ceux qui attendent une page occupée ne sont pas un nouveau geste.
 let elan = 0;
 let fait = false;
-let silence;
+let dernierCoup = 0;
 scene.addEventListener(
   "wheel",
   (e) => {
@@ -506,8 +610,8 @@ scene.addEventListener(
     if (e.ctrlKey) return e.preventDefault();
     if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();
-    clearTimeout(silence);
-    silence = setTimeout(() => ([elan, fait] = [0, false]), 160);
+    if (e.timeStamp - dernierCoup > 160) [elan, fait] = [0, false];
+    dernierCoup = e.timeStamp;
     elan += e.deltaX;
     if (fait || Math.abs(elan) < 60) return;
     fait = true;
@@ -515,6 +619,115 @@ scene.addEventListener(
   },
   { passive: false },
 );
+
+// --------------------------------------------------- la page qui se recharge
+
+// Sous Windows, couper le micro recharge la page : c'est ce qui garantit qu'il est fermé. Elle
+// retrouve alors ce qu'elle montrait, sans que rien ne bouge. `sessionStorage` ne vaut que pour
+// cette vue et disparaît avec elle. Rien de ce qui a été entendu n'y entre.
+const PLACE = "parc-place";
+/** Pourquoi la coque a coupé le micro, si elle l'a dit avant que la page ne soit prête. */
+let coupure = null;
+window.addEventListener("alpaga-voix", ({ detail }) => {
+  if (!ecoute && detail.etat === "coupe") coupure = detail.raison;
+});
+
+/** Un produit : son rang et son nom. Deux produits peuvent porter le même nom, et la liste changer. */
+const signaler = (i) => (produits[i] ? [i, produits[i].nom] : null);
+const reconnaitre = (signe) => (!signe ? -1 : produits[signe[0]]?.nom === signe[1] ? signe[0] : produits.findIndex((p) => p.nom === signe[1]));
+
+/** De quoi retrouver un élément dans la page refaite. */
+function reperer(noeud) {
+  if (!noeud || noeud === document.body) return null;
+  if (noeud.id) return { id: noeud.id };
+  if (tuiles.includes(noeud)) return { tuile: signaler(tuiles.indexOf(noeud)) };
+  if (noeud.dataset.departement) return { departement: noeud.dataset.departement };
+  for (const dans of [panneau, guide]) {
+    const rang = [...dans.querySelectorAll("button")].indexOf(noeud);
+    if (rang >= 0) return { dans: dans.id, rang };
+  }
+  return null;
+}
+function retrouver(repere) {
+  if (!repere) return null;
+  if (repere.id) return $(repere.id);
+  if (repere.tuile) return tuiles[reconnaitre(repere.tuile)] ?? null;
+  if (repere.departement) return [...$("departements").children].find((filtre) => filtre.dataset.departement === repere.departement) ?? null;
+  return $(repere.dans)?.querySelectorAll("button")[repere.rang] ?? null;
+}
+
+window.addEventListener("pagehide", () => {
+  if (!document.documentElement.dataset.pret) return;
+  const place = {
+    fiche: signaler(choisi),
+    groupe: groupe && { titre: groupe.titre, departement: groupe.departement, produits: groupe.ids.map(signaler) },
+    page,
+    plein,
+    commande: [champ.value, champ.selectionStart, champ.selectionEnd],
+    focus: reperer(document.activeElement),
+    depart: reperer(depart),
+    defile: [mur.scrollTop, panneau.scrollTop, document.documentElement.scrollTop],
+    decale: panneau.style.translate,
+    aide: guide.open,
+    // Elle écoutait encore : la coque dira pourquoi elle a coupé. Sinon, c'était son bouton.
+    ecoutait: !!ecoute && ecoute.etat !== "ferme",
+    coupe: $("etat").textContent === MICRO_COUPE,
+  };
+  try {
+    sessionStorage.setItem(PLACE, JSON.stringify(place));
+  } catch {
+    // Sans mémoire, la page reviendra au mur.
+  }
+});
+
+/** Ce que la page montrait avant de se recharger ; `null` à la première ouverture. */
+function relireLaPlace() {
+  try {
+    const place = JSON.parse(sessionStorage.getItem(PLACE));
+    return place && typeof place === "object" ? place : null;
+  } catch {
+    return null;
+  }
+}
+/** Elle ne sert qu'une fois. */
+function oublierLaPlace() {
+  try {
+    sessionStorage.removeItem(PLACE);
+  } catch {
+    // Rien n'y était.
+  }
+}
+
+/** Remet la page où elle était. Un produit ou une liste qui n'existent plus : le mur. */
+function reprendre(place) {
+  sansBouger = true;
+  document.documentElement.toggleAttribute("data-sans-bouger", true);
+  try {
+    const [texte, debut, fin] = place.commande;
+    champ.value = texte;
+    choisi = reconnaitre(place.fiche);
+    const suite = place.groupe && { ...place.groupe, ids: place.groupe.produits.map(reconnaitre).filter((i) => i >= 0) };
+    groupe = suite?.ids.length && (choisi < 0 || suite.ids.includes(choisi)) ? suite : null;
+    page = groupe ? Math.max(0, Math.min(place.page, Math.ceil(groupe.ids.length / PAR_PAGE) - 1)) : 0;
+    if (choisi >= 0 || groupe) montrer();
+    // Une page plus courte garde ses boutons où était la main (`poserLeBas`).
+    tailleDuDecalage = tailleDeLaScene();
+    panneau.style.translate = place.decale ?? "";
+    depart = retrouver(place.depart);
+    if (place.aide) guide.showModal();
+    retrouver(place.focus)?.focus({ preventScroll: true });
+    if (document.activeElement === champ) champ.setSelectionRange(debut, fin);
+    [mur.scrollTop, panneau.scrollTop, document.documentElement.scrollTop] = place.defile;
+  } catch {
+    // Une place illisible : on n'en garde rien.
+    [choisi, groupe, page, depart] = [-1, null, 0, null];
+    montrer();
+  }
+  sansBouger = false;
+  // Les styles sont posés avant de rendre leurs transitions aux boutons.
+  void mur.offsetWidth;
+  document.documentElement.removeAttribute("data-sans-bouger");
+}
 
 // ------------------------------------------------------------- l'ouverture
 
@@ -532,23 +745,11 @@ function exemples() {
   );
 }
 
-const jour = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" });
-
-/** D'où viennent les produits, de quand, et pourquoi ils n'ont pas été relus. */
-function direLaSource({ source, date, demonstration, lecture }) {
-  const lignes = lecture?.ignorees;
-  $("source").textContent = [
-    source,
-    date,
-    lecture?.quand && `lu le ${jour.format(lecture.quand)}`,
-    lignes && `${lignes} ligne${lignes > 1 ? "s" : ""} non reprise${lignes > 1 ? "s" : ""}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+/** D'où viennent les produits ; s'ils sont inventés, la page le dit, avec la raison. */
+function direLaSource({ source, date, demonstration }) {
+  $("source").textContent = [source, date].filter(Boolean).join(" · ");
   $("demonstration").hidden = !demonstration;
   $("raison").textContent = demonstration ? `\u00a0: ${demonstration}.` : "";
-  $("echec").hidden = !lecture?.erreur;
-  $("echec").querySelector("span").textContent = lecture?.erreur ? `\u00a0: ${lecture.erreur}.` : "";
 }
 
 /** Pose ces produits dans la page. */
@@ -567,60 +768,22 @@ function installer(donnees) {
   exemples();
 }
 
-/** Ce que montre la page, pour ne la refaire que si les produits ont changé. */
-let montres = "";
-const empreinte = ({ titre, entete, produits: liste }) => JSON.stringify([titre, entete, liste]);
-
-/** Demande au moteur de relire les produits. Lui seul sait où, et avec quelle clé. */
-let relecture = null;
-function actualiser(demandee) {
-  if (relecture) return;
-  relecture = { demandee };
-  $("actualiser").setAttribute("aria-disabled", "true");
-  $("actualiser").textContent = "Lecture…";
-  window.ipc.postMessage(JSON.stringify({ genre: "actualiser", rang: 0, contenu: "" }));
-}
-$("actualiser").onclick = () => actualiser(true);
-
-/** Les produits relus : la personne reste où elle était, si c'est encore possible. */
-window.addEventListener("alpaga-parc", ({ detail }) => {
-  const demandee = relecture?.demandee;
-  relecture = null;
-  $("actualiser").removeAttribute("aria-disabled");
-  $("actualiser").textContent = "Actualiser";
-  direLaSource(detail);
-  if (empreinte(detail) !== montres) {
-    montres = empreinte(detail);
-    const ouvert = choisi >= 0 || groupe !== null;
-    const fiche = produits[choisi]?.nom;
-    const vise = tuiles.includes(document.activeElement) ? produits[tuiles.indexOf(document.activeElement)].nom : null;
-    installer(detail);
-    choisi = fiche === undefined ? -1 : produits.findIndex((p) => p.nom === fiche);
-    const departement = groupe?.departement;
-    const siens = produits.map((_, i) => i).filter((i) => produits[i].departement === departement);
-    groupe = siens.length && (choisi < 0 || siens.includes(choisi)) ? { ids: siens, titre: departement, departement } : null;
-    page = Math.min(page, groupe ? Math.ceil(siens.length / PAR_PAGE) - 1 : 0);
-    if (ouvert) montrer();
-    else if (vise) (tuiles[produits.findIndex((p) => p.nom === vise)] ?? tuiles[0]).focus();
-  }
-  if (!demandee) return;
-  if (detail.lecture?.erreur) dire(`Produits non relus\u00a0: ${detail.lecture.erreur}.`, "erreur");
-  else dire(`Produits relus\u00a0: ${pluriel(produits.length)}.`);
-});
-
 async function demarrer() {
   const reponse = await fetch("parc.json");
   if (!reponse.ok) throw new Error(`parc.json : ${reponse.status}`);
   const donnees = await reponse.json();
-  installer(donnees);
-  montres = empreinte(donnees);
+  const place = relireLaPlace();
+  // Avant de bâtir le mur : ses tuiles se mesurent selon la place que le bandeau lui laisse.
+  if (place) poserLePleinEcran(place.plein === true);
   direLaSource(donnees);
+  installer(donnees);
   if (donnees.voix) preparerLaVoix();
-  repos();
+  if (place) reprendre(place);
+  // Une seule phrase, dite une fois : pourquoi le micro s'est coupé, ou l'état habituel.
+  if (ecoute && place?.ecoutait) ecoute.reprendre(coupure);
+  else if (place?.coupe) dire(MICRO_COUPE);
+  else repos();
+  oublierLaPlace();
   document.documentElement.dataset.pret = "oui";
-  if (donnees.lecture) {
-    $("actualiser").hidden = false;
-    actualiser(false);
-  }
 }
 demarrer().catch(() => dire("Les produits n’ont pas pu être lus. Fermez l’onglet, puis ouvrez-le de nouveau.", "erreur"));

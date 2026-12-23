@@ -115,6 +115,7 @@ impl MatrixService {
 
 #[cfg(test)]
 mod tests {
+    use crate::matrix::session_tests::mock_server;
     use matrix_sdk::{
         ruma::{events::AnyTimelineEvent, serde::Raw},
         test_utils::{
@@ -183,7 +184,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn les_versions_d_un_message_de_la_plus_recente_a_celle_d_origine() {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = bench_with(&server, message(OTHER, MESSAGE, 100, "Réunion à 14 h")).await;
         // Le serveur rend les modifications dans son ordre à lui, avec celle
         // d'un autre compte et une réponse : ni l'une ni l'autre n'est une version.
@@ -216,7 +217,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn une_version_illisible_reste_dans_la_liste_sans_son_texte() {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let mut original = message(OTHER, MESSAGE, 100, "> <@moi:localhost> Quand ?\n\nDemain");
         original["content"]["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": "$question" } });
         let bench = bench_with(&server, original).await;
@@ -237,7 +238,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn les_modifications_se_lisent_page_apres_page() {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = bench_with(&server, message(OTHER, MESSAGE, 100, "Brouillon")).await;
         server
             .mock_room_relations()
@@ -257,7 +258,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn un_canal_ou_un_message_inconnu_ne_demande_rien_au_serveur() {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = bench_with(&server, message(OTHER, MESSAGE, 100, "Bonjour")).await;
         let failure = |result: anyhow::Result<Vec<super::MessageVersion>>| result.unwrap_err().to_string();
         assert_eq!(

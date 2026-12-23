@@ -56,6 +56,64 @@ test.describe("structure", () => {
     }
   });
 
+  // Un onglet change de largeur quand une alerte y arrive, quand il passe devant ou derrière, et
+  // quand on l'épingle. La rangée doit suivre, sinon elle coupe le dernier onglet, et sa croix.
+  test.describe("la rangée suit la largeur de ses onglets", () => {
+    test.beforeEach(({ page }) => page.setViewportSize({ width: 1600, height: 800 }));
+
+    /** La rangée finit juste après le dernier onglet, et le centre de ses boutons montrés est à eux. */
+    const juste = (page: Page) =>
+      expect
+        .poll(() =>
+          page.evaluate(() => {
+            const rangee = document.querySelector(".coque-rangee")!.getBoundingClientRect();
+            const onglet = [...document.querySelectorAll('[role="tab"]')].pop()!.getBoundingClientRect();
+            const boutons = [...[...document.querySelectorAll(".coque-outils-de")].pop()!.querySelectorAll("button")];
+            const caches = boutons.filter((bouton) => {
+              // L'épingle d'un onglet au repos ne se montre qu'au survol.
+              if (getComputedStyle(bouton).opacity === "0") return false;
+              const b = bouton.getBoundingClientRect();
+              const dessus = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+              return b.right > rangee.right || !dessus || !bouton.contains(dessus);
+            });
+            return { reste: Math.round(rangee.right - onglet.right), caches: caches.map((b) => b.getAttribute("aria-label")) };
+          }),
+        )
+        // Le reste : la place du contour de focus.
+        .toEqual({ reste: 4, caches: [] });
+
+    test("une alerte arrive", async ({ page }) => {
+      await ouvrir(page, "alerte");
+      await expect(page.locator(".coque-alerte")).toBeVisible();
+      await juste(page);
+    });
+
+    for (const scenario of ["tableau", "cinq"] as const) {
+      test(`le dernier onglet arrive derrière le chat, passe devant, puis repasse derrière (${scenario})`, async ({ page }) => {
+        await ouvrir(page, scenario);
+        const dernier = page.locator('[role="tab"]').last();
+        await expect(dernier).toHaveAttribute("aria-selected", "false");
+        await juste(page);
+        for (const devant of [true, false, true]) {
+          await (devant ? dernier : onglet(page, "Chat")).click();
+          await expect(dernier).toHaveAttribute("aria-selected", String(devant));
+          await juste(page);
+        }
+      });
+    }
+
+    test("l'épingle est posée, puis retirée, sur un onglet derrière", async ({ page }) => {
+      await ouvrir(page, "cinq");
+      const epingle = page.getByRole("button", { name: "Épingler l’onglet Liste des tâches", exact: true });
+      await onglet(page, "Liste des tâches").hover();
+      for (const posee of [true, false]) {
+        await epingle.click();
+        await expect(epingle).toHaveAttribute("aria-pressed", String(posee));
+        await juste(page);
+      }
+    });
+  });
+
   test("l'épingle d'un onglet au repos ne se montre qu'au survol et au focus, sans rien déplacer", async ({ page }) => {
     await ouvrir(page, "cinq");
     const tab = onglet(page, "Liste des tâches");
@@ -375,12 +433,64 @@ test.describe("beaucoup d'onglets", () => {
   });
 });
 
+test("la place des boutons de la fenêtre n'est gardée que sur Mac", async ({ page }) => {
+  const depart = () => onglet(page, "Chat").evaluate((tab) => tab.getBoundingClientRect().left);
+  await ouvrir(page, "studio");
+  expect(await depart()).toBeGreaterThanOrEqual(84);
+  // Sans `?mac` : la fenêtre a sa barre de titre, comme sous Windows.
+  await page.goto("/?onglets=studio");
+  await expect(liste(page)).toBeVisible();
+  expect(await depart()).toBeLessThan(24);
+});
+
 test.describe("sans onglet", () => {
-  test("sans la simulation, la barre n'est pas montée : la page est celle du chat", async ({ page }) => {
+  test("sans la simulation, la barre n'est ni montée ni chargée : la page est celle du chat", async ({ page }) => {
+    const charges: string[] = [];
+    page.on("request", (demande) => void charges.push(new URL(demande.url()).pathname));
     await page.goto("/?mac");
     await expect(page.locator("main .msg[data-id]").first()).toBeVisible();
     expect(await page.locator("#coque").count()).toBe(0);
     await expect(page.locator("html")).not.toHaveClass(/coque-ouverte/);
     expect(await page.getByRole("tablist", { name: "Onglets d’Alpaga" }).count()).toBe(0);
+    const morceaux = () => charges.filter((chemin) => /\/Coque-[^/]*\.(js|css)$/.test(chemin)).length;
+    expect(morceaux()).toBe(0);
+    // Le même relevé voit bien son code quand la barre est là.
+    await ouvrir(page, "studio");
+    expect(morceaux()).toBeGreaterThan(0);
+  });
+});
+
+test.describe("un onglet qui s'ouvre seul", () => {
+  test("l'onglet arrive vide, le chat devant ; son action ouvre la page", async ({ page }) => {
+    await ouvrir(page, "tableau");
+    expect(await onglets(page)).toEqual(["chat*", "tableau"]);
+    await onglet(page, "Tableau").click();
+    const vide = page.getByRole("tabpanel", { name: "Tableau" });
+    await expect(vide).toContainText("Le tableau n’est pas ouvert.");
+    await vide.getByRole("button", { name: "Ouvrir le tableau" }).click();
+    await expect(page.getByRole("tabpanel")).toHaveCount(0);
+    expect(await onglets(page)).toEqual(["chat", "tableau*"]);
+    await page.getByRole("button", { name: "Fermer l’onglet Tableau", exact: true }).click();
+    await expect(liste(page)).toHaveCount(0);
+  });
+
+  test("la page ne s'est pas ouverte : l'onglet dit pourquoi, et on peut réessayer", async ({ page }) => {
+    await ouvrir(page, "echec");
+    const vide = page.getByRole("tabpanel", { name: "Tableau" });
+    await expect(vide.getByRole("alert")).toHaveText("L’onglet ne s’est pas ouvert : il demande une version plus récente.");
+    await vide.getByRole("button", { name: "Ouvrir le tableau" }).click();
+    await expect(page.getByRole("tabpanel")).toHaveCount(0);
+  });
+
+  test("à côté d'un autre onglet, chacun garde son nom, son icône et ce que fermer entraîne", async ({ page }) => {
+    await ouvrir(page, "deux");
+    await expect(page.getByRole("tab")).toHaveCount(3);
+    await expect(onglet(page, "Tableau")).toHaveAccessibleName("Tableau");
+    await expect(page.getByRole("button", { name: "Fermer l’onglet Tableau", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Fermer l’onglet Studio et arrêter", exact: true })).toBeVisible();
+    await page.keyboard.press("Meta+2");
+    expect(await onglets(page)).toEqual(["chat", "studio*", "tableau"]);
+    await page.keyboard.press("Meta+3");
+    await expect(page).toHaveTitle("Tableau – Alpaga");
   });
 });

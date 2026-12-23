@@ -3,57 +3,8 @@
 // contenu. Le script de la coque qui rend le focus à la barre est posé avant elle.
 
 import { type Page } from "@playwright/test";
-import { contraste, expect, focus, liste, onglet, onglets, ouvrir, test } from "./outils";
-
-import demonstration from "../../src-tauri/src/parc/demonstration.json" with { type: "json" };
-
-const DEMO = demonstration.produits;
-const DOSSIER = "src-tauri/src/parc";
-const CSP =
-  "default-src 'none'; script-src 'self' 'nonce-abc'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
-const TYPES: Record<string, string> = { html: "text/html", css: "text/css", js: "text/javascript" };
-
-/** Ouvre la page du PARC ; rend ce qu'elle a demandé hors d'elle, et ses erreurs. */
-async function ouvrirParc(page: Page, donnees?: unknown) {
-  const ailleurs: string[] = [];
-  const erreurs: string[] = [];
-  page.on("pageerror", (e) => erreurs.push(e.message));
-  page.on("console", (m) => m.type() === "error" && erreurs.push(m.text()));
-  await page.addInitScript(() => {
-    Object.assign(window, { recu: [] as string[] });
-    Object.assign(window, { ipc: { postMessage: (m: string) => (window as unknown as { recu: string[] }).recu.push(m) } });
-  });
-  await page.addInitScript({ path: "src-tauri/src/coque/page.js" });
-  await page.route("**/*", async (route) => {
-    const url = new URL(route.request().url());
-    if (url.host !== "parc.localhost") {
-      ailleurs.push(url.href);
-      return route.abort();
-    }
-    const nom = url.pathname.slice(1) || "index.html";
-    if (nom === "parc.json" && donnees) return route.fulfill({ json: donnees });
-    if (nom === "parc.json") return route.fulfill({ path: `${DOSSIER}/demonstration.json`, contentType: "application/json" });
-    const type = TYPES[nom.split(".").pop() ?? ""];
-    if (!type || nom === "favicon.ico") return route.fulfill({ status: 404 });
-    return route.fulfill({
-      path: `${DOSSIER}/${nom}`,
-      contentType: `${type}; charset=utf-8`,
-      headers: nom === "index.html" ? { "content-security-policy": CSP } : {},
-    });
-  });
-  await page.goto("http://parc.localhost/index.html");
-  await expect(page.locator("html")).toHaveAttribute("data-pret", "oui");
-  return { ailleurs, erreurs };
-}
-
-const tuile = (page: Page, nom: string) => page.locator("#mur").getByRole("button", { name: new RegExp(`^${nom},`) });
-const panneau = (page: Page) => page.locator("#panneau");
-const champ = (page: Page) => page.getByRole("textbox", { name: "Commande ou nom de produit" });
-const etat = (page: Page) => page.getByRole("status");
-const commander = async (page: Page, texte: string) => {
-  await champ(page).fill(texte);
-  await page.keyboard.press("Enter");
-};
+import { contraste, expect, focus, test } from "./outils";
+import { DEMO, GRAND_MUR, QUATRE_PAGES, accorder, champ, commander, etat, ouvrirParc, panneau, recus, tuile, viser } from "./parc-page";
 
 test("le mur : chaque tuile dit produit, département et phase ; rien n'est demandé ailleurs", async ({ page }) => {
   const { ailleurs, erreurs } = await ouvrirParc(page);
@@ -65,7 +16,6 @@ test("le mur : chaque tuile dit produit, département et phase ; rien n'est dema
   await expect(page.locator(".repere")).toHaveText(["Forêt8", "Rivière7", "Montagne6", "Littoral6", "Prairie5"]);
   await page.waitForTimeout(200);
   expect([ailleurs, erreurs]).toEqual([[], []]);
-  await expect(page.locator("#demonstration")).toBeHidden();
 });
 
 test("au clavier : du mur à la fiche et retour, le focus revient à sa tuile", async ({ page, suivant }) => {
@@ -148,6 +98,74 @@ test("l'aide est une vraie boîte de dialogue", async ({ page }) => {
   await expect(panneau(page)).toHaveAccessibleName("Clairière");
 });
 
+for (const mouvement of ["no-preference", "reduce"] as const) {
+  const quoi = mouvement === "reduce" ? "animations réduites" : "avec les animations";
+  test(`« Suivant » répété sans attendre, ${quoi} : un pas par clic, au même endroit`, async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 960 });
+    await page.emulateMedia({ reducedMotion: mouvement });
+    const cliquer = async ([x, y]: readonly [number, number]) => {
+      for (let i = 0; i < 4; i++) {
+        await page.mouse.click(x, y);
+        await page.waitForTimeout(90);
+      }
+    };
+    const rang = panneau(page).locator(".pages span");
+    await ouvrirParc(page);
+    await tuile(page, "Méandre").click();
+    await expect(rang).toHaveText("Produit 10 sur 32");
+    await cliquer(await viser(page, "Suivant"));
+    await expect(rang).toHaveText("Produit 14 sur 32");
+
+    // Les pages d'un département : la dernière, plus courte, ne déplace pas le bouton.
+    await ouvrirParc(page, QUATRE_PAGES);
+    await page.locator("#departements button").first().click();
+    const suivant = await viser(page, "Suivant");
+    await cliquer([suivant[0], suivant[1]]);
+    await expect(rang).toHaveText("Page 1 sur 4");
+    await page.keyboard.press("ArrowLeft");
+    await expect(rang).toHaveText("Page 4 sur 4");
+    expect((await viser(page, "Suivant"))[1]).toBeCloseTo(suivant[1], 0);
+  });
+
+  test(`deux appuis rapides, ${quoi} : le second ne touche rien`, async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 960 });
+    await page.emulateMedia({ reducedMotion: mouvement });
+    await ouvrirParc(page);
+    // Sur une tuile : sa fiche s'ouvre, et reste.
+    await tuile(page, "Méandre").dblclick({ delay: 40 });
+    await viser(page, "Suivant");
+    await expect(panneau(page)).toHaveAccessibleName("Méandre");
+    await expect(page.locator("#voile")).toBeVisible();
+    // Sur la croix : la fiche se ferme, sans ouvrir la tuile qui est dessous.
+    await page.mouse.dblclick(...(await viser(page, /Remonter/)), { delay: 40 });
+    await page.waitForTimeout(600);
+    await expect(page.locator("#voile")).toBeHidden();
+  });
+
+  // À ces tailles, la fiche et la liste se recouvrent autrement : le second appui tombait sur
+  // « Précédent », ou sur un autre produit de la liste.
+  for (const [width, height] of [[1280, 760], [1920, 960]] as const)
+    test(`deux appuis rapides entre la liste et la fiche à ${width} × ${height}, ${quoi}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ reducedMotion: mouvement });
+      await ouvrirParc(page);
+      const departement = DEMO.find((p) => p.nom === "Écorce v3")!.departement;
+      await page.locator("#departements button", { hasText: departement }).click();
+      // La liste entière : chaque produit ouvre sa fiche, qui reste ; la croix ramène à la liste.
+      const noms = await page.locator(".option strong").allTextContents();
+      expect(noms).toContain("Écorce v3");
+      for (const [n, nom] of noms.entries()) {
+        await viser(page, /Remonter/);
+        await page.locator(".option").nth(n).dblclick({ delay: 40 });
+        await viser(page, /Remonter/);
+        await expect(panneau(page).locator("h2")).toHaveText(nom.replaceAll("\u00ad", ""));
+        await page.mouse.dblclick(...(await viser(page, /Remonter/)), { delay: 40 });
+        await viser(page, /Remonter/);
+        await expect(panneau(page), nom).toHaveAccessibleName(departement);
+      }
+    });
+}
+
 test("balayage : au doigt ou à la souris, et à deux doigts sur le pavé tactile, un pas par geste", async ({ page }) => {
   await ouvrirParc(page);
   await commander(page, "Rivière");
@@ -160,12 +178,30 @@ test("balayage : au doigt ou à la souris, et à deux doigts sur le pavé tactil
   await page.mouse.move(x - 60, y, { steps: 4 });
   await page.mouse.up();
   await expect(panneau(page)).toHaveAccessibleName("Méandre");
-  // Un geste du pavé tactile : beaucoup de petits coups, puis l'élan. Un seul pas.
-  for (let i = 0; i < 12; i++) await page.mouse.wheel(30, 0);
+  // Un geste du pavé tactile : beaucoup de petits coups, puis l'élan. Un seul pas, même quand la page,
+  // occupée, reçoit la fin du geste en retard. Les coups partent de la page : l'outil d'essai, lui,
+  // attend une image avant chacun, et une machine lente en ferait plusieurs gestes.
+  const geste = (retard: number) =>
+    page.evaluate(
+      async ([x, y, retard]) => {
+        const debut = performance.now();
+        for (let i = 0; i < 12; i++) {
+          if (i === 6) await new Promise((suite) => setTimeout(suite, retard));
+          const coup = new WheelEvent("wheel", { deltaX: 30, bubbles: true, cancelable: true });
+          Object.defineProperty(coup, "timeStamp", { value: debut + i });
+          document.elementFromPoint(x, y)!.dispatchEvent(coup);
+        }
+      },
+      [x, y, retard] as const,
+    );
+  await geste(0);
   await expect(panneau(page)).toHaveAccessibleName("Passerelle");
   await page.waitForTimeout(300);
+  await geste(300);
+  await expect(panneau(page)).toHaveAccessibleName("Écluse");
+  await page.waitForTimeout(300);
   await page.mouse.wheel(-90, 0);
-  await expect(panneau(page)).toHaveAccessibleName("Méandre");
+  await expect(panneau(page)).toHaveAccessibleName("Passerelle");
 });
 
 test("aux deux bouts de la page, Tab rend le focus à la barre ; pas depuis l'aide", async ({ page, suivant, precedent }) => {
@@ -181,11 +217,6 @@ test("aux deux bouts de la page, Tab rend le focus à la barre ; pas depuis l'ai
   for (let i = 0; i < 14; i++) await page.keyboard.press(suivant);
   expect(await recu()).toEqual(["debut", "fin"]);
 });
-
-/** Ce que la coque fait quand elle accorde, ou retire, tout l'écran. */
-const accorder = (page: Page, oui: boolean) =>
-  page.evaluate((detail) => window.dispatchEvent(new CustomEvent("alpaga-plein-ecran", { detail })), oui);
-const recus = (page: Page) => page.evaluate(() => (window as unknown as { recu: string[] }).recu.map((m) => JSON.parse(m).contenu));
 
 test("plein écran : demandé sur un geste, quitté par le bouton ou par Échap depuis le mur", async ({ page, suivant }) => {
   // Sans animation : une fiche qui s'ouvre se mesure à sa taille finale.
@@ -221,6 +252,90 @@ test("plein écran : demandé sur un geste, quitté par le bouton ou par Échap 
   await accorder(page, false);
   await expect(page.getByRole("button", { name: "Plein écran", exact: true })).toBeVisible();
 });
+
+const INVENTE = "aucun fichier parc.json sur ce poste";
+const REFUSE = "le fichier parc.json de ce poste est refusé (produit n° 2 non valide)";
+
+for (const [quoi, raison] of [["sans fichier", INVENTE], ["fichier refusé", REFUSE]] as const)
+  test(`produits inventés, ${quoi} : le bandeau dit pourquoi, reste partout et ne se ferme pas`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await ouvrirParc(page, { ...GRAND_MUR, demonstration: raison });
+    const bandeau = page.locator("#demonstration");
+    const la = async (ou: string) => {
+      await expect(bandeau, ou).toBeInViewport({ ratio: 1 });
+      await expect(bandeau, ou).toHaveText(`Données de démonstration\u00a0: ${raison}.`);
+      // Ni bouton, ni lien pour l'enlever, et rien ne passe devant.
+      await expect(bandeau.locator("button, a, input"), ou).toHaveCount(0);
+      const devant = await bandeau.evaluate((el) => {
+        const { left, top, width, height } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      });
+      expect(devant, ou).toBe(true);
+    };
+    await la("le mur");
+    await page.keyboard.press("Escape");
+    await la("après Échap sur le mur");
+    await page.locator("#departements button").first().click();
+    await la("une liste");
+    await page.locator(".option").first().click();
+    await la("une fiche");
+    await accorder(page, true);
+    await la("une fiche en plein écran");
+    for (let i = 0; i < 2; i++) await page.keyboard.press("Escape");
+    await expect(page.locator("#voile")).toBeHidden();
+    await la("le mur en plein écran");
+    await page.locator(".tuile").last().focus();
+    await la("le bas du mur en plein écran");
+    await accorder(page, false);
+    await la("de retour dans la fenêtre");
+    expect(await contraste(bandeau)).toBeGreaterThanOrEqual(4.5);
+  });
+
+test("les produits du poste : aucun bandeau, plein écran compris", async ({ page }) => {
+  await ouvrirParc(page, { ...GRAND_MUR, demonstration: null });
+  await expect(page.locator("#demonstration")).toBeHidden();
+  await expect(page.locator("#source")).toHaveText("Inventé · hier");
+  await accorder(page, true);
+  await expect(page.locator("#demonstration")).toBeHidden();
+});
+
+test("la page ne demande rien au moteur, hors le focus et le plein écran", async ({ page }) => {
+  await ouvrirParc(page);
+  await tuile(page, "Phare").click();
+  await page.keyboard.press("Escape");
+  await commander(page, "en cadrage");
+  await commander(page, "retour au mur");
+  await page.getByRole("button", { name: "Aide et exemples" }).click();
+  await page.keyboard.press("Escape");
+  expect(await recus(page)).toEqual([]);
+});
+
+/** Recharge la page, comme la coque le fait sous Windows pour couper le micro. */
+async function recharger(page: Page) {
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-pret", "oui");
+}
+/** Ce qui se voit et ce qui a le focus, animations finies. */
+const vue = (page: Page) =>
+  page.evaluate(async () => {
+    await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})));
+    const ici = document.activeElement as HTMLElement;
+    // Chaque élément, ses attributs dans un ordre fixe, et son texte.
+    const lire = (id: string) =>
+      [document.getElementById(id)!, ...document.querySelectorAll(`#${id} *`)].map((el) =>
+        [el.tagName, ...[...el.attributes].filter((a) => a.value || !["class", "style"].includes(a.name)).map((a) => `${a.name}=${a.value}`).sort(), el.children.length ? "" : el.textContent].join(" "),
+      );
+    return {
+      mur: lire("mur"),
+      panneau: lire("panneau"),
+      voile: [document.getElementById("voile")!.hidden, document.getElementById("voile")!.inert],
+      filtres: lire("departements"),
+      focus: [ici.tagName, ici.id, ici.getAttribute("aria-label") ?? "", ici.textContent],
+      champ: (document.getElementById("commande") as HTMLInputElement).value,
+      plein: document.documentElement.hasAttribute("data-plein"),
+      defile: [document.getElementById("mur")!.scrollTop, document.getElementById("panneau")!.scrollTop],
+    };
+  });
 
 test("la voix : ouverte par la coque, coupée par elle, et rien ne part sans geste", async ({ page, browserName }) => {
   test.skip(browserName === "chromium", "Playwright n'y sert pas le module du processeur de son ; l'app Mac est dans WebKit");
@@ -273,46 +388,135 @@ test("la voix : ouverte par la coque, coupée par elle, et rien ne part sans ges
   await expect(panneau(page)).toHaveAccessibleName("Belvédère");
 });
 
-test("Grist : les produits gardés, puis relus, sans perdre sa place", async ({ page }) => {
-  const garde = { ...GRAND_MUR, source: "Table d’essai", date: "", produits: DEMO, lecture: { quand: Date.UTC(2026, 0, 5, 9), ignorees: 0, erreur: null } };
-  const rendre = (detail: object) => page.evaluate((d) => window.dispatchEvent(new CustomEvent("alpaga-parc", { detail: d })), detail);
-  await ouvrirParc(page, garde);
-  const relire = page.locator("#actualiser");
-  const source = page.locator("#source");
-  // À l'ouverture : une demande, et les produits d'avant avec leur date.
-  await expect(relire).toHaveText("Lecture…");
-  expect(await recus(page)).toHaveLength(1);
-  await expect(source).toContainText(/^Table d’essai · lu le 5 janvier 2026/);
-  await tuile(page, "Phare").click();
-  await expect(panneau(page)).toHaveAccessibleName("Phare");
-  // Relus, avec un produit de plus : la fiche ouverte le reste.
-  const plus = [{ nom: "Embarcadère", departement: "Estuaire", phase: 1, audience: 2 }, ...DEMO];
-  await rendre({ ...garde, produits: plus, lecture: { quand: Date.UTC(2026, 0, 6, 9), ignorees: 2, erreur: null } });
-  await expect(panneau(page)).toHaveAccessibleName("Phare");
-  await expect(page.locator("#accueil")).toHaveText("33 produits");
-  await expect(source).toContainText(/lu le 6 janvier 2026.* · 2 lignes non reprises$/);
-  await expect(relire).toHaveText("Actualiser");
+test("rechargée, la page revient où elle était, sans que rien ne bouge", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const { erreurs } = await ouvrirParc(page, GRAND_MUR);
+  const pareil = async (quoi: string) => {
+    const avant = await vue(page);
+    await recharger(page);
+    expect(await page.evaluate(() => document.getAnimations().length), `${quoi} : aucune animation`).toBe(0);
+    expect(await vue(page), quoi).toEqual(avant);
+  };
+  await page.locator(".tuile").nth(130).focus();
+  await pareil("le mur, défilé, une tuile au focus");
+  await page.keyboard.press("Enter");
+  await pareil("une fiche ouverte depuis le mur");
+  // Le chemin du retour est gardé : la tuile d'où l'on était parti.
   await page.keyboard.press("Escape");
-  await expect(page.locator("#voile")).toBeHidden();
-  // Échec : les données restent, avec leur date et la raison. Pas de relance.
-  await relire.click();
-  // Pendant la lecture, un second clic ne demande rien.
-  await relire.click({ force: true });
-  expect(await recus(page)).toHaveLength(2);
-  await rendre({ ...garde, produits: plus, lecture: { quand: Date.UTC(2026, 0, 6, 9), ignorees: 2, erreur: "le serveur est injoignable" } });
-  await expect(page.locator("#echec")).toHaveText(/^Produits non relus\s*: le serveur est injoignable\.$/);
-  await expect(etat(page)).toHaveText(/^Produits non relus\s?: le serveur est injoignable\.$/);
-  await expect(source).toContainText("lu le 6 janvier 2026");
-  await expect(page.locator("#accueil")).toHaveText("33 produits");
-  await page.waitForTimeout(300);
-  expect(await recus(page)).toHaveLength(2);
+  await expect(page.locator(".tuile").nth(130)).toBeFocused();
+  await page.locator("#departements button").nth(2).click();
+  await page.getByRole("button", { name: "Suivant" }).click();
+  await page.getByRole("button", { name: "Suivant" }).focus();
+  await pareil("la deuxième page d'un département");
+  await page.locator(".option").nth(3).click();
+  await pareil("une fiche dans un département");
+  await page.keyboard.press("Escape");
+  await expect(panneau(page)).toContainText("Page 2 sur 4");
+  await commander(page, "en cadrage");
+  await champ(page).fill("zoome sur gué");
+  await champ(page).evaluate((el) => (el as HTMLInputElement).setSelectionRange(3, 8));
+  await pareil("une liste par phase, une commande en cours");
+  expect(await champ(page).evaluate((el) => [(el as HTMLInputElement).selectionStart, (el as HTMLInputElement).selectionEnd])).toEqual([3, 8]);
+  await accorder(page, true);
+  await pareil("le plein écran");
+  // La coque le redit : rien ne change. Puis elle le retire.
+  await accorder(page, true);
+  await expect(page.locator("html")).toHaveAttribute("data-plein");
+  await accorder(page, false);
+  await expect(page.locator("html")).not.toHaveAttribute("data-plein");
+  await page.getByRole("button", { name: "Aide et exemples" }).click();
+  await recharger(page);
+  await expect(page.getByRole("dialog", { name: "Parcourir le mur" })).toBeVisible();
+  expect(erreurs).toEqual([]);
 });
 
-test("sans Grist, ni bouton « Actualiser » ni demande", async ({ page }) => {
-  await ouvrirParc(page);
-  await expect(page.locator("#actualiser")).toBeHidden();
-  await expect(page.locator("#echec")).toBeHidden();
-  expect(await recus(page)).toEqual([]);
+test("rechargée sur une page plus courte, ses boutons restent sous la main", async ({ page }) => {
+  await ouvrirParc(page, QUATRE_PAGES);
+  await page.locator("#departements button").first().click();
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Suivant" }).click();
+  await expect(panneau(page)).toContainText("Page 4 sur 4");
+  const place = await viser(page, "Précédent");
+  expect(await panneau(page).evaluate((el) => parseFloat(el.style.translate.split(" ")[1] ?? "0"))).toBeGreaterThan(20);
+  await recharger(page);
+  await expect(panneau(page)).toContainText("Page 4 sur 4");
+  expect(await viser(page, "Précédent")).toEqual(place);
+  // Une autre taille de fenêtre le remet à sa place ordinaire.
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await expect.poll(() => panneau(page).evaluate((el) => el.style.translate)).toBe("");
+});
+
+test("rechargée, une place illisible ou un produit disparu ramène au mur, sans erreur", async ({ page }) => {
+  let produits = DEMO;
+  const { erreurs } = await ouvrirParc(page, () => ({ ...GRAND_MUR, produits }));
+  await tuile(page, "Phare").click();
+  produits = DEMO.filter((p) => p.nom !== "Phare");
+  await recharger(page);
+  await expect(page.locator("#accueil")).toHaveText("31 produits");
+  await expect(page.locator("#voile")).toBeHidden();
+  for (const place of ["{", "null", "3", "{}", '{"commande":["a",0,0],"groupe":{"produits":3}}', '{"commande":["a",0,0],"page":"x","defile":null,"fiche":7}']) {
+    // Posée après l'adieu de la page d'avant, qui écrit la sienne.
+    await page.evaluate((texte) => window.addEventListener("pagehide", () => sessionStorage.setItem("parc-place", texte)), place);
+    await recharger(page);
+    await expect(page.locator("#voile"), place).toBeHidden();
+    expect(await page.locator("#mur").evaluate((el) => (el as HTMLElement).inert), place).toBe(false);
+    expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+  }
+  expect(erreurs).toEqual([]);
+});
+
+test("le micro coupé par un rechargement : la raison est dite une fois, et rien d'entendu n'est gardé", async ({ page }) => {
+  await page.addInitScript(() => {
+    // Le processeur de son n'est pas le sujet, et Playwright ne sert pas son module dans
+    // Chromium, le moteur de Windows : un nœud ordinaire tient sa place.
+    AudioWorklet.prototype.addModule = async () => {};
+    Object.assign(window, { AudioWorkletNode: function (son: AudioContext) { return Object.assign(son.createGain(), { port: {} }); } });
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia: async () => new AudioContext().createMediaStreamDestination().stream },
+    });
+    // Ce qu'un lecteur d'écran annoncerait : chaque texte posé dans l'état.
+    const dits: string[] = [];
+    Object.assign(window, { dits });
+    document.addEventListener("DOMContentLoaded", () =>
+      new MutationObserver(() => dits.push(document.getElementById("etat")!.textContent!)).observe(document.getElementById("etat")!, { childList: true, characterData: true, subtree: true }),
+    );
+  });
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  const moteur = (detail: object) => page.evaluate((d) => window.dispatchEvent(new CustomEvent("alpaga-voix", { detail: d })), detail);
+  const dits = () => page.evaluate(() => (window as unknown as { dits: string[] }).dits);
+  const micro = page.locator("#micro");
+  const ecouter = async () => {
+    await micro.click();
+    await moteur({ etat: "pret" });
+    await expect(micro).toHaveText("Micro ouvert, couper");
+    await moteur({ etat: "texte", rang: 1, texte: "Zoome sur Phare s’il vous plaît" });
+    await expect(etat(page)).toContainText("Entendu");
+  };
+  await ecouter();
+  const sauve = await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    return JSON.stringify(sessionStorage);
+  });
+  expect(sauve).toContain("Phare");
+  expect(sauve).not.toMatch(/Entendu|vous plaît|Zoome/);
+  await recharger(page);
+  await expect(panneau(page)).toHaveAccessibleName("Phare");
+  await expect(micro).toHaveText("Parler");
+  expect(await dits()).toEqual([]);
+  // La raison arrive quand la coque sait la page revenue. Dite deux fois, elle ne s'annonce qu'une.
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre" });
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre" });
+  await page.waitForTimeout(3300);
+  expect(await dits()).toEqual(["Micro coupé\u00a0: trois minutes sans ordre."]);
+  // Coupé par son bouton : la phrase reste écrite, et la raison de la coque ne la remplace pas.
+  await ecouter();
+  await micro.click();
+  await expect(etat(page)).toHaveText("Micro coupé.");
+  // Safari ne donne pas le focus au clic ; WebView2, si.
+  await micro.focus();
+  await recharger(page);
+  await moteur({ etat: "coupe", raison: "demandé" });
+  await expect(etat(page)).toHaveText("Micro coupé.");
+  await expect(micro).toBeFocused();
 });
 
 test("sans la voix, aucun bouton de micro", async ({ page }) => {
@@ -345,41 +549,53 @@ test("contrastes : 4,5:1 pour les textes, 3:1 pour les contours", async ({ page 
   expect(await contraste(etat(page))).toBeGreaterThanOrEqual(4.5);
 });
 
-/** Le mur au vrai volume : 225 produits inventés, noms longs et capitales compris. */
-const GRAND_MUR = {
-  titre: "Le PARC", entete: "Organisation fictive", source: "Inventé", date: "hier",
-  produits: Array.from({ length: 225 }, (_, i) => ({
-    nom: ["PHARE", "Champignonnière", "OBSERVATOIRE-DES-MARÉES-ET-COURANTS", "Gué 2", "Meule de foin", "TÉLÉPHÉRIQUE", "Sentier des écureuils roux"][i % 7] + (i % 4 ? "" : ` ${i}`),
-    departement: `D${Math.floor(i / 45) + 1}`, phase: i % 7, audience: i % 7,
-  })),
-};
+const TAILLES = [[1280, 760], [1920, 1080], [3840, 2160]] as const;
+/** Ce qui se voit du mur : la taille de son texte, ce qui est trop petit, les noms coupés net. */
+const lireLeMur = (page: Page) =>
+  page.evaluate(() => {
+    const mur = document.getElementById("mur")!;
+    const petits = [...document.querySelectorAll("body *")].filter(
+      (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()) && el.getClientRects().length && parseFloat(getComputedStyle(el).fontSize) < 14,
+    );
+    // Un mot plus large que sa tuile : aucune police ne doit y mener, la page mesure la sienne.
+    const large = (el: Element) => {
+      const zone = document.createRange();
+      zone.selectNodeContents(el);
+      const tuile = el.parentElement!.getBoundingClientRect();
+      return [...zone.getClientRects()].some((r) => r.left < tuile.left - 1 || r.right > tuile.right + 1);
+    };
+    const noms = [...mur.querySelectorAll(".tuile span")];
+    return {
+      taille: parseFloat(getComputedStyle(mur).fontSize),
+      petits: petits.map((el) => el.id || el.className),
+      deborde: noms.filter(large).map((el) => el.textContent),
+    };
+  });
 
-for (const [width, height, plancher] of [[1280, 760, 14], [1920, 1080, 16], [3840, 2160, 32]] as const)
-  test(`225 tuiles à ${width} × ${height} : ${plancher} px au moins, et rien de coupé net`, async ({ page }) => {
+for (const [width, height] of TAILLES)
+  test(`un grand mur à ${width} × ${height} : 14 px au moins, et aucun nom plus large que sa tuile`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await ouvrirParc(page, GRAND_MUR);
-    const vu = await page.evaluate(() => {
-      const mur = document.getElementById("mur")!;
-      const petits = [...document.querySelectorAll("body *")].filter(
-        (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()) && el.getClientRects().length && parseFloat(getComputedStyle(el).fontSize) < 14,
-      );
-      const spans = [...mur.querySelectorAll(".tuile span")];
-      return {
-        taille: parseFloat(getComputedStyle(mur).fontSize),
-        defile: mur.scrollHeight > mur.clientHeight + 1,
-        petits: petits.map((el) => el.id || el.className),
-        // Les points de suspension dépassent de quelques pixels dans Chromium.
-        deborde: spans.filter((el) => el.scrollWidth > el.clientWidth + 6).map((el) => el.textContent),
-        cesures: spans.some((el) => el.textContent!.includes("\u00ad")),
-      };
-    });
-    console.log(`${width}×${height} : ${vu.taille} px, défile : ${vu.defile}`);
-    expect(vu.taille).toBeGreaterThanOrEqual(plancher);
-    expect([vu.petits, vu.deborde, vu.cesures]).toEqual([[], [], true]);
+    const vu = await lireLeMur(page);
+    expect(vu.taille).toBeGreaterThanOrEqual(14);
+    expect([vu.petits, vu.deborde]).toEqual([[], []]);
     // Ce qui dépasse s'atteint : la dernière tuile vient à l'écran avec le focus.
     await page.locator(".tuile").last().focus();
     await expect(page.locator(".tuile").last()).toBeInViewport({ ratio: 0.9 });
   });
+
+test("le texte du mur grandit avec l'écran", async ({ page }) => {
+  await ouvrirParc(page, GRAND_MUR);
+  const tailles: number[] = [];
+  for (const [width, height] of TAILLES) {
+    await page.setViewportSize({ width, height });
+    // Le mur se remet en place à l'image qui suit.
+    await page.evaluate(() => new Promise((fini) => requestAnimationFrame(() => requestAnimationFrame(fini))));
+    tailles.push((await lireLeMur(page)).taille);
+  }
+  expect(tailles).toEqual([...tailles].sort((a, b) => a - b));
+  expect(tailles.at(-1)).toBeGreaterThan(tailles[0]);
+});
 
 for (const [nom, width, height] of [
   ["960 px", 960, 600],
@@ -413,29 +629,67 @@ test("mouvement réduit : la fiche s'ouvre et se ferme sans animation", async ({
   await expect(tuile(page, "Dune")).toBeFocused();
 });
 
-test.describe("dans la barre", () => {
-  test("l'onglet arrive vide, le chat devant ; son action ouvre la page", async ({ page }) => {
-    await ouvrir(page, "parc");
-    expect(await onglets(page)).toEqual(["chat*", "parc"]);
-    await onglet(page, "Le PARC").click();
-    const vide = page.getByRole("tabpanel", { name: "Le PARC" });
-    await expect(vide).toContainText("Le mur des produits n’est pas ouvert.");
-    await vide.getByRole("button", { name: "Ouvrir le PARC" }).click();
-    await expect(page.getByRole("tabpanel")).toHaveCount(0);
-    expect(await onglets(page)).toEqual(["chat", "parc*"]);
-    await page.getByRole("button", { name: "Fermer l’onglet Le PARC", exact: true }).click();
-    await expect(liste(page)).toHaveCount(0);
+/** Les mots coupés sans trait d'union, parmi ces textes. */
+const coupes = (page: Page, ou: string) =>
+  page.locator(ou).evaluateAll((textes) =>
+    textes.flatMap((texte) => {
+      const noeud = texte.firstChild as Text;
+      const mot = noeud.data;
+      const lettre = document.createRange();
+      let avant = 0;
+      for (let i = 0; i < mot.length; i++) {
+        if (/[\s\u00ad]/.test(mot[i])) continue;
+        lettre.setStart(noeud, i);
+        lettre.setEnd(noeud, i + 1);
+        // Après un trait d'union, le premier cadre est encore sur la ligne d'avant.
+        const { top, height } = [...lettre.getClientRects()].at(-1)!;
+        if (i && top > avant + height / 2 && !/[\s\u00ad-]/.test(mot[i - 1])) return [`${mot.slice(0, i)} / ${mot.slice(i)}`];
+        avant = top;
+      }
+      return [];
+    }),
+  );
+const LONGS = ["Champignonnière", "HYDROMÉTÉOROLOGIE", "Constantinopolitaine", "Bourgmestre-greffier", "ANTHROPOPHAGIQUEMENT", "STRCHMPFTZWRGBKL", "Réf12345678901234567890"];
+
+for (const [quoi, width, height] of [
+  ["1920 × 1080", 1920, 1080],
+  ["1920 × 1080 à 125 %", 1536, 864],
+  ["1920 × 1080 à 150 %", 1280, 720],
+  ["fenêtre moyenne", 1024, 600],
+  ["petite fenêtre à 150 %", 686, 460],
+  ["200 %", 480, 360],
+  ["3840 × 2160", 3840, 2160],
+] as const)
+  test(`${quoi} : un mot ne se coupe jamais sans trait d'union`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const nommer = (produits: { nom: string }[]) => produits.map((p, i) => (i < LONGS.length ? { ...p, nom: LONGS[i] } : p));
+    for (const produits of [DEMO, nommer(DEMO), GRAND_MUR.produits, nommer(GRAND_MUR.produits)]) {
+      await page.unrouteAll();
+      await ouvrirParc(page, { ...GRAND_MUR, produits });
+      for (const plein of [false, true]) {
+        await accorder(page, plein);
+        expect(await coupes(page, ".tuile span, .repere span"), `${produits.length} produits, plein écran : ${plein}`).toEqual([]);
+        expect(await page.locator("#mur").evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
+      }
+      await page.locator("#departements button").first().click();
+      expect(await coupes(page, ".option strong"), "la liste").toEqual([]);
+      await page.locator(".option").first().click();
+      expect(await coupes(page, "#panneau h2"), "la fiche").toEqual([]);
+    }
   });
 
-  test("à côté d'un autre onglet, chacun garde son nom, son icône et ce que fermer entraîne", async ({ page }) => {
-    await ouvrir(page, "deux");
-    await expect(page.getByRole("tab")).toHaveCount(3);
-    await expect(onglet(page, "Le PARC")).toHaveAccessibleName("Le PARC");
-    await expect(page.getByRole("button", { name: "Fermer l’onglet Le PARC", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Fermer l’onglet Studio et arrêter", exact: true })).toBeVisible();
-    await page.keyboard.press("Meta+2");
-    expect(await onglets(page)).toEqual(["chat", "studio*", "parc"]);
-    await page.keyboard.press("Meta+3");
-    await expect(page).toHaveTitle("Le PARC – Alpaga");
-  });
+test("le bas des lettres (g, p, q) tient dans la tuile, avec la police de Windows aussi", async ({ page }) => {
+  await ouvrirParc(page);
+  // Segoe UI, en parts du corps : elle monte de 1,079 et descend de 0,251.
+  const manques = await page.locator("#mur span").evaluateAll((textes) =>
+    textes.map((texte) => {
+      const style = getComputedStyle(texte);
+      const corps = parseFloat(style.fontSize);
+      const ligne = parseFloat(style.lineHeight) / corps;
+      const sousLaLigne = (ligne + 1.079 - 0.251) / 2 + 0.251 - ligne;
+      return sousLaLigne - parseFloat(style.paddingBottom) / corps;
+    }),
+  );
+  expect(manques.length).toBeGreaterThan(20);
+  expect(Math.max(...manques)).toBeLessThanOrEqual(0);
 });

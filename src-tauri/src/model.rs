@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 pub enum SessionState {
     /// Démarrage : lecture de la session enregistrée.
     Loading,
+    /// Écran de secours (#1186) : Alpaga s'est fermé plusieurs fois de suite à
+    /// l'ouverture. Rien n'est lu ni synchronisé avant le choix de l'agent
+    /// (`launches.rs`). L'app seulement, pas la version terminal.
+    Rescue,
     /// Aucune session ouverte : écran de connexion. `kept` : une session reste
     /// rangée dans le trousseau, illisible pour l'instant (accès refusé). Elle
     /// reprendra au lancement suivant : l'interface garde ce qu'elle a pour elle.
@@ -29,7 +33,16 @@ pub enum SessionState {
     /// Prêt.
     /// `keys_missing` : le compte a une sauvegarde des clés que cet appareil
     /// ne sait pas ouvrir (#551) ; la clé de récupération y donne accès.
-    Ready { user_id: String, display_name: String, avatar: Option<String>, verified: bool, keys_missing: bool },
+    /// `other_server` : un serveur Matrix hors Tchap (#1179) ; l'interface cache
+    /// ce qui est propre à Tchap.
+    Ready {
+        user_id: String,
+        display_name: String,
+        avatar: Option<String>,
+        verified: bool,
+        keys_missing: bool,
+        other_server: bool,
+    },
 }
 
 /// Un emoji de la comparaison, lors de la vérification depuis un autre appareil.
@@ -74,6 +87,21 @@ pub struct Team {
     /// L'utilisateur peut y ranger un nouveau canal (droit d'envoyer `m.space.child` ;
     /// sur Tchap, réservé par défaut aux administrateurs de l'espace).
     pub can_add_channels: bool,
+}
+
+/// Invitation en attente à une équipe (espace Tchap, #1080). Celles à un canal ou
+/// à une conversation sont dans les canaux (`Channel::invited`) : une équipe,
+/// elle, ne s'ouvre pas comme une conversation.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamInvite {
+    pub id: String,
+    pub name: String,
+    /// Avatar de l'espace (adresse `mxc://`).
+    pub avatar: Option<String>,
+    pub topic: String,
+    /// Nom de la personne qui invite, si l'invitation le dit.
+    pub inviter: Option<String>,
 }
 
 /// Formulaire « Nouveau canal ».
@@ -141,6 +169,9 @@ pub struct Channel {
     /// @room ne vaut plus une mention dans ce canal (#500) : rangé dans les
     /// règles de notification du compte, comme le niveau.
     pub ignore_room_mention: bool,
+    /// Personnes dans l'appel de groupe en cours dans ce salon, lancé depuis
+    /// Tchap web (#1160). 0 : pas d'appel.
+    pub call_participants: u64,
     pub invited: bool,
     /// Rang dans l'ordre d'activité récente calculé par le SDK.
     pub order: u32,
@@ -148,6 +179,9 @@ pub struct Channel {
     pub section: Option<String>,
     /// Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi.
     pub aliases: Vec<String>,
+    /// Le canal est remplacé par une nouvelle version (`m.room.tombstone`, #1139) :
+    /// celle où aller.
+    pub replaced_by: Option<String>,
 }
 
 /// Section personnelle de la barre latérale, au format d'Element : Tchap web
@@ -167,7 +201,12 @@ pub struct Section {
 #[serde(rename_all = "camelCase")]
 pub struct RoomsUpdate {
     pub teams: Vec<Team>,
+    /// Invitations à une équipe, en attente d'une réponse (#1080).
+    pub team_invites: Vec<TeamInvite>,
     pub channels: Vec<Channel>,
+    /// Canaux remplacés dont on a rejoint la suite (#1139) : hors de la liste et des
+    /// non-lus, mais leurs messages restent à lire (recherche, enregistrés, rappels).
+    pub replaced: Vec<Channel>,
     /// Sections personnelles, dans leur ordre.
     pub sections: Vec<Section>,
     /// Ordre des sections qu'on peut déplacer : sections personnelles,

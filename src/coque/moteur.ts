@@ -36,7 +36,6 @@ function ecouter<T>(evenement: string, recevoir: (charge: T) => void): () => voi
   return () => void stop.then((off) => off());
 }
 
-
 const reel: Moteur = {
   // Réglage éteint, le moteur refuse : il n'y a pas de barre.
   etat: () => invoke<EtatCoque>("coque_etat").catch(() => SANS_ONGLET),

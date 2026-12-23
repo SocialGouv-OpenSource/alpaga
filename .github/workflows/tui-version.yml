@@ -12,7 +12,9 @@ on:
 permissions: {}
 
 jobs:
-  # Comme « choix-mac » de build.yml, en court : le Mac de l'utilisateur s'il a une machine libre.
+  # Comme « choix-mac » de build.yml, en court : le Mac de l'utilisateur s'il est libre, ou occupé.
+  # Un job de la file l'occupe une à deux minutes : l'attendre vaut mieux qu'une heure chez GitHub
+  # (0.4.19, #1101).
   choix-mac:
     name: Mac de l'utilisateur ou de GitHub
     runs-on: ubuntu-latest
@@ -34,15 +36,18 @@ jobs:
           age=$(( $(date +%s) - heure ))
           case "$REF" in
             refs/tags/v* | refs/heads/main)
-              if [ "$age" -ge 0 ] && [ "$age" -lt 300 ] && [ "$libres" -ge 1 ]; then machine='["self-hosted","alpaga-mac"]'; fi ;;
+              if [ "$age" -ge 0 ] && [ "$age" -lt 300 ] && { [ "$libres" -ge 1 ] || [ "$raison" = occupé ]; }; then
+                machine='["self-hosted","alpaga-mac"]'
+              fi ;;
           esac
           echo "Choix du Mac : $machine (signal « ${MAC_LOCAL:-absent} », il y a ${age} s, sur $REF)" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "machine=$machine" >> "$GITHUB_OUTPUT"
 
   # Linux x86-64 sous Ubuntu 22.04, comme l'AppImage (glibc). Mac Apple Silicon : sur le Mac de
   # l'utilisateur, compilé sur place ; sinon en croisé depuis un Mac Intel de GitHub, un autre
-  # réservoir que les Mac arm64, qui manquent. Le cache de Rust est celui de tui.yml sur main
-  # (même clé, mêmes variables) : sans lui, la compilation croisée prenait une heure (0.4.12).
+  # réservoir que les Mac arm64, qui manquent : compter une heure (0.4.12, 0.4.19), d'où la limite
+  # de 110 min. Sans cache de Rust : rien n'en écrit pour elle, et la place manque au dépôt (10 Go
+  # en tout).
   tui:
     name: TUI (${{ matrix.nom }})
     needs: choix-mac
@@ -57,10 +62,7 @@ jobs:
     runs-on: ${{ matrix.nom == 'alpaga-tui-linux-x64' && 'ubuntu-22.04' || fromJSON(needs.choix-mac.outputs.machine) }}
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 75
-    env:
-      # Comme tui.yml : les variables CARGO_* entrent dans la clé du cache de Rust.
-      CARGO_PROFILE_DEV_DEBUG: "0"
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,13 +73,6 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.cible }}
 
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: runner.environment == 'github-hosted'
-        with:
-          workspaces: tui -> target
-          shared-key: tui-${{ matrix.cible }}
-          save-if: false
-
       - name: Dossier de compilation du Mac de l'utilisateur
         if: runner.environment == 'self-hosted'
         env:
@@ -87,7 +82,7 @@ jobs:
       # Le trousseau du bureau (Secret Service) passe par D-Bus.
       - name: Bibliothèques du système
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: outils/apt-installer.sh libdbus-1-dev pkg-config
 
       - name: Compilation
         env:
@@ -98,6 +93,20 @@ jobs:
           mkdir -p sortie
           cp "${CARGO_TARGET_DIR:-tui/target}/$CIBLE/release/alpaga-tui" "sortie/$NOM"
           file "sortie/$NOM"
+
+      # Avant l'envoi (#1180) : le binaire se lance, et répond le numéro du tag ; à la demande sur
+      # une branche, celui de l'app. Sous Linux, c'est ici la plus ancienne Ubuntu visée. Un échec
+      # arrête « publier » : la version garde les autres fichiers, et tui/installer.sh prend les
+      # binaires de la précédente.
+      - name: Se lance, avec le bon numéro
+        env:
+          NOM: ${{ matrix.nom }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) numero=${GITHUB_REF_NAME#v} ;;
+            *) numero=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' src-tauri/tauri.conf.json) ;;
+          esac
+          outils/verifier-tui.sh "sortie/$NOM" "$numero"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -4,6 +4,16 @@
 members = ["app", "moteur", "tauri-tokio"]
 resolver = "3"
 
+# Comme l'app : la copie de ruma-html, avec ses limites (src-tauri/ruma-html/COPIE.md).
+# Un `[patch]` ne vaut que dans son propre espace de travail : il est donc répété ici,
+# au même commit que l'app (outils/copies-ruma.sh le vérifie).
+[patch.crates-io]
+ruma-html = { git = "https://github.com/SocialGouv-OpenSource/alpaga", rev = "f251cb0faecd69f99245356b89c4c9cd24c64d9a" }
+# Et celle de ruma-events, pour la durée des appels (src-tauri/ruma-events/COPIE.md).
+ruma-events = { git = "https://github.com/SocialGouv-OpenSource/alpaga", rev = "f251cb0faecd69f99245356b89c4c9cd24c64d9a" }
+# Et celle de ruma-common, pour les notifications (src-tauri/ruma-common/COPIE.md).
+ruma-common = { git = "https://github.com/SocialGouv-OpenSource/alpaga", rev = "f251cb0faecd69f99245356b89c4c9cd24c64d9a" }
+
 # Comme l'app (`src-tauri/Cargo.toml`, #348) : sans informations de débogage.
 [profile.dev]
 debug = false

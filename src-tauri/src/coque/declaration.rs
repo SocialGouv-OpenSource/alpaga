@@ -1,10 +1,14 @@
 //! Le contrat d'une intégration : ce qu'un onglet reçoit de la coque, et ce
 //! qu'il lui doit.
 //!
-//! Une intégration est une page web d'un autre éditeur, posée dans un onglet de
-//! la fenêtre. Elle ne reçoit que ce que sa déclaration dit. Une déclaration
-//! vide ([`Integration::new`]) n'a droit à rien : aucun fichier, aucune
+//! Une intégration est une page web posée dans un onglet de la fenêtre. Son code
+//! est celui d'un autre éditeur, sauf si sa déclaration dit que c'est le nôtre
+//! ([`Integration::own_code`]). Elle ne reçoit que ce que sa déclaration dit. Une
+//! déclaration vide ([`Integration::new`]) n'a droit à rien : aucun fichier, aucune
 //! permission, aucun réseau, aucun message vers le moteur, aucune donnée gardée.
+//!
+//! Une page d'un autre éditeur sans droit au micro n'ouvre pas d'onglet : sur Mac, il
+//! lui reste un détour pour faire poser la question du système ([`Permission`]).
 
 use std::time::Duration;
 
@@ -28,7 +32,43 @@ const RESERVED_SCHEMES: &[&str] = &[
     "alpaga-media",
 ];
 
+/// Comment s'écrit l'adresse d'un onglet. WebView2 (Windows) ne sert pas un
+/// schéma à nous : la page y a une adresse `https` à son nom, que la vue
+/// intercepte sans rien demander au réseau.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// `alpaga-notes://localhost`
+    Scheme,
+    /// `https://alpaga-notes.localhost`
+    Host,
+}
+
+impl Form {
+    /// Celle de ce système. Jamais l'une ou l'autre : la seule qui passe.
+    pub const HERE: Form = if cfg!(windows) { Form::Host } else { Form::Scheme };
+}
+
 /// Ce que la page peut demander au système. Rien d'autre n'existe encore.
+///
+/// Ce qui n'est pas déclaré est toujours refusé par le filtre de la vue. Mais sur Mac, le
+/// système pose sa question (« Alpaga souhaite accéder au micro ») avant que ce filtre soit
+/// consulté. Répondre « Refuser » priverait aussi le chat de ses messages vocaux.
+///
+/// Sur Mac, une page sans droit au micro n'a donc pas de quoi le demander : `micro.js` le lui
+/// retire, dans la page et dans ses cadres, dès qu'elle les regarde par `contentWindow` ou
+/// `contentDocument`.
+///
+/// **Il reste un détour** : un cadre neuf, atteint par son rang (`window[0]`) avant d'avoir
+/// rien chargé. Il dure si la politique de contenu bloque l'adresse du cadre. La question du
+/// système peut alors paraître ; le filtre refuse ensuite, et la page n'a jamais le son. Ce
+/// détour est accepté pour du code à nous, pas pour celui d'un autre éditeur : voir
+/// [`Integration::own_code`]. Un essai le tient : `e2e/coque/micro.spec.ts`.
+///
+/// Cette règle ne regarde que le micro. Elle suffit tant que l'app Mac n'a de texte
+/// d'explication que pour lui (`NSMicrophoneUsageDescription`, dans `Info.plist`) : sans celui
+/// de la caméra, WebKit la refuse sans poser de question. Le jour où l'app Mac déclare la
+/// caméra, la même règle doit valoir pour elle. Sinon, un autre éditeur qui n'a que le micro
+/// pourrait, par ce détour, faire poser la question de la caméra.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permission {
     Microphone,
@@ -42,7 +82,6 @@ pub enum Network {
     None,
     /// Des serveurs que le moteur lit lui-même avant d'ouvrir l'onglet, `max`
     /// au plus, en `https` et `wss` seulement. La page ne les choisit pas.
-    // Aucune intégration ne s'en sert encore : seuls les essais.
     #[cfg_attr(not(test), allow(dead_code))]
     ReadBeforeOpening { max: usize },
 }
@@ -64,7 +103,6 @@ pub struct Page {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Message,
-    // Aucune intégration ne s'en sert encore : seuls les essais.
     #[cfg_attr(not(test), allow(dead_code))]
     Video,
     Grid,
@@ -128,12 +166,15 @@ pub struct Empty {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Integration {
-    /// Clé de l'intégration : « parc ».
+    /// Clé de l'intégration : « notes ».
     pub key: &'static str,
+    /// Nous écrivons le code de sa page. Faux par défaut : c'est celui d'un autre éditeur, et
+    /// sans droit au micro elle n'ouvre alors pas d'onglet, quel que soit le système. Une page
+    /// qui charge du code d'un tiers n'est pas à nous. La raison : [`Permission`].
+    pub own_code: bool,
 
     // ---------------------------------------------------- ce qu'elle reçoit
-    /// Son schéma propre. Son origine est `<schéma>://localhost`, servie à sa
-    /// seule vue.
+    /// Son schéma propre, d'où vient son origine ([`Form`]), servie à sa seule vue.
     pub scheme: &'static str,
     /// Le dossier servi, dans les ressources de l'app. Sans dossier, rien n'est
     /// lu sur le disque.
@@ -151,8 +192,8 @@ pub struct Integration {
     /// Elle peut demander tout l'écran : la barre d'onglets se retire, le temps
     /// que son onglet reste devant. La coque décide, et en sort d'elle-même.
     pub fullscreen: bool,
-    /// Elle ne se sert du micro que pour écouter des ordres : la coque ne l'ouvre que sur demande, quand son onglet est devant, et le
-    /// coupe dès qu'il n'y est plus. Sans la permission du micro, sans effet.
+    /// Elle ne se sert du micro que pour écouter des ordres : la coque ne l'ouvre que sur
+    /// demande, quand son onglet est devant, et le coupe dès qu'il n'y est plus.
     pub listens: bool,
     /// Son profil de données, à part de celui du chat. Sans profil, rien n'est
     /// gardé d'une ouverture à l'autre.
@@ -190,6 +231,7 @@ impl Integration {
     pub const fn new(key: &'static str, scheme: &'static str) -> Self {
         Self {
             key,
+            own_code: false,
             scheme,
             folder: None,
             embedded: &[],
@@ -216,7 +258,14 @@ impl Integration {
 
     /// L'origine de sa page.
     pub fn origin(&self) -> String {
-        format!("{}://localhost", self.scheme)
+        self.origin_in(Form::HERE)
+    }
+
+    pub fn origin_in(&self, form: Form) -> String {
+        match form {
+            Form::Scheme => format!("{}://localhost", self.scheme),
+            Form::Host => format!("https://{}.localhost", self.scheme),
+        }
     }
 
     pub fn allows(&self, permission: Permission) -> bool {
@@ -256,6 +305,7 @@ impl Integration {
         check(self.generated.iter().all(|file| path(file)), "fichier écrit par le moteur mal nommé");
         check(self.messages.iter().all(|genre| word(genre)), "genre de message mal formé");
         check(!self.messages.contains(&SHELL_GENRE), "genre de message réservé à la coque");
+        check(self.own_code || self.allows(Permission::Microphone), "code d'un autre éditeur, sans droit au micro");
         check(!self.listens || self.allows(Permission::Microphone), "écoute sans la permission du micro");
         check(self.single, "plusieurs exemplaires\u{a0}: pas encore");
         check(

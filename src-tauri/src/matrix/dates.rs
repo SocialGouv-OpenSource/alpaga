@@ -31,12 +31,10 @@ impl MatrixService {
 
 #[cfg(test)]
 mod tests {
-    use matrix_sdk::test_utils::{
-        mocks::MatrixMockServer,
-        wiremock::{
-            Mock, MockBuilder, ResponseTemplate,
-            matchers::{method, path_regex, query_param},
-        },
+    use crate::matrix::session_tests::mock_server;
+    use matrix_sdk::test_utils::wiremock::{
+        Mock, MockBuilder, ResponseTemplate,
+        matchers::{method, path_regex, query_param},
     };
     use serde_json::json;
 
@@ -56,7 +54,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn le_premier_message_d_un_jour_est_demande_au_serveur() {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = open_session(&server).await;
         let me = user_id();
         let events = vec![

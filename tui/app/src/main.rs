@@ -1,31 +1,44 @@
 //! `alpaga-tui` : Alpaga dans le terminal (#635).
 
-use std::{fs::OpenOptions, io, path::Path, sync::Arc, sync::Mutex};
+use std::{fs::OpenOptions, io, path::Path, path::PathBuf, sync::Arc, sync::Mutex, time::Duration, time::Instant};
 
 use alpaga_moteur::MatrixService;
 use alpaga_tui::{
-    etat::{Appli, executer},
-    hote::{self, Evenement, Hote},
+    etat::{Appli, executer, garder_brouillon},
+    hote::{self, Evenement, Hote, Reglage},
     liens, vue,
 };
 use anyhow::{Context, Result};
 use crossterm::{
-    event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyEventKind},
+    event::{
+        DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange, Event, EventStream,
+        KeyEventKind,
+    },
     execute,
+    style::Print,
+    terminal::SetTitle,
 };
 use futures_util::StreamExt;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-const AIDE: &str = "alpaga-tui : Alpaga, client Tchap, dans le terminal.
+const AIDE: &str = concat!(
+    "alpaga-tui ",
+    env!("CARGO_PKG_VERSION"),
+    " : Alpaga, client Tchap, dans le terminal.
 
 Usage :
   alpaga-tui                  ouvre Alpaga
   alpaga-tui lien <url>       passe le lien de retour de la connexion à Alpaga ouvert
   alpaga-tui installer-lien   (Linux) le navigateur renvoie la connexion à alpaga-tui
-  alpaga-tui --version";
+  alpaga-tui --version"
+);
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// Les fils ont une pile de 8 Mio, comme dans l'app (`engine_threads`).
+fn main() -> Result<()> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build()?.block_on(lancer())
+}
+
+async fn lancer() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => ouvrir().await,
@@ -63,6 +76,7 @@ async fn ouvrir() -> Result<()> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fichiers_ouverts.log();
     let dossier = hote.dossier().to_owned();
+    let donnees = dossier.clone();
     let retour = hote.emetteur();
     let mut retours = hote.retours();
     let service = Arc::new(MatrixService::with_host(Box::new(hote), None));
@@ -88,10 +102,11 @@ async fn ouvrir() -> Result<()> {
     }
 
     let mut terminal = ratatui::init();
-    // Un lien collé arrive d'un bloc, et non touche par touche.
-    let _ = execute!(io::stdout(), EnableBracketedPaste);
-    let resultat = boucle(&mut terminal, &service, &retour, &mut evenements).await;
-    let _ = execute!(io::stdout(), DisableBracketedPaste);
+    // Un lien collé arrive d'un bloc, et non touche par touche. Le titre de la
+    // fenêtre est mis de côté (`CSI 22 t`), puis rendu (`CSI 23 t`).
+    let _ = execute!(io::stdout(), EnableBracketedPaste, EnableFocusChange, Print("\x1b[22;0t"));
+    let resultat = boucle(&mut terminal, &service, &retour, &mut evenements, donnees).await;
+    let _ = execute!(io::stdout(), Print("\x1b[23;0t"), DisableFocusChange, DisableBracketedPaste);
     ratatui::restore();
     resultat
 }
@@ -101,23 +116,61 @@ async fn boucle(
     service: &Arc<MatrixService>,
     retour: &UnboundedSender<Evenement>,
     evenements: &mut UnboundedReceiver<Evenement>,
+    donnees: PathBuf,
 ) -> Result<()> {
     let mut appli = Appli::new();
+    appli.silence = Reglage::Silence.lire(&donnees);
+    appli.signal.actif = Reglage::SignalerLaSaisie.lire(&donnees);
+    let (mut silence, mut signaler) = (appli.silence, appli.signal.actif);
+    let mut titre = String::new();
     let mut touches = EventStream::new();
     while !appli.quitter {
         terminal.draw(|frame| vue::dessiner(frame, &appli))?;
+        // L'alerte à une mention (#949) : la cloche, et le titre de la fenêtre.
+        if appli.sonner() {
+            let _ = execute!(io::stdout(), Print('\x07'));
+        }
+        if titre != appli.titre() {
+            titre = appli.titre();
+            let _ = execute!(io::stdout(), SetTitle(&titre));
+        }
+        let pause = appli.signal.echeance();
         let action = tokio::select! {
             Some(evenement) = evenements.recv() => appli.recevoir(&evenement.nom, &evenement.json),
             Some(lu) = touches.next() => match lu? {
                 Event::Key(cle) if cle.kind == KeyEventKind::Press => appli.touche(cle),
                 Event::Paste(texte) => appli.coller(&texte),
+                Event::FocusGained => {
+                    appli.au_premier_plan = true;
+                    None
+                }
+                Event::FocusLost => {
+                    appli.au_premier_plan = false;
+                    None
+                }
                 _ => None,
             },
+            // Plus de frappe depuis un moment : on n'écrit plus (#1076).
+            () = tokio::time::sleep_until(pause.unwrap_or_else(Instant::now).into()), if pause.is_some() => {
+                appli.saisie_en_pause(Instant::now())
+            }
             else => break,
         };
         if let Some(action) = action {
             executer(service, retour, action);
         }
+        if silence != appli.silence {
+            silence = appli.silence;
+            Reglage::Silence.garder(&donnees, silence);
+        }
+        if signaler != appli.signal.actif {
+            signaler = appli.signal.actif;
+            Reglage::SignalerLaSaisie.garder(&donnees, signaler);
+        }
+    }
+    // Le brouillon affiché survit à la fermeture (#940).
+    if let Some(brouillon) = appli.brouillon_en_cours() {
+        let _ = tokio::time::timeout(Duration::from_secs(2), garder_brouillon(service.clone(), brouillon)).await;
     }
     Ok(())
 }

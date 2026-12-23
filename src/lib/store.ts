@@ -24,9 +24,11 @@ import {
   isExternalUser,
   isPermalinkTo,
   messagePermalink,
+  permalinkServers,
   nameFromId,
   parsePermalink,
   roomPermalink,
+  roomServers,
   type Permalink,
 } from "./permalinks";
 import { newVisioUrl } from "./suite";
@@ -77,6 +79,7 @@ import type {
   SoundCue,
   SyncResuming,
   Team,
+  TeamInvite,
   ThreadInfo,
   TimelineFocus,
   TimelineUpdate,
@@ -166,6 +169,8 @@ export type Modal =
   | "shortcuts"
   /** Accueil du premier lancement (#676), qu’on retrouve dans le menu du compte. */
   | "welcome"
+  /** Téléphone : où mettre ce qu’une autre app partage (#962), `src/mobile/incoming.ts`. */
+  | "incoming-share"
   /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
   | "forward-message"
   /** Signaler le message `reporting` à la modération (#784) : motif et confirmation. */
@@ -174,6 +179,8 @@ export type Modal =
   | "message-versions"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
+  /** Répondre à l’invitation à l’équipe `modalRoom` (#1080). */
+  | "team-invite"
   /** Ignorer la personne `ignoring` : confirmation (#783). */
   | "ignore-person"
   /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
@@ -211,12 +218,15 @@ export interface Editing {
   mentions: MentionRef[];
 }
 
-/** Personnes qu’on peut mentionner dans un canal (ses membres entrés), et le droit de prévenir tout le canal. */
+/**
+ * Personnes qu’on peut mentionner dans un canal, et le droit de prévenir tout le canal.
+ * Comme dans Element : ses membres entrés et ses invités.
+ */
 export interface Mentionable {
   people: Member[];
   canMentionRoom: boolean;
   loadedAt: number;
-  /** `membersVersion` au chargement : une invitation ou un retrait le rend périmé. */
+  /** `membersVersion` au chargement : une invitation, une arrivée ou un départ le rend périmé. */
   version: number;
 }
 
@@ -302,6 +312,10 @@ export interface State {
   mode: "tauri" | "demo";
   session: SessionState;
   teams: Team[];
+  /** Invitations à une équipe, en attente d’une réponse (#1080). */
+  teamInvites: TeamInvite[];
+  /** Canaux remplacés dont la suite est dans `channels` (#1139). */
+  replaced: Channel[];
   channels: Channel[];
   /** Sections personnelles (format d’Element) et ordre des sections déplaçables. */
   sections: Section[];
@@ -602,7 +616,8 @@ export function viewNeighbor(step: -1 | 1) {
   if (next?.attachment) setState({ viewing: { message: next, attachment: next.attachment } });
 }
 let unbind: (() => void) | null = null;
-let pendingOpen: string | null = null;
+/** Canal à ouvrir dès que la liste le porte ; `exact` : lui-même, comme pour `openChannel`. */
+let pendingOpen: { id: string; exact: boolean } | null = null;
 /** Bureau : un canal est toujours ouvert. Mobile : l’accueil est la liste des canaux. */
 let autoOpen = true;
 
@@ -610,6 +625,8 @@ let state: State = {
   mode: backend.mode,
   session: { kind: "loading" },
   teams: [],
+  teamInvites: [],
+  replaced: [],
   channels: [],
   sections: [],
   sectionOrder: [],
@@ -760,13 +777,17 @@ function firstChannel(channels: Channel[], teamId: string): Channel | undefined 
   return candidates.filter((c) => !isDirect(c)).sort(byName)[0] ?? candidates.sort(byRecency)[0];
 }
 
+/** Le canal rejoint sous cet identifiant, dans la liste ou remplacé depuis (#1139). */
+export const channelById = (s: State, id: string | null | undefined): Channel | undefined =>
+  s.channels.find((c) => c.id === id) ?? s.replaced.find((c) => c.id === id);
+
 export const channelTitle = (c: Channel) => (isDirect(c) ? c.name : `#${c.name}`);
 
 /** Ce qu’affiche la zone principale du bureau : le nom de son repère et du titre de la page. */
 export function mainLabel(s: State): string | undefined {
   if (s.view === "threads") return "Fils de discussion";
   if (s.view === "direct" && s.directDraft) return s.directDraft.name;
-  const c = s.channels.find((x) => x.id === s.channelId);
+  const c = channelById(s, s.channelId);
   return c ? channelTitle(c) : undefined;
 }
 
@@ -812,7 +833,7 @@ export interface ThreadEntry {
 export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
   // Réponses non lues d'après les accusés de lecture de chaque fil, comme dans Element.
   const unread = new Set(s.channels.flatMap((c) => c.unreadThreads));
-  const joined = new Set(s.channels.map((c) => c.id));
+  const joined = new Set([...s.channels, ...s.replaced].map((c) => c.id));
   const byRoot = new Map<string, ThreadEntry>();
   const mine = new Set<string>();
   for (const [id, seen] of Object.entries(s.seenThreads)) {
@@ -983,11 +1004,14 @@ export async function checkForUpdate(asked = false) {
     if (installing()) return;
     setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
   } catch (e) {
-    if (asked) setState({ update: { kind: "failed", message: errorText(e), version: null } });
+    // Écran de secours (#1186) : la recherche du lancement a pu répondre entre-temps. Son résultat reste.
+    if (asked && checking())
+      setState({ update: { kind: "failed", message: errorText(e), version: null } });
   }
 }
 
 const installing = () => state.update.kind === "installing";
+const checking = () => state.update.kind === "checking";
 
 /** « Plus tard » : l’avis de cette version se ferme jusqu’au prochain lancement. */
 export function dismissUpdate() {
@@ -1188,6 +1212,8 @@ function maybeWelcome() {
 function emptyAccount(): Partial<State> {
   return {
     teams: [],
+    teamInvites: [],
+    replaced: [],
     channels: [],
     sections: [],
     sectionOrder: [],
@@ -1250,25 +1276,56 @@ function forgetAccount() {
   resetDrafts();
   resetThreads();
   pendingOpen = null;
+  pendingTeam = null;
   pendingPlaces.clear();
   pendingLayout = null;
   markTimers.forEach((timer) => window.clearTimeout(timer));
   markTimers.clear();
 }
 
+/** Canaux que l’on quitte d’ici : leur disparition n’a pas à s’expliquer. */
+const leaving = new Set<string>();
+
+/**
+ * Le canal ouvert vient de sortir de la liste sans qu’on l’ait quitté d’ici (#1095) : quitté
+ * depuis un autre appareil, ou retiré par un administrateur. Sans un mot, l’app semblait sauter
+ * d’elle-même à un autre canal.
+ */
+function sayIfGone(before: Channel | undefined, update: RoomsUpdate) {
+  const present = (id: string) => [...update.channels, ...(update.replaced ?? [])].some((c) => c.id === id);
+  const expected = !!before && leaving.has(before.id);
+  for (const id of leaving) if (!present(id)) leaving.delete(id);
+  if (!before || before.invited || expected || !update.channels.length || present(before.id)) return;
+  notify(
+    isDirect(before)
+      ? `Vous n’êtes plus dans la conversation avec ${channelTitle(before)}.`
+      : `Vous n’êtes plus membre de ${channelTitle(before)}.`,
+  );
+}
+
 function onRooms(update: RoomsUpdate) {
+  const open = state.view === "channel" ? state.channels.find((c) => c.id === state.channelId) : undefined;
   setState(withPending(update));
+  sayIfGone(open, update);
+  openJoinedTeam();
   // Brouillons des canaux (#652) : lus une fois, pour marquer leur ligne d’un crayon.
-  for (const c of update.channels) if (!c.invited) restoreDraft(c.id, null);
+  const listed = [...update.channels, ...(update.replaced ?? [])];
+  for (const c of listed) if (!c.invited) restoreDraft(c.id, null);
   followThreads(update);
   markOpenThreadRead();
   // Rejoint par son adresse (/join #canal:serveur, #742) : on le reconnaît à ses adresses.
-  const joined = pendingOpen
-    ? update.channels.find((c) => (c.id === pendingOpen || c.aliases.includes(pendingOpen ?? "")) && !c.invited)
-    : undefined;
+  const pending = pendingOpen;
+  const joined = pending && listed.find((c) => (c.id === pending.id || c.aliases.includes(pending.id)) && !c.invited);
   if (joined) {
     pendingOpen = null;
-    void openChannel(joined.id, true);
+    void openChannel(joined.id, true, pending.exact);
+    return;
+  }
+  // Le canal ouvert vient d’être remplacé, et l’on est dans la nouvelle version : on y passe.
+  const next = open && state.replaced.find((c) => c.id === open.id)?.replacedBy;
+  if (next) {
+    notify(`${channelTitle(open)} a été remplacé par une nouvelle version : vous y êtes.`);
+    void openChannel(next, true);
     return;
   }
   ensureSelection();
@@ -1298,7 +1355,7 @@ export async function setChannelUnread(roomId: string, unread: boolean, hold = t
     if (heldUnread === roomId) heldUnread = null;
     forgetUnreadFrom(roomId);
   }
-  const before = state.channels.find((c) => c.id === roomId);
+  const before = channelById(state, roomId);
   if (hold && before && !(roomId in state.unreadHeld))
     setState((s) => ({ unreadHeld: { ...s.unreadHeld, [roomId]: heldPlace(before) } }));
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? { ...c, unread } : c)) }));
@@ -1389,7 +1446,7 @@ function markOpenThreadRead() {
   const rhs = s.rhs;
   if (rhs?.kind !== "thread" || !document.hasFocus()) return;
   if (
-    s.channels.find((c) => c.id === rhs.roomId)?.unreadThreads.includes(rhs.rootId) ||
+    channelById(s, rhs.roomId)?.unreadThreads.includes(rhs.rootId) ||
     s.participated.some((p) => p.root.eventId === rhs.rootId && serverUnread(s, p))
   ) {
     markReadSoon(rhs.roomId, rhs.rootId);
@@ -1398,7 +1455,7 @@ function markOpenThreadRead() {
 
 export function markCurrentRead() {
   const s = state;
-  const current = s.channels.find((c) => c.id === s.channelId);
+  const current = channelById(s, s.channelId);
   if (current && !current.invited && (current.unread || current.mentions) && s.view === "channel") {
     markReadSoon(current.id);
   }
@@ -1420,9 +1477,21 @@ function seenThreadsAfter(seen: State["seenThreads"], roomId: string, items: Mes
   return next;
 }
 
+/** `id` du dernier changement de membres (invitation, arrivée, départ, retrait) parmi ces messages. */
+function lastMembership(items: Message[] | undefined): string | null {
+  if (!items) return null;
+  for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "membership") return items[i].id;
+  return null;
+}
+
 function onTimeline(update: TimelineUpdate) {
   const key = tlKey(update.roomId, update.threadRoot);
+  // Un changement de membres venu de la synchronisation (autre client, invitation acceptée)
+  // rend périmées les listes de membres déjà lues : mentions et panneau des membres.
+  const latest = update.threadRoot ? null : lastMembership(update.items);
+  const membersChanged = latest !== null && latest !== lastMembership(state.timelines[key]?.items);
   setState((s) => ({
+    ...(membersChanged ? { membersVersion: s.membersVersion + 1 } : {}),
     timelines: {
       ...s.timelines,
       [key]: {
@@ -1451,6 +1520,13 @@ function onTimeline(update: TimelineUpdate) {
   }
 }
 
+/** Le dernier canal ouvert dans cette équipe, ou celui qui l’a remplacé (#1139). */
+function lastOpened(s: State, teamId: string): Channel | undefined {
+  const last = s.lastChannel[teamId];
+  const id = s.replaced.find((c) => c.id === last)?.replacedBy ?? last;
+  return s.channels.find((c) => c.id === id && inTeam(c, teamId));
+}
+
 function ensureSelection() {
   const s = state;
   const teams = railTeams(s.teams, s.channels);
@@ -1460,9 +1536,9 @@ function ensureSelection() {
   // Une conversation directe en préparation reste à l’écran.
   if (s.view === "direct") return;
   if (!autoOpen) return;
-  const current = s.channels.find((c) => c.id === s.channelId);
+  const current = channelById(s, s.channelId);
   if (current && inTeam(current, teamId)) return;
-  const remembered = s.channels.find((c) => c.id === s.lastChannel[teamId] && inTeam(c, teamId));
+  const remembered = lastOpened(s, teamId);
   const pick = remembered ?? firstChannel(s.channels, teamId);
   if (pick) void openChannel(pick.id);
 }
@@ -1476,7 +1552,8 @@ async function bind() {
     pins: (update: PinsUpdate) =>
       setState((s) => ({ pins: { ...s.pins, [update.roomId]: { items: update.items, canPin: update.canPin } } })),
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
-    verification: (update) => setState({ verification: update }),
+    // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
+    verification: (update) => state.verification && setState({ verification: update }),
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
@@ -1596,8 +1673,11 @@ function openFromNotification(roomId: string) {
     void openReminder(due);
     return;
   }
-  if (state.channels.some((c) => c.id === roomId)) void openChannel(roomId, true);
-  else pendingOpen = roomId;
+  // Le canal du message annoncé, même remplacé par une nouvelle version (#1139).
+  if (channelById(state, roomId)) void openChannel(roomId, true, true);
+  // L’invitation à une équipe n’est pas une conversation : sa réponse s’ouvre (#1080).
+  else if (state.teamInvites.some((t) => t.id === roomId)) openModal("team-invite", roomId);
+  else pendingOpen = { id: roomId, exact: true };
 }
 
 // ---------------------------------------------------------------- rappels (#661)
@@ -1631,7 +1711,7 @@ export function askReminder(roomId: string, threadRoot: string | null, m: Messag
 export async function addReminder(at: number) {
   const target = state.remindTarget;
   if (!target?.m.eventId) return;
-  const channel = state.channels.find((c) => c.id === target.roomId);
+  const channel = channelById(state, target.roomId);
   const { m } = target;
   const reminder: Reminder = {
     key: m.eventId!,
@@ -1675,7 +1755,7 @@ export function reminderWhen(at: number, now = Date.now()): string {
 /** Ouvre le message d’un rappel : son canal ou son fil, et le message en vue, signalé. */
 export async function openReminder(reminder: Reminder) {
   if (reminder.threadRoot) await openThread(reminder.roomId, reminder.threadRoot);
-  else await openChannel(reminder.roomId, true);
+  else await openChannel(reminder.roomId, true, true);
   let tries = 0;
   const look = () => {
     const key = tlKey(reminder.roomId, reminder.threadRoot);
@@ -1793,6 +1873,16 @@ export async function login(homeserver: string) {
   }
 }
 
+/** Hors Tchap (#1179) : ce que le poste permet. Au moindre doute, rien. */
+export const otherServer = () => backend.otherServer().catch(() => null);
+
+/** Connexion hors Tchap : rend l’erreur à montrer, ou `null`. Le mot de passe ne reste nulle part. */
+export const loginPassword = (address: string, user: string, password: string): Promise<string | null> =>
+  backend.loginPassword(address, user, password).then(() => null, errorText);
+
+/** La session est sur un serveur hors Tchap (#1179). */
+export const onOtherServer = (s: State) => s.session.kind === "ready" && !!s.session.otherServer;
+
 export const cancelLogin = () => void backend.cancelLogin().catch(() => {});
 
 export async function recover(key: string): Promise<boolean> {
@@ -1811,7 +1901,23 @@ export function skipRecovery() {
   void backend.skipRecovery().catch(() => {});
 }
 
-const verificationFailed = (e: unknown) => setState({ verification: { stage: "cancelled", reason: errorText(e) } });
+/** Écran de secours, « Ouvrir quand même ». Un refus rend la main à l’écran, qui le dit. */
+export const openAnyway = () => backend.openAnyway();
+
+/**
+ * Écran de secours, « Mettre à jour Alpaga » : cherche une version et l’installe, d’un seul clic.
+ * `update` dit où on en est ; Alpaga redémarre de lui-même à la fin.
+ */
+export async function updateNow() {
+  const found = () =>
+    state.update.kind === "available" || (state.update.kind === "failed" && state.update.version !== null);
+  if (!found()) await checkForUpdate(true);
+  if (found()) await installUpdate();
+}
+
+/** L’échec d’une commande. Arrivé après l’abandon, il ne fait pas revenir l’écran (#1144). */
+const verificationFailed = (e: unknown) =>
+  state.verification && setState({ verification: { stage: "cancelled", reason: errorText(e) } });
 
 /** Demande à un autre appareil (Tchap sur le téléphone…) de vérifier cette session. */
 export function startVerification() {
@@ -1858,7 +1964,7 @@ export function selectTeam(teamId: string) {
   if (teamId === state.teamId) return;
   setState({ teamId, view: "channel" });
   if (!autoOpen) return;
-  const remembered = state.channels.find((c) => c.id === state.lastChannel[teamId] && inTeam(c, teamId));
+  const remembered = lastOpened(state, teamId);
   const pick = remembered ?? firstChannel(state.channels, teamId);
   if (pick) void openChannel(pick.id);
   else setState({ channelId: null });
@@ -1891,10 +1997,15 @@ function setTimeline(key: string, patch: Partial<TimelineState>) {
   });
 }
 
-/** Ouvre un canal ; `byUser` : choix explicite (garde l'équipe affichée). */
-export async function openChannel(roomId: string, byUser = false) {
+/**
+ * Ouvre un canal ; `byUser` : choix explicite (garde l'équipe affichée). Remplacé, il mène à sa
+ * nouvelle version (#1139), sauf `exact` : on y va pour un message, un fil ou un brouillon à lui.
+ */
+export async function openChannel(roomId: string, byUser = false, exact = false): Promise<void> {
   const s = state;
-  const channel = s.channels.find((c) => c.id === roomId);
+  const next = exact ? null : s.replaced.find((c) => c.id === roomId)?.replacedBy;
+  if (next) return openChannel(next, byUser, true);
+  const channel = channelById(s, roomId);
   const teamId = channel && !inTeam(channel, s.teamId) ? (channel.teamIds[0] ?? OTHER_TEAM) : s.teamId;
   const previous = s.channelId;
   if (heldUnread !== roomId) heldUnread = null;
@@ -1942,7 +2053,7 @@ export async function openThread(roomId: string, rootId: string) {
   if (previous?.kind === "thread" && (previous.roomId !== roomId || previous.rootId !== rootId)) {
     void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
   }
-  if (state.channelId !== roomId) await openChannel(roomId, true);
+  if (state.channelId !== roomId) await openChannel(roomId, true, true);
   setState({ rhs: { kind: "thread", roomId, rootId } });
   restoreDraft(roomId, rootId);
   const key = tlKey(roomId, rootId);
@@ -1975,7 +2086,7 @@ export function toggleRhs() {
   const last = lastRhs;
   if (!last) return;
   if (last.kind === "thread") {
-    if (state.channels.some((c) => c.id === last.roomId)) void openThread(last.roomId, last.rootId);
+    if (channelById(state, last.roomId)) void openThread(last.roomId, last.rootId);
   } else if (last.kind === "files") {
     openFiles(last.roomId);
   } else {
@@ -2056,14 +2167,14 @@ export function draftList(s: State): DraftEntry[] {
       const [roomId, threadRoot = null] = key.split("|");
       return { key, roomId, threadRoot, text, at: s.draftTimes[key] ?? null };
     })
-    .filter(({ roomId }) => s.channels.some((c) => c.id === roomId && !c.invited))
+    .filter(({ roomId }) => channelById(s, roomId)?.invited === false)
     .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
 }
 
 /** Ouvre le canal (ou le fil) d’un brouillon : sa zone de saisie le reprend. */
 export function openDraft(entry: DraftEntry) {
   if (entry.threadRoot) void openThread(entry.roomId, entry.threadRoot);
-  else void openChannel(entry.roomId, true);
+  else void openChannel(entry.roomId, true, true);
 }
 
 /** Supprime un brouillon depuis la liste : le moteur l’efface aussi. */
@@ -2187,7 +2298,7 @@ export function setDraft(key: string, value: string) {
  */
 const DRAFT_DELAY = 500;
 /** Zones de saisie dont le brouillon est gardé, par clé de timeline : leur canal et leur fil. */
-const draftPlaces = new Map<string, { roomId: string; threadRoot: string | null }>();
+const draftPlaces = new Map<string, { roomId: string; threadRoot: string | null; loaded: Promise<void> }>();
 /** Ce que le moteur garde pour chaque zone : rien n’est réécrit tant que rien ne change. */
 const draftsKept = new Map<string, string>();
 const draftTimers = new Map<string, number>();
@@ -2200,9 +2311,8 @@ let draftTurn = 0;
 function restoreDraft(roomId: string, threadRoot: string | null) {
   const key = tlKey(roomId, threadRoot);
   if (draftPlaces.has(key)) return;
-  draftPlaces.set(key, { roomId, threadRoot });
   const turn = draftTurn;
-  backend.draftLoad(roomId, threadRoot).then(
+  const loaded = backend.draftLoad(roomId, threadRoot).then(
     (kept) => {
       // Ce qui a été tapé entre-temps l’emporte, et sera rangé à son tour.
       if (turn !== draftTurn || state.drafts[key] !== undefined) return;
@@ -2215,6 +2325,16 @@ function restoreDraft(roomId: string, threadRoot: string | null) {
       // Illisible : la zone de saisie part vide, et la prochaine frappe le remplace.
     },
   );
+  draftPlaces.set(key, { roomId, threadRoot, loaded });
+}
+
+/** Ajoute un texte venu d’une autre app (#962) à la suite du brouillon du canal, sans en rien perdre. */
+export async function appendDraft(roomId: string, text: string) {
+  const key = tlKey(roomId, null);
+  restoreDraft(roomId, null);
+  await draftPlaces.get(key)?.loaded;
+  const before = (state.drafts[key] ?? "").trimEnd();
+  setDraft(key, before ? `${before}\n${text}` : text);
 }
 
 /** Range le brouillon de cette zone : peu après la dernière frappe, ou tout de suite s’il est vide. */
@@ -2325,7 +2445,7 @@ function personArg(arg: string, refs: MentionRef[]): { person: Person; rest: str
     name,
     avatar: null,
     email: null,
-    external: isExternalUser(userId),
+    external: !onOtherServer(state) && isExternalUser(userId),
   });
   const ref = refs.find((r) => arg.startsWith(r.label));
   if (ref) return { person: person(ref.userId, ref.label.replace(/^@/, "")), rest: arg.slice(ref.label.length).trim() };
@@ -2340,7 +2460,7 @@ async function joinCommand(arg: string): Promise<string | null> {
   const link = parsePermalink(arg);
   const id = link?.kind === "room" ? link.id : /^[#!][^\s:]+:\S+$/.test(arg) ? arg : null;
   if (link?.kind === "user") return "Ce lien mène à une personne : utilisez /msg.";
-  const known = state.channels.find((c) =>
+  const known = [...state.channels, ...state.replaced].find((c) =>
     id ? isPermalinkTo(c, { kind: "room", id }) : inTeam(c, state.teamId) && fold(c.name) === fold(name),
   );
   if (known && !known.invited) {
@@ -2369,7 +2489,7 @@ async function runCommand(
   threadRoot: string | null,
   refs: MentionRef[],
 ): Promise<string | null> {
-  const channel = state.channels.find((c) => c.id === roomId);
+  const channel = channelById(state, roomId);
   switch (name) {
     case "me":
       if (!arg) return "Écrivez l’action après /me, par exemple « /me arrive dans 5 minutes ».";
@@ -2780,7 +2900,10 @@ export function addMention(key: string, ref: MentionRef, editing: boolean) {
 
 const mentionableLoading = new Set<string>();
 
-/** Membres d’un canal pour la liste des mentions : à la première « @ », puis au plus toutes les 5 minutes. */
+/**
+ * Membres d’un canal pour la liste des mentions : à la première « @ », puis après un changement
+ * de membres (`membersVersion`), et au plus toutes les 5 minutes.
+ */
 export async function loadMentionable(roomId: string) {
   const known = state.mentionable[roomId];
   const fresh = known && known.version === state.membersVersion && Date.now() - known.loadedAt < 5 * 60_000;
@@ -2790,7 +2913,7 @@ export async function loadMentionable(roomId: string) {
     const version = state.membersVersion;
     const members = await backend.members(roomId);
     const entry: Mentionable = {
-      people: members.members.filter((m) => !m.invited),
+      people: members.members,
       canMentionRoom: members.canMentionRoom,
       loadedAt: Date.now(),
       version,
@@ -2880,7 +3003,7 @@ export const canForward = (m: Message) => !!m.eventId && !m.sendState && FORWARD
 
 export function askForward(roomId: string, threadRoot: string | null, m: Message) {
   if (!m.eventId) return;
-  const encrypted = state.channels.find((c) => c.id === roomId)?.encrypted ?? true;
+  const encrypted = channelById(state, roomId)?.encrypted ?? true;
   const forwarding: Forwarding = {
     roomId,
     threadRoot,
@@ -2905,7 +3028,7 @@ export async function forwardTo(toRoomId: string): Promise<string | null> {
     return errorText(e);
   }
   setState({ forwarding: null, modal: null, modalRoom: null });
-  const to = state.channels.find((c) => c.id === toRoomId);
+  const to = channelById(state, toRoomId);
   notify(!to ? "Message transféré." : isDirect(to) ? `Message transféré à ${to.name}.` : `Message transféré dans ${channelTitle(to)}.`);
   return null;
 }
@@ -2929,7 +3052,7 @@ export function askReport(roomId: string, m: Message) {
     senderAvatar: m.senderAvatar,
     ts: m.ts,
     body: stripReplyFallback(m.body) || m.attachment?.name || "",
-    encrypted: state.channels.find((c) => c.id === roomId)?.encrypted ?? true,
+    encrypted: channelById(state, roomId)?.encrypted ?? true,
   };
   setState({ reporting, modal: "report-message", modalRoom: roomId });
 }
@@ -3013,7 +3136,7 @@ const paginating = new Map<string, Promise<void>>();
  */
 export async function goToMessage(roomId: string, eventId: string, threadRoot: string | null = null) {
   if (threadRoot) await openThread(roomId, threadRoot);
-  else if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true);
+  else if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
   const key = tlKey(roomId, threadRoot);
   const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
   // Le téléphone n’a pas encore de quoi revenir au direct : il garde le canal tel quel.
@@ -3043,7 +3166,7 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
   } catch (e) {
     return `Date introuvable : ${errorText(e)}`;
   }
-  if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true);
+  if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
   const key = tlKey(roomId, null);
   const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
   // Le téléphone n’a pas de quoi revenir au direct : il cherche dans ce qui est chargé.
@@ -3360,9 +3483,8 @@ export const browseTeam = (teamId: string): Promise<BrowseItem[]> => backend.bro
 export async function joinChannel(roomId: string, via: string[]): Promise<boolean> {
   try {
     await backend.join(roomId, via);
-    pendingOpen = roomId;
-    const already = state.channels.find((c) => c.id === roomId && !c.invited);
-    if (already) {
+    pendingOpen = { id: roomId, exact: false };
+    if (channelById(state, roomId)?.invited === false) {
       pendingOpen = null;
       void openChannel(roomId, true);
     }
@@ -3373,10 +3495,49 @@ export async function joinChannel(roomId: string, via: string[]): Promise<boolea
   }
 }
 
+/** « Aller au nouveau canal » (#1139) : l’ouvre, ou le rejoint d’abord. L’ancien n’est pas quitté. */
+export async function goToReplacement(c: Channel) {
+  if (!c.replacedBy) return;
+  if (channelById(state, c.replacedBy)) return openChannel(c.replacedBy, true);
+  // Le moteur sait par quels serveurs passer : ceux de l’ancien canal.
+  await joinChannel(c.replacedBy, []);
+}
+
+/** Équipe rejointe par une invitation : elle s’ouvre dès que la liste la porte (#1080). */
+let pendingTeam: string | null = null;
+
+function openJoinedTeam() {
+  const team = pendingTeam && state.teams.find((t) => t.id === pendingTeam);
+  if (!team) return;
+  pendingTeam = null;
+  selectTeam(team.id);
+  announce(`Équipe ${team.name} rejointe.`);
+}
+
+/**
+ * Répond à une invitation à une équipe (#1080). Rend l’erreur à afficher, ou null. L’invitation
+ * quitte la liste tout de suite ; l’équipe acceptée arrive avec la synchronisation.
+ */
+export async function answerTeamInvite(id: string, accept: boolean): Promise<string | null> {
+  try {
+    if (accept) await backend.join(id, []);
+    else await backend.leave(id);
+  } catch (e) {
+    return errorText(e);
+  }
+  setState({ teamInvites: state.teamInvites.filter((t) => t.id !== id) });
+  if (accept) {
+    pendingTeam = id;
+    openJoinedTeam();
+  }
+  return null;
+}
+
 export async function declineInvite(roomId: string) {
   try {
     await backend.leave(roomId);
-    setState({ channelId: null });
+    // La liste a pu arriver avant la réponse, et un autre canal s’ouvrir : il reste ouvert.
+    if (state.channelId === roomId) setState({ channelId: null });
   } catch (e) {
     notify(errorText(e));
   }
@@ -3401,9 +3562,11 @@ export async function soleAdmin(roomId: string): Promise<boolean> {
  * Ouvert, il se ferme : le bureau passe au premier canal de l’équipe, le téléphone revient à la liste.
  */
 export async function leaveChannel(roomId: string): Promise<string | null> {
+  leaving.add(roomId);
   try {
     await backend.leave(roomId);
   } catch (e) {
+    leaving.delete(roomId);
     return errorText(e);
   }
   setState({ modal: null, modalRoom: null });
@@ -3609,7 +3772,7 @@ export async function createChannel(input: NewChannel): Promise<boolean> {
   if (!backend.createChannel) return false;
   try {
     const id = await backend.createChannel(input);
-    pendingOpen = id;
+    pendingOpen = { id, exact: false };
     setState({ modal: null });
     return true;
   } catch (e) {
@@ -3672,6 +3835,8 @@ function withPending(update: RoomsUpdate): Partial<State> {
       : update.channels;
   return {
     teams: update.teams,
+    teamInvites: update.teamInvites ?? [],
+    replaced: update.replaced ?? [],
     channels,
     sections: pendingLayout?.sections ?? update.sections ?? [],
     sectionOrder: pendingLayout?.sectionOrder ?? update.sectionOrder ?? [],
@@ -3710,7 +3875,8 @@ export async function placeChannel(roomId: string, target: Placement) {
  * ou le réglage par défaut du compte (`null`). Le choix vaut aussi dans Tchap
  * web et sur le téléphone.
  *
- * Rend le refus de Tchap, ou `null`. Depuis un menu, le refus s’affiche dans le message
+ * Rend le refus de Tchap, ou `null` ; ou `ROOM_MENTION_LOST`, quand le niveau est
+ * enregistré sans le réglage de @room. Depuis un menu, ce texte s’affiche dans le message
  * bref de l’app ; `quiet` : l’appelant le montre lui-même (fenêtre et feuille
  * « Notifications de … », #500).
  */
@@ -3719,14 +3885,21 @@ export async function setNotifyMode(roomId: string, mode: NotifyMode | null, qui
   pendingNotify.set(roomId, { mode, token });
   // La sourdine efface le réglage de @room, même encore en attente de la synchronisation.
   if (mode === "mute") pendingRoomMention.delete(roomId);
+  const roomMention = pendingRoomMention.get(roomId);
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? notified(c, mode) : c)) }));
   const release = () => {
     if (pendingNotify.get(roomId)?.token === token) pendingNotify.delete(roomId);
   };
   try {
-    await backend.setNotifyMode(roomId, mode);
+    const kept = await backend.setNotifyMode(roomId, mode);
     window.setTimeout(release, SETTLE_MS);
-    return null;
+    if (kept !== false) return null;
+    // La case montre ce que le moteur sait, pas un choix d’avant encore en attente ; un
+    // choix fait depuis, lui, reste affiché.
+    if (roomMention && pendingRoomMention.get(roomId) === roomMention) pendingRoomMention.delete(roomId);
+    if (!quiet) notify(ROOM_MENTION_LOST);
+    await resyncRooms();
+    return ROOM_MENTION_LOST;
   } catch (e) {
     release();
     const refusal = `Réglage des notifications impossible : ${errorText(e)}`;
@@ -3735,6 +3908,17 @@ export async function setNotifyMode(roomId: string, mode: NotifyMode | null, qui
     return refusal;
   }
 }
+
+/** Le niveau d’un canal est enregistré, mais « ignorer @room » n’a pas pu être remis (#1194). */
+export const ROOM_MENTION_LOST =
+  "Le niveau est enregistré, mais Tchap n’a pas gardé le réglage qui ignore @room. Vérifiez-le dans les notifications du canal.";
+
+/**
+ * Ce que disent la fenêtre et la feuille « Notifications de … » quand un réglage n’est pas
+ * passé : le refus de Tchap, suivi de ce qu’il advient du choix.
+ */
+export const notifyRefusal = (refusal: string) =>
+  refusal === ROOM_MENTION_LOST ? refusal : `${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`;
 
 /** Choix des notifications d’un canal, dans l’ordre des menus (bureau et mobile). */
 export const NOTIFY_CHOICES: { mode: NotifyMode | null; label: string }[] = [
@@ -3936,7 +4120,7 @@ export async function messagePerson(person: Person) {
   } catch {
     // Le premier message la retrouvera de toute façon.
   }
-  if (existing && state.channels.some((c) => c.id === existing)) {
+  if (existing && channelById(state, existing)) {
     await openChannel(existing, true);
     return;
   }
@@ -3994,11 +4178,11 @@ export async function sendFirstMessage(body: string) {
     notify(`Message non envoyé : ${errorText(e)}`);
     return;
   }
-  if (state.channels.some((c) => c.id === roomId && !c.invited)) {
+  if (channelById(state, roomId)?.invited === false) {
     void openChannel(roomId, true);
     return;
   }
-  pendingOpen = roomId;
+  pendingOpen = { id: roomId, exact: false };
   window.setTimeout(() => {
     if (state.view !== "direct" || state.directDraft !== person || !state.directSending) return;
     setState({ directSending: false });
@@ -4060,10 +4244,10 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
 export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
   const url = newVisioUrl();
   try {
-    await backend.sendMessage(roomId, threadRoot, `Visio : rejoignez la salle ${url}`);
+    await backend.sendMessage(roomId, threadRoot, `Réunion Visio : rejoignez la salle ${url}`);
     return null;
   } catch (e) {
-    return `Lien de visio non envoyé : ${errorText(e)}`;
+    return `Lien de la réunion Visio non envoyé : ${errorText(e)}`;
   }
 }
 
@@ -4078,10 +4262,17 @@ export async function shareLink(roomId: string, url: string, title: string | nul
   }
 }
 
+/** Les serveurs du lien d’un canal, pour un identifiant qui n’en porte pas (#850). */
+const linkServers = (roomId: string) =>
+  roomServers(
+    channelById(state, roomId),
+    state.session.kind === "ready" ? state.session.userId : null,
+  );
+
 /** Copie le lien de partage d’un canal : il ouvre le canal dans Tchap, ou dans Alpaga. */
 export async function copyChannelLink(roomId: string) {
   try {
-    await copyText(roomPermalink(roomId));
+    await copyText(roomPermalink(roomId, linkServers(roomId)));
     notify("Lien du canal copié : collé dans un document, il ouvre le canal dans Tchap.");
   } catch (e) {
     notify(errorText(e));
@@ -4099,7 +4290,7 @@ export async function copyMessageText(m: Message) {
 
 export async function copyMessageLink(roomId: string, eventId: string) {
   try {
-    await copyText(messagePermalink(roomId, eventId));
+    await copyText(messagePermalink(roomId, eventId, linkServers(roomId)));
     notify("Lien du message copié : collé dans un document, il ouvre le message dans Tchap.");
   } catch (e) {
     notify(errorText(e));
@@ -4141,11 +4332,11 @@ export function openPermalink(target: Permalink, href: string) {
       name: personName(state, target.id),
       avatar: null,
       email: null,
-      external: isExternalUser(target.id),
+      external: !onOtherServer(state) && isExternalUser(target.id),
     });
     return;
   }
-  const known = state.channels.find((c) => isPermalinkTo(c, target));
+  const known = [...state.channels, ...state.replaced].find((c) => isPermalinkTo(c, target));
   if (known) {
     // Lien vers un message : le canal s'ouvre sur lui (#614).
     if (target.eventId) void goToMessage(known.id, target.eventId);
@@ -4154,5 +4345,5 @@ export function openPermalink(target: Permalink, href: string) {
   }
   // Un lien matrix.to vers un salon Tchap s’ouvre dans Tchap web, pas sur matrix.to.
   notify("Vous n’êtes pas membre de ce canal : il s’ouvre dans Tchap, dans votre navigateur.");
-  openExternal(/^https:\/\/matrix\.to\//i.test(href) ? roomPermalink(target.id) : href);
+  openExternal(/^https:\/\/matrix\.to\//i.test(href) ? roomPermalink(target.id, permalinkServers(href)) : href);
 }

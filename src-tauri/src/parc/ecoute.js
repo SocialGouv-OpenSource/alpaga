@@ -4,6 +4,9 @@
 
 import { Phrases } from "./phrases.js";
 
+/** Ce que dit la page quand c'est la personne qui a coupé. */
+export const MICRO_COUPE = "Micro coupé.";
+
 const envoyer = (genre, rang, contenu) => window.ipc.postMessage(JSON.stringify({ genre, rang, contenu }));
 
 /** Des échantillons de 16 bits, en base 64. */
@@ -31,12 +34,27 @@ export class Ecoute {
     if (this.etat === "ferme") this.demander();
     else {
       envoyer("ecoute", 0, "fermer");
-      this.fermer("Micro coupé.");
+      this.fermer(MICRO_COUPE);
     }
+  }
+
+  /**
+   * La page s'est rechargée pendant qu'elle écoutait : la coque a coupé le micro. `raison` si
+   * elle l'a déjà dite ; sinon la phrase attend, pour n'être dite qu'une fois, et entière.
+   */
+  reprendre(raison) {
+    this.reprise = true;
+    if (raison) return this.recevoir({ etat: "coupe", raison });
+    setTimeout(() => {
+      if (!this.reprise) return;
+      this.reprise = false;
+      this.dire(MICRO_COUPE);
+    }, 3000);
   }
 
   demander() {
     this.essai += 1;
+    this.reprise = false;
     this.changer("ouverture");
     this.dire("Préparation du micro…");
     try {
@@ -51,7 +69,11 @@ export class Ecoute {
 
   recevoir({ etat, raison, rang, texte, seconde }) {
     if (etat === "refus") this.fermer(raison, "erreur");
-    else if (etat === "coupe") this.fermer(this.etat === "ferme" ? null : `Micro coupé\u00a0: ${raison}.`);
+    else if (etat === "coupe") {
+      const ferme = this.etat === "ferme" && !this.reprise;
+      this.reprise = false;
+      this.fermer(ferme ? null : `Micro coupé\u00a0: ${raison}.`);
+    }
     else if (etat === "pret" && this.etat === "ouverture") void this.ouvrir(this.essai);
     else if (etat === "texte" && this.etat === "ouvert") this.lire(rang, texte, seconde);
   }

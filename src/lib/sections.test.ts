@@ -1,7 +1,7 @@
 // « Regrouper les non-lus en tête » (#649) : la section « Non lus » de la barre latérale.
 
 import { describe, expect, it } from "vitest";
-import { buildSections, dropPlacement } from "../components/Navigation";
+import { buildSections, dropPlacement, withDropZones, withTeamInvites } from "../components/Navigation";
 import type { HeldPlace } from "./store";
 import type { Channel } from "./types";
 
@@ -149,5 +149,36 @@ describe("glisser un canal sur une section (#743)", () => {
     expect(drop("channels", canal)).toBeNull();
     expect(drop("perso", range, true)).toBeNull();
     expect(drop("fav", channel("invite", { invited: true }))).toBeNull();
+  });
+});
+
+describe("zones de dépôt pendant un glisser (#870)", () => {
+  const ids = (channels: Channel[], dragged: Channel, unreadFirst: { held: Record<string, HeldPlace> } | null = null) =>
+    withDropZones(buildSections(channels, TEAM, [], ORDER, [], unreadFirst), dragged, []).map((s) => (s.zone ? `+${s.id}` : s.id));
+
+  it("Favoris et Basse priorité vides se montrent à leur place ; non vides, elles ne se doublent pas", () => {
+    const a = channel("a");
+    expect(ids([a], a)).toEqual(["+fav", "channels", "dms", "+low"]);
+    expect(ids([a, channel("f", { favourite: true })], a)).toEqual(["fav", "channels", "dms", "+low"]);
+    expect(ids([a, channel("l", { lowPriority: true })], a)).toEqual(["+fav", "channels", "dms", "low"]);
+    // Après Invitations et Non lus, comme quand elle est pleine.
+    const invite = channel("i", { invited: true });
+    expect(ids([a, invite, channel("n", { unread: true })], a, { held: {} })).toEqual(["invites", "unread", "+fav", "channels", "dms", "+low"]);
+  });
+
+  it("une section qui ne prend pas le canal ne s'ouvre pas", () => {
+    // Favori non lu, rangé dans « Non lus » : Favoris est vide, mais il y est déjà.
+    const f = channel("f", { favourite: true, unread: true });
+    expect(ids([f], f, { held: {} })).toEqual(["unread", "channels", "dms", "+low"]);
+  });
+});
+
+describe("invitations à une équipe (#1080)", () => {
+  it("ouvrent la section « Invitations » en tête, sans doubler celle des canaux", () => {
+    const ids = (channels: Channel[], teams: number) =>
+      withTeamInvites(buildSections(channels, TEAM, [], ORDER, [], null), teams).map((s) => s.id);
+    expect(ids([channel("a")], 1)).toEqual(["invites", "channels", "dms"]);
+    expect(ids([channel("a"), channel("i", { invited: true })], 1)).toEqual(["invites", "channels", "dms"]);
+    expect(ids([channel("a")], 0)).toEqual(["channels", "dms"]);
   });
 });

@@ -4,24 +4,31 @@
 //! profil ; une autre demande tout cela. Elles passent par les mêmes règles, les
 //! mêmes fichiers et le même état, sans une ligne de plus dans la coque.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use serde_json::json;
 use tauri::AppHandle;
 
 use super::{
-    Behaviour, CHAT, EmptyState, Followup, OpenError, Pending, Phase, Shell, Status, commandes,
-    declaration::{Action, Closing, Empty, Icon, Integration, MAX_CLOSING, Network, Permission, SHELL_GENRE},
+    Behaviour, CHAT, EmptyState, Followup, MAX_WAITING, OpenError, Pending, Phase, SHELL, Shell, Status, commandes,
+    declaration::{
+        Action, Closing, Empty, Icon, Integration, MAX_CLOSING, Network, OPEN_ACTION, Permission, SHELL_GENRE,
+    },
     epingles::Pins,
-    registre::Registered,
+    registre::{self, Registered},
     reglage::Settings,
-    regles::{Asked, FOCUS_END, FOCUS_START, Generated, Message, Rules},
+    regles::{Asked, FOCUS_END, FOCUS_START, FULLSCREEN_OFF, FULLSCREEN_ON, Generated, Message, Rules},
     reseau::Host,
+    suits,
 };
 
 /// Une intégration de test : un bloc-notes, sans micro ni réseau.
 const NOTES: Integration = {
     let mut integration = Integration::new("notes", "alpaga-notes");
+    integration.own_code = true;
     integration.folder = Some("notes");
     integration.messages = &["note"];
     integration.title = "Notes";
@@ -56,9 +63,27 @@ fn notes() -> Arc<dyn Behaviour> {
     Arc::new(Notes::default())
 }
 
+/// Une intégration qui s'ouvre seule, sans contexte, et peut demander tout l'écran.
+const TABLEAU: Integration = {
+    let mut integration = Integration::new("tableau", "alpaga-tableau");
+    integration.own_code = true;
+    integration.title = "Tableau";
+    integration.setting.title = "Tableau";
+    integration.icon = Icon::Grid;
+    integration.opens_alone = true;
+    integration.pinnable = true;
+    integration.fullscreen = true;
+    integration.empty = Empty {
+        phrase: "Le tableau n'est pas ouvert.",
+        actions: &[Action { id: OPEN_ACTION, label: "Ouvrir le tableau" }],
+    };
+    integration
+};
+
 /// Un onglet qui ne s'épingle pas : une seconde intégration de test.
 const MEMO: Integration = {
     let mut integration = Integration::new("memo", "alpaga-memo");
+    integration.own_code = true;
     integration.title = "Mémo";
     integration.setting.title = "Mémo";
     integration.empty.phrase = "Aucun mémo.";
@@ -82,6 +107,11 @@ const STUDIO: Integration = {
     integration
 };
 
+/// Un registre comme en aurait une app avec ces intégrations.
+pub fn registry() -> Vec<Registered> {
+    vec![(&NOTES, notes()), (&STUDIO, notes()), (&MEMO, notes()), (&TABLEAU, notes())]
+}
+
 fn ids(shell: &Shell) -> Vec<&'static str> {
     shell.state().onglets.iter().map(|tab| tab.id).collect()
 }
@@ -90,7 +120,10 @@ fn rules() -> Rules {
     Rules::new(&NOTES, Vec::new(), Some(std::env::temp_dir().join("alpaga-notes-absent")), Vec::new()).unwrap()
 }
 
-const PAGE: &str = "alpaga-notes://localhost/index.html";
+/// La page des notes, à l'adresse de ce système.
+fn page() -> String {
+    format!("{}/index.html", NOTES.origin())
+}
 
 /// Une déclaration vide n'a droit à rien, et doit encore tout.
 #[test]
@@ -104,12 +137,21 @@ fn une_declaration_vide_n_a_droit_a_rien() {
     assert!(!empty.page.wasm && !empty.page.inline_styles && !empty.page.local_data);
     assert!(!empty.allows(Permission::Microphone) && !empty.allows(Permission::Camera));
     // Ce qu'elle doit encore : un titre et un état vide. Sans eux, pas d'onglet.
-    assert_eq!(empty.faults(), ["titre absent", "état vide sans phrase", "case des réglages sans titre"]);
+    assert_eq!(
+        empty.faults(),
+        [
+            "code d'un autre éditeur, sans droit au micro",
+            "titre absent",
+            "état vide sans phrase",
+            "case des réglages sans titre"
+        ]
+    );
     assert!(Rules::new(&EMPTY, Vec::new(), None, Vec::new()).is_err());
 
     // Une fois son dû donné, elle n'a toujours droit à rien.
     const OWED: Integration = {
         let mut integration = Integration::new("vide", "alpaga-vide");
+        integration.own_code = true;
         integration.title = "Vide";
         integration.setting.title = "Vide";
         integration.empty.phrase = "Rien.";
@@ -121,11 +163,11 @@ fn une_declaration_vide_n_a_droit_a_rien() {
     }
     for genre in ["fiche", "journal", "note", "vide", ""] {
         let body = json!({ "genre": genre, "rang": 0, "contenu": "{}" }).to_string();
-        assert_eq!(rules.message("alpaga-vide://localhost/", &body), None, "{genre}");
+        assert_eq!(rules.message(&format!("{}/", OWED.origin()), &body), None, "{genre}");
     }
     assert!(!rules.navigation("https://exemple.org/") && !rules.new_window("alpaga-vide://localhost/"));
     assert!(!rules.download("alpaga-vide://localhost/a.zip"));
-    assert!(rules.csp("abc").contains("connect-src 'self';"));
+    assert!(rules.csp(Some("abc")).contains("connect-src 'self';"));
 }
 
 /// Ce qu'une déclaration doit, et ce qui la rend mal formée.
@@ -162,6 +204,29 @@ fn ce_qu_une_declaration_doit() {
     assert_eq!(MAX_CLOSING, std::time::Duration::from_secs(2));
 }
 
+/// Le code d'un autre éditeur n'ouvre pas d'onglet sans droit au micro : sur Mac, il lui
+/// resterait un détour pour faire poser la question du système. La caméra n'y change rien.
+#[test]
+fn le_code_d_un_tiers_sans_droit_au_micro_n_ouvre_rien() {
+    assert!(!Integration::new("vide", "alpaga-vide").own_code);
+    for (own_code, permissions, opens) in [
+        (true, &[] as &[Permission], true),
+        (true, &[Permission::Microphone], true),
+        (false, &[Permission::Microphone], true),
+        (false, &[], false),
+        (false, &[Permission::Camera], false),
+    ] {
+        let mut integration = MEMO;
+        integration.own_code = own_code;
+        integration.permissions = permissions;
+        let expected: &[&str] = if opens { &[] } else { &["code d'un autre éditeur, sans droit au micro"] };
+        assert_eq!(integration.faults(), expected, "{own_code} {permissions:?}");
+        let integration: &'static Integration = Box::leak(Box::new(integration));
+        let rules = Rules::new(integration, Vec::new(), None, Vec::new());
+        assert_eq!(rules.is_ok(), opens, "{own_code} {permissions:?}");
+    }
+}
+
 /// Deux intégrations n'ont jamais la même clé, le même schéma ni le même profil.
 #[test]
 fn chaque_integration_a_son_origine_et_son_profil() {
@@ -195,7 +260,7 @@ fn micro_et_camera_refuses_sans_declaration() {
 #[test]
 fn navigation_fenetre_et_telechargement_refuses() {
     let rules = rules();
-    assert!(rules.navigation(PAGE));
+    assert!(rules.navigation(&page()));
     for url in [
         "https://exemple.org/",
         "alpaga-studio://localhost/",
@@ -206,7 +271,7 @@ fn navigation_fenetre_et_telechargement_refuses() {
     ] {
         assert!(!rules.navigation(url) && !rules.new_window(url) && !rules.download(url), "{url}");
     }
-    assert!(!rules.new_window(PAGE) && !rules.download(PAGE));
+    assert!(!rules.new_window(&page()) && !rules.download(&page()));
 }
 
 /// Un genre de message non déclaré est refusé, même s'il est celui d'une autre
@@ -215,10 +280,10 @@ fn navigation_fenetre_et_telechargement_refuses() {
 fn le_canal_ne_prend_que_ses_genres_et_son_origine() {
     let rules = rules();
     let note = json!({ "genre": "note", "rang": 0, "contenu": "à garder" }).to_string();
-    assert_eq!(rules.message(PAGE, &note), Some(Message { genre: "note", rang: 0, contenu: "à garder".into() }));
+    assert_eq!(rules.message(&page(), &note), Some(Message { genre: "note", rang: 0, contenu: "à garder".into() }));
     for genre in ["fiche", "journal", "commande", "Note", "note ", ""] {
         let body = json!({ "genre": genre, "rang": 0, "contenu": "{}" }).to_string();
-        assert_eq!(rules.message(PAGE, &body), None, "{genre}");
+        assert_eq!(rules.message(&page(), &body), None, "{genre}");
     }
     for source in
         ["alpaga-studio://localhost/index.html", "tauri://localhost/", "https://exemple.org/", "about:blank", ""]
@@ -236,7 +301,7 @@ fn ni_reseau_ni_fichier_hors_de_la_declaration() {
     let file = Generated { path: "config.json", body: Vec::new() };
     assert!(Rules::new(&NOTES, Vec::new(), Some("/absent".into()), vec![file]).is_err());
     assert!(Rules::new(&NOTES, Vec::new(), None, Vec::new()).is_err());
-    let policy = rules().csp("abc");
+    let policy = rules().csp(Some("abc"));
     assert!(policy.contains("connect-src 'self';") && policy.contains("script-src 'self' 'nonce-abc';"));
     assert!(policy.contains("style-src 'self';") && !policy.contains("blob:") && !policy.contains("wasm"));
 }
@@ -267,7 +332,7 @@ fn aucune_commande_du_moteur_ne_passe_par_le_canal() {
             json!(name),
         ];
         for body in forms {
-            if rules.message(PAGE, &body.to_string()).is_some() {
+            if rules.message(&page(), &body.to_string()).is_some() {
                 accepted.push(format!("{name}\u{a0}: {body}"));
             }
         }
@@ -283,6 +348,159 @@ fn la_liste_des_commandes_se_lit_dans_lib_rs() {
     let source = "avant\n.invoke_handler(tauri::generate_handler![\n    session_state,\n    // un commentaire\n    matrix::edits::message_edit, // en fin de ligne\n    #[cfg(desktop)]\n    updates::check_update,\n    a::b, c::d,\n])\naprès, autre_chose,";
     assert_eq!(commandes::commands(source), ["session_state", "message_edit", "check_update", "b", "d"]);
     assert_eq!(commandes::commands("sans bloc"), Vec::<&str>::new());
+}
+
+/// La page rend le focus à la barre par le genre de la coque : depuis son
+/// origine, et en deux mots. Aucune intégration ne peut déclarer ce genre.
+#[test]
+fn le_genre_de_la_coque_ne_dit_que_ses_mots() {
+    let rules = rules();
+    for (contenu, accepted) in [
+        (FOCUS_START, true),
+        (FOCUS_END, true),
+        ("chat", false),
+        ("notes", false),
+        ("coque_activer", false),
+        ("", false),
+    ] {
+        let body = json!({ "genre": SHELL_GENRE, "rang": 0, "contenu": contenu }).to_string();
+        assert_eq!(rules.message(&page(), &body).is_some(), accepted, "{contenu}");
+        assert!(rules.message("alpaga-studio://localhost/", &body).is_none());
+    }
+    let mut claiming = NOTES;
+    claiming.messages = &[SHELL_GENRE];
+    assert_eq!(claiming.faults(), ["genre de message réservé à la coque"]);
+}
+
+/// Le plein écran ne se demande que si la déclaration y a droit.
+#[test]
+fn le_plein_ecran_se_declare() {
+    let asks = |integration: &'static Integration, source: &str| {
+        let root = integration.folder.map(|_| "/absent".into());
+        let rules = Rules::new(integration, Vec::new(), root, Vec::new()).unwrap();
+        [FULLSCREEN_ON, FULLSCREEN_OFF].map(|word| {
+            rules.message(source, &json!({ "genre": SHELL_GENRE, "rang": 0, "contenu": word }).to_string()).is_some()
+        })
+    };
+    assert_eq!(asks(&TABLEAU, &format!("{}/index.html", TABLEAU.origin())), [true, true]);
+    assert_eq!(asks(&TABLEAU, "https://exemple.org/"), [false, false]);
+    assert_eq!(asks(&NOTES, &page()), [false, false]);
+}
+
+/// L'écoute d'ordres : ouverte sur demande pour l'onglet devant, et coupée par
+/// la coque dès qu'il n'y est plus. La page n'a pas voix au chapitre.
+#[test]
+fn l_ecoute_ne_tient_que_devant() {
+    use super::NotListening;
+    const EAR: Integration = {
+        let mut integration = NOTES;
+        integration.key = "oreille";
+        integration.scheme = "alpaga-oreille";
+        integration.permissions = &[Permission::Microphone];
+        integration.listens = true;
+        integration
+    };
+    assert_eq!(EAR.faults(), Vec::<String>::new());
+    let mut deaf = NOTES;
+    deaf.listens = true;
+    assert_eq!(deaf.faults(), ["écoute sans la permission du micro"]);
+
+    let shell = Shell::new();
+    shell.reserve(&EAR, notes()).unwrap();
+    shell.reserve(&NOTES, notes()).unwrap();
+    // Le chat devant, un onglet qui ne le déclare pas : non.
+    assert_eq!(shell.listen("oreille"), Err(NotListening::NotFront));
+    shell.bring("notes");
+    assert_eq!(shell.listen("notes"), Err(NotListening::NotFront));
+    shell.bring("oreille");
+    assert!(shell.listening().is_none() && shell.listen("oreille").is_ok());
+    assert_eq!(shell.listening(), Some("oreille"));
+    // Devant, rien ne le coupe sans le demander.
+    assert!(shell.stop_listening(true).is_none());
+    // Demandé (bouton, trois minutes sans ordre, fenêtre réduite) : coupé, une fois.
+    assert!(shell.stop_listening(false).is_some() && shell.stop_listening(false).is_none());
+
+    // Tout ce qui le retire de devant le coupe : le chat (notification, lien,
+    // ⌘1), un autre onglet, la fermeture demandée (croix, fenêtre fermée,
+    // session finie, case décochée), un onglet qui prend le micro.
+    let cutting: [fn(&Shell); 4] = [
+        |shell| assert!(shell.bring(CHAT)),
+        |shell| assert!(shell.bring("notes")),
+        |shell| shell.0.lock().unwrap().tabs[0].closing = Some(false),
+        |shell| assert!(shell.reserve(&STUDIO, notes()).is_ok()),
+    ];
+    for cut in cutting {
+        shell.0.lock().unwrap().tabs[0].closing = None;
+        shell.bring("oreille");
+        shell.listen("oreille").unwrap();
+        cut(&shell);
+        assert_eq!(shell.stop_listening(true).map(|(key, _)| key), Some("oreille"));
+        assert!(shell.listening().is_none());
+    }
+    // Un seul onglet à la fois tient le micro : il ne s'ouvre pas, même devant.
+    shell.0.lock().unwrap().tabs[0].closing = None;
+    shell.bring("oreille");
+    assert_eq!(shell.listen("oreille"), Err(NotListening::MicrophoneTaken));
+    shell.finish("studio");
+    assert!(shell.listen("oreille").is_ok());
+    // Sa page finie, l'écoute l'est aussi.
+    shell.finish("oreille");
+    let _ = shell.stop_listening(true);
+    assert!(shell.listening().is_none());
+}
+
+/// Une page qui se recharge ne perd rien de ce que le moteur lui dit : c'est gardé,
+/// puis rendu dans l'ordre, une fois. Une page refaite ne reçoit rien d'une autre.
+#[test]
+fn ce_qui_est_dit_a_une_page_qui_se_recharge_attend_son_retour() {
+    let shell = Shell::new();
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert_eq!(shell.hold("notes", "un".into()), Some("un".into()));
+    shell.reload("notes");
+    // Une seconde coupure n'efface pas ce qui attend déjà.
+    assert_eq!(shell.hold("notes", "deux".into()), None);
+    shell.reload("notes");
+    assert_eq!(shell.hold("notes", "trois".into()), None);
+    assert_eq!(shell.reloaded("notes"), ["deux", "trois"]);
+    assert!(shell.reloaded("notes").is_empty());
+    assert_eq!(shell.hold("notes", "quatre".into()), Some("quatre".into()));
+    // Bornée : une page qui ne revient pas ne fait pas grossir la liste sans fin.
+    shell.reload("notes");
+    for _ in 0..100 {
+        shell.hold("notes", "encore".into());
+    }
+    assert_eq!(shell.reloaded("notes").len(), MAX_WAITING);
+    // Fermée pendant le rechargement, puis rouverte : page neuve, rien n'attend.
+    shell.reload("notes");
+    shell.hold("notes", "perdu".into());
+    shell.finish("notes");
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert!(shell.reloaded("notes").is_empty());
+}
+
+/// S'ouvrir seule demande une action qui ouvre, dans l'état vide.
+#[test]
+fn s_ouvrir_seule_demande_une_action() {
+    assert_eq!(TABLEAU.faults(), Vec::<String>::new());
+    let mut stuck = TABLEAU;
+    stuck.empty.actions = &[];
+    assert_eq!(stuck.faults(), ["s'ouvre seule, sans action pour l'ouvrir"]);
+}
+
+/// De tout ce que la page envoie, il ne reste que les messages acceptés, dans l'ordre.
+#[test]
+fn seuls_les_messages_acceptes_passent() {
+    let rules = rules();
+    let kept: Vec<Message> = [
+        json!({ "genre": "note", "rang": 1, "contenu": "une" }),
+        json!({ "genre": "fiche", "rang": 2, "contenu": "deux" }),
+        json!({ "cmd": "send_message", "callback": 1, "error": 2, "payload": {} }),
+        json!({ "genre": "note", "rang": 3, "contenu": "trois" }),
+    ]
+    .iter()
+    .filter_map(|body| rules.message(&page(), &body.to_string()))
+    .collect();
+    assert_eq!(kept.iter().map(|message| message.contenu.as_str()).collect::<Vec<_>>(), ["une", "trois"]);
 }
 
 /// Le verrou ne porte qu'un `wry` : celui de Tauri, que la coque emploie aussi.
@@ -318,12 +536,12 @@ fn la_liste_d_onglets_envoyee_a_la_barre() {
                 {
                     "id": "chat", "integration": "chat", "titre": "Chat", "icone": "message", "etat": "actif",
                     "detail": null, "pastille": 0, "epingle": false, "epinglable": false, "fermable": false,
-                    "fermeture": null, "apresFermeture": null, "alerte": null, "vide": null,
+                    "fermeture": null, "apresFermeture": null, "alerte": null, "vide": null, "echec": null,
                 },
                 {
                     "id": "notes", "integration": "notes", "titre": "Notes", "icone": "message", "etat": "actif",
                     "detail": null, "pastille": 0, "epingle": false, "epinglable": true, "fermable": true,
-                    "fermeture": null, "apresFermeture": null, "alerte": null, "vide": null,
+                    "fermeture": null, "apresFermeture": null, "alerte": null, "vide": null, "echec": null,
                 },
             ],
         })
@@ -354,6 +572,25 @@ fn un_seul_exemplaire_par_integration() {
     shell.reserve(&NOTES, notes()).unwrap();
     assert!(matches!(shell.reserve(&NOTES, notes()), Err(OpenError::AlreadyOpen)));
     assert_eq!(ids(&shell), [CHAT, "studio", "notes"]);
+}
+
+/// Une page rouverte n'est plus celle qu'on fermait. Le délai de fermeture de la
+/// première, ou un rappel de sa vue arrivé en retard, ne ferme pas la seconde,
+/// onglet épinglé ou non.
+#[test]
+fn une_page_rouverte_n_est_pas_celle_qu_on_fermait() {
+    for pinned in [false, true] {
+        let shell = Shell::new();
+        let first = shell.reserve(&STUDIO, notes()).unwrap();
+        shell.pin("studio", pinned);
+        assert!(shell.finish_page("studio", first).is_some());
+        // Déjà finie : une fois, pas deux.
+        assert!(shell.finish_page("studio", first).is_none());
+        let second = shell.reserve(&STUDIO, notes()).unwrap();
+        assert!(second != first && shell.finish_page("studio", first).is_none());
+        assert!(shell.is_loaded("studio") && shell.finish_page("studio", second).is_some());
+        assert!(!shell.is_loaded("studio"));
+    }
 }
 
 /// Ce qu'une intégration annonce : occupée, fermer dit ce que cela entraîne ;
@@ -416,7 +653,6 @@ fn fermer_met_le_voisin_de_gauche_devant() {
 /// ne porte que la clé de l'intégration.
 #[test]
 fn un_onglet_epingle_revient_vide_au_lancement() {
-    let registry = || -> Vec<Registered> { vec![(&NOTES, notes()), (&STUDIO, notes()), (&MEMO, notes())] };
     // Premier lancement : on ouvre, on épingle.
     let shell = Shell::new();
     shell.reserve(&NOTES, notes()).unwrap();
@@ -475,7 +711,6 @@ fn reglage_eteint_aucun_onglet_epingle_ne_revient() {
     for key in ["notes", "studio", "memo", "inconnue"] {
         pins.set(key, true);
     }
-    let registry = || -> Vec<Registered> { vec![(&NOTES, notes()), (&STUDIO, notes()), (&MEMO, notes())] };
     let shell = Shell::new();
     shell.restore(&pins, &Settings::default(), registry());
     assert_eq!(
@@ -524,6 +759,25 @@ fn un_onglet_epingle_ne_reste_que_si_sa_page_finit_seule() {
     assert_eq!(ids(&shell), [CHAT, "studio"]);
 }
 
+/// Une page qui ne s'ouvre pas : l'onglet qui a sa place sans page reste, vide, et
+/// dit pourquoi jusqu'à l'essai suivant. Les autres s'en vont.
+#[test]
+fn un_echec_d_ouverture_se_dit_dans_l_onglet() {
+    let shell = Shell::new();
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    shell.fail("tableau", "trop ancien".into());
+    let tab = shell.state().onglets.remove(1);
+    assert_eq!((tab.etat, tab.echec.as_deref()), (Phase::Vide, Some("trop ancien")));
+    // Un nouvel essai l'efface.
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    assert_eq!(shell.state().onglets[1].echec, None);
+
+    let shell = Shell::new();
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.fail("studio", "trop ancien".into());
+    assert!(shell.state().onglets.is_empty());
+}
+
 /// S'ouvrir sans contexte : une déclaration le dit, et doit alors de quoi
 /// s'ouvrir. Son onglet arrive vide, sans épingle, le chat devant ; les autres
 /// n'ont d'onglet vide qu'épinglés.
@@ -532,18 +786,17 @@ fn une_integration_qui_s_ouvre_seule_a_son_onglet_vide() {
     let mut alone = NOTES;
     alone.opens_alone = true;
     assert_eq!(alone.faults(), ["s'ouvre seule, sans action pour l'ouvrir"]);
-    const PARC: Integration = crate::parc::PARC;
     let shell = Shell::new();
     assert!(!shell.add_empty(&NOTES, notes(), false) && !shell.add_empty(&STUDIO, notes(), false));
-    assert!(shell.add_empty(&PARC, notes(), false) && !shell.add_empty(&PARC, notes(), false));
+    assert!(shell.add_empty(&TABLEAU, notes(), false) && !shell.add_empty(&TABLEAU, notes(), false));
     let state = shell.state();
     let tab = &state.onglets[1];
-    assert_eq!((tab.id, tab.titre, tab.icone, tab.etat), ("parc", "Le PARC", "grille", Phase::Vide));
+    assert_eq!((tab.id, tab.titre, tab.icone, tab.etat), ("tableau", "Tableau", "grille", Phase::Vide));
     assert!(!tab.epingle && tab.epinglable && state.actif == CHAT && !shell.covered());
     assert_eq!(tab.vide.as_ref().unwrap().actions[0].id, "ouvrir");
     // Ouvert puis fini sans épingle, il s'en va.
-    shell.reserve(&PARC, notes()).unwrap();
-    assert!(shell.is_loaded("parc") && shell.finish("parc").is_some());
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    assert!(shell.is_loaded("tableau") && shell.finish("tableau").is_some());
     assert!(shell.state().onglets.is_empty());
 }
 
@@ -551,23 +804,22 @@ fn une_integration_qui_s_ouvre_seule_a_son_onglet_vide() {
 /// déclaration y a droit, et retiré dès qu'il n'y est plus.
 #[test]
 fn le_plein_ecran_ne_tient_que_devant() {
-    const PARC: Integration = crate::parc::PARC;
     let blank = Integration::new("vide", "alpaga-vide");
     assert!(!blank.fullscreen && !STUDIO.fullscreen && !NOTES.fullscreen);
     let shell = Shell::new();
-    shell.reserve(&PARC, notes()).unwrap();
+    shell.reserve(&TABLEAU, notes()).unwrap();
     shell.reserve(&NOTES, notes()).unwrap();
     // Le chat devant, puis un onglet sans ce droit : non.
-    assert!(!shell.enter_full("parc"));
+    assert!(!shell.enter_full("tableau"));
     shell.bring("notes");
-    assert!(!shell.enter_full("notes") && !shell.enter_full("parc") && !shell.enter_full("absent"));
-    shell.bring("parc");
-    assert!(shell.enter_full("parc") && !shell.enter_full("parc"));
-    assert!(shell.state().plein_ecran && !shell.gives_back("parc"));
+    assert!(!shell.enter_full("notes") && !shell.enter_full("tableau") && !shell.enter_full("absent"));
+    shell.bring("tableau");
+    assert!(shell.enter_full("tableau") && !shell.enter_full("tableau"));
+    assert!(shell.state().plein_ecran && !shell.gives_back("tableau"));
     // Tant qu'il est devant, rien ne l'en sort sans le demander.
     assert_eq!(shell.leave_full(true), None);
-    assert_eq!(shell.leave_full(false), Some("parc"));
-    assert!(!shell.state().plein_ecran && shell.gives_back("parc") && shell.leave_full(false).is_none());
+    assert_eq!(shell.leave_full(false), Some("tableau"));
+    assert!(!shell.state().plein_ecran && shell.gives_back("tableau") && shell.leave_full(false).is_none());
 
     // Tout ce qui le retire de devant l'en sort : le chat, un autre onglet, la
     // fermeture demandée, la page finie.
@@ -575,91 +827,16 @@ fn le_plein_ecran_ne_tient_que_devant() {
         |shell| assert!(shell.bring(CHAT)),
         |shell| assert!(shell.bring("notes")),
         |shell| shell.0.lock().unwrap().tabs[0].closing = Some(true),
-        |shell| assert!(shell.finish("parc").is_some()),
+        |shell| assert!(shell.finish("tableau").is_some()),
     ];
     for leave in leaving {
         shell.0.lock().unwrap().tabs[0].closing = None;
-        shell.bring("parc");
-        assert!(shell.enter_full("parc"));
+        shell.bring("tableau");
+        assert!(shell.enter_full("tableau"));
         leave(&shell);
-        assert_eq!(shell.leave_full(true), Some("parc"));
+        assert_eq!(shell.leave_full(true), Some("tableau"));
         assert!(!shell.state().plein_ecran);
     }
-
-    // Par le canal, seule une déclaration qui y a droit peut le demander.
-    let asks = |integration: &'static Integration, source: &str| {
-        let generated = Vec::new();
-        let root = integration.folder.map(|_| "/absent".into());
-        let rules = Rules::new(integration, Vec::new(), root, generated).unwrap();
-        ["plein-ecran", "fin-plein-ecran"].map(|word| {
-            rules.message(source, &json!({ "genre": "coque", "rang": 0, "contenu": word }).to_string()).is_some()
-        })
-    };
-    assert_eq!(asks(&PARC, "alpaga-parc://localhost/index.html"), [true, true]);
-    assert_eq!(asks(&PARC, "https://exemple.org/"), [false, false]);
-    assert_eq!(asks(&NOTES, PAGE), [false, false]);
-}
-
-/// L'écoute d'ordres : ouverte sur demande pour l'onglet devant, et coupée par
-/// la coque dès qu'il n'y est plus. La page n'a pas voix au chapitre.
-#[test]
-fn l_ecoute_ne_tient_que_devant() {
-    use super::NotListening;
-    const EAR: Integration = {
-        let mut integration = NOTES;
-        integration.key = "oreille";
-        integration.scheme = "alpaga-oreille";
-        integration.permissions = &[Permission::Microphone];
-        integration.listens = true;
-        integration
-    };
-    assert_eq!(EAR.faults(), Vec::<String>::new());
-    let mut deaf = NOTES;
-    deaf.listens = true;
-    assert_eq!(deaf.faults(), ["écoute sans la permission du micro"]);
-
-    let shell = Shell::new();
-    shell.reserve(&EAR, notes()).unwrap();
-    shell.reserve(&NOTES, notes()).unwrap();
-    // Le chat devant, un onglet qui ne le déclare pas : non.
-    assert_eq!(shell.listen("oreille"), Err(NotListening::NotFront));
-    shell.bring("notes");
-    assert_eq!(shell.listen("notes"), Err(NotListening::NotFront));
-    shell.bring("oreille");
-    assert!(shell.listening().is_none() && shell.listen("oreille").is_ok());
-    assert_eq!(shell.listening(), Some("oreille"));
-    // Devant, rien ne le coupe sans le demander.
-    assert!(shell.stop_listening(true).is_none());
-    // Demandé (bouton, trois minutes sans ordre, fenêtre réduite) : coupé, une fois.
-    assert!(shell.stop_listening(false).is_some() && shell.stop_listening(false).is_none());
-
-    // Tout ce qui le retire de devant le coupe : le chat (notification, lien,
-    // ⌘1), un autre onglet, la fermeture demandée (croix, fenêtre fermée,
-    // session finie, case décochée), un onglet qui prend le micro.
-    let cutting: [fn(&Shell); 4] = [
-        |shell| assert!(shell.bring(CHAT)),
-        |shell| assert!(shell.bring("notes")),
-        |shell| shell.0.lock().unwrap().tabs[0].closing = Some(false),
-        |shell| shell.reserve(&STUDIO, notes()).unwrap(),
-    ];
-    for cut in cutting {
-        shell.0.lock().unwrap().tabs[0].closing = None;
-        shell.bring("oreille");
-        shell.listen("oreille").unwrap();
-        cut(&shell);
-        assert_eq!(shell.stop_listening(true).map(|(key, _)| key), Some("oreille"));
-        assert!(shell.listening().is_none());
-    }
-    // Un seul onglet à la fois tient le micro : il ne s'ouvre pas, même devant.
-    shell.0.lock().unwrap().tabs[0].closing = None;
-    shell.bring("oreille");
-    assert_eq!(shell.listen("oreille"), Err(NotListening::MicrophoneTaken));
-    shell.finish("studio");
-    assert!(shell.listen("oreille").is_ok());
-    // Sa page finie, l'écoute l'est aussi.
-    shell.finish("oreille");
-    let _ = shell.stop_listening(true);
-    assert!(shell.listening().is_none());
 }
 
 /// Le menu de l'app : aller à l'onglet n, le chat en premier ; suivant et
@@ -681,7 +858,7 @@ fn le_menu_va_a_l_onglet_n_et_tourne() {
 
 /// La page d'un onglet ne peut que rendre le focus à la barre, et seulement
 /// quand elle l'a : devant, avec sa page chargée. Elle ne le prend jamais par
-/// ce chemin, et ne choisit pas où il va : deux mots, « debut » et « fin ».
+/// ce chemin.
 #[test]
 fn une_page_ne_peut_que_rendre_le_focus() {
     let shell = Shell::new();
@@ -696,39 +873,66 @@ fn une_page_ne_peut_que_rendre_le_focus() {
     shell.finish("studio");
     assert_eq!(shell.state().actif, "studio");
     assert!(!shell.gives_back("studio"));
-
-    // Par le canal vérifié, comme les autres messages : son origine, et deux mots.
-    let rules = rules();
-    for (contenu, accepted) in [
-        (FOCUS_START, true),
-        (FOCUS_END, true),
-        ("chat", false),
-        ("notes", false),
-        ("coque_activer", false),
-        ("", false),
-    ] {
-        let body = json!({ "genre": SHELL_GENRE, "rang": 0, "contenu": contenu }).to_string();
-        assert_eq!(rules.message(PAGE, &body).is_some(), accepted, "{contenu}");
-        assert!(rules.message("alpaga-studio://localhost/", &body).is_none());
-    }
-    // Aucune intégration ne peut déclarer ce genre pour elle.
-    let mut claiming = NOTES;
-    claiming.messages = &[SHELL_GENRE];
-    assert_eq!(claiming.faults(), ["genre de message réservé à la coque"]);
 }
 
-/// Le comportement d'une intégration reçoit ce que le canal a accepté.
+/// Le micro et la caméra ne s'ouvrent que là où l'app est consultée : ailleurs
+/// (macOS 11), pas d'onglet pour qui les demande, et rien de changé pour les autres.
 #[test]
-fn le_comportement_ne_recoit_que_des_messages_acceptes() {
-    let rules = rules();
-    let kept: Vec<Message> = [
-        json!({ "genre": "note", "rang": 1, "contenu": "une" }),
-        json!({ "genre": "fiche", "rang": 2, "contenu": "deux" }),
-        json!({ "cmd": "send_message", "callback": 1, "error": 2, "payload": {} }),
-        json!({ "genre": "note", "rang": 3, "contenu": "trois" }),
-    ]
-    .iter()
-    .filter_map(|body| rules.message(PAGE, &body.to_string()))
-    .collect();
-    assert_eq!(kept.iter().map(|message| message.contenu.as_str()).collect::<Vec<_>>(), ["une", "trois"]);
+fn sans_moyen_de_refuser_le_micro_pas_d_onglet_qui_le_demande() {
+    const CAMERA: Integration = {
+        let mut integration = NOTES;
+        integration.permissions = &[Permission::Camera];
+        integration
+    };
+    for asking in [&STUDIO, &CAMERA] {
+        assert!(suits(asking, true).is_ok() && suits(asking, false).is_err(), "{}", asking.key);
+    }
+    assert!(suits(&NOTES, false).is_ok() && suits(&TABLEAU, false).is_ok());
+}
+
+/// Les intégrations de l'app sont toutes réservées : tant que le fichier du poste n'en allume
+/// aucune, les commandes refusent, aucun onglet ne revient, même épinglé, et le chat n'est
+/// jamais couvert. Une case ne se montre que nommée.
+#[test]
+fn sur_un_poste_qui_ne_nomme_rien_la_coque_n_ouvre_rien() {
+    let registry = registre::all();
+    assert!(registry.iter().all(|(integration, _)| integration.reserved && integration.faults().is_empty()));
+    let mut pins = Pins::default();
+    for (integration, _) in &registry {
+        pins.set(integration.key, true);
+    }
+    pins.set("notes", true);
+    let off =
+        serde_json::to_vec(&registry.iter().map(|(one, _)| (one.key, false)).collect::<BTreeMap<_, _>>()).unwrap();
+    let cases: [(&[u8], usize); 4] =
+        [(b"", 0), (b"pas du json", 0), (br#"{"notes":true,"studio":true}"#, 0), (&off, registry.len())];
+    for (file, boxes) in cases {
+        let settings = Settings::read(file);
+        let name = String::from_utf8_lossy(file);
+        assert!(settings.require_any(&registry).is_err(), "{name}");
+        let shown = settings.boxes(registry.iter().map(|(integration, _)| *integration));
+        assert_eq!(shown.len(), boxes, "{name}");
+        assert!(shown.iter().all(|one| !one.actif && one.onglet.is_none()), "{name}");
+        let shell = Shell::new();
+        shell.restore(&pins, &settings, registre::all());
+        assert!(shell.state().onglets.is_empty() && shell.loaded().is_empty() && !shell.covered(), "{name}");
+    }
+    assert!(!super::chat_covered() && SHELL.loaded().is_empty());
+}
+
+/// Chaque commande de la coque passe d'abord par le réglage : lu dans son source,
+/// pour qu'une commande ajoutée demain ne l'oublie pas.
+#[test]
+fn chaque_commande_de_la_coque_passe_par_le_reglage() {
+    let source = include_str!("../coque.rs");
+    let named: Vec<&str> =
+        commandes::commands(include_str!("../lib.rs")).into_iter().filter(|name| name.starts_with("coque_")).collect();
+    let bodies: Vec<&str> = source.split("#[tauri::command").skip(1).collect();
+    assert_eq!(named.len(), bodies.len());
+    for body in bodies {
+        let body = body.split("\n}\n").next().unwrap_or_default();
+        let checks = ["gate(&app)?;", "reglage::current(&app).require(&cle)?;", "boxes(&app)"];
+        assert!(checks.iter().any(|check| body.contains(check)), "{body}");
+        assert!(named.iter().any(|name| body.contains(&format!("fn {name}("))), "{body}");
+    }
 }

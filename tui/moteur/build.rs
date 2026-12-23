@@ -1,6 +1,10 @@
 //! Les conditions de compilation du moteur hors de l'app : `sans_tauri`, et
-//! `desktop` ou `mobile`, que pose d'habitude le script de build de Tauri.
+//! `desktop` ou `mobile`, que pose d'habitude le script de build de Tauri. Et le
+//! numéro de l'app, que le moteur donne aux sites dont il lit l'aperçu.
+include!("../numero.rs");
+
 fn main() {
+    numero_de_l_app();
     println!("cargo::rustc-check-cfg=cfg(sans_tauri)");
     println!("cargo::rustc-check-cfg=cfg(desktop)");
     println!("cargo::rustc-check-cfg=cfg(mobile)");

@@ -8,6 +8,7 @@ import { Avatar, ChannelIcon, channelName, EmptyState, isolated } from "../compo
 import { fold, formatRelative, plainPreview, plural } from "../lib/format";
 import { nameScore } from "../lib/search";
 import {
+  channelById,
   channelTitle,
   getState,
   knownThreads,
@@ -54,7 +55,7 @@ export function ThreadsTab() {
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
         <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
           {threads.map(({ roomId, root, fresh }) => {
-            const c = channels.find((x) => x.id === roomId);
+            const c = channelById(getState(), roomId);
             if (!c || !root.thread || !root.eventId) return null;
             const rootId = root.eventId;
             return (

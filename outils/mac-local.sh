@@ -27,9 +27,10 @@
 # 4. lance le runner au démarrage du Mac (LaunchDaemon), sans session ouverte ;
 # 5. toutes les 2 min, depuis votre session (LaunchAgent, avec votre `gh`), écrit dans la
 #    variable MAC_LOCAL du dépôt l'heure et le nombre de machines libres. Les workflows la lisent
-#    (vars.MAC_LOCAL, sans secret) et prennent les Mac de GitHub si elle a plus de 5 min : Mac en
-#    veille, éteint, capot fermé, sur batterie ou occupé. Pendant un job, sur secteur, il retient
-#    la veille du Mac (caffeinate), et la relâche avec le job.
+#    (vars.MAC_LOCAL, sans secret). Trop ancienne (5 ou 10 min selon le workflow), ou sur batterie,
+#    en pause ou trop chargé : ils prennent les Mac de GitHub. Occupé : ils attendent leur tour.
+#    Pendant un job, sur secteur, il retient la veille du Mac (caffeinate), et la relâche avec le
+#    job.
 # Il ne change aucun réglage de votre Mac : à la fin, il propose ceux qui aident (veille), avec
 # ce que chacun change.
 # retirer : arrête le runner, le désenregistre de GitHub, supprime le LaunchDaemon, la garde et

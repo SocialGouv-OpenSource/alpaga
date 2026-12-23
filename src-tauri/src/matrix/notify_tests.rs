@@ -4,6 +4,7 @@
 //! Alpaga part au serveur et se voit aussitôt dans la liste. Sur le banc
 //! d'essai de `session_tests` : faux serveur Matrix, faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
     ruma::api::client::push::RuleKind,
     test_utils::mocks::{MatrixMockServer, PushRuleIdSpec},
@@ -121,7 +122,7 @@ fn notify_of(rooms: &Value, id: &str) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reglages_lus_dans_les_regles_du_compte_puis_changes_dans_tchap_web() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let rules = push_rules(vec![mute_rule(MUTED)], vec![room_rule(ALL, true), room_rule(DIRECT, false)]);
     sync(&bench, &server, first_sync(vec![rules])).await;
@@ -174,7 +175,7 @@ async fn reglages_lus_dans_les_regles_du_compte_puis_changes_dans_tchap_web() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reglage_envoye_a_tchap_et_montre_aussitot() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, first_sync(vec![])).await;
     rooms_when(&bench, "trois salons, sans réglage propre", |rooms| {
@@ -266,7 +267,7 @@ async fn fils_d_un_canal_en_sourdine() {
         .extend([message("$ordinaire-coupe", 14, text("Bonjour")), message("$mention-coupe", 15, mention)]);
     first["rooms"]["join"][MUTED]["timeline"]["events"] = muted_events;
     first["rooms"]["join"][ALL]["timeline"]["events"] = threads("tous");
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, first).await;
 

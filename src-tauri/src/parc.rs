@@ -1,45 +1,32 @@
 //! « Le PARC » : un mur de produits numériques, dans un onglet de la coque.
 //!
 //! La page (`parc/`) est du code de l'app, embarqué dans le binaire. Elle n'a
-//! ni permission, ni réseau, ni donnée gardée : elle lit un seul fichier,
-//! `parc.json`, que le moteur écrit pour elle à l'ouverture, et ne sait
-//! demander qu'une chose, qu'il relise les produits.
+//! ni permission, ni réseau, ni donnée gardée, ni message à elle : elle lit un
+//! seul fichier, `parc.json`, que le moteur écrit pour elle à l'ouverture. Avec la
+//! voix (`voix.rs`, fonction Cargo éteinte par défaut), elle a le micro, sur demande.
 //!
 //! Les produits ne sont pas dans le dépôt, qui est public. Ils viennent d'un
 //! fichier du poste, `parc.json`, dans le dossier de configuration de l'app. Le
 //! moteur le lit, le vérifie et le réécrit : la page ne reçoit que des champs
 //! connus et bornés. Sans fichier, ou s'il est refusé, elle montre un jeu
-//! inventé (`parc/demonstration.json`), et le dit.
-//!
-//! Si le poste a une configuration Grist (`parc/grist.rs`), les produits
-//! viennent de là : les derniers lus à l'ouverture, puis ceux du moment.
+//! inventé (`parc/demonstration.json`), en entier, et le dit. Les deux ne se
+//! mélangent jamais.
 
-use std::{
-    collections::BTreeSet,
-    io::Read,
-    path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+use std::{collections::BTreeSet, io::Read, path::Path, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::coque::{
-    self, Behaviour, EmptyState, Followup, OpenError, Opening, Pending, Secret,
+    self, Behaviour, EmptyState, Followup, OpenError, Opening, Pending,
     declaration::{Action, Embedded, Empty, Icon, Integration, OPEN_ACTION, Permission, Setting},
     regles::{Generated, Message},
 };
 
-mod grist;
 #[cfg(feature = "voix")]
 mod voix;
 
-/// Le genre de message de la page : relire les produits.
-const REFRESH: &str = "actualiser";
-/// Avec la voix seulement : une phrase, une seconde lecture, et l'état de l'écoute.
+/// Avec la voix : une phrase, une seconde lecture, et l'état de l'écoute.
 const PHRASE: &str = "phrase";
 const AGAIN: &str = "relire";
 const LISTEN: &str = "ecoute";
@@ -51,6 +38,8 @@ const DEMO: &str = include_str!("parc/demonstration.json");
 /// Ce que le PARC reçoit de la coque : ses fichiers, et rien d'autre.
 pub const PARC: Integration = {
     let mut parc = Integration::new("parc", "alpaga-parc");
+    // La page est à nous, sans une ligne d'un tiers : elle peut s'ouvrir sans droit au micro.
+    parc.own_code = true;
     parc.embedded = &[
         Embedded { path: "index.html", body: include_bytes!("parc/index.html") },
         Embedded { path: "parc.css", body: include_bytes!("parc/parc.css") },
@@ -72,11 +61,10 @@ pub const PARC: Integration = {
     parc.opens_alone = true;
     parc.pinnable = true;
     parc.fullscreen = true;
-    parc.messages = &[REFRESH];
-    if cfg!(feature = "voix") {
+    if VOICE {
         parc.permissions = &[Permission::Microphone];
         parc.listens = true;
-        parc.messages = &[REFRESH, PHRASE, AGAIN, LISTEN];
+        parc.messages = &[PHRASE, AGAIN, LISTEN];
     }
     parc.empty = Empty {
         phrase: "Le mur des produits n’est pas ouvert.",
@@ -135,21 +123,9 @@ struct Served {
     demonstration: Option<String>,
     /// La page montre le bouton du micro.
     voix: bool,
-    /// Les produits se relisent dans Grist : la page montre « Actualiser ».
-    lecture: Option<Reading>,
 }
 
-/// Où en est la lecture de Grist.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-struct Reading {
-    /// Quand les produits affichés ont été lus, en millisecondes depuis 1970.
-    /// Rien si ce ne sont pas ceux de Grist.
-    quand: Option<u64>,
-    /// Lignes de la table non reprises.
-    ignorees: usize,
-    /// Pourquoi la dernière lecture a échoué.
-    erreur: Option<String>,
-}
+const VOICE: bool = cfg!(feature = "voix");
 
 /// Un texte affichable : ni vide s'il est obligatoire, ni trop long, sans
 /// caractère de contrôle ni chevron. La page ne l'écrit que comme du texte ;
@@ -196,8 +172,8 @@ fn check(park: &Park) -> Result<(), String> {
     Ok(())
 }
 
-/// Un fichier de configuration du poste, borné ; `None` s'il n'y en a pas.
-fn load(path: &Path) -> Result<Option<Vec<u8>>, String> {
+/// Les produits du poste ; `None` s'il n'y a pas de fichier. Lu borné.
+fn read(path: &Path) -> Result<Option<Park>, String> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -208,73 +184,25 @@ fn load(path: &Path) -> Result<Option<Vec<u8>>, String> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(format!("fichier de plus de {} Ko", MAX_BYTES / 1024));
     }
-    Ok(Some(bytes))
+    parse(&bytes).map(Some)
 }
 
-/// Les produits du poste ; `None` s'il n'y en a pas.
-fn read(path: &Path) -> Result<Option<Park>, String> {
-    load(path)?.map(|bytes| parse(&bytes)).transpose()
-}
-
-const VOICE: bool = cfg!(feature = "voix");
-
-/// Ce que la page affiche : les produits du poste, sinon le jeu inventé.
+/// Ce que la page affiche : tous les produits du poste, sinon tout le jeu inventé.
 fn served(read: Result<Option<Park>, String>) -> Served {
-    let demo = || parse(DEMO.as_bytes()).expect("jeu de démonstration valide (essai)");
-    match read {
-        Ok(Some(park)) => Served { park, demonstration: None, voix: VOICE, lecture: None },
-        Ok(None) => Served {
-            park: demo(),
-            demonstration: Some(format!("aucun fichier {DATA} sur ce poste")),
-            voix: VOICE,
-            lecture: None,
-        },
-        Err(why) => Served {
-            park: demo(),
-            demonstration: Some(format!("le fichier {DATA} de ce poste est refusé ({why})")),
-            voix: VOICE,
-            lecture: None,
-        },
-    }
-}
-
-/// Les produits de ce poste. S'il lit Grist : les derniers lus, avec leur date ;
-/// à défaut, ceux du fichier. `failed` : pourquoi la lecture vient d'échouer.
-fn current(dir: &Path, failed: Option<String>) -> Served {
-    let settings = grist::Settings::read(dir);
-    let kept = settings.as_ref().ok().and_then(|settings| grist::kept(dir, settings.as_ref()?));
-    let erreur = match &settings {
-        Ok(None) => return served(read(&dir.join(DATA))),
-        Ok(Some(_)) => failed,
-        Err(why) => Some(format!("la configuration de ce poste est refusée ({why})")),
+    let why = match read {
+        Ok(Some(park)) => return Served { park, demonstration: None, voix: VOICE },
+        Ok(None) => format!("aucun fichier {DATA} sur ce poste"),
+        Err(why) => format!("le fichier {DATA} de ce poste est refusé ({why})"),
     };
-    let mut reading = Reading { erreur, ..Reading::default() };
-    let mut shown = match kept {
-        Some(kept) => {
-            (reading.quand, reading.ignorees) = (Some(kept.quand), kept.ignorees);
-            served(Ok(Some(kept.parc)))
-        }
-        None => served(read(&dir.join(DATA))),
-    };
-    shown.lecture = Some(reading);
-    shown
-}
-
-/// Relit Grist, s'il est configuré, et rend ce que la page doit montrer ensuite.
-async fn refreshed(dir: &Path, vault: &'static dyn grist::Vault) -> Served {
-    let failed = match grist::Settings::read(dir) {
-        Ok(Some(settings)) => grist::refresh(dir, &settings, vault).await.err(),
-        _ => None,
-    };
-    current(dir, failed.map(|why| why.to_string()))
+    let park = parse(DEMO.as_bytes()).expect("jeu de démonstration valide (essai)");
+    Served { park, demonstration: Some(why), voix: VOICE }
 }
 
 // ----------------------------------------------------- ce que fait l'onglet
 
 struct Parc;
 
-/// Les produits que la page montre, dans l'ordre du fichier : elle les désigne
-/// par leur rang.
+/// Les produits que la page montre, dans l'ordre du fichier : elle les désigne par leur rang.
 #[cfg(feature = "voix")]
 static SHOWN: std::sync::Mutex<Vec<Product>> = std::sync::Mutex::new(Vec::new());
 
@@ -282,36 +210,9 @@ pub fn behaviour() -> Arc<dyn Behaviour> {
     Arc::new(Parc)
 }
 
-/// Une lecture à la fois.
-static READING: AtomicBool = AtomicBool::new(false);
-
-fn dir(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path().app_config_dir().map_err(|_| "dossier de configuration introuvable".to_owned())
-}
-
-/// Relit les produits à la demande de la page, et les lui donne.
-fn refresh(app: &AppHandle) {
-    let Ok(dir) = dir(app) else { return };
-    if READING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let served = refreshed(&dir, &grist::Keychain).await;
-        READING.store(false, Ordering::SeqCst);
-        let Ok(detail) = serde_json::to_string(&served) else { return };
-        #[cfg(feature = "voix")]
-        SHOWN.lock().unwrap().clone_from(&served.park.produits);
-        coque::eval(
-            &app,
-            PARC.key,
-            format!("window.dispatchEvent(new CustomEvent('alpaga-parc', {{ detail: {detail} }}))"),
-        );
-    });
-}
-
 fn open(app: &AppHandle) -> Result<(), String> {
-    let served = current(&dir(app)?, None);
+    let dir = app.path().app_config_dir().map_err(|_| "dossier de configuration introuvable")?;
+    let served = served(read(&dir.join(DATA)));
     match &served.demonstration {
         None => tracing::info!("parc : {} produits lus", served.park.produits.len()),
         Some(why) => tracing::warn!("parc : données de démonstration, {why}"),
@@ -339,34 +240,18 @@ fn open(app: &AppHandle) -> Result<(), String> {
 }
 
 impl Behaviour for Parc {
-    /// Relire les produits ; avec la voix, une phrase, une seconde lecture,
-    /// l'état de l'écoute. La coque n'en laisse passer aucun autre.
+    /// Sans la voix, sa déclaration n'annonce aucun genre : la coque n'en laisse passer aucun.
+    #[cfg(not(feature = "voix"))]
+    fn message(&self, _app: &AppHandle, _message: Message) {}
+
+    #[cfg(feature = "voix")]
     fn message(&self, app: &AppHandle, message: Message) {
         match message.genre {
-            REFRESH => refresh(app),
-            #[cfg(feature = "voix")]
             PHRASE => voix::phrase(app, message.rang, &message.contenu),
-            #[cfg(feature = "voix")]
             AGAIN => voix::again(message.rang, &message.contenu, &SHOWN.lock().unwrap()),
-            #[cfg(feature = "voix")]
             LISTEN => voix::listen(app, &message.contenu),
             _ => {}
         }
-    }
-
-    /// La clé de Grist, si ce poste le lit. Bloquant : le trousseau.
-    fn secret(&self, app: &AppHandle) -> Option<Secret> {
-        let settings = grist::Settings::read(&dir(app).ok()?).ok()??;
-        Some(Secret {
-            libelle: "Clé d’accès à Grist",
-            pour: settings.host(),
-            etat: grist::state(&settings, &grist::Keychain),
-        })
-    }
-
-    fn keep_secret(&self, app: &AppHandle, typed: &str) -> Result<(), String> {
-        let settings = grist::Settings::read(&dir(app)?)?.ok_or("Grist n’est pas configuré sur ce poste.")?;
-        grist::keep(&settings, &grist::Keychain, typed)
     }
 
     #[cfg(feature = "voix")]
@@ -432,38 +317,25 @@ mod tests {
         serde_json::to_vec(&value).unwrap()
     }
 
-    /// À l'ouverture, les produits gardés ; puis ceux que la lecture rend. Sans
-    /// configuration Grist, rien ne change et rien ne part.
-    #[tokio::test]
-    async fn les_produits_viennent_de_grist_s_il_est_configure() {
-        let (dir, vault) = (grist::tests::folder("parc"), grist::tests::vault());
-        std::fs::write(dir.join(DATA), file(|_| {})).unwrap();
-        assert_eq!(refreshed(&dir, vault).await.lecture, None);
-        // Une configuration refusée se dit, et ne prive pas du fichier.
-        std::fs::write(dir.join("grist.json"), b"{}").unwrap();
-        let shown = refreshed(&dir, vault).await;
-        assert!(shown.lecture.unwrap().erreur.unwrap().starts_with("la configuration de ce poste est refusée"));
-        assert_eq!((shown.park.titre.as_str(), shown.demonstration), ("Mur d'essai", None));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     /// La déclaration est complète, et n'a droit qu'à ses fichiers.
     #[test]
     fn le_parc_n_a_droit_qu_a_ses_fichiers() {
         let parc = PARC;
         assert_eq!(parc.faults(), Vec::<String>::new());
         // La voix, si elle est compilée, ouvre le micro et trois genres ; rien d'autre.
-        let voice = cfg!(feature = "voix");
-        assert_eq!(parc.permissions, if voice { &[Permission::Microphone][..] } else { &[] });
-        assert_eq!((parc.messages.len(), parc.listens), if voice { (4, true) } else { (1, false) });
+        assert_eq!(parc.permissions, if VOICE { &[Permission::Microphone][..] } else { &[] });
+        assert_eq!(
+            (parc.messages.len(), parc.listens, parc.own_code),
+            if VOICE { (3, true, true) } else { (0, false, true) }
+        );
         assert_eq!((parc.network, parc.profile, parc.folder), (Network::None, None, None));
         assert!(!parc.page.wasm && !parc.page.inline_styles && !parc.page.local_data);
         assert!(parc.reserved && parc.opens_alone && parc.pinnable && parc.single && parc.fullscreen);
         let rules = rules();
         for asked in [Asked::Microphone, Asked::Camera, Asked::Other] {
-            assert_eq!(rules.permission(asked), voice && asked == Asked::Microphone, "{asked:?}");
+            assert_eq!(rules.permission(asked), VOICE && asked == Asked::Microphone, "{asked:?}");
         }
-        let policy = rules.csp("abc");
+        let policy = rules.csp(Some("abc"));
         assert!(policy.contains("connect-src 'self';") && policy.contains("style-src 'self';"), "{policy}");
         assert!(!policy.contains("unsafe") && !policy.contains("http") && !policy.contains("blob:"), "{policy}");
         assert!(!rules.navigation("https://exemple.org/") && !rules.navigation("alpaga-studio://localhost/"));
@@ -499,7 +371,7 @@ mod tests {
     }
 
     /// Toutes les commandes du moteur, présentées à son canal : zéro acceptée.
-    /// Il n'accepte d'ailleurs aucun message, sauf rendre le focus.
+    /// Il ne laisse d'ailleurs passer que ceux de la coque : le focus et le plein écran.
     #[test]
     fn aucune_commande_du_moteur_ne_passe_par_le_canal_du_parc() {
         let commands = commandes::commands(include_str!("lib.rs"));
@@ -516,7 +388,7 @@ mod tests {
                 json!([name]),
                 json!(name),
             ] {
-                assert_eq!(rules.message("alpaga-parc://localhost/index.html", &body.to_string()), None, "{body}");
+                assert_eq!(rules.message(&format!("{}/index.html", PARC.origin()), &body.to_string()), None, "{body}");
             }
         }
     }
@@ -557,6 +429,37 @@ mod tests {
         let refused = served(parse(b"pas du json").map(Some));
         assert_eq!(refused.park, demo);
         assert!(refused.demonstration.unwrap().contains("refusé (contenu inattendu, ligne 1, colonne "));
+    }
+
+    /// Jamais de mélange : tout le fichier du poste, sans rien d'inventé ; ou, dès qu'un seul
+    /// produit est refusé, tout le jeu inventé, sans rien du poste. La raison ne dit ni le
+    /// dossier ni ce que le fichier portait.
+    #[test]
+    fn les_produits_du_poste_et_le_jeu_invente_ne_se_melangent_pas() {
+        let dir = std::env::temp_dir().join(format!("alpaga-parc-melange-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(DATA);
+        let show = |bytes: Vec<u8>| {
+            std::fs::write(&path, bytes).unwrap();
+            serde_json::to_value(served(read(&path))).unwrap()
+        };
+        let demo = serde_json::to_value(served(Ok(None))).unwrap();
+        // Bon : ses deux produits, et eux seuls, sans bandeau.
+        let own = show(file(|value| value["produits"][0]["nom"] = json!("Produit du poste")));
+        assert_eq!(own["produits"].as_array().unwrap().len(), 2);
+        assert_eq!((&own["produits"][0]["nom"], &own["demonstration"]), (&json!("Produit du poste"), &Value::Null));
+        // Un produit sur deux est mauvais : rien du bon ne reste.
+        let refused = show(file(|value| {
+            value["produits"][0]["nom"] = json!("Produit du poste");
+            value["produits"][1]["phase"] = json!(99);
+        }));
+        for field in ["titre", "entete", "source", "date", "produits"] {
+            assert_eq!(refused[field], demo[field], "{field}");
+        }
+        assert_eq!(refused["demonstration"], "le fichier parc.json de ce poste est refusé (produit n° 2 non valide)");
+        let sent = refused.to_string();
+        assert!(!sent.contains("Produit du poste") && !sent.contains(dir.to_str().unwrap()), "{sent}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Ce qui est refusé, sans que l'erreur répète ce que le fichier portait.

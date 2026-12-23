@@ -3,6 +3,7 @@ package fr.gouv.social.alpaga
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,7 @@ import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -52,6 +54,26 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     // Photos prises avant ce lancement : la page n'en a plus rien à faire (#383).
     deletePhotos { true }
+    // Activité recréée (page plantée) : son intention est déjà passée.
+    if (savedInstanceState == null) receiveShare(intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    receiveShare(intent)
+  }
+
+  /**
+   * Partage venu d'une autre app (#962) : `IncomingShares` en garde une copie, et la page,
+   * prévenue par `alpaga-partage`, demande où le mettre. Rien ne part d'ici. Rouvrir Alpaga
+   * depuis les apps récentes redonne la même intention : elle ne compte pas deux fois.
+   */
+  private fun receiveShare(intent: Intent?) {
+    if (intent == null || !IncomingShares.isShare(intent)) return
+    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+    IncomingShares.receive(this, intent) {
+      runOnUiThread { page?.evaluateJavascript("dispatchEvent(new Event('alpaga-partage'))", null) }
+    }
   }
 
   /**
@@ -93,6 +115,16 @@ class MainActivity : TauriActivity() {
   }
 
   /**
+   * Taille de police changée pendant qu'Alpaga tourne (#1003, `fontScale` dans le
+   * manifeste) : la page la relit, sans que l'activité soit recréée ni la page rechargée.
+   */
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    bridge.scale = newConfig.fontScale
+    page?.evaluateJavascript("dispatchEvent(new Event('alpaga-police'))", null)
+  }
+
+  /**
    * La page s'affiche sous les barres du système (bord à bord). La WebView ne
    * donne pas leurs hauteurs à `env(safe-area-inset-*)` et ne rétrécit pas
    * quand le clavier s'ouvre : l'activité s'en charge.
@@ -106,7 +138,15 @@ class MainActivity : TauriActivity() {
       }
     })
     page = webView
+    bridge.scale = resources.configuration.fontScale
     webView.addJavascriptInterface(bridge, "AlpagaAndroid")
+    // Taille de police du téléphone (#1003) : la WebView la suit d'elle-même par `textZoom`,
+    // mais grossit alors tout, y compris les initiales et les onglets dessinés dans une case
+    // fixe. La page s'en charge (`textsize.ts`), comme sur iPhone : elle lit l'échelle par
+    // `PageBridge.fontScale` et la pose par `text-size-adjust`, que la WebView n'applique
+    // que dans ce mode de disposition.
+    webView.settings.textZoom = 100
+    webView.settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
     val density = resources.displayMetrics.density
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, windowInsets ->
       val bars = windowInsets.getInsets(
@@ -166,6 +206,12 @@ class MainActivity : TauriActivity() {
   inner class PageBridge {
     @Volatile var json = "{\"top\":0,\"right\":0,\"bottom\":0,\"left\":0,\"ime\":false}"
 
+    @Volatile var scale = 1f
+
+    /** Échelle de police choisie dans les réglages du téléphone : 1 par défaut, 2 au plus grand. */
+    @JavascriptInterface
+    fun fontScale(): Float = scale
+
     /** Marges des barres du système et clavier, en pixels CSS. */
     @JavascriptInterface
     fun insets(): String = json
@@ -214,6 +260,23 @@ class MainActivity : TauriActivity() {
       runOnUiThread { startActivity(Intent.createChooser(send, null)) }
       return true
     }
+
+    /** Partage reçu d'une autre app (#962), décrit en JSON ; vide : aucun n'attend. */
+    @JavascriptInterface
+    fun pendingShare(): String = IncomingShares.pending(this@MainActivity)
+
+    /** Un morceau d'un de ses fichiers, en base64 ; vide à la fin, `null` s'il manque. */
+    @JavascriptInterface
+    fun readShare(id: String, index: Int, offset: Int): String? =
+      IncomingShares.read(this@MainActivity, id, index, offset)
+
+    /** Le partage est dans une zone de saisie, ou abandonné : sa copie est effacée. */
+    @JavascriptInterface
+    fun dropShare(id: String) = IncomingShares.drop(this@MainActivity, id)
+
+    /** Plus gros fichier que le serveur accepte : au-delà, un partage n'est pas copié. */
+    @JavascriptInterface
+    fun setShareLimit(bytes: Double) = IncomingShares.setLimit(this@MainActivity, bytes.toLong())
 
     /** Android 10 et plus : Téléchargements s'écrit sans autorisation. */
     @JavascriptInterface

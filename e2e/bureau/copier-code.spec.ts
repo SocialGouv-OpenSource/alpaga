@@ -2,7 +2,7 @@
 // accessible, avec la langue quand elle est dite, se montre au focus comme au survol, copie
 // le code tel quel et le confirme.
 import type { Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { expect, guetter, ouvrirDemo, test } from "../outils";
 
 const CODE = 'fn main() {\n    println!("Bonjour");\n}';
 
@@ -27,9 +27,10 @@ test("« Copier le code » copie le bloc tel quel et le confirme (#893)", async 
   await expect(outils).toHaveCSS("opacity", "0");
   await copier.focus();
   await expect(outils).toHaveCSS("opacity", "1");
+  const confirme = await guetter(copier);
   await page.keyboard.press("Enter");
   await expect(page.locator(".toast")).toHaveText("Code copié.");
-  await expect(copier).toContainText("Copié");
+  await expect.poll(confirme).toContainEqual(expect.stringContaining("Copié"));
   // Le nom du bouton ne change pas : c'est l'annonce qui dit que la copie est faite.
   await expect(copier).toHaveAccessibleName("Copier le code rust");
   await expect(copier).toBeFocused();

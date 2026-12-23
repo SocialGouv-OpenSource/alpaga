@@ -12,6 +12,17 @@
 //! `app_menu.rs` donne son menu « Fenêtre » à [`attach`] ; la coque y pose ses
 //! entrées, les retire et les allume selon le réglage et les onglets.
 
+use super::{registre::Registered, reglage::Settings};
+
+/// Ce que le menu porte : rien, tant qu'aucune intégration du registre n'est
+/// allumée ; sinon les entrées fixes, et les clés de celles qui s'ouvrent seules.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn wanted(settings: &Settings, registry: &[Registered]) -> Option<Vec<&'static str>> {
+    settings.require_any(registry).ok()?;
+    let openers = registry.iter().map(|(integration, _)| *integration).filter(|integration| integration.opens_alone);
+    Some(openers.map(|integration| integration.key).filter(|key| settings.enabled(key)).collect())
+}
+
 #[cfg(target_os = "macos")]
 mod native {
     use std::sync::Mutex;
@@ -95,9 +106,7 @@ mod native {
         let settings = reglage::current(app);
         let mut guard = ENTRIES.lock().unwrap();
         let Some(entries) = guard.as_mut() else { return };
-        let wanted: Option<Vec<&'static str>> = settings
-            .any()
-            .then(|| entries.openers.iter().map(|(key, _)| *key).filter(|key| settings.enabled(key)).collect());
+        let wanted = super::wanted(&settings, &registre::all());
         if wanted != entries.shown {
             if let Some(shown) = entries.shown.take() {
                 for item in entries.items(&shown) {
@@ -125,3 +134,24 @@ mod native {
 #[cfg(target_os = "macos")]
 pub use native::attach;
 pub use native::sync;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coque::{essais, registre};
+
+    /// Sans intégration allumée, le menu est celui du chat, même si un fichier de réglages
+    /// nomme une intégration que l'app ne connaît pas, ou en nomme une sans l'allumer.
+    #[test]
+    fn le_menu_ne_change_qu_avec_une_integration_allumee() {
+        let named = Settings::read(br#"{"tableau":true,"notes":true}"#);
+        assert_eq!(wanted(&Settings::default(), &registre::all()), None);
+        assert_eq!(wanted(&named, &registre::all()), None);
+        let mut off = Settings::default();
+        registre::all().iter().for_each(|(integration, _)| off.set(integration.key, false));
+        assert_eq!(wanted(&off, &registre::all()), None);
+        assert_eq!(wanted(&Settings::default(), &essais::registry()), None);
+        assert_eq!(wanted(&Settings::read(br#"{"notes":true}"#), &essais::registry()), Some(vec![]));
+        assert_eq!(wanted(&named, &essais::registry()), Some(vec!["tableau"]));
+    }
+}

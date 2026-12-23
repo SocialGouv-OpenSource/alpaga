@@ -17,9 +17,11 @@ import {
   stripBidiControls,
   stripReplyFallback,
 } from "../lib/format";
+import { focusIsLost } from "../lib/focus";
 import { RichBody, type MessageLink } from "../lib/markdown";
 import { onMessageListKey, useMessageList } from "../lib/messagelist";
 import {
+  channelById,
   askDelete,
   askReminder,
   askForward,
@@ -542,12 +544,13 @@ interface ItemProps {
 export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpenThread }: ItemProps) {
   // Réponses non lues dans le fil de ce message (accusés de lecture du fil).
   const threadUnread = useStore(
-    (s) => !threadRoot && !!m.eventId && !!s.channels.find((c) => c.id === roomId)?.unreadThreads.includes(m.eventId),
+    (s) => !threadRoot && !!m.eventId && !!channelById(s, roomId)?.unreadThreads.includes(m.eventId),
   );
   const saved = useStore((s) => s.saved.some((x) => x.key === savedKey(m)));
   const pinned = useStore((s) => !!m.eventId && !!s.pins[roomId]?.items.some((p) => p.eventId === m.eventId));
   const canPin = useStore((s) => !!s.pins[roomId]?.canPin) && !!m.eventId && PINNABLE.has(m.kind);
-  const canAct = !!m.eventId && m.kind !== "redacted";
+  const redacted = m.kind === "redacted";
+  const canAct = !!m.eventId && !redacted;
   const editingThis = useStore((s) => !!m.eventId && s.editing[tlKey(roomId, threadRoot)]?.eventId === m.eventId);
   const menu = useMenu();
   // Fiche de l’auteur (#503, #531) : son nom et son avatar l’ouvrent.
@@ -558,6 +561,17 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   // ligne du texte.
   const compact = useStore((s) => s.compact);
   const nameColors = useStore((s) => s.nameColors);
+  // Téléphone (#995) : supprimé, le message perd « Plus d’actions ». Si ce bouton avait le
+  // focus, il passe au message : le lecteur d’écran garde sa place et lit « Message supprimé ».
+  const row = useRef<HTMLDivElement>(null);
+  const wasRedacted = useRef(redacted);
+  useLayoutEffect(() => {
+    if (IS_MOBILE && redacted && !wasRedacted.current && row.current && focusIsLost()) {
+      row.current.tabIndex = -1;
+      row.current.focus({ preventScroll: true });
+    }
+    wasRedacted.current = redacted;
+  }, [redacted]);
   const classes = [
     "msg",
     compact && "compact",
@@ -608,13 +622,16 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   // d'écran y annonce l'auteur, l'heure et le texte.
   const id = useId();
   const keyboard = !IS_MOBILE;
+  // Message regroupé : ni nom ni heure au-dessus de lui, « (modifié) » suit alors son texte (#975).
+  const editedBelow = grouped && m.edited;
   const label = grouped
-    ? `${id}-who ${id}-when ${id}-text`
+    ? `${id}-who ${id}-when ${editedBelow ? `${id}-edited ` : ""}${id}-text`
     : compact
       ? `${id}-meta ${id}-when ${id}-text`
       : `${id}-meta ${id}-text`;
   return (
     <div
+      ref={row}
       className={classes}
       data-id={m.id}
       data-event-id={m.eventId ?? undefined}
@@ -686,16 +703,23 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             />
           </div>
         ) : (
-          <div id={`${id}-text`}>
-            {m.replyTo && <ReplyQuote reply={m.replyTo} roomId={roomId} threadRoot={threadRoot} />}
-            {FOLDABLE.has(m.kind) ? (
-              <Foldable id={id}>
+          <>
+            <div id={`${id}-text`}>
+              {m.replyTo && <ReplyQuote reply={m.replyTo} roomId={roomId} threadRoot={threadRoot} />}
+              {FOLDABLE.has(m.kind) ? (
+                <Foldable id={id}>
+                  <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+                </Foldable>
+              ) : (
                 <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
-              </Foldable>
-            ) : (
-              <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+              )}
+            </div>
+            {editedBelow && (
+              <div id={`${id}-edited`}>
+                <EditedMark roomId={roomId} m={m} />
+              </div>
             )}
-          </div>
+          </>
         )}
         {/* Pendant l’envoi, la couleur atténuée (.pending) suffit : une ligne qui
             apparaît puis disparaît fait bouger le message (#765). Les lecteurs
@@ -711,7 +735,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         )}
       </div>
       {author.card}
-      {IS_MOBILE && (
+      {IS_MOBILE && !redacted && (
         // Les actions du message sans appui long (#197) : pour le clavier, et pour
         // VoiceOver et TalkBack, qui l'annoncent après le texte. Invisible au doigt.
         <button

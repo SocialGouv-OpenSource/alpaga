@@ -3,7 +3,7 @@
 // celui du moteur (`onglets.ts`) : la barre essayée est la vraie.
 //
 // Le scénario se choisit dans l'adresse : `?onglets=studio` (ou `?onglets` seul), `epingle`,
-// `seances`, `cinq`, `douze`, `attention`, `alerte`, `parc`, `deux`. Aucun nom réel : tout est inventé.
+// `seances`, `cinq`, `douze`, `attention`, `alerte`, `tableau`, `deux`. Aucun nom réel : tout est inventé.
 
 import {
   CHAT,
@@ -20,7 +20,7 @@ import {
   ongletDuRang,
 } from "./onglets";
 
-export const SCENARIOS = ["studio", "epingle", "seances", "cinq", "douze", "attention", "alerte", "parc", "deux"] as const;
+export const SCENARIOS = ["studio", "epingle", "seances", "cinq", "douze", "attention", "alerte", "tableau", "echec", "deux"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 /** Le scénario que l'adresse demande ; « studio » pour `?onglets` seul ou un nom inconnu. */
@@ -63,11 +63,11 @@ export function studioVide(vide: EtatOnglet["vide"] = SANS_SEANCE): EtatOnglet {
   return { ...STUDIO_EN_COURS, etat: "vide", detail: null, epingle: true, fermeture: null, apresFermeture: null, vide };
 }
 
-/** L'onglet du PARC, tel qu'il arrive quand on coche sa case : vide, prêt à ouvrir. */
-export const PARC_VIDE: EtatOnglet = {
-  id: "parc",
-  integration: "parc",
-  titre: "Le PARC",
+/** L'onglet d'une intégration qui s'ouvre seule, tel qu'il arrive quand on coche sa case : vide, prêt à ouvrir. */
+export const TABLEAU_VIDE: EtatOnglet = {
+  id: "tableau",
+  integration: "tableau",
+  titre: "Tableau",
   icone: "grille",
   etat: "vide",
   detail: null,
@@ -78,9 +78,9 @@ export const PARC_VIDE: EtatOnglet = {
   fermeture: null,
   apresFermeture: null,
   alerte: null,
-  vide: { phrase: "Le mur des produits n’est pas ouvert.", actions: [{ id: "ouvrir", libelle: "Ouvrir le PARC" }] },
+  vide: { phrase: "Le tableau n’est pas ouvert.", actions: [{ id: "ouvrir", libelle: "Ouvrir le tableau" }] },
 };
-export const PARC_OUVERT: EtatOnglet = { ...PARC_VIDE, etat: "actif", vide: null };
+export const TABLEAU_OUVERT: EtatOnglet = { ...TABLEAU_VIDE, etat: "actif", vide: null };
 
 /** Un onglet d'une seconde intégration, inventée elle aussi : un bloc-notes. */
 export function notes(rang: number, titre: string, plus: Partial<EtatOnglet> = {}): EtatOnglet {
@@ -141,10 +141,12 @@ export function depart(scenario: Scenario): EtatCoque {
       );
     case "douze":
       return avec([STUDIO_EN_COURS, ...TITRES.slice(0, 10).map((titre, rang) => notes(rang + 1, titre))], "notes-4");
-    case "parc":
-      return avec([PARC_VIDE], CHAT);
+    case "tableau":
+      return avec([TABLEAU_VIDE], CHAT);
+    case "echec":
+      return avec([{ ...TABLEAU_VIDE, echec: "L’onglet ne s’est pas ouvert\u00a0: il demande une version plus récente." }], "tableau");
     case "deux":
-      return avec([STUDIO_EN_COURS, PARC_OUVERT], "parc");
+      return avec([STUDIO_EN_COURS, TABLEAU_OUVERT], "tableau");
   }
 }
 
@@ -184,6 +186,15 @@ export function creerSimulation(scenario: Scenario): Simulation {
     liste.add(recevoir);
     return () => void liste.delete(recevoir);
   };
+  // Ce que le scénario fait arriver tout seul, une fois.
+  let arrive = scenario !== "attention" && scenario !== "alerte";
+  const arriver = () => {
+    arrive = true;
+    if (scenario === "attention") return simulation.demander();
+    const alerte = "une piste muette";
+    const detail = "en cours, micro ouvert, une piste muette";
+    dire({ ...etat, onglets: etat.onglets.map((o) => (o.id === "studio" ? { ...o, alerte, detail } : o)) });
+  };
   const simulation: Simulation = {
     etat: () => etat,
     suivre: (recevoir) => abonner(suivis, recevoir),
@@ -202,7 +213,7 @@ export function creerSimulation(scenario: Scenario): Simulation {
         });
       }
       if (action === "ouvrir") {
-        const ouvert = apresOuverture(etat, PARC_OUVERT);
+        const ouvert = apresOuverture(etat, TABLEAU_OUVERT);
         if (ouvert) dire(ouvert);
       }
       if (action.startsWith("ouvrir:") || action.startsWith("entrer:")) {
@@ -222,18 +233,16 @@ export function creerSimulation(scenario: Scenario): Simulation {
       if (onglet) simulation.activer(onglet.id);
     },
     demander: () => attentifs.forEach((recevoir) => recevoir()),
-    attention: (recevoir) => abonner(attentifs, recevoir),
+    attention(recevoir) {
+      const stop = abonner(attentifs, recevoir);
+      // La barre écoute les demandes du chat dès que son premier état, un onglet devant, est
+      // affiché : c'est le signal attendu. À une heure fixe, l'événement pouvait arriver avant
+      // elle, et ne plus rien changer à ses yeux.
+      if (!arrive) window.setTimeout(() => !arrive && attentifs.has(recevoir) && arriver());
+      return stop;
+    },
     rendre: (bout) => retours.forEach((recevoir) => recevoir(bout)),
     retour: (recevoir) => abonner(retours, recevoir),
   };
-  // Ce que le scénario fait arriver tout seul, une fois la barre montée.
-  if (scenario === "attention") window.setTimeout(() => simulation.demander(), 400);
-  if (scenario === "alerte") {
-    window.setTimeout(() => {
-      const alerte = "une piste muette";
-      const detail = "en cours, micro ouvert, une piste muette";
-      dire({ ...etat, onglets: etat.onglets.map((o) => (o.id === "studio" ? { ...o, alerte, detail } : o)) });
-    }, 400);
-  }
   return simulation;
 }

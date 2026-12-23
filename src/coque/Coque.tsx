@@ -37,6 +37,7 @@ import {
   annonceFermeture,
   barreVisible,
   detailSansAlerte,
+  geste,
   nomDeLOnglet,
   nomDuChat,
   nomEpingler,
@@ -48,9 +49,11 @@ import {
 } from "./onglets";
 import "./coque.css";
 
-/** Monte la barre d'onglets à côté du chat, hors de sa racine. Mac seulement, pour l'instant. */
+const WINDOWS = isTauri() && !IS_MOBILE && /Win/.test(navigator.platform);
+
+/** Monte la barre d'onglets à côté du chat, hors de sa racine. Sur Mac et sous Windows. */
 export function monterCoque() {
-  const app = isTauri() && !IS_MOBILE && /Mac/.test(navigator.platform);
+  const app = WINDOWS || (isTauri() && !IS_MOBILE && /Mac/.test(navigator.platform));
   if (!app && !SIMULEE) return;
   const hote = document.createElement("div");
   hote.id = "coque";
@@ -274,6 +277,23 @@ function Coque() {
       const arrets = [...(barre.current?.querySelectorAll<HTMLElement>('[tabindex="0"]') ?? [])];
       (bout === "debut" ? arrets[arrets.length - 1] : arrets[0])?.focus();
     });
+  }, []);
+
+  // Sous Windows, il n'y a pas de barre de menus pour porter les touches des onglets.
+  useEffect(() => {
+    if (!WINDOWS) return;
+    const touche = (e: globalThis.KeyboardEvent) => {
+      const voulu = geste(e, avant.current);
+      if (!voulu) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (voulu === "rien") return;
+      if ("activer" in voulu) moteur.activer(voulu.activer);
+      // Une touche tenue ne ferme pas un onglet après l'autre.
+      else if (!e.repeat) moteur.fermer(voulu.fermer);
+    };
+    window.addEventListener("keydown", touche, true);
+    return () => window.removeEventListener("keydown", touche, true);
   }, []);
 
   // Simulation : les touches que le menu de l'app porte dans l'app.
@@ -582,7 +602,7 @@ function Vide({ onglet, relire }: { onglet: EtatOnglet; relire: () => void }) {
           <>
             {/* Toujours en place, pour que le lecteur d’écran annonce l’erreur. */}
             <p className="coque-vide-suite" role="alert">
-              {erreur}
+              {erreur ?? onglet.echec}
             </p>
             {/* Les actions proposées ont toutes le même poids. */}
             {proposees.length > 0 && (

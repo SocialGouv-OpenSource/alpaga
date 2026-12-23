@@ -10,10 +10,6 @@ use tauri::http::{Response, StatusCode, header};
 
 use super::regles::Rules;
 
-fn plain(status: StatusCode) -> Response<Vec<u8>> {
-    Response::builder().status(status).body(Vec::new()).expect("réponse vide valide")
-}
-
 fn mime(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or_default() {
         "html" => "text/html; charset=utf-8",
@@ -47,52 +43,55 @@ fn inside(path: &str) -> Option<&str> {
     (!odd && plain && !relative.starts_with('/') && !relative.ends_with('/')).then_some(relative)
 }
 
-/// Répond à une demande de la page. `nonce` : l'aléa du moment, pour la
-/// politique de contenu de `index.html`.
+/// Répond à une demande de la page. `nonce` : l'aléa du moment, pour les
+/// scripts écrits dans `index.html`.
+///
+/// La politique de contenu part avec **chaque** réponse, 404 compris. Une vue
+/// peut ouvrir comme page tout ce que ce protocole sert : une autre page, un
+/// SVG, `/Index.html` sur un disque qui ignore la casse. Et un fil de travail
+/// suit la politique de son propre script.
 pub fn serve(rules: &Rules, path: &str, nonce: Result<String, getrandom::Error>) -> Response<Vec<u8>> {
-    let Some(relative) = inside(path) else { return plain(StatusCode::NOT_FOUND) };
-    let respond = |body: Vec<u8>| {
+    let respond = |status: StatusCode, kind: &str, nonce: Option<&str>, body: Vec<u8>| {
         Response::builder()
-            .header(header::CONTENT_TYPE, mime(relative))
+            .status(status)
+            .header(header::CONTENT_TYPE, kind)
+            .header(header::CONTENT_SECURITY_POLICY, rules.csp(nonce))
+            .header("permissions-policy", rules.features())
             .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, rules.integration.origin())
             .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
             .header(header::CACHE_CONTROL, "no-store")
             .body(body)
             .expect("réponse valide")
     };
-    if let Some(file) = rules.generated.iter().find(|file| file.path == relative) {
-        return respond(file.body.clone());
-    }
-    let bytes = match rules.integration.embedded.iter().find(|file| file.path == relative) {
-        Some(file) => file.body.to_vec(),
-        // Le dossier déclaré ; pas les cartes de sources, qui ne servent pas à la page.
-        None => {
-            let read = rules.root.as_deref().filter(|_| !relative.ends_with(".map"));
-            let Some(Ok(bytes)) = read.map(|root| std::fs::read(root.join(relative))) else {
-                return plain(StatusCode::NOT_FOUND);
-            };
-            bytes
-        }
-    };
+    let refuse = |status| respond(status, "text/plain; charset=utf-8", None, Vec::new());
+    let Some(relative) = inside(path) else { return refuse(StatusCode::NOT_FOUND) };
+    let Some(bytes) = read(rules, relative) else { return refuse(StatusCode::NOT_FOUND) };
     if relative != "index.html" {
-        return respond(bytes);
+        return respond(StatusCode::OK, mime(relative), None, bytes);
     }
     let nonce = match nonce {
         Ok(nonce) => nonce,
         Err(error) => {
             tracing::error!("coque : pas d'aléa pour la page : {error}");
-            return plain(StatusCode::INTERNAL_SERVER_ERROR);
+            return refuse(StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
     // Les scripts écrits dans la page portent le nonce de sa politique.
     let html = String::from_utf8_lossy(&bytes).replace("<script>", &format!("<script nonce=\"{nonce}\">"));
-    Response::builder()
-        .header(header::CONTENT_TYPE, mime(relative))
-        .header(header::CONTENT_SECURITY_POLICY, rules.csp(&nonce))
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(header::CACHE_CONTROL, "no-store")
-        .body(html.into_bytes())
-        .expect("réponse valide")
+    respond(StatusCode::OK, mime(relative), Some(&nonce), html.into_bytes())
+}
+
+/// Le contenu d'un fichier : écrit par le moteur, embarqué, ou lu dans le
+/// dossier déclaré. Pas les cartes de sources, qui ne servent pas à la page.
+fn read(rules: &Rules, relative: &str) -> Option<Vec<u8>> {
+    if let Some(file) = rules.generated.iter().find(|file| file.path == relative) {
+        return Some(file.body.clone());
+    }
+    if let Some(file) = rules.integration.embedded.iter().find(|file| file.path == relative) {
+        return Some(file.body.to_vec());
+    }
+    let root = rules.root.as_deref().filter(|_| !relative.ends_with(".map"))?;
+    std::fs::read(root.join(relative)).ok()
 }
 
 pub fn nonce() -> Result<String, getrandom::Error> {
@@ -110,6 +109,7 @@ mod tests {
 
     const SERVED: Integration = {
         let mut integration = Integration::new("essai", "alpaga-essai");
+        integration.own_code = true;
         integration.title = "Essai";
         integration.empty.phrase = "Rien d'ouvert.";
         integration.setting.title = "Essai";
@@ -152,6 +152,9 @@ mod tests {
             let policy = header_of(&response, header::CONTENT_SECURITY_POLICY);
             assert!(policy.contains("script-src 'self' 'nonce-0123456789abcdef0123456789abcdef';"));
             assert!(policy.contains("connect-src 'self';"));
+            assert_eq!(policy.contains("sandbox allow-scripts allow-same-origin"), cfg!(windows));
+            let features = header_of(&response, header::HeaderName::from_static("permissions-policy"));
+            assert!(features.starts_with("microphone=(), camera=(), "));
             let html = String::from_utf8(response.body().clone()).unwrap();
             assert!(html.contains("<script nonce=\"0123456789abcdef0123456789abcdef\">window.global"));
             assert!(html.contains("<script type=\"module\" src=\"./assets/a.js\">"));
@@ -163,6 +166,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Chaque réponse porte les deux politiques, puisque la page peut naviguer
+    /// vers tout ce qui est servi. Le nonce, lui, ne sort qu'avec `index.html`.
+    #[test]
+    fn toute_reponse_porte_les_deux_politiques() {
+        let (dir, rules) = folder("politiques");
+        let root = dir.join("servi");
+        std::fs::write(root.join("autre.html"), "<script>1</script>").unwrap();
+        std::fs::write(root.join("dessin.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
+        let bare = |path: &str| {
+            let response = get(&rules, path);
+            assert_eq!(header_of(&response, header::CONTENT_SECURITY_POLICY), rules.csp(None), "{path}");
+            assert_eq!(header_of(&response, header::HeaderName::from_static("permissions-policy")), rules.features());
+            assert!(!String::from_utf8_lossy(response.body()).contains("nonce"), "{path}");
+            response.status()
+        };
+        for path in ["/autre.html", "/dessin.svg", "/assets/a.js", "/config.json"] {
+            assert_eq!(bare(path), StatusCode::OK, "{path}");
+        }
+        for path in ["/absent.js", "/../secret.txt", "/assets/a.js.map", ""] {
+            assert_eq!(bare(path), StatusCode::NOT_FOUND, "{path}");
+        }
+        // Trouvée ou non, selon que le disque ignore la casse.
+        for path in ["/Index.html", "/INDEX.HTML", "/index.HTML"] {
+            bare(path);
+        }
+        // Sans aléa, pas de page, mais toujours la politique.
+        let failed = serve(&rules, "/", Err(getrandom::Error::UNSUPPORTED));
+        assert_eq!(header_of(&failed, header::CONTENT_SECURITY_POLICY), rules.csp(None));
+        assert!(rules.csp(None).contains("script-src 'self';") && !rules.csp(None).contains("nonce"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Une page écrite par le moteur passe par la même porte que celle du dossier.
+    #[test]
+    fn une_page_ecrite_par_le_moteur_porte_sa_politique() {
+        const WRITTEN: Integration = {
+            let mut integration = SERVED;
+            integration.folder = None;
+            integration.generated = &["index.html"];
+            integration
+        };
+        let file = Generated { path: "index.html", body: b"<script>1</script>".to_vec() };
+        let rules = Rules::new(&WRITTEN, Vec::new(), None, vec![file]).unwrap();
+        let response = get(&rules, "/");
+        let nonce = "0123456789abcdef0123456789abcdef";
+        assert_eq!(header_of(&response, header::CONTENT_SECURITY_POLICY), rules.csp(Some(nonce)));
+        assert_eq!(response.body(), format!("<script nonce=\"{nonce}\">1</script>").as_bytes());
+    }
+
     /// Le protocole propre ne sert que le dossier déclaré.
     #[test]
     fn rien_hors_du_dossier_declare() {
@@ -170,7 +222,7 @@ mod tests {
         let script = get(&rules, "/assets/a.js");
         assert_eq!(script.status(), StatusCode::OK);
         assert_eq!(header_of(&script, header::CONTENT_TYPE), "text/javascript; charset=utf-8");
-        assert_eq!(header_of(&script, header::ACCESS_CONTROL_ALLOW_ORIGIN), "alpaga-essai://localhost");
+        assert_eq!(header_of(&script, header::ACCESS_CONTROL_ALLOW_ORIGIN), SERVED.origin());
         let secret = dir.join("secret.txt");
         let absolute = secret.to_str().unwrap().to_owned();
         for path in [
@@ -203,7 +255,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Un fichier écrit par le moteur est servi tel quel, avant le dossier.
+    /// Un fichier écrit par le moteur est servi avant le dossier.
     #[test]
     fn les_fichiers_ecrits_par_le_moteur() {
         let (dir, rules) = folder("ecrits");
@@ -219,6 +271,7 @@ mod tests {
     fn sans_dossier_rien_n_est_servi() {
         const BARE: Integration = {
             let mut integration = Integration::new("nue", "alpaga-nue");
+            integration.own_code = true;
             integration.title = "Nue";
             integration.empty.phrase = "Rien.";
             integration.setting.title = "Nue";

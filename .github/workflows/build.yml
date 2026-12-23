@@ -19,8 +19,8 @@
 #   Règle de l'équipe (#367) : un build d'essai seulement pour une PR qui change le job
 #   concerné. Pour macos, ios et toutes : le matin, avant 14 h UTC. L'après-midi, GitHub
 #   manque de Mac arm64 ; seul l'assemblage du Mac (« macos ») tourne sur un Mac Intel (#775).
-# - le lundi et le jeudi matin, sur main : seulement le moteur du Mac (#690) et le build Windows
-#   (#903), pour réchauffer le cache de Rust que les versions relisent. Un tag ne relit que les
+# - le lundi et le jeudi matin, sur main : seulement le build Windows (#903), pour réchauffer le
+#   cache de Rust que les versions relisent. Un tag ne relit que les
 #   caches de main, et un cache enregistré par un tag ne sert à aucun autre : seul main en
 #   enregistre (les caches du dépôt sont limités à 10 Go, et ceux d'un tag en prenaient 2,5).
 # Ni les PR ni les envois sur main ne lancent ce workflow.
@@ -38,9 +38,9 @@ on:
         type: choice
         options: [windows, macos, linux, android, ios, toutes, essai-publication]
         default: windows
-  # Réchauffe le cache de Rust du Mac sur main (#690) : un tag ne relit que les caches de main.
-  # Deux fois par semaine, le matin (avant 14 h UTC, règle des Mac) ; un cache non relu pendant 7
-  # jours est supprimé par GitHub. Seul le job « macos-binaire » tourne alors.
+  # Réchauffe le cache de Rust de Windows sur main (#903) : un tag ne relit que les caches de main.
+  # Deux fois par semaine ; un cache non relu pendant 7 jours est supprimé par GitHub. Rien pour le
+  # Mac : une version ne passe plus par les Mac arm64 de GitHub (#1200).
   schedule:
     - cron: "17 4 * * 1,4"
 
@@ -73,7 +73,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          # Pas sur un tag, ici et plus bas : un tag n'est relu par personne d'autre, et son
+          # package-lock.json (numéro de version) ne retrouve jamais le cache de main.
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -100,7 +102,7 @@ jobs:
 
       # Fichiers de mise à jour signés (#598) : sur un tag, avec la clé de l'environnement
       # « versions ». Hors tag, ou sans la clé, le build n'en produit pas, sans échouer ; sur un
-      # tag, un avertissement le dit, et la version part sans latest.json.
+      # tag, un avertissement le dit, et la version n'est pas publiée (#908).
       - name: Préparer les fichiers de mise à jour
         id: maj
         shell: bash
@@ -147,20 +149,21 @@ jobs:
   # la variable MAC_LOCAL l'heure et ses machines libres. S'il l'a fait il y a moins de 5 min :
   # les deux binaires y vont s'il a une machine libre, l'un après l'autre s'il n'en a qu'une
   # (la 0.4.16 a attendu en vain deux Mac arm64 de GitHub pour chacun), ou après le job de la file
-  # qui l'occupe ; sinon, GitHub.
+  # qui l'occupe. Sinon, une version se replie sur les Mac Intel de GitHub : une heure environ, mais
+  # ils viennent. Le 23/12, GitHub a abandonné deux jobs après 17 min sans Mac arm64 (#1200).
   # Si GitHub ou le Mac fait défaut après ce choix, le refaire, sans reconstruire Windows ni Linux :
   # annuler le lancement s'il tourne encore, puis relancer ce job, qui entraîne ceux du Mac et la
   # publication (`gh run rerun --job <id de ce job>`). « --failed » garderait l'ancien choix.
-  # Seulement sur un tag, et à la demande sur main (sa garde les admet). Pas la nuit : le
-  # lancement du lundi et du jeudi garde au chaud le cache de GitHub, qui sert quand le Mac est
-  # absent. La signature et la notarisation (« macos ») restent chez GitHub.
+  # Seulement sur un tag, et à la demande sur main (sa garde les admet). Un build d'essai d'une
+  # branche garde les Mac arm64 de GitHub : les Mac Intel sont 5 pour toute l'organisation. La
+  # signature et la notarisation (« macos ») restent chez GitHub.
   choix-mac:
     name: Mac de l'utilisateur ou de GitHub
     runs-on: ubuntu-latest
     permissions: {}
     timeout-minutes: 2
     outputs:
-      libres: ${{ steps.choix.outputs.libres }}
+      machine: ${{ steps.choix.outputs.machine }}
     steps:
       - name: Choisir
         id: choix
@@ -197,38 +200,42 @@ jobs:
           else
             pourquoi="${libres} machine(s) libre(s), signal il y a ${age} s"
           fi
+          machine='["self-hosted","alpaga-mac"]'
           case "$libres" in
-            0) lieu="tout chez GitHub" ;;
+            0)
+              case "$REF" in
+                refs/tags/v*)
+                  machine='"macos-26-intel"'; niveau=warning
+                  lieu="REPLI, les deux binaires Mac sur des Mac Intel de GitHub, une heure environ" ;;
+                *)
+                  machine='"macos-latest"'
+                  lieu="les deux binaires Mac sur des Mac Apple Silicon de GitHub" ;;
+              esac ;;
             1) lieu="les deux binaires Mac sur le Mac de l'utilisateur, l'un après l'autre" ;;
             *) lieu="les deux binaires Mac sur le Mac de l'utilisateur, en même temps" ;;
           esac
           echo "::$niveau title=Choix du Mac::$lieu : $pourquoi"
           echo "**Choix du Mac : $lieu.** $pourquoi (MAC_LOCAL « ${MAC_LOCAL:-absent} »)." >> "$GITHUB_STEP_SUMMARY"
-          echo "libres=$libres" >> "$GITHUB_OUTPUT"
+          echo "machine=$machine" >> "$GITHUB_OUTPUT"
 
   # Le moteur du Mac, une architecture par job, en parallèle (#690) : le build universel en série
   # prenait 46 à 50 minutes (25 min pour aarch64, 21 pour x86_64, dont 7 de dépendances chacun et
-  # un lien LTO d'une quinzaine de minutes). « macos » assemble ensuite les deux binaires. Le cache
-  # de Rust n'est enregistré que par main (le lancement du lundi et du jeudi, ou à la demande) :
-  # un tag ne relit que celui de main, et ne laisse plus 1 Go de cache par version.
-  # Sur un Mac arm64, malgré leur manque l'après-midi (#775) : mesuré le 21/12, un Mac Intel met
-  # 47 min à froid pour x86_64, dont 27 min pour le seul lien LTO, contre 17 min en tout sur arm64
-  # avec le cache. Ce serait plus de 10 min de plus à chaque version.
+  # un lien LTO d'une quinzaine de minutes). « macos » assemble ensuite les deux binaires. Pas de
+  # cache de Rust chez GitHub : il ne servirait qu'au repli, pour 2 des 10 Go du dépôt.
+  # Sur un Mac Intel de GitHub, à froid (23/12) : 49 min pour aarch64, 55 pour x86_64.
   macos-binaire:
     name: macos-binaire (${{ matrix.cible }})
     needs: choix-mac
-    if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' || github.event_name == 'schedule') }}
+    if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes') }}
     strategy:
       fail-fast: true
       matrix:
         cible: [aarch64-apple-darwin, x86_64-apple-darwin]
-    # Le Mac de l'utilisateur dès une machine libre (« choix-mac »).
-    runs-on: >-
-      ${{ fromJSON(needs.choix-mac.outputs.libres || '0') >= 1
-      && fromJSON('["self-hosted","alpaga-mac"]') || 'macos-latest' }}
+    # La machine de « choix-mac » ; s'il a échoué, un Mac Intel de GitHub.
+    runs-on: ${{ fromJSON(needs.choix-mac.outputs.machine || '"macos-26-intel"') }}
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 90
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -237,22 +244,15 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: stable
           targets: ${{ matrix.cible }}
 
-      # Chez GitHub, le cache de Rust de main. Sur le Mac de l'utilisateur, un dossier de
-      # compilation qui reste d'un job à l'autre, par cible.
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: runner.environment == 'github-hosted'
-        with:
-          workspaces: src-tauri -> target
-          key: ${{ matrix.cible }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
+      # Sur le Mac de l'utilisateur, un dossier de compilation qui reste d'un job à l'autre, par
+      # cible.
       - name: Dossier de compilation
         env:
           CIBLE: ${{ matrix.cible }}
@@ -303,7 +303,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -345,7 +345,7 @@ jobs:
       # Apple Silicon dit l'app téléchargée « endommagée », sans bouton « Ouvrir quand même ».
       # Fichiers de mise à jour signés (#598) : sur un tag, avec la clé de l'environnement
       # « versions ». Hors tag, ou sans la clé, le build n'en produit pas, sans échouer ; sur un
-      # tag, un avertissement le dit, et la version part sans latest.json.
+      # tag, un avertissement le dit, et la version n'est pas publiée (#908).
       - name: Préparer les fichiers de mise à jour
         id: maj
         env:
@@ -481,7 +481,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -510,7 +510,7 @@ jobs:
 
       # Fichiers de mise à jour signés (#598) : sur un tag, avec la clé de l'environnement
       # « versions ». Hors tag, ou sans la clé, le build n'en produit pas, sans échouer ; sur un
-      # tag, un avertissement le dit, et la version part sans latest.json.
+      # tag, un avertissement le dit, et la version n'est pas publiée (#908).
       - name: Préparer les fichiers de mise à jour
         id: maj
         env:
@@ -543,8 +543,8 @@ jobs:
   # Essai de démarrage sous xvfb (#525, #501) : l'app démarre, « Se connecter » demande d'ouvrir un
   # navigateur (faux xdg-open), puis le retour de la connexion arrive : xdg-mime désigne Alpaga et
   # le vrai xdg-open envoie le lien à l'app ouverte. L'AppImage sous Ubuntu 22.04 et 24.04, et le
-  # .deb installé par apt sous 24.04. Informatif pour l'instant : il ne bloque pas la publication
-  # tant qu'on ne sait pas s'il est stable.
+  # .deb installé par apt sous 24.04. Un échec empêche la publication : 39 réussites sur 39, de la
+  # 0.4.11 à la 0.4.23.
   demarrage-linux:
     name: Démarrage Linux (${{ matrix.forme }}, ${{ matrix.systeme }})
     if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'linux' || inputs.plateforme == 'toutes' }}
@@ -579,8 +579,7 @@ jobs:
         if: matrix.forme == 'deb'
         # Sans desktop-file-utils : c'est le .deb qui doit l'amener (Depends, #754).
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick dbus-x11 xdg-utils
+          outils/apt-installer.sh xvfb xdotool imagemagick dbus-x11 xdg-utils
           sudo apt-get purge -y desktop-file-utils || true
           ! dpkg -s desktop-file-utils >/dev/null 2>&1
 
@@ -622,7 +621,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -666,23 +665,31 @@ jobs:
 
       - run: npm ci
 
+      # Les paquets de Gradle, écrits sur main seulement (cache-gradle.yml) : sans eux, Maven
+      # Central refuse parfois les téléchargements des runners de GitHub (#1162).
+      - name: Clé du cache de Gradle
+        id: gradle
+        run: echo "cle=$(outils/cle-gradle.sh)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle.outputs.cle }}
+          restore-keys: gradle-
+
       # Avec ALPAGA_ANDROID_KEYSTORE et son mot de passe, Gradle signe l'APK
       # (src-tauri/gen/android/app/build.gradle.kts) ; sans eux, l'APK n'est pas signé.
       - name: Construire l'APK
         env:
+          # Une seule architecture : Gradle ne recompile pas le moteur que Tauri vient de compiler
+          # (#1148, src-tauri/gen/android/app/build.gradle.kts).
+          ALPAGA_RUST_DEJA_COMPILE: "1"
           ALPAGA_ANDROID_KEYSTORE_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
         run: |
-          # Maven Central refuse parfois les téléchargements de Gradle depuis les runners de
-          # GitHub (« 429 Too Many Requests ») : deux nouveaux essais, une minute plus tard. Les
-          # dépendances du moteur, déjà compilées, ne le sont pas une seconde fois.
-          set -o pipefail
-          journal="$RUNNER_TEMP/build-android.log"
-          for essai in 1 2 3; do
-            if npm run tauri android build -- --apk --target aarch64 $DEBOGAGE 2>&1 | tee "$journal"; then break; fi
-            if [ "$essai" -eq 3 ] || ! grep -q 'status code 429' "$journal"; then exit 1; fi
-            echo "::warning::Maven Central a refusé des téléchargements (429) : essai $((essai + 1)) sur 3 dans une minute."
-            sleep 60
-          done
+          # Un refus de téléchargement est réessayé, un vrai échec jamais.
+          outils/construire-apk.sh $DEBOGAGE
           sortie=src-tauri/gen/android/app/build/outputs/apk/universal/$PROFIL
           apks=("$sortie"/*.apk)
           if [ "${#apks[@]}" -ne 1 ] || [ ! -f "${apks[0]}" ]; then
@@ -770,7 +777,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -921,15 +928,65 @@ jobs:
           path: resultat
           retention-days: 7
 
-  # Sur un tag v*, une fois les builds Windows, Mac et Linux réussis, et leurs essais de démarrage
-  # (#816, #817) : version en brouillon de ce
+  # La nouvelle version par-dessus la précédente, qui tourne (#909) : Alpaga doit revenir dans la
+  # nouvelle version, avec les données de l'agent. Une installation neuve ne montre pas ces
+  # défauts (#713, #756). Sur un tag seulement ; un échec empêche aussi la publication.
+  mise-a-jour-windows:
+    name: Mise à jour de Windows
+    needs: windows
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' }}
+    permissions:
+      contents: read # la copie du dépôt et les versions publiées
+    uses: ./.github/workflows/essai-mise-a-jour.yml
+    with:
+      plateforme: windows
+      candidate: ${{ github.ref_name }}
+      artefact-windows: alpaga-windows
+
+  mise-a-jour-mac:
+    name: Mise à jour du Mac
+    needs: macos
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.macos.result == 'success' }}
+    permissions:
+      contents: read # la copie du dépôt et les versions publiées
+    uses: ./.github/workflows/essai-mise-a-jour.yml
+    with:
+      plateforme: mac
+      candidate: ${{ github.ref_name }}
+      artefact-mac: alpaga-macos
+
+  mise-a-jour-linux:
+    name: Mise à jour de l'AppImage
+    needs: linux
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.linux.result == 'success' }}
+    permissions:
+      contents: read # la copie du dépôt et les versions publiées
+    uses: ./.github/workflows/essai-mise-a-jour.yml
+    with:
+      plateforme: linux
+      candidate: ${{ github.ref_name }}
+      artefact-linux: alpaga-linux
+
+  # Le moteur contre un vrai Synapse (#1088) : chiffrement dans les deux sens, reprise après une
+  # coupure, et cette version qui rouvre le profil laissé par la précédente (#910). Il tourne
+  # pendant les builds, sans les attendre. Un échec empêche aussi la publication.
+  # L'image de Synapse vient de Docker Hub : s'il est en panne, attendre, puis « Re-run failed jobs ».
+  bout-en-bout:
+    name: Bout en bout
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication' }}
+    permissions:
+      contents: read # la copie du dépôt
+    uses: ./.github/workflows/bout-en-bout.yml
+
+  # Sur un tag v*, une fois les builds Windows, Mac et Linux réussis, leurs essais de démarrage
+  # (#816, #817, #525) et de mise à jour (#909), et le bout en bout (#1088) : version en brouillon de ce
   # dépôt, invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job
   # échoue, « Re-run failed jobs » ne relance que lui.
   # Windows, Mac et Linux sont indispensables. L'APK n'est joint que si le job « android » a
   # réussi : signé, puis vérifié. Sinon, la version part sans lui, avec un avertissement.
   publication:
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.essai-mac.result == 'success' && needs.essai-windows.result == 'success' }}
-    needs: [windows, macos, linux, android, essai-mac, essai-windows]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.essai-mac.result == 'success' && needs.essai-windows.result == 'success' && needs.demarrage-linux.result == 'success' && needs.mise-a-jour-windows.result == 'success' && needs.mise-a-jour-mac.result == 'success' && needs.mise-a-jour-linux.result == 'success' && needs.bout-en-bout.result == 'success' }}
+    needs: [windows, macos, linux, android, essai-mac, essai-windows, demarrage-linux, mise-a-jour-windows, mise-a-jour-mac, mise-a-jour-linux, bout-en-bout]
     runs-on: ubuntu-latest
     # Écrire dans les versions du dépôt : créer la pré-version et y déposer les installateurs. Les
     # artefacts de cette exécution se téléchargent sans ce droit.
@@ -975,36 +1032,38 @@ jobs:
             echo "::warning::Version sans APK : le job android n'a pas réussi ($ANDROID). Sur un tag, il lui faut les secrets ANDROID_KEYSTORE et ANDROID_KEYSTORE_PASSWORD (README, « Publier une version »). Un APK non signé n'est jamais publié."
           fi
           # alpaga-tui (#760) n'est pas joint ici : tui-version.yml l'ajoute ensuite.
-          # Mises à jour signées (#598). Une version n'est jamais bloquée par elles : sans aucune
-          # signature (la clé manquait au build, qui l'a dit par un avertissement), ou s'il manque
-          # un des fichiers attendus, ou si latest.json ne s'assemble pas, la version part sans
-          # latest.json et sans ces fichiers, avec un avertissement.
+          # Mises à jour signées (#598). Toutes les apps installées lisent le latest.json de la
+          # version marquée « Latest » : sans lui, ou avec une adresse fausse, plus aucune ne se met à
+          # jour, sans rien dire. Une version sans latest.json juste n'est donc pas publiée (#908).
           if [ -z "$(find artefacts -type f -name '*.sig')" ]; then
-            echo "::warning::Version sans latest.json : aucun fichier de mise à jour signé dans les artefacts (TAURI_SIGNING_PRIVATE_KEY manquait au build)."
-          else
-            manque=
-            for motif in '*.app.tar.gz' '*.app.tar.gz.sig' '*.msi.sig' '*-setup.exe.sig' '*.AppImage.sig'; do
-              n=$(find artefacts -type f -name "$motif" | wc -l)
-              if [ "$n" -ne 1 ]; then manque="$manque $motif($n)"; fi
-            done
-            if [ -n "$manque" ]; then
-              echo "::warning::Version sans latest.json : il faut un seul fichier pour chacun de ces motifs :$manque."
-            else
-              mkdir maj
-              cp "$(find artefacts -type f -name '*.app.tar.gz')" maj/Alpaga-macOS.app.tar.gz
-              cp "$(find artefacts -type f -name '*.app.tar.gz')" maj/Alpaga-macOS.app.tar.gz
-              cp "$(find artefacts -type f -name '*.app.tar.gz.sig')" maj/Alpaga-macOS.app.tar.gz.sig
-              cp "$(find artefacts -type f -name '*.msi.sig')" maj/Alpaga-Windows-x64.msi.sig
-              cp "$(find artefacts -type f -name '*-setup.exe.sig')" maj/Alpaga-Windows-x64-setup.exe.sig
-              cp "$(find artefacts -type f -name '*.AppImage.sig')" maj/Alpaga-Linux-x64.AppImage.sig
-              if outils/assembler-latest-json.sh "$GITHUB_REF_NAME" "https://github.com/$DEPOT/releases/download/$GITHUB_REF_NAME" maj > maj/latest.json && jq . maj/latest.json; then
-                mv maj/* publication/
-              else
-                echo "::warning::Version sans latest.json : il ne s'est pas assemblé."
-              fi
-            fi
+            echo "::error::Aucun fichier de mise à jour signé dans les artefacts (TAURI_SIGNING_PRIVATE_KEY manquait au build) : la version n'est pas publiée."
+            exit 1
           fi
+          copier '*.app.tar.gz' Alpaga-macOS.app.tar.gz
+          copier '*.app.tar.gz.sig' Alpaga-macOS.app.tar.gz.sig
+          copier '*.msi.sig' Alpaga-Windows-x64.msi.sig
+          copier '*-setup.exe.sig' Alpaga-Windows-x64-setup.exe.sig
+          copier '*.AppImage.sig' Alpaga-Linux-x64.AppImage.sig
+          adresse="https://github.com/$DEPOT/releases/download/$GITHUB_REF_NAME"
+          outils/assembler-latest-json.sh "$GITHUB_REF_NAME" "$adresse" publication > latest.json
+          mv latest.json publication/
+          jq . publication/latest.json
+          outils/verifier-latest-json.sh "$GITHUB_REF_NAME" "$adresse" publication
           ls -l publication
+
+      # Les apps installées n'acceptent que ce qui est signé par la clé dont elles portent la partie
+      # publique (#907). On prend celle de la version marquée « Latest », que celle-ci remplace. Un
+      # échec, une signature absente comprise, empêche la publication.
+      - name: Vérifier les signatures avec la clé publique de la version précédente
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          outils/apt-installer.sh minisign
+          precedente=$(gh release view -R "$DEPOT" --json tagName -q .tagName)
+          echo "Clé publique de $precedente"
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/$DEPOT/contents/src-tauri/tauri.conf.json?ref=$precedente" > "$RUNNER_TEMP/precedente.json"
+          outils/verifier-signatures.sh publication "$RUNNER_TEMP/precedente.json"
 
       - name: Publier la version, stable et marquée « Latest »
         env:

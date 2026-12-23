@@ -6,6 +6,7 @@ import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
 import { errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
+  channelById,
   announce,
   answerUncleaned,
   browseTeam,
@@ -17,6 +18,7 @@ import {
   chooseNotificationSound,
   closeModal,
   confirmDelete,
+  answerTeamInvite,
   confirmReport,
   createChannel,
   createPoll,
@@ -50,6 +52,7 @@ import {
   unreadIn,
   notify,
   notifyLevels,
+  notifyRefusal,
   notifySaved,
   notifyScope,
   notifyTitle,
@@ -71,6 +74,7 @@ import {
   saveNotificationPrefs,
   saveRedList,
   saveRoomSettings,
+  onOtherServer,
   searchPeople,
   stopNotificationSound,
   selectTeam,
@@ -95,11 +99,18 @@ import {
   useStore,
 } from "../lib/store";
 import { copyRich, copyText } from "../lib/clipboard";
-import { isTauri, openExternal } from "../lib/links";
+import { isTauri, openExternal, SITE } from "../lib/links";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
-import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
+import {
+  contrastChoice,
+  setContrastChoice,
+  setThemeChoice,
+  themeChoice,
+  type ContrastChoice,
+  type ThemeChoice,
+} from "../lib/theme";
 import type {
   Account,
   BrowseItem,
@@ -144,7 +155,7 @@ interface OverlayProps {
   alert?: { title: string; text: string };
 }
 
-function Overlay({ children, label, top = 80, alert }: OverlayProps) {
+export function Overlay({ children, label, top = 80, alert }: OverlayProps) {
   const shell = useRef<HTMLDivElement>(null);
   useDialogFocus(shell);
   return (
@@ -308,13 +319,14 @@ export function QuickSwitcher() {
       .slice(0, 5)
       .map((x) => x.t);
   }, [allTeams, query, permalink, scoped]);
+  const other = useStore(onOtherServer);
 
   // Puis les personnes de l’annuaire, comme dans Element ; une conversation
   // déjà listée ne revient pas en double.
   const persons = useMemo((): Person[] => {
     if (permalink?.kind === "user") {
       const { id } = permalink;
-      return rooms.length ? [] : [{ userId: id, name: nameFromId(id), avatar: null, email: null, external: isExternalUser(id) }];
+      return rooms.length ? [] : [{ userId: id, name: nameFromId(id), avatar: null, email: null, external: !other && isExternalUser(id) }];
     }
     const listed = new Set(rooms.filter((c) => c.kind === "dm").map((c) => c.peer));
     return (people.results ?? []).filter((p) => p.userId && !listed.has(p.userId)).slice(0, 8);
@@ -348,7 +360,7 @@ export function QuickSwitcher() {
       ? "Aller à un canal, une personne ou une équipe"
       : "Aller à ou rechercher";
   const roomName = (id: string) => {
-    const c = channels.find((x) => x.id === id);
+    const c = channelById(getState(), id);
     return !c ? "Canal quitté" : isDirect(c) ? "Message privé" : channelName(c);
   };
 
@@ -661,6 +673,7 @@ export function BrowseDialog() {
                 type="search"
                 value={query}
                 autoFocus
+                autoComplete="off"
                 placeholder="Filtrer par nom ou par objet"
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -755,6 +768,7 @@ export function CreateChannelDialog() {
   const [choice, setChoice] = useState<"team" | "invite">("team");
   const access = inTeam ? choice : "invite";
   const [external, setExternal] = useState(false);
+  const other = useStore(onOtherServer);
   const [busy, setBusy] = useState(false);
   const available = canCreateChannels();
   const ready = hasVisibleText(name) && available && allowed && !busy;
@@ -853,16 +867,18 @@ export function CreateChannelDialog() {
               Hors équipe, un canal est toujours sur invitation.
             </p>
           )}
-          <label className="choice" style={{ border: "none", padding: 0 }}>
-            <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />
-            <span>
-              <span className="choice-title">Autoriser les invités externes</span>
-              <span className="choice-desc">
-                Prestataires et partenaires, invités nommément. Les messages restent chiffrés. Ce choix est définitif :
-                Tchap ne permet pas de refermer ensuite le canal aux externes.
+          {!other && (
+            <label className="choice" style={{ border: "none", padding: 0 }}>
+              <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />
+              <span>
+                <span className="choice-title">Autoriser les invités externes</span>
+                <span className="choice-desc">
+                  Prestataires et partenaires, invités nommément. Les messages restent chiffrés. Ce choix est définitif :
+                  Tchap ne permet pas de refermer ensuite le canal aux externes.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+          )}
           <div className="note">
             <IconLock size={14} />
             <span>Chiffré de bout en bout. Les nouveaux membres voient les messages publiés à partir de leur arrivée.</span>
@@ -883,15 +899,23 @@ export function CreateChannelDialog() {
 
 // ---------------------------------------------------------------- inviter
 
+/** Hors Tchap (#1179), pas de recherche par adresse e-mail. */
+const peopleField = (other: boolean) => (other ? "Nom ou identifiant" : "Nom ou adresse e-mail");
+const nobodyFound = (other: boolean) =>
+  other
+    ? "Personne ne correspond. Essayez avec son identifiant (@nom:serveur)."
+    : "Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.";
+
 const personKey = (p: Person) => p.userId ?? `email:${p.email}`;
 
 export function InviteDialog() {
   const roomId = useStore((s) => s.modalRoom ?? s.channelId);
   const isTeam = useStore((s) => s.teams.some((t) => t.id === (s.modalRoom ?? s.channelId)));
   const team = useStore((s) => s.teams.find((t) => t.id === (s.modalRoom ?? s.channelId)));
-  const channel = useStore((s) => s.channels.find((x) => x.id === (s.modalRoom ?? s.channelId)));
+  const channel = useStore((s) => channelById(s, s.modalRoom ?? s.channelId));
   const sub = team ? sentence`Dans l’équipe ${team.name}` : channel ? sentence`Dans ${channelName(channel)}` : "";
   const place = isTeam ? "cette équipe" : "ce canal";
+  const other = useStore(onOtherServer);
   const [info, setInfo] = useState<Members | null>(null);
   const [query, setQuery] = useState("");
   const { results, searching, error } = usePeopleSearch(query);
@@ -940,7 +964,7 @@ export function InviteDialog() {
         <DialogHead title="Inviter des personnes" sub={sub} />
         <div style={{ padding: "0 20px 12px" }}>
           <label htmlFor="invite-q" className="sr-only">
-            Nom ou adresse e-mail
+            {peopleField(other)}
           </label>
           <input
             id="invite-q"
@@ -949,12 +973,13 @@ export function InviteDialog() {
             value={query}
             autoFocus
             autoComplete="off"
-            placeholder="Nom ou adresse e-mail"
+            placeholder={peopleField(other)}
             onChange={(e) => setQuery(e.target.value)}
           />
           <p className="field-hint" style={{ margin: "6px 0 0" }}>
-            Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez une adresse e-mail. Une personne sans
-            compte Tchap reçoit l’invitation par e-mail.
+            {other
+              ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur)."
+              : "Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez une adresse e-mail. Une personne sans compte Tchap reçoit l’invitation par e-mail."}
           </p>
         </div>
         {info && !info.canInvite && (
@@ -1001,7 +1026,7 @@ export function InviteDialog() {
             </p>
           )}
           {results && results.length === 0 && !searching && (
-            <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
+            <p className="empty">{nobodyFound(other)}</p>
           )}
           {!searching &&
             results?.map((p) => {
@@ -1049,7 +1074,9 @@ export function InviteDialog() {
           <span className="grow">
             {info?.externalAllowed
               ? `${isTeam ? "Équipe ouverte" : "Canal ouvert"} aux externes.`
-              : "Les règles d’accès de Tchap s’appliquent."}
+              : other
+                ? ""
+                : "Les règles d’accès de Tchap s’appliquent."}
           </span>
           <button type="button" className="btn btn-secondary" onClick={closeModal}>
             Terminé
@@ -1177,6 +1204,7 @@ const THEMES: { id: ThemeChoice; name: string }[] = [
 /** Apparence : thème clair, sombre ou celui du système, propre à cet appareil. */
 export function AppearanceDialog() {
   const [choice, setChoice] = useState(themeChoice);
+  const [contrast, setContrast] = useState(contrastChoice);
   const emoticons = useStore((s) => s.emoticons);
   const linkPreviews = useStore((s) => s.linkPreviews);
   const sendTyping = useStore((s) => s.sendTyping);
@@ -1188,6 +1216,10 @@ export function AppearanceDialog() {
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
+  };
+  const pickContrast = (next: ContrastChoice) => {
+    setContrast(next);
+    setContrastChoice(next);
   };
   return (
     <Overlay label="Apparence" top={56}>
@@ -1217,6 +1249,27 @@ export function AppearanceDialog() {
             « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
             y compris quand il change au fil de la journée.
           </p>
+          <fieldset className="choice-group">
+            <legend className="label">Contraste</legend>
+            <label className={`choice${contrast === "system" ? " on" : ""}`}>
+              <input type="radio" name="contraste" checked={contrast === "system"} onChange={() => pickContrast("system")} />
+              <span>
+                <span className="choice-title">Système</span>
+                <span className="choice-desc">
+                  Suit le réglage de contraste {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de l’ordinateur"}.
+                </span>
+              </span>
+            </label>
+            <label className={`choice${contrast === "more" ? " on" : ""}`}>
+              <input type="radio" name="contraste" checked={contrast === "more"} onChange={() => pickContrast("more")} />
+              <span>
+                <span className="choice-title">Renforcé</span>
+                <span className="choice-desc">
+                  Textes, traits et bords plus marqués, dans Alpaga seulement, en clair comme en sombre.
+                </span>
+              </span>
+            </label>
+          </fieldset>
           {!IS_MOBILE && (
             <fieldset className="choice-group">
               <legend className="label">Densité des messages</legend>
@@ -1831,9 +1884,6 @@ export function NotificationsDialog() {
 /** Délai avant d’envoyer un niveau choisi aux flèches : on ne règle pas le canal à chaque pas. */
 const NOTIFY_SETTLE_MS = 400;
 
-/** Le refus de Tchap, suivi de ce qu’il advient du choix. */
-const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`;
-
 /**
  * « Notifications de #canal » (#500) : le niveau du canal, expliqué. C’est un réglage du
  * compte, qui vaut sur tous les appareils et dans Tchap web ; la note du bas rappelle ce que
@@ -1841,7 +1891,7 @@ const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix pr
  * choix part aussitôt, comme dans le menu du canal.
  */
 export function ChannelNotificationsDialog() {
-  const channel = useStore((s) => s.channels.find((c) => c.id === (s.modalRoom ?? s.channelId)));
+  const channel = useStore((s) => channelById(s, s.modalRoom ?? s.channelId));
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Niveau choisi aux flèches, pas encore envoyé.
@@ -1874,9 +1924,9 @@ export function ChannelNotificationsDialog() {
     window.clearTimeout(timer.current);
     flush.current = null;
     setWaiting(null);
-    if (mode === (getState().channels.find((c) => c.id === channel.id)?.notify ?? null)) return;
+    if (mode === (channelById(getState(), channel.id)?.notify ?? null)) return;
     void setNotifyMode(channel.id, mode, true).then((refusal) => {
-      if (refusal) setError(kept(refusal));
+      if (refusal) setError(notifyRefusal(refusal));
       else announce(notifySaved(channel, mode));
     });
   };
@@ -1888,7 +1938,7 @@ export function ChannelNotificationsDialog() {
     // Un niveau choisi aux flèches part d’abord : le moteur traite les deux dans l’ordre.
     flush.current?.();
     void setRoomMentionIgnored(channel.id, ignored).then((refusal) => {
-      if (refusal) setError(kept(refusal));
+      if (refusal) setError(notifyRefusal(refusal));
       else announce(roomMentionSaved(channel, ignored));
     });
   };
@@ -2034,6 +2084,7 @@ export function AccountDialog() {
   const mode = useStore((s) => s.mode);
   const [account, setAccount] = useState<Account | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const other = useStore(onOtherServer);
   const [error, setError] = useState<string | null>(null);
   const [photo, setPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -2208,7 +2259,7 @@ export function AccountDialog() {
           {loadError && <p className="row-error" role="alert">{loadError}</p>}
           {!account && !loadError && <p className="field-hint">Chargement…</p>}
 
-          {account && (
+          {account && !other && (
             <section className="account-section">
               <h3>Annuaire</h3>
               <label className={`choice${account.redList ? " on" : ""}${account.redList === null ? " off" : ""}`}>
@@ -2444,6 +2495,7 @@ export function Modals() {
   if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
+  if (modal === "team-invite") return <TeamInviteDialog />;
   if (modal === "ignore-person") return <IgnorePersonDialog />;
   if (modal === "report-message") return <ReportMessageDialog />;
   if (modal === "message-versions") return <MessageVersionsDialog />;
@@ -2673,6 +2725,7 @@ function RemindDialog() {
               id={`${id}-at`}
               className="field"
               type="datetime-local"
+              autoComplete="off"
               value={custom}
               min={localInput(Date.now())}
               onChange={(e) => setCustom(e.target.value)}
@@ -2712,7 +2765,7 @@ function localDay(ts: number): string {
 /** « Aller à une date » : un jour proposé, d’un clic, ou une date choisie. */
 function GoToDateDialog() {
   const roomId = useStore((s) => s.modalRoom);
-  const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
+  const channel = useStore((s) => channelById(s, s.modalRoom));
   const [custom, setCustom] = useState(() => localDay(Date.now()));
   const id = useId();
   if (!roomId) return null;
@@ -2757,6 +2810,7 @@ function GoToDateDialog() {
               id={`${id}-day`}
               className="field"
               type="date"
+              autoComplete="off"
               value={custom}
               max={localDay(Date.now())}
               onChange={(e) => setCustom(e.target.value)}
@@ -2773,7 +2827,6 @@ function GoToDateDialog() {
 
 // ---------------------------------------------------------------- à propos
 
-const SITE = "https://socialgouv-opensource.github.io/alpaga-website/";
 const VERSIONS = "https://github.com/SocialGouv-OpenSource/alpaga/releases";
 
 /** À propos d’Alpaga : la mascotte, la version, le site public. */
@@ -2943,6 +2996,7 @@ function AboutUpdates() {
  * premier message.
  */
 export function NewMessageDialog() {
+  const other = useStore(onOtherServer);
   const channels = useStore((s) => s.channels);
   const [query, setQuery] = useState("");
   const { results, searching, error } = usePeopleSearch(query);
@@ -2961,7 +3015,7 @@ export function NewMessageDialog() {
   return (
     <Overlay label="Nouveau message" top={72}>
       <div className="dialog dialog-wide">
-        <DialogHead title="Nouveau message" sub="Conversation privée avec une personne de l’annuaire Tchap" />
+        <DialogHead title="Nouveau message" sub={other ? "Conversation privée" : "Conversation privée avec une personne de l’annuaire Tchap"} />
         <form
           style={{ padding: "0 20px 12px" }}
           onSubmit={(e) => {
@@ -2970,7 +3024,7 @@ export function NewMessageDialog() {
           }}
         >
           <label htmlFor="message-q" className="sr-only">
-            Nom ou adresse e-mail
+            {peopleField(other)}
           </label>
           <input
             id="message-q"
@@ -2979,12 +3033,13 @@ export function NewMessageDialog() {
             value={query}
             autoFocus
             autoComplete="off"
-            placeholder="Nom ou adresse e-mail"
+            placeholder={peopleField(other)}
             onChange={(e) => setQuery(e.target.value)}
           />
           <p className="field-hint" style={{ margin: "6px 0 0" }}>
-            Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez son adresse e-mail. La conversation est
-            créée à l’envoi du premier message.
+            {other
+              ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur). La conversation est créée à l’envoi du premier message."
+              : "Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez son adresse e-mail. La conversation est créée à l’envoi du premier message."}
           </p>
         </form>
         <div className="browse-list">
@@ -3000,7 +3055,7 @@ export function NewMessageDialog() {
             </p>
           )}
           {typing && results && results.length === 0 && !searching && (
-            <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
+            <p className="empty">{nobodyFound(other)}</p>
           )}
           {!searching &&
             people.map((p) => {
@@ -3048,7 +3103,7 @@ export function SectionNameDialog() {
   const renaming = useStore((s) => s.modal === "rename-section");
   const target = useStore((s) => s.modalRoom);
   const section = useStore((s) => (renaming ? s.sections.find((x) => x.id === s.modalRoom) : undefined));
-  const channel = useStore((s) => (renaming ? undefined : s.channels.find((c) => c.id === s.modalRoom)));
+  const channel = useStore((s) => (renaming ? undefined : channelById(s, s.modalRoom)));
   const [name, setName] = useState(section?.name ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -3367,15 +3422,68 @@ export function ReportMessageDialog() {
 }
 
 /**
+ * Répondre à une invitation à une équipe (#1080). Une équipe ne s’ouvre pas comme un canal : la
+ * réponse se donne ici, et l’équipe acceptée s’ouvre dès qu’elle arrive dans la liste.
+ */
+export function TeamInviteDialog() {
+  const invite = useStore((s) => s.teamInvites.find((t) => t.id === s.modalRoom));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Répondue ailleurs, ou retirée par la personne qui invite : plus rien à demander.
+  useEffect(() => {
+    if (!invite) closeModal();
+  }, [invite]);
+  if (!invite) return null;
+
+  const answer = async (accept: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const failure = await answerTeamInvite(invite.id, accept);
+    setBusy(false);
+    if (failure) setError(failure);
+  };
+  return (
+    <Overlay label="Invitation à une équipe" top={56}>
+      <div className="dialog dialog-confirm">
+        <DialogHead title="Invitation à une équipe" sub={sentence`Équipe ${invite.name}`} />
+        <div className="dialog-body">
+          <p>
+            {invite.inviter
+              ? sentence`${invite.inviter} vous invite à rejoindre cette équipe.`
+              : "Une invitation à rejoindre cette équipe vous attend."}
+          </p>
+          {invite.topic && <p>{isolated(invite.topic)}</p>}
+          <p>Vous pourrez ensuite parcourir ses canaux et choisir ceux que vous rejoignez.</p>
+          {error && (
+            <div className="row-error" role="alert">
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void answer(false)}>
+            Refuser
+          </button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void answer(true)}>
+            Rejoindre l’équipe
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/**
  * Quitter un canal rejoint (#604), après confirmation. Le texte dit comment y revenir :
  * « Parcourir les canaux » pour un canal ouvert à l’équipe, une invitation sinon. Le seul
  * administrateur est prévenu : après lui, personne ne pourra plus changer les réglages.
  */
 export function LeaveChannelDialog() {
-  const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
+  const channel = useStore((s) => channelById(s, s.modalRoom));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // null : vérification en cours. Le bouton attend : l’avertissement qui arrive ne le déplace pas sous le clic.
+  // null : vérification en cours. « Quitter » attend la réponse, « Annuler » non.
   const [alone, setAlone] = useState<boolean | null>(null);
   const id = useId();
   const roomId = channel?.id;
@@ -3439,15 +3547,6 @@ export function LeaveChannelDialog() {
             {direct ? "Vous ne recevrez plus ses messages, et elle sortira de votre liste." : "Vous ne recevrez plus ses messages."}{" "}
             {back}
           </p>
-          {alone && (
-            <div className="note warn">
-              <IconAlert />
-              <span>
-                Vous êtes son seul administrateur : après votre départ, personne ne pourra plus changer ses réglages ni
-                nommer d’administrateur. Avant de partir, donnez ce rôle à un autre membre, dans « Membres du canal ».
-              </span>
-            </div>
-          )}
           {error && (
             <div className="row-error" role="alert">
               {error}
@@ -3461,6 +3560,19 @@ export function LeaveChannelDialog() {
           <button type="button" className="btn btn-danger" disabled={busy || alone === null} onClick={() => void leave()}>
             {busy ? "Départ…" : direct ? "Quitter la conversation" : "Quitter le canal"}
           </button>
+        </div>
+        {/* Sous les boutons, car il arrive après l’ouverture : au-dessus, il les déplaçait sous le clic (#1115).
+            La zone polie, toujours montée, le dit aux lecteurs d’écran. */}
+        <div aria-live="polite">
+          {alone && (
+            <div className="note warn dialog-late-note">
+              <IconAlert />
+              <span>
+                Vous êtes son seul administrateur : après votre départ, personne ne pourra plus changer ses réglages ni
+                nommer d’administrateur. Avant de partir, donnez ce rôle à un autre membre, dans « Membres du canal ».
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </Overlay>
@@ -3531,7 +3643,7 @@ const POLL_MAX = 20;
  */
 function PollCreateDialog() {
   const roomId = useStore((s) => s.modalRoom);
-  const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
+  const channel = useStore((s) => channelById(s, s.modalRoom));
   const [question, setQuestion] = useState("");
   const [answers, setAnswers] = useState(["", ""]);
   const [disclosed, setDisclosed] = useState(true);
@@ -3675,17 +3787,29 @@ function PollCreateDialog() {
 }
 
 /**
- * Transférer un message (#616) : le choix du canal ou de la conversation, comme dans
- * « Aller à… » (flèches, Entrée). Le message repart tel quel, sans mention « Transféré »,
- * comme dans Tchap et Element. Une pièce jointe chiffrée ne va que vers un canal chiffré.
+ * Choix d’un canal ou d’une conversation, par la recherche ou dans la liste, comme dans
+ * « Aller à… » : « Transférer » (#616), et un partage reçu au téléphone (#962).
  */
-function ForwardDialog() {
-  const target = useStore((s) => s.forwarding);
+export function ChannelPicker({
+  label,
+  placeholder,
+  busy,
+  blocked = () => null,
+  onPick,
+}: {
+  label: string;
+  placeholder: string;
+  /** Ce qui se fait pendant l’attente, ou null. */
+  busy: string | null;
+  /** Pourquoi ce canal ne peut pas être choisi, ou null. */
+  blocked?: (c: Channel) => string | null;
+  /** Rend l’erreur à afficher, ou null. */
+  onPick: (c: Channel) => Promise<string | null>;
+}) {
   const channels = useStore((s) => s.channels);
   const teams = useStore((s) => s.teams);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -3700,17 +3824,95 @@ function ForwardDialog() {
   useEffect(() => {
     list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
   }, [index]);
-  if (!target) return null;
-  const blocked = (c: Channel) => target.encryptedFile && !c.encrypted;
   const where = (c: Channel) => (isDirect(c) ? (c.kind === "dm" ? "Message direct" : "Groupe") : (teams.find((t) => c.teamIds.includes(t.id))?.name ?? "Hors équipe"));
 
-  const send = async (c: Channel | undefined) => {
+  const pick = async (c: Channel | undefined) => {
     if (!c || busy || blocked(c)) return;
-    setBusy(true);
     setError(null);
+    setError(await onPick(c));
+  };
+
+  return (
+    <>
+      <div className="switch-input">
+        <IconSearch size={18} />
+        <label htmlFor={`${id}-search`} className="sr-only">
+          {label}
+        </label>
+        <input
+          id={`${id}-search`}
+          value={query}
+          autoFocus
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={placeholder}
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={`${id}-list`}
+          aria-activedescendant={options[index] ? `${id}-${index}` : undefined}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setIndex((i) => Math.min(i + 1, options.length - 1));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setIndex((i) => Math.max(i - 1, 0));
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              void pick(options[index]);
+            }
+          }}
+        />
+      </div>
+      <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list}>
+        {options.length === 0 && <p className="forward-empty">Aucun canal ni conversation ne correspond.</p>}
+        {options.map((c, i) => (
+          <button
+            key={c.id}
+            id={`${id}-${i}`}
+            data-index={i}
+            type="button"
+            role="option"
+            tabIndex={-1}
+            aria-selected={i === index}
+            aria-disabled={blocked(c) !== null || undefined}
+            className="switch-item"
+            onMouseMove={() => setIndex(i)}
+            onClick={() => void pick(c)}
+          >
+            <ChannelIcon channel={c} />
+            <span className="ellipsis grow">{channelName(c)}</span>
+            <span className="switch-team">{blocked(c) ?? where(c)}</span>
+          </button>
+        ))}
+      </div>
+      {(busy || error) && (
+        <div className="switch-foot" role="status">
+          {busy ?? <span className="row-error">{error}</span>}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Transférer un message (#616) : le choix du canal ou de la conversation, comme dans
+ * « Aller à… » (flèches, Entrée). Le message repart tel quel, sans mention « Transféré »,
+ * comme dans Tchap et Element. Une pièce jointe chiffrée ne va que vers un canal chiffré.
+ */
+function ForwardDialog() {
+  const target = useStore((s) => s.forwarding);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+  if (!target) return null;
+  const blocked = (c: Channel) => (target.encryptedFile && !c.encrypted ? "Non chiffré" : null);
+
+  const send = async (c: Channel) => {
+    setBusy(true);
     const failure = await forwardTo(c.id);
     setBusy(false);
-    if (failure) setError(failure);
+    return failure;
   };
 
   return (
@@ -3741,64 +3943,13 @@ function ForwardDialog() {
             </p>
           )}
         </div>
-        <div className="switch-input">
-          <IconSearch size={18} />
-          <label htmlFor={`${id}-search`} className="sr-only">
-            Transférer vers
-          </label>
-          <input
-            id={`${id}-search`}
-            value={query}
-            autoFocus
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="Transférer vers un canal ou une personne…"
-            role="combobox"
-            aria-expanded="true"
-            aria-controls={`${id}-list`}
-            aria-activedescendant={options[index] ? `${id}-${index}` : undefined}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setIndex((i) => Math.min(i + 1, options.length - 1));
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setIndex((i) => Math.max(i - 1, 0));
-              } else if (e.key === "Enter") {
-                e.preventDefault();
-                void send(options[index]);
-              }
-            }}
-          />
-        </div>
-        <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list}>
-          {options.length === 0 && <p className="forward-empty">Aucun canal ni conversation ne correspond.</p>}
-          {options.map((c, i) => (
-            <button
-              key={c.id}
-              id={`${id}-${i}`}
-              data-index={i}
-              type="button"
-              role="option"
-              tabIndex={-1}
-              aria-selected={i === index}
-              aria-disabled={blocked(c) || undefined}
-              className="switch-item"
-              onMouseMove={() => setIndex(i)}
-              onClick={() => void send(c)}
-            >
-              <ChannelIcon channel={c} />
-              <span className="ellipsis grow">{channelName(c)}</span>
-              <span className="switch-team">{blocked(c) ? "Non chiffré" : where(c)}</span>
-            </button>
-          ))}
-        </div>
-        {(busy || error) && (
-          <div className="switch-foot" role="status">
-            {busy ? "Transfert…" : <span className="row-error">{error}</span>}
-          </div>
-        )}
+        <ChannelPicker
+          label="Transférer vers"
+          placeholder="Transférer vers un canal ou une personne…"
+          busy={busy ? "Transfert…" : null}
+          blocked={blocked}
+          onPick={send}
+        />
       </div>
     </Overlay>
   );
@@ -3945,7 +4096,7 @@ export function UncleanedFilesDialog() {
 /** Fenêtre ouverte sur un canal : son identifiant, son titre et s’il s’agit d’une conversation directe. */
 function useModalChannel() {
   const roomId = useStore((s) => s.modalRoom ?? s.channelId);
-  const channel = useStore((s) => s.channels.find((c) => c.id === (s.modalRoom ?? s.channelId)));
+  const channel = useStore((s) => channelById(s, s.modalRoom ?? s.channelId));
   const direct = channel?.kind === "dm" || channel?.kind === "group";
   return { roomId, where: channel ? channelName(channel) : "ce canal", direct };
 }
@@ -3977,7 +4128,7 @@ export function VisioDialog() {
   const mayPin = !loaded || canPin;
   const url = visioUrl(input);
   const room = visio?.suite?.room ?? null;
-  const title = direct ? "Visio de la conversation" : "Visio du canal";
+  const title = direct ? "Réunion Visio de la conversation" : "Réunion Visio du canal";
 
   const finish = (failure: string | null) => {
     setBusy(false);
@@ -4035,7 +4186,7 @@ export function VisioDialog() {
           {!room && (
             <div className="link-card">
               <div className="link-card-text">
-                <div className="link-card-title">Lancer une visio maintenant</div>
+                <div className="link-card-title">Lancer une réunion Visio maintenant</div>
                 <div className="link-card-sub">
                   Alpaga pose dans {where} le lien d’une nouvelle salle Visio. Qui a ce lien peut y entrer.
                 </div>
@@ -4047,19 +4198,19 @@ export function VisioDialog() {
                 disabled={busy}
                 onClick={() => void launch()}
               >
-                Lancer une visio
+                Lancer une réunion Visio
               </button>
             </div>
           )}
           {!mayPin ? (
-            <PinRightsNote where={where} what="une visio" />
+            <PinRightsNote where={where} what="une réunion Visio" />
           ) : room ? (
             <p style={{ margin: 0 }}>Pour changer de salle, collez le lien d’une autre.</p>
           ) : (
             <p style={{ margin: 0 }}>
-              Ou associez une salle à {where} : un bouton « Rejoindre la visio » apparaîtra en haut, pour tous ses
-              membres. Le lien est aussi envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages
-              épinglés.
+              Ou associez une salle à {where} : un bouton « Rejoindre la réunion Visio » apparaîtra en haut, pour
+              tous ses membres. Le lien est aussi envoyé dans la conversation et épinglé : Tchap l’affiche dans ses
+              messages épinglés.
             </p>
           )}
           <div>
@@ -4098,7 +4249,7 @@ export function VisioDialog() {
               Annuler
             </button>
             <button type="submit" className="btn btn-primary" disabled={!url || busy}>
-              {busy ? "Envoi…" : !mayPin ? "Partager le lien" : room ? "Changer de salle" : "Épingler la visio"}
+              {busy ? "Envoi…" : !mayPin ? "Partager le lien" : room ? "Changer de salle" : "Épingler la réunion Visio"}
             </button>
           </div>
         </form>

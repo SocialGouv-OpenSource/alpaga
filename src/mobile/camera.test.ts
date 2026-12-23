@@ -18,13 +18,13 @@ afterEach(() => {
 });
 
 describe("takeCameraPhotos (#383)", () => {
-  it("une photo prise passe en mémoire, puis le dossier des photos est effacé", async () => {
+  it("une photo prise passe en mémoire, sous un nom lisible (#336), puis le dossier des photos est effacé", async () => {
     const clearPhotos = pont();
     const photo = new File([new Uint8Array([1, 2, 3])], PHOTO, { type: "image/jpeg", lastModified: 42 });
     const pdf = new File(["%PDF"], "rapport.pdf", { type: "application/pdf" });
     const [copie, autre] = await takeCameraPhotos([photo, pdf], 100, true);
     expect(copie).not.toBe(photo);
-    expect([copie.name, copie.type, copie.lastModified]).toEqual([PHOTO, "image/jpeg", 42]);
+    expect([copie.name, copie.type, copie.lastModified]).toEqual(["Photo 2026-12-14 22.15.00.jpg", "image/jpeg", 42]);
     expect([...new Uint8Array(await copie.arrayBuffer())]).toEqual([1, 2, 3]);
     expect(autre).toBe(pdf);
     expect(clearPhotos).toHaveBeenCalledOnce();

@@ -11,8 +11,7 @@
   height: var(--onglets);
   display: flex;
   align-items: center;
-  /* Place des boutons de la fenêtre, comme la barre du haut du chat. */
-  padding: 0 12px 0 84px;
+  padding: 0 12px;
   /* Au-dessus du chat, qui est descendu sous elle. */
   z-index: 30;
   background: var(--bg);
@@ -20,6 +19,11 @@
   -webkit-user-select: none;
   user-select: none;
   container-type: inline-size;
+}
+/* Mac : la place des boutons de la fenêtre, comme la barre du haut du chat. Ailleurs, la
+   fenêtre garde sa barre de titre, et les onglets partent du bord. */
+.has-topbar .coque {
+  padding-left: 84px;
 }
 /* Beaucoup d'onglets, fenêtre étroite, texte agrandi : la rangée défile, sans barre de
    défilement. La molette, les deux boutons au bout de la barre, les flèches du clavier et
@@ -31,6 +35,9 @@
   grid-template-columns: repeat(var(--colonnes, 1), max-content);
   grid-template-rows: 30px;
   column-gap: 6px;
+  /* Sa largeur est dite : laissée au conteneur, WebKit ne la recalcule pas toujours quand
+     un onglet change de largeur, et coupe la fin du dernier, avec sa croix. */
+  width: max-content;
   min-width: 0;
   /* La place du contour de focus, que le défilement couperait. */
   padding: 4px;
@@ -378,16 +385,8 @@
   color: #15191e;
 }
 
-/* Le secret qu'attend une intégration, sous sa case dans les réglages. */
-.coque-secret {
-  display: grid;
-  gap: 6px;
-  padding: 0 0 4px 28px;
-}
-.coque-secret .field-hint {
-  margin: 0;
-}
-.coque-secret-gestes {
+/* Le bouton qui rouvre un onglet, sous sa case dans les réglages. */
+.coque-gestes {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;

@@ -1,9 +1,9 @@
-// Liste des mentions au-dessus de la zone de saisie (#22) : les membres du canal
-// qui répondent à ce qui suit « @ », les plus actifs d’abord, puis « @room ».
+// Liste des mentions au-dessus de la zone de saisie (#22) : les membres du canal, et ses
+// invités, qui répondent à ce qui suit « @ », les plus actifs d’abord, puis « @room ».
 
 import { Fragment, useMemo, type ReactNode } from "react";
 import { matchedRanges, matchesPerson, matchesRoom } from "../lib/mentions";
-import { useStore, type TimelineState } from "../lib/store";
+import { isDirect, useStore, type TimelineState } from "../lib/store";
 import { IconAt } from "./icons";
 import { Avatar } from "./ui";
 
@@ -42,25 +42,30 @@ export function useMentionOptions(roomId: string | undefined, query: string | nu
   const me = useStore((s) => (s.session.kind === "ready" ? s.session.userId : ""));
   // Message direct ou de groupe : une conversation, pas un canal.
   const direct = useStore(
-    (s) => active && s.channels.some((c) => c.id === roomId && (c.kind === "dm" || c.kind === "group")),
+    (s) => active && [...s.channels, ...s.replaced].some((c) => c.id === roomId && isDirect(c)),
   );
   const options = useMemo(() => {
     if (!roomId || query === null || !timelines) return [];
     const spoken = lastSpoken(timelines, roomId);
     const people = mentionable
-      ? mentionable.people.map((m) => ({ userId: m.userId, name: m.name, avatar: m.avatar }))
-      : [...spoken].map(([userId, p]) => ({ userId, name: p.name, avatar: p.avatar }));
+      ? mentionable.people.map((m) => ({ userId: m.userId, name: m.name, avatar: m.avatar, invited: m.invited }))
+      : [...spoken].map(([userId, p]) => ({ userId, name: p.name, avatar: p.avatar, invited: false }));
+    // Les plus actifs d’abord, puis, comme dans Element, les membres entrés avant les invités.
     const found: MentionOption[] = people
       .filter((p) => p.userId !== me && matchesPerson(query, p.name, p.userId))
       .sort(
         (a, b) =>
-          (spoken.get(b.userId)?.ts ?? 0) - (spoken.get(a.userId)?.ts ?? 0) || a.name.localeCompare(b.name, "fr"),
+          (spoken.get(b.userId)?.ts ?? 0) - (spoken.get(a.userId)?.ts ?? 0) ||
+          Number(a.invited) - Number(b.invited) ||
+          a.name.localeCompare(b.name, "fr"),
       )
       .slice(0, MAX_PEOPLE)
-      .map((p) => ({ kind: "person", ...p }));
-    // « @room » seulement dans un canal, là où l’on a le droit de prévenir tout le monde.
-    if (mentionable?.canMentionRoom && !direct && mentionable.people.length > 2 && matchesRoom(query))
-      found.push({ kind: "room", count: mentionable.people.length });
+      .map(({ userId, name, avatar }) => ({ kind: "person", userId, name, avatar }));
+    // « @room » seulement dans un canal, là où l’on a le droit de prévenir tout le monde. Il ne
+    // prévient que les membres entrés : un invité ne reçoit rien du canal avant d’y entrer.
+    const joined = mentionable ? mentionable.people.filter((m) => !m.invited).length : 0;
+    if (mentionable?.canMentionRoom && !direct && joined > 2 && matchesRoom(query))
+      found.push({ kind: "room", count: joined });
     return found;
   }, [roomId, query, timelines, mentionable, me, direct]);
   return { options, direct };
