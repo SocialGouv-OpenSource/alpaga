@@ -78,5 +78,7 @@ outils/assembler-latest-json.sh
 outils/verifier-signatures.sh
 outils/verifier-latest-json.sh
 .github/workflows/version.yml
+.github/workflows/essai-mise-a-jour.yml
+outils/essai-mise-a-jour-*
 .github/workflows/tui-version.yml ~ gh release|contents: write
 .github/workflows/build.yml ~ sign|secrets\.|latest\.json|gh release|prerelease|notar
