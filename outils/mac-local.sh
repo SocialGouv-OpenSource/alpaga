@@ -28,7 +28,8 @@
 # 5. toutes les 2 min, depuis votre session (LaunchAgent, avec votre `gh`), écrit dans la
 #    variable MAC_LOCAL du dépôt l'heure et le nombre de machines libres. Les workflows la lisent
 #    (vars.MAC_LOCAL, sans secret) et prennent les Mac de GitHub si elle a plus de 5 min : Mac en
-#    veille, éteint, capot fermé ou occupé.
+#    veille, éteint, capot fermé, sur batterie ou occupé. Pendant un job, sur secteur, il retient
+#    la veille du Mac (caffeinate), et la relâche avec le job.
 # Il ne change aucun réglage de votre Mac : à la fin, il propose ceux qui aident (veille), avec
 # ce que chacun change.
 # retirer : arrête le runner, le désenregistre de GitHub, supprime le LaunchDaemon, la garde et
@@ -92,6 +93,10 @@ ENV
 # Le LaunchDaemon d'un runner, à root, qui porte aussi les variables des hooks. Il lance
 # Runner.Listener en direct : run.sh recopie run-helper.sh dans le dossier du runner à chaque
 # démarrage, et ce dossier est à root. launchd relance le runner s'il s'arrête (KeepAlive).
+# ProcessType Standard, et non Background : « Background » cantonne le job aux cœurs économes, à la
+# priorité 4, et un job ne peut pas en sortir. Mesuré le 23/12 : le binaire x86_64 a pris 1 h 04,
+# contre moins de 30 min chez GitHub, et un même calcul était 6 à 37 fois plus lent. Nice 5 suffit
+# à laisser passer d'abord ce que fait l'utilisateur.
 lancer() {
   local n=$1 ici="$DOSSIER/runner-$1"
   sudo launchctl bootout system "$PLIST.$n.plist" 2>/dev/null || true
@@ -112,7 +117,7 @@ lancer() {
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>ProcessType</key><string>Background</string>
+  <key>ProcessType</key><string>Standard</string>
   <key>Nice</key><integer>5</integer>
   <key>StandardOutPath</key><string>$ici/runner.log</string>
   <key>StandardErrorPath</key><string>$ici/runner.log</string>
@@ -128,7 +133,7 @@ poser_signal() {
   cat > "$SIGNAL_DOSSIER/signal.sh" <<'SIGNAL'
 #!/bin/bash
 # « <heure en secondes> <machines libres> <raison> » dans la variable MAC_LOCAL du dépôt
-# d'Alpaga ; raison : libre, occupé, charge, hors-ligne, pause ou a-relancer. Avec le fichier « pause » à
+# d'Alpaga ; raison : libre, occupé, charge, batterie, hors-ligne, pause ou a-relancer. Avec le fichier « pause » à
 # côté de ce script (outils/mac-local.sh pause), ou sans le script de fin de job au nom que le
 # runner accepte (outils/mac-local.sh relancer), le Mac s'annonce sans machine libre : les
 # workflows prennent les Mac de GitHub, et choix-mac en écrit la raison.
@@ -147,12 +152,21 @@ for d in /tmp/alpaga-lourd/place*; do
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && prises=$((prises + 1))
 done
 places=$((2 - prises - occupes))
+# Pendant un job, et sur secteur seulement, le Mac ne s'endort pas : caffeinate -s ne vaut que sur
+# secteur, et -w le lie au job, donc il s'arrête avec lui, même s'il plante. Aucun réglage changé.
+# setsid : sans lui, launchd l'arrêterait à la fin de ce script.
+for w in $(pgrep -u alpaga-ci -f Runner.Worker); do
+  pgrep -u "$(id -u)" -f "caffeinate -s -w $w\$" >/dev/null ||
+    /usr/bin/perl -MPOSIX -e 'fork and exit; setsid; exec @ARGV' /usr/bin/caffeinate -s -w "$w" >/dev/null 2>&1 </dev/null
+done
+secteur=$(/usr/bin/pmset -g batt | grep -c "'AC Power'")
 charge=$(/usr/sbin/sysctl -n vm.loadavg | awk '{ print int($2) }')
 coeurs=$(/usr/sbin/sysctl -n hw.ncpu)
 if [ -e "$ici/pause" ]; then libres=0; raison=pause
 elif [ ! -x /usr/local/libexec/alpaga-garde-fin.sh ]; then libres=0; raison=a-relancer
 elif [ "$en_ligne" -eq 0 ]; then libres=0; raison=hors-ligne
 elif [ "$libres" -le 0 ]; then libres=0; raison=occupé
+elif [ "$secteur" -eq 0 ]; then libres=0; raison=batterie
 elif [ "$places" -le 0 ] || [ "$charge" -ge $((2 * coeurs)) ]; then libres=0; raison=charge
 else
   [ "$libres" -gt "$places" ] && libres=$places
@@ -282,6 +296,7 @@ retirer() {
   gh api "repos/$DEPOT/actions/runners" -q ".runners[] | select(.name | startswith(\"$hote-\")) | .id" |
     while read -r id; do gh api -X DELETE "repos/$DEPOT/actions/runners/$id" && echo "Runner $id désenregistré."; done
   launchctl bootout "gui/$(id -u)" "$SIGNAL_PLIST" 2>/dev/null || true
+  pkill -u "$(id -u)" -f "caffeinate -s -w [0-9]+$" 2>/dev/null || true
   rm -rf "$SIGNAL_PLIST" "$SIGNAL_DOSSIER"
   gh variable delete MAC_LOCAL -R "$DEPOT" 2>/dev/null || true
   sudo rm -f "$GARDE" "$FIN" /usr/local/libexec/alpaga-garde.sh.fin
@@ -301,6 +316,11 @@ etat() {
     grep -q "<string>$GARDE</string>" "$PLIST.$n.plist" 2>/dev/null || active="non (LaunchDaemon sans la garde)"
     echo "runner-$n : garde active : $active"
   done 2>/dev/null
+  if pgrep -u "$(id -u)" -f "caffeinate -s -w [0-9]+$" >/dev/null; then
+    echo "Veille : retenue pendant le job en cours (sur secteur seulement)."
+  else
+    echo "Veille : pas retenue, le Mac s'endort selon ses réglages."
+  fi
   # Le signal, et ce qu'il devrait dire au vu du runner : tout écart est une ALERTE, car
   # choix-mac envoie alors les jobs chez GitHub sans que rien ne casse.
   local signal heure libres raison age gh_libres alertes=0
@@ -323,7 +343,7 @@ etat() {
     alerte "pas de variable MAC_LOCAL : l'agent du signal n'a jamais tourné"
   elif [ "$age" -ge 300 ]; then
     alerte "signal périmé (${age} s) : l'agent ne tourne pas (launchctl list | grep alpaga), ou le Mac dormait"
-  elif [ "${libres:-0}" -ne "$gh_libres" ] && [ "$raison" != pause ] && [ "$raison" != a-relancer ] && [ "$raison" != charge ]; then
+  elif [ "${libres:-0}" -ne "$gh_libres" ] && [ "$raison" != pause ] && [ "$raison" != a-relancer ] && [ "$raison" != charge ] && [ "$raison" != batterie ]; then
     alerte "écart : le signal annonce ${libres:-0} machine(s) libre(s), GitHub en voit $gh_libres"
   fi
   [ "$alertes" -eq 0 ] && echo "Cohérent : choix-mac enverra les jobs admis sur ce Mac quand il est libre."
@@ -334,6 +354,10 @@ etat() {
 # rien si tout va bien. Utilisé par relancer (qui ne lève la pause que si c'est vide) et etat.
 verifier() {
   local f p n ici attendus en_ligne
+  for p in "$PLIST".*.plist; do
+    [ -e "$p" ] && grep -A1 "<key>ProcessType</key>" "$p" | grep -q "<string>Background</string>" &&
+      echo "$(basename "$p" .plist) : jobs cantonnés aux cœurs économes (ProcessType Background)"
+  done
   for f in "$GARDE" "$FIN"; do
     case "$f" in *.sh) ;; *) echo "$f : le runner refuse un hook qui ne finit pas par .sh" ;; esac
     [ -x "$f" ] || { echo "$f absent ou non exécutable"; continue; }
@@ -370,6 +394,7 @@ verifier() {
 # tout va bien ; sinon elle reste, avec la raison.
 relancer() {
   sudo -v
+  if pgrep -u "$COMPTE" -f Runner.Worker >/dev/null; then echo "→ Un job tourne sur ce Mac : il est interrompu, à relancer chez GitHub."; fi
   cd /
   touch "$SIGNAL_DOSSIER/pause"
   poser_garde
