@@ -6,10 +6,11 @@ Note de passation, 23 décembre 2026, pour la branche `gary/appels-poc-fenetre`.
 
 ## En bref
 
+- **Alpaga a retenu l'onglet, pas la fenêtre à part** (décision du 23 décembre). Cette branche reste utile pour ce qu'elle a appris en vrai ; le travail se reprend depuis `gary/appels-poc`.
 - Quand un appel de groupe est en cours dans un canal, « Rejoindre l'appel » ouvre Element Call dans sa propre fenêtre, avec le micro et la caméra.
 - **C'est le seul des deux prototypes qu'un humain a lancé** : le 21 décembre, sur Mac. La connexion à l'appel a réussi, mais la personne était seule dans l'appel.
-- Le code le plus abouti est sur **`gary/appels-poc`**, où l'appel s'ouvre dans un onglet. Sa note, `docs/poc-appels.md`, dit ce qui se reprend dans une fenêtre, et couvre la licence et le découpage en PR.
-- Le plan auquel cette branche peut servir : [#1158](https://github.com/SocialGouv-OpenSource/alpaga/issues/1158), en particulier [#1161](https://github.com/SocialGouv-OpenSource/alpaga/issues/1161).
+- Le code le plus abouti est sur **`gary/appels-poc`**, où l'appel s'ouvre dans un onglet. Sa note, `docs/poc-appels.md`, dit par où reprendre, et couvre la licence et le découpage en PR.
+- Le plan des appels : [#1158](https://github.com/SocialGouv-OpenSource/alpaga/issues/1158).
 
 ## Les commits
 
