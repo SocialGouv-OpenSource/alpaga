@@ -52,6 +52,21 @@ use crate::{
 /// quelques secondes sur une machine saturée (#405).
 pub(super) const PATIENCE: Duration = Duration::from_secs(120);
 
+/// La synchronisation glissante de l'app, à laquelle le faux serveur répond sans
+/// rien de neuf. Refusée deux fois, elle ferait vider le cache d'événements au
+/// bout de 5 s (`sending.rs`), et l'essai perdrait ses messages.
+pub(super) async fn quiet_sliding_sync(server: &MatrixMockServer) {
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "pos": "1", "lists": {}, "rooms": {}, "extensions": {} }))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .mount(server.server())
+        .await;
+}
+
 /// Ce que le faux hôte a vu passer.
 #[derive(Default)]
 struct Seen {

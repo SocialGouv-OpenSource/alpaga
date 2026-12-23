@@ -84,6 +84,7 @@ impl Appli {
                 tout_le_canal: recus.can_mention_room,
             });
         }
+        self.membres_du_depart(&recus.room_id, recus.members.as_deref());
         let Some(membres) = self.membres.as_mut().filter(|m| m.room_id == recus.room_id) else { return };
         membres.erreur = recus.members.is_none();
         membres.liste = Some(recus.members.unwrap_or_default());

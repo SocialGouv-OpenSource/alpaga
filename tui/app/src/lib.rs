@@ -5,6 +5,7 @@
 pub mod alertes;
 pub mod canaux;
 pub mod citations;
+pub mod depart;
 pub mod etat;
 pub mod fichiers;
 pub mod gardes;
