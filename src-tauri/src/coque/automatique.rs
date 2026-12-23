@@ -379,13 +379,21 @@ impl Course {
         self.policy();
         // La page se ferme d'elle-même : l'onglet s'en remet, et se rouvre.
         let _ = self.app.run_on_main_thread(|| vue::eval(KEY, "window.close()"));
-        self.note("window.close() : l'onglet se ferme proprement", until(10, || !SHELL.is_loaded(KEY)));
-        self.open_tab("l'onglet se rouvre après window.close()");
+        let closed = self.note("window.close() : l'onglet se ferme proprement", until(10, || !SHELL.is_loaded(KEY)));
+        // Resté ouvert, il ne prouverait rien en « se rouvrant ».
+        let again = "l'onglet se rouvre après window.close()";
+        if closed {
+            self.open_tab(again);
+        } else {
+            self.note(again, false);
+        }
         self.picture("fin");
     }
 
     /// La politique de contenu suit tout ce que la page peut charger : le script d'un
     /// worker, et une autre page de son origine. `.invalid` n'existe pas : rien ne part.
+    /// `replace`, et non `href` : avec plus d'une page à son historique, Chromium refuse
+    /// ensuite `window.close()`, que la suite du parcours regarde.
     fn policy(&mut self) {
         tab(
             &self.app,
@@ -401,7 +409,7 @@ impl Course {
         }
 
         let count = TOTALS.load(Ordering::Relaxed);
-        tab(&self.app, "(setTimeout(() => { location.href = '/Index.html'; }, 0), true)");
+        tab(&self.app, "(setTimeout(() => { location.replace('/Index.html'); }, 0), true)");
         let other = self.tab_is(15, "location.pathname === '/Index.html' && document.title === 'Autre page'");
         self.note("la page peut aller à /Index.html", other);
         tab(
@@ -423,7 +431,7 @@ impl Course {
         let probed = until(60, || TOTALS.load(Ordering::Relaxed) > count) && CLEAN.load(Ordering::Relaxed);
         self.note("/Index.html : la sonde a fini, tout est refusé", probed);
         let count = TOTALS.load(Ordering::Relaxed);
-        tab(&self.app, "(setTimeout(() => { location.href = '/index.html'; }, 0), true)");
+        tab(&self.app, "(setTimeout(() => { location.replace('/index.html'); }, 0), true)");
         let back = self.tab_is(15, "document.querySelectorAll('.tuile').length > 5");
         self.note("retour au mur depuis /Index.html", back);
         // La sonde de la page revenue finit avant que la page ne se ferme.
