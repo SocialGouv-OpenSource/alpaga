@@ -93,6 +93,22 @@ async fn un_resultat_que_le_serveur_ne_rend_pas_est_ecarte() {
     assert!(load_page(vec![(room, id("$perdu"))]).await.is_empty());
 }
 
+/// La synchronisation glissante de l'app, à laquelle le faux serveur répond sans
+/// rien de neuf. Refusée deux fois, elle ferait vider le cache d'événements au
+/// bout de 5 s (`sending.rs`), et l'essai perdrait ses messages.
+#[cfg(not(windows))]
+async fn quiet_sliding_sync(server: &MatrixMockServer) {
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "pos": "1", "lists": {}, "rooms": {}, "extensions": {} }))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .mount(server.server())
+        .await;
+}
+
 /// L'index d'un salon recréé vide par le SDK, faute de fichiers ouverts
 /// (#1068) : ses anciens messages, pourtant sur l'appareil, ne se trouvent plus,
 /// et la remontée ne les y remet pas. La réparation les fait revenir, sans le
@@ -117,6 +133,7 @@ async fn un_index_recree_vide_est_complete_depuis_l_appareil() {
     }
 
     let server = MatrixMockServer::new().await;
+    quiet_sliding_sync(&server).await;
     let mut bench = session_with_room(&server).await;
     let base = bench.stores_dir().join("base");
     std::fs::write(base.join("essai-remontee"), b"").unwrap();
@@ -154,6 +171,12 @@ async fn un_index_recree_vide_est_complete_depuis_l_appareil() {
     // La première version corrigée : elle ne s'est pas encore marquée.
     bench.close_app().await;
     std::fs::remove_file(index.join(REPAIRED)).unwrap();
+    // Fermée avant la fin : le marqueur du SDK est retiré, rien n'est réindexé.
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+    bench.close_app().await;
+    assert!(index.join(REPAIRED).exists() && !index.join(REINDEXED).exists());
+    // Le lancement suivant reprend.
     relaunch(&mut bench).await;
     let deadline = Instant::now() + Duration::from_secs(10);
     while !found(&bench).await {
