@@ -144,7 +144,8 @@ Ce qu’il fait :
 
 - connexion à Tchap par le navigateur ;
 - canaux par équipe, avec les non-lus et les mentions ;
-- lecture des canaux et des fils, et envoi de messages ;
+- lecture des canaux et des fils, envoi de messages et réponse en citant ;
+- recherche et mentions, qui ouvrent le canal sur le message trouvé ;
 - clé de récupération, ou vérification par emojis.
 
 C’est un appareil à part de l’app de bureau : sa session est séparée, et sa base locale est chiffrée de la même façon.
