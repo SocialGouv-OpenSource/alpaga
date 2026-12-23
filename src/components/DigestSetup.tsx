@@ -373,8 +373,16 @@ function EngineBlock() {
     was.current = installed;
   }, [installed]);
   const { state, download } = engine;
+  // Le bloc garde sa hauteur du début du téléchargement à sa fin, et après : ce qui est sous
+  // lui, « Suivant » compris, ne bouge pas sous le pointeur à chaque annonce d’avancée.
+  const box = useRef<HTMLDivElement>(null);
+  const [held, setHeld] = useState<number | null>(null);
+  const downloading = !!download;
+  useLayoutEffect(() => {
+    if (downloading && box.current) setHeld(box.current.offsetHeight);
+  }, [downloading]);
   return (
-    <div>
+    <div ref={box} style={held === null ? undefined : { minHeight: held }}>
       <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>Moteur de synthèse</h3>
       {!state && engine.error === null && <p style={{ margin: 0 }}>Recherche du moteur de synthèse…</p>}
       {state && !state.supported && (
@@ -406,21 +414,18 @@ function EngineBlock() {
           >
             {download ? "Téléchargement en cours…" : `Télécharger le moteur de synthèse (${megabytes(state.size)})`}
           </button>
-          {download && (
-            <div style={{ marginTop: 8 }}>
-              <progress
-                className="index-progress"
-                max={100}
-                value={download.percent ?? undefined}
-                aria-label="Téléchargement du moteur de synthèse"
-              />
-              {download.percent !== null && (
-                <span aria-hidden="true" className="field-hint">
-                  {`${download.percent}\u00a0%`}
-                </span>
-              )}
-            </div>
-          )}
+          {/* La barre et son pourcentage ont leur place dès avant le téléchargement, cachés : rien ne s’ajoute en cours de route. */}
+          <div style={{ marginTop: 8, visibility: download ? undefined : "hidden" }}>
+            <progress
+              className="index-progress"
+              max={100}
+              value={download?.percent ?? undefined}
+              aria-label="Téléchargement du moteur de synthèse"
+            />
+            <span aria-hidden="true" className="field-hint">
+              {download && download.percent !== null ? `${download.percent}\u00a0%` : "\u00a0"}
+            </span>
+          </div>
         </>
       )}
       <Problem

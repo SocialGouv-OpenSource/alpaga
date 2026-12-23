@@ -1110,3 +1110,58 @@ test("la question tombée d'elle-même pendant la frappe de l'adresse : la frapp
   await expect(suivant(page)).toBeDisabled();
 });
 
+test.describe("« Suivant » à la souris pendant le téléchargement du moteur de synthèse", () => {
+  // Assez haut pour que l'étape du service tienne à l'écran, bouton compris.
+  test.use({ viewport: { width: 1280, height: 1000 } });
+
+  test("le bouton ne bouge pas sous le pointeur, du clic sur « Télécharger » à la fin ; un clic de souris passe à l'étape suivante", async ({ page, depart }) => {
+    await ouvrir(page, depart, "synthese-assistant");
+    await consentir(page);
+    await saisirLeService(page);
+    await page.clock.pauseAt(new Date(Date.now() + 2000));
+    const place = async () => {
+      const b = await suivant(page).boundingBox();
+      return b && `${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}x${Math.round(b.height)}`;
+    };
+    const depuis = await suivant(page).boundingBox();
+    const x = depuis!.x + depuis!.width / 2;
+    const y = depuis!.y + depuis!.height / 2;
+    /** Ce qui est sous le pointeur : le bouton « Suivant », ou autre chose. */
+    const sousLePointeur = () =>
+      page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest("button")?.textContent?.trim() ?? "autre chose", [x, y]);
+    const initiale = await place();
+    await fenetre(page).getByRole("button", { name: "Télécharger le moteur de synthèse (96 Mo)" }).click();
+    await page.mouse.move(x, y);
+    const places = new Set([await place()]);
+    const sous = new Set([await sousLePointeur()]);
+    // Chaque annonce d'avancée (25, 50, 75, 100 %), puis la fin du téléchargement.
+    for (let pas = 0; pas < 17; pas++) {
+      await page.clock.runFor(100);
+      places.add(await place());
+      sous.add(await sousLePointeur());
+    }
+    await expect(fenetre(page)).toContainText("Le moteur de synthèse est téléchargé");
+    expect([...places]).toEqual([initiale]);
+    expect([...sous]).toEqual(["Suivant"]);
+    // Le clic, à la souris, là où le pointeur attendait.
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(etape(page, "Les canaux")).toBeFocused();
+  });
+
+  test("un clic de souris sur « Suivant » pendant le téléchargement, juste après une annonce d'avancée, passe à l'étape suivante", async ({ page, depart }) => {
+    await ouvrir(page, depart, "synthese-assistant");
+    await consentir(page);
+    await saisirLeService(page);
+    await page.clock.pauseAt(new Date(Date.now() + 2000));
+    const depuis = await suivant(page).boundingBox();
+    await fenetre(page).getByRole("button", { name: "Télécharger le moteur de synthèse (96 Mo)" }).click();
+    await page.mouse.move(depuis!.x + depuis!.width / 2, depuis!.y + depuis!.height / 2);
+    for (let pas = 0; pas < 4; pas++) await page.clock.runFor(100);
+    await expect(fenetre(page).getByText(/^25\s%$/)).toBeVisible();
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(etape(page, "Les canaux")).toBeFocused();
+  });
+});
+

@@ -1602,4 +1602,129 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     openDigestSetup();
     expect(setup()).toMatchObject({ keyTyped: false, keyWiped: false });
   });
+
+  // ------------------------------------------------ ce que la fenêtre dit perdre, elle l'a reçu
+
+  const REBUILT_WINDOW = "La fenêtre de la Synthèse a été remise à jour\u00a0: ce que vous y aviez saisi depuis n’a pas été gardé.";
+  const SAVED = "Réglages de la Synthèse enregistrés.";
+
+  it("l'issue identique au message encore affiché, puis la perte de la fenêtre rebâtie : les deux se lisent", async () => {
+    await open(enabled());
+    // Un premier enregistrement vient d'être dit (moins de 6 s).
+    setState({ toast: SAVED });
+    openDigestSetup();
+    editDigestDraft({ model: "modele-1" });
+    const done = saveDigest("");
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    digestKeyEdited(true);
+    editDigestDraft({ model: "modele-2" });
+    engine.configures[0].resolve(enabled({ config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
+    await done;
+    await vi.advanceTimersByTimeAsync(300);
+    expect(getState().toast).toBe(`${SAVED} ${REBUILT_WINDOW}`);
+  });
+
+  it("la perte d'un compte, dite pendant son enregistrement, n'est pas redite au compte suivant même si son enregistrement à lui part avant", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void saveDigest("");
+    editDigestDraft({ model: "modele-A" });
+    closeModal();
+    digestWindowGone();
+    expect(getState().toast).toMatch(/depuis le clic/);
+    engine.events?.session({ kind: "loggedOut", error: null });
+    setState({ toast: null });
+    await open(enabled());
+    openDigestSetup();
+    const next = saveDigest("");
+    engine.configures[engine.configures.length - 1].resolve(enabled());
+    await next;
+    expect(getState().toast).toBe(SAVED);
+  });
+
+  it("« Enregistrer » accepté fenêtre ouverte (saisie pendant l'attente), puis « Désactiver et effacer » fermé : rien n'est dit perdu", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-1" });
+    const done = saveDigest("");
+    editDigestDraft({ model: "modele-2" });
+    engine.configures[0].resolve(enabled({ config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
+    await done;
+    expect(setup().notice).toMatch(/tels qu’ils étaient au clic/);
+    void disableDigest();
+    setState({ toast: null });
+    closeModal();
+    digestWindowGone();
+    expect(getState().toast).toBeNull();
+  });
+
+  it("un enregistrement du compte A en vol, compte B : « Désactiver et effacer » fermé : rien n'est dit perdu", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-A" });
+    void saveDigest("");
+    engine.events?.session({ kind: "loggedOut", error: null });
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    setState({ toast: null });
+    closeModal();
+    digestWindowGone();
+    expect(getState().toast).toBeNull();
+  });
+
+  it("un enregistrement du compte A en vol, compte B : son assistant remplacé, une clé tapée, dit la clé perdue, pas « depuis le clic »", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-A" });
+    void saveDigest("");
+    engine.events?.session({ kind: "loggedOut", error: null });
+    await open();
+    await fill();
+    digestKeyEdited(true);
+    setState({ toast: null });
+    openModal("about");
+    digestWindowGone();
+    expect(getState().toast).toBe("L’assistant de la Synthèse s’est fermé\u00a0: la clé tapée n’a pas été gardée, vos autres réponses le sont.");
+  });
+
+  it("enregistré fenêtre ouverte, puis le réglage remis à sa valeur d'ouverture pendant l'attente : remplacée, ce changement est dit perdu", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-1" });
+    const done = saveDigest("");
+    editDigestDraft({ model: "modele" });
+    engine.configures[0].resolve(enabled({ config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
+    await done;
+    expect(setup().notice).not.toBeNull();
+    setState({ toast: null });
+    openModal("about");
+    digestWindowGone();
+    expect(getState().toast).toBe("Les réglages de la Synthèse se sont fermés\u00a0: vos changements n’ont pas été enregistrés.");
+  });
+
+  it("l'assistant rouvert pendant « Activer » sans rien y changer, puis remplacé : rien n'est dit ; une réponse changée seule, ou la clé retapée seule : dit", async () => {
+    for (const [change, said] of [
+      [() => {}, null],
+      [() => editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } }), "L’assistant de la Synthèse s’est fermé\u00a0: ce que vous avez changé depuis le clic n’a pas été pris en compte."],
+      [() => digestKeyEdited(true), "L’assistant de la Synthèse s’est fermé\u00a0: ce que vous avez changé depuis le clic n’a pas été pris en compte."],
+    ] as const) {
+      await open();
+      await fill();
+      digestKeyEdited(true);
+      void saveDigest(KEY);
+      closeModal();
+      digestWindowGone();
+      openDigestSetup();
+      change();
+      setState({ toast: null });
+      openModal("about");
+      digestWindowGone();
+      expect(getState().toast).toBe(said);
+      engine.events?.session({ kind: "loggedOut", error: null });
+      engine.configures.length = 0;
+    }
+  });
 });

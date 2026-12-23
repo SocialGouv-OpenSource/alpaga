@@ -37,6 +37,8 @@ const engine = vi.hoisted(() => {
     previews: [] as Pending<[DigestConfig, string | null]>[],
     configures: [] as Pending<[DigestConfig, string | null]>[],
     disables: [] as Pending<[]>[],
+    /** Lectures de `digestState` qui échouent encore, comme une valeur illisible. */
+    unreadable: 0,
   };
 });
 
@@ -58,7 +60,10 @@ vi.mock("../lib/demo", () => {
           roomsSnapshot: async () => ({ teams: [], channels: [], sections: [], sectionOrder: [] }),
           threadsParticipated: async () => ({ items: [], loading: false }),
           savedMessages: async () => [],
-          digestState: async () => engine.initial,
+          digestState: async () => {
+            if (engine.unreadable-- > 0) throw new Error("synthèses rangées illisibles.");
+            return engine.initial;
+          },
           digestModels: held(engine.models),
           digestPreview: held(engine.previews),
           digestConfigure: held(engine.configures),
@@ -169,6 +174,7 @@ describe("la clé du service dans la fenêtre de la Synthèse (#1023)", () => {
   beforeEach(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     for (const list of [engine.models, engine.previews, engine.configures, engine.disables]) list.length = 0;
+    engine.unreadable = 0;
   });
 
   afterEach(async () => {
@@ -591,5 +597,166 @@ describe("la clé du service dans la fenêtre de la Synthèse (#1023)", () => {
     await act(async () => store.openDigestSetup());
     expect(field("Adresse du service").value).toBe(URL_B);
     expect(field("Clé du service").value).toBe("");
+  });
+
+  // ------------------------------------------------ ce que la fenêtre dit perdre, elle l'a reçu
+
+  const REBUILT = "La fenêtre de la Synthèse a été remise à jour\u00a0: ce que vous y aviez saisi depuis n’a pas été gardé.";
+  const escape = () => act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+  it("la Synthèse activée mais illisible au lancement, « Réessayer » aboutit : rien n'a été saisi, rien n'est dit perdu", async () => {
+    engine.unreadable = 1;
+    await start(ENABLED);
+    await flush();
+    expect(store.getState().digestUnreadable).not.toBeNull();
+    expect(store.getState().modal).toBe("digest");
+    expect(says("Le moteur ne peut pas lire la Synthèse")).toBe(true);
+    await click(button("Réessayer"));
+    await flush();
+    await flush();
+    expect(store.getState().digestUnreadable).toBeNull();
+    expect(store.getState().digestSetup?.kind).toBe("settings");
+    // La fenêtre illisible n'a aucun champ : rien n'a pu y être saisi.
+    expect(store.getState().toast).toBeNull();
+  });
+
+  it("réglages, modèle changé, « Enregistrer », Échap, rouverts sans rien y taper ; acceptée : seule l'issue est dite", async () => {
+    await start(ENABLED);
+    await act(async () => store.editDigestDraft({ model: "modele-1" }));
+    await click(button("Enregistrer"));
+    expect(engine.configures).toHaveLength(1);
+    await escape();
+    expect(store.getState().modal).toBeNull();
+    expect(store.getState().toast).toBeNull();
+    await act(async () => store.openDigestSetup());
+    // Rouverts pendant l'enregistrement : ils montrent ce qui est encore rangé. L'agent n'y tape rien.
+    expect(store.getState().digestSetup?.draft.model).toBe("modele");
+    await act(async () => engine.configures[0].resolve({ ...ENABLED, config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
+    await flush();
+    expect(store.getState().digestSetup?.draft.model).toBe("modele-1");
+    expect(store.getState().toast).toBe("Réglages de la Synthèse enregistrés.");
+  });
+
+  it("l'assistant, « Activer » avec une adresse finie par une barre, Échap, rouvert sans rien y taper ; activée : seule l'issue est dite", async () => {
+    await startWizard();
+    await type(field("Adresse du service"), "https://modeles.exemple.fr/v1/");
+    await type(field("Clé du service"), KEY_B);
+    await act(async () => store.editDigestDraft({ model: "modele", step: 5 }));
+    await flush();
+    await click(button("Activer"));
+    expect(engine.configures).toHaveLength(1);
+    await escape();
+    expect(store.getState().modal).toBeNull();
+    await act(async () => store.openDigestSetup());
+    await act(async () => store.setState({ toast: null }));
+    const [config] = engine.configures[0].args;
+    // Le moteur range l'adresse normalisée, sans la barre finale.
+    await act(async () =>
+      engine.configures[0].resolve({ ...ENABLED, config: { ...config, service: { ...config.service, baseUrl: URL_A } } }),
+    );
+    await flush();
+    expect(store.getState().toast).toBe("Synthèse activée.");
+  });
+
+  it("rouvert pendant « Activer », une réponse changée et une clé tapée, remplacé par un canal : « vos autres réponses le sont », redit après l'activation, doit rester vrai", async () => {
+    await startWizard();
+    await type(field("Adresse du service"), URL_A);
+    await type(field("Clé du service"), KEY_B);
+    await act(async () => store.editDigestDraft({ model: "modele", step: 5 }));
+    await flush();
+    await click(button("Activer"));
+    expect(engine.configures).toHaveLength(1);
+    await escape();
+    await act(async () => store.openDigestSetup());
+    // Rouvert pendant l'attente : l'assistant, ses réponses ; l'agent en change une et retape la clé.
+    expect(store.getState().digestSetup?.kind).toBe("setup");
+    await act(async () => store.editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" }, step: 1 }));
+    await type(field("Clé du service"), KEY_A2);
+    // Un canal s'ouvre (clic sur une notification, conversation créée).
+    await act(async () => store.setState({ modal: null, modalRoom: null, view: "channel", channelId: "r" }));
+    const [sentConfig] = engine.configures[0].args;
+    await act(async () => engine.configures[0].resolve({ ...ENABLED, config: sentConfig }));
+    await flush();
+    const said = store.getState().toast ?? "";
+    await act(async () => store.openDigestSetup());
+    const kept = store.getState().digestSetup?.draft.answers.role;
+    // Ce que le dernier message promet doit se retrouver à la réouverture.
+    // L'activation a jeté les réponses de l'assistant rouvert : le message ne promet pas de les garder.
+    expect(said).toBe(
+      "Synthèse activée. L’assistant de la Synthèse s’est fermé\u00a0: ce que vous avez changé depuis le clic n’a pas été pris en compte.",
+    );
+    expect(kept).toBe("");
+  });
+
+  it("« Enregistrer » en vol, réglages rouverts, « Désactiver et effacer » confirmé, puis fermés : rien à regretter, rien n'est dit", async () => {
+    await start(ENABLED);
+    await act(async () => store.editDigestDraft({ model: "modele-1" }));
+    await click(button("Enregistrer"));
+    await escape();
+    await act(async () => store.openDigestSetup());
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    expect(engine.disables).toHaveLength(1);
+    expect(store.getState().digestSetup?.saving).toBe(true);
+    // Échap pendant l'effacement : la fenêtre se ferme, l'effacement est parti.
+    await escape();
+    expect(store.getState().modal).toBeNull();
+    expect(store.getState().toast).toBeNull();
+  });
+
+  it("deux « Enregistrer » en vol (le second depuis les réglages rouverts) : chaque issue dit vrai", async () => {
+    await start(ENABLED);
+    await act(async () => store.editDigestDraft({ model: "modele-1" }));
+    await click(button("Enregistrer"));
+    await escape();
+    await act(async () => store.openDigestSetup());
+    await act(async () => store.editDigestDraft({ model: "modele-2" }));
+    await click(button("Enregistrer"));
+    expect(engine.configures).toHaveLength(2);
+    const said: string[] = [];
+    await act(async () => engine.configures[0].resolve({ ...ENABLED, config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
+    await flush();
+    said.push(store.getState().toast ?? "");
+    await act(async () => engine.configures[1].resolve({ ...ENABLED, config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-2" } } }));
+    await flush();
+    said.push(store.getState().toast ?? "");
+    // Rien n'a été saisi depuis aucun des deux clics : aucune perte n'est vraie.
+    for (const text of said) expect(text).not.toMatch(/pas été gardé|pas été pris en compte/);
+  });
+
+  it("illisible au lancement, puis lisible par l'événement du moteur, fenêtre ouverte, rien saisi ; remplacée : rien n'est dit perdu", async () => {
+    engine.unreadable = 1;
+    await start(ENABLED);
+    await flush();
+    expect(says("Le moteur ne peut pas lire la Synthèse")).toBe(true);
+    await act(async () => engine.events?.digest(ENABLED));
+    await flush();
+    expect(store.getState().digestUnreadable).toBeNull();
+    await act(async () => store.openModal("about"));
+    expect(store.getState().modal).toBe("about");
+    expect(store.getState().toast).toBeNull();
+  });
+
+  it("l'assistant, une réponse et une clé tapées, puis la déconnexion : aucun message ne promet les réponses gardées", async () => {
+    await startWizard();
+    await act(async () => store.editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } }));
+    await type(field("Clé du service"), KEY_B);
+    await act(async () => store.setState({ toast: null }));
+    await act(async () => engine.events?.session({ kind: "loggedOut", error: null }));
+    await flush();
+    expect(store.getState().toast ?? "").not.toMatch(/vos autres réponses le sont/);
+  });
+
+  it("rouverts pendant « Enregistrer », une clé tapée entre-temps : acceptée, la fenêtre rebâtie dit l'issue et ce qui s'y perd", async () => {
+    await start(ENABLED);
+    await act(async () => store.editDigestDraft({ model: "modele-1" }));
+    await click(button("Enregistrer"));
+    await escape();
+    await act(async () => store.openDigestSetup());
+    await type(field("Clé du service"), KEY_A2);
+    await act(async () => engine.configures[0].resolve({ ...ENABLED, config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
+    await flush();
+    // Le même texte encore affiché (un message d'un essai précédent, réannoncé 100 ms plus tard) est vidé puis réécrit : attendre qu'il le soit.
+    await vi.waitFor(() => expect(store.getState().toast).toBe(`Réglages de la Synthèse enregistrés. ${REBUILT}`));
   });
 });

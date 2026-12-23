@@ -223,4 +223,39 @@ describe("démo ?synthese-assistant (#1023)", () => {
     expect(await reply(backend.digestPreview(config({ scope: { kind: "selected", rooms: ["general"] } }), "cle"))).toBeNull();
     expect((await backend.digestState()).entries).toEqual([]);
   });
+
+  // Trois comportements du moteur que la démo tient comme lui.
+
+  it("« Actualiser » sans Synthèse activée : la place est annoncée prise puis rendue, et le refus est celui du moteur", async () => {
+    const backend = createDemoBackend();
+    const running: boolean[] = [];
+    await backend.on(
+      new Proxy({} as BackendEvents, {
+        get: (_, name) => (name === "digest" ? (state: DigestState) => running.push(state.running) : () => {}),
+      }),
+    );
+    await expect(reply(backend.digestRunNow())).rejects.toThrow("La synthèse n'est pas activée.");
+    expect(running).toEqual([true, false]);
+    expect((await backend.digestState()).running).toBe(false);
+  });
+
+  it("de nouveaux réglages arrêtent l'aperçu en cours ; refusés, ils le laissent finir", async () => {
+    const backend = createDemoBackend();
+    await reply(backend.iterionInstall());
+    const stopped = backend.digestPreview(config(), "cle").then(
+      () => "fini",
+      (e: Error) => e.message,
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    await reply(backend.digestConfigure(config(), "cle"));
+    expect(await stopped).toBe("La synthèse a été arrêtée.");
+
+    const kept = backend.digestPreview(config(), null).then(
+      (entry) => (entry ? "fini" : "rien"),
+      (e: Error) => e.message,
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(reply(backend.digestConfigure(config({ brief: " " }), null))).rejects.toThrow(/consigne est vide/);
+    expect(await reply(kept)).toBe("fini");
+  });
 });

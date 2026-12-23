@@ -1098,6 +1098,8 @@ export function createDemoBackend(): Backend {
     installed: DIGEST !== null && !DIGEST_FLAGS.engineAbsent,
   };
   let engineInstalls = 0;
+  /** Arrête l'aperçu en cours, s'il y en a un. */
+  let stopPreview: (() => void) | null = null;
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
   let redList = false;
@@ -1606,18 +1608,23 @@ export function createDemoBackend(): Backend {
       return digest;
     },
     digestRunNow: async () => {
-      if (!digest.enabled) throw new Error("la synthèse n’est pas activée.");
       const tell = (next: DigestState) => {
         digest = next;
         handlers?.digest(digest);
       };
       tell({ ...digest, running: true });
+      // Comme le moteur : la place est prise et annoncée avant que les réglages soient lus.
+      if (!digest.enabled) {
+        tell({ ...digest, running: false });
+        throw new Error("La synthèse n'est pas activée.");
+      }
       await pause(600);
       // Toujours après la dernière synthèse, même si la démo tourne avant l'heure de ses messages.
       const ts = Math.max(Date.now(), ...digest.entries.map((e) => e.ts + 60_000));
+      // Un échec de l'exécution n'est pas une erreur de la commande : il est noté, et l'état est rendu.
       if (DIGEST === "failing") {
         tell({ ...digest, running: false, lastRun: { ts, error: DIGEST_REFUSAL, found: false } });
-        throw new Error(DIGEST_REFUSAL);
+        return digest;
       }
       const last = digest.lastRun?.ts ?? ts;
       // Activée par l'assistant, la Synthèse de la démo écrit comme celle de `?synthese`.
@@ -1638,6 +1645,8 @@ export function createDemoBackend(): Backend {
       const checked = demoChecked(config, key, digestKeyFor, isJoined);
       if ("refusal" in checked) throw new Error(checked.refusal);
       if (key !== null) digestKeyFor = checked.config.service.baseUrl;
+      // De nouveaux réglages arrêtent ce qui tourne : un aperçu en cours est refusé.
+      stopPreview?.();
       digest = { ...digest, available: true, enabled: true, hasKey: true, config: checked.config };
       handlers?.digest(digest);
       return digest;
@@ -1660,7 +1669,14 @@ export function createDemoBackend(): Backend {
     },
     digestPreview: async (config, key) => {
       if (!engine.installed) throw new Error("le moteur de synthèse n’est pas téléchargé.");
-      await pause(600);
+      const stopped = new Promise<never>((_, reject) => {
+        stopPreview = () => reject(new Error("La synthèse a été arrêtée."));
+      });
+      try {
+        await Promise.race([pause(600), stopped]);
+      } finally {
+        stopPreview = null;
+      }
       const checked = demoChecked(config, key, digestKeyFor, isJoined);
       if ("refusal" in checked) throw new Error(checked.refusal);
       if (DIGEST_FLAGS.serviceRefused) throw new Error("le service a refusé la clé (401).");

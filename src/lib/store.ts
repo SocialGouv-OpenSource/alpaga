@@ -1885,7 +1885,9 @@ export function closeDigestSetup() {
 let digestClosedByAgent = false;
 
 /** « Activer » ou « Enregistrer » en attente : ce qui est parti au clic, pour savoir ce qui a été saisi depuis. */
-let digestSaving: { sent: string; keyEdits: number; effort: string | null } | null = null;
+let digestSaving: { sent: string; keyEdits: number; effort: string | null; opening: number } | null = null;
+/** Le brouillon de la fenêtre à l’écran, tel qu’à son ouverture ou à son dernier enregistrement accepté. */
+let digestOpenedWith = "";
 /** Ce que la fenêtre a dit perdre depuis le dernier clic sur « Enregistrer » : l’issue, dite fenêtre fermée, le redit au lieu de l’effacer. */
 let digestLostWhileSaving: string | null = null;
 
@@ -1919,7 +1921,7 @@ function digestLoss(setup: DigestSetup, rebuilt: boolean): string | null {
       : "Les réglages de la Synthèse se sont fermés";
   if (setup.saving) {
     // L’effacement en cours emporte tout : rien de ce qui a été saisi n’est à regretter.
-    if (!digestSaving) return null;
+    if (!digestSaving || digestSaving.opening !== setup.opening) return null;
     const since =
       digestSaving.keyEdits !== digestKeyEdits ||
       JSON.stringify(draftConfig(setup.draft, digestSaving.effort)) !== digestSaving.sent;
@@ -1928,9 +1930,14 @@ function digestLoss(setup: DigestSetup, rebuilt: boolean): string | null {
   const config = state.digest.enabled ? state.digest.config : null;
   // L’assistant pas encore activé garde ses réponses dans la session : seule la clé se perd.
   if (wizard && !config) {
+    // Une activation partie d’une autre ouverture est en vol : acceptée, elle jettera ces réponses.
+    if (digestSaving && (digestSaving.keyEdits !== digestKeyEdits || JSON.stringify(draftConfig(setup.draft, digestSaving.effort)) !== digestSaving.sent)) {
+      return `${subject}\u00a0: ce que vous avez changé depuis le clic n’a pas été pris en compte.`;
+    }
     return setup.keyTyped ? `${subject}\u00a0: la clé tapée n’a pas été gardée, vos autres réponses le sont.` : null;
   }
-  const unsaved = !!config && draftChanged(setup.draft, config, state.channels);
+  const typed = JSON.stringify(draftConfig(setup.draft, null)) !== digestOpenedWith;
+  const unsaved = !!config && typed && draftChanged(setup.draft, config, state.channels);
   if (!setup.keyTyped && !unsaved) return null;
   return rebuilt
     ? `${subject}\u00a0: ce que vous y aviez saisi depuis n’a pas été gardé.`
@@ -1974,6 +1981,7 @@ export function openDigestSetup() {
   digestCheck++;
   digestTry++;
   digestClosedByAgent = false;
+  digestOpenedWith = JSON.stringify(draftConfig({ ...draft, rooms: joinedRooms(draft.rooms, s.channels) }, null));
   setState({
     digestSetup: {
       kind: config ? "settings" : "setup",
@@ -2112,7 +2120,7 @@ export async function saveDigest(key: string) {
   const effort = state.digest.config?.service.effort ?? null;
   const sent = draftConfig(setup.draft, effort);
   const done = setup.kind === "setup" ? "Synthèse activée." : "Réglages de la Synthèse enregistrés.";
-  const saving = { sent: JSON.stringify(sent), keyEdits, effort };
+  const saving = { sent: JSON.stringify(sent), keyEdits, effort, opening: setup.opening };
   digestSaving = saving;
   digestLostWhileSaving = null;
   // L’issue dite fenêtre fermée, suivie de ce que la fenêtre a dit perdre en se fermant.
@@ -2125,15 +2133,16 @@ export async function saveDigest(key: string) {
     // Un événement reçu pendant la demande est plus récent que sa réponse.
     if (events === digestEvents) onDigest(digest);
     if (!live()) {
-      // L’issue d’abord : ce que la fenêtre rebâtie dit perdre s’y ajoute, au lieu d’être effacé.
-      notify(withLoss(done));
       // Rouverte entre-temps, la fenêtre repart de ce qui vient d’être rangé ; fermée, sa saisie n’a plus à revenir.
       if (state.modal === "digest") openDigestSetup();
       else setState({ digestSetup: null });
+      // L’issue, suivie de ce que la fenêtre a dit perdre (retenu par digestWindowGone) : un seul message.
+      notify(withLoss(done));
       return;
     }
     const now = state.digestSetup;
     if (now && (keyEdits !== digestKeyEdits || JSON.stringify(draftConfig(now.draft, effort)) !== JSON.stringify(sent))) {
+      digestOpenedWith = JSON.stringify(draftConfig(setup.draft, null));
       patchSetup({ saving: false, notice: SAVED_BEFORE_EDIT });
       return;
     }
