@@ -390,20 +390,31 @@ noter("disqueAilleurs", ailleurs());
 // 9. Le réseau vu du système : ce que le mandataire n'aurait pas vu. Mac : tout est refusé hors
 // de la machine ; Linux : le mandataire reste, et la trace montre ce qui l'évite.
 if (MAC) {
-  // Tout programme qui cherche à sortir de la machine est tué, résolution de nom comprise. S'il
-  // finit, il n'a rien tenté hors du mandataire. Deux témoins : sans mandataire, le catalogue de
-  // modèles doit le faire tuer ; catalogue éteint et sans mandataire, il doit survivre.
-  const profil = path.join(RACINE, "reseau.sb");
-  fs.writeFileSync(profil, '(version 1)\n(allow default)\n(deny network-outbound (with send-signal SIGKILL))\n(allow network-outbound (remote ip "localhost:*"))\n');
-  const sous = async (titre, options) => {
-    const r = await lancer(["/usr/bin/sandbox-exec", "-f", profil, binaire, ...commandeRun(envois[2], dossier(`magasin-reseau-${titre}`))], { env: environnement(dossier(`maison-reseau-${titre}`), options), cwd: travail });
-    return { code: r.code, signal: r.signal, ms: Math.round(r.ms), dit: r.code === 0 || r.signal ? undefined : extrait(r) };
+  // Deux profils, éprouvés à part sur un petit programme. « adresse » tue sur toute adresse IP hors
+  // de la machine ; « nom » tue sur toute demande de nom au système, même « localhost ». Survivre,
+  // c'est n'avoir rien tenté. Le témoin garde le catalogue, sans mandataire : il doit être tué.
+  const profils = {
+    adresse: '(version 1)\n(allow default)\n(deny network-outbound (with send-signal SIGKILL) (remote ip "*:*"))\n(allow network-outbound (remote ip "localhost:*"))\n',
+    nom: '(version 1)\n(allow default)\n(deny network-outbound (with send-signal SIGKILL) (literal "/private/var/run/mDNSResponder"))\n',
   };
-  noter("reseauVuDuSysteme", {
-    avecMandataire: await sous("mandataire", { plus: choisi }),
-    temoinSansMandataire: await sous("libre", { mandate: false, plus: choisi }),
-    catalogueEteintSansMandataire: await sous("eteint", { mandate: false, plus: { ...choisi, ITERION_MODEL_SPECS: "off" } }),
-  });
+  const eteint = { ...choisi, ITERION_MODEL_SPECS: "off" };
+  const cas = {
+    temoinSansMandataire: { mandate: false, plus: choisi },
+    avecMandataire: { plus: choisi },
+    catalogueEteint: { plus: eteint },
+    catalogueEteintSansMandataire: { mandate: false, plus: eteint },
+  };
+  const vu = {};
+  for (const [titre, texte] of Object.entries(profils)) {
+    const profil = path.join(RACINE, `reseau-${titre}.sb`);
+    fs.writeFileSync(profil, texte);
+    vu[titre] = {};
+    for (const [nomDuCas, options] of Object.entries(cas)) {
+      const r = await lancer(["/usr/bin/sandbox-exec", "-f", profil, binaire, ...commandeRun(envois[2], dossier(`magasin-${titre}-${nomDuCas}`))], { env: environnement(dossier(`maison-${titre}-${nomDuCas}`), options), cwd: travail });
+      vu[titre][nomDuCas] = r.signal ?? (r.code === 0 ? "a fini" : `code ${r.code}`);
+    }
+  }
+  noter("reseauVuDuSysteme", vu);
 } else if (!spawnSync("strace", ["-V"]).error) {
   const trace = path.join(RACINE, "trace.txt");
   const r = await lancer(["strace", "-f", "-qq", "-s", "120", "-e", "trace=connect,sendto,sendmmsg,execve", "-o", trace, binaire, ...commandeRun(envois[2], dossier("magasin-reseau"))], { env: environnement(dossier("maison-reseau"), { plus: choisi }), cwd: travail });

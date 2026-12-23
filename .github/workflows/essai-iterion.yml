@@ -18,7 +18,7 @@ concurrency:
   group: essai-iterion
   cancel-in-progress: true
 
-# Troisième lancement : le Mac Apple seul ; Linux et Intel sont mesurés. GitHub abandonne un job
+# Troisième et quatrième lancements : le Mac Apple seul ; Linux et Intel sont mesurés. GitHub abandonne un job
 # au bout de 15 minutes sans machine : faute de « machine = oui », le suivant redemande, sur
 # l'autre version de macOS. Dès qu'un essai a tourné, réussi ou non, les suivants sont sautés.
 # Pour tout arrêter : une annulation forcée, car « always() » survit à une annulation simple.
