@@ -316,7 +316,8 @@ fn fenetre_aide(frame: &mut Frame) {
         .iter()
         .map(|(touche, effet)| Line::from(vec![Span::raw(format!("{touche:<8}")).bold(), Span::raw(*effet)]))
         .collect();
-    fenetre(frame, "Touches", lignes, Line::from("Une touche pour fermer".dim()));
+    let titre = concat!("Touches · alpaga-tui ", env!("CARGO_PKG_VERSION"));
+    fenetre(frame, titre, lignes, Line::from("Une touche pour fermer".dim()));
 }
 
 /// « Aller à » (Ctrl+K, #950) : le nom tapé, puis dix canaux au plus autour
