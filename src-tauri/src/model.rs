@@ -76,6 +76,21 @@ pub struct Team {
     pub can_add_channels: bool,
 }
 
+/// Invitation en attente à une équipe (espace Tchap, #1080). Celles à un canal ou
+/// à une conversation sont dans les canaux (`Channel::invited`) : une équipe,
+/// elle, ne s'ouvre pas comme une conversation.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamInvite {
+    pub id: String,
+    pub name: String,
+    /// Avatar de l'espace (adresse `mxc://`).
+    pub avatar: Option<String>,
+    pub topic: String,
+    /// Nom de la personne qui invite, si l'invitation le dit.
+    pub inviter: Option<String>,
+}
+
 /// Formulaire « Nouveau canal ».
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -167,6 +182,8 @@ pub struct Section {
 #[serde(rename_all = "camelCase")]
 pub struct RoomsUpdate {
     pub teams: Vec<Team>,
+    /// Invitations à une équipe, en attente d'une réponse (#1080).
+    pub team_invites: Vec<TeamInvite>,
     pub channels: Vec<Channel>,
     /// Sections personnelles, dans leur ordre.
     pub sections: Vec<Section>,

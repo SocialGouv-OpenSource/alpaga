@@ -79,6 +79,7 @@ import type {
   SoundCue,
   SyncResuming,
   Team,
+  TeamInvite,
   ThreadInfo,
   TimelineFocus,
   TimelineUpdate,
@@ -176,6 +177,8 @@ export type Modal =
   | "message-versions"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
+  /** Répondre à l’invitation à l’équipe `modalRoom` (#1080). */
+  | "team-invite"
   /** Ignorer la personne `ignoring` : confirmation (#783). */
   | "ignore-person"
   /** Tout marquer comme lu (#606) : `modalRoom`, l’équipe ou la section visée. */
@@ -304,6 +307,8 @@ export interface State {
   mode: "tauri" | "demo";
   session: SessionState;
   teams: Team[];
+  /** Invitations à une équipe, en attente d’une réponse (#1080). */
+  teamInvites: TeamInvite[];
   channels: Channel[];
   /** Sections personnelles (format d’Element) et ordre des sections déplaçables. */
   sections: Section[];
@@ -612,6 +617,7 @@ let state: State = {
   mode: backend.mode,
   session: { kind: "loading" },
   teams: [],
+  teamInvites: [],
   channels: [],
   sections: [],
   sectionOrder: [],
@@ -1190,6 +1196,7 @@ function maybeWelcome() {
 function emptyAccount(): Partial<State> {
   return {
     teams: [],
+    teamInvites: [],
     channels: [],
     sections: [],
     sectionOrder: [],
@@ -1252,6 +1259,7 @@ function forgetAccount() {
   resetDrafts();
   resetThreads();
   pendingOpen = null;
+  pendingTeam = null;
   pendingPlaces.clear();
   pendingLayout = null;
   markTimers.forEach((timer) => window.clearTimeout(timer));
@@ -1260,6 +1268,7 @@ function forgetAccount() {
 
 function onRooms(update: RoomsUpdate) {
   setState(withPending(update));
+  openJoinedTeam();
   // Brouillons des canaux (#652) : lus une fois, pour marquer leur ligne d’un crayon.
   for (const c of update.channels) if (!c.invited) restoreDraft(c.id, null);
   followThreads(update);
@@ -1592,6 +1601,8 @@ function openFromNotification(roomId: string) {
     return;
   }
   if (state.channels.some((c) => c.id === roomId)) void openChannel(roomId, true);
+  // L’invitation à une équipe n’est pas une conversation : sa réponse s’ouvre (#1080).
+  else if (state.teamInvites.some((t) => t.id === roomId)) openModal("team-invite", roomId);
   else pendingOpen = roomId;
 }
 
@@ -3368,6 +3379,36 @@ export async function joinChannel(roomId: string, via: string[]): Promise<boolea
   }
 }
 
+/** Équipe rejointe par une invitation : elle s’ouvre dès que la liste la porte (#1080). */
+let pendingTeam: string | null = null;
+
+function openJoinedTeam() {
+  const team = pendingTeam && state.teams.find((t) => t.id === pendingTeam);
+  if (!team) return;
+  pendingTeam = null;
+  selectTeam(team.id);
+  announce(`Équipe ${team.name} rejointe.`);
+}
+
+/**
+ * Répond à une invitation à une équipe (#1080). Rend l’erreur à afficher, ou null. L’invitation
+ * quitte la liste tout de suite ; l’équipe acceptée arrive avec la synchronisation.
+ */
+export async function answerTeamInvite(id: string, accept: boolean): Promise<string | null> {
+  try {
+    if (accept) await backend.join(id, []);
+    else await backend.leave(id);
+  } catch (e) {
+    return errorText(e);
+  }
+  setState({ teamInvites: state.teamInvites.filter((t) => t.id !== id) });
+  if (accept) {
+    pendingTeam = id;
+    openJoinedTeam();
+  }
+  return null;
+}
+
 export async function declineInvite(roomId: string) {
   try {
     await backend.leave(roomId);
@@ -3667,6 +3708,7 @@ function withPending(update: RoomsUpdate): Partial<State> {
       : update.channels;
   return {
     teams: update.teams,
+    teamInvites: update.teamInvites ?? [],
     channels,
     sections: pendingLayout?.sections ?? update.sections ?? [],
     sectionOrder: pendingLayout?.sectionOrder ?? update.sectionOrder ?? [],
