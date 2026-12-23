@@ -162,7 +162,10 @@ function disposer(encore = true) {
   // Sous Windows, une barre de défilement qui paraît prend sa place sur les tuiles.
   if (encore === true && mur.clientWidth !== dedans) disposer(false);
 }
-new ResizeObserver(() => disposer()).observe(scene);
+new ResizeObserver(() => {
+  poserLeBas(null);
+  disposer();
+}).observe(scene);
 
 /** Dernier pas vers le haut ou le bas : la tuile atteinte, et la colonne que l'on suit. */
 let colonneSuivie = { tuile: null, x: 0 };
@@ -260,7 +263,11 @@ function montrer(source = -1) {
   const ouvert = choisi >= 0 || groupe !== null;
   const etaitOuvert = !voile.hidden && !voile.inert;
   const dansLeChamp = document.activeElement === champ;
+  const etaitFiche = panneau.classList.contains("fiche");
+  // Une fiche en remplace une autre, ou une page de liste : le panneau est déjà là.
+  const enPlace = ouvert && etaitOuvert && etaitFiche === choisi >= 0;
   for (const noeud of [voile, panneau, cible]) noeud.getAnimations().forEach((a) => a.cancel());
+  laisserLesAppuis();
   cible.hidden = true;
   const gardes = new Set(choisi >= 0 ? [choisi] : ids());
   tuiles.forEach((tuile, i) => {
@@ -274,8 +281,10 @@ function montrer(source = -1) {
   voile.inert = !ouvert;
   if (ouvert) {
     voile.hidden = false;
+    const bas = enPlace ? panneau.getBoundingClientRect().bottom : null;
     remplirLePanneau();
     panneau.scrollTop = 0;
+    poserLeBas(bas);
     // Une commande écrite laisse le focus au champ, pour la suivante : l'état la dit.
     if (!dansLeChamp && !guide.open) panneau.focus({ preventScroll: true });
   } else {
@@ -286,7 +295,33 @@ function montrer(source = -1) {
       return;
     }
   }
-  agrandir(tuiles[source], !ouvert);
+  if (enPlace) animer(panneau, [{ opacity: 0.4 }, { opacity: 1 }], 200);
+  else agrandir(tuiles[source], !ouvert);
+}
+
+/**
+ * Garde le bas du panneau, donc ses boutons « Précédent » et « Suivant », là où il était : le
+ * contenu change de hauteur, et le doigt appuie plusieurs fois au même endroit.
+ */
+function poserLeBas(bas) {
+  panneau.style.translate = "";
+  if (bas === null) return;
+  const [p, v] = [panneau, voile].map((noeud) => noeud.getBoundingClientRect());
+  panneau.style.translate = `0 ${Math.max(bas - p.bottom, v.top - p.top)}px`;
+}
+
+/**
+ * Entre le mur, une liste et une fiche, tout change de place : un second appui trop rapide
+ * tomberait sur autre chose. Il ne touche rien, avec ou sans animation.
+ */
+let attente;
+function retenirLesAppuis(duree) {
+  scene.classList.add("bouge");
+  attente = setTimeout(laisserLesAppuis, duree);
+}
+function laisserLesAppuis() {
+  clearTimeout(attente);
+  scene.classList.remove("bouge");
 }
 
 function agrandir(tuile, fermeture) {
@@ -309,6 +344,7 @@ function agrandir(tuile, fermeture) {
     { opacity: 0, transform: origine },
     { opacity: 1, transform: "none" },
   ];
+  retenirLesAppuis(tuile && !fermeture ? 500 : 300);
   if (fermeture) {
     const fin = animer(panneau, route.reverse(), 240);
     animer(voile, [{ opacity: 1 }, { opacity: 0 }], 240);

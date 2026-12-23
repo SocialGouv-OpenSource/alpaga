@@ -5,7 +5,7 @@
 
 import { type Page } from "@playwright/test";
 import { expect, test } from "./outils";
-import { DEMO, GRAND_MUR, accorder, champ, etat, ouvrirParc, panneau, recus } from "./parc-page";
+import { DEMO, GRAND_MUR, accorder, champ, etat, QUATRE_PAGES, ouvrirParc, panneau, recus, viser } from "./parc-page";
 
 test.use({ hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
 test.skip(({ browserName }) => browserName !== "chromium", "le moteur de Windows");
@@ -100,7 +100,7 @@ for (const [largeur, hauteur] of [[1920, 1080], [3840, 2160]] as const)
         }
         await page.locator(".option").first().tap();
         await expect(panneau(page)).toHaveClass("fiche");
-        await page.waitForTimeout(450);
+        await viser(page, /Remonter/);
         const voile = (await page.locator("#voile").boundingBox())!;
         await page.touchscreen.tap(voile.x + 12, voile.y + voile.height / 2);
         await expect(panneau(page)).not.toHaveClass("fiche");
@@ -120,6 +120,34 @@ for (const [largeur, hauteur] of [[1920, 1080], [3840, 2160]] as const)
         }
         expect(erreurs).toEqual([]);
       });
+
+for (const mouvement of ["no-preference", "reduce"] as const)
+  test(`au doigt, sans attendre, ${mouvement === "reduce" ? "animations réduites" : "avec les animations"} : « Suivant » répété, et un bouton touché après un balayage`, async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 960 });
+    await page.emulateMedia({ reducedMotion: mouvement });
+    const rang = panneau(page).locator(".pages span");
+    const toucher = async ([x, y]: readonly [number, number]) => {
+      for (let i = 0; i < 4; i++) {
+        await page.touchscreen.tap(x, y);
+        await page.waitForTimeout(90);
+      }
+    };
+    await ouvrirParc(page);
+    await page.locator(".tuile").nth(9).tap();
+    await toucher(await viser(page, "Suivant"));
+    await expect(rang).toHaveText("Produit 14 sur 32");
+    // Le balayage retient le clic qui le suit ; pas celui du doigt qui se repose aussitôt.
+    const precedent = await viser(page, "Précédent");
+    await glisser(page, await milieu(page, "#panneau"), [-300, 10]);
+    await page.touchscreen.tap(...precedent);
+    await expect(rang).toHaveText("Produit 14 sur 32");
+    await expect(page.locator("#voile")).toBeVisible();
+
+    await ouvrirParc(page, QUATRE_PAGES);
+    await page.locator("#departements button").first().tap();
+    await toucher(await viser(page, "Suivant"));
+    await expect(rang).toHaveText("Page 1 sur 4");
+  });
 
 test("le doigt fait défiler le mur et une longue fiche, sans rien ouvrir ni changer de fiche", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 620 });

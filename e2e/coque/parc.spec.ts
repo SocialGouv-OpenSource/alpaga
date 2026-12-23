@@ -4,7 +4,7 @@
 
 import { type Page } from "@playwright/test";
 import { contraste, expect, focus, test } from "./outils";
-import { DEMO, GRAND_MUR, accorder, champ, commander, etat, ouvrirParc, panneau, recus, tuile } from "./parc-page";
+import { DEMO, GRAND_MUR, QUATRE_PAGES, accorder, champ, commander, etat, ouvrirParc, panneau, recus, tuile, viser } from "./parc-page";
 
 test("le mur : chaque tuile dit produit, département et phase ; rien n'est demandé ailleurs", async ({ page }) => {
   const { ailleurs, erreurs } = await ouvrirParc(page);
@@ -97,6 +97,74 @@ test("l'aide est une vraie boîte de dialogue", async ({ page }) => {
   await expect(guide).toBeHidden();
   await expect(panneau(page)).toHaveAccessibleName("Clairière");
 });
+
+for (const mouvement of ["no-preference", "reduce"] as const) {
+  const quoi = mouvement === "reduce" ? "animations réduites" : "avec les animations";
+  test(`« Suivant » répété sans attendre, ${quoi} : un pas par clic, au même endroit`, async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 960 });
+    await page.emulateMedia({ reducedMotion: mouvement });
+    const cliquer = async ([x, y]: readonly [number, number]) => {
+      for (let i = 0; i < 4; i++) {
+        await page.mouse.click(x, y);
+        await page.waitForTimeout(90);
+      }
+    };
+    const rang = panneau(page).locator(".pages span");
+    await ouvrirParc(page);
+    await tuile(page, "Méandre").click();
+    await expect(rang).toHaveText("Produit 10 sur 32");
+    await cliquer(await viser(page, "Suivant"));
+    await expect(rang).toHaveText("Produit 14 sur 32");
+
+    // Les pages d'un département : la dernière, plus courte, ne déplace pas le bouton.
+    await ouvrirParc(page, QUATRE_PAGES);
+    await page.locator("#departements button").first().click();
+    const suivant = await viser(page, "Suivant");
+    await cliquer([suivant[0], suivant[1]]);
+    await expect(rang).toHaveText("Page 1 sur 4");
+    await page.keyboard.press("ArrowLeft");
+    await expect(rang).toHaveText("Page 4 sur 4");
+    expect((await viser(page, "Suivant"))[1]).toBeCloseTo(suivant[1], 0);
+  });
+
+  test(`deux appuis rapides, ${quoi} : le second ne touche rien`, async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 960 });
+    await page.emulateMedia({ reducedMotion: mouvement });
+    await ouvrirParc(page);
+    // Sur une tuile : sa fiche s'ouvre, et reste.
+    await tuile(page, "Méandre").dblclick({ delay: 40 });
+    await viser(page, "Suivant");
+    await expect(panneau(page)).toHaveAccessibleName("Méandre");
+    await expect(page.locator("#voile")).toBeVisible();
+    // Sur la croix : la fiche se ferme, sans ouvrir la tuile qui est dessous.
+    await page.mouse.dblclick(...(await viser(page, /Remonter/)), { delay: 40 });
+    await page.waitForTimeout(600);
+    await expect(page.locator("#voile")).toBeHidden();
+  });
+
+  // À ces tailles, la fiche et la liste se recouvrent autrement : le second appui tombait sur
+  // « Précédent », ou sur un autre produit de la liste.
+  for (const [width, height] of [[1280, 760], [1920, 960]] as const)
+    test(`deux appuis rapides entre la liste et la fiche à ${width} × ${height}, ${quoi}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ reducedMotion: mouvement });
+      await ouvrirParc(page);
+      const departement = DEMO.find((p) => p.nom === "Écorce v3")!.departement;
+      await page.locator("#departements button", { hasText: departement }).click();
+      // La liste entière : chaque produit ouvre sa fiche, qui reste ; la croix ramène à la liste.
+      const noms = await page.locator(".option strong").allTextContents();
+      expect(noms).toContain("Écorce v3");
+      for (const [n, nom] of noms.entries()) {
+        await viser(page, /Remonter/);
+        await page.locator(".option").nth(n).dblclick({ delay: 40 });
+        await viser(page, /Remonter/);
+        await expect(panneau(page).locator("h2")).toHaveText(nom.replaceAll("\u00ad", ""));
+        await page.mouse.dblclick(...(await viser(page, /Remonter/)), { delay: 40 });
+        await viser(page, /Remonter/);
+        await expect(panneau(page), nom).toHaveAccessibleName(departement);
+      }
+    });
+}
 
 test("balayage : au doigt ou à la souris, et à deux doigts sur le pavé tactile, un pas par geste", async ({ page }) => {
   await ouvrirParc(page);
