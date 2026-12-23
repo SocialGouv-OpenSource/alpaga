@@ -54,6 +54,7 @@ jobs:
         run: npm run tauri build -- --target aarch64-apple-darwin --bundles app
 
       - name: Le parcours
+        timeout-minutes: 20
         run: node outils/essai-source/parcours.mjs jouer src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/parcours"
 
       # Même si le parcours a un échec : c'est une autre question.
@@ -66,10 +67,17 @@ jobs:
 
       - name: L'écran après un vrai clic, avec le correctif
         if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
+        timeout-minutes: 8
         run: node outils/essai-source/parcours.mjs ecran src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/ecran-app" app
+
+      - name: L'onglet épinglé, son moteur arrêté puis rouvert
+        if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs onglet src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/onglet"
 
       - name: Le témoin, sans le correctif
         if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
+        timeout-minutes: 8
         run: node outils/essai-source/parcours.mjs ecran src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/ecran-aucune" aucune
 
       - name: Images et journal
@@ -120,35 +128,52 @@ jobs:
         run: npm run tauri build -- --no-bundle
 
       - name: Le parcours
+        timeout-minutes: 20
         run: node outils/essai-source/parcours.mjs jouer src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/parcours"
 
       # Même si le parcours a un échec : ce sont deux questions différentes.
       - name: Le micro, app telle quelle
         if: ${{ !cancelled() && hashFiles('src-tauri/target/release/alpaga.exe') != '' }}
+        timeout-minutes: 8
         run: node outils/essai-source/parcours.mjs micro src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/micro-ferme" fermee
 
       - name: L'écran après un vrai clic, app telle quelle
         if: ${{ !cancelled() && hashFiles('src-tauri/target/release/alpaga.exe') != '' }}
+        timeout-minutes: 8
         run: node outils/essai-source/parcours.mjs ecran src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/ecran-app" app
 
-      - name: Reconstruire, politique de la page ouverte pour l'essai
+      # Dans l'app telle quelle : la seconde compilation retire l'option qui coupe la dictée.
+      - name: L'onglet épinglé, son moteur arrêté puis rouvert
+        if: ${{ !cancelled() && hashFiles('src-tauri/target/release/alpaga.exe') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs onglet src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/onglet"
+
+      - name: Reconstruire, politique de la page ouverte et voix, pour l'essai
         id: ouverte
         if: ${{ !cancelled() && hashFiles('src-tauri/target/release/alpaga.exe') != '' }}
         run: |
           node outils/essai-source/ouvrir-les-barrieres.mjs
-          npm run tauri build -- --no-bundle
+          npm run tauri build -- --no-bundle --features voix
 
       - name: Le micro, politique ouverte
         if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}
+        timeout-minutes: 8
         run: node outils/essai-source/parcours.mjs micro src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/micro-ouvert" ouverte
 
       - name: L'écran, politique ouverte, avec le filtre
         if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}
+        timeout-minutes: 8
         run: node outils/essai-source/parcours.mjs ecran src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/ecran-filtre" filtre
 
       - name: Le témoin, sans politique ni filtre
         if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}
+        timeout-minutes: 8
         run: node outils/essai-source/parcours.mjs ecran src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/ecran-aucune" aucune
+
+      - name: Le micro coupé par la coque dit pourquoi
+        if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}
+        timeout-minutes: 10
+        run: node outils/essai-source/parcours.mjs voix src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/voix"
 
       - name: Images et journal
         if: ${{ !cancelled() }}

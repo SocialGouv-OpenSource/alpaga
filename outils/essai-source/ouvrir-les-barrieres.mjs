@@ -1,10 +1,15 @@
 // Parcours d'essai (branche jetable) : prépare la seconde compilation, sur la copie de la machine de
 // GitHub. Jamais commité. Le correctif et les filtres de l'app restent en place ; ce qui change :
 //
-// - **Mac** : la page du PARC reçoit la sonde (`sonde-page.js`), et la variable
-//   ALPAGA_ESSAI_SANS_BARRIERE saute le correctif, pour le témoin ;
+// - **Mac** : la page du PARC reçoit la sonde (`sonde-page.js`), la variable
+//   ALPAGA_ESSAI_SANS_BARRIERE saute le correctif, pour le témoin, et le journal dit quels processus
+//   font tourner les deux pages : le parcours doit en arrêter un sans se tromper ;
 // - **Windows** : la politique de la page n'interdit plus ni le micro ni l'écran, pour voir ce que
 //   font les filtres quand la demande leur parvient ; la même variable laisse passer l'écran.
+//   L'option qui coupe la dictée est retirée : c'est son témoin, regardé sans être appelé.
+//   La voix du PARC est compilée (`--features voix`), avec un moteur factice à la place de la
+//   bibliothèque en C++. Le micro n'est accordé à la page que si ALPAGA_ESSAI_VOIX est posée : sans
+//   elle, les témoins du micro, de l'écran et de la dictée voient la même page qu'avant.
 
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,6 +17,28 @@ import { pathToFileURL } from "node:url";
 import { seulementSurGitHub } from "./commun.mjs";
 
 const SANS = 'std::env::var_os("ALPAGA_ESSAI_SANS_BARRIERE")';
+const VOIX = 'std::env::var_os("ALPAGA_ESSAI_VOIX")';
+const ici = (nom) => readFileSync(join(import.meta.dirname, nom), "utf8");
+
+/** Mac : les processus des deux pages, au journal, trois secondes après la création de l'onglet. */
+const MOTEURS = `
+        let teller = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let app = teller.clone();
+            let _ = teller.run_on_main_thread(move || {
+                unsafe fn engine(web: &AnyObject) -> i32 {
+                    unsafe { msg_send![web, _webProcessIdentifier] }
+                }
+                let ours = with(key, |view| unsafe { engine(&*Retained::as_ptr(&view.webview()).cast()) }).unwrap_or(0);
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.with_webview(move |view| {
+                        let chat = unsafe { engine(&*view.inner().cast()) };
+                        tracing::info!("coque : essai, moteurs : onglet {ours}, chat {chat}");
+                    });
+                }
+            });
+        });`;
 
 /** Remplace un texte qui doit être là une fois, et une seule. */
 function changer(texte, avant, apres) {
@@ -22,13 +49,22 @@ function changer(texte, avant, apres) {
 
 export const changements = {
   darwin: {
-    "src-tauri/src/coque/vue.rs": (texte) =>
-      changer(texte, "if let Err(error) = webkit::close_captures(&view, devices)", `if ${SANS}.is_none()\n            && let Err(error) = webkit::close_captures(&view, devices)`),
+    "src-tauri/src/coque/vue.rs": (entier) => {
+      const pose = "VIEWS.with(|views| views.borrow_mut().insert(key, view));";
+      const texte = changer(entier, pose, pose + MOTEURS);
+      return changer(texte, "if let Err(error) = webkit::close_captures(&view, devices)", `if ${SANS}.is_none()\n            && let Err(error) = webkit::close_captures(&view, devices)`);
+    },
   },
   win32: {
-    "src-tauri/src/coque/regles.rs": (texte) =>
-      changer(changer(texte, 'open("microphone", Asked::Microphone)', '"microphone=(self)".to_owned(), "display-capture=(self)".to_owned()'), /^ +"display-capture",\r?\n(?= +"encrypted-media")/m, ""),
-    "src-tauri/src/coque/vue/webview2.rs": (texte) => {
+    "src-tauri/Cargo.toml": (texte) => changer(texte, 'voix = ["dep:ct2rs-sys"]', "voix = []"),
+    "src-tauri/src/parc/voix/moteur.rs": () => ici("moteur-factice.rs"),
+    "src-tauri/src/parc/ecoute.js": (texte) => changer(texte, 'envoyer("ecoute", 0, "revenue");', 'if (!window.__essaiMuette) envoyer("ecoute", 0, "revenue");'),
+    "src-tauri/src/coque/regles.rs": (entier) => {
+      const texte = changer(entier, "self.integration.allows(Permission::Microphone)", `${VOIX}.is_some() && self.integration.allows(Permission::Microphone)`);
+      return changer(changer(texte, 'open("microphone", Asked::Microphone)', '"microphone=(self)".to_owned(), "display-capture=(self)".to_owned()'), /^ +"display-capture",\r?\n(?= +"encrypted-media")/m, "");
+    },
+    "src-tauri/src/coque/vue/webview2.rs": (entier) => {
+      const texte = changer(entier, ",ScriptedSpeechRecognition,UnprefixedSpeechRecognition\"", '"');
       const debut = texte.indexOf("capture d'écran refusée");
       if (debut < 0) throw new Error("filtre de l'écran introuvable");
       const fin = texte.indexOf("})),", debut);
@@ -40,5 +76,5 @@ export const changements = {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   seulementSurGitHub();
   for (const [fichier, faire] of Object.entries(changements[process.platform])) writeFileSync(fichier, faire(readFileSync(fichier, "utf8")));
-  if (process.platform === "darwin") appendFileSync("src-tauri/src/parc/mur.js", `\n${readFileSync(join(import.meta.dirname, "sonde-page.js"), "utf8")}`);
+  if (process.platform === "darwin") appendFileSync("src-tauri/src/parc/mur.js", `\n${ici("sonde-page.js")}`);
 }

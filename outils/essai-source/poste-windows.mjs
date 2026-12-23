@@ -1,17 +1,20 @@
 // Parcours d'essai de la source (branche jetable) : un Windows jetable de GitHub.
 //
-// L'app est la vraie, sans rien de changé. Pour voir ses pages, le parcours l'ouvre avec la
-// variable que Microsoft prévoit pour les essais de WebView2 : chaque page ouvre alors un port de
-// débogage sur cette machine. L'app ne le demande pas et n'en sait rien.
+// L'app est la vraie, sans rien de changé. Pour voir ses pages, le parcours pose la règle de machine
+// que Microsoft prévoit pour ajouter des options à WebView2 : chaque page ouvre alors un port de
+// débogage sur cette machine. L'app ne le demande pas et n'en sait rien. La variable
+// d'environnement du même usage ne suffit pas : depuis la version 150, WebView2 l'ignore pour une
+// app lancée en administrateur, et tout l'est sur une machine de GitHub.
 
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { chromium } from "@playwright/test";
 import { ID, SERVICE, attendre, commande } from "./commun.mjs";
 import { gestes } from "./pages.mjs";
 
 const REGLAGES = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+const OPTIONS = "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
 
 export function posteWindows({ app, sortie, travail, enPlus = "" }) {
   const config = join(process.env.APPDATA, ID);
@@ -51,6 +54,16 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
     return rendue;
   }
 
+  async function demanderAuNavigateur(vue, quoi) {
+    await page(vue);
+    const session = await liens[vue].navigateur.newBrowserCDPSession();
+    try {
+      return await session.send(quoi);
+    } finally {
+      await session.detach().catch(() => {});
+    }
+  }
+
   const poste = {
     systeme: "windows",
     config,
@@ -58,6 +71,10 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
     dossiers: [config, donnees],
     page,
     ...gestes(page),
+    /** Une étape arrêtée avant sa fin a pu laisser son app. Seulement sur une machine jetable. */
+    menage() {
+      if (commande("tasklist", ["/fi", `imagename eq ${basename(app)}`, "/nh"]).includes(basename(app))) commande("taskkill", ["/f", "/t", "/im", basename(app)]);
+    },
     async preparer() {
       mkdirSync(travail, { recursive: true });
       if (!existsSync(app)) throw new Error("app introuvable");
@@ -79,7 +96,8 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
       for (const fichier of Object.values(ports)) rmSync(fichier, { force: true });
       journal = join(travail, `brut-${nom}.log`);
       const ecrit = openSync(journal, "w");
-      const env = { ...process.env, ...variables, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=0 ${enPlus}`.trim() };
+      commande("reg", ["add", OPTIONS, "/v", basename(app), "/t", "REG_SZ", "/d", `--remote-debugging-port=0 ${enPlus}`.trim(), "/f"]);
+      const env = { ...process.env, ...variables };
       processus = spawn(app, [], { stdio: ["ignore", ecrit, ecrit], env });
       processus.on("error", () => {});
       if (!(await page("chat"))) throw new Error(`${nom} : l'app n'a pas montré sa page`);
@@ -100,6 +118,17 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
     /** Toutes les fenêtres visibles : « numéro|programme ». */
     fenetres: () => ps("fenetres", "toutes").split(/\r?\n/).filter(Boolean),
     vit: () => !!processus && processus.exitCode === null,
+    /** Les options reçues par le navigateur de cette vue : celles de l'app et celles du parcours. */
+    async options(vue) {
+      return (await demanderAuNavigateur(vue, "SystemInfo.getInfo")).commandLine;
+    },
+    /** Les processus des deux pages, dits par leurs navigateurs : l'onglet a le sien. */
+    async moteurs() {
+      const de = async (vue) => (await demanderAuNavigateur(vue, "SystemInfo.getProcessInfo")).processInfo.filter(({ type }) => type === "renderer").map(({ id }) => id);
+      const rendu = { onglet: await de("onglet"), chat: await de("chat") };
+      return rendu.onglet.length && rendu.chat.length ? rendu : null;
+    },
+    arreterUnMoteur: (lui) => commande("taskkill", ["/f", "/pid", String(lui)]),
     journal: () => (journal ? readFileSync(journal, "utf8") : ""),
     /** La clé est-elle au Gestionnaire d'identification ? Son nom seulement. */
     clePresente: () => commande("cmdkey", ["/list"]).includes(SERVICE),

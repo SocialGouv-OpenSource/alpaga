@@ -37,6 +37,11 @@ export function posteMac({ app, sortie, travail }) {
     donnees,
     // Tout ce que l'app écrit : ses données, son journal, les caches de ses pages.
     dossiers: [donnees, ...["Logs", "WebKit", "Caches", "HTTPStorages"].map((nom) => join(homedir(), "Library", nom, ID))],
+    /** Une étape arrêtée avant sa fin a pu laisser son app. Seulement sur une machine jetable. */
+    menage() {
+      const reste = numero();
+      if (reste) commande("kill", ["-9", reste]);
+    },
     async preparer() {
       mkdirSync(travail, { recursive: true });
       commande("swiftc", ["-O", "-o", outil, join(import.meta.dirname, "mac.swift")], { timeout: 180_000 });
@@ -87,6 +92,13 @@ export function posteMac({ app, sortie, travail }) {
       pid = null;
     },
     vit: () => !!pid && numero() === pid,
+    /** Les processus des deux pages, dits par l'app elle-même : jamais une recherche par nom. */
+    async moteurs() {
+      const dits = [...poste.journal().matchAll(/coque : essai, moteurs : onglet (\d+), chat (\d+)/g)].at(-1)?.slice(1).map(Number);
+      if (!dits || !dits.every((lui) => lui > 1 && lui !== Number(pid) && commande("ps", ["-o", "comm=", "-p", String(lui)]).trim().endsWith("/com.apple.WebKit.WebContent"))) return null;
+      return { onglet: [dits[0]], chat: [dits[1]] };
+    },
+    arreterUnMoteur: (lui) => commande("kill", ["-9", String(lui)]),
     journal: () => (journal ? readFileSync(journal, "utf8") : ""),
     // Le Mac présente les deux pages, le chat et l'onglet, dans un seul arbre.
     textes: async () => mac("textes", pid),

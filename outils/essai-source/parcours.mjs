@@ -9,9 +9,16 @@
 //   node outils/essai-source/parcours.mjs micro <app> <sortie> <travail> <fermee|ouverte>
 //       qui refuse le micro à la page et à un cadre (Windows) ;
 //   node outils/essai-source/parcours.mjs ecran <app> <sortie> <travail> <app|filtre|aucune>
-//       l'écran demandé après un vrai clic, et ce que le système en montre.
+//       l'écran demandé après un vrai clic, et ce que le système en montre ;
+//   node outils/essai-source/parcours.mjs onglet <app> <sortie> <travail>
+//       le moteur d'un onglet épinglé s'arrête d'un coup : l'onglet reste, vide, et se rouvre ;
+//   node outils/essai-source/parcours.mjs voix <app> <sortie> <travail>
+//       la coque coupe le micro, et la page dit pourquoi, même si elle met du temps à revenir (Windows).
 //
 // « TÉMOIN » : la même vérification sur un cas mauvais. Elle doit le voir, sinon elle ne prouve rien.
+// Un échec dit à qui la faute : « la coque » (ce qu'on éprouve), « l'essai » (un témoin ou une
+// condition de l'essai n'y est pas : le reste du point ne prouve rien), « à trancher » (un geste n'a
+// pas abouti ; l'image et le journal de l'app le diront).
 
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -60,14 +67,21 @@ export function carnet({ ecrire = console.log } = {}) {
     secrets,
     compte,
     dire,
-    voir(quoi, bon) {
+    voir(quoi, bon, faute = "la coque") {
       if (bon) compte.bons++;
-      else compte.echecs.push(quoi);
-      dire(bon ? `OK : ${quoi}` : `::error::ÉCHEC : ${quoi}`);
+      else compte.echecs.push(`[${faute}] ${quoi}`);
+      dire(bon ? `OK : ${quoi}` : `::error::ÉCHEC, ${faute} : ${quoi}`);
       return !!bon;
     },
     temoin(quoi, vu) {
-      return this.voir(`TÉMOIN, ${quoi}`, vu);
+      return this.voir(`TÉMOIN, ${quoi}`, vu, "l'essai");
+    },
+    /** Ce que l'essai doit avoir obtenu pour que la suite prouve quelque chose. */
+    condition(quoi, vu) {
+      return this.voir(`CONDITION, ${quoi}`, vu, "l'essai");
+    },
+    casse(quoi, erreur) {
+      return this.voir(`${quoi} : ${erreur.message}`, false, "à trancher");
     },
     observer: (quoi) => dire(`OBSERVÉ : ${quoi}`),
     nonJoue(quoi, raison) {
@@ -154,7 +168,7 @@ export async function jouer(poste, { travail, notes = carnet() }) {
     try {
       await corps();
     } catch (erreur) {
-      voir(`${titre} : ${erreur.message}`, false);
+      notes.casse(titre, erreur);
       image(`echec-${titre.slice(0, 7).replace(/\W+/g, "-")}`);
       if (poste.vit()) dire(`À l'écran : ${(await lit().catch(() => "illisible")).slice(0, 1500)}`);
       await poste.quitter().catch(() => {});
@@ -396,7 +410,7 @@ export async function verifier(poste, { travail, notes = carnet() }) {
     try {
       notes.voir(quoi, await corps());
     } catch (erreur) {
-      notes.voir(`${quoi} : ${erreur.message}`, false);
+      notes.voir(`${quoi} : ${erreur.message}`, false, "l'essai");
     }
   };
   await essayer("le trousseau se lit, et n'a rien au nom de la source", () => !poste.clePresente());
@@ -431,9 +445,7 @@ export async function micro(poste, { politique, notes = carnet() }) {
   const lignes = () => (propre(poste.journal()).match(/coque : micro refusé à l'onglet « parc »/g) ?? []).length;
   dire(`=== Le micro, politique ${politique === "ouverte" ? "ouverte pour l'essai" : "de l'app"}`);
   try {
-    rmSync(join(poste.config, "grist.json"), { force: true });
-    mkdirSync(poste.config, { recursive: true });
-    writeFileSync(join(poste.config, "integrations.json"), JSON.stringify({ parc: true }));
+    poserLeParcSeul(poste);
     await poste.lancer(`micro-${politique}`);
     await demo();
     await reglages();
@@ -477,10 +489,89 @@ export async function micro(poste, { politique, notes = carnet() }) {
     }
     await poste.quitter();
   } catch (erreur) {
-    voir(`micro : ${erreur.message}`, false);
+    notes.casse("micro", erreur);
     await poste.quitter().catch(() => {});
   }
   return notes;
+}
+
+/** Un bouton de la sonde, cliqué comme par une main : la réponse, et ce que le système a ouvert. */
+async function demanderA(poste, nom, image, { observer, dire }) {
+  const { lit } = pas(poste);
+  const refus = () => (propre(poste.journal()).match(/coque : capture d'écran refusée à l'onglet « parc »/g) ?? []).length;
+  if (!(await attendre(() => poste.voit("onglet", nom), 30))) throw new Error("la sonde n'est pas dans la page");
+  const [avant, lignes] = [new Set(poste.fenetres()), refus()];
+  await poste.cliquerPourDeVrai("onglet", nom);
+  const lire = async () => new RegExp(`réponse, ${nom} : ([^,.]+), geste (\\w+)`).exec(await lit());
+  const fini = await attendre(async () => {
+    const lu = await lire();
+    return lu && lu[1] !== "en attente" && lu;
+  }, 8);
+  const [, rendu, geste] = fini ?? (await lire()) ?? [null, "rien", "inconnu"];
+  await dormir(1000);
+  const neuves = poste.fenetres().filter((fenetre) => !avant.has(fenetre)).map((fenetre) => fenetre.split("|")[1]);
+  const filtre = refus() - lignes;
+  observer(`« ${nom} » : ${rendu} ; geste ${geste} ; fenêtre neuve : ${neuves.join(", ") || "aucune"}${poste.page ? ` ; ${filtre} refus du filtre au journal` : ""}`);
+  try {
+    poste.photo(`${image}-${nom.replace(/\W+/g, "-")}`);
+  } catch (erreur) {
+    dire(`Image impossible : ${erreur.message}`);
+  }
+  return { rendu, geste, neuves, filtre };
+}
+
+/** Les deux noms de la dictée, regardés sans être appelés. « oui/non » : avec préfixe, puis sans. */
+async function lireLaDictee(poste, { observer }) {
+  const { lit } = pas(poste);
+  const lue = await attendre(async () => /dictée (présente|absente), avec et sans préfixe : page (\w+)\/(\w+), rang (\w+)\/(\w+), cadre (\w+)\/(\w+)\./.exec(await lit()), 30);
+  observer(lue ? lue[0] : "dictée du navigateur : sonde muette");
+  const [, dictee, ...noms] = lue || [];
+  return { dictee, noms };
+}
+
+/** Windows : l'option de l'app est-elle dans ce que le navigateur de l'onglet a reçu ? */
+async function optionDeLaDictee(poste, { observer }) {
+  const recues = (await poste.options("onglet")).match(/--disable-blink-features=\S+/g) ?? [];
+  observer(`options reçues par WebView2 : ${recues.join(" ") || "aucune de ce nom"}`);
+  // Donnée deux fois, seule la dernière compterait.
+  return /ScriptedSpeechRecognition/.test(recues.at(-1)) && /UnprefixedSpeechRecognition/.test(recues.at(-1));
+}
+
+/** L'écran, par la page et par un cadre ; sur Mac, la dictée aussi. `filtre` : politique ouverte. */
+async function toutEstRefuse(poste, notes, image, filtre = false) {
+  const { voir, observer } = notes;
+  const attendu = poste.systeme === "mac" ? "absent" : /^(NotAllowedError|AbortError)$/;
+  for (const nom of ["Demander l’écran", "Demander l’écran par un cadre"]) {
+    const vu = await demanderA(poste, nom, image, notes);
+    notes.condition(`« ${nom} » : la page a bien reçu un geste`, vu.geste === "oui");
+    voir(`« ${nom} » : refusé (${vu.rendu})`, attendu instanceof RegExp ? attendu.test(vu.rendu) : vu.rendu === attendu);
+    voir(`« ${nom} » : aucune fenêtre du système`, vu.neuves.length === 0);
+    if (filtre) {
+      if (nom === "Demander l’écran") notes.temoin("politique ouverte, la demande arrive au filtre, qui la refuse et le dit", vu.filtre === 1);
+      else observer(`le cadre : ${vu.filtre ? "c'est notre filtre qui refuse" : "le moteur web refuse avant de demander à notre filtre"}`);
+    } else if (poste.page) voir(`« ${nom} » : la politique refuse seule, sans le filtre`, vu.filtre === 0);
+  }
+  if (poste.systeme === "mac") {
+    const vu = await demanderA(poste, "Dicter", image, notes);
+    notes.condition("« Dicter » : la page a bien reçu un geste", vu.geste === "oui");
+    voir(`« Dicter » : refusé (${vu.rendu})`, vu.rendu === "absent");
+    voir("« Dicter » : aucune fenêtre du système", vu.neuves.length === 0);
+  }
+}
+
+/** Le PARC allumé, et aucune trace des sujets d'avant : ni source, ni onglet épinglé, ni voix. */
+function poserLeParcSeul(poste) {
+  mkdirSync(poste.config, { recursive: true });
+  for (const nom of ["grist.json", "voix.json", "onglets.json"]) rmSync(join(poste.config, nom), { force: true });
+  writeFileSync(join(poste.config, "integrations.json"), JSON.stringify({ parc: true }));
+}
+
+/** Sous Windows, la sonde se pose par le port de débogage. Sur Mac, elle est dans la page. */
+async function poserLaSonde(poste) {
+  if (!poste.page) return;
+  const page = await poste.page("onglet");
+  await dormir(2000);
+  await page.evaluate(readFileSync(join(import.meta.dirname, "sonde-page.js"), "utf8"));
 }
 
 /**
@@ -493,78 +584,212 @@ export async function micro(poste, { politique, notes = carnet() }) {
 export async function ecran(poste, { barrieres, notes = carnet() }) {
   const { voir, observer, dire } = notes;
   const { lit, demo, reglages } = pas(poste);
-  const refus = () => (propre(poste.journal()).match(/coque : capture d'écran refusée à l'onglet « parc »/g) ?? []).length;
   dire(`=== L'écran, barrières : ${barrieres}`);
   try {
-    rmSync(join(poste.config, "grist.json"), { force: true });
-    mkdirSync(poste.config, { recursive: true });
-    writeFileSync(join(poste.config, "integrations.json"), JSON.stringify({ parc: true }));
+    poserLeParcSeul(poste);
     await poste.lancer(`ecran-${barrieres}`, barrieres === "aucune" ? { ALPAGA_ESSAI_SANS_BARRIERE: "1" } : {});
     await demo();
     await reglages();
     await poste.cliquer("chat", OUVRIR);
-    if (poste.page) {
-      const page = await poste.page("onglet");
-      await dormir(2000);
-      await page.evaluate(readFileSync(join(import.meta.dirname, "sonde-page.js"), "utf8"));
+    await poserLaSonde(poste);
+    const demander = (nom) => demanderA(poste, nom, `ecran-${barrieres}`, notes);
+    const { dictee, noms } = await lireLaDictee(poste, notes);
+    if (poste.options) {
+      const coupee = await optionDeLaDictee(poste, notes);
+      if (barrieres === "app") notes.condition("l'option de l'app est bien arrivée à WebView2", coupee);
+      else notes.condition("l'option de l'app est bien retirée, pour le témoin", !coupee);
     }
-    const demander = async (nom) => {
-      if (!(await attendre(() => poste.voit("onglet", nom), 30))) throw new Error("la sonde n'est pas dans la page");
-      const [avant, lignes] = [new Set(poste.fenetres()), refus()];
-      await poste.cliquerPourDeVrai("onglet", nom);
-      const lire = async () => new RegExp(`réponse, ${nom} : ([^,.]+), geste (\\w+)`).exec(await lit());
-      const fini = await attendre(async () => {
-        const lu = await lire();
-        return lu && lu[1] !== "en attente" && lu;
-      }, 8);
-      const [, rendu, geste] = fini ?? (await lire()) ?? [null, "rien", "inconnu"];
-      await dormir(1000);
-      const neuves = poste.fenetres().filter((fenetre) => !avant.has(fenetre)).map((fenetre) => fenetre.split("|")[1]);
-      const filtre = refus() - lignes;
-      observer(`« ${nom} » : ${rendu} ; geste ${geste} ; fenêtre neuve : ${neuves.join(", ") || "aucune"}${poste.page ? ` ; ${filtre} refus du filtre au journal` : ""}`);
-      try {
-        poste.photo(`ecran-${barrieres}-${nom.replace(/\W+/g, "-")}`);
-      } catch (erreur) {
-        dire(`Image impossible : ${erreur.message}`);
-      }
-      return { rendu, geste, neuves, filtre };
-    };
-    const dictee = await attendre(async () => /dictée (présente|absente)\./.exec(await lit())?.[1], 30);
-    observer(`dictée du navigateur, dans la page : ${dictee || "sonde muette"}`);
-    if (poste.systeme === "mac") {
-      if (barrieres === "aucune") notes.temoin("sans le correctif, la page a de quoi dicter", dictee === "présente");
-      else voir("la page n'a pas de quoi dicter", dictee === "absente");
-    }
+    // Windows : l'option de WebView2 n'est là que dans l'app telle quelle, la seconde compilation
+    // la retire. Mac : le témoin saute tout le correctif.
+    if (barrieres === "aucune" || (poste.systeme !== "mac" && barrieres === "filtre")) {
+      notes.temoin("sans ce qui la coupe, la page et ses cadres ont de quoi dicter", noms.length === 6 && [0, 2, 4].every((i) => noms[i] === "oui"));
+      if (poste.systeme !== "mac" && noms[1] !== "oui") observer("le nom sans préfixe manque aussi au témoin : son absence de l'app ne prouve rien");
+    } else voir("ni la page ni ses cadres n'ont de quoi dicter, sous aucun des deux noms", dictee === "absente" && noms.every((nom) => nom === "non"));
     if (barrieres === "aucune") {
       // Un seul geste : la fenêtre du système resterait devant le suivant.
       const vu = await demander("Demander l’écran");
-      voir("la page a bien reçu un geste", vu.geste === "oui");
+      notes.condition("la page a bien reçu un geste", vu.geste === "oui");
       notes.temoin("sans barrière, la demande part vraiment", vu.rendu === "en attente" || vu.neuves.length > 0);
       notes.temoin("et la recherche de fenêtres en voit une neuve", vu.neuves.length > 0);
     } else {
-      const attendu = poste.systeme === "mac" ? "absent" : /^(NotAllowedError|AbortError)$/;
-      for (const nom of ["Demander l’écran", "Demander l’écran par un cadre"]) {
-        const vu = await demander(nom);
-        voir(`« ${nom} » : la page a bien reçu un geste`, vu.geste === "oui");
-        voir(`« ${nom} » : refusé (${vu.rendu})`, attendu instanceof RegExp ? attendu.test(vu.rendu) : vu.rendu === attendu);
-        voir(`« ${nom} » : aucune fenêtre du système`, vu.neuves.length === 0);
-        if (barrieres === "filtre") {
-          if (nom === "Demander l’écran") notes.temoin("politique ouverte, la demande arrive au filtre, qui la refuse et le dit", vu.filtre === 1);
-          else observer(`le cadre : ${vu.filtre ? "c'est notre filtre qui refuse" : "le moteur web refuse avant de demander à notre filtre"}`);
-        } else if (poste.page) voir(`« ${nom} » : la politique refuse seule, sans le filtre`, vu.filtre === 0);
-      }
-      if (poste.systeme === "mac") {
-        const vu = await demander("Dicter");
-        voir("« Dicter » : la page a bien reçu un geste", vu.geste === "oui");
-        voir(`« Dicter » : refusé (${vu.rendu})`, vu.rendu === "absent");
-        voir("« Dicter » : aucune fenêtre du système", vu.neuves.length === 0);
-      }
+      await toutEstRefuse(poste, notes, `ecran-${barrieres}`, barrieres === "filtre");
     }
   } catch (erreur) {
-    voir(`écran : ${erreur.message}`, false);
+    notes.casse("écran", erreur);
     if (poste.vit()) dire(`À l'écran : ${(await lit().catch(() => "illisible")).slice(0, 1500)}`);
   }
   poste.tuer();
+  return notes;
+}
+
+/** Ce processus tourne-t-il encore ? */
+function vivant(numero) {
+  try {
+    process.kill(numero, 0);
+    return true;
+  } catch (erreur) {
+    return erreur.code === "EPERM";
+  }
+}
+
+/**
+ * Le moteur de la page d'un onglet épinglé s'arrête d'un coup, comme après une panne. L'onglet
+ * reste, vide ; le chat garde son moteur ; l'onglet se rouvre, et l'écran comme la dictée y sont
+ * encore coupés : le correctif change la façon de charger la page.
+ */
+export async function onglet(poste, { notes = carnet() }) {
+  const { voir, observer, condition, dire } = notes;
+  const { lit, montre, demo, reglages } = pas(poste);
+  const VIDE = "Le mur des produits n’est pas ouvert.";
+  const EPINGLE = "~^Le PARC,.*épinglé$";
+  const SONDE = "Demander l’écran";
+  const image = (nom) => {
+    try {
+      poste.photo(nom);
+    } catch (erreur) {
+      dire(`Image impossible (${nom}) : ${erreur.message}`);
+    }
+  };
+  dire("=== Le moteur d'un onglet épinglé s'arrête d'un coup");
+  try {
+    poserLeParcSeul(poste);
+    await poste.lancer("onglet");
+    await demo();
+    await reglages();
+    await poste.cliquer("chat", OUVRIR);
+    await poserLaSonde(poste);
+    condition("la page de l'onglet est là", await attendre(() => poste.voit("onglet", SONDE), 30));
+    await poste.cliquer("chat", "Épingler l’onglet Le PARC");
+    condition("l'onglet est épinglé", await attendre(() => poste.voit("chat", EPINGLE), 10));
+    condition("avant l'arrêt, l'onglet n'est pas dit vide", !(await lit()).includes(VIDE));
+    const avant = await attendre(() => poste.moteurs(), 20);
+    if (!avant || avant.onglet.some((lui) => avant.chat.includes(lui))) throw new Error("les moteurs des deux pages ne se distinguent pas : rien n'est arrêté");
+    observer(`moteurs : onglet ${avant.onglet.join(", ")} ; chat ${avant.chat.join(", ")}`);
+    // Une marque dans la page du chat : rechargée, elle ne l'aurait plus.
+    if (poste.page) await (await poste.page("chat")).evaluate(() => void (window.__essaiMarque = true));
+
+    // Un onglet a parfois deux processus sous Windows : le premier arrêté, l'autre part de lui-même.
+    for (const lui of avant.onglet) if (vivant(lui)) await Promise.resolve().then(() => poste.arreterUnMoteur(lui)).catch((erreur) => observer(erreur.message));
+    condition("le moteur de l'onglet est arrêté", await attendre(() => !avant.onglet.some(vivant), 10));
+    voir("la coque l'a vu", await attendre(() => /coque : onglet « parc » : le moteur de la page s'est arrêté/.test(propre(poste.journal())), 10));
+    voir("l'onglet reste, épinglé", await attendre(() => poste.voit("chat", EPINGLE), 10));
+    voir("il est vide, et propose de rouvrir", (await montre(VIDE, 10)) && (await attendre(() => poste.voit("chat", OUVRIR), 10)));
+    voir("sa page n'est plus là", !(await poste.voit("onglet", SONDE).catch(() => false)));
+    image("onglet-arrete");
+    const chatIntact = async () => avant.chat.some(vivant) && (!poste.page || (await (await poste.page("chat")).evaluate(() => window.__essaiMarque === true)));
+    voir("le chat garde sa page et son moteur", await chatIntact());
+
+    await poste.cliquer("chat", OUVRIR);
+    await poserLaSonde(poste);
+    voir("l'onglet se rouvre", await attendre(() => poste.voit("onglet", SONDE), 30));
+    const apres = await attendre(async () => {
+      const lus = await poste.moteurs();
+      return lus && !lus.onglet.some((lui) => avant.onglet.includes(lui)) && lus;
+    }, 20);
+    voir("avec un moteur neuf", !!apres);
+    const { dictee, noms } = await lireLaDictee(poste, notes);
+    if (poste.options) condition("l'option de l'app est encore arrivée à WebView2", await optionDeLaDictee(poste, notes));
+    voir("rouvert, il n'a toujours pas de quoi dicter", dictee === "absente" && noms.every((nom) => nom === "non"));
+    await toutEstRefuse(poste, notes, "onglet-rouvert");
+    voir("le chat a toujours sa page et son moteur", await chatIntact());
+    await poste.cliquer("chat", CHAT);
+    voir("et il répond", await attendre(() => poste.voit("chat", COMPTE), 10));
+  } catch (erreur) {
+    notes.casse("onglet", erreur);
+    image("onglet-echec");
+    if (poste.vit()) dire(`À l'écran : ${(await lit().catch(() => "illisible")).slice(0, 1500)}`);
+  }
+  poste.tuer();
+  return notes;
+}
+
+/** Le temps que met une page lente à finir de charger. La page, elle, n'attend que trois secondes. */
+const LENTEUR = 12_000;
+
+/**
+ * Windows : la coque coupe le micro en rechargeant la page, qui doit dire pourquoi. Micro inventé,
+ * moteur factice (`ouvrir-les-barrieres.mjs`). Chaque tour a son app :
+ *  - la page revient lentement : c'est le cas qui ratait ;
+ *  - le même, sans que la page demande la raison : le témoin, l'ancien comportement ;
+ *  - la page revient normalement.
+ */
+export async function voix(poste, { notes = carnet() }) {
+  const { voir, observer, condition, dire } = notes;
+  const { lit, demo, reglages } = pas(poste);
+  const PARC = "~^Le PARC($|,)";
+  const OUVERT = "Micro ouvert, couper";
+  const sonde = readFileSync(join(import.meta.dirname, "sonde-voix.js"), "utf8").trim();
+  for (const { nom, titre, lent, muette } of [
+    { nom: "lente", titre: "la page revient lentement", lent: LENTEUR, muette: false },
+    { nom: "muette", titre: "la page revient lentement et ne demande rien (témoin)", lent: LENTEUR, muette: true },
+    { nom: "normale", titre: "la page revient normalement", lent: 0, muette: false },
+  ]) {
+    dire(`=== Le micro coupé par la coque : ${titre}`);
+    try {
+      poserLeParcSeul(poste);
+      // Le moteur factice ne le lit pas ; l'app vérifie seulement qu'il est là.
+      const modele = join(poste.config, "modele-factice");
+      mkdirSync(modele, { recursive: true });
+      writeFileSync(join(modele, "model.bin"), "factice");
+      writeFileSync(join(poste.config, "voix.json"), JSON.stringify({ modele }));
+      await poste.lancer(`voix-${nom}`, { ALPAGA_ESSAI_VOIX: "1" });
+      await demo();
+      await reglages();
+      await poste.cliquer("chat", OUVRIR);
+      const page = await poste.page("onglet");
+      await page.addInitScript({ content: `${sonde}(${lent}, ${muette});` });
+      await poste.cliquerPourDeVrai("onglet", "Parler");
+      if (!(await attendre(() => poste.voit("onglet", OUVERT), 20))) throw new Error("le micro inventé ne s'ouvre pas");
+
+      const coupe = Date.now();
+      await poste.cliquer("chat", CHAT);
+      const retour = () => page.evaluate(() => window.__essaiRetour?.());
+      const raison = await attendre(() => /coque : l'onglet « parc » n'écoute plus \((.+?)\)/.exec(propre(poste.journal()))?.[1], 10);
+      voir("la coque coupe le micro quand le chat passe devant", !!raison);
+      const attendue = `Micro coupé : ${raison}.`;
+      const dite = await attendre(async () => (await retour())?.textes.find(({ texte }) => texte.includes(attendue)), LENTEUR / 1000 + 15);
+      if (lent && !muette && dite) {
+        // Une coupure d'avant, arrivée tard, ne doit pas fermer une écoute rouverte entre-temps.
+        await poste.cliquer("chat", PARC);
+        await poste.cliquerPourDeVrai("onglet", "Parler");
+        const rouvert = await attendre(() => poste.voit("onglet", OUVERT), 6);
+        condition("le micro se rouvre avant la fin du chargement", rouvert && !(await retour()).charge);
+      }
+      const vu = await attendre(async () => {
+        const lu = await retour();
+        return lu?.charge && lu;
+      }, LENTEUR / 1000 + 15);
+      if (!vu) throw new Error("la page n'a pas fini de charger");
+      await dormir(2500);
+      const { textes } = await retour();
+      const apres = (t) => `${((t - coupe) / 1000).toFixed(1)} s`;
+      observer(`depuis la coupure : page revenue à ${apres(vu.debut)}, raison ${dite ? `dite à ${apres(dite.t)}` : "jamais dite"}, chargement fini à ${apres(vu.charge)}`);
+      observer(`la page a dit : ${textes.map(({ t, texte }) => `« ${texte} » à ${apres(t)}`).join(", ") || "rien"}`);
+      if (lent) condition("le chargement a bien traîné", vu.charge - vu.debut >= LENTEUR * 0.8);
+      const sansRaison = textes.some(({ texte }) => /Micro coupé\.|Alpaga a rechargé la page/.test(texte));
+      if (muette) {
+        notes.temoin("sans la demande de la page, la raison n'arrive qu'après la fin du chargement", !!dite && dite.t >= vu.charge);
+        notes.temoin("et la page a d'abord dit qu'elle ne la savait pas", sansRaison);
+      } else {
+        voir(`la page dit pourquoi : « ${attendue} »`, !!raison && !!dite);
+        voir("jamais « Micro coupé » sans la vraie raison", !sansRaison);
+        if (lent) {
+          voir("elle le dit sans attendre la fin du chargement", !!dite && dite.t < vu.charge);
+          voir("le micro rouvert entre-temps le reste", await poste.voit("onglet", OUVERT));
+        } else voir("la raison reste affichée", textes.at(-1)?.texte === attendue);
+      }
+    } catch (erreur) {
+      notes.casse(`voix, ${titre}`, erreur);
+      if (poste.vit()) dire(`À l'écran : ${(await lit().catch(() => "illisible")).slice(0, 1500)}`);
+    }
+    try {
+      poste.photo(`voix-${nom}`);
+    } catch (erreur) {
+      dire(`Image impossible : ${erreur.message}`);
+    }
+    poste.tuer();
+    await dormir(1500);
+  }
   return notes;
 }
 
@@ -587,9 +812,9 @@ if (process.argv[1] === import.meta.filename) {
   // Playwright ne sert qu'à Windows : le Mac ne le charge pas.
   const creer = process.platform === "darwin" ? (await import("./poste-mac.mjs")).posteMac : (await import("./poste-windows.mjs")).posteWindows;
   const [geste, ...reste] = process.argv.slice(2);
-  const usage = { verifier: 1, jouer: 3, micro: 4, ecran: 4 };
+  const usage = { verifier: 1, jouer: 3, micro: 4, ecran: 4, onglet: 3, voix: 3 };
   if (reste.length !== usage[geste]) {
-    console.error("usage : parcours.mjs verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte> | ecran <app> <sortie> <travail> <app|filtre|aucune>");
+    console.error("usage : parcours.mjs verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte> | ecran <app> <sortie> <travail> <app|filtre|aucune> | onglet <app> <sortie> <travail> | voix <app> <sortie> <travail>");
     process.exit(2);
   }
   const [app, sortie, travail] = (geste === "verifier" ? [process.execPath, tmpdir(), reste[0]] : reste).map((chemin) => resolve(chemin));
@@ -597,12 +822,18 @@ if (process.argv[1] === import.meta.filename) {
   mkdirSync(travail, { recursive: true });
   if (process.platform === "darwin") console.log(execFileSync("sw_vers", { encoding: "utf8" }).trim(), process.arch);
   // Un micro inventé : la machine n'en a pas, et sans lui la demande échouerait avant tout refus.
-  const poste = creer({ app, sortie, travail, enPlus: geste === "micro" ? "--use-fake-device-for-media-stream" : "" });
+  const poste = creer({ app, sortie, travail, enPlus: geste === "micro" || geste === "voix" ? "--use-fake-device-for-media-stream" : "" });
+  if (geste !== "verifier") poste.menage();
   await poste.preparer();
-  const notes = geste === "verifier" ? await verifier(poste, { travail }) 
-    : geste === "micro" ? await micro(poste, { politique: reste[3] })
-    : geste === "ecran" ? await ecran(poste, { barrieres: reste[3] })
-    : await jouer(poste, { travail });
+  const gestes = {
+    verifier: () => verifier(poste, { travail }),
+    jouer: () => jouer(poste, { travail }),
+    micro: () => micro(poste, { politique: reste[3] }),
+    ecran: () => ecran(poste, { barrieres: reste[3] }),
+    onglet: () => onglet(poste, {}),
+    voix: () => voix(poste, {}),
+  };
+  const notes = await gestes[geste]();
   if (geste !== "verifier") publier(travail, sortie, notes);
   process.exit(notes.bilan());
 }
