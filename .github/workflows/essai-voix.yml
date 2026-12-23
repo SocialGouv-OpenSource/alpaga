@@ -1,6 +1,6 @@
-# Essai jetable : la voix du PARC se compile-t-elle, se lie-t-elle et se lance-t-elle sous
-# Windows et sous Linux ? Seulement à la poussée de sa branche ; ce fichier n'ira pas sur main.
-# Aucun secret, rien n'est publié, machines de GitHub seulement.
+# Essai jetable, deux questions sur `CXXFLAGS_x86_64_pc_windows_msvc=-MT` sous Windows : d'où vient
+# l'avertissement LNK4098, et l'app sans la voix en est-elle changée ? Seulement à la poussée de sa
+# branche ; ce fichier n'ira pas sur main. Aucun secret, rien n'est publié.
 name: Essai de la voix
 
 on:
@@ -10,49 +10,38 @@ on:
 permissions: {}
 
 env:
-  # Comme build.yml : objets NASM précompilés de la bibliothèque TLS, sous Windows.
+  # Comme build.yml.
   AWS_LC_SYS_PREBUILT_NASM: "1"
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  essai:
-    name: Compiler, lier, lancer (${{ matrix.systeme }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # Linux est vert depuis le premier lancement ; là, `CMAKE_PARALLEL` accélère la
-        # compilation. Sous Windows, il devient `-j`, que MSBuild ne connaît pas.
-        systeme: [windows-latest]
-    runs-on: ${{ matrix.systeme }}
+  avertissement:
+    name: D'où vient LNK4098
+    runs-on: windows-latest
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 120
+    timeout-minutes: 90
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
-      # Comme build.yml, pour que les poids se comparent.
-      CARGO_PROFILE_RELEASE_LTO: thin
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CXXFLAGS_x86_64_pc_windows_msvc: -MT
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Bibliothèques système de Tauri
-        if: runner.os == 'Linux'
-        run: outils/bibliotheques-tauri.sh
-
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: stable
 
-      # Le vrai programme : il crée un objet de la bibliothèque, et reçoit d'elle une erreur.
+      # Le vrai programme, lié à la bibliothèque de la voix, et qui la fait répondre.
       - name: Écrire le petit essai
         run: |
-          cmake --version | head -1; rustc --version
-          mkdir -p src-tauri/tests
+          mkdir -p src-tauri/tests sorties
           cat > src-tauri/tests/voix_liee.rs <<'RUST'
           //! La bibliothèque de la voix est liée, et répond.
           #![cfg(feature = "voix")]
@@ -63,73 +52,101 @@ jobs:
               let mut values = vec![0.5f32; 6];
               let view = StorageView::new(&[2, 3], &mut values, Device::CPU).unwrap();
               assert_eq!((view.size(), view.rank()), (6, 2));
-              // Un modèle absent : une erreur dite par la bibliothèque, pas un arrêt.
               let Err(error) = Whisper::new("modele-absent", Config::default()) else { panic!("erreur attendue") };
               println!("réponse de la bibliothèque : {error}");
           }
           RUST
 
-      # La bibliothèque mêle deux réglages : CTranslate2 en `/MT`, son pont C++ en `/MD`. Ici, tout
-      # en `/MT`, comme le reste d'Alpaga (`static_vcruntime`). Écrit `-MT` : bash prendrait `/MT`
-      # pour un chemin.
-      - name: Lier et lancer, pont C++ en -MT
-        id: pont
-        continue-on-error: true
+      # `/VERBOSE:LIB` pour chaque édition de liens, scripts de construction compris : elle dit
+      # quelles bibliothèques d'exécution sont lues. rustc rend ce texte en avertissement.
+      - name: Lier en disant les bibliothèques lues
         env:
-          CXXFLAGS_x86_64_pc_windows_msvc: -MT
+          RUSTFLAGS: -C link-arg=/VERBOSE:LIB
         run: |
-          debut=$SECONDS
-          cargo test --manifest-path src-tauri/Cargo.toml --locked --features voix --test voix_liee -- --nocapture
-          cargo test --manifest-path src-tauri/Cargo.toml --locked --features voix --lib parc
-          echo "MESURE essais avec la voix, pont en -MT : $((SECONDS - debut)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --features voix --test voix_liee -- --nocapture > sorties/liens.txt 2>&1 || { tail -60 sorties/liens.txt; exit 1; }
+          grep 'réponse de la bibliothèque' sorties/liens.txt
+          python outils/essai-voix-liens.py lire sorties/liens.txt | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Poids, pont C++ en -MT
-        id: poids_pont
-        if: ${{ !cancelled() && steps.pont.outcome == 'success' }}
-        env:
-          CXXFLAGS_x86_64_pc_windows_msvc: -MT
-        run: |
-          debut=$SECONDS
-          cargo build --release --manifest-path src-tauri/Cargo.toml --locked --bin alpaga --features voix
-          taille=$(wc -c < src-tauri/target/release/alpaga.exe | tr -d ' ')
-          echo "MESURE voix allumée, pont en -MT : $taille octets, $((SECONDS - debut)) s" | tee -a "$GITHUB_STEP_SUMMARY"
-          mkdir -p sorties && cp src-tauri/target/release/alpaga.exe sorties/voix-pont.exe
-
-      # L'autre voie, seulement si la première échoue : toute l'app en `crt-static`.
-      - name: Poids, crt-static, sans puis avec la voix
-        id: poids_statique
-        if: ${{ !cancelled() && steps.pont.outcome == 'failure' }}
-        env:
-          RUSTFLAGS: -C target-feature=+crt-static
-          CARGO_TARGET_DIR: ${{ github.workspace }}/cible-statique
-        run: |
-          mkdir -p sorties
-          for avec in "" "--features voix"; do
-            debut=$SECONDS
-            cargo build --release --manifest-path src-tauri/Cargo.toml --locked --bin alpaga $avec
-            taille=$(wc -c < cible-statique/release/alpaga.exe | tr -d ' ')
-            echo "MESURE ${avec:-sans la voix}, crt-static : $taille octets, $((SECONDS - debut)) s" | tee -a "$GITHUB_STEP_SUMMARY"
-            cp cible-statique/release/alpaga.exe "sorties/statique${avec:+-voix}.exe"
-          done
-
-      # Ni msvcp140 ni vcruntime140 : un poste sans le paquet de Microsoft ne lancerait pas l'app.
-      - name: DLL demandées
-        id: dll
+      - name: Qui réclame quelle bibliothèque d'exécution
         if: ${{ !cancelled() }}
         run: |
           vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
           dumpbin=$("$vswhere" -latest -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | tr -d '\r' | tail -1)
           [ -n "$dumpbin" ]
-          trouve=0
-          for exe in sorties/*.exe; do
-            "$(cygpath -u "$dumpbin")" -nologo -dependents "$(cygpath -w "$exe")" | tr -d '\r' > dll.txt
-            grep -qi 'kernel32.dll' dll.txt
-            echo "DLL $exe : $(grep -oiE '[a-z0-9._-]+\.dll' dll.txt | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
-            if grep -iE 'msvcp140|vcruntime140' dll.txt; then trouve=1; fi
-          done
-          [ "$trouve" = 0 ]
+          DUMPBIN="$dumpbin" python outils/essai-voix-liens.py objets src-tauri/target/debug | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Verdict
+      # La contre-épreuve : le même script de construction, sans la variable, n'avertit plus.
+      - name: Sans la variable, sans la voix
         if: ${{ !cancelled() }}
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/cible-sans
         run: |
-          echo "VERDICT Windows : pont en -MT ${{ steps.pont.outcome }} ; son poids ${{ steps.poids_pont.outcome }} ; poids crt-static ${{ steps.poids_statique.outcome }} ; DLL ${{ steps.dll.outcome }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          unset CXXFLAGS_x86_64_pc_windows_msvc
+          cargo check --manifest-path src-tauri/Cargo.toml --locked > sorties/sans.txt 2>&1 || { tail -40 sorties/sans.txt; exit 1; }
+          echo "LNK4098 sans la variable, sans la voix : $(grep -c LNK4098 sorties/sans.txt || true)" | tee -a "$GITHUB_STEP_SUMMARY"
+          export CXXFLAGS_x86_64_pc_windows_msvc=-MT CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cible-avec"
+          cargo check --manifest-path src-tauri/Cargo.toml --locked > sorties/avec.txt 2>&1 || { tail -40 sorties/avec.txt; exit 1; }
+          echo "LNK4098 avec la variable, sans la voix : $(grep -c LNK4098 sorties/avec.txt || true)" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -A6 LNK4098 sorties/avec.txt | grep -E 'LNK4098|generated' | tee -a "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: liens
+          path: sorties
+          retention-days: 7
+
+  sans-la-voix:
+    name: L'app sans la voix, sans puis avec -MT
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 150
+    env:
+      # Sans la date de l'édition de liens, qui différerait à chaque fois.
+      RUSTFLAGS: -C link-arg=/Brepro
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+
+      - run: npm ci
+
+      # Le même dossier, vidé entre deux : les chemins entrent dans l'exécutable.
+      - name: Construire deux fois depuis zéro, une troisième si elles diffèrent
+        run: |
+          mkdir -p sorties
+          construire() {
+            debut=$SECONDS
+            rm -rf src-tauri/target dist
+            npm run tauri build -- --no-bundle
+            mv src-tauri/target/release/alpaga.exe "sorties/$1.exe"
+            python outils/essai-voix-liens.py releve src-tauri/target/release/build > "sorties/$1.txt"
+            echo "MESURE $1 : $(sha256sum "sorties/$1.exe" | cut -d' ' -f1), $(wc -c < "sorties/$1.exe" | tr -d ' ') octets, $((SECONDS - debut)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+          construire sans-1
+          CXXFLAGS_x86_64_pc_windows_msvc=-MT construire avec
+          diff sorties/sans-1.txt sorties/avec.txt > sorties/objets.diff && echo "OBJETS : les mêmes" | tee -a "$GITHUB_STEP_SUMMARY" || { echo "OBJETS différents, sans puis avec :"; cat sorties/objets.diff; } | tee -a "$GITHUB_STEP_SUMMARY"
+          if cmp -s sorties/sans-1.exe sorties/avec.exe; then
+            echo "VERDICT : exécutables identiques, octet pour octet" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "OCTETS différents, sans puis avec : $(cmp -l sorties/sans-1.exe sorties/avec.exe | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+            construire sans-2
+            echo "OCTETS différents, deux fois sans : $(cmp -l sorties/sans-1.exe sorties/sans-2.exe | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+            diff sorties/sans-1.txt sorties/sans-2.txt > sorties/objets-sans.diff && echo "OBJETS, deux fois sans : les mêmes" | tee -a "$GITHUB_STEP_SUMMARY" || { echo "OBJETS différents, deux fois sans :"; cat sorties/objets-sans.diff; } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: releves
+          path: sorties/*.txt
+          retention-days: 7
