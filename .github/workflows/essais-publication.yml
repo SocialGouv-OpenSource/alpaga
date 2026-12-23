@@ -13,6 +13,7 @@ on:
       - outils/verifier-latest-json.sh
       - outils/retirer-version*
       - outils/version-precedente.sh
+      - outils/veille-mac*
       - .github/workflows/essais-publication.yml
   workflow_dispatch:
 
@@ -40,6 +41,10 @@ jobs:
 
       - name: Installer minisign
         run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+
+      # Rien à voir avec la publication, mais comme elle, il ne sert que hors des PR : dans la file.
+      - name: Veille du Mac de l'utilisateur, cas fabriqués
+        run: outils/veille-mac.essai.sh
 
       - name: Signatures, cas fabriqués
         run: outils/verifier-signatures.essai.sh
