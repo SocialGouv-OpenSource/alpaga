@@ -1266,8 +1266,30 @@ function forgetAccount() {
   markTimers.clear();
 }
 
+/** Canaux que l’on quitte d’ici : leur disparition n’a pas à s’expliquer. */
+const leaving = new Set<string>();
+
+/**
+ * Le canal ouvert vient de sortir de la liste sans qu’on l’ait quitté d’ici (#1095) : quitté
+ * depuis un autre appareil, ou retiré par un administrateur. Sans un mot, l’app semblait sauter
+ * d’elle-même à un autre canal.
+ */
+function sayIfGone(before: Channel | undefined, update: RoomsUpdate) {
+  const present = (id: string) => update.channels.some((c) => c.id === id);
+  const expected = !!before && leaving.has(before.id);
+  for (const id of leaving) if (!present(id)) leaving.delete(id);
+  if (!before || before.invited || expected || !update.channels.length || present(before.id)) return;
+  notify(
+    isDirect(before)
+      ? `Vous n’êtes plus dans la conversation avec ${channelTitle(before)}.`
+      : `Vous n’êtes plus membre de ${channelTitle(before)}.`,
+  );
+}
+
 function onRooms(update: RoomsUpdate) {
+  const open = state.view === "channel" ? state.channels.find((c) => c.id === state.channelId) : undefined;
   setState(withPending(update));
+  sayIfGone(open, update);
   openJoinedTeam();
   // Brouillons des canaux (#652) : lus une fois, pour marquer leur ligne d’un crayon.
   for (const c of update.channels) if (!c.invited) restoreDraft(c.id, null);
@@ -3437,9 +3459,11 @@ export async function soleAdmin(roomId: string): Promise<boolean> {
  * Ouvert, il se ferme : le bureau passe au premier canal de l’équipe, le téléphone revient à la liste.
  */
 export async function leaveChannel(roomId: string): Promise<string | null> {
+  leaving.add(roomId);
   try {
     await backend.leave(roomId);
   } catch (e) {
+    leaving.delete(roomId);
     return errorText(e);
   }
   setState({ modal: null, modalRoom: null });

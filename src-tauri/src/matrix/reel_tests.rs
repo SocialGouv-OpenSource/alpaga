@@ -381,6 +381,109 @@ async fn reel_reprise_apres_une_coupure() {
     .await;
 }
 
+/// Le serveur oublie où en était chaque synchronisation simplifiée, comme il le
+/// fait après une longue absence : l'app relancée repart d'une synchronisation
+/// neuve (`M_UNKNOWN_POS`).
+fn positions_oubliees() {
+    let nom = std::env::var("ALPAGA_ESSAI_CONTENEUR").unwrap_or_else(|_| "alpaga-synapse-essai".to_owned());
+    let code = "import sqlite3; base = sqlite3.connect('/data/homeserver.db', timeout=30); \
+                base.execute('PRAGMA foreign_keys = ON'); \
+                n = base.execute('DELETE FROM sliding_sync_connections').rowcount; base.commit(); \
+                assert n > 0, 'aucune position gardée'";
+    let status =
+        std::process::Command::new("docker").args(["exec", &nom, "python3", "-c", code]).status().expect("docker");
+    assert!(status.success(), "positions de synchronisation de {nom}");
+}
+
+/// Un canal quitté depuis un autre appareil sort de la liste (#1095) : app
+/// ouverte, app fermée au moment du départ, et app fermée assez longtemps pour
+/// que le serveur ait oublié où elle en était. Dans ce dernier cas, il ne
+/// reparle plus du canal quitté : la base locale le croyait toujours rejoint,
+/// et il restait dans la liste jusqu'à ce qu'on l'ouvre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_canal_quitte_depuis_un_autre_appareil() {
+    async fn canal(telephone: &Client, nom: &str) -> (String, Room) {
+        let mut demande = NewRoom::new();
+        demande.name = Some(format!("{nom} {}", random_hex(4).unwrap()));
+        let salon = telephone.create_room(demande).await.expect("canal créé au téléphone");
+        (salon.room_id().to_string(), salon)
+    }
+    /// Relance l'app, puis attend qu'un canal créé entre-temps arrive : la
+    /// synchronisation a eu lieu. Le canal quitté doit alors disparaître.
+    async fn relance(bench: &mut Bench, telephone: &Client, quitte: &str) -> bool {
+        let (temoin, _) = canal(telephone, "Témoin").await;
+        bench.reopen_app();
+        bench.service.clone().restore().await;
+        salons_quand(bench, "canal témoin après la relance", |salons| channel(salons, &temoin).is_some()).await;
+        parti(bench, quitte).await
+    }
+    async fn parti(bench: &Bench, id: &str) -> bool {
+        let limite = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < limite {
+            if channel(&serde_json::to_value(bench.service.rooms_snapshot()).unwrap(), id).is_none() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        false
+    }
+
+    let serveur = serveur();
+    let mut bench = Bench::new();
+    let store_id = random_hex(8).unwrap();
+    let dir = bench.service.stores_root().unwrap().join(&store_id);
+    let passphrase = random_hex(32).unwrap();
+    let client = MatrixService::build_client(&serveur.adresse, &dir, &passphrase).await.unwrap();
+    client.matrix_auth().login_username(&serveur.alice, &serveur.mot_de_passe).send().await.expect("connexion");
+    bench.set_stored(StoredSession {
+        homeserver: serveur.adresse.clone(),
+        session: client.matrix_auth().session().expect("session après la connexion"),
+        passphrase: passphrase.clone(),
+        store_id,
+    });
+    bench.service.clone().start(client, dir, passphrase).await.expect("démarrage du moteur");
+    let telephone = Client::builder().homeserver_url(&serveur.adresse).build().await.unwrap();
+    telephone
+        .matrix_auth()
+        .login_username(&serveur.alice, &serveur.mot_de_passe)
+        .send()
+        .await
+        .expect("connexion du téléphone");
+
+    let (ouverte, salon_ouverte) = canal(&telephone, "App ouverte").await;
+    let (fermee, salon_fermee) = canal(&telephone, "App fermée").await;
+    let (oubliee, salon_oubliee) = canal(&telephone, "Position oubliée").await;
+    salons_quand(&bench, "les trois canaux dans la liste", |salons| {
+        [&ouverte, &fermee, &oubliee].iter().all(|id| channel(salons, id).is_some())
+    })
+    .await;
+
+    salon_ouverte.leave().await.expect("canal quitté, app ouverte");
+    let app_ouverte = parti(&bench, &ouverte).await;
+
+    bench.close_app().await;
+    salon_fermee.leave().await.expect("canal quitté, app fermée");
+    let app_fermee = relance(&mut bench, &telephone, &fermee).await;
+
+    bench.close_app().await;
+    salon_oubliee.leave().await.expect("canal quitté, app fermée longtemps");
+    positions_oubliees();
+    let position_oubliee = relance(&mut bench, &telephone, &oubliee).await;
+
+    let mut au_clic = None;
+    if !position_oubliee {
+        // Ce que la recette a vu : l'ouvrir le fait disparaître.
+        let ouverture = bench.service.clone().timeline_open(oubliee.clone(), None).await;
+        au_clic = Some((ouverture.is_ok(), parti(&bench, &oubliee).await));
+    }
+    assert!(
+        app_ouverte && app_fermee && position_oubliee,
+        "sorti de la liste : app ouverte {app_ouverte}, app fermée {app_fermee}, position oubliée \
+         {position_oubliee} ; au clic (ouvert, parti) {au_clic:?}"
+    );
+}
+
 /// Le texte d'un message du salon, tel que le moteur l'a envoyé à l'interface :
 /// son identifiant sur le serveur et son genre (`text`, ou `utd` s'il est
 /// resté illisible).
