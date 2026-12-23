@@ -94,7 +94,7 @@ const Scanning = () => (
 const Failed = ({ retry }: { retry: () => void }) =>
   // Hors Tchap (#1179), pas d’antivirus, donc pas de téléchargement : réessayer n’y changerait rien.
   useStore(onOtherServer) ? (
-    <>Non téléchargeable ici : ce serveur n’a pas d’antivirus</>
+    <>Non téléchargeable ici : ce serveur n’a pas d’antivirus</>
   ) : (
     <>
       Analyse antivirus impossible ·{" "}

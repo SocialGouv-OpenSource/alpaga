@@ -31,9 +31,9 @@ pub struct StoredSession {
     pub passphrase: String,
     /// Dossier de la base locale, sous `stores/`.
     pub store_id: String,
-    /// Session sur un serveur Matrix hors Tchap (#1179). Absent d'une session
-    /// rangée avant ce champ : elle est sur Tchap.
-    #[serde(default)]
+    /// Session sur un serveur Matrix hors Tchap (#1179). Écrit pour elle seule :
+    /// une session sur Tchap se range comme avant ce champ.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub other_server: bool,
 }
 

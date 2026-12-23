@@ -152,7 +152,7 @@ async fn connexion_par_mot_de_passe() {
     bench.service.clone().logout().await.unwrap();
     drop(listening);
     let journal = journal.text();
-    assert!(journal.contains("Logging in"), "le journal n'est pas écouté");
+    assert!(journal.contains("Got response"), "le journal n'est pas écouté");
     assert!(!journal.contains(PASSWORD), "le mot de passe est au journal");
 }
 
@@ -202,7 +202,9 @@ async fn refus_du_mot_de_passe() {
         drop(listening);
         assert!(error.contains(expected), "{expected} : {error}");
         assert!(!error.contains(PASSWORD), "{error}");
-        assert!(!journal.text().contains(PASSWORD), "le mot de passe est au journal ({expected})");
+        let journal = journal.text();
+        assert!(journal.contains("connexion à un autre serveur impossible"), "refus absent du journal ({expected})");
+        assert!(!journal.contains(PASSWORD), "le mot de passe est au journal ({expected})");
         assert!(bench.stored().is_none(), "session rangée malgré le refus");
         assert!(bench.stores().is_empty(), "la base neuve reste");
         assert!(bench.emitted("session").is_empty(), "l'écran de connexion a changé");
@@ -251,6 +253,7 @@ async fn mot_de_passe_jamais_envoye() {
 
     // Ou il y renvoie.
     let server = mock_server().await;
+    server.mock_versions().with_simplified_sliding_sync().ok().mount().await;
     let elsewhere = ResponseTemplate::new(307).insert_header("location", "http://matrix.exemple.invalid/login");
     Mock::given(method("GET")).and(path(LOGIN)).respond_with(elsewhere).mount(server.server()).await;
     refused(&server, "injoignable").await;

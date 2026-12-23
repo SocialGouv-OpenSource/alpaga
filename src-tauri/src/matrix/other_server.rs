@@ -4,7 +4,8 @@
 //! Le mot de passe passe de la commande à la requête de connexion, et nulle
 //! part ailleurs : ni état de session, ni journal, ni erreur, ni disque. Les
 //! erreurs rendues sont donc des phrases d'ici ([`Refusal`]), jamais le texte
-//! du serveur, qui pourrait répéter ce qu'il a reçu.
+//! du serveur, qui pourrait répéter ce qu'il a reçu. Le SDK, lui, écrit ce
+//! texte au journal : il se tait pendant l'envoi du mot de passe.
 //!
 //! L'adresse doit être en HTTPS, sauf celle de cet ordinateur. La règle vaut
 //! pour l'adresse saisie, pour celle que donne le serveur (`.well-known`), et
@@ -27,6 +28,7 @@ use matrix_sdk::{
         error::{Error as ApiError, ErrorKind},
     },
 };
+use tracing::instrument::WithSubscriber;
 use url::{Host, Url};
 
 use super::{Arc, Client, MatrixService, Ordering, Result, anyhow, device_name, http, storage};
@@ -167,7 +169,9 @@ async fn password_login(client: &Client, user: &str, password: &str) -> Result<(
         return Err(Refusal::TooOld);
     }
     let login = client.matrix_auth().login_username(user, password).initial_device_display_name(&device_name());
-    match login.send().await {
+    // Sans journal : le SDK y met chaque réponse d'erreur, telle que le serveur
+    // l'a écrite. Le refus y sera, dans nos mots (`login_password`).
+    match login.send().with_subscriber(tracing::Dispatch::none()).await {
         Ok(_) => Ok(()),
         Err(matrix_sdk::Error::Http(error)) => Err(refusal(&error)),
         Err(_) => Err(Refusal::NotMatrix),
