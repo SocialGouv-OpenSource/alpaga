@@ -15,6 +15,10 @@
 # Dans les deux, Alpaga doit revenir seul, dans la nouvelle version, sans fenêtre d'erreur, et
 # les données de l'agent doivent être restées.
 #
+# L'effacement de la saisie automatique de WebView2 (#1129, autofill.rs) est vérifié en même
+# temps, sur un vrai WebView2. Il n'a lieu qu'une fois : selon ce que contient la version
+# précédente, il se fait à son lancement ou à celui de la candidate. L'un ou l'autre convient.
+#
 # Ce que l'essai ne joue pas : la recherche de mise à jour, le téléchargement et la signature.
 # L'adresse de latest.json est en dur dans l'app.
 #
@@ -138,6 +142,40 @@ function Attendre-Fenetre($app, [string] $quoi) {
   Write-Host "$quoi : fenêtre « $($app.MainWindowTitle) » (pid $($app.Id)), toujours là après 10 s."
 }
 
+# L'issue de l'effacement, d'après la marque « fait » et les lignes du journal : « fait », une
+# erreur, ou « rien ». La marque l'emporte : elle n'est posée qu'après un effacement réussi, même
+# si un lancement d'avant avait échoué.
+function Juger-Effacement([bool] $marque, [string[]] $lignes) {
+  if ($marque -or ($lignes -match "saisie automatique de WebView2 : effacée")) { return "fait" }
+  $erreur = $lignes -match "saisie automatique de WebView2 non effacée" | Select-Object -Last 1
+  if ($erreur) { return $erreur.Trim() }
+  return "rien"
+}
+
+# Les mots que WebView2 avait gardés sont-ils effacés (#1129) ? Une version d'avant l'effacement,
+# reconnue à son binaire, n'a rien à montrer : l'essai d'une PR joue des versions publiées.
+function Verifier-Effacement([string] $exe) {
+  $marque = "saisie-automatique-effacee"
+  $binaire = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($exe))
+  if (-not $binaire.Contains($marque)) {
+    Write-Host "::warning::Effacement de la saisie automatique non vérifié : cette version ne le contient pas (#1129)."
+    return
+  }
+  $local = Join-Path $env:LOCALAPPDATA "fr.gouv.social.alpaga"
+  $issue = "rien"
+  # WebView2 efface de son côté : on lui laisse 30 s.
+  for ($i = 0; $i -lt 30 -and $issue -eq "rien"; $i++) {
+    if ($i) { Start-Sleep -Seconds 1 }
+    $lignes = @("alpaga.1.log", "alpaga.log" | ForEach-Object { Join-Path $local "logs\$_" } | Where-Object { Test-Path $_ } |
+        ForEach-Object { Get-Content $_ -Encoding utf8 } | Where-Object { $_ -match "saisie automatique de WebView2" })
+    $issue = Juger-Effacement (Test-Path (Join-Path $local $marque)) $lignes
+  }
+  if ($issue -eq "rien") { Echec "saisie automatique de WebView2 : ni marque ni ligne au journal, elle n'a pas été effacée (#1129)" }
+  if ($issue -ne "fait") { Echec "saisie automatique de WebView2 : $issue" }
+  Write-Host "Saisie automatique de WebView2 effacée ($($lignes.Count) ligne(s) au journal)."
+  $lignes | ForEach-Object { Write-Host "  $_" }
+}
+
 function Arreter-Alpaga {
   Get-Process alpaga -ErrorAction SilentlyContinue | Stop-Process -Force
   # WebView2 garde parfois des processus quelques secondes.
@@ -206,6 +244,7 @@ function Essayer([string] $nom, [bool] $seFerme) {
   Capturer ($nom -replace " ", "-")
   foreach ($temoin in $temoins) { if (-not (Test-Path $temoin)) { Echec "donnée de l'agent perdue : $temoin" } }
   Write-Host "Données gardées : $($temoins.Count) dossier(s)."
+  Verifier-Effacement $exe
 
   Arreter-Alpaga
   Desinstaller $exe

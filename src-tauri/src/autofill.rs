@@ -25,6 +25,7 @@ use std::path::Path;
 const GENERAL_AUTOFILL: i32 = 1 << 10;
 
 /// La marque « fait », à côté du profil WebView2, dans les données locales de l'app.
+/// `outils/essai-mise-a-jour-windows.ps1` la cherche, ainsi que les lignes de `finish`.
 const MARK: &str = "saisie-automatique-effacee";
 
 /// Reste-t-il à effacer, d'après la marque ?
