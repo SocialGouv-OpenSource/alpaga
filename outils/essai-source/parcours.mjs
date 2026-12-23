@@ -7,7 +7,9 @@
 //   node outils/essai-source/parcours.mjs jouer <app> <sortie> <travail>
 //       le parcours : les points 1 à 7 ;
 //   node outils/essai-source/parcours.mjs micro <app> <sortie> <travail> <fermee|ouverte>
-//       qui refuse le micro à la page et à un cadre (Windows).
+//       qui refuse le micro à la page et à un cadre (Windows) ;
+//   node outils/essai-source/parcours.mjs ecran <app> <sortie> <travail> <app|filtre|aucune>
+//       l'écran demandé après un vrai clic, et ce que le système en montre.
 //
 // « TÉMOIN » : la même vérification sur un cas mauvais. Elle doit le voir, sinon elle ne prouve rien.
 
@@ -420,7 +422,7 @@ export async function verifier(poste, { travail, notes = carnet() }) {
  * Le micro sous Windows : qui le refuse à la page, et à un cadre qu'elle ajoute ?
  *
  * `politique` : « fermee », l'app telle quelle ; « ouverte », la même, où la politique de la page ne
- * ferme plus le micro (`micro-ouvert.mjs`). Le filtre de la vue, lui, ne change pas : il doit tout
+ * ferme plus le micro (`ouvrir-les-barrieres.mjs`). Le filtre de la vue, lui, ne change pas : il doit tout
  * refuser, et sa ligne au journal dit que c'est bien lui.
  */
 export async function micro(poste, { politique, notes = carnet() }) {
@@ -481,6 +483,81 @@ export async function micro(poste, { politique, notes = carnet() }) {
   return notes;
 }
 
+/**
+ * L'écran, demandé par la page après un vrai clic : que lui répond-on, et le système a-t-il ouvert
+ * une fenêtre ? `barrieres` :
+ *  - « app » : l'app telle quelle (Windows), ou la même avec la sonde dans sa page (Mac) ;
+ *  - « filtre » (Windows) : la politique de la page n'interdit plus rien, il reste le filtre ;
+ *  - « aucune » : le témoin, sans correctif sur Mac, sans filtre ni politique sous Windows.
+ */
+export async function ecran(poste, { barrieres, notes = carnet() }) {
+  const { voir, observer, dire } = notes;
+  const { lit, demo, reglages } = pas(poste);
+  const refus = () => (propre(poste.journal()).match(/coque : capture d'écran refusée à l'onglet « parc »/g) ?? []).length;
+  dire(`=== L'écran, barrières : ${barrieres}`);
+  try {
+    rmSync(join(poste.config, "grist.json"), { force: true });
+    mkdirSync(poste.config, { recursive: true });
+    writeFileSync(join(poste.config, "integrations.json"), JSON.stringify({ parc: true }));
+    await poste.lancer(`ecran-${barrieres}`, barrieres === "aucune" ? { ALPAGA_ESSAI_SANS_BARRIERE: "1" } : {});
+    await demo();
+    await reglages();
+    await poste.cliquer("chat", OUVRIR);
+    if (poste.page) {
+      const page = await poste.page("onglet");
+      await dormir(2000);
+      await page.evaluate(readFileSync(join(import.meta.dirname, "sonde-page.js"), "utf8"));
+    }
+    const demander = async (nom) => {
+      if (!(await attendre(() => poste.voit("onglet", nom), 30))) throw new Error("la sonde n'est pas dans la page");
+      const [avant, lignes] = [new Set(poste.fenetres()), refus()];
+      await poste.cliquerPourDeVrai("onglet", nom);
+      const lire = async () => new RegExp(`réponse, ${nom} : ([^,.]+), geste (\\w+)`).exec(await lit());
+      const fini = await attendre(async () => {
+        const lu = await lire();
+        return lu && lu[1] !== "en attente" && lu;
+      }, 8);
+      const [, rendu, geste] = fini ?? (await lire()) ?? [null, "rien", "inconnu"];
+      await dormir(1000);
+      const neuves = poste.fenetres().filter((fenetre) => !avant.has(fenetre)).map((fenetre) => fenetre.split("|")[1]);
+      const filtre = refus() - lignes;
+      observer(`« ${nom} » : ${rendu} ; geste ${geste} ; fenêtre neuve : ${neuves.join(", ") || "aucune"}${poste.page ? ` ; ${filtre} refus du filtre au journal` : ""}`);
+      try {
+        poste.photo(`ecran-${barrieres}-${nom.replace(/\W+/g, "-")}`);
+      } catch (erreur) {
+        dire(`Image impossible : ${erreur.message}`);
+      }
+      return { rendu, geste, neuves, filtre };
+    };
+    if (barrieres === "aucune") {
+      // Un seul geste : la fenêtre du système resterait devant le suivant.
+      const vu = await demander("Demander l’écran");
+      voir("la page a bien reçu un geste", vu.geste === "oui");
+      notes.temoin("sans barrière, la demande part vraiment", vu.rendu === "en attente" || vu.neuves.length > 0);
+      notes.temoin("et la recherche de fenêtres en voit une neuve", vu.neuves.length > 0);
+    } else {
+      const attendu = poste.systeme === "mac" ? "absent" : /^(NotAllowedError|AbortError)$/;
+      for (const nom of ["Demander l’écran", "Demander l’écran par un cadre"]) {
+        const vu = await demander(nom);
+        voir(`« ${nom} » : la page a bien reçu un geste`, vu.geste === "oui");
+        voir(`« ${nom} » : refusé (${vu.rendu})`, attendu instanceof RegExp ? attendu.test(vu.rendu) : vu.rendu === attendu);
+        voir(`« ${nom} » : aucune fenêtre du système`, vu.neuves.length === 0);
+        if (barrieres === "filtre") {
+          if (nom === "Demander l’écran") notes.temoin("politique ouverte, la demande arrive au filtre, qui la refuse et le dit", vu.filtre === 1);
+          else observer(`le cadre : ${vu.filtre ? "c'est notre filtre qui refuse" : "le moteur web refuse avant de demander à notre filtre"}`);
+        } else if (poste.page) voir(`« ${nom} » : la politique refuse seule, sans le filtre`, vu.filtre === 0);
+      }
+      // En dernier, et sans rien en conclure : ce chemin n'est pas celui du correctif.
+      if (poste.systeme === "mac") await demander("Dicter");
+    }
+  } catch (erreur) {
+    voir(`écran : ${erreur.message}`, false);
+    if (poste.vit()) dire(`À l'écran : ${(await lit().catch(() => "illisible")).slice(0, 1500)}`);
+  }
+  poste.tuer();
+  return notes;
+}
+
 /** Du journal de l'app, seules les lignes de la coque sortent, sans rien de secret. */
 export function publier(travail, sortie, notes) {
   const lignes = [];
@@ -500,9 +577,9 @@ if (process.argv[1] === import.meta.filename) {
   // Playwright ne sert qu'à Windows : le Mac ne le charge pas.
   const creer = process.platform === "darwin" ? (await import("./poste-mac.mjs")).posteMac : (await import("./poste-windows.mjs")).posteWindows;
   const [geste, ...reste] = process.argv.slice(2);
-  const usage = { verifier: 1, jouer: 3, micro: 4 };
+  const usage = { verifier: 1, jouer: 3, micro: 4, ecran: 4 };
   if (reste.length !== usage[geste]) {
-    console.error("usage : parcours.mjs verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte>");
+    console.error("usage : parcours.mjs verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte> | ecran <app> <sortie> <travail> <app|filtre|aucune>");
     process.exit(2);
   }
   const [app, sortie, travail] = (geste === "verifier" ? [process.execPath, tmpdir(), reste[0]] : reste).map((chemin) => resolve(chemin));
@@ -512,7 +589,10 @@ if (process.argv[1] === import.meta.filename) {
   // Un micro inventé : la machine n'en a pas, et sans lui la demande échouerait avant tout refus.
   const poste = creer({ app, sortie, travail, enPlus: geste === "micro" ? "--use-fake-device-for-media-stream" : "" });
   await poste.preparer();
-  const notes = geste === "verifier" ? await verifier(poste, { travail }) : geste === "micro" ? await micro(poste, { politique: reste[3] }) : await jouer(poste, { travail });
+  const notes = geste === "verifier" ? await verifier(poste, { travail }) 
+    : geste === "micro" ? await micro(poste, { politique: reste[3] })
+    : geste === "ecran" ? await ecran(poste, { barrieres: reste[3] })
+    : await jouer(poste, { travail });
   if (geste !== "verifier") publier(travail, sortie, notes);
   process.exit(notes.bilan());
 }

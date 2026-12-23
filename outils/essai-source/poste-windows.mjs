@@ -75,11 +75,11 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
       commande("reg", ["add", REGLAGES, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"]);
     },
     proxyPose: () => /ProxyEnable\s+REG_DWORD\s+0x1/.test(commande("reg", ["query", REGLAGES, "/v", "ProxyEnable"])),
-    async lancer(nom) {
+    async lancer(nom, variables = {}) {
       for (const fichier of Object.values(ports)) rmSync(fichier, { force: true });
       journal = join(travail, `brut-${nom}.log`);
       const ecrit = openSync(journal, "w");
-      const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=0 ${enPlus}`.trim() };
+      const env = { ...process.env, ...variables, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=0 ${enPlus}`.trim() };
       processus = spawn(app, [], { stdio: ["ignore", ecrit, ecrit], env });
       processus.on("error", () => {});
       if (!(await page("chat"))) throw new Error(`${nom} : l'app n'a pas montré sa page`);
@@ -90,6 +90,15 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
       if (!(await attendre(() => processus.exitCode !== null, 20))) throw new Error("l'app tourne encore 20 s après la demande de quitter");
       processus = null;
     },
+    /** Sans lui laisser le choix, avec les programmes de ses pages. */
+    tuer() {
+      if (processus) commande("taskkill", ["/f", "/t", "/pid", String(processus.pid)]);
+      processus = null;
+    },
+    // Playwright envoie de vraies touches et de vrais clics au moteur : il y voit une personne.
+    cliquerPourDeVrai: (vue, nom) => poste.cliquer(vue, nom),
+    /** Toutes les fenêtres visibles : « numéro|programme ». */
+    fenetres: () => ps("fenetres", "toutes").split(/\r?\n/).filter(Boolean),
     vit: () => !!processus && processus.exitCode === null,
     journal: () => (journal ? readFileSync(journal, "utf8") : ""),
     /** La clé est-elle au Gestionnaire d'identification ? Son nom seulement. */

@@ -1,7 +1,7 @@
 # Parcours d'essai de la source (branche jetable) : les gestes que Node ne sait pas faire sous
 # Windows. « quitter » est repris d'essai-ouvertures-windows.ps1.
 #
-# Usage : pwsh windows.ps1 quitter <pid> | photo <fichier.png> | droits <fichier> | approuve <certificat>
+# Usage : pwsh windows.ps1 quitter <pid> | photo <fichier.png> | droits <fichier> | approuve <certificat> | fenetres toutes
 param([Parameter(Mandatory)] [string] $Geste, [Parameter(Mandatory)] [string] $Quoi)
 $ErrorActionPreference = "Stop"
 
@@ -31,7 +31,7 @@ if ($Geste -eq "approuve") {
   exit 0
 }
 
-if ($Geste -ne "quitter") { Write-Error "geste inconnu" }
+if ($Geste -notin "quitter", "fenetres") { Write-Error "geste inconnu" }
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -43,6 +43,16 @@ public static class ArretDeWindows {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr fenetre, StringBuilder nom, int taille);
   [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SendMessageTimeoutW(IntPtr fenetre, uint message, IntPtr w, IntPtr l, uint options, uint delai, out IntPtr resultat);
   // La fenêtre d'événements de l'app reçoit WM_ENDSESSION, comme à l'arrêt de Windows.
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr fenetre);
+  public static System.Collections.Generic.List<string> Visibles() {
+    var vues = new System.Collections.Generic.List<string>();
+    EnumWindows((fenetre, rien) => {
+      uint sien; GetWindowThreadProcessId(fenetre, out sien);
+      if (IsWindowVisible(fenetre)) vues.Add(fenetre.ToInt64() + "|" + sien);
+      return true;
+    }, IntPtr.Zero);
+    return vues;
+  }
   public static bool Envoyer(int pid) {
     bool envoye = false;
     EnumWindows((fenetre, rien) => {
@@ -60,4 +70,11 @@ public static class ArretDeWindows {
   }
 }
 "@
+if ($Geste -eq "fenetres") {
+  foreach ($vue in [ArretDeWindows]::Visibles()) {
+    $numero, $sien = $vue.Split("|")
+    Write-Output "$numero|$((Get-Process -Id $sien -ErrorAction SilentlyContinue).ProcessName)"
+  }
+  exit 0
+}
 if (-not [ArretDeWindows]::Envoyer([int] $Quoi)) { Write-Error "la fenêtre d'événements de l'app est introuvable" }

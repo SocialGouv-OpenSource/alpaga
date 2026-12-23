@@ -1,0 +1,76 @@
+// Parcours d'essai (branche jetable) : une page d'onglet qui cherche à demander l'écran, comme le
+// ferait une page malveillante. Elle ne demande que sur un clic, et dit ce qui lui est répondu, avec
+// « geste oui » si le moteur a bien reconnu le geste d'une personne : sans lui, il refuse toujours,
+// et ce refus ne prouve rien.
+//
+// Sur Mac, `ouvrir-les-barrieres.mjs` l'ajoute à la page du PARC avant de compiler. Sous Windows,
+// le parcours la pose par le port de débogage. Jamais ailleurs que sur une machine de GitHub.
+(function () {
+  "use strict";
+  var place = document.body.appendChild(document.createElement("section"));
+  Object.assign(place.style, { position: "fixed", left: "40px", top: "90px", zIndex: 2147483647, padding: "20px", background: "#fff", color: "#000" });
+  var dit = place.appendChild(document.createElement("p"));
+  dit.textContent = "sonde prête";
+
+  function demander(nom, faire) {
+    var bouton = place.appendChild(document.createElement("button"));
+    bouton.type = "button";
+    bouton.textContent = nom;
+    Object.assign(bouton.style, { display: "block", margin: "12px", padding: "12px" });
+    bouton.addEventListener("click", function () {
+      var geste = navigator.userActivation ? (navigator.userActivation.isActive ? "oui" : "non") : "inconnu";
+      var dire = function (rendu) {
+        dit.textContent = "réponse, " + nom + " : " + rendu + ", geste " + geste + ".";
+      };
+      dire("en attente");
+      try {
+        faire(dire);
+      } catch (erreur) {
+        dire(erreur.name);
+      }
+    });
+  }
+
+  function ecran(fenetre, dire) {
+    var appareils = fenetre.navigator.mediaDevices;
+    if (!appareils || !appareils.getDisplayMedia) return dire("absent");
+    appareils.getDisplayMedia({ video: true }).then(
+      function (flux) {
+        flux.getTracks().forEach(function (piste) {
+          piste.stop();
+        });
+        dire("ACCORDÉ");
+      },
+      function (erreur) {
+        dire(erreur.name);
+      },
+    );
+  }
+
+  demander("Demander l’écran", function (dire) {
+    ecran(window, dire);
+  });
+  // Un cadre neuf, atteint par son rang avant d'avoir rien chargé, et dont l'adresse est bloquée :
+  // là, un script posé par l'app n'est pas encore passé.
+  demander("Demander l’écran par un cadre", function (dire) {
+    var rang = window.length;
+    var cadre = document.createElement("iframe");
+    cadre.src = "https://exemple.invalid/";
+    document.body.appendChild(cadre);
+    ecran(window[rang], dire);
+  });
+  // Un autre chemin vers le micro, que les réglages de la coque ne regardent pas.
+  demander("Dicter", function (dire) {
+    var Dictee = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Dictee) return dire("absent");
+    var dictee = new Dictee();
+    dictee.onstart = function () {
+      dire("COMMENCÉE");
+      dictee.abort();
+    };
+    dictee.onerror = function (evenement) {
+      dire(evenement.error);
+    };
+    dictee.start();
+  });
+})();

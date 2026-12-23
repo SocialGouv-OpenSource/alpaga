@@ -65,9 +65,9 @@ export function posteMac({ app, sortie, travail }) {
       commande("sudo", ["-n", "networksetup", "-setsecurewebproxystate", reseau(), "off"]);
     },
     proxyPose: () => /HTTPSEnable : 1/.test(commande("scutil", ["--proxy"])),
-    async lancer(nom) {
+    async lancer(nom, variables = {}) {
       journal = join(travail, `brut-${nom}.log`);
-      commande("open", ["-n", "--stdout", journal, "--stderr", journal, app]);
+      commande("open", ["-n", "--stdout", journal, "--stderr", journal, ...Object.entries(variables).flatMap(([cle, valeur]) => ["--env", `${cle}=${valeur}`]), app]);
       pid = await attendre(() => {
         const lu = numero();
         return lu && Number(mac("fenetres", lu)) > 0 && lu;
@@ -81,6 +81,11 @@ export function posteMac({ app, sortie, travail }) {
       if (!(await attendre(() => !numero(), 20))) throw new Error("l'app tourne encore 20 s après la demande de quitter");
       pid = null;
     },
+    /** Sans lui laisser le choix : une fenêtre du système peut retenir l'app. */
+    tuer() {
+      if (pid) commande("kill", ["-9", pid]);
+      pid = null;
+    },
     vit: () => !!pid && numero() === pid,
     journal: () => (journal ? readFileSync(journal, "utf8") : ""),
     // Le Mac présente les deux pages, le chat et l'onglet, dans un seul arbre.
@@ -91,6 +96,13 @@ export function posteMac({ app, sortie, travail }) {
       mac("presser", pid, nom);
       await dormir(300);
     },
+    /** À la souris, comme une main : le moteur web n'accorde l'écran qu'après un vrai geste. */
+    async cliquerPourDeVrai(vue, nom) {
+      if (!(await attendre(() => poste.voit(vue, nom), 25))) throw new Error(`rien à cliquer qui s'appelle « ${nom} »`);
+      mac("cliquer", pid, nom);
+    },
+    /** Toutes les fenêtres à l'écran : « numéro|programme ». */
+    fenetres: () => mac("ecran").split("\n").filter(Boolean),
     async saisir(vue, nom, texte) {
       if (!(await attendre(() => poste.voit(vue, nom, "champ"), 25))) throw new Error(`aucun champ « ${nom} »`);
       commande(outil, ["saisir", pid, nom], { input: texte });

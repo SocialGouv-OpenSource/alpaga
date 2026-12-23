@@ -56,6 +56,22 @@ jobs:
       - name: Le parcours
         run: node outils/essai-source/parcours.mjs jouer src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/parcours"
 
+      # Même si le parcours a un échec : c'est une autre question.
+      - name: Reconstruire, avec la sonde de l'écran dans la page
+        id: sonde
+        if: ${{ !cancelled() && hashFiles('src-tauri/target/aarch64-apple-darwin/release/alpaga') != '' }}
+        run: |
+          node outils/essai-source/ouvrir-les-barrieres.mjs
+          npm run tauri build -- --target aarch64-apple-darwin --bundles app
+
+      - name: L'écran après un vrai clic, avec le correctif
+        if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
+        run: node outils/essai-source/parcours.mjs ecran src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/ecran-app" app
+
+      - name: Le témoin, sans le correctif
+        if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
+        run: node outils/essai-source/parcours.mjs ecran src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/ecran-aucune" aucune
+
       - name: Images et journal
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -111,16 +127,28 @@ jobs:
         if: ${{ !cancelled() && hashFiles('src-tauri/target/release/alpaga.exe') != '' }}
         run: node outils/essai-source/parcours.mjs micro src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/micro-ferme" fermee
 
-      - name: Reconstruire, politique du micro ouverte pour l'essai
+      - name: L'écran après un vrai clic, app telle quelle
+        if: ${{ !cancelled() && hashFiles('src-tauri/target/release/alpaga.exe') != '' }}
+        run: node outils/essai-source/parcours.mjs ecran src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/ecran-app" app
+
+      - name: Reconstruire, politique de la page ouverte pour l'essai
         id: ouverte
         if: ${{ !cancelled() && hashFiles('src-tauri/target/release/alpaga.exe') != '' }}
         run: |
-          node outils/essai-source/micro-ouvert.mjs
+          node outils/essai-source/ouvrir-les-barrieres.mjs
           npm run tauri build -- --no-bundle
 
       - name: Le micro, politique ouverte
         if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}
         run: node outils/essai-source/parcours.mjs micro src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/micro-ouvert" ouverte
+
+      - name: L'écran, politique ouverte, avec le filtre
+        if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}
+        run: node outils/essai-source/parcours.mjs ecran src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/ecran-filtre" filtre
+
+      - name: Le témoin, sans politique ni filtre
+        if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}
+        run: node outils/essai-source/parcours.mjs ecran src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/ecran-aucune" aucune
 
       - name: Images et journal
         if: ${{ !cancelled() }}

@@ -8,6 +8,8 @@
 //   textes <pid>                  ce qui se lit, une ligne par texte
 //   voit <pid> <genre> <nom>      cet élément est-il là ? genre : commande, champ
 //   presser <pid> <nom>           presser un bouton, un choix, une case, un onglet
+//   cliquer <pid> <nom>           cliquer dessus à la souris, comme une main
+//   ecran                         toutes les fenêtres à l'écran, une par ligne
 //   saisir <pid> <nom>            taper au clavier dans un champ le texte reçu sur l'entrée
 //
 // <nom> : le nom exact, ou une expression régulière précédée de « ~ ».
@@ -121,6 +123,26 @@ case "presser":
   let rendu = AXUIElementPerformAction(element, kAXPressAction as CFString)
   // Le geste peut fermer ce qu'il presse : l'élément n'est alors plus là pour répondre.
   guard [.success, .cannotComplete, .invalidUIElement].contains(rendu) else { finir("geste refusé (\(rendu.rawValue)) : \(nom(3))") }
+case "cliquer":
+  let app = NSRunningApplication(processIdentifier: pid())
+  app?.activate()
+  usleep(700_000)
+  guard let element = trouver(pid(), COMMANDES, nom(3)) else { finir("introuvable : \(nom(3))") }
+  var (place, taille) = (CGPoint.zero, CGSize.zero)
+  guard let lieu = lire(element, kAXPositionAttribute), let etendue = lire(element, kAXSizeAttribute),
+    AXValueGetValue(lieu as! AXValue, .cgPoint, &place), AXValueGetValue(etendue as! AXValue, .cgSize, &taille)
+  else { finir("sans place à l'écran : \(nom(3))") }
+  let milieu = CGPoint(x: place.x + taille.width / 2, y: place.y + taille.height / 2)
+  for genre in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+    guard let geste = CGEvent(mouseEventSource: nil, mouseType: genre, mouseCursorPosition: milieu, mouseButton: .left) else { finir("clic impossible") }
+    geste.post(tap: .cghidEventTap)
+    usleep(80_000)
+  }
+case "ecran":
+  for fenetre in fenetres() {
+    let qui = fenetre[kCGWindowOwnerName as String] as? String ?? "?"
+    print("\(fenetre[kCGWindowNumber as String] as? Int ?? 0)|\(qui)")
+  }
 case "saisir":
   let tape = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
   NSRunningApplication(processIdentifier: pid())?.activate()
