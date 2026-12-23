@@ -134,6 +134,7 @@ mod ignored;
 #[cfg(test)]
 mod key_recovery_tests;
 mod keywords;
+mod leaving;
 mod left_rooms;
 mod memory;
 #[cfg(test)]
@@ -2818,18 +2819,6 @@ impl MatrixService {
         let client = self.client().await?;
         let found = self.lookup_emails(&client, &candidates).await?;
         Ok(candidates.into_iter().find(|email| found.get(email).is_some_and(|id| *id == user_id)))
-    }
-
-    pub async fn leave(&self, room_id: String) -> Result<()> {
-        let client = self.client().await?;
-        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
-        let refused = match (room.is_space(), room.state()) {
-            (true, RoomState::Invited) => "impossible de refuser cette invitation",
-            (true, _) => "impossible de quitter cette équipe",
-            _ => "impossible de quitter ce canal",
-        };
-        room.leave().await.context(refused)?;
-        Ok(())
     }
 
     // -------------------------------------------------------------- timelines
