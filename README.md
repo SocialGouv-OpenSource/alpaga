@@ -102,15 +102,11 @@ Les nouveautés de chaque version sont décrites dans les [notes de version](CHA
 
 Pour les agents, le [guide d’Alpaga](docs/guide.md) explique l’installation, la connexion et l’usage au quotidien.
 
-Les installateurs ne portent pas encore de signature reconnue par macOS ou Windows : au premier lancement, le système demande une confirmation.
+Depuis la 0.4.18, l’app Mac est signée et notarisée par Apple. L’installateur Windows ne porte pas encore de signature reconnue : au premier lancement, Windows demande une confirmation.
 
-**Mac** (Apple Silicon ou Intel, macOS 11 ou plus) : télécharger `Alpaga-macOS.dmg`, l’ouvrir et glisser Alpaga dans Applications.
+**Mac** (Apple Silicon ou Intel, macOS 11 ou plus) : télécharger `Alpaga-macOS.dmg`, l’ouvrir, glisser Alpaga dans Applications, puis lancer Alpaga.
 
-1. Lancer Alpaga : macOS refuse de l’ouvrir. Fermer le message, sans placer l’app dans la corbeille.
-2. Ouvrir Réglages Système > Confidentialité et sécurité (avant macOS 13 : Préférences Système > Sécurité et confidentialité > Général). En bas, sous « Sécurité », cliquer sur « Ouvrir quand même » en face d’Alpaga. Ce bouton s’affiche pendant environ une heure après la tentative d’ouverture.
-3. Confirmer si macOS le redemande, puis saisir le mot de passe d’ouverture de session et cliquer sur OK.
-
-Les lancements suivants se font normalement. Une nouvelle version demande les mêmes étapes puis, à son premier lancement, l’accès au trousseau pour reprendre la session Tchap : saisir le mot de passe d’ouverture de session et choisir « Toujours autoriser ».
+En venant d’une version antérieure à la 0.4.18, macOS peut redemander au premier lancement l’accès au trousseau, pour reprendre la session Tchap : saisir le mot de passe d’ouverture de session et choisir « Toujours autoriser ».
 
 **Windows** (10 ou 11, 64 bits) : télécharger `Alpaga-Windows-x64-setup.exe`, qui installe Alpaga pour la session, sans droits d’administrateur (`Alpaga-Windows-x64.msi` l’installe pour tout le poste et demande ces droits). Si le navigateur signale un fichier peu téléchargé, le conserver depuis la liste des téléchargements.
 
@@ -423,11 +419,11 @@ Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS
 
 Sur un tag, le job `macos` signe l’app Mac avec le certificat « Developer ID Application » de l’équipe 76GBKHVK25, puis Apple notarise l’app et le `.dmg`. macOS les ouvre alors sans avertissement, et le trousseau reconnaît chaque nouvelle version : il ne redemande plus l’accès à la session. Il faut pour cela les secrets `APPLE_CERTIFICATE` et `APPLE_CERTIFICATE_PASSWORD`, et la clé d’API App Store Connect de l’iPhone pour la notarisation (voir « Une fois pour toutes : les secrets de signature »). Le nom de l’identité de signature contient celui du titulaire du compte Apple : il est lu dans le certificat pendant le build, et masqué dans les journaux, qui sont publics.
 
-Sur demande, ou sans ce certificat, l’app Mac est signée « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`) : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper affiche alors un avertissement, comme Windows SmartScreen pour l’installateur Windows, qui n’est pas signé (voir « Installer une version de test »). Pour Windows, il faudra un certificat de signature de code.
+Sur demande, ou sans ce certificat, l’app Mac est signée « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`) : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper refuse alors de l’ouvrir : Réglages Système > Confidentialité et sécurité > « Ouvrir quand même ». L’installateur Windows n’est pas signé non plus, d’où l’avertissement de SmartScreen (voir « Installer une version de test ») : il faudra un certificat de signature de code.
 
 ## Publier une version
 
-Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` lance la construction pour toutes les plateformes, et le workflow « Version » (`.github/workflows/version.yml`) le pose seul : dès qu’un commit de `main` change le numéro dans `package.json` et `src-tauri/tauri.conf.json` (les deux doivent s’accorder, sinon il échoue), il pose le tag sur ce commit et lance `build.yml` dessus. Si les jobs de Windows, de Mac et de Linux réussissent, le job `publication` publie la version, **stable et marquée « Latest »**, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Elle joint aussi `latest.json` et les fichiers `.sig` des archives de mise à jour (Mac, Windows, AppImage), que lit la mise à jour automatique (voir « Les mises à jour »). Si un de ces fichiers manque, la version part sans `latest.json`, avec un avertissement : elle n’est jamais bloquée par eux, mais les installations ne la reçoivent pas toutes seules. Seul l’utilisateur désigne « Latest ». Rien ne se construit sur un Mac.
+Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` lance la construction pour toutes les plateformes, et le workflow « Version » (`.github/workflows/version.yml`) le pose seul : dès qu’un commit de `main` change le numéro dans `package.json` et `src-tauri/tauri.conf.json` (les deux doivent s’accorder, sinon il échoue), il pose le tag sur ce commit et lance `build.yml` dessus. Si les jobs de Windows, de Mac et de Linux réussissent, le job `publication` publie la version, **stable et marquée « Latest »**, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Elle joint aussi `latest.json` et les fichiers `.sig` des archives de mise à jour (Mac, Windows, AppImage), que lit la mise à jour automatique (voir « Les mises à jour »). Si un de ces fichiers manque, la version part sans `latest.json`, avec un avertissement : elle n’est jamais bloquée par eux, mais les installations ne la reçoivent pas toutes seules. Rien ne se construit sur un Mac.
 
 ### Le droit de publier
 
@@ -445,7 +441,7 @@ Les jobs `macos`, `ios` et `android` de `build.yml` signent les versions avec de
 | `IOS_CERTIFICATE_PASSWORD` | mot de passe de ce `.p12` | choisi à l’export |
 | `IOS_MOBILE_PROVISION` | profil « App Store Connect » de `fr.gouv.social.alpaga`, lié à ce certificat, en base64 | developer.apple.com > Profiles > « + » |
 | `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_PRIVATE_KEY` | Key ID, Issuer ID et fichier `.p8` d’une clé d’API App Store Connect, accès « Developer » : envoi sur TestFlight, notarisation de l’app Mac | App Store Connect > Utilisateurs et accès > Intégrations > « + » (rôle Admin ; le `.p8` ne se télécharge qu’une fois) |
-| `APPLE_CERTIFICATE` | certificat « Developer ID Application » de l’équipe 76GBKHVK25, seul, avec sa clé privée : `.p12`, en base64 | Xcode > Réglages > Comptes > Gérer les certificats > « + » > « Developer ID Application » : seul le titulaire du compte (Account Holder) peut le créer. Puis Trousseaux d’accès > Mes certificats > Exporter ce seul certificat |
+| `APPLE_CERTIFICATE` | certificat « Developer ID Application » de l’équipe 76GBKHVK25, seul, avec sa clé privée : `.p12`, en base64 | developer.apple.com > Certificates > « + » > « Developer ID Application », à partir d’une demande de certificat (Trousseaux d’accès > Assistant de certification) ; c’est ainsi que le certificat actuel a été fait, Xcode refusant de le créer. Seul le titulaire du compte (Account Holder) peut le créer. Puis Trousseaux d’accès > Mes certificats > Exporter ce seul certificat |
 | `APPLE_CERTIFICATE_PASSWORD` | mot de passe de ce `.p12` | choisi à l’export |
 | `ANDROID_KEYSTORE` | la clé Android (voir « Android : version de test signée »), en base64 | `~/.alpaga/signature-android.p12` |
 | `ANDROID_KEYSTORE_PASSWORD` | son mot de passe | le trousseau de macOS (« Alpaga Android ») |
@@ -466,7 +462,7 @@ base64 -i ~/.alpaga/signature-android.p12 | gh secret set ANDROID_KEYSTORE --env
 security find-generic-password -s "Alpaga Android" -a signature -w | gh secret set ANDROID_KEYSTORE_PASSWORD --env versions -R SocialGouv-OpenSource/alpaga
 ```
 
-Le certificat « Apple Distribution » et le profil durent un an, le certificat Developer ID cinq ans. Il faut les refaire à l’échéance, ou quand l’app gagne une capacité, par exemple les notifications push. Sans ces secrets, les jobs `ios` et `android` d’un tag échouent avec un message qui le dit. Le job `macos`, lui, continue avec un avertissement : l’app est signée ad hoc sans le certificat Developer ID, et n’est pas notarisée sans la clé d’API. La publication de Windows et de Mac ne dépend d’aucun de ces secrets. Aujourd’hui, seuls les deux secrets Android sont posés : l’app Mac est signée ad hoc, sans notarisation, et le build de TestFlight part du Mac (voir [TestFlight](#testflight)).
+Le certificat « Apple Distribution » et le profil durent un an, l’actuel certificat Developer ID jusqu’au 22 janvier 2028. Il faut les refaire à l’échéance, ou quand l’app gagne une capacité, par exemple les notifications push. Sans ces secrets, les jobs `ios` et `android` d’un tag échouent avec un message qui le dit. Le job `macos`, lui, continue avec un avertissement : l’app est signée ad hoc sans le certificat Developer ID, et n’est pas notarisée sans la clé d’API. La publication de Windows et de Mac ne dépend d’aucun de ces secrets. Aujourd’hui, les secrets Android et les cinq secrets Apple du Mac sont posés. Manquent les trois `IOS_*` : le build de TestFlight part encore du Mac (voir [TestFlight](#testflight)).
 
 ### À chaque version
 
