@@ -963,6 +963,7 @@ jobs:
   # Le moteur contre un vrai Synapse (#1088) : chiffrement dans les deux sens, reprise après une
   # coupure, et cette version qui rouvre le profil laissé par la précédente (#910). Il tourne
   # pendant les builds, sans les attendre. Un échec empêche aussi la publication.
+  # L'image de Synapse vient de Docker Hub : s'il est en panne, attendre, puis « Re-run failed jobs ».
   bout-en-bout:
     name: Bout en bout
     if: ${{ startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication' }}
