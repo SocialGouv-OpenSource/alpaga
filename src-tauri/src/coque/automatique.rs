@@ -271,9 +271,11 @@ impl Course {
         if MAC {
             // Sur Mac, ⌘, passe par le menu du système, que la démo n'écoute pas : par le menu
             // du profil, comme une personne.
+            // Le menu n'est touché que fermé : une page lente ne le ferait pas battre.
             let ask = "(() => { \
                        const e = [...document.querySelectorAll('.menu [role=\"menuitem\"]')].find((b) => b.textContent.trim() === 'Apparence'); \
-                       (e || document.querySelector('.rail-me'))?.click(); return !!e; })()";
+                       const m = document.querySelector('.rail-me'); \
+                       if (e) e.click(); else if (m?.getAttribute('aria-expanded') === 'false') m.click(); return !!e; })()";
             return self.page_is(10, ask) && self.page_is(10, &format!("!!({BOX})"));
         }
         let ask = "(document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true })), true)";
@@ -284,8 +286,23 @@ impl Course {
     /// Ouvre l'onglet par le bouton des réglages, comme une personne.
     fn open_tab(&mut self, what: &str) -> bool {
         let clicked = self.settings() && self.click(10, OPEN);
-        let there = clicked && until(40, front) && self.tab_is(15, "document.readyState === 'complete'");
-        self.note(what, there)
+        const READY: &str = "document.readyState === 'complete'";
+        let there = clicked && until(40, front) && self.tab_is(15, READY);
+        if self.note(what, there) {
+            return true;
+        }
+        // Le geste a échoué, et le bilan le dit ; la suite, elle, a besoin de l'onglet.
+        self.net("onglet ouvert", |app| super::coque_ouvrir(app, KEY.into(), false));
+        until(40, front) && self.tab_is(15, READY)
+    }
+
+    /// Un geste dans la page du chat a échoué, et c'est noté : le moteur fait la même chose
+    /// sans elle, par la fonction que le bouton appelle, pour que la suite se joue quand même.
+    fn net(&self, what: &str, act: impl FnOnce(AppHandle) -> Result<(), String>) {
+        match act(self.app.clone()) {
+            Ok(()) => tracing::warn!("auto | filet | {what} par le moteur, sans la page du chat"),
+            Err(why) => tracing::warn!("auto | filet | {what} : refusé, {why}"),
+        }
     }
 
     fn run(mut self) -> i32 {
@@ -319,9 +336,8 @@ impl Course {
             tracing::info!("auto | poste | {line}");
         }
         let ready = self.page_is(60, &format!("!!({DEMO})"));
-        if !self.note("l'accueil propose la démo", ready) {
-            return;
-        }
+        // Même sans la page du chat, l'onglet s'ouvre plus bas, par le filet.
+        self.note("l'accueil propose la démo", ready);
         let alone = self.page_is(
             1,
             "!document.querySelector('form, select, input') && !document.body.textContent.includes('Se connecter')",
@@ -330,14 +346,16 @@ impl Course {
         self.picture("accueil");
         let demo = self.click(5, DEMO)
             && self.page_is(30, "document.querySelectorAll('nav[aria-label=\"Canaux\"] .srow').length > 0");
-        if !self.note("la démo s'affiche", demo) {
-            return;
-        }
+        self.note("la démo s'affiche", demo);
         let unchecked = self.settings() && self.page_is(5, &format!("({BOX}).checked === false"));
         self.note("la case du PARC est là, décochée", unchecked);
         self.note("aucun onglet avant la case", self.page_is(1, "!document.querySelector('.coque-onglet')"));
         let on = self.click(5, BOX) && self.page_is(10, &format!("({BOX}).checked && !!({OPEN})"));
-        self.note("la case s'allume et le bouton paraît", on);
+        if !self.note("la case s'allume et le bouton paraît", on) {
+            self.net("case allumée", |app| {
+                tauri::async_runtime::block_on(super::coque_regler(app, KEY.into(), Some(true), None))
+            });
+        }
         self.picture("reglages");
         if !self.open_tab("l'onglet s'ouvre, sans session Tchap") {
             return;
@@ -422,13 +440,22 @@ impl Course {
         self.note(&format!("{what}, il reste ouvert"), !left && front());
     }
 
+    /// Le filet d'une croix qui n'a pas fermé l'onglet.
+    fn shut(&self) {
+        if SHELL.is_loaded(KEY) {
+            self.net("onglet fermé", |app| super::coque_fermer(app, KEY.into()));
+            until(10, || !SHELL.is_loaded(KEY));
+        }
+    }
+
     /// Fermé par sa croix, puis rouvert.
     fn cross(&mut self) {
         let closed = self.click(5, CROSS) && until(10, || !SHELL.is_loaded(KEY)) && self.page_is(5, &format!("!{TAB}"));
-        if self.note("la croix ferme l'onglet, et la barre ne le montre plus", closed) {
-            self.open_tab("l'onglet se rouvre après la croix");
-            self.stays("rouvert après la croix");
+        if !self.note("la croix ferme l'onglet, et la barre ne le montre plus", closed) {
+            self.shut();
         }
+        self.open_tab("l'onglet se rouvre après la croix");
+        self.stays("rouvert après la croix");
     }
 
     /// `window.close()` : sous Windows, l'onglet se ferme. Sur Mac, wry n'en rend pas compte :
@@ -447,7 +474,9 @@ impl Course {
             // La suite part d'une page neuve.
             if !closed {
                 let shut = self.click(5, CROSS) && until(10, || !SHELL.is_loaded(KEY));
-                self.note("après window.close(), la croix ferme l'onglet", shut);
+                if !self.note("après window.close(), la croix ferme l'onglet", shut) {
+                    self.shut();
+                }
             }
             self.open_tab("l'onglet se rouvre après window.close()");
             return;
@@ -470,7 +499,9 @@ impl Course {
         let what = if pinned { "arrêt du moteur, épinglé" } else { "arrêt du moteur" };
         if pinned {
             let done = self.click(5, PIN) && self.page_is(5, &format!("{PIN}.getAttribute('aria-pressed') === 'true'"));
-            self.note(&format!("{what} : l'onglet s'épingle"), done);
+            if !self.note(&format!("{what} : l'onglet s'épingle"), done) {
+                self.net("onglet épinglé", |app| super::coque_epingler(app, KEY.into(), true));
+            }
         }
         let born = page(&self.app, "performance.timeOrigin");
         let stopped = self.stop();
@@ -497,7 +528,10 @@ impl Course {
             let there = self.click(5, EMPTY)
                 && until(40, front)
                 && self.tab_is(15, "document.querySelectorAll('.tuile').length > 5");
-            self.note(&again, there);
+            if !self.note(&again, there) {
+                self.net("onglet rouvert", |app| super::coque_ouvrir(app, KEY.into(), false));
+                until(40, front);
+            }
         } else {
             self.open_tab(&again);
         }

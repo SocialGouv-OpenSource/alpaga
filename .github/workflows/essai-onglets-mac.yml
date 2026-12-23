@@ -1,5 +1,5 @@
-# Version d'essai des onglets sur Mac (branche jetable) : construire l'app, puis la laisser faire
-# son parcours seule sur un Mac Intel et sur un Mac Apple de GitHub. Seulement à la poussée de sa
+# Version d'essai des onglets sur Mac (branche jetable) : sur un Mac Intel et sur un Mac Apple de GitHub,
+# chacun construit l'app pour lui, puis la laisse faire son parcours seule. Seulement à la poussée de sa
 # branche ; ce fichier n'ira pas sur main. Aucun secret, rien n'est publié, signature ad hoc.
 name: Essai des onglets, Mac
 
@@ -13,9 +13,20 @@ concurrency:
   group: essai-onglets-mac
 
 jobs:
-  construire:
-    name: Construire (deux architectures)
-    runs-on: macos-26-intel
+  parcours:
+    name: Parcours sur Mac ${{ matrix.mac }}
+    strategy:
+      # L'un n'attend pas l'autre, et ne l'arrête pas.
+      fail-fast: false
+      matrix:
+        include:
+          - mac: Intel
+            machine: macos-26-intel
+            cible: x86_64-apple-darwin
+          - mac: Apple
+            machine: macos-latest
+            cible: aarch64-apple-darwin
+    runs-on: ${{ matrix.machine }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 120
@@ -25,6 +36,7 @@ jobs:
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       APPLE_SIGNING_IDENTITY: "-"
+      CIBLE: ${{ matrix.cible }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,82 +50,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: stable
-          targets: x86_64-apple-darwin,aarch64-apple-darwin
+          targets: ${{ matrix.cible }}
 
       - run: npm ci
 
       - name: Construire l'app
         run: >-
-          npm run tauri build -- --target universal-apple-darwin --bundles app
+          npm run tauri build -- --target "$CIBLE" --bundles app
           --features essai-onglets --config src-tauri/tauri.essai-onglets.conf.json
 
-      # En .tar : un artefact zippé perd le droit d'exécution.
       - name: Ranger l'app
         run: |
-          cd src-tauri/target/universal-apple-darwin/release/bundle/macos
-          lipo -info *.app/Contents/MacOS/*
-          tar -cf "$RUNNER_TEMP/app.tar" *.app
+          tar -cf "$RUNNER_TEMP/app.tar" -C "src-tauri/target/$CIBLE/release/bundle/macos" "Essai Onglets PARC.app"
           shasum -a 256 "$RUNNER_TEMP/app.tar"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: essai-onglets-mac-app
-          if-no-files-found: error
-          path: ${{ runner.temp }}/app.tar
-          retention-days: 7
-
-  intel:
-    name: Parcours sur Mac Intel
-    needs: construire
-    runs-on: macos-26-intel
-    permissions:
-      contents: read # la copie du dépôt
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: essai-onglets-mac-app
-          path: app
-
       - name: Lancer et parcourir
-        run: outils/essai-onglets-mac.sh app/app.tar resultat
+        run: outils/essai-onglets-mac.sh "$RUNNER_TEMP/app.tar" resultat
 
       - name: Captures et journal
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: essai-onglets-mac-intel-resultat
-          path: resultat/
-          retention-days: 7
-
-  apple:
-    name: Parcours sur Mac Apple
-    needs: construire
-    runs-on: macos-latest
-    permissions:
-      contents: read # la copie du dépôt
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: essai-onglets-mac-app
-          path: app
-
-      - name: Lancer et parcourir
-        run: outils/essai-onglets-mac.sh app/app.tar resultat
-
-      - name: Captures et journal
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: essai-onglets-mac-apple-resultat
+          name: essai-onglets-mac-${{ matrix.mac }}-resultat
           path: resultat/
           retention-days: 7
