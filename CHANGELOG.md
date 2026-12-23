@@ -13,6 +13,10 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.23 — 23 décembre 2026
+
+- Quand un canal est remplacé par une nouvelle version, il n'apparaît plus en double, et Alpaga vous conduit au nouveau canal. <!-- #1149 -->
+
 ## 0.4.22 — 23 décembre 2026
 
 Cette version améliore aussi la stabilité et la sécurité : installez-la dès que possible.
