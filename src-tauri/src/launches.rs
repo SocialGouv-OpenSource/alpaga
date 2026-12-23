@@ -58,6 +58,7 @@ impl Launches {
         });
         let held = held && written;
         if held {
+            // Lu par l'essai de l'app construite (`outils/essai-ouvertures.sh`, #1189).
             tracing::warn!("{failed} ouvertures de suite mal finies : le moteur attend");
         }
         Self { note, version: version.to_owned(), started: AtomicBool::new(!held) }

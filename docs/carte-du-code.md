@@ -37,7 +37,7 @@ Pour un bug, partez de ce que la personne voit :
 | `navigation.rs`, `browser.rs` | La fenêtre ne quitte jamais l’app ; les liens s’ouvrent dans le navigateur du système |
 | `autofill.rs` | Windows : efface une fois les mots que la saisie automatique de WebView2 avait gardés (#1129) |
 | `capture.rs` | Micro, caméra et partage d’écran refusés à toute page de la fenêtre (#875) ; le micro accordé sur Mac pour un message vocal, et repris à sa fin (#964) |
-| `coque.rs`, `coque/` | Les onglets à côté du chat : ce qu’une page intégrée déclare et ce qui lui est refusé (`declaration.rs`, `regles.rs`), la liste des onglets (`coque.rs`), la vue native sur Mac et sous Windows (`vue.rs`). Aucune intégration au registre : rien ne s’ouvre (#1163, #1164) |
+| `coque.rs`, `coque/` | Les onglets à côté du chat : ce qu’une page intégrée déclare et ce qui lui est refusé (`declaration.rs`, `regles.rs`), la liste des onglets (`coque.rs`), la vue native sur Mac et sous Windows (`vue.rs`). La barre est dans `src/coque/`. Aucune intégration au registre : rien ne s’ouvre (#1163, #1164, #1165) |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element |
 | `texte.rs` | Caractères invisibles, une seule liste pour le moteur et la page |
 | `app_menu.rs` | Mac : la barre des menus |
@@ -149,9 +149,10 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Compte et messages directs | | | `bureau/mon-compte.spec.ts`, `bureau/deconnexion.spec.ts`, `bureau/raccourcis-clavier.spec.ts`, `bureau/nouveau-message.spec.ts`, `bureau/fiche-personne.spec.ts`, `bureau/a-propos.spec.ts`, `telephone/compte.spec.ts` |
 | Appel de groupe en cours (#1160) | `calls_tests.rs` | `a11y.test.ts` | `bureau/appel-en-cours.spec.ts` (démo ouverte avec `?appel-qui-passe`) |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
+| Onglets à côté du chat | `src-tauri/src/coque/essais.rs`, et les essais de chaque fichier de `coque/` | `src/coque/*.test.ts(x)` | `coque/*.spec.ts`, avec leur propre configuration : `npx playwright test -c e2e/coque/playwright.config.ts --project=coque-chromium` |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
 | Mise à jour automatique | les essais de `updates.rs` ; par-dessus la version précédente, `outils/essai-mise-a-jour-*` (`essai-mise-a-jour.yml`) | `store.update.test.ts` (moteur simulé) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`, ou `?paquet-deb`) |
-| Écran de secours (`Rescue.tsx`) | les essais de `launches.rs` | `store.update.test.ts` (« écran de secours »), `Rescue.test.tsx` | `commun/secours.spec.ts` (démo ouverte avec `?secours`) |
+| Écran de secours (`Rescue.tsx`) | les essais de `launches.rs` ; sur l’app construite, `outils/essai-ouvertures*` (`build.yml`) | `store.update.test.ts` (« écran de secours »), `Rescue.test.tsx` | `commun/secours.spec.ts` (démo ouverte avec `?secours`) |
 | Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs`, `unmarked.rs` | `markdown.test.ts`, `format.test.ts`, `highlight.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts`, `bureau/coloration-code.spec.ts` |
 | Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |

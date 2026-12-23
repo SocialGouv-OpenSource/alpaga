@@ -142,6 +142,8 @@ fn session_open_anyway(app: AppHandle, launches: State<'_, Launches>, service: S
 /// Reprend la session. Au bout d'un temps de marche normale, l'ouverture s'est
 /// bien passée (`launches.rs`).
 fn open_session(app: &AppHandle, service: Arc<MatrixService>) {
+    // Lu par l'essai de l'app construite (`outils/essai-ouvertures.sh`, #1189).
+    tracing::info!("moteur lancé");
     tauri::async_runtime::spawn(service.restore());
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
