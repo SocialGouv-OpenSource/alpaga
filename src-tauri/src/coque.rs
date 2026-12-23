@@ -76,19 +76,6 @@ pub trait Behaviour: Send + Sync + 'static {
     /// On ferme sa page : elle a le délai de sa déclaration pour finir, puis
     /// sa vue est détruite. Elle peut finir plus tôt.
     fn closing(&self, app: &AppHandle, why: &str);
-    /// La coque a coupé son écoute (`why` : pour le journal). Pas appelé quand
-    /// c'est l'intégration qui l'arrête.
-    fn silenced(&self, _app: &AppHandle, _why: &str) {}
-    /// Le secret que cette intégration attend dans les réglages, s'il en faut
-    /// un sur ce poste. Jamais sa valeur. Appelé hors du fil principal : le
-    /// trousseau peut faire attendre.
-    fn secret(&self, _app: &AppHandle) -> Option<Secret> {
-        None
-    }
-    /// Garde le secret saisi, ou l'efface s'il est vide. Hors du fil principal.
-    fn keep_secret(&self, _app: &AppHandle, _typed: &str) -> Result<(), String> {
-        Err("Cette fonction n’attend aucun secret.".into())
-    }
     /// Sa vue est détruite.
     fn closed(&self, app: &AppHandle);
     /// On quitte l'app, sa vue est détruite : un dernier geste, deux secondes
@@ -100,28 +87,6 @@ pub trait Behaviour: Send + Sync + 'static {
     /// Une action de son état vide. `dark` : le thème du chat, pour la page
     /// qui s'ouvrirait.
     fn act(&self, app: &AppHandle, action: String, dark: bool) -> Pending<Result<Followup, String>>;
-}
-
-/// Un secret, tel que les réglages le montrent : à quoi il sert, et s'il est là.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Secret {
-    pub libelle: &'static str,
-    /// Le serveur qui le recevra, et lui seul.
-    pub pour: String,
-    pub etat: SecretState,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub enum SecretState {
-    #[serde(rename = "absent")]
-    Absent,
-    #[serde(rename = "garde")]
-    Kept,
-    /// Gardé pour un autre serveur : il ne sera pas envoyé à celui-ci.
-    #[serde(rename = "autre")]
-    Other,
-    #[serde(rename = "illisible")]
-    Unreadable,
 }
 
 /// Ce qu'il faut pour ouvrir la page d'un onglet.

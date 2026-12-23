@@ -69,7 +69,6 @@ impl Settings {
                 description: integration.setting.description,
                 actif: self.enabled(integration.key),
                 onglet: (integration.opens_alone && self.enabled(integration.key)).then_some(integration.title),
-                secret: None,
             })
             .collect()
     }
@@ -95,8 +94,6 @@ pub struct SettingBox {
     /// Le titre de son onglet, si elle est allumée et s'ouvre seule : la page
     /// propose alors de l'ouvrir.
     pub onglet: Option<&'static str>,
-    /// Ce qu'elle attend de plus, et s'il est là. Jamais sa valeur.
-    pub secret: Option<super::Secret>,
 }
 
 static LOADED: Mutex<Option<Settings>> = Mutex::new(None);
