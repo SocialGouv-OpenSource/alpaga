@@ -13,6 +13,13 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.22 — 23 décembre 2026
+
+- Sous Windows, les mots que Windows avait pu garder de vos recherches dans Alpaga sont effacés au premier lancement. Vous restez connecté, et vos réglages ne changent pas. <!-- #1134 -->
+- Le message cité au-dessus d'une réponse s'affiche sans les marques de mise en forme (« ** », « _ »). <!-- #1141 -->
+- La demande de vérification par emojis parvient aussi à un appareil ajouté juste avant, et Alpaga vous dit quand aucun de vos appareils ne peut la recevoir. <!-- #1143 -->
+- « Annuler » arrête vraiment une demande de vérification en cours d'envoi, y compris sur votre autre appareil. <!-- #1147 -->
+
 ## 0.4.21 — 23 décembre 2026
 
 - **Partager vers Alpaga.** Sur Android, envoyez une photo, un fichier ou un lien depuis une autre app : choisissez Alpaga, puis le canal. Rien ne part avant que vous n’appuyiez sur « Envoyer ».
