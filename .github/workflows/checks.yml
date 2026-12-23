@@ -145,7 +145,7 @@ jobs:
             # change passe aussi par WebKit (Safari), pour refaire ses captures avant la file (#707).
             echo "aspect=$(touche '^src/.*\.css$|^src/(components|mobile)/|^e2e/captures')"
             # Les mêmes fichiers que les déclencheurs de tui.yml (#772).
-            echo "tui=$(touche '^tui/|^src-tauri/(src|ruma-html)/|^src-tauri/build\.rs$|^src-tauri/Cargo\.lock$|^\.github/workflows/tui\.yml$')"
+            echo "tui=$(touche '^tui/|^src-tauri/(src|ruma-html|ruma-events)/|^src-tauri/build\.rs$|^src-tauri/Cargo\.lock$|^\.github/workflows/tui\.yml$')"
             echo "iphone=$(version=false touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
           } | tee -a "$GITHUB_OUTPUT"
 

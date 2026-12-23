@@ -55,6 +55,10 @@ tauri = { version = "2", features = ["test"] }
 # ruma-html/COPIE.md. `matrix/formatting_tests.rs` échoue si elle n'est plus prise.
 [patch.crates-io]
 ruma-html = { path = "ruma-html" }
+# Appels : une durée hors limites compte comme terminée. Une copie de ruma-events,
+# avec ce seul changement (ruma-events/COPIE.md). `matrix/expired_calls_tests.rs`
+# échoue si elle n'est plus prise.
+ruma-events = { path = "ruma-events" }
 
 # Compilations de développement et d'essai, sur le bureau et le téléphone : sans
 # informations de débogage (#348). Avec elles, sur Mac et iPhone, rustc garde les
