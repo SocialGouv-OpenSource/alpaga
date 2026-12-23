@@ -17,7 +17,7 @@ use matrix_sdk::{
     test_utils::{
         mocks::MatrixMockServer,
         wiremock::{
-            Mock, Request, ResponseTemplate,
+            Mock, MockServer, Request, ResponseTemplate,
             matchers::{method, path},
         },
     },
@@ -79,7 +79,10 @@ const SENT: &str = "envoye";
 /// quand le drapeau rendu est levé, et jusqu'à ce que l'app dise l'avoir reçu,
 /// comme Synapse : une demande abandonnée ne perd rien. Le texte « 1e999 » y devient un nombre, que `Value` ne sait pas porter.
 pub(super) async fn server(states: Vec<Value>, timeline: Vec<Value>) -> (MatrixMockServer, Arc<AtomicBool>) {
-    let server = MatrixMockServer::new().await;
+    // Un serveur neuf. `MatrixMockServer::new` en reprend un d'un essai fini, que
+    // l'app de cet essai interroge parfois encore : elle recevrait le salon à la
+    // place de celle d'ici.
+    let server = MatrixMockServer::from_server(MockServer::builder().start().await);
     server.mock_versions().ok().mount().await;
     let me = user_id();
     let mut required = vec![
