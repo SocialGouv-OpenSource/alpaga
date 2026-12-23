@@ -244,6 +244,20 @@ describe("mise à jour de l'app de bureau (#10)", () => {
     expect(engine.calls).toEqual(["recherche", "installation", "installation"]);
   });
 
+  it("écran de secours : l'échec d'une seconde recherche n'efface ni la version trouvée, ni l'installation", async () => {
+    // Celle du lancement et celle de l'écran partent ensemble.
+    void checkForUpdate();
+    void checkForUpdate(true);
+    void checkForUpdate();
+    expect(engine.calls).toEqual(["recherche", "recherche"]);
+    await answer({ version: "0.5.0", notes: null });
+    expect(update()).toMatchObject({ kind: "available", version: "0.5.0" });
+    void installUpdate();
+    await settle();
+    await refuse("hors ligne");
+    expect(update()).toMatchObject({ kind: "installing", version: "0.5.0" });
+  });
+
   it("écran de secours : rien de plus récent, ou pas de réseau, n'installe rien", async () => {
     void updateNow();
     await answer(null);

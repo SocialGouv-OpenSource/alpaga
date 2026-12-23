@@ -1001,11 +1001,14 @@ export async function checkForUpdate(asked = false) {
     if (installing()) return;
     setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
   } catch (e) {
-    if (asked) setState({ update: { kind: "failed", message: errorText(e), version: null } });
+    // Écran de secours (#1186) : la recherche du lancement a pu répondre entre-temps. Son résultat reste.
+    if (asked && checking())
+      setState({ update: { kind: "failed", message: errorText(e), version: null } });
   }
 }
 
 const installing = () => state.update.kind === "installing";
+const checking = () => state.update.kind === "checking";
 
 /** « Plus tard » : l’avis de cette version se ferme jusqu’au prochain lancement. */
 export function dismissUpdate() {
