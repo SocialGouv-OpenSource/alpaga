@@ -411,6 +411,16 @@ impl Course {
         self.tab_is(15, &format!("performance.timeOrigin !== {born} && 'pret' in document.documentElement.dataset"))
     }
 
+    /// Un onglet neuf, avec ou sans son bouton du micro : ses données s'écrivent à l'ouverture.
+    fn renew(&mut self, speaks: bool) {
+        crate::essai::SPEAKS.store(speaks, Ordering::Relaxed);
+        super::close(&self.app, KEY);
+        until(6, || !SHELL.is_loaded(KEY));
+        pause(500);
+        self.open_tab(&format!("rechargement : un onglet neuf, {} la voix", if speaks { "avec" } else { "sans" }));
+        self.tab_is(10, "'pret' in document.documentElement.dataset");
+    }
+
     /// La page se recharge pendant une écoute : elle revient où elle était, et dit
     /// pourquoi le micro s'est coupé. Sans la voix dans cette version, l'écoute s'arrête
     /// à la demande du micro, que le moteur n'accorde pas ; la coupure, elle, est la vraie.
@@ -419,8 +429,8 @@ impl Course {
         // Chaque page neuve rejoue la sonde : on la laisse finir avant de continuer.
         let probed = |before: u32| until(60, || TOTALS.load(Ordering::Relaxed) > before);
         let count = TOTALS.load(Ordering::Relaxed);
-        crate::essai::SPEAKS.store(true, Ordering::Relaxed);
-        let ready = self.mute("") && self.tab_is(5, "!document.querySelector('#micro').hidden") && probed(count);
+        self.renew(true);
+        let ready = self.tab_is(5, "!document.querySelector('#micro').hidden") && probed(count);
         self.note("rechargement : la page avec son bouton du micro", ready);
         tab(
             &self.app,
@@ -463,14 +473,9 @@ impl Course {
         self.picture("rechargee");
         probed(count);
         let count = TOTALS.load(Ordering::Relaxed);
-        crate::essai::SPEAKS.store(false, Ordering::Relaxed);
-        tab(
-            &self.app,
-            "(document.querySelector('#commande').value = '', document.querySelector('#accueil').click(), true)",
-        );
-        let back = self.mute("") && self.tab_is(5, "document.querySelector('#micro').hidden") && probed(count);
+        self.renew(false);
+        let back = self.tab_is(5, "document.querySelector('#micro').hidden") && probed(count);
         self.note("rechargement : sans la voix, plus de bouton du micro", back);
-        tab(&self.app, "(sessionStorage.clear(), true)");
     }
 
     /// Un mur de tant de produits inventés, dont des noms longs d'un seul mot.
