@@ -139,6 +139,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         }
         let consigne = groupes(&["o : rejoindre", "r : refuser", "Échap : plus tard"]).bold();
         fenetre(frame, "Invitation", lignes, Line::from(consigne));
+    } else if let Some(depart) = &appli.depart {
+        crate::depart::dessiner(frame, depart);
     } else if let Some(rappel) = &appli.rappel {
         crate::gardes::fenetre_rappel(frame, rappel);
     } else if let Some(creation) = &appli.creation {
@@ -240,15 +242,15 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("f", "vos fils"),
     ("g", "vos rappels et messages enregistrés"),
     ("u", "marquer le canal comme non lu, ou comme lu"),
-    ("+", "mettre le canal dans les favoris, ou l’en retirer"),
-    ("-", "mettre le canal en basse priorité, ou l’en retirer"),
+    ("+ et -", "mettre en favori, ou en basse priorité ; de nouveau : l’en retirer"),
+    ("x", "quitter le canal, après confirmation"),
     ("a", "notifications du canal, et vos mots-clés"),
     ("z", "ne pas déranger : une mention ne sonne plus"),
     ("t", "montrer aux autres quand vous écrivez, ou non"),
     ("v", "vérifier cette session"),
     ("c", "donner la clé de récupération"),
     ("d", "se déconnecter"),
-    ("q", "quitter"),
+    ("q", "quitter la TUI"),
 ];
 
 /// « Joindre un fichier » (Ctrl+F, #937) : la fin du chemin, s'il est long.

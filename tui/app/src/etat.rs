@@ -19,6 +19,7 @@ use crate::{
     alertes::{Alertes, MOTS},
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
+    depart::Depart,
     fichiers,
     gardes::{self, Garde, Gardes, Rappel},
     hote::Evenement,
@@ -210,6 +211,11 @@ pub enum Action {
     },
     /// Refuse l'invitation à un canal (#936).
     Refuser(String),
+    /// Quitte un canal où l'on est entré (#1119).
+    Quitter {
+        room_id: String,
+        nom: String,
+    },
     /// `/me` : une action à la troisième personne (#948).
     EnvoyerUneAction {
         room_id: String,
@@ -613,6 +619,8 @@ pub struct Appli {
     pub parcours: Option<Parcours>,
     /// « Rejoindre ce canal ? », sur une invitation (#936).
     pub invitation: Option<Invitation>,
+    /// « Quitter ce canal ? » (#1119).
+    pub depart: Option<Depart>,
     attendu: Option<Attendu>,
     /// « Voter », sur un sondage choisi (#948).
     pub vote: Option<Vote>,
@@ -706,6 +714,7 @@ impl Appli {
             info: None,
             parcours: None,
             invitation: None,
+            depart: None,
             attendu: None,
             alertes: None,
             vote: None,
@@ -899,6 +908,7 @@ impl Appli {
                         self.info = None;
                         self.parcours = None;
                         self.invitation = None;
+                        self.depart = None;
                         self.attendu = None;
                         self.alertes = None;
                         self.vote = None;
@@ -1094,6 +1104,9 @@ impl Appli {
                 _ => None,
             };
         }
+        if ouverte && self.depart.is_some() {
+            return self.touche_depart(cle);
+        }
         // « Supprimer ce message ? » : « o » supprime, toute autre touche referme.
         if let Some(suppression) = self.suppression.take() {
             return matches!(cle.code, KeyCode::Char('o' | 'O')).then_some(Action::Supprimer(suppression));
@@ -1212,6 +1225,7 @@ impl Appli {
                     None
                 }
                 KeyCode::Char('u') => self.marquer(),
+                KeyCode::Char('x') => self.proposer_le_depart(),
                 KeyCode::Char('+') => self.ranger("fav", |c| c.favourite),
                 KeyCode::Char('-') => self.ranger("low", |c| c.low_priority && !c.favourite),
                 KeyCode::Char('f') => {
@@ -1740,7 +1754,7 @@ impl Appli {
     }
 
     /// Le canal choisi dans la liste, hors invitation.
-    fn canal_choisi(&self) -> Option<&Canal> {
+    pub(crate) fn canal_choisi(&self) -> Option<&Canal> {
         let id = self.canal.as_ref()?;
         self.salons.channels.iter().find(|c| &c.id == id && !c.invited)
     }
@@ -2127,6 +2141,7 @@ impl Appli {
             return None;
         }
         if self.suppression.is_some()
+            || self.depart.is_some()
             || self.position.is_some()
             || self.rappel.is_some()
             || self.vote.is_some()
@@ -2591,6 +2606,18 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                     Err(e) => {
                         tracing::warn!("rejoindre : {e:#}");
                         prevenir(&retour, &Refus { avis: format!("Canal non rejoint : {e}"), ..Default::default() });
+                    }
+                }
+            });
+        }
+        Action::Quitter { room_id, nom } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                match service.leave(room_id).await {
+                    Ok(()) => informer(&retour, &format!("Vous avez quitté {nom}.")),
+                    Err(e) => {
+                        tracing::warn!("départ : {e:#}");
+                        prevenir(&retour, &Refus { avis: format!("{nom} : {e}"), ..Default::default() });
                     }
                 }
             });
