@@ -319,6 +319,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
           type="search"
           value={filters.text}
           autoFocus={!filters.mentions}
+          autoComplete="off"
           placeholder="Mot, « expression », de:, dans:, avant:, après:, le:"
           title="Mots, « expression exacte » entre guillemets, et filtres de:, dans:, avant:, après:, le:"
           onChange={(e) => onChange({ text: e.target.value })}
@@ -727,6 +728,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
               type="search"
               value={query}
               aria-label="Filtrer les membres"
+              autoComplete="off"
               placeholder="Filtrer les membres"
               onChange={(e) => setQuery(e.target.value)}
             />

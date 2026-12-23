@@ -170,7 +170,11 @@ export const fold = (text: string) =>
 export function plainPreview(body: string): string {
   return stripReplyFallback(body)
     .replace(/```[a-z]*\n?/gi, "")
+    .replace(/^ {0,3}(?:#{1,6}|>)\s+/gm, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/(^|[^\w*`])\*([^\s*`](?:[^*`\n]*[^\s*`])?)\*(?![\w*])/g, "$1$2")
+    .replace(/(^|[^\w`])_([^\s_`](?:[^_`\n]*[^\s_`])?)_(?!\w)/g, "$1$2")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/^\s*[-*•]\s+/gm, "• ")
     .replace(/\n{2,}/g, "\n")

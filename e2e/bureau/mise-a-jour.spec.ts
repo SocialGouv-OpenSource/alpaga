@@ -3,7 +3,7 @@
 // de la première et « Réessayer », puis le bloc de « À propos d'Alpaga ». La recherche et
 // l'installation réelles sont essayées dans `updates.rs`.
 import type { Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { expect, guetter, ouvrirDemo, test } from "../outils";
 
 const avecMiseAJour = (depart: string) => `${depart}${depart.includes("?") ? "&" : "?"}mise-a-jour`;
 const bandeau = (page: Page) => page.locator(".banner").filter({ hasText: "Alpaga 9.9.0" });
@@ -33,11 +33,12 @@ test("bandeau d'une nouvelle version : « Plus tard » le ferme, « À propos »
 
 test("installation : l'avancement, l'échec puis « Réessayer », jusqu'au redémarrage", async ({ page, depart }) => {
   await ouvrirDemo(page, avecMiseAJour(depart));
+  const etapes = await guetter(page.locator("body"), ".banner");
+  const pourcentages = await guetter(page.locator("body"), '.banner [aria-hidden="true"]');
   await bandeau(page).getByRole("button", { name: "Installer et redémarrer" }).click();
-  await expect(bandeau(page)).toContainText("Installation d’Alpaga 9.9.0");
-  // Le pourcentage se voit, sans être annoncé à chaque pas.
-  const pourcentage = bandeau(page).locator('[aria-hidden="true"]').filter({ hasText: /50\s%/ });
-  await expect(pourcentage).toBeVisible();
+  await expect.poll(etapes).toContainEqual(expect.stringContaining("Installation d’Alpaga 9.9.0"));
+  // Le pourcentage est dans le bandeau, sans être annoncé à chaque pas.
+  await expect.poll(pourcentages).toContainEqual(expect.stringMatching(/50\s%/));
 
   // La démo fait échouer la première installation.
   await expect(bandeau(page)).toContainText(/La mise à jour vers Alpaga 9\.9\.0 a échoué\s: le téléchargement a été interrompu\./);

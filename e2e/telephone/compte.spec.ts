@@ -3,7 +3,7 @@
 // enregistrés » aussi (actions-message.spec.ts). En démo, « Se déconnecter » s'appelle
 // « Quitter la démo », et rend l'écran de connexion comme une vraie déconnexion.
 import type { Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { expect, guetter, ouvrirDemo, test } from "../outils";
 
 const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
 const compte = (page: Page) => page.getByRole("region", { name: "Compte" });
@@ -94,8 +94,10 @@ test("« Mon compte » : la signature mail se voit avant d'être copiée, avec l
   await expect(fenetre.getByRole("heading", { level: 3, name: "Signature mail" })).toBeVisible();
   const lien = fenetre.getByRole("link", { name: "Me contacter sur Tchap" });
   await expect(lien).toHaveAttribute("href", "https://matrix.to/#/@vous:demo");
-  await fenetre.getByRole("button", { name: "Copier la signature" }).tap();
-  await expect(fenetre.getByRole("button", { name: "Signature copiée ✓" })).toBeVisible();
+  const copier = fenetre.getByRole("button", { name: "Copier la signature" });
+  const noms = await guetter(copier);
+  await copier.tap();
+  await expect.poll(noms).toContain("Signature copiée ✓");
 });
 
 test("« Quitter la démo » : la session se ferme sur l'écran de connexion, d'où « Mode démo » ramène (#985)", async ({

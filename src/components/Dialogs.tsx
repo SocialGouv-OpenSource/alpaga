@@ -668,6 +668,7 @@ export function BrowseDialog() {
                 type="search"
                 value={query}
                 autoFocus
+                autoComplete="off"
                 placeholder="Filtrer par nom ou par objet"
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -2706,6 +2707,7 @@ function RemindDialog() {
               id={`${id}-at`}
               className="field"
               type="datetime-local"
+              autoComplete="off"
               value={custom}
               min={localInput(Date.now())}
               onChange={(e) => setCustom(e.target.value)}
@@ -2790,6 +2792,7 @@ function GoToDateDialog() {
               id={`${id}-day`}
               className="field"
               type="date"
+              autoComplete="off"
               value={custom}
               max={localDay(Date.now())}
               onChange={(e) => setCustom(e.target.value)}

@@ -13,6 +13,14 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.21 — 23 décembre 2026
+
+- **Partager vers Alpaga.** Sur Android, envoyez une photo, un fichier ou un lien depuis une autre app : choisissez Alpaga, puis le canal. Rien ne part avant que vous n’appuyiez sur « Envoyer ».
+- **Canaux.** Un canal quitté depuis Tchap ou un autre appareil ne reste plus dans la liste après une longue absence. Si le canal ouvert disparaît, Alpaga dit pourquoi. Dans « Quitter le canal », les boutons ne bougent plus quand un avertissement s’affiche.
+- **Équipes.** Sur le téléphone aussi, une invitation à une équipe s’affiche sous « Invitations » : touchez-la pour rejoindre l’équipe ou refuser.
+- **Recherche.** Sous Windows, la petite fenêtre de suggestions ne s’ouvre plus sous le champ, et les mots que vous tapez ne sont plus gardés par Windows.
+- **Version terminal.** Tapez « @ » et choisissez une personne du canal pour la mentionner : elle est maintenant prévenue. « x » permet de quitter un canal, après une confirmation.
+
 ## 0.4.20 — 23 décembre 2026
 
 - **Messages cités.** Quand on revient dans un canal, ou après un saut à une date, un message cité ne reste plus bloqué sur « Recherche du message cité… ». En affichage compact, la citation, le code et les listes ne recouvrent plus le nom de l’auteur.
