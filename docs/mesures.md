@@ -72,6 +72,19 @@ Ce que le lancement ne fait plus, ou plus tout de suite :
 
 Le budget se vérifie sur un vrai Mac, par la procédure de recette plus bas : la CI ne mesure que des écarts.
 
+## Où va la mémoire de la page
+
+Relevé du 23/12/2026, sans contenu réel : la démo dans Chromium pour le tas, des messages fabriqués pour le poids des canaux, un Mac.
+
+| Ce qui est mesuré | Résultat |
+|---|---|
+| 120 canaux quittés, raccourcis à 50 messages (#731) | 8 Mo |
+| Les mêmes gardés entiers, à 500 messages, comme avant #731 | 70 Mo |
+| Tas de la page, démo ouverte | 4 Mo |
+| Tas après 144 visites de canaux | 6 Mo, soit environ 8 Ko par visite |
+
+Les canaux gardés ne pèsent donc presque plus rien, et la page ne fuit pas d’une visite à l’autre. Les libérer tout à fait ferait gagner au plus 8 Mo, et perdre leur affichage immédiat au retour, les suggestions de mentions et la recherche dans les messages chargés. Le reste de la mémoire de la page est à WebKit : images décodées, code compilé, couches d’affichage. Le bilan du journal, plus bas, dit quel processus grossit au fil de la journée : c’est lui qu’il faut lire avant de choisir quoi réduire.
+
 ## 2. Le journal des postes
 
 Le journal de l’app (`alpaga.log` ; sur Mac, `~/Library/Logs/fr.gouv.social.alpaga/`) note chaque étape du démarrage, avec sa durée depuis le lancement et la mémoire du moteur (#705) :
