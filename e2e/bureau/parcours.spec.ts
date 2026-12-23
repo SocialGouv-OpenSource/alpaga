@@ -143,6 +143,15 @@ test("chercher un message avec ⌘ K, tous les résultats avec ⌘ Entrée, puis
   await expect(titre(page, "#café")).toBeVisible();
 });
 
+test("⌃⌘F, le plein écran du Mac, n'ouvre pas la recherche (#1219)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const fenetre = page.getByRole("dialog", { name: "Rechercher dans #général" });
+  await page.keyboard.press("Control+Meta+f");
+  await page.keyboard.press("ControlOrMeta+f");
+  // Ouverte par la première frappe, la seconde l'aurait refermée.
+  await expect(fenetre).toBeVisible();
+});
+
 test("⌘ F cherche dans le canal ouvert ; Mentions est la recherche, filtrée (#178)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await page.keyboard.press("ControlOrMeta+f");
