@@ -12,5 +12,5 @@ use super::{Behaviour, declaration::Integration};
 pub type Registered = (&'static Integration, Arc<dyn Behaviour>);
 
 pub fn all() -> Vec<Registered> {
-    Vec::new()
+    vec![(&crate::parc::PARC, crate::parc::behaviour())]
 }

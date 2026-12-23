@@ -11,6 +11,13 @@
 //! abonnement, comme à l'ouverture d'un canal, fait dire au serveur où l'on en
 //! est : la base se corrige d'elle-même. Rien n'est quitté ni caché ici : une
 //! liste incomplète ne peut pas faire perdre un canal.
+//!
+//! Une invitation refusée juste avant la fermeture de l'app reste de même dans
+//! la base (#1169). Le serveur ne donne pas la liste des invitations : au
+//! lancement, on lui demande donc où l'on en est pour chacune de celles que la
+//! base gardait. Une invitation toujours en attente ne change pas. Limite :
+//! d'une invitation refusée puis oubliée par une autre app, Synapse ne dit plus
+//! rien, et elle reste. Sans réponse du serveur, on ne retire rien.
 
 use std::{sync::Arc, time::Duration};
 
@@ -33,7 +40,13 @@ const TRIES: usize = 3;
 impl MatrixService {
     /// Vérifie les salons rejoints à la première synchronisation, puis à chaque
     /// reprise après une coupure, une veille ou une position oubliée.
-    pub(super) async fn left_rooms_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>) {
+    /// `invitations` : celles que la base gardait au lancement, vérifiées une fois.
+    pub(super) async fn left_rooms_task(
+        self: Arc<Self>,
+        client: Client,
+        sync: Arc<SyncService>,
+        mut invitations: Vec<Room>,
+    ) {
         let mut states = sync.room_list_service().state();
         let mut state = states.get();
         let mut checked = false;
@@ -44,6 +57,9 @@ impl MatrixService {
                 checked = true;
                 if let Err(error) = self.check_left_rooms(&client).await {
                     tracing::warn!("salons rejoints, d'après le serveur : {error:#}");
+                }
+                if let Err(error) = self.check_invitations(std::mem::take(&mut invitations)).await {
+                    tracing::warn!("invitations gardées, d'après le serveur : {error:#}");
                 }
             }
             match states.next().await {
@@ -68,17 +84,35 @@ impl MatrixService {
         if gone.is_empty() {
             return Ok(0);
         }
-        // Au lancement, la session n'est rangée qu'après le départ des tâches.
+        self.session_ready().await?;
+        self.ask_about(&gone, TRIES, PATIENCE).await?;
+        let left = gone.iter().filter(|room| room.state() != RoomState::Joined).count();
+        tracing::info!("canaux quittés ailleurs : {left} retirés de la liste sur {}", gone.len());
+        Ok(gone.len())
+    }
+
+    /// Les invitations que la première synchronisation a laissées en attente :
+    /// celles qui n'existent plus sortent de la liste.
+    async fn check_invitations(&self, mut invitations: Vec<Room>) -> Result<()> {
+        invitations.retain(|room| room.state() == RoomState::Invited);
+        if invitations.is_empty() {
+            return Ok(());
+        }
+        self.session_ready().await?;
+        self.ask_about(&invitations, TRIES, PATIENCE).await?;
+        let gone = invitations.iter().filter(|room| room.state() != RoomState::Invited).count();
+        tracing::info!("invitations gardées : {gone} retirées de la liste sur {}", invitations.len());
+        Ok(())
+    }
+
+    /// Au lancement, la session n'est rangée qu'après le départ des tâches.
+    async fn session_ready(&self) -> Result<()> {
         let ready = async {
             while self.active.lock().await.is_none() {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         };
-        tokio::time::timeout(SESSION_PATIENCE, ready).await.context("session jamais prête")?;
-        self.ask_about(&gone, TRIES, PATIENCE).await?;
-        let left = gone.iter().filter(|room| room.state() != RoomState::Joined).count();
-        tracing::info!("canaux quittés ailleurs : {left} retirés de la liste sur {}", gone.len());
-        Ok(gone.len())
+        tokio::time::timeout(SESSION_PATIENCE, ready).await.context("session jamais prête")
     }
 
     /// Fait dire au serveur où l'on en est dans ces salons, en s'y abonnant un
@@ -151,7 +185,7 @@ mod tests {
 
     use super::super::{
         messages_tests::{ROOM, session_with_room},
-        rooms_tests::channel,
+        rooms_tests::{channel, rooms_when, sync},
         session_tests::{Bench, user_id},
     };
 
@@ -278,6 +312,69 @@ mod tests {
             assert!(Instant::now() < deadline, "le canal ouvert n'est plus suivi");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    /// Refusée juste avant la fermeture (#1169) : la base garde l'invitation, et
+    /// la synchronisation n'en reparle pas. L'autre invitation attend toujours :
+    /// le serveur n'en dit rien de neuf, et elle reste.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn une_invitation_refusee_sort_de_la_liste_a_la_relance() {
+        const REFUSED: &str = "!refusee:localhost";
+        const PENDING: &str = "!attente:localhost";
+        let server = mock_server().await;
+        Mock::given(method("POST"))
+            .and(path(SLIDING_SYNC))
+            .respond_with(|request: &Request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
+                let me = user_id();
+                let rooms = if body["room_subscriptions"].get(REFUSED).is_some() {
+                    json!({ REFUSED: { "membership": "leave", "required_state": [{
+                        "type": "m.room.member", "state_key": me, "sender": me, "event_id": "$refus",
+                        "origin_server_ts": 9, "content": { "membership": "leave" },
+                    }] } })
+                } else {
+                    json!({})
+                };
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "pos": "1", "lists": {}, "rooms": rooms, "extensions": {} }))
+                    .set_delay(Duration::from_millis(100))
+            })
+            .mount(server.server())
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/joined_rooms"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "joined_rooms": [ROOM] })))
+            .mount(server.server())
+            .await;
+        let mut bench = session_with_room(&server).await;
+        let invited = json!({ "invite_state": { "events": [{
+            "type": "m.room.member", "state_key": user_id(), "sender": "@autre:localhost",
+            "content": { "membership": "invite" },
+        }] } });
+        let invitations = json!({ REFUSED: invited, PENDING: invited });
+        sync(&bench, &server, json!({ "next_batch": "s2", "rooms": { "invite": invitations } })).await;
+        rooms_when(&bench, "les deux invitations", |rooms| {
+            [REFUSED, PENDING].iter().all(|id| channel(rooms, id).is_some())
+        })
+        .await;
+
+        bench.close_app().await;
+        bench.reopen_app();
+        bench.service.clone().restore().await;
+        let client = bench.service.client().await.unwrap();
+        let state = |id: &str| client.get_room(id.try_into().unwrap()).unwrap().state();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while state(REFUSED) == RoomState::Invited {
+            assert!(Instant::now() < deadline, "l'invitation refusée est restée");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        rooms_when(&bench, "l'invitation en attente seule", |rooms| {
+            channel(rooms, REFUSED).is_none() && channel(rooms, PENDING).is_some()
+        })
+        .await;
+        assert_eq!(state(PENDING), RoomState::Invited);
+        let requests = server.server().received_requests().await.unwrap();
+        assert!(!requests.iter().any(|request| request.url.path().ends_with("/leave")), "rien n'est refusé d'ici");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

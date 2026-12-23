@@ -156,7 +156,7 @@ mod tests {
         settings.set("studio", true);
         assert_eq!(settings.require("studio"), Ok(()));
         assert_eq!(settings.require_any(&essais::registry()), Ok(()));
-        // L'app n'en connaît aucune : le même fichier n'ouvre rien.
+        // L'app ne connaît pas celle-là : le même fichier n'ouvre rien.
         assert_eq!(settings.require_any(&registre::all()), Err(OFF.into()));
         assert_eq!(settings.require("autre"), Err(OFF.into()));
         let saved = Settings::read(&settings.write());
@@ -200,7 +200,7 @@ mod tests {
         assert_eq!(boxes(&Settings::read(&settings.write())), [("ouverte", false), ("reservee", false)]);
     }
 
-    /// Les cases de l'app. Aucune intégration n'est réservée : un fichier n'en ajoute pas.
+    /// Les cases de l'app : aucune sans fichier, ni avec une clé inconnue. Nommée, la case paraît.
     #[test]
     fn les_cases_de_l_app() {
         let registry = registre::all();
@@ -209,5 +209,6 @@ mod tests {
         };
         assert_eq!(keys(&Settings::default()), Vec::<&str>::new());
         assert_eq!(keys(&Settings::read(b"{\"inconnue\":true}")), Vec::<&str>::new());
+        assert_eq!(keys(&Settings::read(b"{\"parc\":false}")), ["parc"]);
     }
 }

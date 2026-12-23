@@ -82,6 +82,7 @@ pub enum Network {
     None,
     /// Des serveurs que le moteur lit lui-même avant d'ouvrir l'onglet, `max`
     /// au plus, en `https` et `wss` seulement. La page ne les choisit pas.
+    #[cfg_attr(not(test), allow(dead_code))]
     ReadBeforeOpening { max: usize },
 }
 
@@ -102,6 +103,7 @@ pub struct Page {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Message,
+    #[cfg_attr(not(test), allow(dead_code))]
     Video,
     Grid,
 }

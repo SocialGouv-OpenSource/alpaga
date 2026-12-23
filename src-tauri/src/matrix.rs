@@ -868,6 +868,8 @@ impl MatrixService {
                 }
             }
         });
+        // Relevées avant la synchronisation : celles que la base gardait (#1169).
+        let invitations = client.invited_rooms();
         sync.start().await;
         let display_name = person_name(client.account().get_display_name().await.ok().flatten().as_deref(), &user_id);
         let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
@@ -897,7 +899,7 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
             tauri::async_runtime::spawn(self.clone().startup_task(sync.clone(), store_dir.clone())),
-            tauri::async_runtime::spawn(self.clone().left_rooms_task(client.clone(), sync.clone())),
+            tauri::async_runtime::spawn(self.clone().left_rooms_task(client.clone(), sync.clone(), invitations)),
         ];
         // Bureau : sortie de veille et changement de réseau (#700). Pas dans les
         // essais, où l'horloge et le réseau sont ceux de la machine.

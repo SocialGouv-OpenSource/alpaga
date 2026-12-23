@@ -5,6 +5,11 @@
 //! d'ouvrir l'onglet ; chacune passe par [`Host::parse`], qui n'en garde que le
 //! schéma et le nom. Une adresse qui n'entre pas dans ce moule est refusée, et
 //! l'onglet ne s'ouvre pas : il n'y a pas de politique ouverte en repli.
+//!
+//! Aucune intégration ne déclare encore de réseau : la lecture d'une adresse ne sert qu'aux
+//! essais, qui tiennent la règle prête.
+
+#![cfg_attr(not(test), allow(dead_code))]
 
 use super::declaration::{Form, Integration, Network};
 

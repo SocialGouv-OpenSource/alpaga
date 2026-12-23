@@ -32,6 +32,10 @@
 //! (`reglage.rs`). Ce que la coque gère seule se lit dans le journal (lignes
 //! « coque : … »).
 
+// Hors du Mac et de Windows, il n'y a pas de vue à poser : la coque compile, n'ouvre rien, et une
+// part de son code n'y sert pas.
+#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+
 #[cfg(test)]
 pub(crate) mod commandes;
 pub mod declaration;
@@ -825,7 +829,9 @@ fn leave_fullscreen(app: &AppHandle, only_if_gone: bool, why: &str) {
 }
 
 /// La page vient de se charger, ou de se recharger : elle ne sait plus si elle a
-/// tout l'écran. On le lui redit, sinon Échap ne l'en sortirait plus.
+/// tout l'écran. On le lui redit, sinon Échap ne l'en sortirait plus. Seule la vue
+/// de Windows le signale.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn page_ready(app: &AppHandle, key: &'static str) {
     tell_fullscreen(app, key, SHELL.full() == Some(key));
 }
@@ -835,7 +841,8 @@ fn tell_fullscreen(app: &AppHandle, key: &'static str, on: bool) {
     eval(app, key, format!("window.dispatchEvent(new CustomEvent('alpaga-plein-ecran', {{ detail: {on} }}))"));
 }
 
-/// Ce qu'une intégration annonce d'elle-même. L'onglet le dit en texte.
+/// Ce qu'une intégration annonce d'elle-même. L'onglet le dit en texte. Aucune n'annonce encore rien.
+#[allow(dead_code)]
 pub fn status(app: &AppHandle, key: &str, status: Status) {
     let before = SHELL.state();
     SHELL.note(key, status);
