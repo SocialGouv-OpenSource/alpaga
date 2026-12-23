@@ -407,6 +407,7 @@ fn positions_oubliees() {
 /// et il restait dans la liste jusqu'à ce qu'on l'ouvre.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+#[allow(clippy::disallowed_methods)] // Le départ vient ici d'un autre client, pas d'Alpaga.
 async fn reel_canal_quitte_depuis_un_autre_appareil() {
     async fn canal(telephone: &Client, nom: &str) -> (String, Room) {
         let mut demande = NewRoom::new();
@@ -489,9 +490,8 @@ async fn reel_canal_quitte_depuis_un_autre_appareil() {
     );
 }
 
-/// Quitter un canal, ou refuser une invitation, ne quitte que lui (#1153), contre un
-/// vrai serveur : la nouvelle version d'un canal remplacé, puis l'invitation à
-/// une nouvelle version.
+/// Quitter un canal ou une équipe, ou refuser une invitation, ne quitte que lui
+/// (#1153), contre un vrai serveur : chacun est la suite d'un même canal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
 async fn reel_quitter_un_canal_ne_quitte_que_lui() {
@@ -501,7 +501,6 @@ async fn reel_quitter_un_canal_ne_quitte_que_lui() {
     let alice = moteur.user_id().unwrap().to_owned();
     let bob = bob(&serveur).await;
     let rejoints = async || moteur.send(joined_rooms::v3::Request::new()).await.expect("salons rejoints").joined_rooms;
-    let invitee = |liste: &Value, id: &str| channel(liste, id).is_some_and(|canal| canal["invited"] == true);
 
     let mut demande = NewRoom::new();
     demande.name = Some(format!("Remplacé {}", random_hex(4).unwrap()));
@@ -524,17 +523,45 @@ async fn reel_quitter_un_canal_ne_quitte_que_lui() {
     assert!(!reste.contains(&nouveau), "la nouvelle version n'est pas quittée");
     assert!(reste.iter().any(|id| id == ancien.room_id()), "l'ancien canal est quitté aussi");
 
-    let mut demande = NewRoom::new();
-    demande.name = Some(format!("Suite {}", random_hex(4).unwrap()));
-    demande.invite = vec![alice];
-    let creation = json!({ "predecessor": { "room_id": ancien_id, "event_id": "$fin" } });
-    demande.creation_content = Some(Raw::new(&creation).unwrap().cast_unchecked());
-    let suite = bob.create_room(demande).await.expect("invitation de bob").room_id().to_string();
-    salons_quand(&bench, "invitation reçue", |liste| invitee(liste, &suite)).await;
-    bench.service.leave(suite.clone()).await.expect("invitation refusée");
-    let liste = salons_quand(&bench, "invitation partie", |liste| channel(liste, &suite).is_none()).await;
+    // Une invitation à un canal, une à une équipe, puis une équipe rejointe et quittée.
+    for (cas, equipe, rejointe) in [
+        ("invitation à un canal", false, false),
+        ("invitation à une équipe", true, false),
+        ("équipe quittée", true, true),
+    ] {
+        let mut demande = NewRoom::new();
+        demande.name = Some(format!("Suite {}", random_hex(4).unwrap()));
+        demande.invite = vec![alice.clone()];
+        let mut creation = json!({ "predecessor": { "room_id": ancien_id, "event_id": "$fin" } });
+        if equipe {
+            creation["type"] = json!("m.space");
+        }
+        demande.creation_content = Some(Raw::new(&creation).unwrap().cast_unchecked());
+        let suite = bob.create_room(demande).await.expect("suite créée par bob").room_id().to_owned();
+        let etat = || moteur.get_room(&suite).map(|salon| salon.state());
+        let etat_quand = async |voulu: RoomState| {
+            let limite = Instant::now() + PATIENCE;
+            while etat() != Some(voulu) {
+                assert!(Instant::now() < limite, "{cas} : {:?}, au lieu de {voulu:?}", etat());
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        etat_quand(RoomState::Invited).await;
+        let connu = moteur.get_room(&suite).and_then(|salon| salon.predecessor_room());
+        assert!(connu.is_some(), "{cas} : l'invitation ne dit pas d'où elle vient, l'essai ne prouve rien");
+        if rejointe {
+            bench.service.join(suite.to_string(), vec![]).await.expect("équipe rejointe");
+            etat_quand(RoomState::Joined).await;
+        }
+        bench.service.leave(suite.to_string()).await.expect(cas);
+        // Dès la réponse : l'équipe est quittée, l'invitation oubliée.
+        assert_eq!(etat(), rejointe.then_some(RoomState::Left), "{cas}");
+        let reste = rejoints().await;
+        assert!(!reste.contains(&suite), "{cas} : toujours rejoint");
+        assert!(reste.iter().any(|id| id == ancien.room_id()), "{cas} : l'ancien canal est quitté aussi");
+    }
+    let liste = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
     assert!(channel(&liste, &ancien_id).is_some(), "ancien canal sorti de la liste");
-    assert!(rejoints().await.iter().any(|id| id == ancien.room_id()), "ancien canal quitté avec l'invitation");
 }
 
 /// Le texte d'un message du salon, tel que le moteur l'a envoyé à l'interface :

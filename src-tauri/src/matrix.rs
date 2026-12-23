@@ -43,7 +43,7 @@ use matrix_sdk::{
             account::request_openid_token,
             discovery::get_capabilities,
             media::{create_content, get_content_thumbnail::v3::Method},
-            membership::{Invite3pidInit, leave_room},
+            membership::Invite3pidInit,
             receipt::create_receipt::v3::ReceiptType,
             room::{
                 create_room::{self, v3::RoomPreset},
@@ -134,6 +134,7 @@ mod ignored;
 #[cfg(test)]
 mod key_recovery_tests;
 mod keywords;
+mod leaving;
 mod left_rooms;
 mod memory;
 #[cfg(test)]
@@ -2818,26 +2819,6 @@ impl MatrixService {
         let client = self.client().await?;
         let found = self.lookup_emails(&client, &candidates).await?;
         Ok(candidates.into_iter().find(|email| found.get(email).is_some_and(|id| *id == user_id)))
-    }
-
-    pub async fn leave(&self, room_id: String) -> Result<()> {
-        let client = self.client().await?;
-        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
-        let refused = match (room.is_space(), room.state()) {
-            (true, RoomState::Invited) => "impossible de refuser cette invitation",
-            (true, _) => "impossible de quitter cette équipe",
-            _ => "impossible de quitter ce canal",
-        };
-        // `Room::leave` quitte aussi les anciennes versions du salon. L'agent n'a demandé
-        // que celui-ci (#1153) : quand il y en a, le départ se demande au serveur, et la
-        // synchronisation met la liste à jour.
-        let older = room.predecessor_room().is_some_and(|old| client.get_room(&old.room_id).is_some());
-        if older {
-            client.send(leave_room::v3::Request::new(room.room_id().to_owned())).await.context(refused)?;
-        } else {
-            room.leave().await.context(refused)?;
-        }
-        Ok(())
     }
 
     // -------------------------------------------------------------- timelines
