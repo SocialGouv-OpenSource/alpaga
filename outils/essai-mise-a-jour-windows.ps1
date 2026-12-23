@@ -5,7 +5,10 @@
 #
 # Le setup candidat est lancé comme par le greffon de mise à jour (`updater_parameters`,
 # tauri-plugin-updater ; `/ALPAGAPID=`, updates.rs). Deux cas :
-# - « se ferme » : l'app s'arrête d'elle-même 2 s après, comme dans la vraie mise à jour ;
+# - « se ferme » : l'app se termine elle-même (`ExitProcess`) juste après le lancement du setup,
+#   comme le greffon. Windows met alors jusqu'à 2 s à la fermer (WebView2), et l'installateur
+#   qui veut l'arrêter pendant ce temps échoue : c'est la course de #713. L'arrêter de
+#   l'extérieur ne la joue pas, l'installateur sait le faire ;
 # - « reste ouverte » : elle ne s'arrête pas ; le crochet de l'installateur (nsis/hooks.nsh)
 #   attend 15 s, puis l'arrête.
 # Dans les deux, Alpaga doit revenir seul, dans la nouvelle version, sans fenêtre d'erreur, et
@@ -26,6 +29,15 @@ $Sortie = (Resolve-Path $Sortie).Path
 $Precedent = (Resolve-Path $Precedent).Path
 $Candidat = (Resolve-Path $Candidat).Path
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# La fin de l'app vue de l'intérieur : `std::process::exit` appelle `ExitProcess`. On la lance
+# dans le processus d'Alpaga, depuis un fil créé pour cela ; kernel32 est à la même adresse
+# dans tous les processus d'une même session.
+Add-Type -Namespace Essai -Name Processus -MemberDefinition @"
+[DllImport("kernel32", SetLastError = true)] public static extern IntPtr OpenProcess(uint acces, bool herite, int pid);
+[DllImport("kernel32", CharSet = CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr module, string nom);
+[DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string nom);
+[DllImport("kernel32", SetLastError = true)] public static extern IntPtr CreateRemoteThread(IntPtr processus, IntPtr attributs, UIntPtr pile, IntPtr depart, IntPtr parametre, uint options, IntPtr fil);
+"@
 
 $donnees = @($env:APPDATA, $env:LOCALAPPDATA) | ForEach-Object { Join-Path $_ "fr.gouv.social.alpaga" }
 
@@ -58,6 +70,16 @@ function Trouver-Alpaga {
   Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
     ForEach-Object { Get-ItemProperty $_.PSPath } |
     Where-Object { $_.DisplayName -eq "Alpaga" } | Select-Object -First 1
+}
+
+# L'app se termine elle-même, code 0 : elle le demande, et rend la main avant d'être fermée.
+function Terminer-DeLInterieur([int] $numero) {
+  # PROCESS_CREATE_THREAD, VM_OPERATION, VM_READ, VM_WRITE et QUERY_INFORMATION.
+  $processus = [Essai.Processus]::OpenProcess(0x043A, $false, $numero)
+  $sortir = [Essai.Processus]::GetProcAddress([Essai.Processus]::GetModuleHandle("kernel32.dll"), "ExitProcess")
+  if ($processus -eq [IntPtr]::Zero -or $sortir -eq [IntPtr]::Zero) { Echec "impossible de demander à l'app de se terminer" }
+  $fil = [Essai.Processus]::CreateRemoteThread($processus, [IntPtr]::Zero, [UIntPtr]::Zero, $sortir, [IntPtr]::Zero, 0, [IntPtr]::Zero)
+  if ($fil -eq [IntPtr]::Zero) { Echec "l'app n'a pas reçu la demande de se terminer" }
 }
 
 # Attend une fenêtre de ce processus, puis dix secondes de vie.
@@ -114,8 +136,8 @@ function Essayer([string] $nom, [bool] $seFerme) {
   $debut = Get-Date
   $maj = Start-Process -FilePath $Candidat -ArgumentList $arguments -PassThru
   if ($seFerme) {
-    Start-Sleep -Seconds 2
-    if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+    Terminer-DeLInterieur $app.Id
+    if ($app.WaitForExit(14000)) { Write-Host "L'ancienne version s'est fermée en $([int]((Get-Date) - $debut).TotalMilliseconds) ms." }
   }
   if (-not $maj.WaitForExit(120000)) { Echec "l'installateur n'a pas fini en 120 s : une fenêtre d'erreur l'attend sans doute" }
   $duree = [int]((Get-Date) - $debut).TotalSeconds
