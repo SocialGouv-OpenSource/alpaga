@@ -113,7 +113,7 @@ function Action({ icon, label, onClick, danger }: { icon: ReactNode; label: stri
 }
 
 /** Le message visé, dans la timeline de la couche (fil) ou, à défaut, du canal. */
-function findMessage(roomId: string, threadRoot: string | null, id: string): { m: Message; threadRoot: string | null } | null {
+export function findMessage(roomId: string, threadRoot: string | null, id: string): { m: Message; threadRoot: string | null } | null {
   const s = getState();
   const inLayer = s.timelines[tlKey(roomId, threadRoot)]?.items.find((m) => m.id === id);
   if (inLayer) return { m: inLayer, threadRoot };
@@ -146,6 +146,8 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
       <span className="ellipsis">{quotePreview(m.body)}</span>
     </div>
   );
+  // Supprimé pendant que la feuille est ouverte : plus rien à en faire (#995).
+  if (m.kind === "redacted") return preview;
   if (picking && canAct)
     return (
       <>
