@@ -23,8 +23,7 @@ use serde_json::{Value, json};
 use super::{
     MatrixService,
     compose::OutgoingMentions,
-    search_tests::quiet_sliding_sync,
-    session_tests::{Bench, open_for, user_id},
+    session_tests::{Bench, open_for, quiet_sliding_sync, user_id},
 };
 use crate::model::Focus;
 
