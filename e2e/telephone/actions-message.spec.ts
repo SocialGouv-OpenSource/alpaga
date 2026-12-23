@@ -4,7 +4,7 @@
 // transférer n'y avaient aucun essai. Au téléphone, la modification se fait dans la zone de
 // saisie du bas, pas sur le message comme au bureau.
 import type { Locator, Page } from "@playwright/test";
-import { appuiLong, enAttente, expect, ouvrirDemo, test } from "../outils";
+import { appuiLong, expect, ouvrirDemo, test } from "../outils";
 
 const ecranCanaux = (page: Page) => page.getByRole("region", { name: "Canaux" });
 const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
@@ -203,8 +203,6 @@ test("« Supprimer » : la confirmation cite le message ; « Annuler » le garde
 });
 
 test("un message supprimé n'a plus d'actions (#985)", async ({ page, depart }) => {
-  // Aujourd'hui, il garde « Plus d'actions », et sa feuille propose de copier « Message supprimé ».
-  enAttente("#995");
   await ouvrirDemo(page, depart);
   const canal = await ouvrirCanal(page, "général");
   const envoye = await envoyer(canal, "Message envoyé trop vite.");
@@ -213,6 +211,16 @@ test("un message supprimé n'a plus d'actions (#985)", async ({ page, depart }) 
   const supprime = lignes(canal).last();
   await expect(supprime).toContainText("Message supprimé");
   await expect(supprime.getByRole("button", { name: "Plus d’actions" })).toHaveCount(0);
+  // Le bouton qui avait le focus a disparu : le focus reste sur le message, pas dans le vide.
+  await expect(supprime).toBeFocused();
+
+  // L'appui long n'ouvre rien non plus ; sur le message d'avant, il ouvre toujours la feuille.
+  await appuiLong(page, supprime.getByText("Message supprimé"));
+  // Posé après le doigt et plus long que l'appui long (450 ms), ce délai finit après lui.
+  await page.evaluate(() => new Promise((fini) => setTimeout(fini, 600)));
+  await page.mouse.up();
+  await expect(feuille(page)).toHaveCount(0);
+  await parAppuiLong(page, message(canal, "tu nous fais le point"));
 });
 
 test("« Transférer… » : la destination se cherche et se touche, le message y arrive de sa propre part (#985)", async ({

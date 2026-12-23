@@ -128,6 +128,28 @@ jobs:
       - name: Essais
         run: cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui
 
+      # Les touches de la TUI contre un vrai serveur et le vrai chiffrement (#1074) : un Synapse
+      # jetable, des comptes créés à chaque lancement (`tui/app/tests/synapse.rs`). Pas dans la
+      # file de fusion : comme pour le moteur (#845), un serveur lent n'en sort pas une PR.
+      - name: Synapse jetable
+        id: synapse
+        if: github.event_name != 'merge_group'
+        run: outils/synapse-essai.sh demarrer "$RUNNER_TEMP/essai.env"
+
+      - name: Essais contre un vrai Synapse
+        if: steps.synapse.outcome == 'success'
+        run: |
+          source "$RUNNER_TEMP/essai.env"
+          cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui --test synapse -- --ignored reel_ --test-threads=1
+
+      - name: Journal de Synapse
+        if: failure()
+        run: docker logs alpaga-synapse-essai 2>&1 | tail -n 100
+
+      - name: Arrêter Synapse
+        if: ${{ always() && steps.synapse.outcome != 'skipped' }}
+        run: outils/synapse-essai.sh arreter
+
       # Sur main et à la demande : le binaire optimisé, à télécharger
       # (`gh run download <lancement> -n alpaga-tui-linux`).
       - name: Binaire optimisé

@@ -29,8 +29,8 @@ import { AccountTab, MentionsTab, SearchTab, ThreadsTab } from "./Tabs";
 import { ChannelScreen } from "./ChannelScreen";
 import { Home, TeamDrawer } from "./Home";
 import { IconChats } from "./icons";
-import { closeSheet, closeTeams, getNav, openSheet, setTab, useNav, type Tab } from "./nav";
-import { ActionSheet } from "./Sheets";
+import { closeSheet, closeTeams, getNav, openSheet, resetNav, setTab, useNav, type Tab } from "./nav";
+import { ActionSheet, findMessage } from "./Sheets";
 import icone from "./mascotte/icone.webp";
 import "./mobile.css";
 
@@ -170,6 +170,13 @@ function useBackButton(depth: number) {
 let pushed = 0;
 let skip = 0;
 
+/** Session fermée : les entrées de ses couches quittent l’historique, avec elles (#999). */
+function resetBackStack() {
+  if (pushed > 0) history.go(-pushed);
+  pushed = 0;
+  skip = 0;
+}
+
 /**
  * Appui long : sur un message, ses actions (réagir, répondre, copier,
  * enregistrer) ; sur une de ses réactions, qui a réagi (#300) ; sur un canal de
@@ -219,15 +226,18 @@ function useLongPress() {
       }
       // Le nom et l’avatar de l’auteur sont des boutons (fiche, #531) : l’appui long y garde les actions du message.
       if (!msg || target.closest("button:not([data-person-card]), a, input, textarea, .spoiler")) return null;
-      if (!layer?.dataset.room) return null;
+      if (!layer?.dataset.room || !msg.dataset.id) return null;
+      const sheet = {
+        kind: "message" as const,
+        roomId: layer.dataset.room,
+        threadRoot: layer.dataset.thread || null,
+        messageId: msg.dataset.id,
+      };
+      // Un message supprimé n’a plus d’actions, comme au bureau (#995).
+      if (findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId)?.m.kind === "redacted") return null;
       return () => {
         msg.classList.add("pressed");
-        openSheet({
-          kind: "message",
-          roomId: layer.dataset.room ?? "",
-          threadRoot: layer.dataset.thread || null,
-          messageId: msg.dataset.id ?? "",
-        });
+        openSheet(sheet);
       };
     };
     const down = (e: PointerEvent) => {
@@ -285,10 +295,13 @@ function isLayer(rhs: ReturnType<typeof getState>["rhs"]) {
 
 function Toast() {
   const toast = useStore((s) => s.toast);
+  const spoken = useStore((s) => s.spoken);
   // La région reste en place : un lecteur d’écran ne lit que ce qui s’y ajoute.
   return (
     <div className="live-region" role="status">
       {toast && <div className="toast">{toast}</div>}
+      {/* Dit sans être montré, comme au bureau (#997) : canaux marqués lus, rappel programmé… */}
+      {spoken && <div className="sr-only">{spoken}</div>}
     </div>
   );
 }
@@ -491,6 +504,13 @@ export default function MobileApp() {
     setAutoOpen(false);
     void boot();
   }, []);
+  // Déconnexion, ou session fermée ailleurs : la navigation repart de zéro.
+  const loggedOut = session.kind === "loggedOut";
+  useEffect(() => {
+    if (!loggedOut) return;
+    resetNav();
+    resetBackStack();
+  }, [loggedOut]);
 
   switch (session.kind) {
     case "loading":

@@ -68,7 +68,7 @@ src-tauri/src/capture.rs
 src-tauri/Entitlements.plist
 src-tauri/Info.plist
 src-tauri/capabilities/*
-src-tauri/tauri.conf.json ~ csp|pubkey|endpoints|latest\.json|updater|installMode|capabilit|dangerous|assetProtocol|schemes|identifier
+src-tauri/tauri.conf.json ~ csp|pubkey|requireSigned|endpoints|latest\.json|updater|installMode|capabilit|dangerous|assetProtocol|schemes|identifier
 src-tauri/tauri.ios.conf.json ! "(version|bundleVersion)":
 src-tauri/tauri.android.conf.json ! "version":
 src-tauri/Cargo.toml ~ updater
@@ -80,5 +80,7 @@ outils/verifier-latest-json.sh
 .github/workflows/version.yml
 .github/workflows/publier.yml
 outils/preparer-version.sh
+.github/workflows/essai-mise-a-jour.yml
+outils/essai-mise-a-jour-*
 .github/workflows/tui-version.yml ~ gh release|contents: write
 .github/workflows/build.yml ~ sign|secrets\.|latest\.json|gh release|prerelease|notar

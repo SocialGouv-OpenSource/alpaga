@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Contrôle, avant la publication, le latest.json que lisent toutes les apps installées (#908) :
 # la version est celle du tag, chaque plateforme attendue y est, et chacune mène à un fichier
-# joint à la version, avec sa signature.
+# joint à la version, avec sa signature, faite pour ce numéro de version.
 # Usage : verifier-latest-json.sh <tag vX.Y.Z> <adresse du dossier des fichiers> <dossier>
 # Le dossier est celui qui sera publié : les fichiers sous leurs noms stables, leurs .sig et
 # latest.json.
@@ -36,6 +36,11 @@ while IFS=$'\t' read -r p url signature; do
     erreur "$p : « $fichier » n'est pas joint à la version."
   elif [ ! -s "$dossier/$fichier.sig" ] || [ "$signature" != "$(tr -d '\n' < "$dossier/$fichier.sig")" ]; then
     erreur "$p : la signature n'est pas celle de « $fichier »."
+  else
+    # Le commentaire signé dit pour quelle version l'archive a été signée. Les apps refusent une
+    # archive qui ne le dit pas, ou qui en dit une autre (`requireSignedVersion`, #990).
+    signee=$(base64 -d <<< "$signature" 2> /dev/null | sed -n 's/^trusted comment: //p' | tr '\t' '\n' | sed -n 's/^version://p' || true)
+    [ "$signee" = "$version" ] || erreur "$p : « $fichier » est signé pour la version « ${signee:-(aucune)} », pas pour $version : les apps installées le refuseraient."
   fi
 done < <(jq -r '.platforms | to_entries[] | [.key, .value.url // "", .value.signature // ""] | map(if . == "" then "(vide)" else . end) | @tsv' "$json")
 

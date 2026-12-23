@@ -93,6 +93,24 @@ pub fn dossier_de_donnees() -> Result<PathBuf> {
     Ok(dirs::data_dir().context("dossier de données introuvable")?.join("alpaga-tui"))
 }
 
+/// « Ne pas déranger » (#949), gardé d'un lancement à l'autre : un fichier vide
+/// du dossier de données. Le réglage du bureau reste dans l'app de bureau.
+fn marque_du_silence(dossier: &Path) -> PathBuf {
+    dossier.join("ne-pas-deranger")
+}
+
+pub fn silence(dossier: &Path) -> bool {
+    marque_du_silence(dossier).exists()
+}
+
+pub fn garder_le_silence(dossier: &Path, silence: bool) {
+    let marque = marque_du_silence(dossier);
+    let fait = if silence { std::fs::write(marque, b"") } else { std::fs::remove_file(marque) };
+    if let Err(e) = fait {
+        tracing::warn!("« Ne pas déranger » non gardé : {e}");
+    }
+}
+
 /// Ouvre une adresse ou un dossier avec le programme du système, sans attendre.
 /// L'adresse est un argument, jamais passée à un shell.
 fn ouvrir(cible: &str) -> Result<()> {

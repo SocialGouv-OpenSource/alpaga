@@ -206,7 +206,7 @@ pub(super) fn accent_variants(word: &str) -> Vec<String> {
 mod desktop {
     use std::{
         path::Path,
-        sync::atomic::{AtomicBool, Ordering},
+        sync::atomic::{AtomicBool, AtomicUsize, Ordering},
         time::Duration,
     };
 
@@ -318,6 +318,7 @@ mod desktop {
     pub async fn search(service: &MatrixService, query: &str, room_id: Option<&str>) -> Result<Vec<SavedMessage>> {
         let client = service.client().await?;
         let mut found = Vec::new();
+        let lost = AtomicUsize::new(0);
         match room_id {
             Some(room_id) => {
                 let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(room_id)?).context("salon introuvable")?;
@@ -325,7 +326,7 @@ mod desktop {
                 while let Some(page) = pages.next().await {
                     let page = page.context("recherche dans l'index")?.events;
                     let ids = page.into_iter().map(|(_, event_id)| (room.clone(), event_id)).collect();
-                    for (room, event) in load_page(ids).await {
+                    for (room, event) in load_page(ids, &lost).await {
                         if let Some(hit) = hit(service, &room, &event).await {
                             found.push(hit);
                         }
@@ -343,7 +344,7 @@ mod desktop {
                         .into_iter()
                         .filter_map(|(room_id, _, event_id)| Some((client.get_room(&room_id)?, event_id)))
                         .collect();
-                    for (room, event) in load_page(ids).await {
+                    for (room, event) in load_page(ids, &lost).await {
                         if let Some(hit) = hit(service, &room, &event).await {
                             found.push(hit);
                         }
@@ -367,17 +368,39 @@ mod desktop {
     /// encore dans le cache, 404, pare-feu de Tchap, salon quitté) est écarté
     /// et noté au journal. Avec le chargement du SDK, un seul faisait échouer
     /// toute la recherche qui le contenait.
-    pub async fn load_page(found: Vec<(Room, OwnedEventId)>) -> Vec<(Room, TimelineEvent)> {
+    ///
+    /// Un index plein de messages que le serveur ne rend plus, ou une recherche
+    /// hors ligne, les redemanderait tous à chaque fois : après `MAX_LOST` échecs
+    /// (`lost`, compté sur toute la recherche), seul le cache répond (#1056).
+    pub async fn load_page(found: Vec<(Room, OwnedEventId)>, lost: &AtomicUsize) -> Vec<(Room, TimelineEvent)> {
         let loads = found.into_iter().map(|(room, event_id)| async move {
+            if lost.load(Ordering::Relaxed) >= MAX_LOST {
+                return cached(&room, &event_id).await.map(|event| (room, event));
+            }
             match room.load_or_fetch_event(&event_id, None).await {
                 Ok(event) => Some((room, event)),
                 Err(e) => {
                     tracing::warn!(room_id = %room.room_id(), "recherche : un résultat illisible est écarté : {e}");
+                    if lost.fetch_add(1, Ordering::Relaxed) + 1 == MAX_LOST {
+                        tracing::warn!(
+                            "recherche : {MAX_LOST} résultats illisibles, la suite vient de l'appareil seul"
+                        );
+                    }
                     None
                 }
             }
         });
         stream::iter(loads).buffered(EVENT_LOADS).filter_map(|loaded| async move { loaded }).collect().await
+    }
+
+    /// Messages non rendus par le serveur admis par recherche.
+    pub const MAX_LOST: usize = 40;
+
+    /// Le message, s'il est dans le cache d'événements de l'appareil.
+    async fn cached(room: &Room, event_id: &OwnedEventId) -> Option<TimelineEvent> {
+        let client = room.client();
+        let (cache, _handles) = client.event_cache()?.room(room.room_id()).await.ok()?;
+        cache.find_event(event_id).await.ok()?
     }
 
     /// Un résultat tel que l'interface le montre ; rien pour un message illisible ou supprimé.
@@ -416,7 +439,7 @@ mod desktop {
 pub(super) use desktop::{backfill, index_on_disk, index_store};
 // Pour `search_tests` seulement.
 #[cfg(all(test, desktop))]
-pub(super) use desktop::load_page;
+pub(super) use desktop::{MAX_LOST, load_page};
 
 #[cfg(test)]
 mod tests {

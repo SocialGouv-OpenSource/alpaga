@@ -1530,8 +1530,8 @@ html.mobile .attachment {
   gap: 8px;
 }
 
-/* Taille du texte du système (#953) : sur iPhone, textsize.ts fait suivre à tout le texte le
-   réglage Dynamic Type, jusqu'à 200 %. Ce qui est dessiné dans une case de taille fixe garde
+/* Taille du texte du système (#953, #1003) : textsize.ts fait suivre à tout le texte le
+   réglage du téléphone, iPhone ou Android, jusqu'à 200 %. Ce qui est dessiné dans une case de taille fixe garde
    sa taille, comme dans les apps d'iOS : initiales des avatars, avatars de lecture, « Aa »
    de la zone de saisie, emojis des réactions proposées et du sélecteur, et la barre
    d'onglets, qu'iOS ne grossit pas non plus. */
