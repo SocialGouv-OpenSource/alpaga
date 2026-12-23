@@ -1,0 +1,303 @@
+//! Le contrat d'une intégration : ce qu'un onglet reçoit de la coque, et ce
+//! qu'il lui doit.
+//!
+//! Une intégration est une page web d'un autre éditeur, posée dans un onglet de
+//! la fenêtre. Elle ne reçoit que ce que sa déclaration dit. Une déclaration
+//! vide ([`Integration::new`]) n'a droit à rien : aucun fichier, aucune
+//! permission, aucun réseau, aucun message vers le moteur, aucune donnée gardée.
+
+use std::time::Duration;
+
+/// Temps le plus long laissé à une intégration pour finir quand on la ferme.
+pub const MAX_CLOSING: Duration = Duration::from_secs(2);
+
+/// Schémas que d'autres parties de l'app ou du système tiennent déjà.
+const RESERVED_SCHEMES: &[&str] = &[
+    "http",
+    "https",
+    "ws",
+    "wss",
+    "file",
+    "data",
+    "blob",
+    "about",
+    "javascript",
+    "tauri",
+    "ipc",
+    "asset",
+    "alpaga-media",
+];
+
+/// Comment s'écrit l'adresse d'un onglet. WebView2 (Windows) ne sert pas un
+/// schéma à nous : la page y a une adresse `https` à son nom, que la vue
+/// intercepte sans rien demander au réseau.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// `alpaga-notes://localhost`
+    Scheme,
+    /// `https://alpaga-notes.localhost`
+    Host,
+}
+
+impl Form {
+    /// Celle de ce système. Jamais l'une ou l'autre : la seule qui passe.
+    pub const HERE: Form = if cfg!(windows) { Form::Host } else { Form::Scheme };
+}
+
+/// Ce que la page peut demander au système. Rien d'autre n'existe encore.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    Microphone,
+    Camera,
+}
+
+/// Les serveurs que la page peut joindre.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    /// Aucun : la page ne joint que ses propres fichiers.
+    None,
+    /// Des serveurs que le moteur lit lui-même avant d'ouvrir l'onglet, `max`
+    /// au plus, en `https` et `wss` seulement. La page ne les choisit pas.
+    // Aucune intégration ne s'en sert encore : seuls les essais.
+    #[cfg_attr(not(test), allow(dead_code))]
+    ReadBeforeOpening { max: usize },
+}
+
+/// Ce que la page fait d'elle-même, et que sa politique de contenu doit laisser
+/// passer. Tout est fermé par défaut.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Page {
+    /// Du WebAssembly (`'wasm-unsafe-eval'`).
+    pub wasm: bool,
+    /// Des styles écrits dans la page (`'unsafe-inline'` pour les styles seulement).
+    pub inline_styles: bool,
+    /// Des contenus fabriqués dans la page : adresses `data:` et `blob:` pour
+    /// ses images, ses sons, ses polices et ses fils de travail.
+    pub local_data: bool,
+}
+
+/// Icône de l'onglet, nommée dans le jeu de l'app (`src/components/icons.tsx`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Message,
+    // Aucune intégration ne s'en sert encore : seuls les essais.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Video,
+    Grid,
+}
+
+impl Icon {
+    /// Le nom donné à la barre.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Icon::Message => "message",
+            Icon::Video => "video",
+            Icon::Grid => "grille",
+        }
+    }
+}
+
+/// Une action de l'état vide de l'onglet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub id: &'static str,
+    pub label: &'static str,
+}
+
+/// Ce que fermer l'onglet entraîne quand l'intégration est occupée, dit avant
+/// (« et arrêter », pour le nom du bouton) et après (« enregistrement arrêté »,
+/// pour l'annonce).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Closing {
+    pub gesture: &'static str,
+    pub done: &'static str,
+}
+
+/// Le genre de messages de la coque elle-même, posé dans chaque page : la page
+/// rend le focus à la barre. Aucune intégration ne peut le déclarer.
+pub const SHELL_GENRE: &str = "coque";
+
+/// L'action de l'état vide qui ouvre une intégration sans contexte
+/// ([`Integration::opens_alone`]) : la même que son entrée de menu.
+pub const OPEN_ACTION: &str = "ouvrir";
+
+/// Un fichier de la page, embarqué dans le binaire de l'app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Embedded {
+    pub path: &'static str,
+    pub body: &'static [u8],
+}
+
+/// La case de l'intégration dans les réglages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Setting {
+    pub title: &'static str,
+    pub description: &'static str,
+}
+
+/// Ce que l'onglet montre quand il n'a rien à montrer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Empty {
+    pub phrase: &'static str,
+    pub actions: &'static [Action],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Integration {
+    /// Clé de l'intégration : « notes ».
+    pub key: &'static str,
+
+    // ---------------------------------------------------- ce qu'elle reçoit
+    /// Son schéma propre, d'où vient son origine ([`Form`]), servie à sa seule vue.
+    pub scheme: &'static str,
+    /// Le dossier servi, dans les ressources de l'app. Sans dossier, rien n'est
+    /// lu sur le disque.
+    pub folder: Option<&'static str>,
+    /// Les fichiers embarqués dans le binaire : pour une page de l'app, qui n'a
+    /// alors ni dossier ni ressource à déclarer au paquet.
+    pub embedded: &'static [Embedded],
+    /// Les fichiers que le moteur écrit lui-même à l'ouverture, par leur chemin.
+    pub generated: &'static [&'static str],
+    pub page: Page,
+    pub permissions: &'static [Permission],
+    pub network: Network,
+    /// Les genres de messages que la page peut envoyer à la coque.
+    pub messages: &'static [&'static str],
+    /// Elle peut demander tout l'écran : la barre d'onglets se retire, le temps
+    /// que son onglet reste devant. La coque décide, et en sort d'elle-même.
+    pub fullscreen: bool,
+    /// Elle ne se sert du micro que pour écouter des ordres : la coque ne l'ouvre que sur demande, quand son onglet est devant, et le
+    /// coupe dès qu'il n'y est plus. Sans la permission du micro, sans effet.
+    pub listens: bool,
+    /// Son profil de données, à part de celui du chat. Sans profil, rien n'est
+    /// gardé d'une ouverture à l'autre.
+    pub profile: Option<[u8; 16]>,
+
+    // ------------------------------------------------------- ce qu'elle doit
+    /// Titre de l'onglet : un texte du moteur, jamais de la page.
+    pub title: &'static str,
+    pub icon: Icon,
+    /// Sa case dans les réglages. Toute intégration en a une : c'est là qu'elle
+    /// s'allume.
+    pub setting: Setting,
+    /// Sa case n'apparaît que si le fichier de configuration du poste nomme sa
+    /// clé : elle ne s'adresse pas à tout le monde.
+    pub reserved: bool,
+    /// Elle s'ouvre seule, sans rien d'autre que la coque : une entrée au menu,
+    /// et son onglet, vide, dès que sa case est cochée. Son état vide porte
+    /// alors l'action [`OPEN_ACTION`].
+    pub opens_alone: bool,
+    /// L'onglet peut rester dans la barre sans page ouverte.
+    pub pinnable: bool,
+    /// Un seul onglet de cette intégration à la fois.
+    pub single: bool,
+    pub empty: Empty,
+    /// Ce que fermer entraîne quand elle est occupée ; rien, si fermer ne fait
+    /// que fermer.
+    pub busy_closing: Option<Closing>,
+    /// Temps qu'elle demande pour finir quand on la ferme, [`MAX_CLOSING`] au
+    /// plus. Passé ce délai, sa vue est détruite.
+    pub closing: Duration,
+}
+
+impl Integration {
+    /// Une déclaration vide : elle n'a droit à rien, et doit encore tout.
+    pub const fn new(key: &'static str, scheme: &'static str) -> Self {
+        Self {
+            key,
+            scheme,
+            folder: None,
+            embedded: &[],
+            generated: &[],
+            page: Page { wasm: false, inline_styles: false, local_data: false },
+            permissions: &[],
+            network: Network::None,
+            messages: &[],
+            fullscreen: false,
+            listens: false,
+            profile: None,
+            title: "",
+            icon: Icon::Message,
+            setting: Setting { title: "", description: "" },
+            reserved: false,
+            opens_alone: false,
+            pinnable: false,
+            single: true,
+            empty: Empty { phrase: "", actions: &[] },
+            busy_closing: None,
+            closing: MAX_CLOSING,
+        }
+    }
+
+    /// L'origine de sa page.
+    pub fn origin(&self) -> String {
+        self.origin_in(Form::HERE)
+    }
+
+    pub fn origin_in(&self, form: Form) -> String {
+        match form {
+            Form::Scheme => format!("{}://localhost", self.scheme),
+            Form::Host => format!("https://{}.localhost", self.scheme),
+        }
+    }
+
+    pub fn allows(&self, permission: Permission) -> bool {
+        self.permissions.contains(&permission)
+    }
+
+    /// Ce qui manque à la déclaration, ou ce qui y est mal formé. Une
+    /// déclaration qui a des manques n'ouvre pas d'onglet.
+    pub fn faults(&self) -> Vec<String> {
+        let mut faults = Vec::new();
+        let mut check = |ok: bool, fault: &str| {
+            if !ok {
+                faults.push(fault.to_owned());
+            }
+        };
+        let word = |text: &str| {
+            !text.is_empty()
+                && text.len() <= 32
+                && text.starts_with(|c: char| c.is_ascii_lowercase())
+                && text.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        };
+        let path = |text: &str| {
+            !text.is_empty()
+                && text.split('/').all(|part| {
+                    !part.is_empty()
+                        && part != "."
+                        && part != ".."
+                        && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                })
+        };
+        check(word(self.key), "clé absente ou mal formée");
+        check(word(self.scheme), "schéma absent ou mal formé");
+        check(self.scheme.starts_with("alpaga-"), "le schéma ne commence pas par «\u{a0}alpaga-\u{a0}»");
+        check(!RESERVED_SCHEMES.contains(&self.scheme), "schéma déjà tenu par l'app ou le système");
+        check(self.folder.is_none_or(path), "dossier servi mal formé");
+        check(self.embedded.iter().all(|file| path(file.path)), "fichier embarqué mal nommé");
+        check(self.generated.iter().all(|file| path(file)), "fichier écrit par le moteur mal nommé");
+        check(self.messages.iter().all(|genre| word(genre)), "genre de message mal formé");
+        check(!self.messages.contains(&SHELL_GENRE), "genre de message réservé à la coque");
+        check(!self.listens || self.allows(Permission::Microphone), "écoute sans la permission du micro");
+        check(self.single, "plusieurs exemplaires\u{a0}: pas encore");
+        check(
+            self.busy_closing
+                .is_none_or(|closing| !closing.gesture.trim().is_empty() && !closing.done.trim().is_empty()),
+            "fermeture dite à moitié",
+        );
+        check(!matches!(self.network, Network::ReadBeforeOpening { max: 0 }), "réseau demandé sans serveur");
+        check(!self.title.trim().is_empty(), "titre absent");
+        check(!self.empty.phrase.trim().is_empty(), "état vide sans phrase");
+        check(!self.setting.title.trim().is_empty(), "case des réglages sans titre");
+        check(
+            !self.opens_alone || self.empty.actions.iter().any(|action| action.id == OPEN_ACTION),
+            "s'ouvre seule, sans action pour l'ouvrir",
+        );
+        check(
+            self.empty.actions.iter().all(|action| word(action.id) && !action.label.trim().is_empty()),
+            "action de l'état vide sans identifiant ou sans libellé",
+        );
+        check(!self.closing.is_zero() && self.closing <= MAX_CLOSING, "fermeture non bornée à 2 s");
+        faults
+    }
+}

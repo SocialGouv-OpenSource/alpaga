@@ -1393,8 +1393,15 @@ export async function markAllRead(scope: string) {
 }
 
 const markTimers = new Map<string, number>();
+/** Le chat est recouvert par un autre onglet, rien n’y est lu. */
+let chatCovered = false;
+export const setChatCovered = (covered: boolean) => {
+  chatCovered = covered;
+};
+
 /** Accusé de lecture du canal (`threadRoot` nul) ou d'un de ses fils. */
 function markReadSoon(roomId: string, threadRoot: string | null = null) {
+  if (chatCovered) return;
   if (!threadRoot && roomId === heldUnread) return;
   const key = tlKey(roomId, threadRoot);
   window.clearTimeout(markTimers.get(key));

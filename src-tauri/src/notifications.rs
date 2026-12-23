@@ -883,6 +883,11 @@ impl Alerts {
         if let Desk::Test(desk) = &self.desk {
             return desk.in_front.load(Ordering::Relaxed);
         }
+        // Sous un onglet de la coque, le chat n'est pas sous les yeux.
+        #[cfg(not(sans_tauri))]
+        if crate::coque::chat_covered() {
+            return false;
+        }
         self.desk.app().and_then(|app| app.get_webview_window("main")).is_some_and(|window| {
             window.is_visible().unwrap_or(false)
                 && window.is_focused().unwrap_or(false)
