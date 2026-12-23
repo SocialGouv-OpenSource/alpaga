@@ -56,6 +56,7 @@ function Dit([string] $texte) { $contenu = Lire-Journal; $contenu -and $contenu.
 function Echec([string] $raison) {
   Write-Host "ÉCHEC (ouvertures) : $raison"
   Write-Host "note : [$(if (Test-Path $note) { Get-Content $note -Raw } else { 'absente' })]"
+  Copy-Item $note (Join-Path $Sortie "ouvertures-note.txt") -ErrorAction SilentlyContinue
   if ($script:journal) { Write-Host "--- fin du journal de l'app"; Get-Content $script:journal -Tail 40 -Encoding utf8 -ErrorAction SilentlyContinue }
   if ($script:app -and -not $script:app.HasExited) { Stop-Process -Id $script:app.Id -Force }
   exit 1
@@ -84,8 +85,14 @@ function Verifier-MoteurLance([string] $quoi) {
 }
 function Attendre-Fin([string] $quoi) {
   if (-not $script:app.WaitForExit(20000)) { Echec "$quoi : l'app tourne encore après 20 s" }
-  # WebView2 garde parfois des processus un instant.
-  Start-Sleep -Seconds 1
+  # WebView2 garde parfois des processus un instant : ceux de l'app se reconnaissent à leur dossier.
+  for ($i = 0; $i -lt 40; $i++) {
+    $restes = Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+      Where-Object { $_.CommandLine -like "*fr.gouv.social.alpaga*" }
+    if (-not $restes) { return }
+    Start-Sleep -Milliseconds 500
+  }
+  Echec "$quoi : WebView2 tourne encore après 20 s"
 }
 function Quitter {
   if (-not [ArretDeWindows]::Envoyer($script:app.Id)) { Echec "la fenêtre d'événements de l'app est introuvable" }
@@ -111,15 +118,15 @@ foreach ($i in 1..2) {
   Arreter
   Verifier-Compte $i
 }
+# Lancer attend le titre de la page : l'écran est affiché.
 Lancer "secours"
-Start-Sleep -Seconds 3
-$script:app.Refresh()
 if (-not (Dit $attend)) { Echec "après deux arrêts forcés, le moteur devait attendre" }
 if (Dit $lance) { Echec "après deux arrêts forcés, le moteur est lancé quand même" }
 if ($script:app.MainWindowTitle -notlike "*$secours*") { Echec "l'écran de secours ne s'affiche pas : titre [$($script:app.MainWindowTitle)]" }
 Write-Host "2. Deux ouvertures arrêtées de force : la troisième montre l'écran de secours, moteur non lancé."
 
-# Fermé sans avoir choisi : le lancement suivant attendrait encore. Puis la note est effacée.
+# Fermé sans avoir choisi : le lancement suivant attendrait encore. Un moteur lancé entre-temps
+# aurait remis la note à zéro. Puis la note est effacée.
 Quitter
 Verifier-Compte 2
 Remove-Item $note

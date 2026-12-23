@@ -41,11 +41,14 @@ capture() {
 echec() {
   echo "ÉCHEC (ouvertures) : $*"
   capture ouvertures-echec
+  cp "$NOTE" "$SORTIE/ouvertures-note.txt" 2>/dev/null || true
   echo "note : [$(cat "$NOTE" 2>/dev/null || echo absente)]"
   [ -z "$JOURNAL" ] || { echo "--- fin du journal de l'app"; tail -n 40 "$JOURNAL"; }
   [ -z "$PID" ] || kill -9 "$PID" 2>/dev/null
   exit 1
 }
+# Mac : ce que le système sait de l'app, par son numéro de processus.
+app_mac() { osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSRunningApplication.runningApplicationWithProcessIdentifier($PID).$1"; }
 titre() { xdotool getwindowname "$FENETRE" 2>/dev/null; }
 
 # lancer <nom> : l'app est ouverte, et son journal dit ce que devient le moteur. Pose PID.
@@ -59,7 +62,11 @@ lancer() {
     sleep 0.5
   done
   grep -q -e "$LANCE" -e "$ATTEND" "$JOURNAL" || echec "$1 : rien sur le moteur dans le journal en 60 s"
-  if [ "$SYSTEME" = mac ]; then PID=$LANCEUR; sleep 3; else
+  if [ "$SYSTEME" = mac ]; then
+    PID=$LANCEUR
+    for _ in $(seq 1 60); do [ "$(app_mac finishedLaunching 2>/dev/null)" = true ] && break; sleep 0.5; done
+    [ "$(app_mac finishedLaunching)" = true ] || echec "$1 : l'app n'a pas fini de s'ouvrir en 30 s"
+  else
     # L'AppImage lance l'app dans un processus fils : c'est celui de la fenêtre qui compte. La page
     # est chargée quand elle a donné son titre.
     for _ in $(seq 1 60); do
@@ -92,7 +99,7 @@ disparu() { # disparu <pourquoi> : l'app et son lanceur sont terminés.
 # Une fermeture normale : ce que demande le Dock ou l'arrêt du Mac ; Ctrl+Q sous Linux.
 quitter() {
   if [ "$SYSTEME" = mac ]; then
-    osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSRunningApplication.runningApplicationWithProcessIdentifier($PID).terminate" >/dev/null ||
+    [ "$(app_mac terminate)" = true ] ||
       echec "l'app n'a pas reçu la demande de fermeture"
   else
     xdotool windowfocus "$FENETRE" 2>/dev/null || true
@@ -121,7 +128,9 @@ for i in 1 2; do
   compte "$i"
 done
 lancer secours
-sleep 3
+# Mac : le titre de la fenêtre ne se lit pas sans le droit d'enregistrer l'écran. La page a trois
+# secondes pour s'afficher sur la capture, qu'aucune vérification ne lit.
+[ "$SYSTEME" = linux ] || sleep 3
 capture ouvertures-secours
 grep -q "$ATTEND" "$JOURNAL" || echec "après deux arrêts forcés, le moteur devait attendre"
 ! grep -q "$LANCE" "$JOURNAL" || echec "après deux arrêts forcés, le moteur est lancé quand même"
@@ -142,7 +151,8 @@ if [ "$SYSTEME" = linux ]; then
   echo "3. « Ouvrir quand même » lance le moteur, et la fermeture normale remet la note à zéro."
 else
   quitter
-  # Fermé sans avoir choisi : le lancement suivant attendrait encore.
+  # Fermé sans avoir choisi : le lancement suivant attendrait encore. Un moteur lancé entre-temps
+  # aurait remis la note à zéro.
   compte 2
   rm -f "$NOTE"
   lancer sans-note
