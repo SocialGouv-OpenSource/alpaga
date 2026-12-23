@@ -61,7 +61,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 45
+    # Dans la file, 4 min 30 au pire ; sur main, le binaire optimisé en plus, 17 min au pire.
+    timeout-minutes: ${{ github.event_name == 'merge_group' && 15 || 45 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
