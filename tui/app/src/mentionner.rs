@@ -168,7 +168,7 @@ impl Appli {
             .map(|(id, nom)| Choix::Personne { user_id: id.to_owned(), nom: nom.to_owned() })
             .collect();
         // `@room` : dans un canal seulement, avec le droit de prévenir tout le monde.
-        let canal = self.salons.channels.iter().find(|c| c.id == vue.room_id);
+        let canal = self.salons.canal(&vue.room_id);
         let direct = canal.is_some_and(|c| matches!(c.kind.as_str(), "dm" | "group"));
         let mots_du_canal = ["room", "channel", "all", "here", "tous", "tout", "canal"];
         let demande = match tapes.as_slice() {
