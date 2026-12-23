@@ -249,7 +249,7 @@ impl Behaviour for Parc {
         match message.genre {
             PHRASE => voix::phrase(app, message.rang, &message.contenu),
             AGAIN => voix::again(message.rang, &message.contenu, &SHOWN.lock().unwrap()),
-            LISTEN => voix::listen(app, &message.contenu),
+            LISTEN => voix::listen(app, message.rang, &message.contenu),
             _ => {}
         }
     }

@@ -25,7 +25,8 @@ export class Ecoute {
   constructor({ dire, montrer, comprendre }) {
     Object.assign(this, { dire, montrer, comprendre });
     this.etat = "ferme";
-    this.essai = 0;
+    // Le numéro de l'écoute. Il part de l'heure : après un rechargement, il reste neuf.
+    this.essai = Date.now();
     this.rang = 0;
     window.addEventListener("alpaga-voix", (e) => this.recevoir(e.detail));
   }
@@ -34,45 +35,69 @@ export class Ecoute {
     if (this.etat === "ferme") this.demander();
     else {
       envoyer("ecoute", 0, "fermer");
-      this.fermer(MICRO_COUPE);
+      this.quitter(MICRO_COUPE);
     }
+  }
+
+  /** La page ferme d'elle-même : ce qu'elle en dit doit survivre à un rechargement. */
+  quitter(message, genre) {
+    this.adieu = [message, genre];
+    this.fermer(message, genre);
   }
 
   /**
    * La page s'est rechargée pendant qu'elle écoutait : la coque a coupé le micro. `raison` si
-   * elle l'a déjà dite ; sinon la phrase attend, pour n'être dite qu'une fois, et entière.
+   * elle l'a déjà dite ; sinon la page la demande. Sans cela, la coque attendrait la fin du
+   * chargement, que le moindre fichier lent retarde.
    */
   reprendre(raison) {
     this.reprise = true;
     if (raison) return this.recevoir({ etat: "coupe", raison });
-    setTimeout(() => {
-      if (!this.reprise) return;
-      this.reprise = false;
-      this.dire(MICRO_COUPE);
-    }, 3000);
+    envoyer("ecoute", 0, "revenue");
+    this.attendre("Alpaga a rechargé la page");
+  }
+
+  /**
+   * La raison de la coque va venir : une seule phrase, dite une fois. Après trois secondes, la
+   * page dit ce qu'elle sait ; la raison, si elle arrive plus tard, prend quand même sa place.
+   */
+  attendre(faute) {
+    this.reprise = true;
+    const essai = this.essai;
+    setTimeout(() => this.reprise && essai === this.essai && this.dire(`Micro coupé\u00a0: ${faute}.`), 3000);
+  }
+
+  /** La piste s'est arrêtée toute seule : micro débranché, ou coupé par la coque. */
+  perdre() {
+    envoyer("ecoute", 0, "perdu");
+    this.fermer(null);
+    this.attendre("le micro ne répond plus");
   }
 
   demander() {
     this.essai += 1;
     this.reprise = false;
+    this.adieu = null;
     this.changer("ouverture");
     this.dire("Préparation du micro…");
     try {
       // Dans le geste de la personne : plus tard, le navigateur refuserait.
       this.contexte = new AudioContext();
       void this.contexte.resume();
-      envoyer("ecoute", 0, "ouvrir");
+      envoyer("ecoute", this.essai, "ouvrir");
     } catch {
       this.fermer("Le micro n’est pas disponible ici.", "erreur");
     }
   }
 
-  recevoir({ etat, raison, rang, texte, seconde }) {
+  recevoir({ etat, raison, ecoute, rang, texte, seconde }) {
     if (etat === "refus") this.fermer(raison, "erreur");
     else if (etat === "coupe") {
-      const ferme = this.etat === "ferme" && !this.reprise;
+      // Celle d'une écoute d'avant, arrivée tard, ne ferme pas celle qui est ouverte.
+      if (this.etat !== "ferme" && ecoute !== this.essai) return;
+      const dite = this.etat === "ferme" && !this.reprise;
       this.reprise = false;
-      this.fermer(ferme ? null : `Micro coupé\u00a0: ${raison}.`);
+      this.fermer(dite ? null : `Micro coupé\u00a0: ${raison}.`);
     }
     else if (etat === "pret" && this.etat === "ouverture") void this.ouvrir(this.essai);
     else if (etat === "texte" && this.etat === "ouvert") this.lire(rang, texte, seconde);
@@ -100,13 +125,13 @@ export class Ecoute {
       this.contexte.createMediaStreamSource(flux).connect(noeud);
       // La sortie est muette : rien ne revient dans les haut-parleurs.
       noeud.connect(this.contexte.destination);
-      flux.getAudioTracks()[0].onended = () => essai === this.essai && this.basculer();
+      flux.getAudioTracks()[0].onended = () => essai === this.essai && this.perdre();
       this.changer("ouvert");
       this.dire("À l’écoute. Faites une courte pause après chaque ordre.");
     } catch (e) {
       if (essai !== this.essai) return;
       envoyer("ecoute", 0, "fermer");
-      this.fermer(
+      this.quitter(
         e.name === "NotAllowedError"
           ? "Le micro est refusé. Autorisez Alpaga dans Réglages Système, Confidentialité et sécurité, Microphone."
           : "Aucun micro utilisable. Vérifiez votre entrée audio.",

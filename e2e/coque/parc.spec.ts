@@ -318,6 +318,8 @@ async function recharger(page: Page) {
 /** Ce qui se voit et ce qui a le focus, animations finies. */
 const vue = (page: Page) =>
   page.evaluate(async () => {
+    // Deux images : ce qui suit la taille de la scène a répondu.
+    for (let i = 0; i < 2; i++) await new Promise((suite) => requestAnimationFrame(suite));
     await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})));
     const ici = document.activeElement as HTMLElement;
     // Chaque élément, ses attributs dans un ordre fixe, et son texte.
@@ -379,7 +381,7 @@ test("la voix : ouverte par la coque, coupée par elle, et rien ne part sans ges
   await moteur({ etat: "texte", rang: 3, texte: "Zoome sur Belvédère", seconde: true });
   await expect(panneau(page)).toHaveAccessibleName("Belvédère");
   // La coque coupe : la page le dit, et ne tient plus rien.
-  await moteur({ etat: "coupe", raison: "trois minutes sans ordre" });
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute: (await ecoutes(page)).filter(([dit]) => dit === "ouvrir").at(-1)![1] });
   await expect(micro).toHaveText("Parler");
   await expect(etat(page)).toHaveText(/^Micro coupé\s?: trois minutes sans ordre\.$/);
   expect(await page.evaluate(() => (window as unknown as { piste: MediaStreamTrack }).piste.readyState)).toBe("ended");
@@ -464,7 +466,8 @@ test("rechargée, une place illisible ou un produit disparu ramène au mur, sans
   expect(erreurs).toEqual([]);
 });
 
-test("le micro coupé par un rechargement : la raison est dite une fois, et rien d'entendu n'est gardé", async ({ page }) => {
+/** Un micro simulé, et la liste de ce qu'un lecteur d'écran annoncerait. */
+async function simulerLeMicro(page: Page) {
   await page.addInitScript(() => {
     // Le processeur de son n'est pas le sujet, et Playwright ne sert pas son module dans
     // Chromium, le moteur de Windows : un nœud ordinaire tient sa place.
@@ -480,6 +483,16 @@ test("le micro coupé par un rechargement : la raison est dite une fois, et rien
       new MutationObserver(() => dits.push(document.getElementById("etat")!.textContent!)).observe(document.getElementById("etat")!, { childList: true, characterData: true, subtree: true }),
     );
   });
+}
+/** Ce que la coque dit à la page. Elle rend à chaque coupure le numéro de l'écoute coupée. */
+const moteurDe = (page: Page) => (detail: object) =>
+  page.evaluate((d) => window.dispatchEvent(new CustomEvent("alpaga-voix", { detail: d })), detail);
+/** Les messages de la page sur l'écoute, du plus ancien au plus récent : ce qu'ils disent, et leur numéro. */
+const ecoutes = (page: Page) =>
+  page.evaluate(() => (window as unknown as { recu: string[] }).recu.map((m) => JSON.parse(m)).filter((m) => m.genre === "ecoute").map((m) => [m.contenu, m.rang] as [string, number]));
+
+test("le micro coupé par un rechargement : la raison est dite une fois, et rien d'entendu n'est gardé", async ({ page }) => {
+  await simulerLeMicro(page);
   await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
   const moteur = (detail: object) => page.evaluate((d) => window.dispatchEvent(new CustomEvent("alpaga-voix", { detail: d })), detail);
   const dits = () => page.evaluate(() => (window as unknown as { dits: string[] }).dits);
@@ -517,6 +530,81 @@ test("le micro coupé par un rechargement : la raison est dite une fois, et rien
   await moteur({ etat: "coupe", raison: "demandé" });
   await expect(etat(page)).toHaveText("Micro coupé.");
   await expect(micro).toBeFocused();
+});
+
+test("poste lent : la raison arrivée tard est dite quand même, et la page l'a demandée dès son retour", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  const moteur = moteurDe(page);
+  await page.locator("#micro").click();
+  const [, numero] = (await ecoutes(page)).at(-1)!;
+  await moteur({ etat: "pret" });
+  await expect(page.locator("#micro")).toHaveText("Micro ouvert, couper");
+  await recharger(page);
+  // Elle n'attend pas la fin du chargement, que le moindre fichier lent retarde : elle demande.
+  expect((await ecoutes(page)).map(([dit]) => dit)).toEqual(["revenue"]);
+  await page.waitForTimeout(4000);
+  // Sans réponse encore, elle dit ce qu'elle sait : jamais « Micro coupé. » tout court.
+  await expect(etat(page)).toHaveText(/^Micro coupé\s?: .+\.$/);
+  await moteur({ etat: "coupe", raison: "fenêtre réduite ou masquée", ecoute: numero });
+  await expect(etat(page)).toHaveText(/^Micro coupé\s?: fenêtre réduite ou masquée\.$/);
+});
+
+test("poste lent : la coupure d'avant, arrivée tard, ne ferme pas une écoute rouverte", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  const moteur = moteurDe(page);
+  const micro = page.locator("#micro");
+  await micro.click();
+  const [, avant] = (await ecoutes(page)).at(-1)!;
+  await moteur({ etat: "pret" });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  await recharger(page);
+  await micro.click();
+  const [dit, apres] = (await ecoutes(page)).at(-1)!;
+  expect([dit, apres === avant]).toEqual(["ouvrir", false]);
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute: avant });
+  await moteur({ etat: "pret" });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute: avant });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  // La sienne, elle, la ferme.
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute: apres });
+  await expect(micro).toHaveText("Parler");
+  await expect(etat(page)).toHaveText(/^Micro coupé\s?: trois minutes sans ordre\.$/);
+});
+
+test("le micro s'arrête seul, ou est refusé : la raison est dite, et survit au rechargement", async ({ page }) => {
+  await simulerLeMicro(page);
+  await page.addInitScript(() => {
+    const ouvrir = navigator.mediaDevices.getUserMedia;
+    navigator.mediaDevices.getUserMedia = async (voulu) => {
+      if (sessionStorage.getItem("refuser")) throw new DOMException("", "NotAllowedError");
+      return Object.assign(window, { flux: await ouvrir(voulu) }).flux;
+    };
+  });
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  const moteur = moteurDe(page);
+  const micro = page.locator("#micro");
+  // Débranché : la page le signale, et n'attend de la coque que la raison.
+  await micro.click();
+  await moteur({ etat: "pret" });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  await page.evaluate(() => (window as unknown as { flux: MediaStream }).flux.getAudioTracks()[0].dispatchEvent(new Event("ended")));
+  await expect(micro).toHaveText("Parler");
+  expect((await ecoutes(page)).map(([dit]) => dit)).toEqual(["ouvrir", "perdu"]);
+  await recharger(page);
+  expect((await ecoutes(page)).map(([dit]) => dit)).toEqual(["revenue"]);
+  await moteur({ etat: "coupe", raison: "le micro ne répond plus", ecoute: 1 });
+  await expect(etat(page)).toHaveText(/^Micro coupé\s?: le micro ne répond plus\.$/);
+  // Refusé : la phrase qui dit quoi faire est encore là après le rechargement.
+  await page.evaluate(() => sessionStorage.setItem("refuser", "oui"));
+  await micro.click();
+  await moteur({ etat: "pret" });
+  await expect(etat(page)).toHaveText(/^Le micro est refusé\./);
+  await recharger(page);
+  await expect(etat(page)).toHaveText(/^Le micro est refusé\./);
+  expect(await ecoutes(page)).toEqual([]);
 });
 
 test("sans la voix, aucun bouton de micro", async ({ page }) => {

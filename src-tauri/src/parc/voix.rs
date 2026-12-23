@@ -62,8 +62,33 @@ struct Listening {
     last: Instant,
     /// Change à chaque ouverture : une vieille minuterie ne coupe pas la suivante.
     session: u64,
+    /// Le numéro que la page a donné à cette écoute.
+    page: u64,
+    /// Ce que la page doit savoir de la dernière coupure, tant qu'elle n'a pas rouvert.
+    cut: Option<Value>,
     /// La dernière phrase, le temps d'une seconde lecture. En mémoire seulement.
     phrase: Option<(u64, Vec<i16>)>,
+}
+
+impl Listening {
+    /// Une écoute s'ouvre. Rend sa session.
+    fn opened(&mut self, page: u64) -> u64 {
+        self.last = Instant::now();
+        self.session += 1;
+        self.page = page;
+        self.cut = None;
+        self.session
+    }
+
+    /// L'écoute est coupée : ce que la page doit en savoir. Gardé, car une page qui se
+    /// recharge peut manquer ce qu'on lui dit.
+    fn silenced(&mut self, why: &str) -> Value {
+        self.session += 1;
+        self.phrase = None;
+        let detail = json!({ "etat": "coupe", "raison": why, "ecoute": self.page });
+        self.cut = Some(detail.clone());
+        detail
+    }
 }
 
 static STATE: Mutex<Option<Listening>> = Mutex::new(None);
@@ -78,12 +103,13 @@ fn show(app: &AppHandle, open: bool) {
     coque::status(app, PARC.key, Status { busy: false, detail, alert: None });
 }
 
-/// Un message de la page sur l'écoute : « ouvrir », « fermer », ou « compris »
-/// quand un ordre a eu un effet.
-pub fn listen(app: &AppHandle, asked: &str) {
+/// Un message de la page sur l'écoute : « ouvrir » (`number` : le numéro qu'elle lui donne),
+/// « fermer », « perdu » quand le micro s'arrête seul, « compris » quand un ordre a eu un
+/// effet, « revenue » quand elle s'est rechargée pendant qu'elle écoutait.
+pub fn listen(app: &AppHandle, number: u64, asked: &str) {
     match asked {
         "ouvrir" => {
-            if let Err(why) = open(app) {
+            if let Err(why) = open(app, number) {
                 tell(app, &json!({ "etat": "refus", "raison": why }));
             }
         }
@@ -91,12 +117,29 @@ pub fn listen(app: &AppHandle, asked: &str) {
             coque::stop_listening(app, "demande de la page");
             show(app, false);
         }
+        "perdu" => coque::stop_listening(app, "le micro ne répond plus"),
+        "revenue" => back(app),
         "compris" => {
             if let Some(state) = STATE.lock().unwrap().as_mut() {
                 state.last = Instant::now();
             }
         }
         _ => {}
+    }
+}
+
+/// La page est revenue, et demande pourquoi son micro s'est coupé. Elle est prête bien avant
+/// la fin de son chargement : ce qui l'attendait part tout de suite.
+fn back(app: &AppHandle) {
+    coque::page_ready(app, PARC.key);
+    if coque::listening() == Some(PARC.key) {
+        // Rechargée sans que la coque l'ait voulu : la capture est morte, l'écoute aussi.
+        coque::stop_listening(app, "la page s’est rechargée");
+        return;
+    }
+    let cut = STATE.lock().unwrap().as_ref().and_then(|state| state.cut.clone());
+    if let Some(cut) = cut {
+        tell(app, &cut);
     }
 }
 
@@ -122,7 +165,7 @@ fn settings(app: &AppHandle) -> Result<Settings, String> {
     }
 }
 
-fn open(app: &AppHandle) -> Result<(), String> {
+fn open(app: &AppHandle, page: u64) -> Result<(), String> {
     let settings = settings(app)?;
     coque::listen_to(PARC.key).map_err(|why| refusal(why).to_owned())?;
     let session = {
@@ -131,12 +174,10 @@ fn open(app: &AppHandle) -> Result<(), String> {
             let (jobs, work) = channel();
             let app = app.clone();
             std::thread::spawn(move || run(&app, &settings, &work));
-            Listening { jobs, waiting: 0, last: Instant::now(), session: 0, phrase: None }
+            Listening { jobs, waiting: 0, last: Instant::now(), session: 0, page: 0, cut: None, phrase: None }
         });
-        state.last = Instant::now();
-        state.session += 1;
         let _ = state.jobs.send(Job::Load);
-        state.session
+        state.opened(page)
     };
     show(app, true);
     let app = app.clone();
@@ -165,12 +206,11 @@ fn left(quiet: Duration) -> Duration {
 
 /// La coque a coupé le micro : la page l'apprend, et la dernière phrase s'efface.
 pub fn silenced(app: &AppHandle, why: &str) {
-    if let Some(state) = STATE.lock().unwrap().as_mut() {
-        state.session += 1;
-        state.phrase = None;
-    }
+    let detail = STATE.lock().unwrap().as_mut().map(|state| state.silenced(why));
     show(app, false);
-    tell(app, &json!({ "etat": "coupe", "raison": why }));
+    if let Some(detail) = detail {
+        tell(app, &detail);
+    }
 }
 
 /// L'onglet est fermé : le fil s'arrête, et le modèle avec lui.
@@ -319,6 +359,22 @@ mod tests {
         assert!(left(Duration::from_secs(180)).is_zero() && left(Duration::from_secs(999)).is_zero());
         // Une écoute fermée, ou rouverte depuis, n'a plus de minuterie.
         assert_eq!(remaining(u64::MAX), None);
+    }
+
+    /// La raison d'une coupure reste à dire tant que la page n'a pas rouvert, avec le numéro
+    /// de l'écoute coupée : une page rechargée la redemande, et ne la prend pas pour une autre.
+    #[test]
+    fn la_raison_d_une_coupure_attend_la_page() {
+        let (jobs, _work) = channel();
+        let mut state =
+            Listening { jobs, waiting: 0, last: Instant::now(), session: 0, page: 0, cut: None, phrase: None };
+        let first = state.opened(41);
+        state.phrase = Some((1, vec![0]));
+        let told = state.silenced("trois minutes sans ordre");
+        assert_eq!(told, json!({ "etat": "coupe", "raison": "trois minutes sans ordre", "ecoute": 41 }));
+        assert!(state.phrase.is_none() && state.session > first && state.cut == Some(told));
+        assert!(state.opened(42) > first && state.cut.is_none());
+        assert_eq!(state.silenced("le micro ne répond plus")["ecoute"], 42);
     }
 
     /// Les refus se disent en clair, et `voix.json` ne porte que ce qu'on attend.

@@ -1,7 +1,7 @@
 // Le PARC : le mur, la liste d'un département, la fiche d'un produit. Trois niveaux, le même
 // geste pour remonter (Échap). La page ne joint que ses propres fichiers.
 
-import { Ecoute, MICRO_COUPE } from "./ecoute.js";
+import { Ecoute } from "./ecoute.js";
 import { creerProches, merite } from "./oreille.js";
 import { AUDIENCES, PHASES, creerCommandes, departementsDe } from "./commandes.js";
 
@@ -669,9 +669,10 @@ window.addEventListener("pagehide", () => {
     defile: [mur.scrollTop, panneau.scrollTop, document.documentElement.scrollTop],
     decale: panneau.style.translate,
     aide: guide.open,
-    // Elle écoutait encore : la coque dira pourquoi elle a coupé. Sinon, c'était son bouton.
-    ecoutait: !!ecoute && ecoute.etat !== "ferme",
-    coupe: $("etat").textContent === MICRO_COUPE,
+    // Elle écoutait encore : la coque dira pourquoi elle a coupé. Sinon, la page a fermé
+    // d'elle-même, et sa phrase reste.
+    ecoutait: !!ecoute && (ecoute.etat !== "ferme" || ecoute.reprise === true),
+    adieu: ecoute?.adieu?.[0] === $("etat").textContent ? ecoute.adieu : null,
   };
   try {
     sessionStorage.setItem(PLACE, JSON.stringify(place));
@@ -781,7 +782,7 @@ async function demarrer() {
   if (place) reprendre(place);
   // Une seule phrase, dite une fois : pourquoi le micro s'est coupé, ou l'état habituel.
   if (ecoute && place?.ecoutait) ecoute.reprendre(coupure);
-  else if (place?.coupe) dire(MICRO_COUPE);
+  else if (place?.adieu) dire(...place.adieu);
   else repos();
   oublierLaPlace();
   document.documentElement.dataset.pret = "oui";
