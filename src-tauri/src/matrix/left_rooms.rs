@@ -25,6 +25,8 @@ use super::MatrixService;
 
 /// Attente de la réponse du serveur, pour un essai.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// Attente de la session au lancement : elle lit d'abord le profil du compte.
+const SESSION_PATIENCE: Duration = Duration::from_secs(60);
 /// Ouvrir un canal remplace les abonnements : on les redemande.
 const TRIES: usize = 3;
 
@@ -66,11 +68,18 @@ impl MatrixService {
             return Ok(());
         }
         let ids: Vec<&RoomId> = gone.iter().map(|room| room.room_id()).collect();
+        // Au lancement, la session n'est rangée qu'après le départ des tâches.
+        let ready = async {
+            while self.active.lock().await.is_none() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        tokio::time::timeout(SESSION_PATIENCE, ready).await.context("session jamais prête")?;
         for _ in 0..TRIES {
             {
                 // Sous le verrou de l'ouverture des canaux, dont l'abonnement est gardé.
                 let active = self.active.lock().await;
-                let Some(active) = active.as_ref() else { return Ok(()) };
+                let active = active.as_ref().context("session fermée")?;
                 let open: Vec<OwnedRoomId> =
                     active.timelines.values().map(|handle| handle.timeline.room().room_id().to_owned()).collect();
                 let wanted: Vec<&RoomId> = ids.iter().copied().chain(open.iter().map(|id| &**id)).collect();
