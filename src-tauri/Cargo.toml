@@ -88,6 +88,10 @@ tauri-plugin-autostart = "2"
 # déjà : rien de nouveau n'est compilé. Accord d'ALPAGA du 2026-12-20.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications"] }
+# Effacer la saisie automatique de WebView2, et elle seule (#1129, `autofill.rs`).
+# C'est la version de wry, qui l'apporte déjà : à monter en même temps que lui. Un
+# essai refuse deux versions dans Cargo.lock. Accord d'ALPAGA du 2026-12-23.
+webview2-com = "0.39"
 
 # Linux : la session va dans le trousseau du bureau par Secret Service (GNOME
 # Keyring, KWallet), échange chiffré en Rust. Sans ces options, keyring garderait
