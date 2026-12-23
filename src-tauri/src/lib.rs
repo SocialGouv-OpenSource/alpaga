@@ -18,6 +18,7 @@ mod coque;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
+mod identite;
 mod launches;
 #[cfg(desktop)]
 mod logs;

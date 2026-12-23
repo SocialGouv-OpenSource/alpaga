@@ -213,8 +213,9 @@ pub(crate) use sso::room_link;
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
 /// renvoie vers `fr.gouv.social.alpaga://sso?…`, comme l'appli Tchap de
 /// bureau le fait avec son propre schéma. Le pare-feu de Tchap refuse les
-/// retours vers une adresse locale (`http://127.0.0.1`).
-pub const URL_SCHEME: &str = "fr.gouv.social.alpaga";
+/// retours vers une adresse locale (`http://127.0.0.1`). Une version d'essai a
+/// le sien (`identite.rs`).
+pub const URL_SCHEME: &str = crate::identite::IDENTIFIER;
 
 /// Nombre maximal de salons suivis dans la liste (largement au-dessus d'un
 /// usage normal).

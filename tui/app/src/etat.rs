@@ -7,7 +7,7 @@
 //! ajouté au modèle ne la gêne pas. Les essais sérialisent le vrai modèle pour
 //! vérifier qu'elle le lit toujours.
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
+use std::{cell::Cell, collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 
 use alpaga_moteur::{MatrixService, matrix::URL_SCHEME, model::NotifyMode};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -27,6 +27,7 @@ use crate::{
     membres::{self, Membres},
     mentionner::{Mentionnables, Proposition},
     messages::{Message, Timeline},
+    page::{Attente, Haut},
     saisie::Signal,
     serveurs::SERVEURS,
     sondages::{self, Cloture, Commande, Creation, Vote},
@@ -593,10 +594,15 @@ pub struct Vue {
     dernier_lu: Option<String>,
     /// Le message à choisir dès qu'il est chargé (#1215).
     pub(crate) vise: Option<Vise>,
+    /// Le haut de l'écran, quand on lit par pages (#1236).
+    pub(crate) page: Option<Haut>,
+    pub(crate) attente: Option<Attente>,
+    /// Les colonnes et les lignes des messages, au dernier dessin.
+    pub(crate) taille: Cell<(usize, usize)>,
 }
 
 impl Vue {
-    fn new(room_id: String, thread_root: Option<String>) -> Self {
+    pub(crate) fn new(room_id: String, thread_root: Option<String>) -> Self {
         Self { room_id, thread_root, ..Default::default() }
     }
 }
@@ -978,6 +984,7 @@ impl Appli {
             vue.choisi = None;
         }
         vue.timeline = timeline;
+        vue.montrer_la_page_attendue();
         if let Some(action) = vue.chercher_le_vise() {
             return Some(action);
         }
@@ -999,7 +1006,7 @@ impl Appli {
         }
     }
 
-    fn vue_active_mut(&mut self) -> Option<&mut Vue> {
+    pub(crate) fn vue_active_mut(&mut self) -> Option<&mut Vue> {
         match self.zone {
             Zone::Liste => None,
             Zone::Canal => self.canal_ouvert.as_mut(),
@@ -1954,18 +1961,15 @@ impl Appli {
             }
             KeyCode::Down => {
                 // Sous le dernier chargé, la suite, s'il y en a une (#1215).
-                let suite = self.avancer(true);
+                let suite = self.avancer();
                 if suite.is_none() {
                     self.choisir(false);
                 }
                 suite
             }
-            KeyCode::PageDown => self.avancer(false),
+            KeyCode::PageUp => self.tourner_la_page(true),
+            KeyCode::PageDown => self.tourner_la_page(false),
             KeyCode::Char('d') if ctrl && !dans_un_fil => self.au_direct(),
-            KeyCode::PageUp => {
-                let au_debut = self.vue_active().is_some_and(|vue| vue.timeline.at_start);
-                (!au_debut).then_some(Action::Remonter { room_id, thread_root })
-            }
             KeyCode::Backspace => {
                 self.brouillon.pop();
                 None
@@ -2129,11 +2133,13 @@ impl Appli {
         }
         let ici = vue.choisi.as_ref().and_then(|id| ids.iter().position(|i| i == id));
         vue.choisi = match (ici, vers_le_haut) {
+            (None, _) if vue.page.is_some() => vue.choisir_dans_la_page(vers_le_haut),
             (None, true) => ids.last().cloned(),
             (None, false) => None,
             (Some(i), true) => Some(ids[i.saturating_sub(1)].clone()),
             (Some(i), false) => ids.get(i + 1).cloned(),
         };
+        vue.suivre_le_choisi();
     }
 
     /// Les canaux de l'équipe affichée, dans l'ordre de la liste.

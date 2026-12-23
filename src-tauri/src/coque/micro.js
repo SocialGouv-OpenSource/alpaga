@@ -1,6 +1,7 @@
-// Ce que la page d'un onglet peut demander du micro et de la caméra : le type que sa
-// déclaration accorde, et rien d'autre. Posé avant ses scripts, dans tous ses cadres, sur
-// Mac seulement (voir `vue.rs`).
+// Pour la page d'un onglet qui a droit au micro ou à la caméra, mais pas aux deux : elle ne
+// demande que le type accordé. Posé avant ses scripts, dans tous ses cadres, sur Mac seulement
+// (voir `vue.rs`). Une page qui n'a droit à rien n'en a pas besoin : WebKit lui retire tout
+// (`vue/webkit.rs`). Il n'a pas de réglage pour l'un sans l'autre.
 //
 // WebKit laisse le système poser sa question, au nom d'Alpaga, avant de consulter notre
 // filtre. Un « Refuser » priverait aussi le chat de ses messages vocaux. Ce script évite la
@@ -50,16 +51,12 @@
     var appareils = fenetre.MediaDevices && fenetre.MediaDevices.prototype;
     var trouve = appareils && decrire(appareils, "getUserMedia");
     if (trouve && trouve.configurable) {
-      if (MICRO || CAMERA) {
-        definir(appareils, "getUserMedia", {
-          value: filtrer(trouve.value),
-          enumerable: true,
-          configurable: false,
-          writable: false,
-        });
-      } else {
-        delete appareils.getUserMedia;
-      }
+      definir(appareils, "getUserMedia", {
+        value: filtrer(trouve.value),
+        enumerable: true,
+        configurable: false,
+        writable: false,
+      });
     }
     ["HTMLIFrameElement", "HTMLFrameElement", "HTMLObjectElement", "HTMLEmbedElement"].forEach(function (nom) {
       if (fenetre[nom]) surveiller(fenetre[nom].prototype);

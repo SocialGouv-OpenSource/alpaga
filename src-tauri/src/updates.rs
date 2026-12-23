@@ -63,7 +63,7 @@ pub enum Mode {
     Dev,
 }
 
-/// `dev` : compilation de développement. `appimage` : lancé depuis une
+/// `dev` : compilation de développement, ou version d'essai (`identite.rs`). `appimage` : lancé depuis une
 /// AppImage, seule forme qui se remplace elle-même sous Linux.
 fn mode_of(dev: bool, linux: bool, appimage: bool) -> Mode {
     if dev {
@@ -147,7 +147,11 @@ mod desktop {
     pub struct Pending(Mutex<Option<Update>>);
 
     pub fn mode() -> Mode {
-        mode_of(cfg!(debug_assertions), cfg!(target_os = "linux"), std::env::var_os("APPIMAGE").is_some())
+        mode_of(
+            cfg!(debug_assertions) || crate::identite::TRIAL,
+            cfg!(target_os = "linux"),
+            std::env::var_os("APPIMAGE").is_some(),
+        )
     }
 
     /// Faux dans une compilation de développement, et sous Linux hors d'une

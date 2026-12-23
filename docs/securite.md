@@ -83,7 +83,15 @@ L'interface dispose de 65 commandes, dont les deux de « Mes fils » (#59), les 
 - **Brouillons.** La page confie le texte en cours d'écriture au moteur, qui le range dans la base chiffrée du compte : rien n'en reste dans le stockage de la WebView. Un brouillon ne vaut que pour un salon connu de la session (test : `le_brouillon_est_chiffre_dans_la_base`).
 - **Liens épinglés.** Seulement en `https:` ou `http:`. Le titre et l'adresse sont échappés dans le HTML envoyé (test : `pinned_link_title_cannot_inject_html`).
 - **Serveur d'identité.** Son adresse est fixe : celui de Tchap. Une adresse e-mail n'y part que sous forme d'empreinte SHA-256, salée par le serveur.
-- **Serveur de connexion.** Il est choisi dans la liste des serveurs Tchap de l'écran de connexion (`servers.ts`). Le moteur ne revérifie pas ce choix, ce qui est sans conséquence : la commande est refusée quand une session est déjà ouverte. Le moteur ouvre la page de connexion du serveur dans le navigateur ; l'app ne voit jamais le mot de passe.
+- **Serveur de connexion.** Il est choisi dans la liste des serveurs Tchap de l'écran de connexion (`servers.ts`). Le moteur ne revérifie pas ce choix, ce qui est sans conséquence : la commande est refusée quand une session est déjà ouverte. Avec Tchap, le moteur ouvre la page de connexion du serveur dans le navigateur ; Alpaga ne voit jamais le mot de passe. Une option, absente par défaut et activée sur ordinateur par un fichier posé sur le poste (`autre-serveur.json`), permet de se connecter à un autre serveur Matrix : dans ce cas seulement, le mot de passe est tapé dans l'app et envoyé à ce serveur, en HTTPS (sauf sur cet ordinateur). Alpaga ne le garde pas et ne l'écrit pas au journal.
+
+### Écran, micro et caméra dans un onglet
+
+Une page posée dans un onglet à côté du chat ne reçoit que ce que sa déclaration nomme (`src-tauri/src/coque/declaration.rs`). Aucune ne peut déclarer l'écran. Aucune intégration n'est encore au registre.
+
+- **Mac.** Le filtre de la vue ne suffit pas : le système pose sa question sur le micro avant de le consulter, et WebKit ouvre son propre sélecteur d'écran sans jamais le consulter. Avant de charger la page, l'app coupe donc dans WebKit l'écran, toujours, et tout `navigator.mediaDevices` si la page n'a droit ni au micro ni à la caméra (`coque/vue/webkit.rs`). Cela vaut aussi pour les cadres. Ces réglages sont privés : l'app vérifie qu'ils existent, puis relit leur valeur ; sinon l'onglet ne s'ouvre pas. Preuve, dans une vraie vue et sans rien demander au système : `cargo run --manifest-path src-tauri/Cargo.toml --example captures_onglet`, à lancer à la main, sur un Mac.
+- **Windows.** La politique servie avec la page (`Permissions-Policy`) ferme l'écran, le micro et la caméra non déclarés, à la page et à ses cadres (`e2e/coque/ecran.spec.ts`). WebView2 dit aussi chaque demande à l'app, qui la refuse. Pour l'écran, un WebView2 trop ancien ne le dit pas : la politique reste alors la seule barrière.
+- **Limite.** Sur Mac, une page qui a le micro sans la caméra garde un détour vers la question de la caméra. L'app Mac ne déclare pas la caméra : WebKit la refuse sans poser de question.
 
 ## Secrets (revue du 2026-12-13, #38)
 
