@@ -24,9 +24,11 @@ import {
   isExternalUser,
   isPermalinkTo,
   messagePermalink,
+  permalinkServers,
   nameFromId,
   parsePermalink,
   roomPermalink,
+  roomServers,
   type Permalink,
 } from "./permalinks";
 import { newVisioUrl } from "./suite";
@@ -4071,10 +4073,17 @@ export async function shareLink(roomId: string, url: string, title: string | nul
   }
 }
 
+/** Les serveurs du lien d’un canal, pour un identifiant qui n’en porte pas (#850). */
+const linkServers = (roomId: string) =>
+  roomServers(
+    state.channels.find((c) => c.id === roomId),
+    state.session.kind === "ready" ? state.session.userId : null,
+  );
+
 /** Copie le lien de partage d’un canal : il ouvre le canal dans Tchap, ou dans Alpaga. */
 export async function copyChannelLink(roomId: string) {
   try {
-    await copyText(roomPermalink(roomId));
+    await copyText(roomPermalink(roomId, linkServers(roomId)));
     notify("Lien du canal copié : collé dans un document, il ouvre le canal dans Tchap.");
   } catch (e) {
     notify(errorText(e));
@@ -4092,7 +4101,7 @@ export async function copyMessageText(m: Message) {
 
 export async function copyMessageLink(roomId: string, eventId: string) {
   try {
-    await copyText(messagePermalink(roomId, eventId));
+    await copyText(messagePermalink(roomId, eventId, linkServers(roomId)));
     notify("Lien du message copié : collé dans un document, il ouvre le message dans Tchap.");
   } catch (e) {
     notify(errorText(e));
@@ -4147,5 +4156,5 @@ export function openPermalink(target: Permalink, href: string) {
   }
   // Un lien matrix.to vers un salon Tchap s’ouvre dans Tchap web, pas sur matrix.to.
   notify("Vous n’êtes pas membre de ce canal : il s’ouvre dans Tchap, dans votre navigateur.");
-  openExternal(/^https:\/\/matrix\.to\//i.test(href) ? roomPermalink(target.id) : href);
+  openExternal(/^https:\/\/matrix\.to\//i.test(href) ? roomPermalink(target.id, permalinkServers(href)) : href);
 }
