@@ -12,12 +12,18 @@ base=https://example.org/v1.2.3
 mac=Alpaga-macOS.app.tar.gz exe=Alpaga-Windows-x64-setup.exe
 msi=Alpaga-Windows-x64.msi img=Alpaga-Linux-x64.AppImage
 
+# Une signature comme celle de Tauri, sans valeur : seul son commentaire est lu ici. La vraie
+# vérification est l'affaire de verifier-signatures.sh.
+signer() { # signer <fichier> <champ de version>
+  printf 'untrusted comment: essai\nsignature-de-%s\ntrusted comment: timestamp:1\tfile:%s%s\nglobale\n' "$1" "$1" "$2" |
+    base64 | tr -d '\n' > "v/$1.sig"
+}
 preparer() { # une version neuve, où tout est bon
   local f
   rm -rf v && mkdir v
   for f in "$mac" "$exe" "$msi" "$img"; do
     echo "contenu de $f" > "v/$f"
-    echo "signature-de-$f" > "v/$f.sig"
+    signer "$f" "$(printf '\tversion:1.2.3')"
   done
   "$ici/assembler-latest-json.sh" v1.2.3 "$base" v > latest.json
   mv latest.json v/latest.json
@@ -46,7 +52,7 @@ attendre '.platforms["darwin-x86_64"].url' "$base/$mac"
 attendre '.platforms["windows-x86_64"].url' "$base/$exe"
 attendre '.platforms["windows-x86_64-msi"].url' "$base/$msi"
 attendre '.platforms["linux-x86_64"].url' "$base/$img"
-attendre '.platforms["linux-x86_64"].signature' "signature-de-$img"
+attendre '.platforms["linux-x86_64"].signature' "$(cat "v/$img.sig")"
 accepte "latest.json assemblé par le script"
 
 rm "v/$msi.sig"
@@ -66,6 +72,10 @@ preparer && changer 'del(.platforms["darwin-aarch64"])'
 refuse "plateforme absente" "la plateforme darwin-aarch64 manque"
 preparer && changer '.platforms["windows-x86_64-msi"].signature = .platforms["windows-x86_64"].signature'
 refuse "signature d'un autre fichier" "windows-x86_64-msi : la signature n'est pas celle de « $msi »"
+for cas in "1.2.2|$(printf '\tversion:1.2.2')" "(aucune)|"; do
+  preparer && signer "$exe" "${cas#*|}" && changer ".platforms[\"windows-x86_64\"].signature = \"$(cat "v/$exe.sig")\" | .platforms[\"windows-x86_64-nsis\"].signature = \"$(cat "v/$exe.sig")\""
+  refuse "archive signée pour la version ${cas%%|*}" "windows-x86_64 : « $exe » est signé pour la version « ${cas%%|*} », pas pour 1.2.3"
+done
 preparer && echo '{' > v/latest.json
 refuse "JSON illisible" "absent ou illisible"
 rm v/latest.json

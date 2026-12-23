@@ -385,6 +385,8 @@ export interface SidebarSection {
   custom?: boolean;
   /** Son tri se choisit dans son menu « … » (#743) : par nom ou par activité récente. */
   sortable?: boolean;
+  /** Vide, montrée seulement le temps d’un glisser, pour y déposer un canal (#870). */
+  zone?: boolean;
 }
 
 /**
@@ -503,6 +505,18 @@ export function dropPlacement(
         ? "none"
         : null;
   return target && target !== placementOf(c, sections) ? target : null;
+}
+
+/**
+ * Pendant un glisser, Favoris et Basse priorité se montrent même vides (#870), pour y déposer le
+ * canal : à leur place habituelle, et seulement si elles le prennent.
+ */
+export function withDropZones(shown: SidebarSection[], dragged: Channel, custom: Section[]): SidebarSection[] {
+  const missing = (id: "fav" | "low", label: string): SidebarSection[] =>
+    shown.some((x) => x.id === id) || !dropPlacement({ id }, dragged, custom) ? [] : [{ id, label, items: [], zone: true }];
+  // Favoris vient après Invitations et Non lus, Basse priorité à la fin.
+  const head = shown.filter((x) => x.id === "invites" || x.id === "unread");
+  return [...head, ...missing("fav", "Favoris"), ...shown.slice(head.length), ...missing("low", "Basse priorité")];
 }
 
 /**
@@ -1112,6 +1126,33 @@ export function Sidebar() {
     },
     [],
   );
+  // Favoris et Basse priorité vides s’ouvrent au dépôt une image après le début du geste (#870) :
+  // Chromium annule le glisser si la page change à l’instant du `dragstart`.
+  const [zones, setZones] = useState(false);
+  useEffect(() => {
+    if (!dragged) return;
+    const frame = requestAnimationFrame(() => setZones(true));
+    return () => {
+      cancelAnimationFrame(frame);
+      setZones(false);
+    };
+  }, [dragged]);
+  // La zone Favoris s’ouvre au-dessus des autres sections : la liste défile d’autant, pour que la
+  // section visée ne glisse pas sous le pointeur, puis revient.
+  const scroller = useRef<HTMLDivElement>(null);
+  const zonesOpen = !!dragged && zones;
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    const zone = zonesOpen ? box?.querySelector('[data-zone="fav"]') : null;
+    const below = zone?.nextElementSibling;
+    if (!box || !zone || !below) return;
+    const before = box.scrollTop;
+    box.scrollTop += below.getBoundingClientRect().top - zone.getBoundingClientRect().top;
+    const moved = box.scrollTop - before;
+    return () => {
+      box.scrollTop -= moved;
+    };
+  }, [zonesOpen]);
   const closeRowMenu = useMemo(() => () => setRowMenu(null), []);
   const openRowMenu = useMemo(
     () => (menu: RowMenu) => setRowMenu((cur) => (menu.toggle && cur?.channelId === menu.channelId ? null : menu)),
@@ -1210,7 +1251,8 @@ export function Sidebar() {
           <kbd>{IS_MAC ? "⌘ K" : "Ctrl K"}</kbd>
         </button>
       </div>
-      <div className="side-scroll">
+      {/* Pendant le geste, pas d’ancrage du défilement par le navigateur : il compterait double. */}
+      <div className="side-scroll" ref={scroller} style={zones ? { overflowAnchor: "none" } : undefined}>
         <div role="list">
           {quick.map((q) => (
             <div key={q.key} role="listitem">
@@ -1230,7 +1272,7 @@ export function Sidebar() {
             </div>
           ))}
         </div>
-        {sections.map((section) => {
+        {(dragged && zonesOpen ? withDropZones(sections, dragged, customSections) : sections).map((section) => {
           const open = !s.collapsed[section.id];
           const items = open
             ? section.items
@@ -1242,6 +1284,7 @@ export function Sidebar() {
             <div
               className={`section${dropOver === section.id ? " drop-over" : ""}`}
               key={section.id}
+              data-zone={section.zone ? section.id : undefined}
               onDragOver={(e) => {
                 if (!accepts(e)) return;
                 e.preventDefault();
@@ -1309,9 +1352,11 @@ export function Sidebar() {
                   ))}
                 </div>
               )}
-              {open && section.items.length === 0 && (
+              {(open || section.zone) && section.items.length === 0 && (
                 <div className="side-empty">
-                  {section.custom
+                  {section.zone
+                    ? "Déposez un canal ici."
+                    : section.custom
                     ? "Section vide : glissez-y un canal, ou rangez-le avec son bouton « … »."
                     : !s.channels.length
                       ? "Chargement des salons…"

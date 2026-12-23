@@ -27,7 +27,9 @@ export function parsePermalink(href: string): Permalink | null {
   } catch {
     return null;
   }
-  if (!id.includes(":")) return null;
+  // Un salon de version 12 n’a plus de serveur dans son identifiant (#850) : `!` et une empreinte.
+  // Une personne et une adresse de salon en ont toujours un.
+  if (id.startsWith("!") ? id.length < 2 : !id.includes(":")) return null;
   if (id.startsWith("@")) return { kind: "user", id };
   if (id.startsWith("!") || id.startsWith("#")) return eventId ? { kind: "room", id, eventId } : { kind: "room", id };
   return null;
@@ -38,18 +40,51 @@ export function isPermalinkTo(c: Channel, { kind, id }: Permalink): boolean {
   return kind === "room" ? c.id === id || c.aliases.includes(id) : c.kind === "dm" && c.peer === id;
 }
 
+/** Le serveur d’un identifiant ou d’une adresse Matrix, ou null : un salon de version 12 n’en a pas (#850). */
+const serverOf = (id: string): string | null => (id.includes(":") ? id.slice(id.indexOf(":") + 1) : null);
+
+/** Au plus trois serveurs dans un lien, comme Element. */
+const MAX_VIA = 3;
+
+/**
+ * Les serveurs par lesquels rejoindre un canal : celui de son adresse, puis ceux de membres
+ * certains, le compte ouvert (`me`) et l’autre personne d’une conversation à deux.
+ */
+export function roomServers(c: Channel | undefined, me: string | null): string[] {
+  const ids = [c?.aliases[0], me, c?.peer];
+  return [...new Set(ids.flatMap((id) => (id && serverOf(id)) || []))];
+}
+
+/** Les serveurs que donne un lien : ses paramètres `via`. */
+export function permalinkServers(href: string): string[] {
+  const query = href.indexOf("?");
+  return query < 0 ? [] : new URLSearchParams(href.slice(query + 1)).getAll("via").filter(Boolean);
+}
+
+/**
+ * Le début d’un lien vers un salon et ses serveurs (`via`). L’identifiant donne le serveur quand
+ * il en porte un ; sinon (version 12), ce sont `servers`.
+ */
+function roomLink(roomId: string, servers: string[]) {
+  const own = serverOf(roomId);
+  const via = own ? [own] : servers.slice(0, MAX_VIA);
+  const tchap = via.some((server) => /(^|\.)tchap\.gouv\.fr$/.test(server));
+  return {
+    link: `${tchap ? "https://tchap.gouv.fr/#/room/" : "https://matrix.to/#/"}${roomId}`,
+    query: via.length ? `?${via.map((server) => `via=${encodeURIComponent(server)}`).join("&")}` : "",
+  };
+}
+
 /** Lien de partage d’un canal : celui de Tchap pour un salon Tchap, comme son bouton « Copier le lien ». */
-export function roomPermalink(roomId: string): string {
-  const server = roomId.slice(roomId.indexOf(":") + 1);
-  const base = /(^|\.)tchap\.gouv\.fr$/.test(server) ? "https://tchap.gouv.fr/#/room/" : "https://matrix.to/#/";
-  return `${base}${roomId}?via=${encodeURIComponent(server)}`;
+export function roomPermalink(roomId: string, servers: string[] = []): string {
+  const { link, query } = roomLink(roomId, servers);
+  return link + query;
 }
 
 /** Lien d’un message, sur le même modèle : Tchap web l’ouvre sur le message, comme Element. */
-export function messagePermalink(roomId: string, eventId: string): string {
-  const link = roomPermalink(roomId);
-  const query = link.indexOf("?");
-  return `${link.slice(0, query)}/${eventId}${link.slice(query)}`;
+export function messagePermalink(roomId: string, eventId: string, servers: string[] = []): string {
+  const { link, query } = roomLink(roomId, servers);
+  return `${link}/${eventId}${query}`;
 }
 
 /** Compte du serveur des externes de Tchap (même règle que le client web, `isExternalHomeserver`). */

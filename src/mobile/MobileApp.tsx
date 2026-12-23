@@ -30,7 +30,7 @@ import { ChannelScreen } from "./ChannelScreen";
 import { Home, TeamDrawer } from "./Home";
 import { IconChats } from "./icons";
 import { closeSheet, closeTeams, getNav, openSheet, resetNav, setTab, useNav, type Tab } from "./nav";
-import { ActionSheet } from "./Sheets";
+import { ActionSheet, findMessage } from "./Sheets";
 import icone from "./mascotte/icone.webp";
 import "./mobile.css";
 
@@ -226,15 +226,18 @@ function useLongPress() {
       }
       // Le nom et l’avatar de l’auteur sont des boutons (fiche, #531) : l’appui long y garde les actions du message.
       if (!msg || target.closest("button:not([data-person-card]), a, input, textarea, .spoiler")) return null;
-      if (!layer?.dataset.room) return null;
+      if (!layer?.dataset.room || !msg.dataset.id) return null;
+      const sheet = {
+        kind: "message" as const,
+        roomId: layer.dataset.room,
+        threadRoot: layer.dataset.thread || null,
+        messageId: msg.dataset.id,
+      };
+      // Un message supprimé n’a plus d’actions, comme au bureau (#995).
+      if (findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId)?.m.kind === "redacted") return null;
       return () => {
         msg.classList.add("pressed");
-        openSheet({
-          kind: "message",
-          roomId: layer.dataset.room ?? "",
-          threadRoot: layer.dataset.thread || null,
-          messageId: msg.dataset.id ?? "",
-        });
+        openSheet(sheet);
       };
     };
     const down = (e: PointerEvent) => {
