@@ -321,12 +321,12 @@ fn la_liste_d_onglets_envoyee_a_la_barre() {
                 {
                     "id": "chat", "integration": "chat", "titre": "Chat", "icone": "message", "etat": "actif",
                     "detail": null, "pastille": 0, "epingle": false, "epinglable": false, "fermable": false,
-                    "fermeture": null, "apresFermeture": null, "alerte": null, "vide": null,
+                    "fermeture": null, "apresFermeture": null, "alerte": null, "vide": null, "echec": null,
                 },
                 {
                     "id": "notes", "integration": "notes", "titre": "Notes", "icone": "message", "etat": "actif",
                     "detail": null, "pastille": 0, "epingle": false, "epinglable": true, "fermable": true,
-                    "fermeture": null, "apresFermeture": null, "alerte": null, "vide": null,
+                    "fermeture": null, "apresFermeture": null, "alerte": null, "vide": null, "echec": null,
                 },
             ],
         })
@@ -525,6 +525,26 @@ fn un_onglet_epingle_ne_reste_que_si_sa_page_finit_seule() {
     shell.reserve(&STUDIO, notes()).unwrap();
     assert!(!shell.remove("studio"));
     assert_eq!(ids(&shell), [CHAT, "studio"]);
+}
+
+/// Une page qui ne s'ouvre pas : l'onglet qui a sa place sans page reste, vide, et
+/// dit pourquoi jusqu'à l'essai suivant. Les autres s'en vont.
+#[test]
+fn un_echec_d_ouverture_se_dit_dans_l_onglet() {
+    const PARC: Integration = crate::parc::PARC;
+    let shell = Shell::new();
+    shell.reserve(&PARC, notes()).unwrap();
+    shell.fail("parc", "trop ancien".into());
+    let tab = shell.state().onglets.remove(1);
+    assert_eq!((tab.etat, tab.echec.as_deref()), (Phase::Vide, Some("trop ancien")));
+    // Un nouvel essai l'efface.
+    shell.reserve(&PARC, notes()).unwrap();
+    assert_eq!(shell.state().onglets[1].echec, None);
+
+    let shell = Shell::new();
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.fail("studio", "trop ancien".into());
+    assert!(shell.state().onglets.is_empty());
 }
 
 /// S'ouvrir sans contexte : une déclaration le dit, et doit alors de quoi

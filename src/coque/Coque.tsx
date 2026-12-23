@@ -602,7 +602,7 @@ function Vide({ onglet, relire }: { onglet: EtatOnglet; relire: () => void }) {
           <>
             {/* Toujours en place, pour que le lecteur d’écran annonce l’erreur. */}
             <p className="coque-vide-suite" role="alert">
-              {erreur}
+              {erreur ?? onglet.echec}
             </p>
             {/* Les actions proposées ont toutes le même poids. */}
             {proposees.length > 0 && (

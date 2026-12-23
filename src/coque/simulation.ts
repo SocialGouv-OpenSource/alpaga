@@ -20,7 +20,7 @@ import {
   ongletDuRang,
 } from "./onglets";
 
-export const SCENARIOS = ["studio", "epingle", "seances", "cinq", "douze", "attention", "alerte", "parc", "deux"] as const;
+export const SCENARIOS = ["studio", "epingle", "seances", "cinq", "douze", "attention", "alerte", "parc", "echec", "deux"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 /** Le scénario que l'adresse demande ; « studio » pour `?onglets` seul ou un nom inconnu. */
@@ -143,6 +143,8 @@ export function depart(scenario: Scenario): EtatCoque {
       return avec([STUDIO_EN_COURS, ...TITRES.slice(0, 10).map((titre, rang) => notes(rang + 1, titre))], "notes-4");
     case "parc":
       return avec([PARC_VIDE], CHAT);
+    case "echec":
+      return avec([{ ...PARC_VIDE, echec: "L’onglet ne s’est pas ouvert\u00a0: il demande une version plus récente." }], "parc");
     case "deux":
       return avec([STUDIO_EN_COURS, PARC_OUVERT], "parc");
   }

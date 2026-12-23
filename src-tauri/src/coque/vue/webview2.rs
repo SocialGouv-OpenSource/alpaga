@@ -29,14 +29,14 @@ use windows::{
     },
     core::{BOOL, Interface},
 };
-use wry::{WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{
     Gone, Spec,
     commun::{guard, permission, rect},
 };
 use crate::coque::{
-    frame, menu,
+    frame, menu, page_ready,
     regles::{Asked, Rules},
     touches,
 };
@@ -86,6 +86,7 @@ pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
     let mut spec = spec;
     let gone = std::mem::replace(&mut spec.gone, Box::new(|_, _| {}));
     let mut context = WebContext::new(Some(folder(app, key)?));
+    let handle = app.clone();
     // Sans adresse : la page ne se charge qu'une fois toutes les portes fermées.
     let view = guard(WebViewBuilder::new_with_web_context(&mut context), app, place, spec)
         .with_https_scheme(true)
@@ -96,12 +97,24 @@ pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
         .with_browser_extensions_enabled(false)
         .with_general_autofill_enabled(false)
         .with_focused(false)
+        .with_on_page_load_handler(move |event, _| {
+            if matches!(event, PageLoadEvent::Finished) {
+                later(&handle, move |app| page_ready(app, key));
+            }
+        })
         .build_as_child(&window)
         .context("vue de l'onglet impossible à poser")?;
     // SAFETY : sur le fil principal, celui qui vient de créer la vue.
-    unsafe { close_doors(app, &view, rules, gone) }.context("WebView2 de ce poste est trop ancien pour un onglet")?;
+    let version = wry::webview_version().unwrap_or_else(|_| "inconnue".into());
+    if let Err(error) = unsafe { close_doors(app, &view, rules, gone) } {
+        tracing::error!("coque : un refus n'a pas pu être posé (WebView2 {version}) : {error:#}");
+        anyhow::bail!(
+            "il demande une version plus récente de WebView2, le composant de Microsoft qui affiche les pages \
+             (ce poste a la version {version}). Il se met à jour avec Microsoft Edge\u{a0}: voyez avec votre support \
+             informatique."
+        );
+    }
     view.load_url(&url).context("page de l'onglet non chargée")?;
-    let version = wry::webview_version().unwrap_or_else(|_| "?".into());
     VIEWS.with(|views| views.borrow_mut().insert(key, view));
     let (x, y, width, height) = place;
     tracing::info!(
@@ -298,7 +311,8 @@ pub fn set_accessible(key: &str, accessible: bool) -> Option<bool> {
 }
 
 /// Coupe le micro. WebView2 n'a pas de quoi l'arrêter dans une page : on la
-/// recharge, et la capture meurt avec elle, quoi qu'elle fasse.
+/// recharge, et la capture meurt avec elle, quoi qu'elle fasse. La page revient
+/// à son début ; le plein écran lui est redit (`page_ready`).
 pub fn mute(key: &str) {
     with(key, |view| {
         if let Err(error) = view.reload() {

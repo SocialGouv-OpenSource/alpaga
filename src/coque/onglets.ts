@@ -34,6 +34,8 @@ export interface EtatOnglet {
   /** Ce qui ne va pas dans l'onglet, à dire une fois : « une piste muette ». */
   alerte: string | null;
   vide: { phrase: string; actions: ActionVide[] } | null;
+  /** Pourquoi sa page ne s'est pas ouverte, la dernière fois. */
+  echec?: string | null;
 }
 
 export interface EtatCoque {

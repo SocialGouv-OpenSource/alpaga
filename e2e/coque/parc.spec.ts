@@ -427,6 +427,14 @@ test.describe("dans la barre", () => {
     await expect(liste(page)).toHaveCount(0);
   });
 
+  test("la page ne s'est pas ouverte : l'onglet dit pourquoi, et on peut réessayer", async ({ page }) => {
+    await ouvrir(page, "echec");
+    const vide = page.getByRole("tabpanel", { name: "Le PARC" });
+    await expect(vide.getByRole("alert")).toHaveText("L’onglet ne s’est pas ouvert : il demande une version plus récente.");
+    await vide.getByRole("button", { name: "Ouvrir le PARC" }).click();
+    await expect(page.getByRole("tabpanel")).toHaveCount(0);
+  });
+
   test("à côté d'un autre onglet, chacun garde son nom, son icône et ce que fermer entraîne", async ({ page }) => {
     await ouvrir(page, "deux");
     await expect(page.getByRole("tab")).toHaveCount(3);

@@ -238,6 +238,8 @@ struct Open {
     status: Status,
     /// Son état vide, tel que son intégration l'a donné la dernière fois.
     empty: EmptyState,
+    /// Pourquoi sa page ne s'est pas ouverte, la dernière fois.
+    failure: Option<String>,
     /// Messages de sa page arrivés au canal, ceux qu'il a refusés, et s'il
     /// reste à le dire.
     received: usize,
@@ -255,6 +257,7 @@ impl Open {
             closing: None,
             status: Status::default(),
             empty: EmptyState::default(),
+            failure: None,
             received: 0,
             refused: 0,
             counting: false,
@@ -320,6 +323,8 @@ pub struct TabState {
     pub apres_fermeture: Option<&'static str>,
     pub alerte: Option<String>,
     pub vide: Option<EmptyState>,
+    /// Pourquoi sa page ne s'est pas ouverte, à dire dans l'onglet vide.
+    pub echec: Option<String>,
 }
 
 /// Ce que la barre d'onglets affiche. Sans autre onglet que le chat, la liste
@@ -349,6 +354,7 @@ fn chat_tab() -> TabState {
         apres_fermeture: None,
         alerte: None,
         vide: None,
+        echec: None,
     }
 }
 
@@ -391,6 +397,7 @@ fn tab_state(tab: &Open) -> TabState {
         apres_fermeture: closing.map(|closing| closing.done),
         alerte: tab.status.alert.clone().filter(|_| tab.loaded),
         vide: empty,
+        echec: tab.failure.clone().filter(|_| !tab.loaded),
     }
 }
 
@@ -456,6 +463,7 @@ impl Shell {
                 tab.behaviour = behaviour;
                 tab.closing = None;
                 tab.status = Status::default();
+                tab.failure = None;
                 tab.received = 0;
                 tab.refused = 0;
             }
@@ -508,6 +516,22 @@ impl Shell {
         let Some(index) = inner.tabs.iter().position(|tab| tab.key() == key && !tab.loaded) else { return false };
         Self::drop_tab(&mut inner, index);
         true
+    }
+
+    /// La page ne s'est pas ouverte. L'onglet redevient vide, avec la raison et de
+    /// quoi réessayer, s'il a sa place sans page ; sinon il s'en va.
+    fn fail(&self, key: &str, why: String) {
+        let mut inner = self.0.lock().unwrap();
+        let Some(index) = inner.tabs.iter().position(|tab| tab.key() == key && tab.loaded) else { return };
+        let tab = &mut inner.tabs[index];
+        if tab.pinned || tab.integration.opens_alone {
+            tab.loaded = false;
+            tab.closing = None;
+            tab.status = Status::default();
+            tab.failure = Some(why);
+        } else {
+            Self::drop_tab(&mut inner, index);
+        }
     }
 
     fn drop_tab(inner: &mut Inner, index: usize) {
@@ -770,8 +794,7 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
         Err(error) => Err(error.into()),
     };
     if let Err(error) = result {
-        // L'onglet redevient ce qu'il était : vide s'il est épinglé, absent sinon.
-        SHELL.finish(key);
+        SHELL.fail(key, format!("L’onglet ne s’est pas ouvert\u{a0}: {error:#}"));
         let _ = app.run_on_main_thread(move || vue::destroy(key));
         emit(app);
         return Err(OpenError::Failed(error));
@@ -859,6 +882,15 @@ fn leave_fullscreen(app: &AppHandle, only_if_gone: bool, why: &str) {
     });
     tell_fullscreen(app, key, false);
     emit(app);
+}
+
+/// La page vient de se charger, ou de se recharger : elle ne sait plus qu'elle a
+/// tout l'écran. On le lui redit, sinon Échap ne l'en sortirait plus.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn page_ready(app: &AppHandle, key: &'static str) {
+    if SHELL.full() == Some(key) {
+        tell_fullscreen(app, key, true);
+    }
 }
 
 /// Dit à la page si elle a tout l'écran (`page.js`).
