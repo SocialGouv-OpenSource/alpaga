@@ -33,7 +33,7 @@ import type {
   ThreadInfo,
   UpdateProgress,
 } from "./types";
-import { fold } from "./format";
+import { fold, quotePreview } from "./format";
 import { isTauri } from "./links";
 import { SAS_EMOJIS } from "./sas";
 import { PREVIEWABLE } from "./uploads";
@@ -1110,7 +1110,7 @@ export function createDemoBackend(): Backend {
                 eventId: replyTo,
                 sender: quoted.sender,
                 senderName: quoted.senderName,
-                excerpt: quoted.body.split(/\s+/).join(" ").slice(0, 200),
+                excerpt: quotePreview(quoted.body).split(/\s+/).join(" ").slice(0, 200),
                 state: "ready" as const,
               }
             : { eventId: replyTo, sender: null, senderName: null, excerpt: null, state: "missing" as const },

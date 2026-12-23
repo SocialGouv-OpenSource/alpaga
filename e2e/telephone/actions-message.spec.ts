@@ -125,6 +125,17 @@ test("« Plus d'actions », « Enregistrer » : le message est marqué, compté 
   await expect(compte.getByRole("button", { name: "Messages enregistrés", exact: true })).toBeVisible();
 });
 
+test("« Répondre en citant » : le message cité n'a plus ses marques de mise en forme (#1130)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "général");
+  const envoye = await envoyer(canal, "**Réunion** à _10 h_, `salle_b`", "Réunion à 10 h, salle_b");
+  await (await parAppuiLong(page, envoye)).getByRole("button", { name: "Répondre en citant" }).tap();
+  await expect(feuille(page)).toBeHidden();
+  await expect(canal.locator(".composer-context .ellipsis")).toHaveText("Réunion à 10 h, salle_b");
+  const reponse = await envoyer(canal, "J’y serai.");
+  await expect(reponse.locator(".msg-reply-text")).toHaveText("Réunion à 10 h, salle_b");
+});
+
 test("« Modifier » : le texte revient dans la zone de saisie, « Enregistrer » le remplace, « Annuler la modification » le laisse (#985)", async ({
   page,
   depart,

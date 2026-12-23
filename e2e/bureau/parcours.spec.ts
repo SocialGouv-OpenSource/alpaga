@@ -62,6 +62,22 @@ test("répondre en citant un message, comme dans Tchap (#603)", async ({ page, d
   await expect(reponse.locator(".msg-reply")).toContainText(auteur);
 });
 
+test("répondre en citant : le message cité n'a plus ses marques de mise en forme (#1130)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const saisie = page.getByRole("textbox", { name: /^Message dans / });
+  await saisie.fill("**Réunion** à _10 h_, `salle_b`");
+  await saisie.press("Enter");
+  const message = derniereLigne(page);
+  await expect(message).toContainText("Réunion à 10 h, salle_b");
+  await message.getByRole("button", { name: "Répondre en citant" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main").locator(".composer-context .ellipsis")).toHaveText("Réunion à 10 h, salle_b");
+  await expect(saisie).toBeFocused();
+  await page.keyboard.type("J’y serai.");
+  await page.keyboard.press("Enter");
+  await expect(derniereLigne(page).locator(".msg-reply-text")).toHaveText("Réunion à 10 h, salle_b");
+});
+
 test("répondre dans un fil, puis le retrouver dans « Mes fils »", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const message = derniereLigne(page);
