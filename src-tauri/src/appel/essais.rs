@@ -8,6 +8,7 @@ use crate::coque::{
     registre,
     regles::{Asked, Rules},
 };
+use crate::matrix::appel::essais as banc;
 
 /// Les actions que le pilote du SDK connaît (`FromWidgetRequest`, dans
 /// `matrix-sdk/src/widget/machine/from_widget.rs`). Il refuse les autres.
@@ -164,11 +165,11 @@ fn un_message_va_a_l_app_au_pilote_ou_nulle_part() {
     assert_eq!(heard("io.element.device_mute", json!({})), None);
     assert_eq!(heard("set_always_on_screen", json!({ "value": true })), None);
 
-    assert_eq!(route("w", &request("get_openid", json!({}))), Route::Driver { presence: None });
+    assert_eq!(route("w", &request("get_openid", json!({}))), Route::Driver(Written::Other));
     let mut reply = json!({ "api": "toWidget", "widgetId": "w", "requestId": HANGUP_REQUEST, "action": ecran::HANGUP, "response": {} });
     assert_eq!(route("w", &reply), Route::HungUp);
     reply["requestId"] = json!("pilote-1");
-    assert_eq!(route("w", &reply), Route::Driver { presence: None });
+    assert_eq!(route("w", &reply), Route::Driver(Written::Other));
 
     // Un autre widget, un message qui n'est pas de la page, un message incomplet.
     assert_eq!(route("autre", &request("io.element.join", json!({}))), Route::Dropped);
@@ -203,7 +204,7 @@ fn aucune_commande_du_moteur_ne_passe_par_le_canal_de_l_appel() {
         // Dans un message bien formé, c'est un texte de l'API des widgets : au mieux il
         // va au pilote, qui ne connaît pas ce nom.
         let action = route("w", &request(name, json!({})));
-        assert_eq!(action, Route::Driver { presence: None }, "{name}");
+        assert_eq!(action, Route::Driver(Written::Other), "{name}");
         assert!(!DRIVER_ACTIONS.contains(name), "{name} est aussi une action de widget");
     }
 }
@@ -229,16 +230,16 @@ fn les_messages_de_la_page_restent_dans_l_ordre() {
 #[test]
 fn la_page_ne_lance_jamais_un_appel() {
     let mut progress = Progress::default();
-    assert!(!progress.writes(seat("r1", true), false));
+    assert!(!progress.writes(&seat("r1", true), false));
     assert!(progress.seats.is_empty());
 
-    assert!(progress.writes(seat("r2", true), true));
-    assert!(progress.writes(seat("r3", true), false), "resté seul, il redit sa présence");
-    assert!(progress.writes(seat("r4", false), false));
+    assert!(progress.writes(&seat("r2", true), true));
+    assert!(progress.writes(&seat("r3", true), false), "resté seul, il redit sa présence");
+    assert!(progress.writes(&seat("r4", false), false));
     progress.answered("r4", true);
-    assert!(!progress.writes(seat("r5", true), false));
+    assert!(!progress.writes(&seat("r5", true), false));
     // Sous la nouvelle forme, sans clé d'état, la règle est la même.
-    assert!(!progress.writes(Presence { request: "r6".into(), key: None, enters: true }, false));
+    assert!(!progress.writes(&Presence { request: "r6".into(), key: None, enters: true }, false));
 }
 
 /// Ce qui compte comme une présence : l'écriture elle-même, pas un départ programmé.
@@ -260,6 +261,155 @@ fn ce_qui_est_une_presence_d_appel() {
     assert_eq!(presence(&request("send_to_device", json!({ "type": CALL_MEMBER, "content": { "a": 1 } }))), None);
 }
 
+// ------------------------------------------------------ ce que la page supprime
+
+/// Le chemin d'une demande de la page, de sa lecture à la décision.
+fn gate(progress: &mut Progress, message: &Value) -> Gate {
+    match route("w", message) {
+        Route::Driver(written) => progress.gate(written, true),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn redaction(target: &str) -> Value {
+    json!({ "type": "m.room.redaction", "content": { "redacts": target } })
+}
+
+/// La page ne supprime que ce qu'elle a envoyé pendant cet appel : sa main levée. Un
+/// message du salon, lui, reste.
+#[test]
+fn la_page_ne_supprime_que_ses_propres_envois() {
+    let mut progress = Progress::default();
+    progress.sent.insert("$main".into());
+    assert_eq!(gate(&mut progress, &request("send_event", redaction("$main"))), Gate::Send);
+    // Element Call nomme aussi le salon.
+    let mut named = redaction("$main");
+    named["room_id"] = json!("!salon:exemple.org");
+    assert_eq!(gate(&mut progress, &request("send_event", named)), Gate::Send);
+    for target in ["$message", "", "$main "] {
+        let refused = gate(&mut progress, &request("send_event", redaction(target)));
+        assert!(matches!(refused, Gate::Refuse(_)), "{target}");
+    }
+}
+
+/// Une suppression qui n'a pas la forme simple est refusée, même si elle vise la main
+/// levée : le pilote pourrait y lire autre chose, ou ne pas tenir compte du délai.
+#[test]
+fn une_suppression_d_une_autre_forme_est_refusee() {
+    let mut progress = Progress::default();
+    progress.sent.insert("$main".into());
+    let with = |name: &str, value: Value| {
+        let mut data = redaction("$main");
+        data[name] = value;
+        data
+    };
+    for data in [
+        with("redacts", json!("$main")),
+        with("redacts", json!("$message")),
+        with("delay", json!(8000)),
+        with("state_key", json!("")),
+        with("sticky_duration_ms", json!(1000)),
+        with("inconnu", json!(true)),
+        json!({ "type": "m.room.redaction", "redacts": "$main", "content": {} }),
+        json!({ "type": "m.room.redaction", "content": { "redacts": ["$main"] } }),
+        json!({ "type": "m.room.redaction", "content": "$main" }),
+        json!({ "type": "m.room.redaction" }),
+        // Le pilote lit aussi un tableau à la place de l'objet.
+        json!(["m.room.redaction", null, { "redacts": "$main" }, null]),
+        json!({ "content": { "redacts": "$main" } }),
+        json!(null),
+    ] {
+        let refused = gate(&mut progress, &request("send_event", data.clone()));
+        assert!(matches!(refused, Gate::Refuse(_)), "{data}");
+    }
+    // Un champ vide ne change rien pour le pilote.
+    assert_eq!(gate(&mut progress, &request("send_event", with("delay", Value::Null))), Gate::Send);
+}
+
+/// La même règle ferme « on ne lance pas » à un envoi en tableau.
+#[test]
+fn une_presence_en_tableau_ne_part_pas() {
+    let data = json!([CALL_MEMBER, "cle", { "application": "m.call" }, null]);
+    assert!(matches!(Progress::default().gate(written(&request("send_event", data)), false), Gate::Refuse(_)));
+}
+
+/// Un envoi de la page est retenu sur la réponse du pilote, et elle seule.
+#[test]
+fn seule_la_reponse_du_pilote_dit_ce_que_la_page_a_envoye() {
+    let answer = |action, data, response: Value| {
+        let mut message = request(action, data);
+        message["response"] = response;
+        sent(&message)
+    };
+    let id = || json!({ "event_id": "$main" });
+    let reaction = || json!({ "type": "m.reaction", "content": {} });
+    assert_eq!(answer("send_event", reaction(), id()).as_deref(), Some("$main"));
+    assert_eq!(answer("send_event", reaction(), refusal("non")), None);
+    assert_eq!(answer("send_event", reaction(), json!({ "delay_id": "d", "event_id": null })), None);
+    assert_eq!(answer("org.matrix.msc2876.read_events", reaction(), id()), None);
+    assert_eq!(answer("send_event", redaction("$autre"), id()), None);
+    assert_eq!(answer("send_event", json!({ "type": CALL_MEMBER, "state_key": "cle", "content": {} }), id()), None);
+}
+
+/// Avec le vrai pilote du SDK, qui a reçu le droit de supprimer. Lever puis baisser la
+/// main passe ; supprimer un message d'un autre, sous toutes les formes, ne part pas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn le_pilote_ne_recoit_que_la_suppression_de_la_main_levee() {
+    let (server, mut page) = banc::page_in_call(&[
+        "org.matrix.msc2762.send.event:m.reaction",
+        "org.matrix.msc2762.send.event:m.room.redaction",
+        "org.matrix.msc4157.send.delayed_event",
+    ])
+    .await;
+    let mut progress = Progress::default();
+
+    // Le chemin de `from_page` et de `from_driver`, sans fenêtre.
+    async fn ask(page: &mut banc::FakePage, progress: &mut Progress, data: Value) -> Result<Value, &'static str> {
+        let message = json!({
+            "api": "fromWidget", "widgetId": page.widget_id, "requestId": "r", "action": "send_event", "data": data,
+        });
+        let Route::Driver(written) = route(&page.widget_id, &message) else { panic!("{message}") };
+        match progress.gate(written, true) {
+            Gate::Send => {
+                let response = page.ask("send_event", data.clone()).await;
+                let mut answer = message;
+                answer["response"] = response.clone();
+                progress.sent.extend(sent(&answer));
+                Ok(response)
+            }
+            Gate::Refuse(why) => Err(why),
+            Gate::Launches => panic!("une suppression ne lance rien"),
+        }
+    }
+
+    // La main n'est pas encore levée.
+    assert!(ask(&mut page, &mut progress, redaction(banc::SENT)).await.is_err());
+    let hand = json!({ "type": "m.reaction", "content": { "m.relates_to": {
+        "rel_type": "m.annotation", "event_id": "$presence", "key": "🖐️",
+    } } });
+    assert_eq!(ask(&mut page, &mut progress, hand).await.unwrap()["event_id"], banc::SENT);
+
+    let mut later = redaction("$message");
+    later["delay"] = json!(8000);
+    for data in [redaction("$message"), later, json!(["m.room.redaction", null, { "redacts": "$message" }, null])] {
+        assert!(ask(&mut page, &mut progress, data.clone()).await.is_err(), "{data}");
+    }
+    let lowered = ask(&mut page, &mut progress, redaction(banc::SENT)).await.unwrap();
+    assert!(lowered.get("error").is_none(), "{lowered}");
+    let removed = banc::written(&server, "/redact/").await;
+    assert_eq!(removed.len(), 1, "{removed:?}");
+
+    // La contre-épreuve : sans notre règle, le pilote supprimerait, même « plus tard »
+    // et même en tableau.
+    let mut later = redaction("$message");
+    later["delay"] = json!(8000);
+    for data in [later, json!(["m.room.redaction", null, { "redacts": "$message" }, null])] {
+        let answer = page.ask("send_event", data.clone()).await;
+        assert!(answer.get("error").is_none(), "{data}\u{a0}: {answer}");
+    }
+    assert_eq!(banc::written(&server, "/redact/").await.len(), 3);
+}
+
 // ------------------------------------------------------ fermer, c'est raccrocher
 
 /// La page a répondu à « raccrocher » : l'onglet attend que le serveur ait accepté le
@@ -268,10 +418,10 @@ fn ce_qui_est_une_presence_d_appel() {
 fn raccrocher_attend_le_depart_du_salon() {
     let mut progress = Progress::default();
     progress.hear(Fact::Joined);
-    progress.writes(seat("r1", true), true);
+    progress.writes(&seat("r1", true), true);
     // La page peut répondre avant d'être partie.
     assert_eq!(progress.hear(Fact::HungUp), Next::Nothing);
-    progress.writes(seat("r2", false), true);
+    progress.writes(&seat("r2", false), true);
     assert_eq!(progress.answered("r1", true), Next::Nothing, "une entrée acceptée n'est pas un départ");
     assert_eq!(progress.answered("r2", true), Next::Close);
     assert!(progress.seats.is_empty());
@@ -282,8 +432,8 @@ fn raccrocher_attend_le_depart_du_salon() {
 #[test]
 fn un_depart_refuse_reste_a_faire() {
     let mut progress = Progress::default();
-    progress.writes(seat("r1", true), true);
-    progress.writes(seat("r2", false), true);
+    progress.writes(&seat("r1", true), true);
+    progress.writes(&seat("r2", false), true);
     progress.hear(Fact::HungUp);
     assert_eq!(progress.answered("r2", false), Next::Nothing);
     assert_eq!(progress.seats.iter().collect::<Vec<_>>(), ["cle"]);

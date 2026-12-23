@@ -17,7 +17,7 @@
 pub mod droits;
 pub mod element_call;
 #[cfg(test)]
-mod essais;
+pub(crate) mod essais;
 
 use std::{collections::BTreeMap, time::Duration};
 

@@ -155,7 +155,7 @@ enum Next {
 }
 
 /// Une présence d'appel que la page écrit dans le salon.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Presence {
     request: String,
     /// Sa clé d'état ; aucune pour la nouvelle forme, qui n'est pas un état.
@@ -178,6 +178,19 @@ struct Progress {
     seats: BTreeSet<String>,
     /// Les retraits partis, par numéro de demande : la clé qu'ils libèrent.
     leaving: BTreeMap<String, String>,
+    /// Les événements que la page a envoyés pendant cet appel, selon le serveur.
+    /// Elle ne peut supprimer que ceux-là.
+    sent: BTreeSet<String>,
+}
+
+/// Ce que devient une demande de la page au pilote.
+#[derive(Debug, PartialEq, Eq)]
+enum Gate {
+    Send,
+    /// Elle ne part pas, et la page reçoit cette erreur.
+    Refuse(&'static str),
+    /// Elle lancerait un appel : elle ne part pas, et l'onglet se ferme.
+    Launches,
 }
 
 impl Progress {
@@ -201,10 +214,23 @@ impl Progress {
         if self.hung_up && self.seats.is_empty() { Next::Close } else { Next::Nothing }
     }
 
+    /// Une demande de la page, avant le pilote. `in_progress` : un appel est en cours
+    /// dans le salon à cet instant.
+    fn gate(&mut self, written: Written, in_progress: bool) -> Gate {
+        match written {
+            Written::Other => Gate::Send,
+            Written::Presence(presence) if self.writes(&presence, in_progress) => Gate::Send,
+            Written::Presence(_) => Gate::Launches,
+            Written::Redaction(Some(id)) if self.sent.contains(&id) => Gate::Send,
+            Written::Redaction(_) => Gate::Refuse("Alpaga ne laisse supprimer que ce que cette page a envoyé."),
+            Written::Unreadable => Gate::Refuse("Alpaga ne sait pas lire cet envoi."),
+        }
+    }
+
     /// La page écrit une présence. Faux : elle ne part pas, car elle lancerait un
     /// appel. `in_progress` : un appel est en cours dans le salon à cet instant.
-    fn writes(&mut self, presence: Presence, in_progress: bool) -> bool {
-        let Presence { request, key, enters } = presence;
+    fn writes(&mut self, presence: &Presence, in_progress: bool) -> bool {
+        let Presence { request, key, enters } = presence.clone();
         if !enters {
             if let Some(key) = key {
                 self.leaving.insert(request, key);
@@ -298,8 +324,22 @@ enum Route {
     HungUp,
     /// Une demande à l'app, parmi celles que l'écran connaît, et sa réponse.
     App { fact: Option<Fact>, response: Value },
-    /// Pour le pilote du SDK, qui ne connaît que l'API des widgets.
-    Driver { presence: Option<Presence> },
+    /// Pour le pilote du SDK, qui ne connaît que l'API des widgets, après
+    /// [`Progress::gate`].
+    Driver(Written),
+}
+
+/// Ce qu'une demande au pilote écrirait dans le salon.
+#[derive(Debug, PartialEq, Eq)]
+enum Written {
+    /// Rien, ou un événement que les droits du pilote suffisent à juger.
+    Other,
+    Presence(Presence),
+    /// Une suppression, et l'événement visé. Aucun : d'une forme qu'on ne connaît pas.
+    Redaction(Option<String>),
+    /// Un envoi qui n'est pas de la forme prévue. Le pilote en lit d'autres, comme un
+    /// tableau à la place d'un objet : elles éviteraient nos règles.
+    Unreadable,
 }
 
 fn route(widget_id: &str, message: &Value) -> Route {
@@ -308,15 +348,50 @@ fn route(widget_id: &str, message: &Value) -> Route {
     }
     match (message["api"].as_str(), message.get("response").is_some()) {
         (Some("toWidget"), true) if message["requestId"] == HANGUP_REQUEST => Route::HungUp,
-        (Some("toWidget"), true) => Route::Driver { presence: None },
+        (Some("toWidget"), true) => Route::Driver(Written::Other),
         (Some("fromWidget"), false) => {
             match ecran::app_action(message["action"].as_str().unwrap_or_default(), &message["data"]) {
                 Some((fact, response)) => Route::App { fact, response },
-                None => Route::Driver { presence: presence(message) },
+                None => Route::Driver(written(message)),
             }
         }
         _ => Route::Dropped,
     }
+}
+
+fn written(message: &Value) -> Written {
+    if message["action"] != SEND_EVENT {
+        return Written::Other;
+    }
+    match message["data"]["type"].as_str() {
+        None => Written::Unreadable,
+        Some(REDACTION) => Written::Redaction(redacted(&message["data"])),
+        Some(_) => presence(message).map_or(Written::Other, Written::Presence),
+    }
+}
+
+const SEND_EVENT: &str = "send_event";
+const REDACTION: &str = "m.room.redaction";
+
+/// L'événement visé par une suppression. Le pilote ne le lit que dans le contenu, et
+/// ne tient alors compte ni d'un délai, ni d'une clé d'état : une suppression
+/// « différée » partirait tout de suite. Tout ce qui n'est pas la forme simple est
+/// donc refusé. Il ignore `room_id` : il n'écrit que dans le salon de l'appel.
+fn redacted(data: &Value) -> Option<String> {
+    let known =
+        |(name, value): (&String, &Value)| matches!(name.as_str(), "type" | "content" | "room_id") || value.is_null();
+    data.as_object()?.iter().all(known).then(|| data["content"]["redacts"].as_str().map(str::to_owned))?
+}
+
+/// L'événement que le pilote vient d'envoyer pour la page. Ni un état du salon, ni
+/// une suppression : la page n'a pas à revenir dessus.
+fn sent(answer: &Value) -> Option<String> {
+    let data = &answer["data"];
+    let counts = answer["api"] == "fromWidget"
+        && answer["action"] == SEND_EVENT
+        && data["state_key"].is_null()
+        && data["type"] != REDACTION;
+    counts.then(|| answer["response"]["event_id"].as_str().map(str::to_owned))?
 }
 
 /// La présence que ce message écrit, s'il en écrit une. Un départ programmé
@@ -324,7 +399,7 @@ fn route(widget_id: &str, message: &Value) -> Route {
 fn presence(message: &Value) -> Option<Presence> {
     const FORMS: &[&str] = &[CALL_MEMBER, "org.matrix.msc4143.rtc.member", "m.rtc.member"];
     let data = &message["data"];
-    let written = message["action"] == "send_event" && data["type"].as_str().is_some_and(|form| FORMS.contains(&form));
+    let written = message["action"] == SEND_EVENT && data["type"].as_str().is_some_and(|form| FORMS.contains(&form));
     let enters = data["content"].as_object().is_some_and(|content| !content.is_empty());
     (written && (enters || data.get("delay").is_none_or(Value::is_null))).then(|| Presence {
         request: message["requestId"].as_str().unwrap_or_default().to_owned(),
@@ -529,14 +604,17 @@ fn from_driver(app: &AppHandle, widget_id: &str, raw: &str) -> bool {
         note_failure(&message);
         let accepted = response.get("error").is_none();
         let request = message["requestId"].as_str().unwrap_or_default();
-        update(app, widget_id, |call| call.progress.answered(request, accepted));
+        update(app, widget_id, |call| {
+            call.progress.sent.extend(sent(&message));
+            call.progress.answered(request, accepted)
+        });
     }
     post(app, raw)
 }
 
 /// Un message de la page : pour l'app, ou pour le pilote.
-fn from_page(app: &AppHandle, widget_id: &str, raw: String) {
-    let Ok(mut message) = serde_json::from_str::<Value>(&raw) else { return };
+fn from_page(app: &AppHandle, widget_id: &str, raw: &str) {
+    let Ok(mut message) = serde_json::from_str::<Value>(raw) else { return };
     match route(widget_id, &message) {
         Route::Dropped => {}
         Route::HungUp => update(app, widget_id, |call| call.progress.hear(Fact::HungUp)),
@@ -547,24 +625,36 @@ fn from_page(app: &AppHandle, widget_id: &str, raw: String) {
                 update(app, widget_id, |call| call.progress.hear(fact));
             }
         }
-        Route::Driver { presence } => {
-            let mut launches = false;
+        Route::Driver(written) => {
+            let mut gate = Gate::Send;
             update(app, widget_id, |call| {
-                launches = presence.is_some_and(|presence| {
-                    let in_progress = call.room.has_active_room_call();
-                    !call.progress.writes(presence, in_progress)
-                });
-                if !launches {
-                    call.handle.send(raw);
+                gate = call.progress.gate(written, call.room.has_active_room_call());
+                if gate == Gate::Send {
+                    // Ce qu'on a lu, réécrit : le pilote ne peut pas y lire autre chose.
+                    call.handle.send(message.to_string());
                 }
                 Next::Nothing
             });
-            if launches {
-                tracing::warn!("appel : l'appel est fini, la page n'en lance pas un autre");
-                coque::request_close(app, CALL_TAB.key, coque::Close::Page, "appel fini avant d'y entrer");
+            match gate {
+                Gate::Send => {}
+                // Sans réponse, la page resterait en attente.
+                Gate::Refuse(why) => {
+                    message["response"] = refusal(why);
+                    note_failure(&message);
+                    post(app, &message.to_string());
+                }
+                Gate::Launches => {
+                    tracing::warn!("appel : l'appel est fini, la page n'en lance pas un autre");
+                    coque::request_close(app, CALL_TAB.key, coque::Close::Page, "appel fini avant d'y entrer");
+                }
             }
         }
     }
+}
+
+/// Une réponse d'erreur, de la même forme que celles du pilote.
+fn refusal(why: &str) -> Value {
+    json!({ "error": { "message": why } })
 }
 
 /// Fin de l'appel : la vue est détruite, donc le micro et la caméra relâchés, puis
@@ -621,7 +711,7 @@ impl Behaviour for CallTab {
                     Next::Nothing
                 });
                 for message in ready {
-                    from_page(app, &widget_id, message);
+                    from_page(app, &widget_id, &message);
                 }
             }
             REFUSAL => {

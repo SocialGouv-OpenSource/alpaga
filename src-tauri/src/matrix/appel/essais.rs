@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::matrix::{
     rooms_tests::{joined, open_session, state as event, sync},
-    session_tests::{mock_server, user_id as own_id},
+    session_tests::{Bench, mock_server, user_id as own_id},
 };
 
 const PAGE: &str = "alpaga-appel://localhost/index.html";
@@ -317,12 +317,14 @@ fn la_demande_ne_porte_que_le_necessaire() {
 // Le vrai pilote du SDK, avec nos droits. L'essai joue la page.
 
 /// Une page qui parle au pilote comme Element Call.
-struct FakePage {
+pub(crate) struct FakePage {
     handle: WidgetDriverHandle,
-    widget_id: String,
+    pub(crate) widget_id: String,
     asked: u32,
     /// Tout ce que la page a reçu.
     received: String,
+    /// La session dont elle dépend, gardée le temps de l'essai.
+    _bench: Option<Bench>,
 }
 
 impl FakePage {
@@ -346,7 +348,7 @@ impl FakePage {
     }
 
     /// Demande quelque chose au pilote, et rend sa réponse.
-    async fn ask(&mut self, action: &str, data: Value) -> Value {
+    pub(crate) async fn ask(&mut self, action: &str, data: Value) -> Value {
         self.asked += 1;
         let id = format!("page-{}", self.asked);
         let asked = json!({
@@ -360,6 +362,44 @@ impl FakePage {
             }
         }
     }
+}
+
+/// L'événement que le faux serveur dit avoir reçu.
+pub(crate) const SENT: &str = "$ecrit";
+
+/// Un appel en cours, et une page reliée au pilote avec ces droits demandés. Le
+/// serveur accepte tout ce qui part.
+pub(crate) async fn page_in_call(wanted: &[&str]) -> (MatrixMockServer, FakePage) {
+    let server = mock_server().await;
+    server.mock_room_state_encryption().plain().mount().await;
+    let bench = open_session(&server).await;
+    sync(&bench, &server, room(vec![presence(OTHER, "AUTRE", "https://jetons.exemple.fr")])).await;
+    Mock::given(method("PUT"))
+        .and(path_regex("^/_matrix/client/v3/rooms/.+/(send|state|redact)/.+$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "event_id": SENT })))
+        .mount(server.server())
+        .await;
+    let prepared = bench.service.element_call(ROOM, PAGE, "essai", false).await.unwrap();
+    tokio::spawn(prepared.driver.run(prepared.room, prepared.permissions));
+    let mut page = FakePage {
+        handle: prepared.handle,
+        widget_id: prepared.widget_id,
+        asked: 0,
+        received: String::new(),
+        _bench: None,
+    };
+    page.ask("content_loaded", json!({})).await;
+    page.reply("capabilities", json!({ "capabilities": wanted })).await;
+    page.reply("notify_capabilities", json!({})).await;
+    page._bench = Some(bench);
+    (server, page)
+}
+
+/// Les écritures reçues par le serveur dont l'adresse contient ce morceau.
+pub(crate) async fn written(server: &MatrixMockServer, part: &str) -> Vec<String> {
+    let requests = server.server().received_requests().await.unwrap();
+    let paths = requests.iter().filter(|request| request.method.as_str() == "PUT").map(|request| request.url.path());
+    paths.filter(|path| path.contains(part)).map(str::to_owned).collect()
 }
 
 /// Ce qui est écrit dans le salon par cette page : rien que la présence d'appel du
@@ -386,8 +426,13 @@ async fn la_page_n_ecrit_que_la_presence_du_compte() {
         assert!(url.contains(setting), "{setting}\u{a0}: {url}");
     }
     let driver = tokio::spawn(prepared.driver.run(prepared.room, prepared.permissions));
-    let mut page =
-        FakePage { handle: prepared.handle, widget_id: prepared.widget_id, asked: 0, received: String::new() };
+    let mut page = FakePage {
+        handle: prepared.handle,
+        widget_id: prepared.widget_id,
+        asked: 0,
+        received: String::new(),
+        _bench: None,
+    };
 
     let me = own_id();
     let own = format!("_{me}_MOI_m.call");
@@ -422,15 +467,7 @@ async fn la_page_n_ecrit_que_la_presence_du_compte() {
     // Aucune commande de l'app ne passe par là.
     assert!(page.ask("send_message", json!({ "roomId": ROOM })).await.get("error").is_some());
 
-    let written: Vec<String> = server
-        .server()
-        .received_requests()
-        .await
-        .unwrap()
-        .iter()
-        .filter(|request| request.method.as_str() == "PUT" && request.url.path().contains("/rooms/"))
-        .map(|request| request.url.path().to_owned())
-        .collect();
+    let written = written(&server, "/rooms/").await;
     assert_eq!(written.len(), 1, "{written:?}");
     assert!(written[0].contains(CALL_MEMBER), "{written:?}");
 

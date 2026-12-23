@@ -101,7 +101,7 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 
 1. `appel::join` vérifie le réglage, puis que l'écran d'appel est dans l'app. `matrix/appel.rs` vérifie qu'un appel est en cours, lit le service de jetons annoncé par le serveur, puis l'adresse du serveur vidéo.
 2. La coque ouvre l'onglet avec ces adresses pour seul réseau. Avant les scripts de la page, elle pose `appel/captures.js` (pas de partage d'écran) et `appel/pont.js`.
-3. La page parle l'« API des widgets » de Matrix. Le pont passe ses messages au moteur, qui les donne au pilote du SDK (`WidgetDriver`, option `experimental-widgets`, sur le bureau seulement). `matrix/appel/droits.rs` dit ce qu'elle peut lire et envoyer.
+3. La page parle l'« API des widgets » de Matrix. Le pont passe ses messages au moteur, qui les donne au pilote du SDK (`WidgetDriver`, option `experimental-widgets`, sur le bureau seulement). `matrix/appel/droits.rs` dit ce qu'elle peut lire et envoyer. Avant le pilote, `appel.rs` arrête ce que ces droits ne savent pas dire : une présence qui lancerait un appel, et la suppression d'un message que la page n'a pas envoyé.
 4. Le moteur suit les présences du compte dans l'appel. À la fin, il retire celles dont le serveur n'a pas confirmé le retrait.
 
 Deux fichiers nomment Element Call : `appel/element_call.rs` (ses fichiers, ses demandes à l'app) et `matrix/appel/element_call.rs` (son adresse, ses réglages). Le reste sert à tout écran d'appel qui parle l'API des widgets.
