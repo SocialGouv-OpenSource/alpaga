@@ -25,7 +25,7 @@ async function permis(page: Page, politique?: string) {
     const rendu = [lire(window)];
     for (const quoi of [{}, { srcdoc: "<p>a" }, { src: "https://ailleurs.invalid/" }, { allow: "display-capture *" }]) {
       const rang = window.length;
-      const cadre = document.body.appendChild(Object.assign(document.createElement("iframe"), quoi));
+      const cadre: HTMLIFrameElement = document.body.appendChild(Object.assign(document.createElement("iframe"), quoi));
       rendu.push(lire(window[rang]));
       await new Promise((suite) => setTimeout(suite, 200));
       // Une fois l'adresse bloquée, le cadre peut être d'une autre origine : la page n'y touche plus.
