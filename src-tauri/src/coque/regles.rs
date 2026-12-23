@@ -121,12 +121,19 @@ impl Rules {
         }
     }
 
-    /// Le script qui ne laisse à la page que le type de capture déclaré, micro ou caméra.
-    /// Rien si elle a droit aux deux. La barrière reste `permission`.
+    /// La page a-t-elle droit au micro ou à la caméra ? Sinon, sur Mac, rien de ce qui les
+    /// demande n'existe pour elle (`vue/webkit.rs`). L'écran, lui, n'est jamais accordé.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn media_devices(&self) -> bool {
+        self.permission(Asked::Microphone) || self.permission(Asked::Camera)
+    }
+
+    /// Le script qui ne laisse à la page que le type de capture déclaré, si elle n'en a qu'un.
+    /// La barrière reste `permission`.
     #[cfg(any(target_os = "macos", test))]
     pub fn capture_script(&self) -> Option<String> {
         let (microphone, camera) = (self.permission(Asked::Microphone), self.permission(Asked::Camera));
-        (!microphone || !camera).then(|| {
+        (microphone != camera).then(|| {
             include_str!("micro.js")
                 .replace("__MICRO__", &microphone.to_string())
                 .replace("__CAMERA__", &camera.to_string())
@@ -308,21 +315,24 @@ mod tests {
         assert!(features.starts_with("microphone=(), camera=(), ") && !features.contains("self"));
     }
 
-    /// La page ne peut demander que ce que sa déclaration accorde : le script le sait par
-    /// ses deux derniers mots. Ce qu'il en fait : `src/coque/micro.test.ts`.
+    /// La page ne peut demander que ce que sa déclaration accorde. Rien : WebKit lui retire tout.
+    /// Un seul des deux : le script le sait par ses deux derniers mots, et ce qu'il en fait est
+    /// dans `src/coque/micro.test.ts`.
     #[test]
-    fn le_script_des_captures_suit_la_declaration() {
-        for (permissions, end) in [
-            (&[] as &[Permission], Some("})(false, false);")),
-            (&[Permission::Microphone], Some("})(true, false);")),
-            (&[Permission::Camera], Some("})(false, true);")),
-            (&[Permission::Microphone, Permission::Camera], None),
+    fn les_captures_suivent_la_declaration() {
+        for (permissions, devices, end) in [
+            (&[] as &[Permission], false, None),
+            (&[Permission::Microphone], true, Some("})(true, false);")),
+            (&[Permission::Camera], true, Some("})(false, true);")),
+            (&[Permission::Microphone, Permission::Camera], true, None),
         ] {
             let mut integration = FICHE;
             integration.permissions = permissions;
             integration.own_code = true;
             let integration: &'static Integration = Box::leak(Box::new(integration));
-            let script = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap().capture_script();
+            let rules = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap();
+            assert_eq!(rules.media_devices(), devices, "{permissions:?}");
+            let script = rules.capture_script();
             assert_eq!(script.is_some(), end.is_some(), "{permissions:?}");
             assert!(end.is_none_or(|end| script.unwrap().trim_end().ends_with(end)), "{permissions:?}");
         }

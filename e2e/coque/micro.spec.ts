@@ -1,6 +1,9 @@
-// Ce que `src-tauri/src/coque/micro.js` retire à la page d'un onglet sans droit au micro, et
-// le passage qui lui reste, dans un vrai WebKit : le moteur de l'app sur le Mac. L'essai
-// regarde seulement si `getUserMedia` existe ; il ne l'appelle jamais.
+// Ce que `src-tauri/src/coque/micro.js` ferme à la page d'un onglet qui a droit au micro, pas
+// à la caméra, et le passage qui lui reste, dans un vrai WebKit : le moteur de l'app sur le Mac.
+// L'essai regarde seulement si `getUserMedia` est encore celui du moteur ; il ne l'appelle jamais.
+//
+// Une page sans droit à rien n'a pas ce script : l'app coupe tout dans WebKit, par un réglage que
+// ce navigateur n'offre pas (`src-tauri/examples/captures_onglet.rs`).
 //
 // La limite est écrite dans le contrat (`src-tauri/src/coque/declaration.rs`, `Permission`).
 // Si elle se ferme ou s'élargit, cet essai échoue : le contrat est alors à relire.
@@ -8,8 +11,8 @@
 import { type Page } from "@playwright/test";
 import { expect, test } from "./outils";
 
-/** Les deux noms sont ceux que le moteur remplace dans le script : ni micro, ni caméra. */
-const SCRIPT = `<script>var __MICRO__ = false, __CAMERA__ = false;</script><script src="/micro.js"></script>`;
+/** Les deux noms sont ceux que le moteur remplace dans le script : le micro, pas la caméra. */
+const SCRIPT = `<script>var __MICRO__ = true, __CAMERA__ = false;</script><script src="/micro.js"></script>`;
 
 /** Les cadres qu'une page peut se fabriquer. Sa politique de contenu bloque l'adresse du dernier. */
 const CADRES = {
@@ -40,8 +43,8 @@ async function poser(page: Page, script: string) {
   await page.goto("/page.html");
 }
 
-/** La page a-t-elle de quoi demander le micro ? */
-const dansLaPage = (page: Page) => page.evaluate(() => "getUserMedia" in MediaDevices.prototype);
+/** La page a-t-elle encore la fonction du moteur, qui demande tout ? */
+const dansLaPage = (page: Page) => page.evaluate(() => /native code/.test(String(MediaDevices.prototype.getUserMedia)));
 
 /** Et par un cadre neuf : aussitôt après l'avoir posé, puis une fois son chargement fini. */
 const parUnCadre = (page: Page, cadre: { src?: string; srcdoc?: string }, chemin: Chemin) =>
@@ -56,7 +59,7 @@ const parUnCadre = (page: Page, cadre: { src?: string; srcdoc?: string }, chemin
             : chemin === "contentDocument"
               ? element.contentDocument!.defaultView
               : window[0];
-        return "getUserMedia" in (vue as Window & typeof globalThis).MediaDevices.prototype;
+        return /native code/.test(String((vue as Window & typeof globalThis).MediaDevices.prototype.getUserMedia));
       };
       document.body.append(element);
       const aussitot = present();
@@ -66,7 +69,7 @@ const parUnCadre = (page: Page, cadre: { src?: string; srcdoc?: string }, chemin
     [cadre, chemin] as const,
   );
 
-test.describe("onglet sans droit au micro", () => {
+test.describe("onglet avec le micro, sans la caméra", () => {
   test.skip(({ browserName }) => browserName !== "webkit", "ce script n'est posé que sur Mac, dans WebKit");
 
   // Sans ce témoin, les essais d'après passeraient à vide dans un moteur sans micro.
@@ -81,7 +84,7 @@ test.describe("onglet sans droit au micro", () => {
     }
   });
 
-  test("la page n'a pas de quoi demander le micro", async ({ page }) => {
+  test("la page n'a plus la fonction du moteur", async ({ page }) => {
     await poser(page, SCRIPT);
     expect(await dansLaPage(page)).toBe(false);
   });
