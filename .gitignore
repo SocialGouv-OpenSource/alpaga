@@ -51,3 +51,6 @@ dist-ssr
 # Essais dans les navigateurs (Playwright)
 /test-results/
 /playwright-report/
+
+# Les appels, à l'essai : Element Call embarqué (AGPL), téléchargé par outils/essai-appel.sh, jamais commité
+src-tauri/essai/element-call/

@@ -20,6 +20,7 @@ mod capture;
 // une part de son code n'y sert pas.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 mod coque;
+mod essai;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
@@ -900,6 +901,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .setup(move |app| {
+            // Avant tout accès au trousseau : la version d'essai et l'app ne se mélangent pas.
+            essai::check(&app.config().identifier)?;
             // Bureau : la sortie standard, et un fichier dans le dossier des
             // journaux de l'app, connu seulement ici (#345, `logs.rs`).
             // Essai de démarrage (#816, #817) : rien dans les dossiers de l'app, ni journal

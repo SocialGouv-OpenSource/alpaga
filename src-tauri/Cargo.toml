@@ -7,6 +7,13 @@ edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+# La version d'essai des appels : son propre identifiant, son trousseau, son lien de
+# retour de connexion, et aucune mise à jour (voir `essai.rs`). Toujours avec
+# `--config src-tauri/tauri.essai-appel.conf.json` : l'app refuse de démarrer
+# si l'un va sans l'autre.
+[features]
+essai-appel = []
+
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.

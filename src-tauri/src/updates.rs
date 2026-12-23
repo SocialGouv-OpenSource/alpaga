@@ -147,7 +147,10 @@ mod desktop {
     pub struct Pending(Mutex<Option<Update>>);
 
     pub fn mode() -> Mode {
-        mode_of(cfg!(debug_assertions), cfg!(target_os = "linux"), std::env::var_os("APPIMAGE").is_some())
+        // La version d'essai des appels non plus ne cherche rien : elle se remplacerait par
+        // une version publiée.
+        let dev = cfg!(debug_assertions) || cfg!(feature = "essai-appel");
+        mode_of(dev, cfg!(target_os = "linux"), std::env::var_os("APPIMAGE").is_some())
     }
 
     /// Faux dans une compilation de développement, et sous Linux hors d'une

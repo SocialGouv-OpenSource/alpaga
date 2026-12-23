@@ -4,6 +4,8 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(sans_tauri)");
     println!("cargo::rustc-check-cfg=cfg(desktop)");
     println!("cargo::rustc-check-cfg=cfg(mobile)");
+    // La version d'essai des appels est une feature de l'app, jamais de la TUI.
+    println!("cargo::rustc-check-cfg=cfg(feature, values(\"essai-appel\"))");
     println!("cargo::rustc-cfg=sans_tauri");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if matches!(os.as_str(), "ios" | "android") {
