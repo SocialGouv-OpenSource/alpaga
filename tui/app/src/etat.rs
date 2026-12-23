@@ -360,11 +360,13 @@ struct ParcoursRecu {
     canaux: Option<Vec<CanalDEquipe>>,
 }
 
-/// L'invitation affichée : le canal, et son nom (#936).
+/// L'invitation affichée : le canal (#936), ou l'équipe (#1080).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Invitation {
     pub room_id: String,
     pub nom: String,
+    /// Une équipe : qui invite, si on le sait, et son sujet.
+    pub equipe: Option<(Option<String>, String)>,
 }
 
 /// Le canal qu'on vient de demander à rejoindre : il s'ouvre une fois entré,
@@ -796,7 +798,8 @@ impl Appli {
         }
         if nom == "rooms" {
             match serde_json::from_str::<Salons>(json) {
-                Ok(salons) => {
+                Ok(mut salons) => {
+                    salons.ranger_les_equipes();
                     self.salons = salons;
                     self.recaler();
                 }
@@ -1607,6 +1610,16 @@ impl Appli {
     /// passé à autre chose entre-temps.
     fn ouvrir_l_attendu(&mut self) -> Option<Action> {
         let room_id = self.attendu.as_ref().filter(|a| a.entre)?.room_id.clone();
+        // Une équipe (#1080) : la liste y passe, et dit comment voir ses canaux.
+        if let Some(equipe) = self.salons.teams.iter().find(|e| e.id == room_id).cloned() {
+            self.attendu = None;
+            if self.zone == Zone::Liste {
+                self.equipe = Some(equipe.id);
+                self.recaler();
+                self.info = Some(format!("Vous êtes dans l’équipe {} : « p » montre ses canaux.", equipe.name));
+            }
+            return None;
+        }
         self.salons.channels.iter().find(|c| c.id == room_id && !c.invited)?;
         self.attendu = None;
         self.parcours = None;
@@ -1725,7 +1738,8 @@ impl Appli {
         let room_id = self.canal.clone()?;
         // Une invitation ne s'ouvre pas : elle se prend ou se refuse (#936).
         if let Some(canal) = self.salons.channels.iter().find(|c| c.id == room_id && c.invited) {
-            self.invitation = Some(Invitation { room_id, nom: canal.name.clone() });
+            let equipe = canal.est_une_equipe().then(|| (canal.inviter.clone(), canal.topic.clone()));
+            self.invitation = Some(Invitation { room_id, nom: canal.name.clone(), equipe });
             return None;
         }
         let mut fermer = Vec::new();
@@ -3440,7 +3454,8 @@ mod tests {
         appli.recevoir("rooms", &rooms(true));
         let ouvrir_l_invitation = |appli: &mut Appli| {
             assert_eq!(appli.touche(touche(KeyCode::Enter)), None);
-            assert_eq!(appli.invitation, Some(Invitation { room_id: "!i".into(), nom: "Projet".into() }));
+            let invitation = Invitation { room_id: "!i".into(), nom: "Projet".into(), equipe: None };
+            assert_eq!(appli.invitation, Some(invitation));
         };
         ouvrir_l_invitation(&mut appli);
         assert_eq!(appli.touche(touche(KeyCode::Char('r'))), Some(Action::Refuser("!i".into())));
@@ -3463,6 +3478,34 @@ mod tests {
         appli.recevoir(REJOINT, "!i");
         assert_eq!(appli.recevoir("rooms", &rooms(false)), None);
         assert!(appli.recherche.is_some());
+    }
+
+    /// Une invitation à une équipe (#1080) : même geste, puis la liste passe à
+    /// l'équipe rejointe.
+    #[test]
+    fn invitation_a_une_equipe_prise() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let invite = r#"{"teams": [{"id": "!e", "name": "Équipe"}], "teamInvites": [{"id": "!n", "name": "Atelier",
+            "topic": "Le sujet", "inviter": "Camille"}]}"#;
+        appli.recevoir("rooms", invite);
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), None);
+        let equipe = Some((Some("Camille".to_owned()), "Le sujet".to_owned()));
+        assert_eq!(appli.invitation.as_ref().unwrap().equipe, equipe);
+        assert_eq!(appli.touche(touche(KeyCode::Char('r'))), Some(Action::Refuser("!n".into())));
+        appli.touche(touche(KeyCode::Enter));
+        let prendre = Action::Rejoindre { room_id: "!n".into(), via: vec![] };
+        assert_eq!(appli.touche(touche(KeyCode::Char('o'))), Some(prendre));
+        assert_eq!(appli.recevoir(REJOINT, "!n"), None);
+        assert_eq!(appli.equipe.as_deref(), Some("!e"), "pas encore dans la liste");
+        appli.recevoir("rooms", r#"{"teams": [{"id": "!e", "name": "Équipe"}, {"id": "!n", "name": "Atelier"}]}"#);
+        assert_eq!((appli.equipe.as_deref(), appli.zone), (Some("!n"), Zone::Liste));
+        assert!(appli.info.as_ref().unwrap().contains("Atelier"));
     }
 
     /// Marquer et ranger le canal choisi (#942) : chaque touche fait, puis défait.

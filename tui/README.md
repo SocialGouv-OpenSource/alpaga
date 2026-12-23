@@ -44,7 +44,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Touche | Effet |
 |---|---|
 | ↑ ↓ | choisir un canal |
-| Entrée | l'ouvrir ; sur une invitation, la prendre ou la refuser |
+| Entrée | l'ouvrir ; sur une invitation à un canal ou à une équipe, la prendre ou la refuser |
 | Tab | équipe suivante |
 | `/` | rechercher dans les messages |
 | `p` | parcourir les canaux de l'équipe, en rejoindre un |

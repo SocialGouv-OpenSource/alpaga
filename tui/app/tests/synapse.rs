@@ -488,13 +488,24 @@ async fn reel_rejoindre_un_canal_de_l_equipe() {
     let equipe = bob.create_room(demande).await.expect("équipe de bob");
     let (equipe, ouvert) = (equipe.room_id().to_string(), enfants[0].room_id().to_string());
 
-    // Alpaga ne montre pas l'invitation à une équipe, ni ici ni sur le bureau :
-    // alice y entre comme depuis un autre client.
-    tui.service.join(equipe.clone(), Vec::new()).await.expect("alice entre dans l'équipe");
-    tui.attendre("équipe dans la liste", |a| a.salons.teams.iter().any(|e| e.id == equipe)).await;
+    // Refuser une première équipe (#1080), prendre la seconde : la liste y passe.
+    let mut autre = NouveauSalon::new();
+    autre.name = Some(nom("Refusée"));
+    autre.invite = vec![identifiant(&tui).as_str().try_into().unwrap()];
+    autre.creation_content = Some(Raw::new(&json!({"type": "m.space"})).unwrap().cast_unchecked());
+    let refusee = bob.create_room(autre).await.expect("autre équipe de bob").room_id().to_string();
+    for (id, reponse) in [(&refusee, 'r'), (&equipe, 'o')] {
+        tui.attendre("invitation à une équipe", |a| canal(a, id).is_some_and(|c| c.invited && c.est_une_equipe()))
+            .await;
+        tui.appli.canal = Some(id.clone());
+        tui.touche(KeyCode::Enter);
+        assert!(tui.appli.invitation.as_ref().is_some_and(|i| i.equipe.is_some()), "Entrée propose l'invitation");
+        tui.touche(KeyCode::Char(reponse));
+        tui.attendre("invitation traitée", |a| canal(a, id).is_none()).await;
+    }
+    tui.attendre("équipe affichée", |a| a.equipe.as_deref() == Some(equipe.as_str())).await;
+    assert!(tui.appli.salons.teams.iter().all(|e| e.id != refusee));
 
-    tui.appli.zone = Zone::Liste;
-    tui.appli.equipe = Some(equipe.clone());
     tui.touche(KeyCode::Char('p'));
     // Le serveur ne montre pas à alice le canal sur invitation : elle ne peut pas y entrer.
     let montres = |a: &Appli| -> Vec<String> {

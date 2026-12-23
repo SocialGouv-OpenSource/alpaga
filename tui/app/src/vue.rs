@@ -123,7 +123,17 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
     } else if appli.aide {
         fenetre_aide(frame);
     } else if let Some(invitation) = &appli.invitation {
-        let lignes = vec![Line::from(invitation.nom.clone().bold()), Line::from("On vous invite dans ce canal.")];
+        let mut lignes = vec![Line::from(invitation.nom.clone().bold())];
+        match &invitation.equipe {
+            None => lignes.push(Line::from("On vous invite dans ce canal.")),
+            Some((inviter, sujet)) => {
+                let qui = inviter.as_deref().unwrap_or("On");
+                lignes.push(Line::from(format!("{qui} vous invite dans cette équipe.")));
+                if !sujet.is_empty() {
+                    lignes.push(Line::from(extrait(sujet, 200).dim()));
+                }
+            }
+        }
         let consigne = groupes(&["o : rejoindre", "r : refuser", "Échap : plus tard"]).bold();
         fenetre(frame, "Invitation", lignes, Line::from(consigne));
     } else if let Some(rappel) = &appli.rappel {
@@ -813,7 +823,11 @@ fn aide_du_message(appli: &Appli) -> String {
 /// Un canal dans la liste : en gras s'il a du non-lu, ses mentions en rouge,
 /// « fils » s'il a des réponses non lues dans ses fils.
 fn ligne_de_canal(canal: &Canal) -> Line<'static> {
-    let prefixe = if canal.direct() { "@ " } else { "# " };
+    let prefixe = match canal {
+        c if c.est_une_equipe() => "Équipe ",
+        c if c.direct() => "@ ",
+        _ => "# ",
+    };
     let nom = format!("{prefixe}{}", canal.name);
     let mut morceaux = vec![if canal.invited {
         Span::raw(nom).italic()
