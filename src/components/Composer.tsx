@@ -50,7 +50,9 @@ import {
   useStore,
 } from "../lib/store";
 import { formatMib } from "../lib/uploads";
-import { IS_MOBILE } from "../mobile/platform";
+import { pickFiles } from "../mobile/attach";
+import { openSheet } from "../mobile/nav";
+import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import {
   IconAt,
   IconCheck,
@@ -918,7 +920,14 @@ export function Composer({
                   className="icon-btn"
                   aria-label="Joindre un fichier"
                   title={limit !== null ? `Joindre un fichier (${formatMib(limit)} au plus)` : "Joindre un fichier"}
-                  onClick={() => fileInput.current?.click()}
+                  aria-haspopup={IS_ANDROID ? "dialog" : undefined}
+                  onClick={() => {
+                    const input = fileInput.current;
+                    if (!input) return;
+                    // Android n’a pas le menu d’iOS : la feuille du téléphone le remplace (#336).
+                    if (IS_ANDROID) openSheet({ kind: "attach", pick: (source) => pickFiles(input, source) });
+                    else input.click();
+                  }}
                 >
                   <IconClip />
                 </button>

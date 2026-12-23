@@ -45,9 +45,11 @@
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>Alpaga utilise l&apos;appareil photo pour prendre votre photo de profil.</string>
+	<string>Alpaga utilise l&apos;appareil photo pour prendre une photo ou une vidéo à envoyer, ou votre photo de profil.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Alpaga utilise le micro pour le son des vidéos que vous filmez avant de les envoyer.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Alpaga accède à vos photos pour choisir votre photo de profil.</string>
+	<string>Alpaga accède à vos photos pour envoyer celles que vous choisissez, ou pour votre photo de profil.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Alpaga enregistre dans vos photos les images reçues que vous choisissez de garder.</string>
 	<key>CFBundleURLTypes</key>
