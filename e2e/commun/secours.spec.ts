@@ -54,7 +54,7 @@ test("« Mettre à jour Alpaga » au bureau : un clic installe, un échec se ré
   test.skip(isMobile, "au téléphone, la mise à jour passe par TestFlight ou le site");
   await ouvrir(page, depart, "secours&mise-a-jour");
   // La recherche se fait dès l'ouverture, sans rien installer.
-  await expect(page.getByRole("status")).toHaveText("Alpaga 9.9.0 est disponible.");
+  await expect(page.getByRole("main").getByRole("status")).toHaveText("Alpaga 9.9.0 est disponible.");
   const maj = bouton(page, "Mettre à jour Alpaga");
   await maj.click();
   // La démo fait échouer la première installation.
@@ -62,7 +62,7 @@ test("« Mettre à jour Alpaga » au bureau : un clic installe, un échec se ré
   // Au clavier : le bouton en attente garde le focus.
   await maj.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("status")).toContainText("Installation d’Alpaga 9.9.0… Alpaga redémarrera de lui-même.");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("Installation d’Alpaga 9.9.0… Alpaga redémarrera de lui-même.");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(maj).toBeFocused();
   // Pendant l'installation, rien d'autre ne s'ouvre dans Alpaga.
@@ -73,9 +73,9 @@ test("« Mettre à jour Alpaga » sans nouvelle version : l'écran le dit", asyn
   test.skip(isMobile, "au téléphone, la mise à jour passe par TestFlight ou le site");
   await ouvrir(page, depart);
   const derniere = "Vous avez déjà la dernière version d’Alpaga.";
-  await expect(page.getByRole("status")).toHaveText(derniere);
+  await expect(page.getByRole("main").getByRole("status")).toHaveText(derniere);
   await bouton(page, "Mettre à jour Alpaga").click();
-  await expect(page.getByRole("status")).toHaveText(derniere);
+  await expect(page.getByRole("main").getByRole("status")).toHaveText(derniere);
 });
 
 test("paquet .deb et Android : la mise à jour se télécharge sur le site ; iPhone : TestFlight", async ({ page, depart, isMobile }, info) => {
@@ -86,7 +86,7 @@ test("paquet .deb et Android : la mise à jour se télécharge sur le site ; iPh
     return;
   }
   // Rien n'est cherché : l'écran ne prétend pas qu'Alpaga est à jour.
-  await expect(page.getByRole("status")).toBeEmpty();
+  await expect(page.getByRole("main").getByRole("status")).toBeEmpty();
   await expect(page.getByText("La dernière version se télécharge sur le site d’Alpaga.")).toBeVisible();
   await bouton(page, "Mettre à jour Alpaga").click();
   expect(await liens(page)).toEqual(["https://socialgouv-opensource.github.io/alpaga-website/"]);
