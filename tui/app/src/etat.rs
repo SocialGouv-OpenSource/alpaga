@@ -2386,7 +2386,7 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 if let Err(e) = service.edit_message(room_id, thread_root, event_id, markdown, mentions).await {
                     tracing::warn!("modification : {e:#}");
                     let avis = format!("Modification non enregistrée : {e}");
-                    prevenir(&retour, &Refus { avis, edition: Some(edition), texte });
+                    prevenir(&retour, &Refus { avis, edition: Some(edition), texte, ..Default::default() });
                 }
             });
         }
@@ -3900,7 +3900,8 @@ mod tests {
         assert!(appli.brouillon.is_empty() && appli.edition.is_none());
 
         // Refusée : l'avis s'affiche et le texte revient ; vidé, il ne part ni ne supprime.
-        let refus = Refus { avis: "Refusé".into(), edition: Some(edition), texte: texte.clone() };
+        let refus =
+            Refus { avis: "Refusé".into(), edition: Some(edition), texte: texte.clone(), ..Default::default() };
         appli.recevoir(AVIS, &serde_json::to_string(&refus).unwrap());
         assert_eq!((appli.avis.as_deref(), &appli.brouillon), (Some("Refusé"), &texte));
         for _ in texte.chars() {
