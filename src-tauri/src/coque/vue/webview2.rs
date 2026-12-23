@@ -46,6 +46,20 @@ use crate::coque::{
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
      --disable-blink-features=FileSystemAccessLocal";
 
+#[cfg(not(feature = "essai-onglets"))]
+fn browser_args() -> String {
+    BROWSER_ARGS.to_owned()
+}
+
+/// Version d'essai, parcours automatique : un faux micro et une fausse caméra, que
+/// la machine de GitHub n'a pas. Sans appareil, la demande échouerait avant notre
+/// filtre. Cette option n'accorde rien : la demande passe comme une vraie.
+#[cfg(feature = "essai-onglets")]
+fn browser_args() -> String {
+    let fake = if crate::coque::automatique::running() { " --use-fake-device-for-media-stream" } else { "" };
+    format!("{BROWSER_ARGS}{fake}")
+}
+
 thread_local! {
     /// Les vues des onglets, par la clé de leur intégration : elles n'existent
     /// et ne se touchent que sur le fil principal.
@@ -91,7 +105,7 @@ pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
     let view = guard(WebViewBuilder::new_with_web_context(&mut context), app, place, spec)
         .with_https_scheme(true)
         .with_incognito(integration.profile.is_none())
-        .with_additional_browser_args(BROWSER_ARGS)
+        .with_additional_browser_args(browser_args())
         .with_default_context_menus(false)
         .with_browser_accelerator_keys(false)
         .with_browser_extensions_enabled(false)
@@ -322,45 +336,47 @@ pub fn mute(key: &str) {
 }
 
 /// Version d'essai : la vue est-elle au-dessus du chat, en son centre et près de
-/// ses coins, et va-t-elle jusqu'au coin de la fenêtre ?
+/// ses coins, et va-t-elle jusqu'au coin de la fenêtre ? Les coins sont ceux de sa
+/// part visible : la barre des tâches passe devant toute fenêtre. L'erreur mesure.
 #[cfg(feature = "essai-onglets")]
-pub fn seen(key: &str) -> (bool, bool) {
+pub fn seen(key: &str) -> Result<(), String> {
     use windows::Win32::{
         Foundation::{POINT, RECT},
-        Graphics::Gdi::ClientToScreen,
+        Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
         UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, IsChild, WindowFromPoint},
     };
     with(key, |view| {
         let hwnd = view.hwnd();
         let (mut own, mut client, mut corner) = (RECT::default(), RECT::default(), POINT::default());
+        let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         // SAFETY : des lectures, sur le fil principal, dans des variables d'ici.
         unsafe {
             let root = GetAncestor(hwnd, GA_ROOT);
-            if GetWindowRect(hwnd, &mut own).is_err() || GetClientRect(root, &mut client).is_err() {
-                return (false, false);
-            }
+            GetWindowRect(hwnd, &mut own).map_err(|error| error.to_string())?;
+            GetClientRect(root, &mut client).map_err(|error| error.to_string())?;
             (corner.x, corner.y) = (client.right, client.bottom);
-            let _ = ClientToScreen(root, &mut corner);
-            let (middle_x, middle_y) = ((own.left + own.right) / 2, (own.top + own.bottom) / 2);
-            let points = [
-                (middle_x, middle_y),
-                (own.left + 20, own.top + 20),
-                (own.right - 20, own.top + 20),
-                (own.left + 20, own.bottom - 20),
-                (own.right - 20, own.bottom - 20),
-            ];
-            let above = points.iter().all(|&(x, y)| {
-                let there = WindowFromPoint(POINT { x, y });
-                there == hwnd || IsChild(hwnd, there).as_bool()
-            });
+            let placed = ClientToScreen(root, &mut corner).as_bool()
+                && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor).as_bool();
+            let work = monitor.rcWork;
+            let (left, top) = (own.left.max(work.left) + 20, own.top.max(work.top) + 20);
+            let (right, bottom) = (own.right.min(work.right) - 20, own.bottom.min(work.bottom) - 20);
+            let points =
+                [((left + right) / 2, (top + bottom) / 2), (left, top), (right, top), (left, bottom), (right, bottom)];
+            let covered: Vec<_> = points
+                .into_iter()
+                .filter(|&(x, y)| {
+                    let there = WindowFromPoint(POINT { x, y });
+                    there != hwnd && !IsChild(hwnd, there).as_bool()
+                })
+                .collect();
             let fits = (own.right - corner.x).abs() <= 2 && (own.bottom - corner.y).abs() <= 2;
-            if !above || !fits {
-                tracing::info!("auto | mesure | vue {own:?}, coin de la fenêtre {corner:?}");
+            if placed && left < right && top < bottom && covered.is_empty() && fits {
+                return Ok(());
             }
-            (above, fits)
+            Err(format!("vue {own:?}, coin de la fenêtre {corner:?}, bureau {work:?}, points couverts {covered:?}"))
         }
     })
-    .unwrap_or_default()
+    .unwrap_or_else(|| Err("aucune vue".into()))
 }
 
 pub fn destroy(key: &str) {

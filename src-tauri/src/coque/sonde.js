@@ -85,6 +85,10 @@
           track.stop();
         });
         return true;
+      }, function (error) {
+        // Pourquoi : un poste sans micro répond NotFoundError, sans rien demander.
+        tell(what + ", raison : " + error.name);
+        throw error;
       });
     });
   }

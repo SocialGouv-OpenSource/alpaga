@@ -31,6 +31,12 @@ static CLEAN: AtomicBool = AtomicBool::new(false);
 /// Un téléchargement de la page a abouti.
 static DOWNLOADED: AtomicBool = AtomicBool::new(false);
 
+/// L'app joue-t-elle le parcours automatique ?
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn running() -> bool {
+    std::env::var_os(VARIABLE).is_some()
+}
+
 /// Ce que dit la sonde : une ligne au journal, ou la réponse à une question.
 pub fn probed(app: &AppHandle, key: &'static str, line: &str) {
     if let Some(answer) = line.strip_prefix("=") {
@@ -312,15 +318,20 @@ impl Course {
 
     /// La vue est au-dessus du chat, et remplit la fenêtre sous la barre.
     fn above(&mut self, when: &str) {
+        let mut seen = Ok(());
         let look = || {
             let (send, receive) = mpsc::channel();
             let _ = self.app.run_on_main_thread(move || {
                 let _ = send.send(vue::seen(KEY));
             });
-            receive.recv_timeout(Duration::from_secs(3)).unwrap_or_default() == (true, true)
+            seen = receive.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| Err("sans réponse".into()));
+            seen.is_ok()
         };
         let good = until(5, look);
         self.note(&format!("{when} : la vue est au-dessus du chat et remplit la fenêtre"), good);
+        if let Err(why) = seen {
+            tracing::info!("auto | mesure | {why}");
+        }
     }
 
     fn keys(&mut self, window: &WebviewWindow) {
@@ -397,11 +408,16 @@ mod touche {
     pub const F5: VIRTUAL_KEY = VK_F5;
     pub const F12: VIRTUAL_KEY = VK_F12;
 
-    /// Enfonce ces touches dans l'ordre, puis les relâche à l'envers.
+    /// Enfonce ces touches dans l'ordre, puis les relâche à l'envers. Avec leur place
+    /// sur le clavier, comme un vrai : sans elle, la page reçoit un `code` vide.
     pub fn press(keys: &[VIRTUAL_KEY]) {
-        let one = |key: &VIRTUAL_KEY, flags| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: *key, dwFlags: flags, ..Default::default() } },
+        let one = |key: &VIRTUAL_KEY, flags| {
+            // SAFETY : une lecture de la disposition du clavier.
+            let place = unsafe { MapVirtualKeyW(u32::from(key.0), MAPVK_VK_TO_VSC) } as u16;
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: *key, wScan: place, dwFlags: flags, ..Default::default() } },
+            }
         };
         let mut inputs: Vec<INPUT> = keys.iter().map(|key| one(key, KEYBD_EVENT_FLAGS(0))).collect();
         inputs.extend(keys.iter().rev().map(|key| one(key, KEYEVENTF_KEYUP)));
