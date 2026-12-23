@@ -152,10 +152,10 @@ fn open_session(app: &AppHandle, service: Arc<MatrixService>) {
     });
 }
 
-/// La note de ce lancement (`launches.rs`). Rien au téléphone, ni dans une
-/// compilation de développement, que l'on arrête et relance sans cesse.
+/// La note de ce lancement (`launches.rs`). Rien dans une compilation de
+/// développement, que l'on arrête et relance sans cesse.
 fn launch_note(app: &AppHandle) -> Option<std::path::PathBuf> {
-    if cfg!(any(mobile, debug_assertions)) {
+    if cfg!(debug_assertions) {
         return None;
     }
     app.path().app_data_dir().ok().map(|dir| dir.join(launches::FILE))
@@ -950,6 +950,9 @@ pub fn run() {
             let note = if probing { None } else { launch_note(app.handle()) };
             let launches = Launches::begin(note, &app.package_info().version.to_string());
             let held = launches.held();
+            // Au téléphone, il compte quand l'app arrive au premier plan (#1187).
+            #[cfg(desktop)]
+            launches.count();
             app.manage(launches);
             main_window(app.handle())?;
             // Les mots tapés que WebView2 avait gardés (#1129). Pas pendant l'essai de
@@ -1023,10 +1026,19 @@ pub fn run() {
                 api.prevent_close();
                 hide_main(window.app_handle());
             }
+            // Téléphone : l'app est devant l'agent, ce lancement compte (#1187).
+            #[cfg(mobile)]
+            if let tauri::WindowEvent::Focused(true) = event
+                && in_front()
+            {
+                window.state::<Launches>().count();
+            }
             // Téléphone : en arrière-plan (Android onPause, iOS), le canal
-            // ouvert est lu jusqu'ici (#390).
+            // ouvert est lu jusqu'ici (#390). Une fermeture par le système n'est
+            // alors plus une ouverture mal finie (#1187).
             #[cfg(mobile)]
             if let tauri::WindowEvent::Suspended = event {
+                window.state::<Launches>().settle();
                 advance_read_markers(window.app_handle());
             }
             // iPhone : en arrière-plan, ce qui précède est vu ; les messages
@@ -1200,6 +1212,16 @@ pub fn run() {
                 _ => {}
             }
         });
+}
+
+/// iPhone : iOS réveille aussi l'app en arrière-plan, et sa fenêtre reçoit alors
+/// le même événement que si on l'ouvrait. Android n'ouvre de fenêtre que devant l'agent.
+#[cfg(mobile)]
+fn in_front() -> bool {
+    #[cfg(target_os = "ios")]
+    return !refresh::in_background();
+    #[cfg(not(target_os = "ios"))]
+    true
 }
 
 /// Les canaux ouverts : leur dernière position lue avance (#390), sans attendre.

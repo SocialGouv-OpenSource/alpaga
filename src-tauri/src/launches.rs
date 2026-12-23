@@ -15,9 +15,10 @@
 //!   elle ne pourrait pas non plus revenir à zéro ;
 //! - rien d'autre que la note n'est écrit, et rien n'est effacé.
 //!
-//! Le téléphone n'écrit pas encore de note : le moteur y est toujours lancé.
-
-#![cfg_attr(mobile, allow(dead_code))]
+//! Au téléphone (#1187), un lancement ne compte que si l'app arrive au premier
+//! plan : iOS la réveille aussi en arrière-plan, sans que personne l'ouvre. Et
+//! la quitter pour une autre app est une sortie normale : le système peut la
+//! fermer ensuite, pour libérer de la mémoire.
 
 use std::{
     path::{Path, PathBuf},
@@ -37,31 +38,41 @@ pub struct Launches {
     /// Rien : ce lancement ne compte pas.
     note: Option<PathBuf>,
     version: String,
+    /// Les ouvertures mal finies avant ce lancement.
+    failed: u32,
+    /// Ce lancement est déjà compté, ou déjà réussi.
+    noted: AtomicBool,
     started: AtomicBool,
 }
 
 impl Launches {
-    /// Note ce lancement et dit s'il faut retenir le moteur (`held`). `note` :
-    /// le fichier, ou rien pour un lancement qui ne compte pas.
+    /// Lit la note et dit s'il faut retenir le moteur (`held`). Ce lancement ne
+    /// compte pas encore (`count`). `note` : le fichier, ou rien pour un
+    /// lancement qui ne compte pas.
     pub fn begin(note: Option<PathBuf>, version: &str) -> Self {
         let failed = note.as_deref().map_or(0, |note| read(note, version));
-        let held = failed >= LIMIT;
-        // Retenu, ce lancement n'en est pas un de plus. La note s'écrit quand même,
-        // pour savoir qu'elle pourra revenir à zéro.
-        let count = if held { failed } else { failed + 1 };
-        let written = note.as_deref().is_some_and(|note| match write(note, version, count) {
-            Ok(()) => true,
-            Err(e) => {
-                tracing::warn!("ouverture non notée : {e}");
-                false
-            }
-        });
-        let held = held && written;
+        // La note est réécrite telle quelle, pour savoir qu'elle pourra revenir à zéro.
+        let held = failed >= LIMIT && note.as_deref().is_some_and(|note| save(note, version, failed));
         if held {
             // Lu par l'essai de l'app construite (`outils/essai-ouvertures.sh`, #1189).
             tracing::warn!("{failed} ouvertures de suite mal finies : le moteur attend");
         }
-        Self { note, version: version.to_owned(), started: AtomicBool::new(!held) }
+        Self {
+            note,
+            version: version.to_owned(),
+            failed,
+            noted: AtomicBool::new(false),
+            started: AtomicBool::new(!held),
+        }
+    }
+
+    /// L'app s'ouvre devant l'agent : ce lancement compte, une fois. À la limite,
+    /// ce n'est pas une ouverture de plus : la note y reste.
+    pub fn count(&self) {
+        let Some(note) = self.note.as_deref().filter(|_| self.failed < LIMIT) else { return };
+        if !self.noted.swap(true, Ordering::SeqCst) {
+            save(note, &self.version, self.failed + 1);
+        }
     }
 
     /// Le moteur attend le choix de l'agent.
@@ -79,9 +90,8 @@ impl Launches {
     /// zéro. Sauf si le moteur attend encore : rien ne dit qu'il s'ouvrirait.
     pub fn settle(&self) {
         let Some(note) = self.note.as_deref().filter(|_| !self.held()) else { return };
-        if let Err(e) = write(note, &self.version, 0) {
-            tracing::warn!("ouverture réussie non notée : {e}");
-        }
+        self.noted.store(true, Ordering::SeqCst);
+        save(note, &self.version, 0);
     }
 }
 
@@ -95,11 +105,16 @@ fn read(note: &Path, version: &str) -> u32 {
         .unwrap_or(0)
 }
 
-fn write(note: &Path, version: &str, count: u32) -> std::io::Result<()> {
-    if let Some(dir) = note.parent() {
-        std::fs::create_dir_all(dir)?;
+/// Écrit la note. Faux si elle ne s'écrit pas : le journal le dit, et l'app continue.
+fn save(note: &Path, version: &str, count: u32) -> bool {
+    let written = note
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(note, format!("{version} {count}\n")));
+    if let Err(e) = &written {
+        tracing::warn!("note des ouvertures non écrite : {e}");
     }
-    std::fs::write(note, format!("{version} {count}\n"))
+    written.is_ok()
 }
 
 #[cfg(test)]
@@ -122,7 +137,15 @@ mod tests {
             self.0.join(FILE)
         }
 
+        /// Un lancement devant l'agent.
         fn begin(&self) -> Launches {
+            let launch = self.wake();
+            launch.count();
+            launch
+        }
+
+        /// Un lancement en arrière-plan : iOS réveille l'app, personne ne l'ouvre.
+        fn wake(&self) -> Launches {
             Launches::begin(Some(self.note()), VERSION)
         }
 
@@ -168,6 +191,56 @@ mod tests {
     }
 
     #[test]
+    fn un_reveil_en_arriere_plan_ne_compte_pas() {
+        let bench = Bench::new("reveil");
+        for _ in 0..4 {
+            assert!(!bench.wake().held());
+        }
+        bench.cut_short();
+        bench.wake();
+        bench.cut_short();
+        // Deux ouvertures mal finies, malgré le réveil entre elles : même réveillée, l'app attend.
+        assert!(bench.wake().held());
+        assert!(bench.begin().held());
+    }
+
+    #[test]
+    fn une_app_reveillee_puis_ouverte_compte_une_fois() {
+        let bench = Bench::new("reveil-ouvert");
+        bench.cut_short();
+        let launch = bench.wake();
+        launch.count();
+        launch.count();
+        assert!(bench.begin().held());
+    }
+
+    /// Quittée pour une autre app, elle peut être fermée par le système ; et y
+    /// revenir n'est pas une nouvelle ouverture.
+    #[test]
+    fn une_app_quittee_puis_fermee_par_le_systeme_ne_compte_pas() {
+        let bench = Bench::new("quittee");
+        bench.cut_short();
+        for _ in 0..4 {
+            let launch = bench.begin();
+            assert!(!launch.held());
+            launch.settle();
+            launch.count();
+        }
+    }
+
+    /// Après « Ouvrir quand même », l'app revenue au premier plan garde la limite.
+    #[test]
+    fn revenir_apres_ouvrir_quand_meme_garde_la_limite() {
+        let bench = Bench::new("revenir");
+        bench.cut_short();
+        bench.cut_short();
+        let launch = bench.begin();
+        assert!(launch.release());
+        launch.count();
+        assert!(bench.begin().held());
+    }
+
+    #[test]
     fn ouvrir_quand_meme_lance_le_moteur_une_fois() {
         let bench = Bench::new("quand-meme");
         bench.cut_short();
@@ -190,7 +263,9 @@ mod tests {
         let bench = Bench::new("version");
         bench.cut_short();
         bench.cut_short();
-        assert!(!Launches::begin(Some(bench.note()), "0.4.25").held());
+        let launch = Launches::begin(Some(bench.note()), "0.4.25");
+        launch.count();
+        assert!(!launch.held());
         // Un numéro qui commence pareil est une autre version.
         std::fs::write(bench.note(), "0.4.240 2\n").unwrap();
         assert!(!bench.begin().held());
@@ -235,6 +310,7 @@ mod tests {
     fn un_lancement_qui_ne_compte_pas() {
         for _ in 0..4 {
             let launch = Launches::begin(None, VERSION);
+            launch.count();
             assert!(!launch.held());
             launch.settle();
         }

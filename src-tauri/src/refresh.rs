@@ -71,6 +71,18 @@ pub fn register(app: &AppHandle) {
     }
 }
 
+/// L'app tourne en arrière-plan, d'après iOS. À appeler depuis le fil principal.
+pub fn in_background() -> bool {
+    /// `UIApplicationStateBackground`.
+    const BACKGROUND: isize = 2;
+    // SAFETY : instance partagée, présente dès le lancement ; simple lecture.
+    let state: isize = unsafe {
+        let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
+        msg_send![app, applicationState]
+    };
+    state == BACKGROUND
+}
+
 /// Demande le prochain réveil, au plus tôt dans un quart d'heure.
 pub fn schedule() {
     let (Some(scheduler), Some(request_class)) = (scheduler(), AnyClass::get(c"BGAppRefreshTaskRequest")) else {
