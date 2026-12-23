@@ -23,7 +23,11 @@ use crate::{
 pub fn dessiner(frame: &mut Frame, appli: &Appli) {
     let [titre, corps, aide] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
-    frame.render_widget(Line::from("Alpaga · Tchap dans le terminal".bold()), titre);
+    let mut entete = vec![Span::raw("Alpaga · Tchap dans le terminal").bold()];
+    if appli.silence {
+        entete.push(Span::raw("   Ne pas déranger (z)").yellow());
+    }
+    frame.render_widget(Line::from(entete), titre);
     let aide_message;
     let touches = match &appli.session {
         Session::Loading => {
@@ -195,7 +199,7 @@ fn repliees(ligne: &Line, largeur: u16) -> u16 {
 }
 
 /// Les touches de la liste des canaux : toutes ne tiennent pas sur la ligne d'aide.
-const TOUCHES_DE_LA_LISTE: [(&str, &str); 16] = [
+const TOUCHES_DE_LA_LISTE: [(&str, &str); 17] = [
     ("↑ ↓", "choisir un canal"),
     ("Entrée", "l’ouvrir"),
     ("Tab", "équipe suivante"),
@@ -208,6 +212,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 16] = [
     ("u", "marquer le canal comme non lu, ou comme lu"),
     ("+", "mettre le canal dans les favoris, ou l’en retirer"),
     ("-", "mettre le canal en basse priorité, ou l’en retirer"),
+    ("z", "ne pas déranger : une mention ne sonne plus"),
     ("v", "vérifier cette session"),
     ("c", "donner la clé de récupération"),
     ("d", "se déconnecter"),

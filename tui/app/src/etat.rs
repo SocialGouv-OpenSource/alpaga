@@ -559,6 +559,14 @@ pub struct Appli {
     /// « Rejoindre ce canal ? », sur une invitation (#936).
     pub invitation: Option<Invitation>,
     attendu: Option<Attendu>,
+    /// « Ne pas déranger » (#949) : une mention ne sonne pas.
+    pub silence: bool,
+    /// Le terminal a le focus ; faux tant qu'il ne l'a pas dit, tous ne le disent pas.
+    pub au_premier_plan: bool,
+    /// L'heure de la mention la plus récente déjà vue : au départ, celle du
+    /// lancement. Les mentions d'avant se lisent dans la liste, sans sonner.
+    derniere_mention: u64,
+    sonner: bool,
     /// Toutes les touches de la liste sont affichées, par « ? ».
     pub aide: bool,
     /// Un refus du moteur, à la place de la ligne d'aide jusqu'à la touche suivante.
@@ -621,6 +629,10 @@ impl Appli {
             parcours: None,
             invitation: None,
             attendu: None,
+            silence: false,
+            au_premier_plan: false,
+            derniere_mention: u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default(),
+            sonner: false,
             aide: false,
             avis: None,
             verification: None,
@@ -660,8 +672,10 @@ impl Appli {
             return self.suivre_la_saisie(|appli| appli.reponse_direct(json));
         }
         if nom == MENTIONS {
+            let lues = serde_json::from_str::<Vec<Resultat>>(json);
+            self.annoncer(lues.as_deref().unwrap_or_default());
             if let Some(liste) = self.mentions.as_mut() {
-                match serde_json::from_str::<Vec<Resultat>>(json) {
+                match lues {
                     Ok(mentions) => {
                         liste.choisi = liste.choisi.min(mentions.len().saturating_sub(1));
                         liste.mentions = mentions;
@@ -1005,6 +1019,16 @@ impl Appli {
                     None
                 }
                 KeyCode::Char('p') => self.parcourir(),
+                KeyCode::Char('z') => {
+                    self.silence = !self.silence;
+                    let info = if self.silence {
+                        "Ne pas déranger : une mention ne sonne plus."
+                    } else {
+                        "Une nouvelle mention fait sonner le terminal."
+                    };
+                    self.info = Some(info.into());
+                    None
+                }
                 KeyCode::Char('u') => self.marquer(),
                 KeyCode::Char('+') => self.ranger("fav", |c| c.favourite),
                 KeyCode::Char('-') => self.ranger("low", |c| c.low_priority && !c.favourite),
@@ -1478,6 +1502,37 @@ impl Appli {
     /// Le canal est en train d'être rejoint.
     pub fn on_rejoint(&self) -> bool {
         self.attendu.is_some()
+    }
+
+    /// Une nouvelle mention sonne (#949), sauf en « Ne pas déranger », ou dans
+    /// le canal ou le fil qu'on a sous les yeux.
+    fn annoncer(&mut self, mentions: &[Resultat]) {
+        let nouvelles = mentions.iter().filter(|m| m.ts > self.derniere_mention);
+        let ailleurs = nouvelles.clone().any(|m| {
+            let affichee = |vue: &Option<Vue>| {
+                vue.as_ref().is_some_and(|v| v.room_id == m.room_id && v.thread_root == m.thread_root)
+            };
+            !(self.au_premier_plan && (affichee(&self.canal_ouvert) || affichee(&self.fil_ouvert)))
+        });
+        let derniere = nouvelles.map(|m| m.ts).max();
+        self.sonner |= ailleurs && !self.silence;
+        self.derniere_mention = derniere.unwrap_or(self.derniere_mention);
+    }
+
+    /// Le terminal doit sonner : dit une seule fois par nouvelle mention.
+    pub fn sonner(&mut self) -> bool {
+        std::mem::take(&mut self.sonner)
+    }
+
+    /// Le titre de la fenêtre du terminal (#949), comme la pastille du bureau :
+    /// le nombre de mentions, sinon un point s'il y a du non-lu.
+    pub fn titre(&self) -> String {
+        let canaux = || self.salons.channels.iter().filter(|c| !c.invited);
+        match canaux().map(|c| c.mentions).sum::<u64>() {
+            0 if canaux().any(Canal::non_lu) => "• Alpaga".into(),
+            0 => "Alpaga".into(),
+            n => format!("({n}) Alpaga"),
+        }
     }
 
     /// Le canal choisi dans la liste, hors invitation.
@@ -2733,6 +2788,55 @@ mod tests {
         );
         assert_eq!(appli.zone, Zone::Liste);
         assert!(appli.canal_ouvert.is_none());
+    }
+
+    /// Une nouvelle mention sonne une fois (#949) ; ni celles d'avant le
+    /// lancement, ni celle qu'on a sous les yeux, ni en « Ne pas déranger ».
+    #[test]
+    fn alerte_a_une_mention() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        assert_eq!(appli.titre(), "Alpaga");
+        let salon = |unread: bool, mentions: u64| {
+            let canal = serde_json::json!({"id": "!s", "name": "salon", "kind": "team", "unread": unread, "mentions": mentions});
+            serde_json::json!({"channels": [canal]}).to_string()
+        };
+        appli.recevoir("rooms", &salon(true, 0));
+        assert_eq!(appli.titre(), "• Alpaga");
+        appli.recevoir("rooms", &salon(true, 3));
+        assert_eq!(appli.titre(), "(3) Alpaga");
+
+        let lancement = appli.derniere_mention;
+        let mention = |appli: &mut Appli, apres: i64, fil: Option<&str>| {
+            let ts = lancement.saturating_add_signed(apres);
+            let liste = serde_json::json!([{"roomId": "!s", "threadRoot": fil, "senderName": "Camille", "body": "x", "ts": ts}]);
+            appli.recevoir(MENTIONS, &liste.to_string());
+            appli.sonner()
+        };
+        assert!(!mention(&mut appli, -10, None), "reprise de l'historique");
+        assert!(mention(&mut appli, 10, None));
+        assert!(!mention(&mut appli, 10, None), "la même liste, relue");
+        // Le canal est ouvert : sans le focus, elle sonne ; avec, seulement si elle est dans un fil.
+        appli.touche(touche(KeyCode::Enter));
+        assert!(mention(&mut appli, 20, None));
+        appli.au_premier_plan = true;
+        assert!(!mention(&mut appli, 30, None));
+        assert!(mention(&mut appli, 40, Some("$racine")));
+
+        appli.touche(touche(KeyCode::Esc));
+        appli.touche(touche(KeyCode::Char('z')));
+        assert!(appli.silence && !mention(&mut appli, 50, None));
+        appli.touche(touche(KeyCode::Char('z')));
+        assert!(!mention(&mut appli, 50, None), "manquée en silence, elle ne sonne pas après coup");
+        assert!(mention(&mut appli, 60, None));
+        // Une liste illisible ne sonne pas.
+        appli.recevoir(MENTIONS, "null");
+        assert!(!appli.sonner());
     }
 
     /// Enregistrer une pièce jointe, en envoyer une (#937) : le chemin est
