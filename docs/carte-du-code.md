@@ -134,9 +134,9 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
-| Notifications | `alerts_tests.rs`, `notify_tests.rs`, `room_mention_tests.rs` | | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts` |
+| Notifications | `alerts_tests.rs` (de la synchronisation à la bannière demandée au système), `notify_tests.rs`, `room_mention_tests.rs`, `reel_tests.rs` (message chiffré) | | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts` |
 | Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
-| Canaux : rejoindre, créer, quitter, gérer | `rooms_tests.rs` | | `bureau/rejoindre-creer.spec.ts`, `bureau/quitter.spec.ts`, `bureau/membres.spec.ts`, `bureau/parametres-canal.spec.ts`, `bureau/fichiers-canal.spec.ts`, `bureau/signets.spec.ts`, `telephone/options-canal.spec.ts` |
+| Canaux : rejoindre, créer, quitter, gérer | `rooms_tests.rs` | | `bureau/rejoindre-creer.spec.ts`, `bureau/invitation-equipe.spec.ts`, `bureau/quitter.spec.ts`, `bureau/membres.spec.ts`, `bureau/parametres-canal.spec.ts`, `bureau/fichiers-canal.spec.ts`, `bureau/signets.spec.ts`, `telephone/options-canal.spec.ts` |
 | Compte et messages directs | | | `bureau/mon-compte.spec.ts`, `bureau/deconnexion.spec.ts`, `bureau/raccourcis-clavier.spec.ts`, `bureau/nouveau-message.spec.ts`, `bureau/fiche-personne.spec.ts`, `bureau/a-propos.spec.ts`, `telephone/compte.spec.ts` |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
@@ -145,7 +145,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |
 | Typographie des textes | `typographie_tests.rs` | `typographie.test.ts` | |
-| Contraste renforcé du système | | | `bureau/contraste-renforce.spec.ts` |
+| Contraste renforcé, du système ou choisi | | | `bureau/contraste-renforce.spec.ts`, `commun/contraste-choisi.spec.ts` |
 
 Le faux serveur ne chiffre pas. Le chiffrement de bout en bout et la vérification entre appareils sont essayés contre un vrai serveur (essais `reel_*`), et leurs écrans dans les navigateurs, où l’autre appareil est simulé par la démo (#890). Le même job joue la mise à jour d’une version à la suivante (#910) : le moteur de la version précédente écrit un profil (`profil_precedent_ecrit`), celui de la version candidate le rouvre (`profil_precedent_relu`). Le SSO de Tchap n’a aucun essai automatique. La recette ([`recette.md`](recette.md)) vérifie le tout à la main, avec deux comptes, avant chaque version.
 

@@ -31,7 +31,7 @@ import {
 } from "../components/icons";
 import { PersonDetails, usePersonEmail, type PersonRef } from "../components/PersonCard";
 import { Avatar, channelName } from "../components/ui";
-import { knownVerdict } from "../lib/attachments";
+import { captionOf, knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, plural, quotePreview } from "../lib/format";
@@ -88,7 +88,7 @@ import {
   useQuickReactions,
 } from "../lib/reactions";
 import type { Channel, Message, NotificationPrefs, NotifyMode, Section } from "../lib/types";
-import { IconPhone } from "./icons";
+import { IconCamera, IconPhone, IconPhotos } from "./icons";
 import { closeSheet, useNav, type Sheet } from "./nav";
 import { canSaveToDownloads, canShare, IconShare, saveToDownloads, shareAttachment } from "./keep";
 import { LinkSheet } from "./LinkSheet";
@@ -228,7 +228,8 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           onClick={() => void shareAttachment(m.eventId as string)}
         />
       )}
-      {m.body && (
+      {/* Une pièce jointe sans légende n’a que son nom de fichier : rien à copier (#336). */}
+      {(m.attachment ? captionOf(m) : m.body) && (
         <Action
           icon={<IconCopy size={20} />}
           label="Copier le texte"
@@ -620,6 +621,17 @@ function TeamSheet({ teamId }: { teamId: string }) {
   );
 }
 
+/** Android : photos, appareil photo ou fichiers, au trombone (#336). iPhone a le menu d’iOS. */
+function AttachSheet({ pick }: { pick: Extract<Sheet, { kind: "attach" }>["pick"] }) {
+  return (
+    <>
+      <Action icon={<IconPhotos size={20} />} label="Choisir des photos" onClick={() => pick("photos")} />
+      <Action icon={<IconCamera size={20} />} label="Prendre une photo" onClick={() => pick("camera")} />
+      <Action icon={<IconFile size={20} />} label="Choisir des fichiers" onClick={() => pick("files")} />
+    </>
+  );
+}
+
 export function ActionSheet() {
   const sheet = useNav((n) => n.sheet);
   return sheet ? <SheetFrame sheet={sheet} /> : null;
@@ -632,6 +644,7 @@ const SHEET_LABEL: Record<Sheet["kind"], string> = {
   team: "Options de l’équipe",
   link: "Adresse du lien",
   person: "Fiche de la personne",
+  attach: "Joindre un fichier",
 };
 
 /** Feuille ouverte : fenêtre modale, comme sur le bureau (focus gardé, Échap la ferme). */
@@ -671,6 +684,7 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
         {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
         {sheet.kind === "link" && <LinkSheet href={sheet.href} text={sheet.text} />}
         {sheet.kind === "person" && <PersonSheet person={sheet} />}
+        {sheet.kind === "attach" && <AttachSheet pick={sheet.pick} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
           {sheet.kind === "reactions" || sheet.kind === "person" || notifications ? "Fermer" : "Annuler"}
         </button>

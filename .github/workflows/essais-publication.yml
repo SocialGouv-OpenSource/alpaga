@@ -1,5 +1,5 @@
 # Essais des scripts qui contrôlent une version avant sa publication (job « publication » de
-# build.yml), sur les PR qui les changent. Ils ne servent sinon qu'au moment de publier : une
+# build.yml), et de celui qui la retire (#818), sur les PR qui les changent. Ils ne servent sinon qu'au moment de publier : une
 # erreur y arrêterait la version. Deux temps : des cas fabriqués, bons et mauvais, puis la
 # dernière version publiée, avec la clé publique de celle d'avant.
 # Mêmes règles que checks.yml : aucun droit par défaut, aucun secret, actions épinglées par SHA.
@@ -11,6 +11,8 @@ on:
       - outils/verifier-signatures*
       - outils/assembler-latest-json*
       - outils/verifier-latest-json.sh
+      - outils/retirer-version*
+      - outils/version-precedente.sh
       - .github/workflows/essais-publication.yml
   workflow_dispatch:
 
@@ -44,6 +46,10 @@ jobs:
 
       - name: latest.json, cas fabriqués
         run: outils/assembler-latest-json.essai.sh
+
+      # Avec un faux gh : aucune version n'est touchée.
+      - name: Retrait d'une version, cas fabriqués
+        run: outils/retirer-version.essai.sh
 
       - name: Signatures et latest.json, dernière version publiée
         run: |

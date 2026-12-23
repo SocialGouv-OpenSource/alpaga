@@ -2,8 +2,10 @@
 # créés à chaque lancement (outils/synapse-essai.sh), puis les essais du moteur marqués
 # `#[ignore]` dont le nom commence par `reel_`. Ils lisent le serveur et les comptes dans
 # ALPAGA_ESSAI_SERVEUR, ALPAGA_ESSAI_UTILISATEUR_A à _E, ALPAGA_ESSAI_MOT_DE_PASSE.
-# Il tourne sur un tag v* (exigé avant chaque version) et à la demande (onglet Actions, « Run
-# workflow »). Pas sur les PR : il ne bloque aucune fusion.
+# Il est exigé avant chaque version : build.yml l'appelle sur un tag, et « publication » attend
+# sa réussite. Il n'a pas de déclencheur sur les tags : version.yml les pose avec le jeton du
+# workflow, et GitHub ne déclenche rien pour eux (#1088). Il se lance aussi à la demande (onglet
+# Actions, « Run workflow »). Pas sur les PR : il ne bloque aucune fusion.
 # L'image de Synapse est épinglée par son condensat dans outils/synapse-essai.sh.
 #
 # Mise à jour (#910) : le moteur de la version précédente écrit un profil contre ce Synapse
@@ -14,8 +16,7 @@
 name: Bout en bout
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
   workflow_dispatch:
     inputs:
       precedente:
@@ -25,8 +26,10 @@ on:
 
 permissions: {}
 
+# `github.workflow` est celui qui appelle : un lancement à la demande sur un tag n'annule pas
+# celui de la version.
 concurrency:
-  group: bout-en-bout-${{ github.ref }}
+  group: bout-en-bout-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

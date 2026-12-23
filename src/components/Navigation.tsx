@@ -42,7 +42,7 @@ import {
   unreadThreadCount,
   useStore,
 } from "../lib/store";
-import type { Channel, Placement, Section, Team } from "../lib/types";
+import type { Channel, Placement, Section, Team, TeamInvite } from "../lib/types";
 import { mentionCount } from "../lib/unread";
 import {
   IconArrowDown,
@@ -78,7 +78,7 @@ import {
   IconUsers,
 } from "./icons";
 import { SuiteMenu } from "./Suite";
-import { Avatar, AvatarImage, ChannelIcon, useMenu } from "./ui";
+import { Avatar, AvatarImage, ChannelIcon, isolated, useMenu } from "./ui";
 
 /** Nombre d'une pastille : « 99+ » au-delà, pour qu'elle garde sa taille. */
 const capped = (count: number) => (count > 99 ? "99+" : count);
@@ -506,6 +506,10 @@ export function dropPlacement(
         : null;
   return target && target !== placementOf(c, sections) ? target : null;
 }
+
+/** La section « Invitations », même sans canal, quand une équipe attend une réponse (#1080). */
+export const withTeamInvites = (shown: SidebarSection[], teams: number): SidebarSection[] =>
+  teams && !shown.some((x) => x.id === "invites") ? [{ id: "invites", label: "Invitations", items: [] }, ...shown] : shown;
 
 /**
  * Pendant un glisser, Favoris et Basse priorité se montrent même vides (#870), pour y déposer le
@@ -1100,6 +1104,27 @@ function NewMenu() {
   );
 }
 
+/** Invitation à une équipe (#1080) : sa réponse se donne dans une fenêtre, pas dans une conversation. */
+function TeamInviteRow({ invite }: { invite: TeamInvite }) {
+  return (
+    <div className="srow-wrap" role="listitem">
+      <button
+        type="button"
+        className="srow unread"
+        aria-label={`Équipe ${invite.name}, invitation à rejoindre`}
+        title={invite.topic || invite.name}
+        onClick={() => openModal("team-invite", invite.id)}
+      >
+        <IconUsers />
+        <span className="ellipsis" style={{ flex: 1 }}>
+          Équipe {isolated(invite.name)}
+        </span>
+        <span className="srow-dot" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 export function Sidebar() {
   // Sélection champ par champ : la saisie d'un message ne redessine pas la barre.
   const teams = useStore((st) => st.teams);
@@ -1169,6 +1194,9 @@ export function Sidebar() {
     () => buildSections(channels, teamId, customSections, sectionOrder, teams, unreadFirst, sorts),
     [channels, teamId, customSections, sectionOrder, teams, unreadFirst, sorts],
   );
+  // Invitations à une équipe (#1080) : dans la section « Invitations » de toutes les équipes,
+  // puisqu’elles ne sont d’aucune. Sans autre invitation, la section s’ouvre pour elles.
+  const teamInvites = useStore((s) => s.teamInvites);
   // Sections déplaçables affichées ici, dans l’ordre : « Monter » et « Descendre » s’y repèrent.
   const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);
   const allMentions = channels.reduce((n, c) => n + c.mentions, 0);
@@ -1272,7 +1300,11 @@ export function Sidebar() {
             </div>
           ))}
         </div>
-        {(dragged && zonesOpen ? withDropZones(sections, dragged, customSections) : sections).map((section) => {
+        {withTeamInvites(
+          dragged && zonesOpen ? withDropZones(sections, dragged, customSections) : sections,
+          teamInvites.length,
+        ).map((section) => {
+          const invitedTeams = section.id === "invites" ? teamInvites : [];
           const open = !s.collapsed[section.id];
           const items = open
             ? section.items
@@ -1337,8 +1369,11 @@ export function Sidebar() {
                   <SectionMenu id={section.id} name={section.label} shown={shown} custom={!!section.custom} />
                 )}
               </div>
-              {items.length > 0 && (
+              {items.length + invitedTeams.length > 0 && (
                 <div role="list">
+                  {invitedTeams.map((t) => (
+                    <TeamInviteRow key={t.id} invite={t} />
+                  ))}
                   {items.map((c) => (
                     <ChannelRow
                       key={c.id}
@@ -1352,7 +1387,7 @@ export function Sidebar() {
                   ))}
                 </div>
               )}
-              {(open || section.zone) && section.items.length === 0 && (
+              {(open || section.zone) && section.items.length + invitedTeams.length === 0 && (
                 <div className="side-empty">
                   {section.zone
                     ? "Déposez un canal ici."

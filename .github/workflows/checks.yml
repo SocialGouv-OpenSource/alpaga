@@ -407,13 +407,15 @@ jobs:
         continue-on-error: true
         run: outils/synapse-essai.sh demarrer "$RUNNER_TEMP/essai.env"
 
+      # Les essais `reel_*`, et non tout le module `reel_tests` : ceux du profil de la version
+      # précédente (#910) ont besoin des deux moteurs, et ne tournent que dans bout-en-bout.yml.
       - name: Moteur contre un vrai Synapse
         id: reel
         if: steps.synapse.outcome == 'success'
         continue-on-error: true
         run: |
           source "$RUNNER_TEMP/essai.env"
-          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored reel_ --test-threads=1
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored reel_tests::reel_ --test-threads=1
 
       - name: Signaler un échec contre Synapse
         if: >-

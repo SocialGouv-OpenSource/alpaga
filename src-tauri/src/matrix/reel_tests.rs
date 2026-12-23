@@ -7,7 +7,8 @@
 //! - carole et david, pour la clé de récupération et la vérification entre
 //!   sessions : ces essais donnent des clés de signature à leur compte, ce
 //!   qui changerait le démarrage du moteur pour les essais d'alice ;
-//! - émile, pour le profil qu'une version laisse à la suivante (#910).
+//! - émile, pour le profil qu'une version laisse à la suivante (#910), et pour
+//!   la bannière d'un message laissé non lu (#575).
 //!
 //! Ce que seul un vrai serveur montre (#845) : le chiffrement de bout en bout
 //! (échange des clés, message chiffré dans les deux sens) et les vraies
@@ -48,6 +49,7 @@ use matrix_sdk::{
             receipt::{ReceiptThread, ReceiptType},
             room::{encryption::RoomEncryptionEventContent, message::RoomMessageEventContent},
         },
+        serde::Raw,
     },
 };
 use serde_json::{Value, json};
@@ -97,7 +99,10 @@ async fn alpaga(serveur: &Serveur) -> Bench {
 /// connexion par mot de passe (l'app passe par le SSO de Tchap, que Synapse
 /// n'a pas ici), puis le même démarrage que l'app après la connexion.
 async fn alpaga_de(serveur: &Serveur, compte: &str) -> Bench {
-    let bench = Bench::new();
+    connecter(Bench::new(), serveur, compte).await
+}
+
+async fn connecter(bench: Bench, serveur: &Serveur, compte: &str) -> Bench {
     let service = bench.service.clone();
     let dir = service.stores_root().unwrap().join(random_hex(8).unwrap());
     let passphrase = random_hex(32).unwrap();
@@ -161,6 +166,67 @@ async fn accuse(salon: &Room, alice: &matrix_sdk::ruma::UserId) -> Option<OwnedE
         }
     }
     None
+}
+
+/// Une équipe (espace) créée par bob, où il invite alice.
+async fn equipe_de_bob(bob: &Client, alice: &matrix_sdk::ruma::UserId) -> Room {
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Équipe {}", random_hex(4).unwrap()));
+    demande.invite = vec![alice.to_owned()];
+    demande.creation_content = Some(Raw::new(&json!({ "type": "m.space" })).unwrap().cast_unchecked());
+    bob.create_room(demande).await.expect("équipe créée par bob")
+}
+
+/// Une invitation à une équipe (#1080) arrive par la vraie synchronisation,
+/// avec le nom de l'équipe et de la personne qui invite. Acceptée, l'équipe
+/// apparaît avec ses canaux à rejoindre ; refusée, l'invitation disparaît.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_invitation_a_une_equipe_acceptee_puis_refusee() {
+    let serveur = serveur();
+    let bench = alpaga(&serveur).await;
+    let alice = bench.service.client().await.unwrap().user_id().unwrap().to_owned();
+    let bob = bob(&serveur).await;
+    let invitation = |salons: &Value, id: &str| -> Option<Value> {
+        salons["teamInvites"].as_array()?.iter().find(|invite| invite["id"] == id).cloned()
+    };
+    let equipe = |salons: &Value, id: &str| {
+        salons["teams"].as_array().is_some_and(|equipes| equipes.iter().any(|equipe| equipe["id"] == id))
+    };
+
+    // Une équipe avec un canal ouvert à ses membres : le serveur ne montre pas
+    // un canal privé à qui n'y est pas invité.
+    let acceptee = equipe_de_bob(&bob, &alice).await;
+    let id = acceptee.room_id().to_string();
+    let mut demande = NewRoom::new();
+    demande.name = Some("Canal de l'équipe".to_owned());
+    let ouvert = json!({
+        "type": "m.room.join_rules",
+        "state_key": "",
+        "content": { "join_rule": "restricted", "allow": [{ "type": "m.room_membership", "room_id": id }] },
+    });
+    demande.initial_state = vec![Raw::new(&ouvert).unwrap().cast_unchecked()];
+    let canal = bob.create_room(demande).await.expect("canal créé par bob");
+    acceptee
+        .send_state_event_raw("m.space.child", canal.room_id().as_str(), json!({ "via": ["localhost"] }))
+        .await
+        .expect("canal rangé dans l'équipe");
+    let salons = salons_quand(&bench, "invitation à l'équipe", |salons| invitation(salons, &id).is_some()).await;
+    let recue = invitation(&salons, &id).unwrap();
+    assert!(recue["name"].as_str().is_some_and(|nom| nom.starts_with("Équipe ")), "{recue}");
+    assert!(recue["inviter"].as_str().is_some_and(|nom| !nom.is_empty()), "{recue}");
+    assert!(channel(&salons, &id).is_none(), "l'équipe est aussi dans les canaux");
+
+    bench.service.join(id.clone(), vec![]).await.expect("invitation acceptée");
+    salons_quand(&bench, "équipe rejointe", |salons| equipe(salons, &id) && invitation(salons, &id).is_none()).await;
+    let canaux = bench.service.browse(id).await.expect("canaux de l'équipe");
+    assert!(canaux.iter().any(|c| c.id == canal.room_id().as_str()), "canal de l'équipe absent de « Parcourir »");
+
+    let refusee = equipe_de_bob(&bob, &alice).await.room_id().to_string();
+    salons_quand(&bench, "seconde invitation", |salons| invitation(salons, &refusee).is_some()).await;
+    bench.service.leave(refusee.clone()).await.expect("invitation refusée");
+    let salons = salons_quand(&bench, "invitation retirée", |salons| invitation(salons, &refusee).is_none()).await;
+    assert!(!equipe(&salons, &refusee));
 }
 
 /// La chaîne entière : bob écrit dans un salon où il a invité alice ; le
@@ -434,6 +500,48 @@ async fn reel_salon_chiffre_messages_dans_les_deux_sens() {
     let (recu, genre) = message_affiche(&bench, &id, DE_BOB).await;
     assert_eq!(recu, reponse.as_str());
     assert_eq!(genre, "text", "le message de bob est resté illisible");
+}
+
+/// La bannière d'un message chiffré, d'un bout à l'autre (#575) : il arrive par
+/// la vraie synchronisation, le SDK le déchiffre et le juge avec les vraies
+/// règles du compte, et l'app demande la bannière au système, en clair, avec
+/// son canal. Ce qui n'a pas de bannière est vu par `alerts_tests`. L'affichage
+/// lui-même, par macOS, Windows ou Linux, reste à la recette.
+///
+/// Émile, et non alice : le message reste non lu, et la pastille d'alice est
+/// comptée par un autre essai. Avec bob seul, le canal n'a que deux membres :
+/// pour Matrix, chaque message y notifie comme un message direct.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_banniere_d_un_message_chiffre() {
+    let serveur = serveur();
+    let (bench, bureau) = Bench::with_alerts();
+    let bench = connecter(bench, &serveur, &serveur.emile).await;
+    let bob = bob(&serveur).await;
+    let (id, salon) = canal_chiffre_avec_bob(&bench, &bob).await;
+
+    // Un premier message, jusqu'à l'écran : la clé de bob est arrivée.
+    const PREMIER: &str = "Bonjour émile";
+    const MESSAGE: &str = "Tu as une minute ?";
+    bench.service.clone().timeline_open(id.clone(), None).await.expect("canal ouvert");
+    salon.send(RoomMessageEventContent::text_plain(PREMIER)).await.expect("premier message de bob");
+    message_affiche(&bench, &id, PREMIER).await;
+    let envoye =
+        salon.send(RoomMessageEventContent::text_plain(MESSAGE)).await.expect("message de bob").response.event_id;
+    assert_eq!(type_sur_le_serveur(&bob, &salon, &envoye).await, "m.room.encrypted", "le message est en clair");
+
+    let limite = Instant::now() + PATIENCE;
+    let banniere = loop {
+        let bannieres = bureau.banners.lock().unwrap().clone();
+        if let Some(banniere) = bannieres.iter().find(|b| b.body.contains(MESSAGE)) {
+            break banniere.clone();
+        }
+        assert!(Instant::now() < limite, "le message n'a pas eu sa bannière : {bannieres:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(banniere.body, format!("bob\u{a0}: {MESSAGE}"));
+    assert!(banniere.title.starts_with("Chiffré "), "le titre est le canal : {banniere:?}");
+    assert_eq!(banniere.room_id.as_deref(), Some(id.as_str()), "un clic ouvre le canal du message");
 }
 
 /// La règle d'accès Tchap d'un salon, contre un vrai serveur (#845, #735) :

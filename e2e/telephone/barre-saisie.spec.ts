@@ -1,6 +1,6 @@
 // Barre de la zone de saisie au téléphone (#369). Dans un écran de 320 px de large (grand
 // affichage d'Android, iPhone en affichage agrandi), elle tient sans déborder (RGAA
-// 10.11). Elle ne porte que « Aa », Emoji, Mention et « Envoyer ». « Aa » ouvre la mise en
+// 10.11). Elle porte « Aa », Joindre, Sondage, Emoji, Mention et « Envoyer ». « Aa » ouvre la mise en
 // forme dans une seconde rangée, sous la barre, qui reste ouverte d'un message à l'autre.
 import type { Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
@@ -45,11 +45,8 @@ test("à 320 px, rien ne déborde, et « Envoyer » envoie", async ({ page, depa
 });
 
 test("« Joindre » a sa place à 320 px", async ({ page, depart }) => {
-  // « Joindre » ne vient au téléphone qu'avec l'envoi de fichiers (#257) : il est montré
-  // ici comme il le sera, à côté d'Emoji et de Mention.
   await ouvrirDemo(page, depart);
   await ouvrirCanal(page, "général");
-  await page.addStyleTag({ content: "html.mobile .composer-bar .wide-only { display: inline-flex !important; }" });
   await expect(page.getByRole("button", { name: /^Joindre un fichier/ })).toBeVisible();
   expect(await debordements(page)).toEqual({ page: 320, hors: [] });
   await expect(page.getByRole("button", { name: "Envoyer" })).toBeInViewport({ ratio: 1 });

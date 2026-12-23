@@ -12,7 +12,9 @@ on:
 permissions: {}
 
 jobs:
-  # Comme « choix-mac » de build.yml, en court : le Mac de l'utilisateur s'il a une machine libre.
+  # Comme « choix-mac » de build.yml, en court : le Mac de l'utilisateur s'il est libre, ou occupé.
+  # Un job de la file l'occupe une à deux minutes : l'attendre vaut mieux qu'une heure chez GitHub
+  # (0.4.19, #1101).
   choix-mac:
     name: Mac de l'utilisateur ou de GitHub
     runs-on: ubuntu-latest
@@ -34,7 +36,9 @@ jobs:
           age=$(( $(date +%s) - heure ))
           case "$REF" in
             refs/tags/v* | refs/heads/main)
-              if [ "$age" -ge 0 ] && [ "$age" -lt 300 ] && [ "$libres" -ge 1 ]; then machine='["self-hosted","alpaga-mac"]'; fi ;;
+              if [ "$age" -ge 0 ] && [ "$age" -lt 300 ] && { [ "$libres" -ge 1 ] || [ "$raison" = occupé ]; }; then
+                machine='["self-hosted","alpaga-mac"]'
+              fi ;;
           esac
           echo "Choix du Mac : $machine (signal « ${MAC_LOCAL:-absent} », il y a ${age} s, sur $REF)" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "machine=$machine" >> "$GITHUB_OUTPUT"
@@ -42,7 +46,8 @@ jobs:
   # Linux x86-64 sous Ubuntu 22.04, comme l'AppImage (glibc). Mac Apple Silicon : sur le Mac de
   # l'utilisateur, compilé sur place ; sinon en croisé depuis un Mac Intel de GitHub, un autre
   # réservoir que les Mac arm64, qui manquent. Le cache de Rust est celui de tui.yml sur main
-  # (même clé, mêmes variables) : sans lui, la compilation croisée prenait une heure (0.4.12).
+  # (même clé, mêmes variables), quand il existe : sans lui, la compilation croisée prend une
+  # heure (0.4.12, 0.4.19).
   tui:
     name: TUI (${{ matrix.nom }})
     needs: choix-mac
