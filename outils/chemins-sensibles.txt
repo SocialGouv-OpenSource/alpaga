@@ -50,6 +50,9 @@ src-tauri/src/matrix.rs ~ cross_signing|secret_storage|recovery_key
 src-tauri/src/lib.rs fn recover|verification
 src-tauri/Cargo.toml ~ matrix-sdk|keyring
 src-tauri/Cargo.lock @ ^(matrix-sdk|vodozemac|ruma|keyring|rustls|ring$|aws-lc|security-framework)
+# Les copies de ruma-events et ruma-common : prises dans un dossier, elles n'ont pas de version suivie dans Cargo.lock.
+src-tauri/ruma-events/*
+src-tauri/ruma-common/*
 
 [Stockage et migrations]
 src-tauri/src/backup.rs

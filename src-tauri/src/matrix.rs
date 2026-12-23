@@ -125,6 +125,8 @@ pub(crate) mod drafts;
 mod drafts_tests;
 pub(crate) mod edits;
 #[cfg(test)]
+mod expired_calls_tests;
+#[cfg(test)]
 mod files_tests;
 #[cfg(test)]
 mod formatting_tests;
@@ -187,6 +189,8 @@ mod threads_tests;
 pub(crate) mod unmarked;
 #[cfg(test)]
 mod unread_tests;
+#[cfg(test)]
+mod unreadable_events_tests;
 pub(crate) mod uploads;
 #[cfg(test)]
 mod verification_tests;
