@@ -359,6 +359,24 @@ fn un_seul_exemplaire_par_integration() {
     assert_eq!(ids(&shell), [CHAT, "studio", "notes"]);
 }
 
+/// Une page rouverte n'est plus celle qu'on fermait : le délai de fermeture de
+/// la première ne ferme pas la seconde, onglet épinglé ou non.
+#[test]
+fn une_page_rouverte_n_est_pas_celle_qu_on_fermait() {
+    for pinned in [false, true] {
+        let shell = Shell::new();
+        assert_eq!(shell.page("studio"), None);
+        shell.reserve(&STUDIO, notes()).unwrap();
+        shell.pin("studio", pinned);
+        let first = shell.page("studio");
+        assert!(first.is_some() && shell.page("studio") == first);
+        assert!(shell.finish("studio").is_some());
+        assert_eq!(shell.page("studio"), None);
+        shell.reserve(&STUDIO, notes()).unwrap();
+        assert!(shell.page("studio").is_some() && shell.page("studio") != first);
+    }
+}
+
 /// Ce qu'une intégration annonce : occupée, fermer dit ce que cela entraîne ;
 /// le détail et l'alerte sont ses mots à elle, sur son onglet seulement.
 #[test]

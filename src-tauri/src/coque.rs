@@ -55,7 +55,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex, Once,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -235,6 +235,8 @@ struct Open {
     behaviour: Arc<dyn Behaviour>,
     /// Sa page est chargée, dans une vue. Sinon l'onglet est vide.
     loaded: bool,
+    /// Le numéro de cette page, jamais repris : rouverte, une page en a un autre.
+    page: u64,
     pinned: bool,
     /// La fermeture de sa page est demandée ; vrai si l'onglet s'en va avec elle.
     closing: Option<bool>,
@@ -253,11 +255,17 @@ struct Open {
 }
 
 impl Open {
+    fn next_page() -> u64 {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        LAST.fetch_add(1, Ordering::Relaxed)
+    }
+
     fn new(integration: &'static Integration, behaviour: Arc<dyn Behaviour>, loaded: bool, pinned: bool) -> Self {
         Self {
             integration,
             behaviour,
             loaded,
+            page: Self::next_page(),
             pinned,
             closing: None,
             status: Status::default(),
@@ -466,6 +474,7 @@ impl Shell {
             Some(tab) if tab.loaded => return Err(OpenError::AlreadyOpen),
             Some(tab) => {
                 tab.loaded = true;
+                tab.page = Open::next_page();
                 tab.behaviour = behaviour;
                 tab.closing = None;
                 tab.status = Status::default();
@@ -496,6 +505,11 @@ impl Shell {
         if let Some(tab) = inner.tabs.iter_mut().find(|tab| tab.key() == key && tab.loaded) {
             tab.status = status;
         }
+    }
+
+    /// Le numéro de la page chargée dans cet onglet, s'il y en a une.
+    fn page(&self, key: &str) -> Option<u64> {
+        self.0.lock().unwrap().tabs.iter().find(|tab| tab.key() == key && tab.loaded).map(|tab| tab.page)
     }
 
     /// La page d'un onglet a fini. Épinglé, il reste à sa place, vide ; sinon
@@ -1016,7 +1030,7 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
         apply(app, "onglet fermé");
         return;
     }
-    let (behaviour, key, delay) = {
+    let (behaviour, key, page, delay) = {
         let mut inner = SHELL.0.lock().unwrap();
         let Some(tab) = inner.tabs.iter_mut().find(|tab| tab.key() == key && tab.loaded) else { return };
         let leaves = how != Close::Page;
@@ -1026,7 +1040,7 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
             return;
         }
         tab.closing = Some(leaves);
-        (tab.behaviour.clone(), tab.key(), tab.integration.closing.min(MAX_CLOSING))
+        (tab.behaviour.clone(), tab.key(), tab.page, tab.integration.closing.min(MAX_CLOSING))
     };
     tracing::info!("coque : fermeture de l'onglet «\u{a0}{key}\u{a0}» demandée ({why})");
     cut(app, true, why);
@@ -1036,7 +1050,11 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(delay).await;
-        close(&app, key);
+        // Elle a pu finir plus tôt, et l'onglet se rouvrir : ce délai n'est pas
+        // celui de la nouvelle page.
+        if SHELL.page(key) == Some(page) {
+            close(&app, key);
+        }
     });
 }
 
