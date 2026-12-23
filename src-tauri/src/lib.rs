@@ -6,6 +6,7 @@ mod app_group;
 mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
+mod autofill;
 mod autostart;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
@@ -893,6 +894,12 @@ pub fn run() {
                 std::thread::spawn(move || updates::clear_leftovers(&name));
             }
             main_window(app.handle())?;
+            // Les mots tapés que WebView2 avait gardés (#1129). Pas pendant l'essai de
+            // démarrage, qui n'écrit rien dans les dossiers de l'app.
+            #[cfg(windows)]
+            if !probing {
+                autofill::clear_once(app.handle());
+            }
             let alerts = Arc::new(Alerts::new(app.handle().clone()));
             app.manage(alerts.clone());
             alerts.listen_clicks();
