@@ -3,8 +3,6 @@
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
 import {
-  lazy,
-  Suspense,
   useEffect,
   useId,
   useLayoutEffect,
@@ -50,7 +48,10 @@ import {
   useStore,
 } from "../lib/store";
 import { formatMib } from "../lib/uploads";
-import { IS_MOBILE } from "../mobile/platform";
+import { pickFiles } from "../mobile/attach";
+import { openSheet } from "../mobile/nav";
+import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
+import { EmojiPicker } from "./EmojiPickerLazy";
 import {
   IconAt,
   IconCheck,
@@ -77,9 +78,6 @@ import { ComposerFiles } from "./Uploads";
 import { canRecordVoice, VoiceRecorder } from "./VoiceRecorder";
 import { isolated } from "./ui";
 import { IS_MAC } from "./Navigation";
-
-/** Le sélecteur d’emoji (#264) et sa liste ne sont chargés qu’à la première ouverture. */
-const EmojiPicker = lazy(() => import("./EmojiPicker"));
 
 interface Props {
   draftKey: string;
@@ -747,20 +745,18 @@ export function Composer({
           />
         )}
         {picking && (
-          <Suspense fallback={null}>
-            <EmojiPicker
-              onPick={(unicode) => {
-                setPicking(false);
-                insert(unicode);
-              }}
-              onClose={(back) => {
-                setPicking(false);
-                // Au téléphone, le focus revient au bouton, comme après une fenêtre : la saisie
-                // ouvrirait le clavier (#320).
-                if (back) (IS_MOBILE ? emojiButton.current : ref.current)?.focus();
-              }}
-            />
-          </Suspense>
+          <EmojiPicker
+            onPick={(unicode) => {
+              setPicking(false);
+              insert(unicode);
+            }}
+            onClose={(back) => {
+              setPicking(false);
+              // Au téléphone, le focus revient au bouton, comme après une fenêtre : la saisie
+              // ouvrirait le clavier (#320).
+              if (back) (IS_MOBILE ? emojiButton.current : ref.current)?.focus();
+            }}
+          />
         )}
         {canAttach && <ComposerFiles draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
         {recording && roomId && (
@@ -918,7 +914,14 @@ export function Composer({
                   className="icon-btn"
                   aria-label="Joindre un fichier"
                   title={limit !== null ? `Joindre un fichier (${formatMib(limit)} au plus)` : "Joindre un fichier"}
-                  onClick={() => fileInput.current?.click()}
+                  aria-haspopup={IS_ANDROID ? "dialog" : undefined}
+                  onClick={() => {
+                    const input = fileInput.current;
+                    if (!input) return;
+                    // Android n’a pas le menu d’iOS : la feuille du téléphone le remplace (#336).
+                    if (IS_ANDROID) openSheet({ kind: "attach", pick: (source) => pickFiles(input, source) });
+                    else input.click();
+                  }}
                 >
                   <IconClip />
                 </button>

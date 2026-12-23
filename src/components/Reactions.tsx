@@ -4,8 +4,6 @@
 // au focus d’une réaction, une infobulle dit qui a réagi (#300).
 
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -28,9 +26,8 @@ import {
 import { useStore } from "../lib/store";
 import type { Message, Reaction } from "../lib/types";
 import { IS_MOBILE } from "../mobile/platform";
+import { EmojiPicker } from "./EmojiPickerLazy";
 import { Avatar } from "./ui";
-
-const EmojiPicker = lazy(() => import("./EmojiPicker"));
 
 /** Taille du sélecteur (`.react-picker`) : 352 × min(400 px, 60 % de la fenêtre). */
 const PICKER_WIDTH = 352;
@@ -123,16 +120,14 @@ export function ReactButton({
       </button>
       {pos && (
         <div className="react-picker" style={pos}>
-          <Suspense fallback={null}>
-            <EmojiPicker
-              label="Réagir avec un emoji"
-              onPick={(unicode) => {
-                close(true);
-                addReaction(roomId, threadRoot, m, unicode);
-              }}
-              onClose={close}
-            />
-          </Suspense>
+          <EmojiPicker
+            label="Réagir avec un emoji"
+            onPick={(unicode) => {
+              close(true);
+              addReaction(roomId, threadRoot, m, unicode);
+            }}
+            onClose={close}
+          />
         </div>
       )}
     </>

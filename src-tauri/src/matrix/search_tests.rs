@@ -159,8 +159,7 @@ async fn apres_trop_d_echecs_la_recherche_ne_lit_plus_que_l_appareil() {
 /// La synchronisation glissante de l'app, à laquelle le faux serveur répond sans
 /// rien de neuf. Refusée deux fois, elle ferait vider le cache d'événements au
 /// bout de 5 s (`sending.rs`), et l'essai perdrait ses messages.
-#[cfg(not(windows))]
-async fn quiet_sliding_sync(server: &MatrixMockServer) {
+pub(super) async fn quiet_sliding_sync(server: &MatrixMockServer) {
     Mock::given(method("POST"))
         .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
         .respond_with(

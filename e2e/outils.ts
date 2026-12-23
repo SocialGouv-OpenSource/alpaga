@@ -80,6 +80,17 @@ export async function immobile(page: Page) {
   );
 }
 
+/**
+ * Attend la liste du sélecteur d'emoji, tout le temps que l'essai a encore, comme
+ * `emoji-chargement.spec.ts` (#481). La première ouverture charge la liste, dessine des emojis
+ * témoins, puis affiche plus de 1 900 emojis d'un coup : sur un Mac Intel de GitHub, 3,7 s sans
+ * autre charge, et plus de 5 s dans la suite entière. Ce délai dépend de la machine, et n'est
+ * pas ce que ces essais vérifient : le délai ordinaire reprend après.
+ */
+export async function listeEmoji(selecteur: Locator) {
+  await expect(selecteur.getByRole("listbox", { name: "Emoji" })).toBeVisible({ timeout: test.info().timeout });
+}
+
 let tapAttend = false;
 /**
  * Fait attendre à chaque `locator.tap()` la fin des animations de la page (#796). Dans

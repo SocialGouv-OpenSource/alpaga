@@ -12,6 +12,8 @@
 export type SearchIndex =
   | { kind: "none" }
   | { kind: "building"; progress?: number }
+  /** Déjà indexé une fois en entier : seuls s’ajoutent les messages reçus app fermée (#1078). */
+  | { kind: "updating" }
   | { kind: "ready" }
   | { kind: "unavailable" };
 
@@ -115,8 +117,21 @@ export interface Section {
 /** Où ranger un canal : Favoris, Basse priorité, une section (son identifiant) ou nulle part (`none`). */
 export type Placement = "fav" | "low" | "none" | (string & {});
 
+/** Invitation en attente à une équipe (#1080). Celles à un canal sont des canaux `invited`. */
+export interface TeamInvite {
+  id: string;
+  name: string;
+  /** Adresse `mxc://` de l’avatar de l’espace. */
+  avatar: string | null;
+  topic: string;
+  /** Nom de la personne qui invite, si l’invitation le dit. */
+  inviter: string | null;
+}
+
 export interface RoomsUpdate {
   teams: Team[];
+  /** Absent : aucune. */
+  teamInvites?: TeamInvite[];
   channels: Channel[];
   /** Sections personnelles, dans leur ordre. */
   sections: Section[];

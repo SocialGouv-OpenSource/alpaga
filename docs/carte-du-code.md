@@ -129,15 +129,15 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Vérification de la session | `reel_tests.rs` (contre un vrai serveur) |  | `commun/verification.spec.ts` (démo ouverte avec `?session-a-verifier`) |
 | Liste des salons, non-lus | `rooms_tests.rs`, `unread_tests.rs`, `notify_tests.rs`, `left_rooms.rs` | `sections.test.ts`, `unread.test.ts`, `store.unread.test.ts`, `store.gone.test.ts` | `bureau/liste-non-lus.spec.ts`, `bureau/pastille.spec.ts`, `bureau/marquer-lu.spec.ts`, `bureau/sections.spec.ts`, `bureau/canal-suivant.spec.ts`, `bureau/invitations.spec.ts`, `bureau/tiroir.spec.ts`, `telephone/options-equipe.spec.ts` |
 | Messages, fils, lecture | `messages_tests.rs`, `threads_tests.rs`, `receipts_tests.rs`, `state_messages_tests.rs`, et les essais de `history.rs` | `rows.test.ts`, `readmarker.test.ts`, `store.threads.test.ts` | `bureau/parcours.spec.ts`, `bureau/repere-nouveaux.spec.ts`, `bureau/date-collee.spec.ts`, `bureau/actions-message.spec.ts`, `bureau/transferer.spec.ts`, `bureau/sondages.spec.ts`, `bureau/enregistres.spec.ts`, `bureau/fils-affiches.spec.ts`, `telephone/actions-message.spec.ts`, `telephone/onglets.spec.ts`, `commun/historique.spec.ts` |
-| Envoi, zone de saisie | `messages_tests.rs`, `drafts_tests.rs` | `commands.test.ts`, `store.commands.test.ts`, `mentions.test.ts`, `drafts.test.ts` | `bureau/commandes.spec.ts`, `bureau/commandes-effets.spec.ts`, `bureau/mise-en-forme.spec.ts`, `bureau/mentionner.spec.ts`, `bureau/qui-ecrit.spec.ts`, `bureau/apercu-lien.spec.ts`, `commun/brouillons.spec.ts`, `commun/emoji.spec.ts` |
+| Envoi, zone de saisie | `messages_tests.rs`, `drafts_tests.rs` | `commands.test.ts`, `store.commands.test.ts`, `mentions.test.ts`, `drafts.test.ts` | `bureau/commandes.spec.ts`, `bureau/commandes-effets.spec.ts`, `bureau/mise-en-forme.spec.ts`, `bureau/mentionner.spec.ts`, `bureau/qui-ecrit.spec.ts`, `bureau/apercu-lien.spec.ts`, `commun/brouillons.spec.ts`, `commun/emoji.spec.ts`, `commun/emoji-chargement.spec.ts` |
 | Pièces jointes | `files_tests.rs`, et les essais de `antivirus.rs`, `photos.rs`, `videos.rs` | `attachments.test.ts`, `store-uploads.test.ts` | `commun/pieces-jointes.spec.ts`, `commun/fichiers-refuses.spec.ts` |
 | Message vocal | essais de `capture.rs` et `uploads.rs` | `VoiceRecorder.test.ts` | `bureau/message-vocal.spec.ts` |
 | Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
-| Notifications | `alerts_tests.rs`, `notify_tests.rs`, `room_mention_tests.rs` | | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts` |
+| Notifications | `alerts_tests.rs` (de la synchronisation à la bannière demandée au système), `notify_tests.rs`, `room_mention_tests.rs`, `reel_tests.rs` (message chiffré) | | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts` |
 | Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
-| Canaux : rejoindre, créer, quitter, gérer | `rooms_tests.rs` | | `bureau/rejoindre-creer.spec.ts`, `bureau/quitter.spec.ts`, `bureau/membres.spec.ts`, `bureau/parametres-canal.spec.ts`, `bureau/fichiers-canal.spec.ts`, `bureau/signets.spec.ts`, `telephone/options-canal.spec.ts` |
+| Canaux : rejoindre, créer, quitter, gérer | `rooms_tests.rs` | | `bureau/rejoindre-creer.spec.ts`, `bureau/invitation-equipe.spec.ts`, `bureau/quitter.spec.ts`, `bureau/membres.spec.ts`, `bureau/parametres-canal.spec.ts`, `bureau/fichiers-canal.spec.ts`, `bureau/signets.spec.ts`, `telephone/options-canal.spec.ts` |
 | Compte et messages directs | | | `bureau/mon-compte.spec.ts`, `bureau/deconnexion.spec.ts`, `bureau/raccourcis-clavier.spec.ts`, `bureau/nouveau-message.spec.ts`, `bureau/fiche-personne.spec.ts`, `bureau/a-propos.spec.ts`, `telephone/compte.spec.ts` |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
@@ -146,7 +146,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |
 | Typographie des textes | `typographie_tests.rs` | `typographie.test.ts` | |
-| Contraste renforcé du système | | | `bureau/contraste-renforce.spec.ts` |
+| Contraste renforcé, du système ou choisi | | | `bureau/contraste-renforce.spec.ts`, `commun/contraste-choisi.spec.ts` |
 
 Le faux serveur ne chiffre pas. Le chiffrement de bout en bout et la vérification entre appareils sont essayés contre un vrai serveur (essais `reel_*`), et leurs écrans dans les navigateurs, où l’autre appareil est simulé par la démo (#890). Le même job joue la mise à jour d’une version à la suivante (#910) : le moteur de la version précédente écrit un profil (`profil_precedent_ecrit`), celui de la version candidate le rouvre (`profil_precedent_relu`). Le SSO de Tchap n’a aucun essai automatique. La recette ([`recette.md`](recette.md)) vérifie le tout à la main, avec deux comptes, avant chaque version.
 
@@ -172,6 +172,7 @@ Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
 - **Le jour collé en haut de la conversation peut cacher le focus.** Chromium s’arrête sous lui grâce à `scroll-padding-top`, WebKit l’ignore quand le focus fait défiler : `uncover` dans `messagelist.ts` rattrape (#954).
 - **Démo et moteur doivent rester d’accord.** Une méthode ajoutée à `Backend` sans son pendant dans `demo.ts` casse la démo, donc tous les essais de navigateur.
 - **`canvas.toBlob` peut attendre des secondes.** Chromium, donc l’app Windows, encode un `toBlob` pendant les temps morts de la page : sur un poste chargé, rien ne se passe pendant plusieurs secondes. Pour une petite image, `toDataURL` encode tout de suite (#1034).
+- **`lazy` et `Suspense` retardent l’affichage de 300 ms.** Après un contenu d’attente, même vide, React retient le suivant 300 ms, y compris si le module est déjà chargé. Pour ce qui s’ouvre d’un clic, charger le module dans un effet, comme `EmojiPickerLazy.tsx` (#1106).
 - **Pas de nouveau `.css` sans raison.** Une PR qui touche un `.css` fait aussi tourner WebKit, et change souvent les captures de référence, à refaire depuis les artefacts `captures-linux-*` de la CI.
 
 **Dans les essais**

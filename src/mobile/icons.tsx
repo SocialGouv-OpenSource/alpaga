@@ -63,3 +63,20 @@ export const IconPhone = ({ size }: P) => (
     <path d="M11 18h2" />
   </Icon>
 );
+
+/** Appareil photo : en prendre une, sous Android (#336). */
+export const IconCamera = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z" />
+    <circle cx="12" cy="13" r="3.5" />
+  </Icon>
+);
+
+/** Photos du téléphone, sous Android (#336) : une image. */
+export const IconPhotos = ({ size }: P) => (
+  <Icon size={size}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <circle cx="8.5" cy="9.5" r="1.5" />
+    <path d="m4 18 5-5 4 4 3-3 4 4" />
+  </Icon>
+);

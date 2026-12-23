@@ -17,6 +17,7 @@ import {
   chooseNotificationSound,
   closeModal,
   confirmDelete,
+  answerTeamInvite,
   confirmReport,
   createChannel,
   createPoll,
@@ -99,7 +100,14 @@ import { isTauri, openExternal } from "../lib/links";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
-import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
+import {
+  contrastChoice,
+  setContrastChoice,
+  setThemeChoice,
+  themeChoice,
+  type ContrastChoice,
+  type ThemeChoice,
+} from "../lib/theme";
 import type {
   Account,
   BrowseItem,
@@ -1176,6 +1184,7 @@ const THEMES: { id: ThemeChoice; name: string }[] = [
 /** Apparence : thème clair, sombre ou celui du système, propre à cet appareil. */
 export function AppearanceDialog() {
   const [choice, setChoice] = useState(themeChoice);
+  const [contrast, setContrast] = useState(contrastChoice);
   const emoticons = useStore((s) => s.emoticons);
   const linkPreviews = useStore((s) => s.linkPreviews);
   const sendTyping = useStore((s) => s.sendTyping);
@@ -1187,6 +1196,10 @@ export function AppearanceDialog() {
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
+  };
+  const pickContrast = (next: ContrastChoice) => {
+    setContrast(next);
+    setContrastChoice(next);
   };
   return (
     <Overlay label="Apparence" top={56}>
@@ -1216,6 +1229,27 @@ export function AppearanceDialog() {
             « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
             y compris quand il change au fil de la journée.
           </p>
+          <fieldset className="choice-group">
+            <legend className="label">Contraste</legend>
+            <label className={`choice${contrast === "system" ? " on" : ""}`}>
+              <input type="radio" name="contraste" checked={contrast === "system"} onChange={() => pickContrast("system")} />
+              <span>
+                <span className="choice-title">Système</span>
+                <span className="choice-desc">
+                  Suit le réglage de contraste {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de l’ordinateur"}.
+                </span>
+              </span>
+            </label>
+            <label className={`choice${contrast === "more" ? " on" : ""}`}>
+              <input type="radio" name="contraste" checked={contrast === "more"} onChange={() => pickContrast("more")} />
+              <span>
+                <span className="choice-title">Renforcé</span>
+                <span className="choice-desc">
+                  Textes, traits et bords plus marqués, dans Alpaga seulement, en clair comme en sombre.
+                </span>
+              </span>
+            </label>
+          </fieldset>
           {!IS_MOBILE && (
             <fieldset className="choice-group">
               <legend className="label">Densité des messages</legend>
@@ -2442,6 +2476,7 @@ export function Modals() {
   if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
+  if (modal === "team-invite") return <TeamInviteDialog />;
   if (modal === "ignore-person") return <IgnorePersonDialog />;
   if (modal === "report-message") return <ReportMessageDialog />;
   if (modal === "message-versions") return <MessageVersionsDialog />;
@@ -3360,6 +3395,59 @@ export function ReportMessageDialog() {
           </button>
         </div>
       </form>
+    </Overlay>
+  );
+}
+
+/**
+ * Répondre à une invitation à une équipe (#1080). Une équipe ne s’ouvre pas comme un canal : la
+ * réponse se donne ici, et l’équipe acceptée s’ouvre dès qu’elle arrive dans la liste.
+ */
+export function TeamInviteDialog() {
+  const invite = useStore((s) => s.teamInvites.find((t) => t.id === s.modalRoom));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Répondue ailleurs, ou retirée par la personne qui invite : plus rien à demander.
+  useEffect(() => {
+    if (!invite) closeModal();
+  }, [invite]);
+  if (!invite) return null;
+
+  const answer = async (accept: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const failure = await answerTeamInvite(invite.id, accept);
+    setBusy(false);
+    if (failure) setError(failure);
+  };
+  return (
+    <Overlay label="Invitation à une équipe" top={56}>
+      <div className="dialog dialog-confirm">
+        <DialogHead title="Invitation à une équipe" sub={sentence`Équipe ${invite.name}`} />
+        <div className="dialog-body">
+          <p>
+            {invite.inviter
+              ? sentence`${invite.inviter} vous invite à rejoindre cette équipe.`
+              : "Une invitation à rejoindre cette équipe vous attend."}
+          </p>
+          {invite.topic && <p>{isolated(invite.topic)}</p>}
+          <p>Vous pourrez ensuite parcourir ses canaux et choisir ceux que vous rejoignez.</p>
+          {error && (
+            <div className="row-error" role="alert">
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void answer(false)}>
+            Refuser
+          </button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void answer(true)}>
+            Rejoindre l’équipe
+          </button>
+        </div>
+      </div>
     </Overlay>
   );
 }

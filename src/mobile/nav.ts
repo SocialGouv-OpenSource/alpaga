@@ -2,6 +2,7 @@
 // Le canal ouvert, le fil et les fenêtres restent dans le magasin commun (store.ts).
 
 import { useSyncExternalStore } from "react";
+import type { AttachSource } from "./attach";
 
 export type Tab = "home" | "threads" | "mentions" | "search" | "account";
 
@@ -15,7 +16,9 @@ export type Sheet =
   /** Lien d’un message : où il mène, avant de l’ouvrir (#245). `text` : son texte affiché. */
   | { kind: "link"; href: string; text: string }
   /** Fiche d’une personne (#531) : l’auteur d’un message, touché à son nom ou à son avatar. */
-  | { kind: "person"; userId: string; name: string; avatar: string | null };
+  | { kind: "person"; userId: string; name: string; avatar: string | null }
+  /** Android : ce qu’on joint, au trombone (#336). `pick` ouvre le sélecteur du système. */
+  | { kind: "attach"; pick: (source: AttachSource) => void };
 
 interface MobileState {
   tab: Tab;
