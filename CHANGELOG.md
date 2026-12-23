@@ -15,7 +15,7 @@ de description à la version publiée.
 
 ## 0.4.18 — 23 décembre 2026
 
-- (aucune ligne « Pour les agents » dans les PR depuis v0.4.17)
+- **L’app Mac est signée et contrôlée par Apple.** Alpaga s’ouvre dès l’installation, sans passer par « Ouvrir quand même ». Après cette mise à jour, macOS peut vous redemander l’accès au trousseau : choisissez « Toujours autoriser ».
 
 ## 0.4.17 — 23 décembre 2026
 
