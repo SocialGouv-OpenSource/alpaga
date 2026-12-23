@@ -159,6 +159,17 @@ describe("noms des rangées", () => {
     expect(channelRowLabel(channel({ kind: "forum", invited: true }), true)).toBe(
       "migration-tchap, forum public, externes autorisés, invitation à rejoindre",
     );
+    // Appel de groupe en cours (#1160) : dit seulement là où la rangée le montre, même en sourdine.
+    expect(channelRowLabel(channel({ callParticipants: 3 }), false)).toBe("migration-tchap");
+    expect(channelRowLabel(channel({ callParticipants: 3 }), false, false, 3)).toBe(
+      "migration-tchap, appel de groupe en cours, 3 participants",
+    );
+    expect(channelRowLabel(channel({ notify: "mute", unread: true }), false, false, 1)).toBe(
+      "migration-tchap, notifications coupées, appel de groupe en cours, 1 participant",
+    );
+    expect(channelRowLabel(channel({ unread: true, unreadCount: 2 }), false, false, 2)).toBe(
+      "migration-tchap, appel de groupe en cours, 2 participants, 2 non lus",
+    );
     expect(channelRowLabel(channel({ notify: "mute" }), false)).toBe("migration-tchap, notifications coupées");
     // En sourdine (#391) : ni nombre ni « non lu », seulement les mentions.
     expect(channelRowLabel(channel({ notify: "mute", unread: true, unreadCount: 3 }), false)).toBe(

@@ -1,7 +1,7 @@
 // Barre des équipes (espaces Tchap) et barre latérale des canaux.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { channelRowLabel, teamRowLabel } from "../lib/a11y";
+import { callCount, channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
 import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
@@ -52,6 +52,7 @@ import {
   IconBellOff,
   IconContrast,
   IconBookmark,
+  IconCall,
   IconClock,
   IconCheck,
   IconChevron,
@@ -615,6 +616,8 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
   // reste celle d'un canal réglé sur « Tous les messages ».
   const mentions = c.invited ? c.mentions : mentionCount(c);
   const count = quiet || c.invited ? 0 : (c.unreadCount ?? 0);
+  // Appel de groupe en cours (#1160) : visible même en sourdine, et jamais un non-lu.
+  const call = c.invited ? 0 : (c.callParticipants ?? 0);
   // Salon lu : en retrait, pour que les non-lus ressortent d'un coup d'œil (#358).
   const classes = [
     "srow",
@@ -643,7 +646,7 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
         type="button"
         className={classes}
         aria-current={active ? "page" : undefined}
-        aria-label={channelRowLabel(c, external, draft)}
+        aria-label={channelRowLabel(c, external, draft, call)}
         onClick={() => openChannel(c.id, true)}
         // Glisser vers une section (#743), comme dans Mattermost. Au clavier : « Ranger dans »,
         // dans le menu « … » de la rangée.
@@ -675,6 +678,12 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
         {external && (
           <span className="ext-tag" title="Externes autorisés">
             EXT
+          </span>
+        )}
+        {call > 0 && (
+          <span className="srow-call" title={`Appel de groupe en cours, ${callCount(call)}`}>
+            <IconCall size={13} />
+            {capped(call)}
           </span>
         )}
         {mentions > 0 ? (

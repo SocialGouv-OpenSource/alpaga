@@ -13,8 +13,9 @@ import { everyMessageCounts, mentionCount } from "./unread";
  * Une conversation privée dit ses messages non lus, que compte sa pastille rouge (#491) :
  * « Marie Lefèvre, 3 non lus ». Seulement marquée non lue, elle n'annonce pas de message :
  * « Marie Lefèvre, non lu », comme son point.
+ * `call` : personnes dans l’appel de groupe en cours, là où la rangée le montre (#1160).
  */
-export function channelRowLabel(c: Channel, external: boolean | null, draft = false): string {
+export function channelRowLabel(c: Channel, external: boolean | null, draft = false, call = 0): string {
   const parts = [c.name];
   if (c.kind === "invite") parts.push("sur invitation");
   else if (c.kind === "forum") parts.push("forum public");
@@ -22,6 +23,8 @@ export function channelRowLabel(c: Channel, external: boolean | null, draft = fa
   // Un message commencé et pas envoyé (#652).
   if (draft) parts.push("brouillon");
   if (c.notify === "mute") parts.push("notifications coupées");
+  // Avant la pastille, et même en sourdine : un appel n’est pas un message non lu.
+  if (call > 0) parts.push("appel de groupe en cours", callCount(call));
   if (c.invited) parts.push("invitation à rejoindre");
   // Dans une conversation privée, où chaque message compte comme une mention, la pastille
   // rouge compte les messages non lus (#491).
@@ -32,6 +35,17 @@ export function channelRowLabel(c: Channel, external: boolean | null, draft = fa
   else if (c.unreadCount) parts.push(plural(c.unreadCount, "non lu", "non lus"));
   else if (c.unread) parts.push("non lu");
   return parts.join(", ");
+}
+
+/** Personnes dans un appel de groupe : « 3 participants » (#1160). */
+export const callCount = (participants: number) => plural(participants, "participant", "participants");
+
+/**
+ * Appel de groupe en cours, à l’ouverture de son canal ou quand il y commence (#1160) :
+ * « Appel de groupe en cours dans #migration-tchap, 3 participants ».
+ */
+export function callText(c: Channel, participants: number): string {
+  return ["Appel de groupe en cours", arrivalPlace(c, false)].filter(Boolean).join(" ") + `, ${callCount(participants)}`;
 }
 
 /** Titre de la fenêtre (RGAA 8.6) : l’écran affiché, puis l’app. « #général – Alpaga ». */
