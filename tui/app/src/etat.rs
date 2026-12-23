@@ -38,6 +38,11 @@ pub const AVIS: &str = "tui:avis";
 /// qu'on ouvre (#940).
 pub const BROUILLON: &str = "tui:brouillon";
 
+/// Les événements de la TUI pour rejoindre un canal (#936) : les canaux d'une
+/// équipe, puis le canal rejoint.
+pub const PARCOURS: &str = "tui:parcours";
+pub const REJOINT: &str = "tui:rejoint";
+
 /// L'événement de la TUI qui porte les réponses du moteur pour une
 /// conversation directe (#934) : personnes trouvées, conversation existante
 /// ou créée, erreur.
@@ -172,6 +177,15 @@ pub enum Action {
         room_id: String,
         non_lu: bool,
     },
+    /// Lit les canaux d'une équipe (#936).
+    Parcourir(String),
+    /// Rejoint un canal, ou accepte son invitation (#936).
+    Rejoindre {
+        room_id: String,
+        via: Vec<String>,
+    },
+    /// Refuse l'invitation à un canal (#936).
+    Refuser(String),
     /// Range un canal (#942) : `fav`, `low`, ou `none` pour le remettre dans
     /// Canaux ou Messages directs.
     Ranger {
@@ -218,6 +232,62 @@ pub struct Edition {
     /// Le texte de départ : inchangé, rien ne part.
     pub origine: String,
     pub citees: Vec<Citee>,
+}
+
+/// Les canaux d'une équipe, ouverts par « p » (#936).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Parcours {
+    pub equipe: String,
+    pub nom: String,
+    /// Le texte tapé, qui filtre les canaux par leur nom.
+    pub texte: String,
+    /// Absents tant que le moteur n'a pas répondu.
+    pub canaux: Option<Vec<CanalDEquipe>>,
+    pub choisi: usize,
+    pub erreur: bool,
+}
+
+/// Un canal d'une équipe, comme le moteur le rend (`BrowseItem`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CanalDEquipe {
+    pub id: String,
+    pub name: String,
+    pub topic: String,
+    pub member_count: u64,
+    pub joined: bool,
+    /// `team`, `invite` (sur invitation) ou `space`.
+    pub kind: String,
+    pub via: Vec<String>,
+}
+
+impl CanalDEquipe {
+    /// Ouvert aux membres de l'équipe : on y entre sans invitation.
+    pub fn ouvert(&self) -> bool {
+        self.kind == "team"
+    }
+}
+
+#[derive(Deserialize)]
+struct ParcoursRecu {
+    equipe: String,
+    /// `null` : le moteur n'a pas pu les lire.
+    canaux: Option<Vec<CanalDEquipe>>,
+}
+
+/// L'invitation affichée : le canal, et son nom (#936).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Invitation {
+    pub room_id: String,
+    pub nom: String,
+}
+
+/// Le canal qu'on vient de demander à rejoindre : il s'ouvre une fois entré,
+/// quand la liste des salons le montre (#936).
+#[derive(Clone, Debug, PartialEq)]
+struct Attendu {
+    room_id: String,
+    entre: bool,
 }
 
 /// Le brouillon d'un canal, ou d'un de ses fils (#940).
@@ -432,6 +502,11 @@ pub struct Appli {
     pub edition: Option<Edition>,
     /// « Supprimer ce message ? » est affiché (#932).
     pub suppression: Option<Suppression>,
+    /// Les canaux d'une équipe, ouverts par « p » (#936).
+    pub parcours: Option<Parcours>,
+    /// « Rejoindre ce canal ? », sur une invitation (#936).
+    pub invitation: Option<Invitation>,
+    attendu: Option<Attendu>,
     /// Toutes les touches de la liste sont affichées, par « ? ».
     pub aide: bool,
     /// Un refus du moteur, à la place de la ligne d'aide jusqu'à la touche suivante.
@@ -461,6 +536,14 @@ impl Default for Appli {
     }
 }
 
+impl Parcours {
+    /// Les canaux dont le nom contient le texte tapé, sans casse ni accents.
+    pub fn visibles(&self) -> Vec<&CanalDEquipe> {
+        let texte = plier(self.texte.trim());
+        self.canaux.iter().flatten().filter(|c| plier(&c.name).contains(&texte)).collect()
+    }
+}
+
 impl Appli {
     pub fn new() -> Self {
         Self {
@@ -480,6 +563,9 @@ impl Appli {
             brouillons: HashMap::new(),
             edition: None,
             suppression: None,
+            parcours: None,
+            invitation: None,
+            attendu: None,
             aide: false,
             avis: None,
             verification: None,
@@ -578,6 +664,17 @@ impl Appli {
                 }
                 Err(e) => tracing::warn!("liste des salons illisible : {e}"),
             }
+            return self.suivre_la_saisie(Self::ouvrir_l_attendu);
+        }
+        if nom == PARCOURS {
+            self.parcours_recu(json);
+            return None;
+        }
+        if nom == REJOINT {
+            if let Some(attendu) = self.attendu.as_mut().filter(|a| a.room_id == json) {
+                attendu.entre = true;
+            }
+            return self.suivre_la_saisie(Self::ouvrir_l_attendu);
         }
         if nom == "session" {
             match serde_json::from_str::<Session>(json) {
@@ -603,6 +700,9 @@ impl Appli {
                         self.vider_la_saisie();
                         self.brouillons.clear();
                         self.suppression = None;
+                        self.parcours = None;
+                        self.invitation = None;
+                        self.attendu = None;
                         self.aide = false;
                         self.avis = None;
                         self.tenu = None;
@@ -739,6 +839,14 @@ impl Appli {
         if std::mem::take(&mut self.aide) {
             return None;
         }
+        // Une invitation : « o » la prend, « r » la refuse, toute autre touche referme.
+        if let Some(Invitation { room_id, .. }) = self.invitation.take() {
+            return match cle.code {
+                KeyCode::Char('o' | 'O') => Some(self.rejoindre(room_id, Vec::new())),
+                KeyCode::Char('r' | 'R') => Some(Action::Refuser(room_id)),
+                _ => None,
+            };
+        }
         // « Supprimer ce message ? » : « o » supprime, toute autre touche referme.
         if let Some(suppression) = self.suppression.take() {
             return matches!(cle.code, KeyCode::Char('o' | 'O')).then_some(Action::Supprimer(suppression));
@@ -794,6 +902,7 @@ impl Appli {
             Session::Ready { .. } if self.fils.is_some() => self.touche_fils(cle),
             Session::Ready { .. } if self.mentions.is_some() => self.touche_mentions(cle),
             Session::Ready { .. } if self.direct.is_some() => self.touche_direct(cle, ctrl),
+            Session::Ready { .. } if self.parcours.is_some() => self.touche_parcours(cle, ctrl),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
@@ -805,6 +914,7 @@ impl Appli {
                     self.aide = true;
                     None
                 }
+                KeyCode::Char('p') => self.parcourir(),
                 KeyCode::Char('u') => self.marquer(),
                 KeyCode::Char('+') => self.ranger("fav", |c| c.favourite),
                 KeyCode::Char('-') => self.ranger("low", |c| c.low_priority && !c.favourite),
@@ -1016,6 +1126,7 @@ impl Appli {
                 self.fils = None;
                 self.mentions = None;
                 self.direct = None;
+                self.parcours = None;
                 self.ouvrir_resultat(Resultat { room_id, ..Default::default() })
             }
             _ => None,
@@ -1186,6 +1297,99 @@ impl Appli {
         Some(Action::Suite(suite))
     }
 
+    /// « p » : les canaux de l'équipe affichée (#936).
+    fn parcourir(&mut self) -> Option<Action> {
+        let equipe = self.equipe.clone()?;
+        let Some(nom) = self.salons.teams.iter().find(|e| e.id == equipe).map(|e| e.name.clone()) else {
+            self.avis = Some("Choisissez d’abord une équipe avec Tab : ces canaux ne sont dans aucune.".into());
+            return None;
+        };
+        self.attendu = None;
+        self.parcours = Some(Parcours { equipe: equipe.clone(), nom, ..Default::default() });
+        Some(Action::Parcourir(equipe))
+    }
+
+    fn parcours_recu(&mut self, json: &str) {
+        let Ok(recu) = serde_json::from_str::<ParcoursRecu>(json) else { return };
+        let Some(parcours) = self.parcours.as_mut().filter(|p| p.equipe == recu.equipe) else { return };
+        parcours.erreur = recu.canaux.is_none();
+        let mut canaux = recu.canaux.unwrap_or_default();
+        canaux.retain(|c| c.kind != "space");
+        // Ceux qu'on peut rejoindre d'abord, puis ceux où l'on est déjà.
+        canaux.sort_by_key(|c| (c.joined, !c.ouvert(), plier(&c.name)));
+        parcours.canaux = Some(canaux);
+    }
+
+    /// Une invitation prise, ou un canal choisi : il s'ouvrira une fois rejoint.
+    fn rejoindre(&mut self, room_id: String, via: Vec<String>) -> Action {
+        self.attendu = Some(Attendu { room_id: room_id.clone(), entre: false });
+        Action::Rejoindre { room_id, via }
+    }
+
+    /// Le canal rejoint s'ouvre quand la liste le montre, sauf si l'on est
+    /// passé à autre chose entre-temps.
+    fn ouvrir_l_attendu(&mut self) -> Option<Action> {
+        let room_id = self.attendu.as_ref().filter(|a| a.entre)?.room_id.clone();
+        self.salons.channels.iter().find(|c| c.id == room_id && !c.invited)?;
+        self.attendu = None;
+        self.parcours = None;
+        let libre = self.zone == Zone::Liste
+            && self.aller.is_none()
+            && self.recherche.is_none()
+            && self.fils.is_none()
+            && self.mentions.is_none()
+            && self.direct.is_none()
+            && self.invitation.is_none()
+            && self.verification.is_none();
+        if libre { self.ouvrir_resultat(Resultat { room_id, ..Default::default() }) } else { None }
+    }
+
+    /// Les canaux de l'équipe : le nom filtre, Entrée rejoint, ou ouvre celui
+    /// où l'on est déjà.
+    fn touche_parcours(&mut self, cle: KeyEvent, ctrl: bool) -> Option<Action> {
+        let parcours = self.parcours.as_mut()?;
+        match cle.code {
+            KeyCode::Esc => {
+                self.parcours = None;
+                self.attendu = None;
+            }
+            KeyCode::Up => parcours.choisi = parcours.choisi.saturating_sub(1),
+            KeyCode::Down => {
+                if parcours.choisi + 1 < parcours.visibles().len() {
+                    parcours.choisi += 1;
+                }
+            }
+            KeyCode::Backspace => {
+                parcours.texte.pop();
+                parcours.choisi = 0;
+            }
+            KeyCode::Char(c) if !ctrl => {
+                parcours.texte.push(c);
+                parcours.choisi = 0;
+            }
+            KeyCode::Enter if self.attendu.is_none() => {
+                let canal = (*parcours.visibles().get(parcours.choisi)?).clone();
+                if canal.joined {
+                    self.parcours = None;
+                    return self.ouvrir_resultat(Resultat { room_id: canal.id, ..Default::default() });
+                }
+                // Invité dans ce canal : c'est l'invitation qui se prend.
+                let invite = self.salons.channels.iter().any(|c| c.id == canal.id && c.invited);
+                if canal.ouvert() || invite {
+                    return Some(self.rejoindre(canal.id, canal.via));
+                }
+                self.avis = Some("Ce canal est sur invitation : demandez à l’un de ses membres.".into());
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Le canal est en train d'être rejoint.
+    pub fn on_rejoint(&self) -> bool {
+        self.attendu.is_some()
+    }
+
     /// Le canal choisi dans la liste, hors invitation.
     fn canal_choisi(&self) -> Option<&Canal> {
         let id = self.canal.as_ref()?;
@@ -1208,6 +1412,11 @@ impl Appli {
     /// Ouvre le canal choisi dans la liste.
     fn ouvrir_canal(&mut self) -> Option<Action> {
         let room_id = self.canal.clone()?;
+        // Une invitation ne s'ouvre pas : elle se prend ou se refuse (#936).
+        if let Some(canal) = self.salons.channels.iter().find(|c| c.id == room_id && c.invited) {
+            self.invitation = Some(Invitation { room_id, nom: canal.name.clone() });
+            return None;
+        }
         let mut fermer = Vec::new();
         if let Some(fil) = self.fil_ouvert.take() {
             fermer.push((fil.room_id, fil.thread_root));
@@ -1353,6 +1562,7 @@ impl Appli {
     fn refus(&mut self, json: &str) {
         let Ok(refus) = serde_json::from_str::<Refus>(json) else { return };
         self.avis = Some(refus.avis);
+        self.attendu = None;
         let Some(edition) = refus.edition else { return };
         let affiche = self
             .vue_active()
@@ -1453,6 +1663,11 @@ impl Appli {
         if let (Session::Ready { .. }, Some(aller)) = (&self.session, self.aller.as_mut()) {
             aller.texte.push_str(texte.trim());
             aller.choisi = 0;
+            return None;
+        }
+        if let (Session::Ready { .. }, Some(parcours)) = (&self.session, self.parcours.as_mut()) {
+            parcours.texte.push_str(texte.trim());
+            parcours.choisi = 0;
             return None;
         }
         if let (Session::Ready { .. }, Some(recherche)) = (&self.session, self.recherche.as_mut()) {
@@ -1652,6 +1867,40 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 }
                 if let Err(e) = service.clone().timeline_open(room_id, thread_root).await {
                     tracing::warn!("ouverture : {e:#}");
+                }
+            });
+        }
+        Action::Parcourir(equipe) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let canaux = service.browse(equipe.clone()).await;
+                if let Err(e) = &canaux {
+                    tracing::warn!("canaux de l'équipe : {e:#}");
+                }
+                let json = serde_json::json!({ "equipe": equipe, "canaux": canaux.ok() }).to_string();
+                let _ = retour.send(Evenement { nom: PARCOURS.to_owned(), json });
+            });
+        }
+        Action::Rejoindre { room_id, via } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                match service.join(room_id.clone(), via).await {
+                    Ok(()) => {
+                        let _ = retour.send(Evenement { nom: REJOINT.to_owned(), json: room_id });
+                    }
+                    Err(e) => {
+                        tracing::warn!("rejoindre : {e:#}");
+                        prevenir(&retour, &Refus { avis: format!("Canal non rejoint : {e}"), ..Default::default() });
+                    }
+                }
+            });
+        }
+        Action::Refuser(room_id) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                if let Err(e) = service.leave(room_id).await {
+                    tracing::warn!("invitation : {e:#}");
+                    prevenir(&retour, &Refus { avis: format!("Invitation non refusée : {e}"), ..Default::default() });
                 }
             });
         }
@@ -2279,6 +2528,122 @@ mod tests {
         );
         assert_eq!(appli.zone, Zone::Liste);
         assert!(appli.canal_ouvert.is_none());
+    }
+
+    /// Rejoindre un canal de l'équipe (#936) : il s'ouvre une fois que la liste
+    /// le montre ; un canal sur invitation ne se rejoint pas.
+    #[test]
+    fn parcourir_et_rejoindre() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = |rejoint: bool| {
+            let mut channels =
+                vec![serde_json::json!({"id": "!a", "teamIds": ["!e"], "name": "alpha", "kind": "team"})];
+            if rejoint {
+                channels.push(serde_json::json!({"id": "!z", "teamIds": ["!e"], "name": "Écoles", "kind": "team"}));
+            }
+            serde_json::json!({"teams": [{"id": "!e", "name": "Équipe"}], "channels": channels}).to_string()
+        };
+        appli.recevoir("rooms", &rooms(false));
+        assert_eq!(appli.touche(touche(KeyCode::Char('p'))), Some(Action::Parcourir("!e".into())));
+        // Comme le moteur l'écrit (`BrowseItem`).
+        let item = |id: &str, name: &str, kind: &'static str, joined| alpaga_moteur::model::BrowseItem {
+            id: id.into(),
+            name: name.into(),
+            avatar: None,
+            topic: String::new(),
+            member_count: 3,
+            joined,
+            kind,
+            via: vec!["serveur".into()],
+        };
+        let canaux = [
+            item("!a", "alpha", "team", true),
+            item("!s", "sous-espace", "space", false),
+            item("!p", "Privé", "invite", false),
+            item("!z", "Écoles", "team", false),
+        ];
+        appli.recevoir(PARCOURS, &serde_json::json!({"equipe": "!e", "canaux": canaux}).to_string());
+        let noms = |appli: &Appli| {
+            appli.parcours.as_ref().unwrap().visibles().iter().map(|c| c.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(noms(&appli), ["Écoles", "Privé", "alpha"]);
+        appli.touche(touche(KeyCode::Down));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), None);
+        assert!(appli.avis.as_ref().unwrap().contains("sur invitation"));
+
+        appli.coller("eco");
+        assert_eq!(noms(&appli), ["Écoles"]);
+        let rejoindre = Action::Rejoindre { room_id: "!z".into(), via: vec!["serveur".into()] };
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(rejoindre.clone()));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), None, "une demande à la fois");
+        // Refusé : on peut réessayer.
+        appli.recevoir(AVIS, r#"{"avis": "Canal non rejoint"}"#);
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(rejoindre));
+        assert_eq!(appli.recevoir(REJOINT, "!z"), None, "pas encore dans la liste");
+        assert_eq!(
+            appli.recevoir("rooms", &rooms(true)),
+            Some(Action::Ouvrir { room_id: "!z".into(), thread_root: None, fermer: vec![] })
+        );
+        assert_eq!((appli.parcours.is_none(), appli.zone), (true, Zone::Canal));
+
+        // Illisibles : c'est dit. « Autres canaux » n'est pas une équipe.
+        appli.zone = Zone::Liste;
+        appli.touche(touche(KeyCode::Char('p')));
+        appli.recevoir(PARCOURS, r#"{"equipe": "!e", "canaux": null}"#);
+        assert!(appli.parcours.as_ref().unwrap().erreur);
+        appli.touche(touche(KeyCode::Esc));
+        appli.equipe = Some(AUTRES.into());
+        assert_eq!(appli.touche(touche(KeyCode::Char('p'))), None);
+        assert!(appli.parcours.is_none() && appli.avis.is_some());
+    }
+
+    /// Une invitation (#936) ne s'ouvre pas : « o » la prend et ouvre le canal,
+    /// « r » la refuse ; passé à autre chose, rien ne s'ouvre tout seul.
+    #[test]
+    fn invitation_prise_ou_refusee() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = |invited: bool| {
+            serde_json::json!({"channels": [{"id": "!i", "name": "Projet", "kind": "team", "invited": invited}]})
+                .to_string()
+        };
+        appli.recevoir("rooms", &rooms(true));
+        let ouvrir_l_invitation = |appli: &mut Appli| {
+            assert_eq!(appli.touche(touche(KeyCode::Enter)), None);
+            assert_eq!(appli.invitation, Some(Invitation { room_id: "!i".into(), nom: "Projet".into() }));
+        };
+        ouvrir_l_invitation(&mut appli);
+        assert_eq!(appli.touche(touche(KeyCode::Char('r'))), Some(Action::Refuser("!i".into())));
+        ouvrir_l_invitation(&mut appli);
+        assert_eq!(appli.touche(touche(KeyCode::Esc)), None);
+        assert_eq!((appli.invitation.is_none(), appli.zone), (true, Zone::Liste));
+
+        let prendre = Some(Action::Rejoindre { room_id: "!i".into(), via: vec![] });
+        ouvrir_l_invitation(&mut appli);
+        assert_eq!(appli.touche(touche(KeyCode::Char('o'))), prendre);
+        appli.recevoir("rooms", &rooms(false));
+        assert_eq!(appli.zone, Zone::Liste, "pas avant la réponse du moteur");
+        assert!(matches!(appli.recevoir(REJOINT, "!i"), Some(Action::Ouvrir { .. })));
+
+        appli.touche(touche(KeyCode::Esc));
+        appli.recevoir("rooms", &rooms(true));
+        ouvrir_l_invitation(&mut appli);
+        assert_eq!(appli.touche(touche(KeyCode::Char('o'))), prendre);
+        appli.touche(touche(KeyCode::Char('/')));
+        appli.recevoir(REJOINT, "!i");
+        assert_eq!(appli.recevoir("rooms", &rooms(false)), None);
+        assert!(appli.recherche.is_some());
     }
 
     /// Marquer et ranger le canal choisi (#942) : chaque touche fait, puis défait.

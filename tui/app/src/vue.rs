@@ -12,7 +12,9 @@ use ratatui::{
 
 use crate::{
     canaux::Canal,
-    etat::{Aller, Appli, Direct, ListeFils, ListeMentions, Recherche, Resultat, Session, Verification, Vue, Zone},
+    etat::{
+        Aller, Appli, Direct, ListeFils, ListeMentions, Parcours, Recherche, Resultat, Session, Verification, Vue, Zone,
+    },
     messages, sas,
     serveurs::SERVEURS,
 };
@@ -94,6 +96,12 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         fenetre_direct(frame, direct);
     } else if appli.aide {
         fenetre_aide(frame);
+    } else if let Some(invitation) = &appli.invitation {
+        let lignes = vec![Line::from(invitation.nom.clone().bold()), Line::from("On vous invite dans ce canal.")];
+        let consigne = groupes(&["o : rejoindre", "r : refuser", "Échap : plus tard"]).bold();
+        fenetre(frame, "Invitation", lignes, Line::from(consigne));
+    } else if let Some(parcours) = &appli.parcours {
+        fenetre_parcours(frame, parcours, appli.on_rejoint());
     } else if let Some(suppression) = &appli.suppression {
         let extrait = suppression.corps.split_whitespace().collect::<Vec<_>>().join(" ");
         let extrait = if extrait.chars().count() > 200 {
@@ -174,12 +182,13 @@ fn repliees(ligne: &Line, largeur: u16) -> u16 {
 }
 
 /// Les touches de la liste des canaux : toutes ne tiennent pas sur la ligne d'aide.
-const TOUCHES_DE_LA_LISTE: [(&str, &str); 15] = [
+const TOUCHES_DE_LA_LISTE: [(&str, &str); 16] = [
     ("↑ ↓", "choisir un canal"),
     ("Entrée", "l’ouvrir"),
     ("Tab", "équipe suivante"),
     ("Ctrl+K", "aller à un canal par son nom"),
     ("/", "rechercher dans les messages"),
+    ("p", "parcourir les canaux de l’équipe, en rejoindre un"),
     ("n", "nouveau message direct"),
     ("m", "vos mentions"),
     ("f", "vos fils"),
@@ -191,6 +200,47 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 15] = [
     ("d", "se déconnecter"),
     ("q", "quitter"),
 ];
+
+/// Les canaux de l'équipe (#936) : dix au plus autour du choisi, avec leur
+/// nombre de membres et leur sujet.
+fn fenetre_parcours(frame: &mut Frame, parcours: &Parcours, on_rejoint: bool) {
+    let mut lignes =
+        vec![Line::from(vec![Span::raw("› "), Span::raw(parcours.texte.clone()), Span::raw("▏")]), Line::from("")];
+    let visibles = parcours.visibles();
+    let etat = match &parcours.canaux {
+        _ if parcours.erreur => Some("Les canaux de l’équipe n’ont pas pu être lus."),
+        None => Some("Lecture des canaux…"),
+        Some(_) if on_rejoint => Some("Entrée dans le canal…"),
+        Some(tous) if tous.is_empty() => Some("Aucun canal dans cette équipe."),
+        Some(_) if visibles.is_empty() => Some("Aucun canal ne porte ce nom."),
+        Some(_) => None,
+    };
+    if let Some(etat) = etat {
+        lignes.push(Line::from(etat.dim()));
+    }
+    let largeur = usize::from(frame.area().width.saturating_sub(6).min(74));
+    let debut = parcours.choisi.saturating_sub(9);
+    for (i, canal) in visibles.iter().enumerate().skip(debut).take(10) {
+        let choisi = i == parcours.choisi;
+        let ou = if canal.joined {
+            "vous y êtes".to_owned()
+        } else if !canal.ouvert() {
+            "sur invitation".to_owned()
+        } else {
+            format!("{} membre{}", canal.member_count, if canal.member_count > 1 { "s" } else { "" })
+        };
+        // Une ligne par canal : le sujet est coupé à ce qui reste.
+        let debut_de_ligne = format!("{} {}  {ou}", if choisi { "›" } else { " " }, canal.name);
+        let reste = largeur.saturating_sub(Line::from(debut_de_ligne.as_str()).width() + 3);
+        let sujet: String = canal.topic.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(reste).collect();
+        let suite = if sujet.is_empty() { ou } else { format!("{ou} · {sujet}") };
+        let nom = Span::raw(format!("{} {}", if choisi { "›" } else { " " }, canal.name));
+        let ligne = Line::from(vec![nom, Span::raw(format!("  {suite}")).dim()]);
+        lignes.push(if choisi { ligne.reversed() } else { ligne });
+    }
+    let consigne = Line::from(groupes(&["Entrée : rejoindre ou ouvrir", "↑ ↓ : choisir", "Échap : fermer"]).dim());
+    fenetre(frame, &format!("Canaux : {}", parcours.nom), lignes, consigne);
+}
 
 fn fenetre_aide(frame: &mut Frame) {
     let lignes = TOUCHES_DE_LA_LISTE
@@ -763,6 +813,39 @@ mod tests {
         assert!(vu.contains("Supprimer ce message ?") && vu.contains("o : supprimer"), "{vu}");
         appli.recevoir(crate::etat::AVIS, r#"{"avis": "Message non supprimé : refus"}"#);
         assert!(ecran(&appli).contains("Message non supprimé : refus"));
+    }
+
+    /// Les canaux de l'équipe et une invitation (#936), dans un petit terminal.
+    #[test]
+    fn parcours_et_invitation() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = r#"{"teams": [{"id": "!e", "name": "Équipe"}],
+            "channels": [{"id": "!i", "teamIds": ["!e"], "name": "Projet", "kind": "team", "invited": true}]}"#;
+        appli.recevoir("rooms", rooms);
+        let voir = |appli: &Appli| {
+            let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
+            terminal.draw(|frame| dessiner(frame, appli)).unwrap();
+            let vu: String = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
+            vu.replace('\u{a0}', " ")
+        };
+        appli.touche(crossterm::event::KeyCode::Enter.into());
+        let vu = voir(&appli);
+        assert!(vu.contains("On vous invite dans ce canal") && vu.contains("r : refuser"), "{vu}");
+        appli.touche(crossterm::event::KeyCode::Esc.into());
+        appli.touche(crossterm::event::KeyCode::Char('p').into());
+        assert!(voir(&appli).contains("Lecture des canaux…"));
+        let sujet = "Un sujet bien trop long pour tenir sur la ligne de son canal";
+        let canaux =
+            serde_json::json!([{"id": "!z", "name": "Écoles", "topic": sujet, "memberCount": 12, "kind": "team"}]);
+        appli.recevoir(crate::etat::PARCOURS, &serde_json::json!({"equipe": "!e", "canaux": canaux}).to_string());
+        let vu = voir(&appli);
+        assert!(vu.contains("› Écoles  12 membres · Un sujet") && !vu.contains("son canal"), "{vu}");
     }
 
     /// « ? » : chaque touche de la liste a sa ligne, dans un petit terminal aussi.
