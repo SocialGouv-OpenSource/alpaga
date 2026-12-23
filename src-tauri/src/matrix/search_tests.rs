@@ -21,6 +21,8 @@ use matrix_sdk::{
 };
 use serde_json::json;
 
+#[cfg(not(windows))]
+use super::session_tests::Bench;
 use super::{
     messages_tests::{ROOM, session_with_room},
     search::{MAX_LOST, load_page},
@@ -152,4 +154,97 @@ async fn apres_trop_d_echecs_la_recherche_ne_lit_plus_que_l_appareil() {
     // La page suivante de la même recherche : plus rien n'est demandé.
     assert_eq!(ids(load_page(page(1000, 100), &lost).await), ["$garde"]);
     assert_eq!(asked().await, before);
+}
+
+/// La synchronisation glissante de l'app, à laquelle le faux serveur répond sans
+/// rien de neuf. Refusée deux fois, elle ferait vider le cache d'événements au
+/// bout de 5 s (`sending.rs`), et l'essai perdrait ses messages.
+#[cfg(not(windows))]
+async fn quiet_sliding_sync(server: &MatrixMockServer) {
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "pos": "1", "lists": {}, "rooms": {}, "extensions": {} }))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .mount(server.server())
+        .await;
+}
+
+/// L'index d'un salon recréé vide par le SDK, faute de fichiers ouverts
+/// (#1068) : ses anciens messages, pourtant sur l'appareil, ne se trouvent plus,
+/// et la remontée ne les y remet pas. La réparation les fait revenir, sans le
+/// serveur. Pas sous Windows, où l'index reste en mémoire (#736).
+#[cfg(not(windows))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_index_recree_vide_est_complete_depuis_l_appareil() {
+    use matrix_sdk::event_cache::SearchBackfillStrategy;
+
+    use super::search::{REINDEXED, REPAIRED};
+
+    async fn found(bench: &Bench) -> bool {
+        let hits = bench.service.clone().search_messages("comité".into(), None).await.unwrap();
+        hits.iter().any(|hit| hit.key == "$comite")
+    }
+    /// Une relance de l'app, puis la remontée de l'historique, comme en vrai.
+    async fn relaunch(bench: &mut Bench) {
+        bench.reopen_app();
+        bench.service.clone().restore().await;
+        let client = bench.service.client().await.unwrap();
+        client.event_cache().unwrap().run_search_backfill(SearchBackfillStrategy::Background).await;
+    }
+
+    let server = MatrixMockServer::new().await;
+    quiet_sliding_sync(&server).await;
+    let mut bench = session_with_room(&server).await;
+    let base = bench.stores_dir().join("base");
+    std::fs::write(base.join("essai-remontee"), b"").unwrap();
+    let client = bench.service.client().await.unwrap();
+    let message = json!({
+        "type": "m.room.message", "sender": "@autre:localhost", "event_id": "$comite", "origin_server_ts": 10,
+        "content": { "msgtype": "m.text", "body": "Réunion du comité lundi" },
+    });
+    let sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": "s2",
+            "rooms": { "join": { ROOM: { "timeline": { "events": [message], "limited": false } } } },
+        })))
+        .mount_as_scoped(server.server())
+        .await;
+    client.sync_once(SyncSettings::default()).await.unwrap();
+    drop((sync, client));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !found(&bench).await {
+        assert!(Instant::now() < deadline, "le message n'est pas entré dans l'index");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // La panne : l'index du salon est effacé, les marqueurs restent.
+    bench.close_app().await;
+    let index = base.join("recherche");
+    std::fs::remove_dir_all(index.join(ROOM)).unwrap();
+    std::fs::write(index.join(REINDEXED), b"").unwrap();
+    assert!(index.join(REPAIRED).exists());
+    relaunch(&mut bench).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!found(&bench).await, "la remontée suffit : la réparation ne sert à rien");
+
+    // La première version corrigée : elle ne s'est pas encore marquée.
+    bench.close_app().await;
+    std::fs::remove_file(index.join(REPAIRED)).unwrap();
+    // Fermée avant la fin : le marqueur du SDK est retiré, rien n'est réindexé.
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+    bench.close_app().await;
+    assert!(index.join(REPAIRED).exists() && !index.join(REINDEXED).exists());
+    // Le lancement suivant reprend.
+    relaunch(&mut bench).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !found(&bench).await {
+        assert!(Instant::now() < deadline, "le message n'est pas revenu dans l'index");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(index.join(REPAIRED).exists() && index.join(REINDEXED).exists());
 }
