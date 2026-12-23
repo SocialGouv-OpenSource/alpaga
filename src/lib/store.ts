@@ -169,6 +169,8 @@ export type Modal =
   | "shortcuts"
   /** Accueil du premier lancement (#676), qu’on retrouve dans le menu du compte. */
   | "welcome"
+  /** Téléphone : où mettre ce qu’une autre app partage (#962), `src/mobile/incoming.ts`. */
+  | "incoming-share"
   /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
   | "forward-message"
   /** Signaler le message `reporting` à la modération (#784) : motif et confirmation. */
@@ -2193,7 +2195,7 @@ export function setDraft(key: string, value: string) {
  */
 const DRAFT_DELAY = 500;
 /** Zones de saisie dont le brouillon est gardé, par clé de timeline : leur canal et leur fil. */
-const draftPlaces = new Map<string, { roomId: string; threadRoot: string | null }>();
+const draftPlaces = new Map<string, { roomId: string; threadRoot: string | null; loaded: Promise<void> }>();
 /** Ce que le moteur garde pour chaque zone : rien n’est réécrit tant que rien ne change. */
 const draftsKept = new Map<string, string>();
 const draftTimers = new Map<string, number>();
@@ -2206,9 +2208,8 @@ let draftTurn = 0;
 function restoreDraft(roomId: string, threadRoot: string | null) {
   const key = tlKey(roomId, threadRoot);
   if (draftPlaces.has(key)) return;
-  draftPlaces.set(key, { roomId, threadRoot });
   const turn = draftTurn;
-  backend.draftLoad(roomId, threadRoot).then(
+  const loaded = backend.draftLoad(roomId, threadRoot).then(
     (kept) => {
       // Ce qui a été tapé entre-temps l’emporte, et sera rangé à son tour.
       if (turn !== draftTurn || state.drafts[key] !== undefined) return;
@@ -2221,6 +2222,16 @@ function restoreDraft(roomId: string, threadRoot: string | null) {
       // Illisible : la zone de saisie part vide, et la prochaine frappe le remplace.
     },
   );
+  draftPlaces.set(key, { roomId, threadRoot, loaded });
+}
+
+/** Ajoute un texte venu d’une autre app (#962) à la suite du brouillon du canal, sans en rien perdre. */
+export async function appendDraft(roomId: string, text: string) {
+  const key = tlKey(roomId, null);
+  restoreDraft(roomId, null);
+  await draftPlaces.get(key)?.loaded;
+  const before = (state.drafts[key] ?? "").trimEnd();
+  setDraft(key, before ? `${before}\n${text}` : text);
 }
 
 /** Range le brouillon de cette zone : peu après la dernière frappe, ou tout de suite s’il est vide. */

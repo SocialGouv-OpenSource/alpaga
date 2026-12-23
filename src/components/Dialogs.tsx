@@ -151,7 +151,7 @@ interface OverlayProps {
   alert?: { title: string; text: string };
 }
 
-function Overlay({ children, label, top = 80, alert }: OverlayProps) {
+export function Overlay({ children, label, top = 80, alert }: OverlayProps) {
   const shell = useRef<HTMLDivElement>(null);
   useDialogFocus(shell);
   return (
@@ -3761,17 +3761,29 @@ function PollCreateDialog() {
 }
 
 /**
- * Transférer un message (#616) : le choix du canal ou de la conversation, comme dans
- * « Aller à… » (flèches, Entrée). Le message repart tel quel, sans mention « Transféré »,
- * comme dans Tchap et Element. Une pièce jointe chiffrée ne va que vers un canal chiffré.
+ * Choix d’un canal ou d’une conversation, par la recherche ou dans la liste, comme dans
+ * « Aller à… » : « Transférer » (#616), et un partage reçu au téléphone (#962).
  */
-function ForwardDialog() {
-  const target = useStore((s) => s.forwarding);
+export function ChannelPicker({
+  label,
+  placeholder,
+  busy,
+  blocked = () => null,
+  onPick,
+}: {
+  label: string;
+  placeholder: string;
+  /** Ce qui se fait pendant l’attente, ou null. */
+  busy: string | null;
+  /** Pourquoi ce canal ne peut pas être choisi, ou null. */
+  blocked?: (c: Channel) => string | null;
+  /** Rend l’erreur à afficher, ou null. */
+  onPick: (c: Channel) => Promise<string | null>;
+}) {
   const channels = useStore((s) => s.channels);
   const teams = useStore((s) => s.teams);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -3786,17 +3798,95 @@ function ForwardDialog() {
   useEffect(() => {
     list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
   }, [index]);
-  if (!target) return null;
-  const blocked = (c: Channel) => target.encryptedFile && !c.encrypted;
   const where = (c: Channel) => (isDirect(c) ? (c.kind === "dm" ? "Message direct" : "Groupe") : (teams.find((t) => c.teamIds.includes(t.id))?.name ?? "Hors équipe"));
 
-  const send = async (c: Channel | undefined) => {
+  const pick = async (c: Channel | undefined) => {
     if (!c || busy || blocked(c)) return;
-    setBusy(true);
     setError(null);
+    setError(await onPick(c));
+  };
+
+  return (
+    <>
+      <div className="switch-input">
+        <IconSearch size={18} />
+        <label htmlFor={`${id}-search`} className="sr-only">
+          {label}
+        </label>
+        <input
+          id={`${id}-search`}
+          value={query}
+          autoFocus
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={placeholder}
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={`${id}-list`}
+          aria-activedescendant={options[index] ? `${id}-${index}` : undefined}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setIndex((i) => Math.min(i + 1, options.length - 1));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setIndex((i) => Math.max(i - 1, 0));
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              void pick(options[index]);
+            }
+          }}
+        />
+      </div>
+      <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list}>
+        {options.length === 0 && <p className="forward-empty">Aucun canal ni conversation ne correspond.</p>}
+        {options.map((c, i) => (
+          <button
+            key={c.id}
+            id={`${id}-${i}`}
+            data-index={i}
+            type="button"
+            role="option"
+            tabIndex={-1}
+            aria-selected={i === index}
+            aria-disabled={blocked(c) !== null || undefined}
+            className="switch-item"
+            onMouseMove={() => setIndex(i)}
+            onClick={() => void pick(c)}
+          >
+            <ChannelIcon channel={c} />
+            <span className="ellipsis grow">{channelName(c)}</span>
+            <span className="switch-team">{blocked(c) ?? where(c)}</span>
+          </button>
+        ))}
+      </div>
+      {(busy || error) && (
+        <div className="switch-foot" role="status">
+          {busy ?? <span className="row-error">{error}</span>}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Transférer un message (#616) : le choix du canal ou de la conversation, comme dans
+ * « Aller à… » (flèches, Entrée). Le message repart tel quel, sans mention « Transféré »,
+ * comme dans Tchap et Element. Une pièce jointe chiffrée ne va que vers un canal chiffré.
+ */
+function ForwardDialog() {
+  const target = useStore((s) => s.forwarding);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+  if (!target) return null;
+  const blocked = (c: Channel) => (target.encryptedFile && !c.encrypted ? "Non chiffré" : null);
+
+  const send = async (c: Channel) => {
+    setBusy(true);
     const failure = await forwardTo(c.id);
     setBusy(false);
-    if (failure) setError(failure);
+    return failure;
   };
 
   return (
@@ -3827,64 +3917,13 @@ function ForwardDialog() {
             </p>
           )}
         </div>
-        <div className="switch-input">
-          <IconSearch size={18} />
-          <label htmlFor={`${id}-search`} className="sr-only">
-            Transférer vers
-          </label>
-          <input
-            id={`${id}-search`}
-            value={query}
-            autoFocus
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="Transférer vers un canal ou une personne…"
-            role="combobox"
-            aria-expanded="true"
-            aria-controls={`${id}-list`}
-            aria-activedescendant={options[index] ? `${id}-${index}` : undefined}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setIndex((i) => Math.min(i + 1, options.length - 1));
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setIndex((i) => Math.max(i - 1, 0));
-              } else if (e.key === "Enter") {
-                e.preventDefault();
-                void send(options[index]);
-              }
-            }}
-          />
-        </div>
-        <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list}>
-          {options.length === 0 && <p className="forward-empty">Aucun canal ni conversation ne correspond.</p>}
-          {options.map((c, i) => (
-            <button
-              key={c.id}
-              id={`${id}-${i}`}
-              data-index={i}
-              type="button"
-              role="option"
-              tabIndex={-1}
-              aria-selected={i === index}
-              aria-disabled={blocked(c) || undefined}
-              className="switch-item"
-              onMouseMove={() => setIndex(i)}
-              onClick={() => void send(c)}
-            >
-              <ChannelIcon channel={c} />
-              <span className="ellipsis grow">{channelName(c)}</span>
-              <span className="switch-team">{blocked(c) ? "Non chiffré" : where(c)}</span>
-            </button>
-          ))}
-        </div>
-        {(busy || error) && (
-          <div className="switch-foot" role="status">
-            {busy ? "Transfert…" : <span className="row-error">{error}</span>}
-          </div>
-        )}
+        <ChannelPicker
+          label="Transférer vers"
+          placeholder="Transférer vers un canal ou une personne…"
+          busy={busy ? "Transfert…" : null}
+          blocked={blocked}
+          onPick={send}
+        />
       </div>
     </Overlay>
   );
