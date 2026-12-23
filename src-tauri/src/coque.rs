@@ -1090,8 +1090,11 @@ fn apply(app: &AppHandle, why: &'static str) {
 
 fn focus_chat(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else { return };
-    let webview: &tauri::Webview = window.as_ref();
-    let given = webview.set_focus().is_ok();
+    // Au téléphone, Tauri ne donne pas le focus à une vue ; la coque n'y ouvre pas d'onglet.
+    #[cfg(desktop)]
+    let given = AsRef::<tauri::Webview>::as_ref(&window).set_focus().is_ok();
+    #[cfg(mobile)]
+    let given = window.is_focused().unwrap_or(false);
     tracing::info!("coque : focus {} au chat", if given { "rendu" } else { "non rendu" });
 }
 
