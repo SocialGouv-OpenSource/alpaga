@@ -53,7 +53,8 @@ impl MatrixService {
         }
     }
 
-    async fn check_left_rooms(&self, client: &Client, sync: &SyncService) -> Result<()> {
+    /// Rend le nombre de salons en trop, pour lesquels on s'est abonné.
+    async fn check_left_rooms(&self, client: &Client, sync: &SyncService) -> Result<usize> {
         // Relevés avant la demande : un salon rejoint pendant celle-ci n'est pas « en trop ».
         let believed = client.joined_rooms();
         let config = client.request_config().retry_limit(3);
@@ -65,7 +66,7 @@ impl MatrixService {
             .joined_rooms;
         let gone = missing(believed, &joined);
         if gone.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         let ids: Vec<&RoomId> = gone.iter().map(|room| room.room_id()).collect();
         // Au lancement, la session n'est rangée qu'après le départ des tâches.
@@ -97,7 +98,7 @@ impl MatrixService {
         sync.room_list_service().remove_room_subscriptions(&ids);
         let left = gone.iter().filter(|room| room.state() != RoomState::Joined).count();
         tracing::info!("canaux quittés ailleurs : {left} retirés de la liste sur {}", gone.len());
-        Ok(())
+        Ok(gone.len())
     }
 }
 
@@ -108,7 +109,13 @@ fn missing(believed: Vec<Room>, joined: &[OwnedRoomId]) -> Vec<Room> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::{Duration, Instant},
+    };
 
     use matrix_sdk::{
         RoomState,
@@ -130,17 +137,26 @@ mod tests {
 
     const SLIDING_SYNC: &str = "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync";
 
+    /// Un faux serveur, et si l'app a été relancée.
+    struct Fake {
+        server: MatrixMockServer,
+        relaunched: Arc<AtomicBool>,
+    }
+
     /// Un serveur qui donne `joined` comme salons rejoints. Il ne parle du canal
     /// d'essai que si on s'y abonne, comme Synapse après une longue absence, et
-    /// dit alors que l'on n'y est plus.
-    async fn server(joined: Value) -> MatrixMockServer {
+    /// dit alors que l'on n'y est plus. Seulement après la relance : la première
+    /// session ouvre le canal, donc s'y abonne, et doit le garder rejoint.
+    async fn server(joined: Value) -> Fake {
         let server = MatrixMockServer::new().await;
+        let relaunched = Arc::new(AtomicBool::new(false));
+        let left = relaunched.clone();
         Mock::given(method("POST"))
             .and(path(SLIDING_SYNC))
-            .respond_with(|request: &Request| {
+            .respond_with(move |request: &Request| {
                 let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
                 let me = user_id();
-                let rooms = if body["room_subscriptions"].get(ROOM).is_some() {
+                let rooms = if left.load(Ordering::SeqCst) && body["room_subscriptions"].get(ROOM).is_some() {
                     json!({ ROOM: { "membership": "leave", "required_state": [{
                         "type": "m.room.member", "state_key": me, "sender": me, "event_id": "$depart",
                         "origin_server_ts": 9, "content": { "membership": "leave" },
@@ -159,7 +175,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "joined_rooms": joined })))
             .mount(server.server())
             .await;
-        server
+        Fake { server, relaunched }
     }
 
     fn listed(bench: &Bench) -> bool {
@@ -168,20 +184,20 @@ mod tests {
 
     /// L'app relancée sur une base qui croit le canal rejoint, et le nombre de
     /// fois où la première session avait demandé les salons rejoints.
-    async fn relaunched(server: &MatrixMockServer) -> (Bench, usize) {
-        let mut bench = session_with_room(server).await;
+    async fn relaunched(fake: &Fake) -> (Bench, usize) {
+        let mut bench = session_with_room(&fake.server).await;
         bench.close_app().await;
-        let before = asked(server, "/joined_rooms").await.len();
+        fake.relaunched.store(true, Ordering::SeqCst);
+        let before = asked(fake, "/joined_rooms").await;
         bench.reopen_app();
         bench.service.clone().restore().await;
         (bench, before)
     }
 
-    /// Les demandes reçues dont l'adresse contient `part`.
-    async fn asked(server: &MatrixMockServer, part: &str) -> Vec<Value> {
-        let requests = server.server().received_requests().await.unwrap_or_default();
-        let kept = requests.iter().filter(|request| request.url.path().contains(part));
-        kept.map(|request| serde_json::from_slice(&request.body).unwrap_or_default()).collect()
+    /// Le nombre de demandes reçues dont l'adresse contient `part`.
+    async fn asked(fake: &Fake, part: &str) -> usize {
+        let requests = fake.server.server().received_requests().await.unwrap_or_default();
+        requests.iter().filter(|request| request.url.path().contains(part)).count()
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -194,7 +210,7 @@ mod tests {
             assert!(Instant::now() < deadline, "le canal quitté est resté dans la liste");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert!(asked(&server, "/leave").await.is_empty(), "rien n'est quitté d'ici");
+        assert_eq!(asked(&server, "/leave").await, 0, "rien n'est quitté d'ici");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -202,13 +218,15 @@ mod tests {
         let server = server(json!([ROOM])).await;
         let (bench, before) = relaunched(&server).await;
         let deadline = Instant::now() + Duration::from_secs(30);
-        while asked(&server, "/joined_rooms").await.len() <= before || !listed(&bench) {
+        while asked(&server, "/joined_rooms").await <= before || !listed(&bench) {
             assert!(Instant::now() < deadline, "salons rejoints jamais demandés, ou canal absent de la liste");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        // La même vérification, refaite ici : aucun salon en trop, donc aucun abonnement.
+        let client = bench.service.client().await.unwrap();
+        let sync = bench.service.active.lock().await.as_ref().unwrap().sync.clone();
+        assert_eq!(bench.service.check_left_rooms(&client, &sync).await.unwrap(), 0, "abonné sans raison");
+        assert_eq!(client.get_room(ROOM.try_into().unwrap()).unwrap().state(), RoomState::Joined);
         assert!(listed(&bench), "le canal toujours rejoint a disparu");
-        let subscribed = asked(&server, "simplified_msc3575").await;
-        assert!(subscribed.iter().all(|body| body["room_subscriptions"].get(ROOM).is_none()), "abonné sans raison");
     }
 }
