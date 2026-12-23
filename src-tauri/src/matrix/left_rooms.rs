@@ -263,21 +263,20 @@ mod tests {
             .mount(server.server.server())
             .await;
         bench.service.leave(ROOM.to_owned()).await.unwrap_err();
-        // Les demandes de la liste des salons ; le chiffrement a les siennes, sans abonnement.
-        let rooms_asked = async || -> Vec<Value> {
-            let requests = server.server.server().received_requests().await.unwrap();
-            let syncs = requests.iter().filter(|request| request.url.path() == SLIDING_SYNC);
-            let bodies = syncs.map(|request| serde_json::from_slice::<Value>(&request.body).unwrap());
-            bodies.filter(|body| body["conn_id"] == "room-list").collect()
+        // Après le refus, l'app demande encore ce canal. On cherche parmi toutes les
+        // demandes : wiremock reprend ses serveurs d'un essai à l'autre, et l'app d'un
+        // essai fini peut encore appeler celui-ci, pour un autre canal.
+        let requests = async || server.server.server().received_requests().await.unwrap();
+        let before = requests().await.len();
+        let followed = |request: &Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
+            request.url.path() == SLIDING_SYNC && body["room_subscriptions"].get(ROOM).is_some()
         };
-        let before = rooms_asked().await.len();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while rooms_asked().await.len() < before + 3 {
-            assert!(Instant::now() < deadline, "la synchronisation s'est arrêtée");
+        while !requests().await.iter().skip(before).any(followed) {
+            assert!(Instant::now() < deadline, "le canal ouvert n'est plus suivi");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let body = rooms_asked().await.pop().unwrap();
-        assert!(body["room_subscriptions"].get(ROOM).is_some(), "le canal ouvert n'est plus suivi : {body}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
