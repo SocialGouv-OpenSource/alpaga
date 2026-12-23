@@ -22,8 +22,8 @@ use matrix_sdk::{
 
 use super::MatrixService;
 
-/// Attente du départ dans la base locale. Au-delà, le serveur l'a accepté : la
-/// liste suivra à la prochaine synchronisation.
+/// Attente du départ dans la base locale. Au-delà, s'il est accepté, la liste
+/// suivra à la prochaine synchronisation ; s'il est refusé, l'erreur se voit.
 const PATIENCE: Duration = Duration::from_secs(5);
 
 impl MatrixService {
@@ -31,6 +31,10 @@ impl MatrixService {
         let client = self.client().await?;
         let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
         let before = room.state();
+        // Déjà parti, d'après la base : rien à demander.
+        if matches!(before, RoomState::Left | RoomState::Banned) {
+            return Ok(());
+        }
         let invited = before == RoomState::Invited;
         let refused = match (room.is_space(), invited) {
             (true, true) => "impossible de refuser cette invitation",
@@ -52,7 +56,7 @@ impl MatrixService {
             // Le serveur refuse le départ d'un salon où l'on n'est plus : exclu, ou parti
             // d'un autre appareil. On lui redemande où l'on en est, et la base se corrige.
             Err(error) if matches!(error.client_api_error_kind(), Some(ErrorKind::Forbidden)) => {
-                self.ask_about(std::slice::from_ref(&room)).await.context(refused)?;
+                self.ask_about(std::slice::from_ref(&room), 1, PATIENCE).await.context(refused)?;
                 if room.state() == before {
                     return Err(error).context(refused);
                 }
@@ -160,6 +164,9 @@ mod tests {
             left.unwrap();
             assert_eq!(state_of(id), after, "{id}");
         }
+
+        // Déjà quitté : la réponse est immédiate, et rien n'est redemandé.
+        bench.service.leave(THIRD.into()).await.unwrap();
 
         let requests = server.server().received_requests().await.unwrap();
         let asked = |what: &str| -> Vec<String> {
