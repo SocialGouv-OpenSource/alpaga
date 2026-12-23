@@ -150,6 +150,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
 | Mise à jour automatique | les essais de `updates.rs` ; par-dessus la version précédente, `outils/essai-mise-a-jour-*` (`essai-mise-a-jour.yml`) | `store.update.test.ts` (moteur simulé) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`, ou `?paquet-deb`) |
+| Écran de secours (`Rescue.tsx`) | | `store.update.test.ts` (« écran de secours ») | `commun/secours.spec.ts` (démo ouverte avec `?secours`) |
 | Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs`, `unmarked.rs` | `markdown.test.ts`, `format.test.ts`, `highlight.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts`, `bureau/coloration-code.spec.ts` |
 | Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |

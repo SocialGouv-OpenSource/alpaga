@@ -2,6 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+/** Le site public d’Alpaga : la dernière version s’y télécharge. */
+export const SITE = "https://socialgouv-opensource.github.io/alpaga-website/";
+
+/** Tchap dans le navigateur. */
+export const TCHAP_WEB = "https://tchap.gouv.fr/";
+
 /** Ouvre un lien dans le navigateur (ou la messagerie) du système, jamais dans l'application. */
 export function openExternal(url: string) {
   if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return;

@@ -70,6 +70,14 @@ Rien ne s’installe sans votre clic. Dans « À propos d’Alpaga », le bouton
 
 Sur Mac, au premier lancement d’une nouvelle version, macOS demande l’accès au trousseau, où Alpaga garde votre session. Saisissez le mot de passe de votre session Mac, puis choisissez « Toujours autoriser ».
 
+### Si Alpaga ne s’ouvre pas normalement
+
+Si Alpaga se ferme plusieurs fois de suite à l’ouverture, il affiche un écran de secours au lieu de vos conversations. Vos messages ne sont pas perdus : ils sont toujours dans Tchap. Vous avez trois choix :
+
+- **Mettre à jour Alpaga.** À essayer en premier. Sur Mac, sous Windows et avec l’AppImage de Linux, Alpaga installe la nouvelle version et se relance seul. Avec le paquet `.deb` et sur Android, le bouton ouvre le site d’Alpaga. Sur iPhone, ouvrez TestFlight.
+- **Ouvrir quand même.** Alpaga charge vos conversations comme d’habitude.
+- **Ouvrir Tchap web.** Vos conversations s’ouvrent dans votre navigateur, en attendant.
+
 Les nouveautés de chaque version sont décrites dans les [notes de version](../CHANGELOG.md).
 
 ## Se connecter

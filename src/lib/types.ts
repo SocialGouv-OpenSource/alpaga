@@ -29,6 +29,11 @@ export type SessionState =
   /** `url` : la page de connexion, dès qu’elle est connue, à copier si le navigateur ne s’ouvre pas (#501). */
   | { kind: "loggingIn"; homeserver: string; url?: string | null }
   | { kind: "syncing"; userId: string }
+  /**
+   * Écran de secours : Alpaga s’est fermé plusieurs fois de suite à l’ouverture. Il attend le choix
+   * de la personne, sans ouvrir la session. Aucun autre champ : l’écran ne dépend de rien du compte.
+   */
+  | { kind: "rescue" }
   | { kind: "needsRecovery"; userId: string; error?: string | null }
   /**
    * `keysMissing` : le compte a une sauvegarde des clés que cet appareil ne sait pas ouvrir (#551) ;
@@ -712,6 +717,8 @@ export interface Backend {
   cancelLogin(): Promise<void>;
   recover(key: string): Promise<void>;
   skipRecovery(): Promise<void>;
+  /** Écran de secours, « Ouvrir quand même » : ouvre la session comme au lancement. */
+  openAnyway(): Promise<void>;
   /** Vérification depuis un autre appareil, par comparaison d'emojis. */
   verificationStart(): Promise<void>;
   verificationConfirm(): Promise<void>;

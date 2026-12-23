@@ -216,6 +216,11 @@ const UPDATE_OFFERED = typeof location !== "undefined" && new URLSearchParams(lo
  */
 const UPDATE_MANUAL = typeof location !== "undefined" && new URLSearchParams(location.search).has("paquet-deb");
 const DEMO_UPDATE = "9.9.0";
+/**
+ * `?secours` dans l'adresse (essais, maquettes) : la démo s'ouvre sur l'écran de secours, comme
+ * après plusieurs fermetures de suite. « Ouvrir quand même » mène aux canaux.
+ */
+const RESCUE = typeof location !== "undefined" && new URLSearchParams(location.search).has("secours");
 
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
@@ -708,9 +713,11 @@ function demoDrafts() {
 
 export function createDemoBackend(): Backend {
   let handlers: BackendEvents | null = null;
-  let session: SessionState = UNVERIFIED
-    ? { kind: "needsRecovery", userId: ME }
-    : { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
+  let session: SessionState = RESCUE
+    ? { kind: "rescue" }
+    : UNVERIFIED
+      ? { kind: "needsRecovery", userId: ME }
+      : { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
   const channels = joinedChannels();
   if (INVITATIONS) channels.push(...invitedChannels());
   const upgrade = REPLACED ? replacedChannels() : null;
@@ -998,6 +1005,10 @@ export function createDemoBackend(): Backend {
       handlers?.session(session);
     },
     // « Plus tard » : la session s’ouvre sans être vérifiée.
+    openAnyway: async () => {
+      session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
+      handlers?.session(session);
+    },
     skipRecovery: async () => {
       if (!UNVERIFIED || session.kind !== "needsRecovery") return;
       session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: false };

@@ -56,6 +56,7 @@ export function sessionScreen(kind: string): string | undefined {
   if (kind === "loggedOut") return "Connexion";
   if (kind === "loggingIn") return "Connexion en cours";
   if (kind === "needsRecovery") return "Vérifiez cette session";
+  if (kind === "rescue") return "Alpaga ne s’est pas ouvert normalement";
   return undefined;
 }
 
