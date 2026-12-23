@@ -1,0 +1,131 @@
+# La source des intégrations, éprouvée dans la vraie app sur une machine jetable de GitHub (branche
+# jetable) : clé saisie, https, proxy du système, relance, déconnexion. Le nom de la branche
+# poussée choisit le système. Ce fichier n'ira pas sur main. Aucun secret, rien n'est publié.
+name: Essai de la source
+
+on:
+  push:
+    branches: [gary/coque-source-essai-mac, gary/coque-source-essai-windows]
+
+permissions: {}
+
+# Un seul à la fois, Mac ou Windows.
+concurrency:
+  group: essai-source
+
+env:
+  # Compiler vite : le parcours regarde ce que fait l'app, pas sa vitesse.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+jobs:
+  mac:
+    name: Parcours sur Mac
+    if: github.ref_name == 'gary/coque-source-essai-mac'
+    runs-on: macos-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 75
+    env:
+      APPLE_SIGNING_IDENTITY: "-"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      # Avant de compiler : si la machine refuse, tout s'arrête ici, en deux minutes.
+      - name: Ce que la machine permet
+        run: node outils/essai-source/parcours.mjs verifier "$RUNNER_TEMP/verifier"
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+
+      - run: npm ci
+
+      - name: Construire l'app
+        run: npm run tauri build -- --target aarch64-apple-darwin --bundles app
+
+      - name: Le parcours
+        run: node outils/essai-source/parcours.mjs jouer src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/parcours"
+
+      - name: Images et journal
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: essai-source-mac
+          path: resultat/
+          retention-days: 7
+
+  windows:
+    name: Parcours sous Windows
+    if: github.ref_name == 'gary/coque-source-essai-windows'
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 90
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Ce que la machine permet
+        run: node outils/essai-source/parcours.mjs verifier "$RUNNER_TEMP/verifier"
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: false
+
+      - name: Construire l'app
+        run: npm run tauri build -- --no-bundle
+
+      - name: Le parcours
+        run: node outils/essai-source/parcours.mjs jouer src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/parcours"
+
+      # Même si le parcours a un échec : ce sont deux questions différentes.
+      - name: Le micro, app telle quelle
+        if: ${{ !cancelled() && hashFiles('src-tauri/target/release/alpaga.exe') != '' }}
+        run: node outils/essai-source/parcours.mjs micro src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/micro-ferme" fermee
+
+      - name: Reconstruire, politique du micro ouverte pour l'essai
+        id: ouverte
+        if: ${{ !cancelled() && hashFiles('src-tauri/target/release/alpaga.exe') != '' }}
+        run: |
+          node outils/essai-source/micro-ouvert.mjs
+          npm run tauri build -- --no-bundle
+
+      - name: Le micro, politique ouverte
+        if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}
+        run: node outils/essai-source/parcours.mjs micro src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/micro-ouvert" ouverte
+
+      - name: Images et journal
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: essai-source-windows
+          path: resultat/
+          retention-days: 7
