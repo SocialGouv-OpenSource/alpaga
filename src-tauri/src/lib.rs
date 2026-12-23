@@ -12,6 +12,10 @@ mod autostart;
 mod backup;
 mod browser;
 mod capture;
+// Hors du Mac, la coque n'a pas encore de vue à poser : elle compile, n'ouvre rien, et une
+// part de son code n'y sert pas.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod coque;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
@@ -24,6 +28,8 @@ mod navigation;
 mod notifications;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod open_files;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod parc;
 #[cfg(target_os = "ios")]
 mod refresh;
 mod sections;
@@ -940,6 +946,7 @@ pub fn run() {
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.
         // On le quitte par le menu (⌘Q) ou par l'icône de la barre des menus.
         .on_window_event(|window, event| {
+            coque::on_window_event(window, event);
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
             {
@@ -961,6 +968,15 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            coque::coque_reglages,
+            coque::coque_regler,
+            coque::coque_etat,
+            coque::coque_placer,
+            coque::coque_activer,
+            coque::coque_entrer,
+            coque::coque_fermer,
+            coque::coque_epingler,
+            coque::coque_agir,
             session_state,
             rooms_snapshot,
             login,
@@ -1080,6 +1096,7 @@ pub fn run() {
             // En quittant Alpaga, le canal ouvert est lu jusqu'ici (#390) : deux
             // secondes au plus, pour ne pas retenir la sortie sans réseau.
             if let tauri::RunEvent::Exit = _event {
+                coque::on_exit(_app);
                 let service = _app.state::<Arc<MatrixService>>().inner().clone();
                 tauri::async_runtime::block_on(async move {
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;

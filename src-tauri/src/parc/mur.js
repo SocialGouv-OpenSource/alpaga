@@ -1,0 +1,626 @@
+// Le PARC : le mur, la liste d'un département, la fiche d'un produit. Trois niveaux, le même
+// geste pour remonter (Échap). La page ne joint que ses propres fichiers.
+
+import { Ecoute } from "./ecoute.js";
+import { creerProches, merite } from "./oreille.js";
+import { AUDIENCES, PHASES, creerCommandes, departementsDe } from "./commandes.js";
+
+const $ = (id) => document.getElementById(id);
+const [mur, voile, panneau, champ, guide, scene, cible] = ["mur", "voile", "panneau", "commande", "guide", "scene", "cible"].map($);
+const immobile = matchMedia("(prefers-reduced-motion: reduce)");
+const PAR_PAGE = 12;
+/** Couleurs prévues pour les départements (`parc.css`). Au-delà, elles se répètent : le nom reste écrit. */
+const TONS = 8;
+
+let produits = [];
+let departements = [];
+/** La page a tout l'écran : la coque l'a accordé (`alpaga-plein-ecran`). */
+let plein = false;
+let interpreter = () => ({ action: "inconnu" });
+let tuiles = [];
+/** La liste ouverte, le produit ouvert, la page de la liste. */
+let groupe = null;
+let choisi = -1;
+let page = 0;
+/** D'où l'on est parti du mur : là où le focus revient. */
+let depart = null;
+
+function el(balise, classe = "", texte) {
+  const noeud = document.createElement(balise);
+  if (classe) noeud.className = classe;
+  if (texte !== undefined) noeud.textContent = texte;
+  return noeud;
+}
+function bouton(classe, texte, faire, nom) {
+  const noeud = el("button", classe, texte);
+  noeud.type = "button";
+  if (nom) {
+    noeud.setAttribute("aria-label", nom);
+    noeud.title = nom;
+  }
+  noeud.onclick = faire;
+  return noeud;
+}
+const pluriel = (n) => `${n} produit${n > 1 ? "s" : ""}`;
+const ton = (departement) => departements.indexOf(departement) % TONS;
+const decrire = (p) => `${p.nom}, département ${p.departement}, ${PHASES[p.phase]}`;
+
+/**
+ * Un nom à écrire dans une tuile : des césures possibles dans les mots longs, entre une
+ * voyelle et la syllabe suivante, jamais à moins de trois lettres d'un bout. Le navigateur
+ * n'en trouve pas dans les sigles ni les capitales. Le nom dit, lui, reste entier.
+ */
+const cesures = (nom) =>
+  nom.replace(/\p{L}{9,}/gu, (mot) => mot.replace(/(?<=\p{L}{2}[aeiouyàâäéèêëîïôöùûü])(?=[^aeiouyàâäéèêëîïôöùûü][aeiouyàâäéèêëîïôöùûürlh]\p{L})/giu, "\u00ad"));
+
+function dire(texte, genre = "") {
+  $("etat").textContent = texte;
+  $("etat").dataset.genre = genre;
+}
+const repos = () => dire(plein ? "Échap quitte le plein écran  ·  / pour écrire une commande  ·  ? pour l’aide" : "Échap remonte d’un niveau  ·  / pour écrire une commande  ·  ? pour l’aide");
+
+function animer(noeud, images, duree, delai = 0) {
+  if (immobile.matches) return null;
+  return noeud.animate(images, { duration: duree, delay: delai, easing: "cubic-bezier(.2,.8,.26,1)", fill: "backwards" });
+}
+
+// ------------------------------------------------------------------ le mur
+
+function batirLeMur() {
+  mur.replaceChildren();
+  $("departements").replaceChildren();
+  tuiles = [];
+  departements.forEach((departement) => {
+    const siens = produits.map((_, i) => i).filter((i) => produits[i].departement === departement);
+    // La couleur ne dit jamais seule le département : son nom ouvre son groupe de tuiles.
+    const rang = el("div", "groupe");
+    rang.setAttribute("role", "group");
+    rang.setAttribute("aria-label", `${departement}, ${pluriel(siens.length)}`);
+    const repere = el("div", "repere");
+    repere.setAttribute("aria-hidden", "true");
+    repere.append(el("span", "", departement), el("b", "", siens.length));
+    rang.dataset.ton = ton(departement);
+    rang.append(repere);
+    for (const i of siens) {
+      const tuile = bouton("tuile", undefined, () => ouvrir(i), decrire(produits[i]));
+      tuile.append(el("span", "", cesures(produits[i].nom)));
+      tuiles[i] = tuile;
+      rang.append(tuile);
+    }
+    mur.append(rang);
+
+    const filtre = bouton("etiquette", departement, () => ouvrirDepartement(departement), `${departement}, ${pluriel(siens.length)}`);
+    filtre.dataset.ton = ton(departement);
+    filtre.dataset.departement = departement;
+    filtre.setAttribute("aria-pressed", "false");
+    filtre.append(el("b", "", siens.length));
+    $("departements").append(filtre);
+  });
+  disposer();
+}
+
+/** Taille d'une tuile, en tailles de texte : deux lignes de treize lettres environ. */
+const [LARGE, HAUTE] = [7.6, 2.75];
+const [PETIT, GRAND] = [14, 48];
+/**
+ * Le texte du mur suit la fenêtre : le plus grand où tout tient, et jamais moins de 14 px.
+ * Si tout ne tient pas à 14 px, le mur défile ; il ne rétrécit plus.
+ */
+function disposer() {
+  const cases = produits.length + departements.length;
+  const style = getComputedStyle(mur);
+  const [ecart, marge] = [parseFloat(style.columnGap), 2 * parseFloat(style.paddingTop)];
+  const [largeur, hauteur] = [mur.clientWidth - marge, scene.clientHeight - marge];
+  if (!cases || largeur <= 0) return;
+  const colonnes = (taille) => Math.max(1, Math.floor((largeur + ecart) / (LARGE * taille + ecart)));
+  // En plein écran, on touche les tuiles : 44 px de haut au moins (`parc.css`).
+  const haute = (taille) => Math.max(HAUTE * taille, plein ? 44 : 0);
+  const tient = (taille) => Math.ceil(cases / colonnes(taille)) * (haute(taille) + ecart) - ecart <= hauteur;
+  let taille = GRAND;
+  while (taille > PETIT && !tient(taille)) taille -= 0.5;
+  mur.style.fontSize = `${taille}px`;
+  mur.style.setProperty("--colonnes", Math.min(colonnes(taille), cases));
+}
+new ResizeObserver(disposer).observe(scene);
+
+/** Dernier pas vers le haut ou le bas : la tuile atteinte, et la colonne que l'on suit. */
+let colonneSuivie = { tuile: null, x: 0 };
+
+/** De tuile en tuile, avec les flèches : à côté, ou la plus proche au-dessus ou au-dessous. */
+function voisine(tuile, touche) {
+  const liste = tuiles;
+  const ici = liste.indexOf(tuile);
+  if (touche === "ArrowRight") return liste[(ici + 1) % liste.length];
+  if (touche === "ArrowLeft") return liste[(ici - 1 + liste.length) % liste.length];
+  const sens = touche === "ArrowDown" ? 1 : -1;
+  const a = tuile.getBoundingClientRect();
+  const x = colonneSuivie.tuile === tuile ? colonneSuivie.x : a.left + a.width / 2;
+  let choix = null;
+  let moindre = Infinity;
+  for (const autre of liste) {
+    const b = autre.getBoundingClientRect();
+    const dy = (b.top - a.top) * sens;
+    if (dy < a.height / 2) continue;
+    const ecart = dy * 4 + Math.abs(b.left + b.width / 2 - x);
+    if (ecart < moindre) [moindre, choix] = [ecart, autre];
+  }
+  colonneSuivie = { tuile: choix ?? tuile, x };
+  return colonneSuivie.tuile;
+}
+
+// -------------------------------------------------------------- le panneau
+
+const ids = () => groupe?.ids ?? produits.map((_, i) => i);
+
+function pagination(place, total, nom) {
+  if (total < 2) return;
+  const rang = el("div", "pages");
+  rang.append(
+    bouton("", "‹  Précédent", () => bouger(-1)),
+    el("span", "", `${nom} ${place + 1} sur ${total}`),
+    bouton("", "Suivant  ›", () => bouger(1)),
+  );
+  panneau.append(rang);
+}
+
+function remplirLePanneau() {
+  panneau.replaceChildren();
+  panneau.classList.toggle("fiche", choisi >= 0);
+  const fermer = bouton("carre fermer", "×", remonter, "Remonter d’un niveau (Échap)");
+  const entete = el("div", "rang");
+  const titre = el("h2", "");
+  titre.id = "panneau-titre";
+  panneau.setAttribute("aria-labelledby", titre.id);
+  panneau.removeAttribute("aria-describedby");
+  if (choisi >= 0) {
+    const p = produits[choisi];
+    panneau.dataset.ton = ton(p.departement);
+    titre.textContent = p.nom;
+    entete.append(el("span", "etiquette", p.departement), el("span", "discret", "Fiche produit"), fermer);
+    const faits = el("dl", "faits");
+    faits.id = "panneau-faits";
+    for (const [nom, valeur] of [
+      ["Département", p.departement],
+      ["Cycle de vie", PHASES[p.phase]],
+      ["Utilisateurs par an", AUDIENCES[p.audience]],
+    ]) {
+      const fait = el("div");
+      fait.append(el("dt", "", nom), el("dd", "", valeur));
+      faits.append(fait);
+    }
+    // La fiche se lit en entier quand elle reçoit le focus : son nom, puis ses faits.
+    panneau.setAttribute("aria-describedby", faits.id);
+    panneau.append(entete, titre, faits);
+    pagination(ids().indexOf(choisi), ids().length, "Produit");
+    return;
+  }
+  delete panneau.dataset.ton;
+  titre.textContent = groupe.titre;
+  entete.append(titre, el("span", "discret", pluriel(groupe.ids.length)), fermer);
+  const visibles = groupe.ids.slice(page * PAR_PAGE, (page + 1) * PAR_PAGE);
+  const liste = el("ol", `resultats${visibles.length <= 2 ? " paire" : ""}`);
+  visibles.forEach((i, n) => {
+    const p = produits[i];
+    const option = bouton("option", undefined, () => ouvrir(i), `${n + 1}. ${decrire(p)}`);
+    option.dataset.ton = ton(p.departement);
+    const etiquette = el("span", "etiquette numero", p.departement);
+    etiquette.dataset.numero = n + 1;
+    option.append(etiquette, el("strong", "", p.nom), el("small", "", PHASES[p.phase]));
+    const ligne = el("li");
+    ligne.append(option);
+    liste.append(ligne);
+  });
+  panneau.append(entete, liste);
+  pagination(page, Math.ceil(groupe.ids.length / PAR_PAGE), "Page");
+}
+
+/** Montre le niveau courant. `source` : la tuile d'où part, ou revient, l'agrandissement. */
+function montrer(source = -1) {
+  const ouvert = choisi >= 0 || groupe !== null;
+  const etaitOuvert = !voile.hidden && !voile.inert;
+  const dansLeChamp = document.activeElement === champ;
+  for (const noeud of [voile, panneau, cible]) noeud.getAnimations().forEach((a) => a.cancel());
+  cible.hidden = true;
+  const gardes = new Set(choisi >= 0 ? [choisi] : ids());
+  tuiles.forEach((tuile, i) => {
+    tuile.classList.toggle("choisie", i === choisi);
+    tuile.classList.toggle("estompee", !gardes.has(i));
+  });
+  for (const filtre of $("departements").children)
+    filtre.setAttribute("aria-pressed", String(groupe?.departement === filtre.dataset.departement));
+  if (ouvert && !etaitOuvert && mur.contains(document.activeElement)) depart = document.activeElement;
+  mur.inert = ouvert;
+  voile.inert = !ouvert;
+  if (ouvert) {
+    voile.hidden = false;
+    remplirLePanneau();
+    panneau.scrollTop = 0;
+    // Une commande écrite laisse le focus au champ, pour la suivante : l'état la dit.
+    if (!dansLeChamp && !guide.open) panneau.focus({ preventScroll: true });
+  } else {
+    if (etaitOuvert && !dansLeChamp && !guide.open) (depart?.isConnected ? depart : (tuiles[source] ?? tuiles[0]))?.focus();
+    depart = null;
+    if (!etaitOuvert) {
+      voile.hidden = true;
+      return;
+    }
+  }
+  agrandir(tuiles[source], !ouvert);
+}
+
+function agrandir(tuile, fermeture) {
+  let origine = "scale(.94)";
+  if (tuile && !immobile.matches) {
+    const [p, r, s] = [panneau, tuile, scene].map((noeud) => noeud.getBoundingClientRect());
+    const [dx, dy] = [r.left + r.width / 2 - p.left - p.width / 2, r.top + r.height / 2 - p.top - p.height / 2];
+    origine = `translate(${dx}px,${dy}px) scale(${Math.min(r.width / p.width, r.height / p.height)})`;
+    Object.assign(cible.style, {
+      left: `${r.left - s.left - 3}px`,
+      top: `${r.top - s.top - 3}px`,
+      width: `${r.width + 6}px`,
+      height: `${r.height + 6}px`,
+    });
+    cible.hidden = false;
+    const images = [{ opacity: 0, transform: "scale(1.6)" }, { opacity: 1, transform: "none", offset: 0.45 }, { opacity: 0 }];
+    animer(cible, images, 420, fermeture ? 140 : 0).onfinish = () => (cible.hidden = true);
+  }
+  const route = [
+    { opacity: 0, transform: origine },
+    { opacity: 1, transform: "none" },
+  ];
+  if (fermeture) {
+    const fin = animer(panneau, route.reverse(), 240);
+    animer(voile, [{ opacity: 1 }, { opacity: 0 }], 240);
+    if (fin) fin.onfinish = () => (voile.hidden = voile.inert);
+    else voile.hidden = true;
+  } else {
+    animer(panneau, route, tuile ? 380 : 200, tuile ? 120 : 0);
+    animer(voile, [{ opacity: 0 }, { opacity: 1 }], 200, tuile ? 120 : 0);
+  }
+}
+
+// --------------------------------------------------------------- les gestes
+
+function ouvrir(i) {
+  if (!produits[i]) return;
+  choisi = i;
+  if (groupe) page = Math.floor(groupe.ids.indexOf(i) / PAR_PAGE);
+  montrer(i);
+  dire(`Fiche ouverte\u00a0: ${decrire(produits[i])}, utilisateurs par an\u00a0: ${AUDIENCES[produits[i].audience]}`);
+}
+function ouvrirGroupe(suite) {
+  choisi = -1;
+  groupe = suite;
+  page = 0;
+  montrer();
+  dire(`${suite.titre}\u00a0: ${pluriel(suite.ids.length)}. Choisissez une tuile, ou écrivez son numéro.`);
+}
+function ouvrirDepartement(departement) {
+  const siens = produits.map((_, i) => i).filter((i) => produits[i].departement === departement);
+  ouvrirGroupe({ ids: siens, titre: departement, departement });
+}
+function allerAuMur() {
+  const source = choisi;
+  choisi = -1;
+  groupe = null;
+  page = 0;
+  montrer(source);
+  repos();
+}
+function remonter() {
+  if (choisi >= 0 && groupe && groupe.ids.length > 1) {
+    choisi = -1;
+    montrer();
+    dire(`${groupe.titre}\u00a0: ${pluriel(groupe.ids.length)}.`);
+  } else allerAuMur();
+}
+function bouger(sens) {
+  if (choisi >= 0) {
+    const liste = ids();
+    ouvrir(liste[(liste.indexOf(choisi) + sens + liste.length) % liste.length]);
+  } else if (groupe) {
+    const total = Math.ceil(groupe.ids.length / PAR_PAGE);
+    if (total < 2) return;
+    page = (page + sens + total) % total;
+    montrer();
+    dire(`${groupe.titre}\u00a0: page ${page + 1} sur ${total}`);
+  } else if (departements.length) ouvrirDepartement(sens > 0 ? departements[0] : departements.at(-1));
+}
+
+/** Fait ce que dit un texte. Rend vrai si l'ordre a eu un effet. */
+function lancer(texte) {
+  const suite = interpreter(texte);
+  switch (suite.action) {
+    case "mur":
+      champ.value = "";
+      allerAuMur();
+      return true;
+    case "retour":
+      remonter();
+      return true;
+    case "bouger":
+      bouger(suite.sens);
+      return true;
+    case "silence":
+      if (ecoute?.etat !== "ferme") ecoute?.basculer();
+      return true;
+    case "choisir": {
+      const i = groupe && choisi < 0 && suite.n >= 1 && suite.n <= PAR_PAGE ? groupe.ids[page * PAR_PAGE + suite.n - 1] : undefined;
+      if (i === undefined) return echouer("Choisissez un numéro affiché, ou un nom de produit.");
+      ouvrir(i);
+      return true;
+    }
+    case "groupe":
+      if (!suite.ids.length) return echouer(`${suite.titre}\u00a0: aucun produit.`);
+      if (suite.ids.length === 1 && !suite.confirmer) {
+        groupe = null;
+        ouvrir(suite.ids[0]);
+      } else ouvrirGroupe(suite);
+      return true;
+    case "vide":
+      return echouer("Précisez le nom du produit après la commande.");
+    default:
+      return echouer("Aucun résultat. Essayez un nom de produit, un département, ou «\u00a0retour au mur\u00a0».");
+  }
+}
+
+function echouer(texte) {
+  dire(texte, "erreur");
+  return false;
+}
+
+// ----------------------------------------------------------------- la voix
+
+let ecoute = null;
+let proches = () => [];
+/** Le rang de chaque produit dans la liste du moteur, qui n'est pas rangée par département. */
+let rangs = [];
+
+/** Le bouton du micro, s'il y a de quoi écouter. Son signe reste visible à tous les niveaux. */
+function preparerLaVoix() {
+  const micro = $("micro");
+  micro.hidden = false;
+  ecoute = new Ecoute({
+    dire,
+    montrer(etat, niveau) {
+      micro.setAttribute("aria-pressed", String(etat !== "ferme"));
+      micro.dataset.etat = etat;
+      micro.querySelector("span").textContent = { ferme: "Parler", ouverture: "Ouverture…", ouvert: "Micro ouvert, couper" }[etat];
+      micro.style.setProperty("--niveau", niveau);
+    },
+    comprendre(texte, seconde) {
+      const suite = interpreter(texte);
+      // Un nom rare, mal écrit : le moteur relit la phrase avec les noms qui lui ressemblent.
+      const incertain = suite.action === "inconnu" || suite.confirmer;
+      if (incertain && !seconde && merite(texte)) return proches(texte).map((i) => rangs[i]);
+      // Une conversation autour du micro ne doit pas effacer ce qui est affiché.
+      if (suite.action === "inconnu" && !merite(texte)) return null;
+      const fait = lancer(texte);
+      $("etat").prepend(`Entendu «\u00a0${texte}\u00a0». `);
+      return fait;
+    },
+  });
+  micro.onclick = () => ecoute.basculer();
+}
+
+// ---------------------------------------------------------- le plein écran
+
+/** Demande tout l'écran à la coque, ou le rend. C'est elle qui décide, et qui le dit ensuite. */
+function demanderLePleinEcran(oui) {
+  try {
+    window.ipc.postMessage(JSON.stringify({ genre: "coque", rang: 0, contenu: oui ? "plein-ecran" : "fin-plein-ecran" }));
+  } catch {
+    dire("Le plein écran n’est pas disponible ici.", "erreur");
+  }
+}
+window.addEventListener("alpaga-plein-ecran", (e) => {
+  plein = e.detail === true;
+  document.documentElement.toggleAttribute("data-plein", plein);
+  $("plein").querySelector("span").textContent = plein ? "Quitter le plein écran" : "Plein écran";
+  disposer();
+  if (choisi < 0 && !groupe) repos();
+});
+$("plein").onclick = () => demanderLePleinEcran(!plein);
+// Un écran touché de tous côtés : ni menu, ni agrandissement de la page par pincement.
+for (const geste of ["gesturestart", "gesturechange", "contextmenu"])
+  window.addEventListener(geste, (e) => e.target !== champ && e.preventDefault());
+
+// ------------------------------------------------------------ les commandes
+
+$("accueil").onclick = allerAuMur;
+$("aide").onclick = () => guide.showModal();
+guide.querySelector(".fermer").onclick = () => guide.close();
+$("formulaire").onsubmit = (e) => {
+  e.preventDefault();
+  lancer(champ.value);
+  champ.focus();
+  champ.select();
+};
+voile.onclick = (e) => {
+  if (e.target === voile) remonter();
+};
+
+window.addEventListener("keydown", (e) => {
+  if (guide.open || e.metaKey || e.altKey || e.ctrlKey || e.isComposing) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    if (choisi >= 0 || groupe) remonter();
+    else if (document.activeElement === champ) champ.blur();
+    else if (plein) demanderLePleinEcran(false);
+    return;
+  }
+  if (e.target === champ) return;
+  if (e.key.startsWith("Arrow") && e.target.classList?.contains("tuile")) {
+    e.preventDefault();
+    voisine(e.target, e.key).focus();
+  } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    e.preventDefault();
+    bouger(e.key === "ArrowRight" ? 1 : -1);
+  } else if (e.key === "/") {
+    e.preventDefault();
+    champ.focus();
+    champ.select();
+  } else if (e.key === " " && ecoute && !e.target.closest?.("button")) {
+    e.preventDefault();
+    if (!e.repeat) ecoute.basculer();
+  } else if (e.key === "?") $("aide").click();
+  else if (groupe && choisi < 0 && /^[1-9]$/.test(e.key)) lancer(e.key);
+});
+
+// Balayage au doigt, au stylet ou à la souris. Un balayage n'est pas un toucher : le clic qui
+// le suit est retenu.
+let geste = null;
+let retenu = 0;
+scene.addEventListener("pointerdown", (e) => {
+  if (e.isPrimary) geste = { x: e.clientX, y: e.clientY, id: e.pointerId };
+});
+window.addEventListener("pointercancel", () => (geste = null));
+window.addEventListener("pointerup", (e) => {
+  if (geste?.id !== e.pointerId) return;
+  const [dx, dy] = [e.clientX - geste.x, e.clientY - geste.y];
+  geste = null;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > 1.65 * Math.abs(dy)) {
+    retenu = performance.now() + 350;
+    bouger(dx < 0 ? 1 : -1);
+  }
+});
+scene.addEventListener(
+  "click",
+  (e) => {
+    if (!e.detail || performance.now() >= retenu) return;
+    e.stopPropagation();
+    e.preventDefault();
+  },
+  true,
+);
+
+// Balayage à deux doigts du pavé tactile : des coups de molette horizontaux. Un seul pas par
+// geste : l'élan qui suit ne compte pas, tant que la molette ne s'est pas tue.
+let elan = 0;
+let fait = false;
+let silence;
+scene.addEventListener(
+  "wheel",
+  (e) => {
+    // ctrlKey : un pincement du pavé tactile, qui agrandirait la page.
+    if (e.ctrlKey) return e.preventDefault();
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    clearTimeout(silence);
+    silence = setTimeout(() => ([elan, fait] = [0, false]), 160);
+    elan += e.deltaX;
+    if (fait || Math.abs(elan) < 60) return;
+    fait = true;
+    bouger(elan > 0 ? 1 : -1);
+  },
+  { passive: false },
+);
+
+// ------------------------------------------------------------- l'ouverture
+
+function exemples() {
+  const premier = produits[0].nom;
+  const autre = produits[Math.floor(produits.length / 2)].nom;
+  const phrases = [`Zoome sur ${premier}`, autre, departements.at(-1), "En cadrage", "Plus d’un million d’utilisateurs", "Fiche suivante", "Dézoome", "Retour au mur"];
+  $("exemples").replaceChildren(
+    ...phrases.map((phrase) =>
+      bouton("", phrase, () => {
+        guide.close();
+        lancer(phrase);
+      }),
+    ),
+  );
+}
+
+const jour = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" });
+
+/** D'où viennent les produits, de quand, et pourquoi ils n'ont pas été relus. */
+function direLaSource({ source, date, demonstration, lecture }) {
+  const lignes = lecture?.ignorees;
+  $("source").textContent = [
+    source,
+    date,
+    lecture?.quand && `lu le ${jour.format(lecture.quand)}`,
+    lignes && `${lignes} ligne${lignes > 1 ? "s" : ""} non reprise${lignes > 1 ? "s" : ""}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  $("demonstration").hidden = !demonstration;
+  $("raison").textContent = demonstration ? `\u00a0: ${demonstration}.` : "";
+  $("echec").hidden = !lecture?.erreur;
+  $("echec").querySelector("span").textContent = lecture?.erreur ? `\u00a0: ${lecture.erreur}.` : "";
+}
+
+/** Pose ces produits dans la page. */
+function installer(donnees) {
+  departements = departementsDe(donnees.produits);
+  // Par département, dans l'ordre du fichier.
+  produits = departements.flatMap((d) => donnees.produits.filter((p) => p.departement === d));
+  interpreter = creerCommandes(produits);
+  document.title = donnees.titre;
+  $("titre").textContent = donnees.titre;
+  $("entete").textContent = donnees.entete;
+  $("total").textContent = produits.length;
+  rangs = produits.map((p) => donnees.produits.indexOf(p));
+  proches = creerProches(produits);
+  batirLeMur();
+  exemples();
+}
+
+/** Ce que montre la page, pour ne la refaire que si les produits ont changé. */
+let montres = "";
+const empreinte = ({ titre, entete, produits: liste }) => JSON.stringify([titre, entete, liste]);
+
+/** Demande au moteur de relire les produits. Lui seul sait où, et avec quelle clé. */
+let relecture = null;
+function actualiser(demandee) {
+  if (relecture) return;
+  relecture = { demandee };
+  $("actualiser").setAttribute("aria-disabled", "true");
+  $("actualiser").textContent = "Lecture…";
+  window.ipc.postMessage(JSON.stringify({ genre: "actualiser", rang: 0, contenu: "" }));
+}
+$("actualiser").onclick = () => actualiser(true);
+
+/** Les produits relus : la personne reste où elle était, si c'est encore possible. */
+window.addEventListener("alpaga-parc", ({ detail }) => {
+  const demandee = relecture?.demandee;
+  relecture = null;
+  $("actualiser").removeAttribute("aria-disabled");
+  $("actualiser").textContent = "Actualiser";
+  direLaSource(detail);
+  if (empreinte(detail) !== montres) {
+    montres = empreinte(detail);
+    const ouvert = choisi >= 0 || groupe !== null;
+    const fiche = produits[choisi]?.nom;
+    const vise = tuiles.includes(document.activeElement) ? produits[tuiles.indexOf(document.activeElement)].nom : null;
+    installer(detail);
+    choisi = fiche === undefined ? -1 : produits.findIndex((p) => p.nom === fiche);
+    const departement = groupe?.departement;
+    const siens = produits.map((_, i) => i).filter((i) => produits[i].departement === departement);
+    groupe = siens.length && (choisi < 0 || siens.includes(choisi)) ? { ids: siens, titre: departement, departement } : null;
+    page = Math.min(page, groupe ? Math.ceil(siens.length / PAR_PAGE) - 1 : 0);
+    if (ouvert) montrer();
+    else if (vise) (tuiles[produits.findIndex((p) => p.nom === vise)] ?? tuiles[0]).focus();
+  }
+  if (!demandee) return;
+  if (detail.lecture?.erreur) dire(`Produits non relus\u00a0: ${detail.lecture.erreur}.`, "erreur");
+  else dire(`Produits relus\u00a0: ${pluriel(produits.length)}.`);
+});
+
+async function demarrer() {
+  const reponse = await fetch("parc.json");
+  if (!reponse.ok) throw new Error(`parc.json : ${reponse.status}`);
+  const donnees = await reponse.json();
+  installer(donnees);
+  montres = empreinte(donnees);
+  direLaSource(donnees);
+  if (donnees.voix) preparerLaVoix();
+  repos();
+  document.documentElement.dataset.pret = "oui";
+  if (donnees.lecture) {
+    $("actualiser").hidden = false;
+    actualiser(false);
+  }
+}
+demarrer().catch(() => dire("Les produits n’ont pas pu être lus. Fermez l’onglet, puis ouvrez-le de nouveau.", "erreur"));

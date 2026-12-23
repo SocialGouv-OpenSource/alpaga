@@ -1,0 +1,116 @@
+// Le PARC : écouter des ordres. La page n'ouvre le micro que si la coque l'accorde, et la
+// coque le coupe sans lui demander : onglet passé derrière, fenêtre réduite, trois minutes
+// sans ordre. Ici, on capte, on découpe en phrases, on envoie, et on suit ce que dit le moteur.
+
+import { Phrases } from "./phrases.js";
+
+const envoyer = (genre, rang, contenu) => window.ipc.postMessage(JSON.stringify({ genre, rang, contenu }));
+
+/** Des échantillons de 16 bits, en base 64. */
+function enBase64(son) {
+  const octets = new Uint8Array(son.buffer, son.byteOffset, son.byteLength);
+  let texte = "";
+  for (let i = 0; i < octets.length; i += 8192) texte += String.fromCharCode(...octets.subarray(i, i + 8192));
+  return btoa(texte);
+}
+
+export class Ecoute {
+  /**
+   * `comprendre(texte)` rend ce que le texte a donné : `true` si un ordre a eu un effet,
+   * sinon les rangs des produits à proposer pour une seconde lecture, ou `null`.
+   */
+  constructor({ dire, montrer, comprendre }) {
+    Object.assign(this, { dire, montrer, comprendre });
+    this.etat = "ferme";
+    this.essai = 0;
+    this.rang = 0;
+    window.addEventListener("alpaga-voix", (e) => this.recevoir(e.detail));
+  }
+
+  basculer() {
+    if (this.etat === "ferme") this.demander();
+    else {
+      envoyer("ecoute", 0, "fermer");
+      this.fermer("Micro coupé.");
+    }
+  }
+
+  demander() {
+    this.essai += 1;
+    this.changer("ouverture");
+    this.dire("Préparation du micro…");
+    try {
+      // Dans le geste de la personne : plus tard, le navigateur refuserait.
+      this.contexte = new AudioContext();
+      void this.contexte.resume();
+      envoyer("ecoute", 0, "ouvrir");
+    } catch {
+      this.fermer("Le micro n’est pas disponible ici.", "erreur");
+    }
+  }
+
+  recevoir({ etat, raison, rang, texte, seconde }) {
+    if (etat === "refus") this.fermer(raison, "erreur");
+    else if (etat === "coupe") this.fermer(this.etat === "ferme" ? null : `Micro coupé\u00a0: ${raison}.`);
+    else if (etat === "pret" && this.etat === "ouverture") void this.ouvrir(this.essai);
+    else if (etat === "texte" && this.etat === "ouvert") this.lire(rang, texte, seconde);
+  }
+
+  async ouvrir(essai) {
+    try {
+      const audio = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+      const flux = await navigator.mediaDevices.getUserMedia({ video: false, audio });
+      if (essai !== this.essai) return flux.getTracks().forEach((piste) => piste.stop());
+      this.flux = flux;
+      await this.contexte.audioWorklet.addModule("capture.js");
+      if (essai !== this.essai) return;
+      const noeud = new AudioWorkletNode(this.contexte, "capture-parc");
+      const phrases = new Phrases(this.contexte.sampleRate, (son) => {
+        this.dire("Lecture de la phrase…");
+        envoyer("phrase", ++this.rang, enBase64(son));
+      });
+      noeud.port.onmessage = (e) => {
+        if (essai !== this.essai) return;
+        const avant = phrases.commencee;
+        this.montrer(this.etat, Math.min(1, phrases.pousser(e.data) * 10));
+        if (phrases.commencee && !avant) this.dire("Je vous écoute…");
+      };
+      this.contexte.createMediaStreamSource(flux).connect(noeud);
+      // La sortie est muette : rien ne revient dans les haut-parleurs.
+      noeud.connect(this.contexte.destination);
+      flux.getAudioTracks()[0].onended = () => essai === this.essai && this.basculer();
+      this.changer("ouvert");
+      this.dire("À l’écoute. Faites une courte pause après chaque ordre.");
+    } catch (e) {
+      if (essai !== this.essai) return;
+      envoyer("ecoute", 0, "fermer");
+      this.fermer(
+        e.name === "NotAllowedError"
+          ? "Le micro est refusé. Autorisez Alpaga dans Réglages Système, Confidentialité et sécurité, Microphone."
+          : "Aucun micro utilisable. Vérifiez votre entrée audio.",
+        "erreur",
+      );
+    }
+  }
+
+  lire(rang, texte, seconde) {
+    if (!texte.trim()) return this.dire("Je n’ai pas entendu d’ordre.", "erreur");
+    const suite = this.comprendre(texte, seconde);
+    if (suite === true) envoyer("ecoute", 0, "compris");
+    else if (suite?.length && !seconde) envoyer("relire", rang, suite.join(","));
+  }
+
+  fermer(message, genre) {
+    this.essai += 1;
+    this.flux?.getTracks().forEach((piste) => piste.stop());
+    this.contexte?.close().catch(() => {});
+    this.flux = this.contexte = null;
+    this.changer("ferme");
+    if (message) this.dire(message, genre);
+  }
+
+  changer(etat) {
+    this.etat = etat;
+    this.montrer(etat, 0);
+  }
+}
