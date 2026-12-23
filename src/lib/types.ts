@@ -12,6 +12,8 @@
 export type SearchIndex =
   | { kind: "none" }
   | { kind: "building"; progress?: number }
+  /** Déjà indexé une fois en entier : seuls s’ajoutent les messages reçus app fermée (#1078). */
+  | { kind: "updating" }
   | { kind: "ready" }
   | { kind: "unavailable" };
 
