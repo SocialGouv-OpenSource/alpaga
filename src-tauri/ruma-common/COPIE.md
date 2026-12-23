@@ -18,12 +18,23 @@ Un événement ordinaire donne le même résultat qu'avec l'original, y compris 
 
 La copie est provisoire : elle part dès que l'original traite ce cas.
 
+## Changer une copie
+
+L'app et la version terminal ne compilent pas ce dossier : elles prennent les trois copies (`ruma-html`, `ruma-events`, `ruma-common`) par git, à un commit fixe de ce dépôt. `outils/copies-ruma.sh` refuse un dossier différent de ce commit. Dans une seule PR :
+
+1. changer le dossier, et le commiter ;
+2. garder ce commit joignable par un tag, avec le numéro suivant : `git tag copies-ruma-2`, puis `git push origin copies-ruma-2` ;
+3. écrire ses 40 caractères (`git rev-parse HEAD`) dans les trois lignes `rev` de `src-tauri/Cargo.toml` et de `tui/Cargo.toml` ;
+4. lancer `cargo metadata --format-version 1 > /dev/null` dans `src-tauri`, puis dans `tui` : les deux `Cargo.lock` suivent. Vérifier par `outils/copies-ruma.sh`, et commiter.
+
+Un tag ne se déplace pas et ne se supprime pas : les versions déjà publiées en ont besoin pour être reconstruites. Pour essayer un changement avant de le commiter, remettre le temps de l'essai `{ path = "…" }` à la place de `{ git = …, rev = … }`.
+
 ## Mettre à jour matrix-sdk ou ruma
 
 Si la nouvelle version demande un autre `ruma-common`, cargo laisse cette copie de côté avec un simple avertissement. Deux essais échouent alors : `unreadable_events_tests.rs` (app) et `evenements_illisibles.rs` (version terminal). Il faut :
 
 1. reprendre ici la source de la nouvelle version, avec son commit et sa licence ;
 2. y remettre les changements ci-dessus, ou retirer la copie et les deux `[patch.crates-io]` si l'original traite ce cas ;
-3. lancer `tui/aligner-versions.sh`.
+3. prendre ce nouveau commit, comme dans « Changer une copie », puis lancer `tui/aligner-versions.sh`.
 
 `cargo audit` ne suit pas une copie : regarder aussi les alertes de ruma-common.

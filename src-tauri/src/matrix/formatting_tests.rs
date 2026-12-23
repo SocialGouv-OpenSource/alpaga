@@ -32,8 +32,10 @@ fn copie_de_ruma_html_prise() {
     let found: Vec<&str> =
         lock.split("[[package]]\n").filter(|package| package.starts_with("name = \"ruma-html\"\n")).collect();
     assert_eq!(found.len(), 1, "une seule version de ruma-html attendue : {found:?}");
-    // Un paquet pris dans un dossier n'a pas de ligne « source ».
-    assert!(!found[0].contains("\nsource = "), "la copie de ruma-html n'est plus prise : {}", found[0]);
+    // Prise par git dans ce dépôt ; laissée de côté, sa source serait crates.io.
+    // `outils/copies-ruma.sh` vérifie que ce commit porte bien le dossier d'ici.
+    let source = "\nsource = \"git+https://github.com/SocialGouv-OpenSource/alpaga?rev=";
+    assert!(found[0].contains(source), "la copie de ruma-html n'est plus prise : {}", found[0]);
 }
 
 fn message(id: &str, body: &str, html: &str) -> Value {
