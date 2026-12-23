@@ -162,6 +162,7 @@ mod reel_tests;
 pub(crate) mod reminders;
 #[cfg(test)]
 mod reminders_tests;
+mod replaced;
 #[cfg(test)]
 mod room_mention_tests;
 pub(crate) mod room_mentions;
@@ -2014,12 +2015,14 @@ impl MatrixService {
                     .map(|alias| alias.to_string())
                     .collect(),
                 id: id.clone(),
+                replaced_by: None,
             };
             rows.keep(id, fingerprint, local_rule, channel.clone());
             channels.push(channel);
         }
         rows.retain(&present);
-        RoomsUpdate { teams, team_invites, channels, sections: layout.sections, section_order: layout.order }
+        let replaced = replaced::set_aside(client, &mut channels);
+        RoomsUpdate { teams, team_invites, channels, replaced, sections: layout.sections, section_order: layout.order }
     }
 
     // --------------------------------------------------------------- sections

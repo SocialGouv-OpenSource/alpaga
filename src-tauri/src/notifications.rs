@@ -1731,6 +1731,7 @@ mod tests {
             order: 0,
             section: None,
             aliases: Vec::new(),
+            replaced_by: None,
         }
     }
 
