@@ -13,13 +13,15 @@
 # d'identité (de la 0.4.17, ad hoc, à la 0.4.18, Developer ID), macOS demande une fois l'accès au
 # trousseau : c'est prévu (`storage.rs`), et seule la recette le montre.
 #
-# Usage : outils/essai-mise-a-jour-mac.sh dossier-de-sortie Alpaga-N-1.dmg Alpaga-N.app.tar.gz
+# Usage : outils/essai-mise-a-jour-mac.sh dossier-de-sortie Alpaga-N-1.dmg Alpaga-N.app.tar.gz X.Y.Z
+#         X.Y.Z : la version attendue après la mise à jour.
 set -uo pipefail
 
-[ "$#" -eq 3 ] && [ -f "$2" ] && [ -f "$3" ] || { echo "Usage : $0 dossier-de-sortie Alpaga-N-1.dmg Alpaga-N.app.tar.gz" >&2; exit 2; }
+[ "$#" -eq 4 ] && [ -f "$2" ] && [ -f "$3" ] || { echo "Usage : $0 dossier-de-sortie Alpaga-N-1.dmg Alpaga-N.app.tar.gz X.Y.Z" >&2; exit 2; }
 SORTIE=$(mkdir -p "$1" && cd "$1" && pwd)
 PRECEDENT=$2
 CANDIDAT=$3
+ATTENDUE=${4#v}
 IDENTIFIANT=fr.gouv.social.alpaga
 DONNEES=("$HOME/Library/Application Support/$IDENTIFIANT" "$HOME/Library/WebKit/$IDENTIFIANT")
 # L'essai ouvre Alpaga avec les données de ce compte : jamais sur un Mac où l'on s'en sert.
@@ -114,6 +116,7 @@ rm -rf "$extrait"
 
 apres=$(lire "$APP" CFBundleShortVersionString) || echec "Info.plist illisible après la mise à jour"
 [ "$apres" != "$avant" ] || echec "les deux paquets sont à la même version ($avant) : l'essai ne prouverait rien"
+[ "$apres" = "$ATTENDUE" ] || echec "l'app est passée en $apres, attendue : $ATTENDUE"
 binaire="$APP/Contents/MacOS/$(lire "$APP" CFBundleExecutable)"
 [ -x "$binaire" ] || echec "le binaire de la $apres n'est pas exécutable (#756)"
 codesign --verify --deep --strict "$APP" || echec "signature invalide après la mise à jour"

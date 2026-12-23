@@ -136,6 +136,7 @@ jobs:
           echo "Mise à jour essayée : $precedente → $candidate${ARTEFACT:+ (artefact $ARTEFACT)}" | tee -a "$GITHUB_STEP_SUMMARY"
           gh release download "$precedente" -p '*.dmg' -D precedente
           [ -n "$ARTEFACT" ] || gh release download "$candidate" -p '*.app.tar.gz' -D candidate
+          echo "CANDIDATE=$candidate" >> "$GITHUB_ENV"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.artefact-mac
@@ -145,7 +146,7 @@ jobs:
 
       - name: Lancer, remplacer, relancer
         run: |
-          outils/essai-mise-a-jour-mac.sh resultat "$(find precedente -name '*.dmg' | head -1)" "$(find candidate -name '*.app.tar.gz' | head -1)"
+          outils/essai-mise-a-jour-mac.sh resultat "$(find precedente -name '*.dmg' | head -1)" "$(find candidate -name '*.app.tar.gz' | head -1)" "$CANDIDATE"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
