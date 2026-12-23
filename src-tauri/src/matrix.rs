@@ -232,6 +232,11 @@ const THREADS_FETCHED: u32 = 50;
 /// dans le trousseau (#547).
 const UNSAVED_MARK: &str = "session-non-rangee";
 const THREAD_PAGES: usize = 40;
+/// Messages cités cherchés en même temps (#1093).
+const QUOTES_AT_ONCE: usize = 4;
+/// Au-delà, un message cité est dit introuvable : le SDK réessaie sans limite
+/// un serveur en panne.
+const QUOTE_PATIENCE: Duration = Duration::from_secs(30);
 /// Nouveaux essais d'une page de fil refusée, sur tout le chargement (#549).
 const THREAD_PAGE_RETRIES: usize = 3;
 
@@ -383,8 +388,13 @@ pub struct MatrixService {
     thread_counts: StdMutex<HashMap<String, u32>>,
     /// Racines dont le nombre de réponses a été demandé une à une.
     thread_roots_asked: StdMutex<HashSet<String>>,
-    /// Réponses dont le message cité a été demandé (#602), une fois chacune.
-    replies_asked: StdMutex<HashSet<String>>,
+    /// Réponses dont le message cité est en cours de recherche (#602), par
+    /// timeline (son adresse). Retirées dès la réponse : une timeline
+    /// reconstruite a perdu ses citations, il faut les redemander (#1093).
+    replies_asked: StdMutex<HashSet<(usize, OwnedEventId)>>,
+    /// Réponses dont la recherche a échoué alors que le SDK la dit toujours en
+    /// cours : « Message introuvable » (#1093).
+    replies_lost: StdMutex<HashSet<OwnedEventId>>,
     /// Empreinte des fils vus par le SDK dans chaque canal : quand elle change
     /// (nouvelle réponse), on redemande les nombres au serveur.
     thread_marks: StdMutex<HashMap<String, u64>>,
@@ -448,6 +458,7 @@ impl MatrixService {
             thread_counts: StdMutex::new(HashMap::new()),
             thread_roots_asked: StdMutex::new(HashSet::new()),
             replies_asked: StdMutex::new(HashSet::new()),
+            replies_lost: StdMutex::new(HashSet::new()),
             thread_marks: StdMutex::new(HashMap::new()),
             threads_due: StdMutex::new(HashSet::new()),
             emitting: StdMutex::new(()),
@@ -1371,6 +1382,7 @@ impl MatrixService {
         self.thread_counts.lock().unwrap().clear();
         self.thread_roots_asked.lock().unwrap().clear();
         self.replies_asked.lock().unwrap().clear();
+        self.replies_lost.lock().unwrap().clear();
         self.thread_marks.lock().unwrap().clear();
         self.threads_due.lock().unwrap().clear();
         self.known_threads.lock().unwrap().clear();
@@ -2912,7 +2924,8 @@ impl MatrixService {
             let names = self.names.lock().unwrap();
             let avatars = self.avatars.lock().unwrap();
             let counts = self.thread_counts.lock().unwrap();
-            let known = Known { names: &names, avatars: &avatars };
+            let lost = self.replies_lost.lock().unwrap();
+            let known = Known { names: &names, avatars: &avatars, lost: &lost };
             items
                 .iter()
                 .filter_map(|item| {
@@ -3094,6 +3107,7 @@ impl MatrixService {
             let names = self.names.lock().unwrap();
             let avatars = self.avatars.lock().unwrap();
             let counts = self.thread_counts.lock().unwrap();
+            let lost = self.replies_lost.lock().unwrap();
             for item in items.iter() {
                 if let Some(virtual_item) = item.as_virtual() {
                     match virtual_item {
@@ -3104,7 +3118,7 @@ impl MatrixService {
                     continue;
                 }
                 let Some(event) = item.as_event() else { continue };
-                let known = Known { names: &names, avatars: &avatars };
+                let known = Known { names: &names, avatars: &avatars, lost: &lost };
                 let Some(message) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
                 if after_read_marker {
                     after_read_marker = false;
@@ -3161,19 +3175,13 @@ impl MatrixService {
         }
         // Messages cités hors de la timeline : le SDK les cherche dans son cache,
         // puis auprès du serveur, et met la réponse à jour ; la timeline repart.
+        let address = Arc::as_ptr(timeline) as usize;
         let replies: Vec<OwnedEventId> = {
             let mut asked = self.replies_asked.lock().unwrap();
-            replies.into_iter().filter(|reply| asked.insert(reply.to_string())).collect()
+            replies.into_iter().filter(|reply| asked.insert((address, reply.clone()))).collect()
         };
         if !replies.is_empty() {
-            let timeline = timeline.clone();
-            tauri::async_runtime::spawn(async move {
-                for reply in replies {
-                    if let Err(e) = timeline.fetch_details_for_event(&reply).await {
-                        tracing::debug!("message cité introuvable pour {reply}\u{a0}: {e}");
-                    }
-                }
-            });
+            tauri::async_runtime::spawn(self.clone().ask_quotes(timeline.clone(), thread.map(str::to_owned), replies));
         }
         // Nouvelle réponse dans un fil : le SDK ne compte que ce qu'il a vu
         // passer, on redemande les nombres au serveur (une fois pour plusieurs).
@@ -3250,6 +3258,30 @@ impl MatrixService {
         }
         timeline.fetch_members().await;
         self.reemit(room.room_id().as_str(), thread.as_deref()).await;
+    }
+
+    /// Cherche les messages cités par ces réponses. Trouvé ou refusé par le
+    /// serveur, le SDK le dit dans la timeline. Mais il laisse la recherche « en
+    /// cours » s'il trouve un message qu'on ne peut pas citer, et réessaie sans
+    /// fin un serveur en panne : la citation est alors dite introuvable, jusqu'à
+    /// la prochaine ouverture du canal (#1093).
+    async fn ask_quotes(self: Arc<Self>, timeline: Arc<Timeline>, thread: Option<String>, replies: Vec<OwnedEventId>) {
+        // `timeline` est gardée jusqu'au bout : son adresse ne peut pas resservir.
+        let address = Arc::as_ptr(&timeline) as usize;
+        futures_util::stream::iter(replies)
+            .for_each_concurrent(QUOTES_AT_ONCE, |reply| {
+                let (this, timeline, thread) = (&self, &timeline, thread.as_deref());
+                async move {
+                    let found = tokio::time::timeout(QUOTE_PATIENCE, timeline.fetch_details_for_event(&reply)).await;
+                    if !matches!(found, Ok(Ok(()))) {
+                        tracing::debug!("message cité introuvable pour {reply}\u{a0}: {found:?}");
+                        this.replies_lost.lock().unwrap().insert(reply.clone());
+                        this.reemit(timeline.room().room_id().as_str(), thread).await;
+                    }
+                    this.replies_asked.lock().unwrap().remove(&(address, reply));
+                }
+            })
+            .await;
     }
 
     /// Très grand canal : profil de chaque auteur inconnu, une fois par session.
@@ -3585,7 +3617,8 @@ impl MatrixService {
         let names = self.names.lock().unwrap();
         let avatars = self.avatars.lock().unwrap();
         let counts = self.thread_counts.lock().unwrap();
-        let known = Known { names: &names, avatars: &avatars };
+        let lost = self.replies_lost.lock().unwrap();
+        let known = Known { names: &names, avatars: &avatars, lost: &lost };
         let mut files = Vec::new();
         let mut searched_since = None;
         for item in items.iter() {
@@ -4213,6 +4246,8 @@ fn reaction_senders<'a>(
 struct Known<'a> {
     names: &'a HashMap<String, String>,
     avatars: &'a HashMap<String, String>,
+    /// Réponses dont le message cité ne sera pas trouvé.
+    lost: &'a HashSet<OwnedEventId>,
 }
 
 /// Traduit un élément de timeline du SDK en message pour l'interface.
@@ -4235,7 +4270,10 @@ fn map_event(
     let mut location = None;
     let (kind, body): (&'static str, String) = match event.content() {
         TimelineItemContent::MsgLike(msg) => {
-            reply_to = msg.in_reply_to.as_ref().map(|reply| quoted(reply, names));
+            reply_to = msg.in_reply_to.as_ref().map(|reply| {
+                let lost = event.event_id().is_some_and(|id| known.lost.contains(id));
+                quoted(reply, names, lost)
+            });
             // Le plus grand des trois comptes : celui du SDK (réponses vues
             // passer), celui du serveur demandé à l'ouverture, celui joint à
             // la racine quand elle a été chargée.
@@ -4427,8 +4465,9 @@ fn poll_of(state: &PollState, own: &UserId) -> Poll {
     }
 }
 
-/// Le message cité par une réponse (#602), tel que le SDK le connaît.
-fn quoted(reply: &InReplyToDetails, names: &HashMap<String, String>) -> ReplyTo {
+/// Le message cité par une réponse (#602), tel que le SDK le connaît. `lost` :
+/// la recherche a échoué, même si le SDK la dit en cours.
+fn quoted(reply: &InReplyToDetails, names: &HashMap<String, String>, lost: bool) -> ReplyTo {
     let mut quoted = ReplyTo {
         event_id: reply.event_id.to_string(),
         sender: None,
@@ -4444,6 +4483,7 @@ fn quoted(reply: &InReplyToDetails, names: &HashMap<String, String>) -> ReplyTo 
             quoted.state = "ready";
         }
         TimelineDetails::Error(_) => quoted.state = "missing",
+        TimelineDetails::Pending if lost => quoted.state = "missing",
         TimelineDetails::Unavailable | TimelineDetails::Pending => {}
     }
     quoted
