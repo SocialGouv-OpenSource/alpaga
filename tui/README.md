@@ -39,19 +39,73 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 
 ## Les touches
 
-| Où | Touches |
+### Liste des canaux
+
+| Touche | Effet |
 |---|---|
-| Liste des canaux | ↑ ↓ choisir, Entrée ouvrir, `n` une nouvelle conversation directe, `m` les messages qui vous mentionnent, `f` les fils où vous participez, Tab changer d'équipe, `v` vérifier la session, `c` clé de récupération, `d` se déconnecter, `q` quitter |
-| Canal ouvert | taper puis Entrée pour envoyer ; ↑ ↓ choisir un message, puis Entrée pour ouvrir son fil, ou 1 à 6 pour réagir (👍 ❤️ 😂 🎉 👀 ✅) ; PgPréc plus anciens ; Échap retour |
-| Fil ouvert | taper puis Entrée pour répondre dans le fil ; Échap fermer le fil |
-| Partout | Ctrl+K aller à un canal par son nom, dans toutes les équipes ; Ctrl+Q quitter |
+| ↑ ↓ | choisir un canal |
+| Entrée | l'ouvrir ; sur une invitation, la prendre ou la refuser |
+| Tab | équipe suivante |
+| `/` | rechercher dans les messages |
+| `p` | parcourir les canaux de l'équipe, en rejoindre un |
+| `n` | nouvelle conversation directe |
+| `m` | les messages qui vous mentionnent |
+| `f` | les fils où vous participez |
+| `g` | vos rappels et vos messages enregistrés ; Suppr (fn+⌫ sur Mac) en retire un |
+| `l` | les membres du canal ; Entrée écrit à la personne choisie |
+| `u` | marquer le canal comme non lu, ou comme lu |
+| `+` | mettre le canal en favori, ou l'en retirer |
+| `-` | mettre le canal en basse priorité, ou l'en retirer |
+| `a` | ce qui notifie dans le canal, et vos mots-clés |
+| `z` | « Ne pas déranger » : une mention ne fait plus sonner le terminal |
+| `v` | vérifier cette session |
+| `c` | donner la clé de récupération |
+| `d` | se déconnecter |
+| `?` | la liste de ces touches |
+| `q` | quitter |
+
+### Canal ou fil ouvert
+
+| Touche | Effet |
+|---|---|
+| Entrée | envoyer le message, ou répondre dans le fil |
+| `/me` puis un texte | envoyer une action, « Camille arrive » |
+| ↑ ↓ | choisir un message |
+| PgPréc | messages plus anciens |
+| Ctrl+F | joindre un fichier : son chemin se tape (Tab complète), se colle ou se glisse |
+| Ctrl+L | les membres du canal |
+| Ctrl+U | effacer la saisie |
+| Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
+
+### Message choisi avec ↑ ↓, saisie vide
+
+| Touche | Effet |
+|---|---|
+| Entrée | ouvrir son fil |
+| `1` à `6` | réagir : 👍 ❤️ 😂 🎉 👀 ✅ |
+| `e` | modifier son propre message |
+| Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
+| `v` | voter à un sondage |
+| `s` | télécharger la pièce jointe dans Téléchargements |
+| `g` | enregistrer le message |
+| `r` | se le faire rappeler plus tard |
+| Échap | ne plus choisir de message |
+
+### Partout
+
+| Touche | Effet |
+|---|---|
+| Ctrl+K | aller à un canal par son nom, dans toutes les équipes |
+| Ctrl+R | ouvrir le message d'un rappel arrivé à son heure |
+| Ctrl+Q | quitter |
 
 ## Où sont ses données
 
 - Le dossier `alpaga-tui` : `~/Library/Application Support/alpaga-tui` sur Mac, `~/.local/share/alpaga-tui` sous Linux. Il contient :
   - la base locale, chiffrée ;
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
-  - la socket `lien.sock`.
+  - la socket `lien.sock` ;
+  - le fichier vide `ne-pas-deranger`, quand « Ne pas déranger » est actif.
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.
 - La déconnexion (`d`, puis `o`) efface la session et la base locale.
 
