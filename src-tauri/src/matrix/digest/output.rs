@@ -47,8 +47,6 @@ const AFTER_URL: [char; 14] = ['.', ',', ';', ':', '!', '?', '\'', '"', ')', ']'
 /// résumé lisible, ou qui cite un message absent du lot, est rejeté seul ;
 /// les champs inconnus sont ignorés. Une synthèse sans titre lisible reçoit
 /// un titre fixe.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(super) fn validated(output: &Value, batch: &Batch) -> Result<Option<Summary>, Invalid> {
     let output = output.as_object().ok_or(Invalid::NotObject)?;
     let nothing = output.get("nothing").and_then(Value::as_bool).ok_or(Invalid::Nothing)?;

@@ -33,13 +33,9 @@ use super::Asset;
 
 /// Délai dur d'un lancement : au-delà, iterion est arrêté avec son groupe de
 /// processus. Plus long que le délai qu'iterion se donne (`--timeout 150s`).
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(crate) const HARD_LIMIT: Duration = Duration::from_secs(180);
 
 /// Délai de la demande de la liste des modèles, connexion comprise.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(crate) const MODELS_LIMIT: Duration = Duration::from_secs(10);
 
 /// Octets lus, au plus, de la réponse du service à la demande de la liste des modèles.
@@ -59,8 +55,6 @@ pub(crate) struct Service {
 impl Service {
     /// Le service saisi par l'agent : `https` exigé, adresse locale jamais
     /// permise. Hors essais, c'est le seul constructeur.
-    // squelette #1021 : à retirer par le lot C
-    #[allow(dead_code)]
     pub(crate) fn new(base_url: String, key: String) -> Self {
         Self { base_url, key, allow_local: false }
     }
@@ -87,8 +81,6 @@ impl Service {
 }
 
 /// Ce qu'un lancement demande. Ne s'affiche pas : la clé y est.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(crate) struct Launch {
     /// Le binaire d'iterion, tel que [`installed`] le rend.
     pub(crate) binary: PathBuf,
@@ -124,8 +116,6 @@ impl Label {
     }
 
     /// Le mot, tel qu'iterion l'a écrit.
-    // squelette #1021 : à retirer par le lot C
-    #[allow(dead_code)]
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
@@ -133,8 +123,6 @@ impl Label {
 
 /// L'issue d'un lancement. `Finished` porte le texte du modèle, qui ne se
 /// journalise pas : son `Debug` ne montre que le nom de l'issue et ses mots.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 #[derive(PartialEq)]
 pub(crate) enum Outcome {
     /// iterion dit `finished` : la sortie du nœud, lue dans `run.json`
@@ -298,8 +286,6 @@ impl Workdir {
 /// un arrêt forcé : de vrais dossiers seulement, sans suivre de lien. Sans
 /// `parent`, rien à faire ; un `parent` qui n'est pas un vrai dossier est une
 /// erreur, et rien n'est effacé à travers lui.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(crate) fn sweep(parent: &Path) -> Result<()> {
     match fs::symlink_metadata(parent) {
         Ok(found) if found.is_dir() => {}
@@ -347,8 +333,6 @@ impl Drop for Turn<'_> {
 
 impl Handle {
     /// Une poignée neuve, pour un lancement.
-    // squelette #1021 : à retirer par le lot C
-    #[allow(dead_code)]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -356,8 +340,6 @@ impl Handle {
     /// Demande l'arrêt et réveille le lancement, qui arrête iterion aussitôt,
     /// avec son groupe de processus sur Mac et Linux. N'attend pas la fin du
     /// lancement. Avant le lancement : rien n'est créé ni lancé.
-    // squelette #1021 : à retirer par le lot C
-    #[allow(dead_code)]
     pub(crate) fn stop(&self) {
         self.held().stopped = true;
         self.shared.1.notify_all();
@@ -371,8 +353,6 @@ impl Handle {
     /// Attend que le lancement de cette poignée ait rendu la main, dossier de
     /// travail effacé, `patience` au plus ; faux si elle ne suffit pas. Sans
     /// lancement en cours : vrai aussitôt. Bloquant.
-    // squelette #1021 : à retirer par le lot C
-    #[allow(dead_code)]
     pub(crate) fn wait(&self, patience: Duration) -> bool {
         let (held, _) = self.shared.1.wait_timeout_while(self.held(), patience, |held| held.busy).unwrap();
         !held.busy
@@ -407,8 +387,6 @@ impl Handle {
 
 /// Le binaire épinglé de ce poste, déjà installé : relu en entier, sa taille
 /// et son empreinte comparées à l'épinglage. Ne télécharge rien. Bloquant.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(crate) fn installed(app: &AppHandle) -> Result<PathBuf> {
     let asset = super::current().context("pas de moteur de synthèse pour ce système")?;
     installed_in(&super::root(app)?, asset)
@@ -435,8 +413,6 @@ fn api_root(base_url: &str) -> &str {
 
 /// Le client de la liste des modèles : aucune redirection suivie, et `limit`
 /// en tout pour une demande, connexion comprise.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(crate) fn models_client(limit: Duration) -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .redirect(redirect::Policy::none())
@@ -461,8 +437,6 @@ struct Model {
 /// `Authorization: Bearer`, lue jusqu'à 1 Mio. Rend les `id` de `data`, dans
 /// l'ordre, tels que le service les écrit. Une erreur est une phrase fixe,
 /// avec le code HTTP s'il y en a un : ni l'adresse, ni la clé, ni la réponse.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(crate) async fn models(client: &reqwest::Client, service: &Service) -> Result<Vec<String>> {
     let url = format!("{}/v1/models", service.root()?);
     // La cause n'est jointe à aucune erreur : celle de `reqwest` cite l'adresse demandée.
@@ -705,8 +679,6 @@ fn blocking(launch: &Launch, handle: &Handle, limit: Duration) -> Result<Outcome
 
 /// Un lancement entier ([`blocking`]), dans un fil bloquant que l'abandon de
 /// la tâche n'arrête pas. Une erreur ne cite jamais iterion.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(crate) async fn launch(launch: Launch, handle: Handle, limit: Duration) -> Result<Outcome> {
     tauri::async_runtime::spawn_blocking(move || blocking(&launch, &handle, limit))
         .await

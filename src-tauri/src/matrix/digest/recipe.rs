@@ -13,8 +13,6 @@ use serde_json::{Value, json};
 use super::model::{Batch, Message};
 
 /// Le nœud du workflow dont la sortie est la synthèse.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(super) const NODE: &str = "digest";
 
 /// Le nom du workflow dans `digest.bot` : iterion refuse une recette qui en nomme un autre.
@@ -28,16 +26,12 @@ const LAST_MS: u64 = 253_402_300_799_999;
 
 /// La source du workflow, telle qu'iterion la lit : des variables `json`,
 /// sauf le nonce, et rien qui se lise dans l'environnement (`${…}`).
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(super) fn bot() -> &'static str {
     include_str!("digest.bot")
 }
 
 /// Un nonce neuf pour les clôtures du prompt : 32 chiffres hexadécimaux tirés
 /// par le moteur.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(super) fn nonce() -> Result<String> {
     crate::storage::random_hex(16)
 }
@@ -47,8 +41,6 @@ pub(super) fn nonce() -> Result<String> {
 /// champs, tous en chaînes : `id`, `channel`, `author`, `time` (vide sans
 /// heure), `text`, et `mine`, « oui » pour un message de l'agent lui-même et
 /// « non » pour les autres. Aucun identifiant Matrix du lot n'y entre.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(super) fn recipe(batch: &Batch, brief: &str, recent: &[String], nonce: &str) -> Value {
     let messages: Vec<Value> = batch.messages.iter().map(sent).collect();
     json!({

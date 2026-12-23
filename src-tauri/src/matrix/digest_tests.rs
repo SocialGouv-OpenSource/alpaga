@@ -25,13 +25,12 @@ const SERVICE: &str = "https://ia.exemple.fr/v1";
 /// Un secret glissé dans une adresse : aucun refus ne le répète.
 const HIDDEN: &str = "secret-factice";
 /// Les valeurs de la base, sous les noms que les autres modules de la synthèse lisent.
-const STORED: [&[u8]; 6] = [
+const STORED: [&[u8]; 5] = [
     b"alpaga.digest.config",
     b"alpaga.digest.key",
     b"alpaga.digest.entries",
     b"alpaga.digest.seen",
     b"alpaga.digest.last_run",
-    b"alpaga.digest.cursor",
 ];
 
 /// Des réglages que tout accepte, sur le salon du banc.
@@ -624,10 +623,9 @@ async fn desactiver_efface_tout() {
     let bench = session_with_room(&server).await;
     let service = &bench.service;
     configure(&bench, config(), Some(KEY)).await.unwrap();
-    // Ce que les exécutions écrivent : synthèses, dernière exécution, curseur.
+    // Ce que les exécutions écrivent : synthèses, dernière exécution.
     put(&bench, b"alpaga.digest.entries", &vec![entry(1_800_000_000_000)]).await;
     put(&bench, b"alpaga.digest.last_run", &DigestRun { ts: 5, error: None, found: true }).await;
-    put(&bench, b"alpaga.digest.cursor", &json!({ ROOM: "$dernier-lu" })).await;
     service.clone().digest_seen(1_800_000_000_000).await.unwrap();
     for key in STORED {
         assert!(raw(&bench, key).await.is_some(), "{} absent avant l'effacement", String::from_utf8_lossy(key));
@@ -831,6 +829,19 @@ fn hors_bureau_la_synthese_ne_s_active_pas() {
     assert_eq!(checked(true, config(), |_| true).unwrap(), config());
     let refused = checked(false, config(), |_| true).unwrap_err().to_string();
     assert!(refused.contains("app de bureau"), "{refused}");
+}
+
+/// Hors bureau, une exécution, un aperçu et la liste des modèles répondent
+/// par ce même refus : leurs commandes le prennent là où les réglages le
+/// prennent.
+#[test]
+fn hors_bureau_les_autres_commandes_disent_le_refus_des_reglages() {
+    let refused = off_desktop().to_string();
+    assert_eq!(
+        refused,
+        "La synthèse n'existe que dans l'app de bureau\u{a0}: elle ne peut pas être activée sur cet appareil."
+    );
+    assert_eq!(checked(false, config(), |_| true).unwrap_err().to_string(), refused);
 }
 
 /// L'adresse rangée : normalisée, sans barre finale, et stable quand on la

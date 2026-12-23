@@ -51,11 +51,10 @@ pub(super) async fn forget(store: &SavedStore<'_>) -> Result<()> {
 /// la clé rangée. `base_url` est l'adresse normalisée, telle que les réglages
 /// la rangent. Rien si aucune clé n'est rangée, ou si elle a été saisie pour
 /// une autre adresse : aucune adresse ne reçoit la clé d'une autre.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code, unused_variables)]
 #[cfg(all(desktop, not(sans_tauri)))]
 pub(super) async fn service(store: &SavedStore<'_>, base_url: &str) -> Result<Option<Service>> {
-    todo!()
+    let stored = read(store).await?.filter(|stored| stored.base_url == base_url);
+    Ok(stored.map(|stored| Service::new(stored.base_url, stored.key)))
 }
 
 /// Essais : la clé rangée et l'adresse qu'elle sert.

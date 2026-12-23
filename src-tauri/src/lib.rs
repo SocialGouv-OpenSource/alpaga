@@ -1049,6 +1049,9 @@ pub fn run() {
             matrix::digest::digest_configure,
             matrix::digest::digest_disable,
             matrix::digest::digest_seen,
+            matrix::digest::digest_run_now,
+            matrix::digest::digest_preview,
+            matrix::digest::digest_models,
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
@@ -1073,6 +1076,10 @@ pub fn run() {
             if let tauri::RunEvent::Exit = _event {
                 let service = _app.state::<Arc<MatrixService>>().inner().clone();
                 tauri::async_runtime::block_on(async move {
+                    // Bureau : iterion, s'il écrit une synthèse, est arrêté d'abord
+                    // (#1021). Il tient la clé du service dans son environnement.
+                    #[cfg(desktop)]
+                    service.digest_quit().await;
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
                 });
             }

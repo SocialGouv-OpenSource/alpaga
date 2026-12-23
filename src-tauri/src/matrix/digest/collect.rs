@@ -64,8 +64,6 @@ const NO_CHANNEL_NAME: &str = "Canal sans nom";
 /// Collecte le lot des canaux de `scope`, chacun depuis son repère de
 /// `cursors` ; sans repère, depuis 24 h environ avant `now` (ms). Un canal en
 /// échec ou trop lent est sauté, compté, journalisé sans contenu. N'écrit rien.
-// squelette #1021 : à retirer par le lot C
-#[allow(dead_code)]
 pub(super) async fn collect(client: &Client, scope: &DigestScope, cursors: &Cursors, now: u64) -> Result<Batch> {
     collect_within(client, scope, cursors, now, ROOM_TIMEOUT).await
 }

@@ -290,6 +290,9 @@ struct Active {
     store_dir: PathBuf,
     /// Phrase de passe de la base, pour la clé des messages enregistrés (voir `saved`).
     passphrase: String,
+    /// Synthèse (#1021) : l'exécution en cours et la tâche du rythme.
+    #[cfg(all(desktop, not(sans_tauri)))]
+    digest: digest::Slot,
 }
 
 /// Connexion qui attend le retour du navigateur.
@@ -858,6 +861,11 @@ impl MatrixService {
         // essais, où l'horloge et le réseau sont ceux de la machine.
         #[cfg(all(desktop, not(test)))]
         tasks.push(tauri::async_runtime::spawn(self.clone().wake_task(sync.clone())));
+        // Synthèse (#1021) : les restes d'un lancement interrompu sont effacés,
+        // et le rythme part si elle est activée. Sa tâche est à part : elle
+        // n'existe que le temps où la synthèse est activée.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        let digest = self.digest_opened(&client, &store_dir).await;
         // La surveillance du jeton part une fois la session rangée, verrou tenu :
         // un refus déjà reçu lance aussitôt `teardown`, qui doit trouver la
         // session à fermer. Sinon elle continuerait en arrière-plan.
@@ -872,6 +880,8 @@ impl MatrixService {
             files: HashMap::new(),
             store_dir,
             passphrase,
+            #[cfg(all(desktop, not(sans_tauri)))]
+            digest,
         });
         active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
         // Mentions récentes (#629) : l'historique notifié par le serveur, une fois.
@@ -1345,6 +1355,12 @@ impl MatrixService {
             for handle in active.timelines.values() {
                 handle.abort();
             }
+            // Synthèse (#1021) : iterion s'arrête et son dossier de travail
+            // s'efface avant la base du compte, qui le contient.
+            #[cfg(all(desktop, not(sans_tauri)))]
+            let mut active = active;
+            #[cfg(all(desktop, not(sans_tauri)))]
+            active.digest.halt(digest::HALT_PATIENCE).await;
             active.sync.stop().await;
             if server_logout {
                 let _ = active.client.logout().await;
@@ -1633,6 +1649,10 @@ impl MatrixService {
             for handle in active.timelines.values() {
                 handle.abort();
             }
+            #[cfg(all(desktop, not(sans_tauri)))]
+            let mut active = active;
+            #[cfg(all(desktop, not(sans_tauri)))]
+            active.digest.halt(digest::HALT_PATIENCE).await;
             active.sync.stop().await;
         }
     }

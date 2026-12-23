@@ -1,0 +1,616 @@
+//! Une exécution de la synthèse (#1021), de la collecte au rangement, et ce
+//! que la session en garde : l'exécution en cours et la tâche du rythme.
+//!
+//! Une exécution lit les messages récents des canaux choisis (`collect`),
+//! lance iterion sur le workflow de la synthèse (`recipe`), revalide sa
+//! sortie (`output`), puis range la synthèse et avance les repères. Elle
+//! prend d'abord la place de l'exécution en cours, une seule à la fois, et
+//! tout ce qui suit finit par le rangement, qui la libère.
+//!
+//! Une exécution porte l'identité de la session qui l'a lancée ([`Ticket`]).
+//! Après une déconnexion, une désactivation, un changement de réglages ou la
+//! sortie de l'app, sa poignée est arrêtée : iterion s'arrête, et elle ne
+//! range ni n'annonce plus rien.
+//!
+//! Deux verrous se prennent toujours dans le même ordre : la base du compte
+//! (`saved_store`), puis la session (`active`). L'état part vers la page la
+//! base ouverte : deux changements de suite arrivent dans l'ordre.
+//!
+//! Ce qui s'affiche d'un échec est une phrase de ce fichier. Ni le texte du
+//! service, ni celui d'iterion, ni la cause d'une erreur n'y entrent ; le
+//! journal ne les reçoit pas non plus.
+
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, anyhow};
+use matrix_sdk::Client;
+use serde_json::Value;
+
+use super::{
+    super::{Active, Arc, MatrixService, reminders::now_ms, saved::SavedStore},
+    AVAILABLE, CONFIG_KEY, DIGEST_CHANGED, DigestConfig, DigestEntry, DigestRun, DigestSchedule, DigestState,
+    ENTRIES_KEY, LAST_RUN_KEY, NO_KEY, check_model, checked, checked_key, checked_url,
+    collect::collect,
+    joined_by, kept,
+    model::{Batch, Cursors, Progress, RUN_DIR, Summary},
+    output::validated,
+    recipe, schedule, secret,
+};
+use crate::iterion::workflow::{self, Handle, Label, Launch, Outcome, Service};
+
+/// Patience devant l'arrêt d'iterion, à la déconnexion, à la désactivation et
+/// à un changement de réglages : le temps qu'il s'arrête et que son dossier
+/// de travail s'efface.
+pub(in crate::matrix) const HALT_PATIENCE: Duration = Duration::from_secs(5);
+/// La même, à la sortie de l'app, qu'elle ne doit pas retenir.
+const QUIT_PATIENCE: Duration = Duration::from_secs(2);
+/// Synthèses gardées, au plus : au-delà, les plus anciennes sortent.
+const KEPT_ENTRIES: usize = 50;
+/// Titres des dernières synthèses redonnés au modèle.
+const RECENT_TITLES: usize = 10;
+/// Intervalle entre deux regards sur le rythme.
+#[cfg(not(test))]
+const TICK: Duration = Duration::from_secs(60);
+/// Essais : la tâche du rythme dort, et ses passages se font à la main.
+#[cfg(test)]
+const TICK: Duration = Duration::from_secs(3600);
+
+const KEY_REFUSED: &str = "Le service refuse la clé.";
+const SATURATED: &str = "Le service est saturé\u{a0}: réessayez plus tard.";
+const TIMED_OUT: &str = "La synthèse n'a pas fini à temps\u{a0}: arrêtée.";
+const STOPPED: &str = "La synthèse a été arrêtée.";
+/// Une faute de l'appareil : dossier de travail, lancement, lecture de la base.
+const NOT_LAUNCHED: &str = "La synthèse n'a pas pu être lancée sur cet appareil.";
+const UNUSABLE: &str = "Le service a rendu une réponse inutilisable.";
+const NO_ROOM_READ: &str = "Aucun canal n'a pu être lu.";
+const NO_ENGINE: &str = "Le moteur de synthèse n'est pas installé.";
+/// Sans clé donnée, pour un service dont la clé rangée n'est pas la sienne.
+const NO_KEY_FOR: &str = "Saisissez la clé de ce service.";
+const BUSY: &str = "Une synthèse est déjà en cours.";
+const DISABLED: &str = "La synthèse n'est pas activée.";
+/// Un mot qu'iterion ne donne pas.
+const UNKNOWN: &str = "inconnu";
+
+/// Ce que la session garde de la synthèse : l'exécution en cours et la tâche
+/// du rythme. Une seule de chaque.
+#[derive(Default)]
+pub(in crate::matrix) struct Slot {
+    /// La poignée de l'exécution en cours, de la prise de la place au rangement.
+    current: Option<Handle>,
+    /// La tâche du rythme : elle existe tant que la synthèse est activée.
+    task: Option<tauri::async_runtime::JoinHandle<()>>,
+}
+
+impl Slot {
+    /// Abandonne la tâche du rythme, arrête l'exécution en cours, et attend
+    /// que son dossier de travail soit effacé, `patience` au plus. Faux si la
+    /// patience n'a pas suffi : le journal le dit, et l'appelant continue. Le
+    /// seul arrêt de la synthèse.
+    pub(in crate::matrix) async fn halt(&mut self, patience: Duration) -> bool {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        let Some(handle) = self.current.take() else { return true };
+        handle.stop();
+        let ended = tauri::async_runtime::spawn_blocking(move || handle.wait(patience)).await;
+        if !matches!(ended, Ok(true)) {
+            tracing::warn!(
+                "synthèse : iterion n'a pas rendu la main en {} s, son dossier de travail peut rester",
+                patience.as_secs()
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Une exécution tient la place.
+    pub(super) fn running(&self) -> bool {
+        self.current.is_some()
+    }
+}
+
+/// L'identité d'une exécution : la session qui l'a lancée (sa base et son
+/// client), et sa poignée.
+struct Ticket {
+    store_dir: PathBuf,
+    client: Client,
+    handle: Handle,
+}
+
+impl Ticket {
+    /// La place de la synthèse dans la session, si cette exécution vaut
+    /// encore : la session est celle qui l'a lancée, et sa poignée n'est pas
+    /// arrêtée.
+    fn slot<'a>(&self, active: &'a mut Option<Active>) -> Option<&'a mut Slot> {
+        let active = active.as_mut().filter(|active| active.store_dir == self.store_dir)?;
+        (!self.handle.stopped()).then_some(&mut active.digest)
+    }
+}
+
+/// L'issue d'une exécution, telle qu'elle se range.
+enum Verdict {
+    /// Une synthèse à ranger, avec les repères du lot.
+    Written(DigestEntry, Cursors),
+    /// Rien à signaler : les repères du lot avancent.
+    Nothing(Cursors),
+    /// Un échec : la phrase de `lastRun.error`. Les repères ne bougent pas.
+    Failed(String),
+    /// La synthèse n'est pas activée : rien n'est noté.
+    Disabled,
+    /// Un aperçu : rien n'est écrit.
+    Preview,
+}
+
+impl Verdict {
+    /// Pour le journal : l'issue, sans son contenu.
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Written(..) => "synthèse écrite",
+            Self::Nothing(_) => "rien à signaler",
+            Self::Failed(_) => "échec",
+            Self::Disabled => "synthèse désactivée",
+            Self::Preview => "aperçu",
+        }
+    }
+}
+
+/// L'échec d'une exécution : la phrase que la page affiche, et rien d'autre.
+/// Elle ne se fait que des phrases de ce fichier ; d'iterion n'y entrent que
+/// deux mots, filtrés ([`Label`]).
+#[derive(Debug, PartialEq)]
+struct Failure(String);
+
+impl Failure {
+    fn new(phrase: &str) -> Self {
+        Self(phrase.to_owned())
+    }
+
+    /// L'échec `phrase`, pour une faute de l'appareil. Sa cause va au
+    /// journal, jamais dans la phrase.
+    fn caused(phrase: &'static str) -> impl FnOnce(anyhow::Error) -> Self {
+        move |cause| {
+            tracing::warn!("synthèse : {phrase} Cause : {cause:#}");
+            Self::new(phrase)
+        }
+    }
+
+    /// La base du compte ne se lit pas. Le journal reçoit le nom de la valeur,
+    /// pas le détail de l'erreur : il peut citer ce qui a été lu.
+    fn unread(cause: anyhow::Error) -> Self {
+        tracing::warn!("synthèse : {NOT_LAUNCHED} Cause : {cause}");
+        Self::new(NOT_LAUNCHED)
+    }
+}
+
+/// Ce qu'une exécution lit avant de partir.
+struct Plan {
+    service: Service,
+    config: DigestConfig,
+    /// D'où lire chaque canal ; sans repère, ses dernières 24 heures.
+    cursors: Cursors,
+    /// Les titres des dernières synthèses, de la plus ancienne à la plus récente.
+    recent: Vec<String>,
+}
+
+impl MatrixService {
+    /// Écrit une synthèse maintenant, et rend l'état une fois l'exécution
+    /// finie. Un échec de l'exécution n'est pas une erreur : il est dans
+    /// `last_run`. Une erreur : pas de session, synthèse désactivée, exécution
+    /// déjà en cours, exécution arrêtée.
+    pub async fn digest_run_now(self: Arc<Self>) -> Result<DigestState> {
+        self.digest_run().await
+    }
+
+    /// Un aperçu : la synthèse que `config` donne sur les dernières 24 heures,
+    /// sans rien ranger ni avancer. Sans `key`, la clé rangée sert, si elle
+    /// l'a été pour cette adresse. Rien : rien à signaler. Les synthèses déjà
+    /// écrites ne comptent pas : rien n'en est redonné au modèle.
+    pub async fn digest_preview(
+        self: Arc<Self>,
+        config: DigestConfig,
+        key: Option<String>,
+    ) -> Result<Option<DigestEntry>> {
+        let client = self.client().await?;
+        let config = checked(AVAILABLE, config, joined_by(&client))?;
+        let service = self.digest_service(&config.service.base_url, key.as_deref()).await?;
+        let ticket = self.digest_begin().await?;
+        let plan = Plan { service, config, cursors: Cursors::new(), recent: Vec::new() };
+        let tried = self.digest_attempt(&ticket, plan).await;
+        // Rien n'est rangé : la place se libère, et l'issue ne va qu'à qui a demandé l'aperçu.
+        if self.digest_settle(&ticket, Verdict::Preview).await?.is_none() {
+            return Err(anyhow!(STOPPED));
+        }
+        match tried {
+            Ok(Verdict::Written(entry, _)) => Ok(Some(entry)),
+            Ok(_) => Ok(None),
+            Err(Failure(phrase)) => {
+                tracing::info!("synthèse : aperçu en échec : {phrase}");
+                Err(anyhow!(phrase))
+            }
+        }
+    }
+
+    /// Les modèles que le service de `base_url` annonce, parmi ceux que les
+    /// réglages acceptent. Sans `key`, la clé rangée sert, si elle l'a été
+    /// pour cette adresse. Ce n'est pas une exécution : aucune place n'est prise.
+    pub async fn digest_models(self: Arc<Self>, base_url: String, key: Option<String>) -> Result<Vec<String>> {
+        let base_url = checked_url(&base_url)?;
+        let service = self.digest_service(&base_url, key.as_deref()).await?;
+        models_of(&service).await
+    }
+
+    /// Sortie de l'app : iterion, s'il tourne, est arrêté. Il tient la clé du
+    /// service dans son environnement.
+    pub async fn digest_quit(&self) {
+        if let Some(active) = self.active.lock().await.as_mut() {
+            active.digest.halt(QUIT_PATIENCE).await;
+        }
+    }
+
+    /// Ouverture de session : efface ce qu'un lancement interrompu a laissé
+    /// sous la base du compte, et lance la tâche du rythme si la synthèse est
+    /// activée. Rend ce que la session garde de la synthèse.
+    pub(in crate::matrix) async fn digest_opened(self: &Arc<Self>, client: &Client, store_dir: &Path) -> Slot {
+        let runs = store_dir.join(RUN_DIR);
+        let swept = tauri::async_runtime::spawn_blocking(move || workflow::sweep(&runs)).await;
+        // La session s'ouvre quand même : ces restes partiront avec la base.
+        if let Err(e) = swept.context("ménage interrompu").and_then(|swept| swept) {
+            tracing::warn!("synthèse : restes d'un lancement non effacés : {e:#}");
+        }
+        // La présence des réglages suffit : rien n'est déchiffré ici.
+        let enabled = match client.state_store().get_custom_value(CONFIG_KEY).await {
+            Ok(stored) => stored.is_some(),
+            Err(e) => {
+                tracing::warn!("synthèse : réglages non lus à l'ouverture de la session, rythme non lancé : {e}");
+                false
+            }
+        };
+        Slot { current: None, task: enabled.then(|| self.rhythm()) }
+    }
+
+    /// Les réglages ont changé : l'exécution en cours est arrêtée, et le rythme
+    /// repart d'eux, de maintenant. La base est ouverte par l'appelant.
+    pub(super) async fn digest_rescheduled(self: &Arc<Self>) {
+        if let Some(active) = self.active.lock().await.as_mut() {
+            active.digest.halt(HALT_PATIENCE).await;
+            active.digest.task = Some(self.rhythm());
+        }
+    }
+
+    /// Désactivation : l'exécution en cours et le rythme s'arrêtent, puis ce
+    /// que des lancements ont laissé sous la base du compte est effacé. La
+    /// base est ouverte par l'appelant : aucune exécution ne part entre-temps.
+    pub(super) async fn digest_halted(&self) -> Result<()> {
+        let store_dir = {
+            let mut active = self.active.lock().await;
+            let active = active.as_mut().context("non connecté")?;
+            active.digest.halt(HALT_PATIENCE).await;
+            active.store_dir.clone()
+        };
+        let runs = store_dir.join(RUN_DIR);
+        tauri::async_runtime::spawn_blocking(move || workflow::sweep(&runs))
+            .await
+            .context("ménage interrompu")
+            .and_then(|swept| swept)
+            .context("Les restes d'une synthèse n'ont pas pu être effacés de cet appareil")
+    }
+
+    /// La tâche du rythme, lancée.
+    fn rhythm(self: &Arc<Self>) -> tauri::async_runtime::JoinHandle<()> {
+        tauri::async_runtime::spawn(self.clone().digest_rhythm())
+    }
+
+    /// Tant que la synthèse est activée : à chaque tour, l'exécution que le
+    /// rythme demande. Le premier tour vient après une pause : activer la
+    /// synthèse ne lance rien aussitôt. Abandonnée par [`Slot::halt`], qui
+    /// arrête aussi l'exécution qu'elle a lancée.
+    async fn digest_rhythm(self: Arc<Self>) {
+        let started = now_ms();
+        loop {
+            tokio::time::sleep(TICK).await;
+            if let Err(e) = self.digest_tick(started, now_ms(), due_locally).await {
+                // Sans le détail : une valeur illisible de la base peut y être citée.
+                tracing::warn!("synthèse : passage du rythme en échec : {e}");
+            }
+        }
+    }
+
+    /// Un passage du rythme à `now` (ms) : relit les réglages et la dernière
+    /// exécution, puis lance une exécution si `due` le dit pour ce rythme.
+    /// L'échéance compte depuis la dernière exécution, réussie ou non ; sans
+    /// elle, depuis `started`, le démarrage de la tâche. Sans réglages : rien.
+    async fn digest_tick(
+        self: &Arc<Self>,
+        started: u64,
+        now: u64,
+        due: impl FnOnce(&DigestSchedule, u64, u64) -> Result<bool>,
+    ) -> Result<()> {
+        let (config, last_run) = {
+            let store = self.saved_store().await?;
+            let config: Option<DigestConfig> =
+                store.read_value(CONFIG_KEY).await.context("réglages de la synthèse illisibles")?;
+            let last_run: Option<DigestRun> =
+                store.read_value(LAST_RUN_KEY).await.context("dernière exécution de la synthèse illisible")?;
+            (config, last_run)
+        };
+        let Some(config) = config else { return Ok(()) };
+        let after = last_run.map_or(started, |run| run.ts);
+        if due(&config.schedule, after, now)? {
+            self.digest_run().await?;
+        }
+        Ok(())
+    }
+
+    /// Une exécution entière : la place, le travail, le rangement.
+    async fn digest_run(self: &Arc<Self>) -> Result<DigestState> {
+        let ticket = self.digest_begin().await?;
+        // Tout ce qui suit finit par le rangement : lui seul libère la place.
+        let verdict = match self.digest_tried(&ticket).await {
+            Ok(verdict) => verdict,
+            Err(Failure(phrase)) => Verdict::Failed(phrase),
+        };
+        let disabled = matches!(verdict, Verdict::Disabled);
+        let state = self.digest_settle(&ticket, verdict).await?.ok_or_else(|| anyhow!(STOPPED))?;
+        if disabled {
+            return Err(anyhow!(DISABLED));
+        }
+        Ok(state)
+    }
+
+    /// Prend la place de l'exécution en cours, et l'annonce (`running`).
+    /// Refuse sans session, et quand une exécution tient déjà la place. La
+    /// poignée existe dès ici, avant toute lecture : une déconnexion ou une
+    /// désactivation pendant la collecte l'arrête.
+    async fn digest_begin(&self) -> Result<Ticket> {
+        let store = self.saved_store().await?;
+        let kept = kept(&store).await?;
+        let mut active = self.active.lock().await;
+        let active = active.as_mut().context("non connecté")?;
+        if active.digest.running() {
+            return Err(anyhow!(BUSY));
+        }
+        let ticket =
+            Ticket { store_dir: active.store_dir.clone(), client: active.client.clone(), handle: Handle::new() };
+        self.app.emit(DIGEST_CHANGED, kept.state(true))?;
+        active.digest.current = Some(ticket.handle.clone());
+        tracing::info!("synthèse : exécution commencée");
+        Ok(ticket)
+    }
+
+    /// Le travail d'une exécution selon les réglages rangés.
+    async fn digest_tried(self: &Arc<Self>, ticket: &Ticket) -> Result<Verdict, Failure> {
+        let Some(plan) = self.digest_plan().await? else { return Ok(Verdict::Disabled) };
+        self.digest_attempt(ticket, plan).await
+    }
+
+    /// Ce qu'une exécution lit dans la base avant de partir : les réglages, le
+    /// service avec sa clé, les repères, les titres des dernières synthèses.
+    /// Rien : la synthèse n'est pas activée. Le verrou de la base est rendu
+    /// avant la suite : il ne se tient pas pendant que le modèle écrit.
+    async fn digest_plan(&self) -> Result<Option<Plan>, Failure> {
+        let store = self.saved_store().await.map_err(Failure::unread)?;
+        let config: Option<DigestConfig> = store
+            .read_value(CONFIG_KEY)
+            .await
+            .context("réglages de la synthèse illisibles")
+            .map_err(Failure::unread)?;
+        let Some(config) = config else { return Ok(None) };
+        let service = secret::service(&store, &config.service.base_url)
+            .await
+            .map_err(Failure::unread)?
+            .ok_or_else(|| Failure::new(NO_KEY))?;
+        let progress: Option<Progress> = store
+            .read_value(LAST_RUN_KEY)
+            .await
+            .context("dernière exécution de la synthèse illisible")
+            .map_err(Failure::unread)?;
+        let entries: Vec<DigestEntry> =
+            store.read_value(ENTRIES_KEY).await.context("synthèses rangées illisibles").map_err(Failure::unread)?;
+        let first = entries.len().saturating_sub(RECENT_TITLES);
+        let recent = entries[first..].iter().map(|entry| entry.title.clone()).collect();
+        let cursors = progress.map(|progress| progress.cursors).unwrap_or_default();
+        Ok(Some(Plan { service, config, cursors, recent }))
+    }
+
+    /// Collecte, lance iterion et revalide sa sortie. N'écrit rien dans la
+    /// base : le verdict dit quoi ranger.
+    async fn digest_attempt(self: &Arc<Self>, ticket: &Ticket, plan: Plan) -> Result<Verdict, Failure> {
+        let Plan { service, config, cursors, recent } = plan;
+        let batch =
+            collect(&ticket.client, &config.scope, &cursors, now_ms()).await.map_err(Failure::caused(NO_ROOM_READ))?;
+        tracing::info!(
+            rooms = batch.rooms,
+            skipped = batch.skipped,
+            messages = batch.messages.len(),
+            truncated = batch.truncated,
+            "synthèse : lot collecté"
+        );
+        if batch.rooms == 0 && batch.skipped > 0 {
+            return Err(Failure::new(NO_ROOM_READ));
+        }
+        // Rien de neuf : iterion n'est pas lancé, les canaux lus sont à jour.
+        if batch.messages.is_empty() {
+            return Ok(Verdict::Nothing(batch.cursors));
+        }
+        let host = self.clone();
+        let binary = tauri::async_runtime::spawn_blocking(move || host.app.engine())
+            .await
+            .context("vérification du moteur de synthèse interrompue")
+            .and_then(|engine| engine)
+            .map_err(Failure::caused(NO_ENGINE))?;
+        let nonce = recipe::nonce().map_err(Failure::caused(NOT_LAUNCHED))?;
+        let launch = Launch {
+            binary,
+            parent: ticket.store_dir.join(RUN_DIR),
+            bot: recipe::bot(),
+            recipe: recipe::recipe(&batch, &config.brief, &recent, &nonce),
+            node: recipe::NODE,
+            service,
+            model: config.service.model,
+            effort: config.service.effort,
+        };
+        let outcome = workflow::launch(launch, ticket.handle.clone(), workflow::HARD_LIMIT)
+            .await
+            .map_err(Failure::caused(NOT_LAUNCHED))?;
+        let output = finished(outcome)?;
+        match validated(&output, &batch) {
+            Ok(Some(summary)) => {
+                let entry = drafted(summary, &batch, now_ms()).map_err(Failure::caused(NOT_LAUNCHED))?;
+                Ok(Verdict::Written(entry, batch.cursors))
+            }
+            Ok(None) => Ok(Verdict::Nothing(batch.cursors)),
+            Err(invalid) => {
+                tracing::warn!("synthèse : sortie du service refusée ({invalid:?})");
+                Err(Failure::new(UNUSABLE))
+            }
+        }
+    }
+
+    /// Range l'issue d'une exécution et l'annonce, si la session et
+    /// l'exécution sont encore celles du ticket ; libère la place. Rien :
+    /// l'exécution ne vaut plus, rien n'a été écrit ni annoncé, et la place
+    /// n'est pas touchée (qui a arrêté la poignée l'a vidée).
+    ///
+    /// La session reste verrouillée de la garde à l'annonce : une déconnexion
+    /// attend la fin de l'écriture, ou l'exécution trouve la session fermée.
+    async fn digest_settle(&self, ticket: &Ticket, verdict: Verdict) -> Result<Option<DigestState>> {
+        let store = match self.saved_store().await {
+            Ok(store) => store,
+            Err(e) => {
+                // Sans base, rien ne se range ; la place se libère si l'exécution vaut encore.
+                let mut active = self.active.lock().await;
+                let Some(slot) = ticket.slot(&mut active) else { return Ok(None) };
+                slot.current = None;
+                return Err(e);
+            }
+        };
+        let mut active = self.active.lock().await;
+        let Some(slot) = ticket.slot(&mut active) else { return Ok(None) };
+        match &verdict {
+            // La phrase d'un échec est du moteur : elle se journalise comme elle s'affiche.
+            Verdict::Failed(phrase) => tracing::info!("synthèse : exécution finie, échec : {phrase}"),
+            other => tracing::info!("synthèse : exécution finie, {}", other.label()),
+        }
+        let written = write(&store, verdict).await;
+        // Libérée même si une écriture a échoué : sinon plus aucune exécution ne partirait.
+        slot.current = None;
+        // L'interface reçoit l'état réel, puis l'appelant l'erreur d'écriture s'il y en a une.
+        let state = kept(&store).await?.state(false);
+        self.app.emit(DIGEST_CHANGED, &state)?;
+        written.map(|()| Some(state))
+    }
+
+    /// Le service de `base_url`, l'adresse normalisée : avec la clé donnée,
+    /// sinon avec la clé rangée, si elle l'a été pour cette adresse.
+    async fn digest_service(&self, base_url: &str, key: Option<&str>) -> Result<Service> {
+        if let Some(key) = key {
+            return Ok(Service::new(base_url.to_owned(), checked_key(key)?.to_owned()));
+        }
+        let store = self.saved_store().await?;
+        secret::service(&store, base_url).await?.ok_or_else(|| anyhow!(NO_KEY_FOR))
+    }
+}
+
+/// Écrit dans la base ce que le verdict demande. La synthèse s'ajoute
+/// d'abord, puis la dernière exécution et les repères se rangent en une
+/// valeur : si cette seconde écriture échoue, les repères n'ont pas avancé,
+/// et le même lot repart au passage suivant.
+async fn write(store: &SavedStore<'_>, verdict: Verdict) -> Result<()> {
+    let (error, entry, read) = match verdict {
+        Verdict::Written(entry, cursors) => (None, Some(entry), cursors),
+        Verdict::Nothing(cursors) => (None, None, cursors),
+        Verdict::Failed(phrase) => (Some(phrase), None, Cursors::new()),
+        Verdict::Disabled | Verdict::Preview => return Ok(()),
+    };
+    // Lus avant toute écriture : une valeur illisible n'est pas remplacée.
+    let progress: Option<Progress> =
+        store.read_value(LAST_RUN_KEY).await.context("dernière exécution de la synthèse illisible")?;
+    let mut cursors = progress.map(|progress| progress.cursors).unwrap_or_default();
+    cursors.extend(read);
+    let found = entry.is_some();
+    if let Some(entry) = entry {
+        let mut entries: Vec<DigestEntry> =
+            store.read_value(ENTRIES_KEY).await.context("synthèses rangées illisibles")?;
+        add(&mut entries, entry)?;
+        store.write_value(ENTRIES_KEY, &entries).await?;
+    }
+    let run = DigestRun { ts: now_ms(), error, found };
+    store.write_value(LAST_RUN_KEY, &Progress { run, cursors }).await
+}
+
+/// Ajoute une synthèse aux synthèses rangées, qui ne changent pas : elle
+/// prend un autre identifiant si le sien est pris, et les plus anciennes
+/// sortent au-delà du plafond.
+fn add(entries: &mut Vec<DigestEntry>, mut entry: DigestEntry) -> Result<()> {
+    while entries.iter().any(|kept| kept.id == entry.id) {
+        entry.id = crate::storage::random_hex(16)?;
+    }
+    entries.push(entry);
+    let extra = entries.len().saturating_sub(KEPT_ENTRIES);
+    entries.drain(..extra);
+    Ok(())
+}
+
+/// La sortie du nœud d'un lancement qui a fini ; pour toute autre issue,
+/// l'échec dans sa phrase.
+fn finished(outcome: Outcome) -> Result<Value, Failure> {
+    let word = |label: &Option<Label>| label.as_ref().map_or(UNKNOWN, Label::as_str).to_owned();
+    let failure = match outcome {
+        Outcome::Finished(output) => return Ok(output),
+        Outcome::KeyRefused => Failure::new(KEY_REFUSED),
+        Outcome::Saturated => Failure::new(SATURATED),
+        Outcome::Failed { status, code } => {
+            Failure(format!("La synthèse a échoué (statut {}, code {}).", word(&status), word(&code)))
+        }
+        Outcome::Stopped => Failure::new(STOPPED),
+        Outcome::TimedOut => Failure::new(TIMED_OUT),
+    };
+    Err(failure)
+}
+
+/// La période qu'un lot couvre, à `now` (ms) : de la plus ancienne à la plus
+/// récente heure de ses messages qui en ont une, la fin bornée à maintenant.
+/// Sans message daté : maintenant.
+fn span(batch: &Batch, now: u64) -> (u64, u64) {
+    let times = || batch.messages.iter().filter_map(|message| message.ts);
+    let to = times().max().map_or(now, |latest| latest.min(now));
+    let from = times().min().map_or(now, |earliest| earliest.min(to));
+    (from, to)
+}
+
+/// La synthèse d'un lot, écrite à `now` (ms), sous un identifiant neuf.
+fn drafted(summary: Summary, batch: &Batch, now: u64) -> Result<DigestEntry> {
+    let (from, to) = span(batch, now);
+    Ok(DigestEntry {
+        id: crate::storage::random_hex(16)?,
+        ts: now,
+        title: summary.title,
+        items: summary.items,
+        from,
+        to,
+        rooms: batch.rooms,
+        messages: u32::try_from(batch.messages.len()).unwrap_or(u32::MAX),
+        truncated: batch.truncated,
+    })
+}
+
+/// Les modèles que `service` annonce, parmi ceux que les réglages acceptent.
+async fn models_of(service: &Service) -> Result<Vec<String>> {
+    let client = workflow::models_client(workflow::MODELS_LIMIT)?;
+    let listed = workflow::models(&client, service).await?;
+    Ok(listed.into_iter().filter(|model| check_model(model).is_ok()).collect())
+}
+
+/// Le rythme demande une exécution à `now` (ms), à l'heure locale du poste.
+fn due_locally(schedule: &DigestSchedule, after: u64, now: u64) -> Result<bool> {
+    Ok(schedule::due(schedule, after, now, schedule::local_offset_minutes(now)?))
+}
+
+/// Sur le banc d'essai et de faux iterion : une exécution entière, ses
+/// échecs, ses arrêts, et ce qu'elle range.
+#[cfg(all(test, unix))]
+#[path = "run_tests.rs"]
+mod tests;

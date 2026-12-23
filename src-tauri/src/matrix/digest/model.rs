@@ -122,10 +122,8 @@ pub(super) enum Invalid {
     NotObject,
     /// `nothing` manque, ou n'est pas un booléen.
     Nothing,
-    /// `title` manque, n'est pas une chaîne, ou dépasse sa borne.
+    /// `title` manque, ou n'est pas une chaîne.
     Title,
     /// `points` manque, ou n'est pas un tableau.
     Points,
-    /// `points` a plus d'éléments que sa borne.
-    TooManyPoints,
 }
