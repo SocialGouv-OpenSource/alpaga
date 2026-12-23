@@ -21,6 +21,7 @@ signer() { # signer <clé> <fichier>
   coder brut.minisig > "$2.sig"
 }
 preparer() { # un dossier neuf, où tout est bon
+  local f
   rm -rf v && mkdir v
   for f in "$mac" "$exe" "$msi" "$img"; do
     echo "contenu de $f" > "v/$f"
