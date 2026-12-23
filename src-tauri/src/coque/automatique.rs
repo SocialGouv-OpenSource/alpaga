@@ -374,12 +374,7 @@ impl Course {
         };
         let edge = self.page_is(5, &wanted);
         self.note(what, edge);
-        let whole = "(() => { const end = (e) => e.getBoundingClientRect().right; \
-                     const row = end(document.querySelector('.coque-rangee')); \
-                     return row >= end(document.querySelector('#coque-onglet-parc')) \
-                     && row >= end(document.querySelector('.coque button[aria-label^=\"Fermer l’onglet Le PARC\"]')); })()";
-        let whole = self.page_is(5, whole);
-        self.note("l'onglet et sa croix ne sont pas coupés", whole);
+        self.intact("devant");
         tracing::info!("auto | mesure | premier onglet à {} px du bord", page(&self.app, start));
         let told = until(60, || TOTALS.load(Ordering::Relaxed) > 0);
         self.note(
@@ -543,6 +538,7 @@ impl Course {
         } else {
             self.open_tab(&again);
         }
+        self.intact(&format!("{what} : rouvert"));
         self.stays(&format!("{what} : rouvert"));
     }
 
@@ -647,13 +643,15 @@ impl Course {
     /// Recharge la page comme la coque le fait pour couper le micro, puis lui dit
     /// `then`. Vrai quand la page neuve est prête.
     fn mute(&self, then: &str) -> bool {
-        let born = tab(&self.app, "performance.timeOrigin");
+        // Une marque, que la page neuve n'aura pas : l'heure de naissance d'une page bouge
+        // avec l'horloge de la machine.
+        let marked = tab(&self.app, "(window.__essaiMarque = true)") == "true";
         SHELL.reload(KEY);
         let _ = self.app.run_on_main_thread(|| {
             vue::mute(KEY);
         });
         super::eval(&self.app, KEY, then.into());
-        self.tab_is(15, &format!("performance.timeOrigin !== {born} && 'pret' in document.documentElement.dataset"))
+        marked && self.tab_is(15, "!window.__essaiMarque && 'pret' in document.documentElement.dataset")
     }
 
     /// Un onglet neuf, avec ou sans son bouton du micro : ses données s'écrivent à l'ouverture.
@@ -941,6 +939,29 @@ impl Course {
         if !back {
             tracing::info!("auto | mesure | avant {before:?}, après {:?}", place(window));
         }
+    }
+
+    /// La croix et l'épingle de l'onglet sont entières dans la barre, et un clic en leur
+    /// centre est pour elles. Le reste du parcours clique par un script, qui passe à côté.
+    fn intact(&mut self, when: &str) {
+        let end = "(e) => Math.round(e.getBoundingClientRect().right)";
+        let row = "document.querySelector('.coque-rangee')";
+        for (what, button) in [("la croix", CROSS), ("l'épingle", PIN)] {
+            let good = self.page_is(
+                5,
+                &format!(
+                    "(() => {{ const end = {end}, e = {button}, b = e.getBoundingClientRect(); \
+                     return b.width > 0 && end(e) <= end({row}) && end({TAB}) <= end({row}) \
+                     && e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }})()"
+                ),
+            );
+            self.note(&format!("{when} : {what} de l'onglet est entière, et se clique"), good);
+        }
+        let seen = format!("(() => {{ const end = {end}; return [end({row}), end({TAB}), end({CROSS})]; }})()");
+        tracing::info!(
+            "auto | mesure | {when} : la rangée, l'onglet et la croix finissent à {}",
+            page(&self.app, &seen)
+        );
     }
 
     /// La vue est au-dessus du chat, et remplit la fenêtre sous la barre.

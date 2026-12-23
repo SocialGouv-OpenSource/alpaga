@@ -35,6 +35,9 @@
   grid-template-columns: repeat(var(--colonnes, 1), max-content);
   grid-template-rows: 30px;
   column-gap: 6px;
+  /* Sa largeur est dite : laissée au conteneur, WebKit ne la recalcule pas toujours quand
+     un onglet change de largeur, et coupe la fin du dernier, avec sa croix. */
+  width: max-content;
   min-width: 0;
   /* La place du contour de focus, que le défilement couperait. */
   padding: 4px;
