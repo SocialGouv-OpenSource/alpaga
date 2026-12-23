@@ -5,7 +5,14 @@
 #     -f essai=matrix::reactions_tests::reaction_envoyee_puis_retiree -f fois=50
 #   gh workflow run repeter.yml --ref <branche> -f partie=navigateurs \
 #     -f essai=e2e/bureau/accessibilite.spec.ts:420 -f navigateur=webkit
-# Le résultat, « k échecs sur N » avec le premier échec, est dans le résumé du lancement.
+# Un essai qui ne tombe que parmi les autres se cherche par le mode « suite » : toute la suite du
+# moteur, N fois, ou les essais d'un filtre (un ou plusieurs débuts de nom). Compter 5 min par
+# passage de la suite entière, donc 20 passages au plus :
+#   gh workflow run repeter.yml --ref <branche> -f mode=suite -f fois=20
+#   gh workflow run repeter.yml --ref <branche> -f mode=suite -f systeme=windows \
+#     -f essai="expired_calls unreadable_events" -f fois=5
+# Le résultat, « k échecs sur N » avec le premier échec, est dans le résumé du lancement ; en mode
+# « suite », le nombre d'échecs de chaque essai aussi, et les journaux des passages ratés sont joints.
 # Chaque lancement prend une place parmi les 20 jobs simultanés de l'organisation (offre
 # gratuite), et sur Mac, une des 5 places : à garder pour un essai suspect.
 # Même règles que checks.yml : aucun droit par défaut, la seule lecture du dépôt, jeton non
@@ -16,17 +23,22 @@ name: Essai répété
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "Un essai seul, ou la suite du moteur (essais qui se gênent entre eux)"
+        type: choice
+        options: [un-essai, suite]
+        default: un-essai
       partie:
         description: Où vit l'essai
         type: choice
         options: [moteur, navigateurs]
         default: moteur
       essai:
-        description: "Moteur : nom complet de l'essai (module::essai). Navigateurs : fichier, ou fichier:ligne"
+        description: "Moteur : nom complet de l'essai (module::essai). Navigateurs : fichier, ou fichier:ligne. Suite : filtre, ou vide pour tout"
         type: string
-        required: true
+        default: ""
       fois:
-        description: Nombre de fois (1 à 200)
+        description: Nombre de fois (1 à 200 ; 20 au plus pour la suite entière)
         type: number
         default: 20
       navigateur:
@@ -35,9 +47,9 @@ on:
         options: [chromium, webkit]
         default: chromium
       systeme:
-        description: "Système : Linux, ou Mac Intel (rare : 5 places pour toute l'organisation)"
+        description: "Système : Linux, Windows (moteur seulement), ou Mac Intel (rare : 5 places pour toute l'organisation)"
         type: choice
-        options: [linux, mac-intel]
+        options: [linux, windows, mac-intel]
         default: linux
 
 # Aucun droit par défaut : le job demande les siens.
@@ -45,17 +57,24 @@ permissions: {}
 
 jobs:
   repeter:
-    name: ${{ inputs.essai }} × ${{ inputs.fois }} (${{ inputs.partie }}, ${{ inputs.systeme }})
-    runs-on: ${{ inputs.systeme == 'mac-intel' && 'macos-26-intel' || 'ubuntu-latest' }}
+    name: ${{ inputs.essai || 'suite entière' }} × ${{ inputs.fois }} (${{ inputs.partie }}, ${{ inputs.systeme }})
+    runs-on: ${{ inputs.systeme == 'mac-intel' && 'macos-26-intel' || inputs.systeme == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
     env:
+      MODE: ${{ inputs.mode }}
+      PARTIE: ${{ inputs.partie }}
       ESSAI: ${{ inputs.essai }}
       FOIS: ${{ inputs.fois }}
       NAVIGATEUR: ${{ inputs.navigateur }}
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
+      # Windows : objets NASM précompilés d'aws-lc (TLS), comme dans checks.yml.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
     steps:
       - name: Vérifier les entrées
         run: |
@@ -66,7 +85,14 @@ jobs:
             echo "::error::« fois » doit être entre 1 et 200 : $FOIS"
             exit 1
           fi
-          if [ -z "$ESSAI" ]; then echo "::error::Aucun essai demandé."; exit 1; fi
+          if [ "$PARTIE" = navigateurs ] && { [ "$MODE" = suite ] || [ "$RUNNER_OS" = Windows ]; }; then
+            echo "::error::Le mode « suite » et Windows sont pour le moteur seulement."; exit 1
+          fi
+          if [ "$MODE" = suite ]; then
+            if [ -z "$ESSAI" ] && [ "$FOIS" -gt 20 ]; then
+              echo "::error::20 passages au plus pour la suite entière (5 min chacun) : $FOIS"; exit 1
+            fi
+          elif [ -z "$ESSAI" ]; then echo "::error::Aucun essai demandé."; exit 1; fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,17 +109,17 @@ jobs:
         if: inputs.partie == 'moteur' && runner.os == 'Linux'
         run: outils/bibliotheques-tauri.sh
 
-      # Relit le cache de Rust que « Moteur (Linux) » de checks.yml enregistre sur main, sans
+      # Relit le cache de Rust que « Moteur (Linux) » (ou « Code de Windows ») de checks.yml enregistre sur main, sans
       # jamais en enregistrer : un lancement à la main n'altère pas le cache de la CI.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: inputs.partie == 'moteur'
         with:
           workspaces: src-tauri -> target
-          shared-key: moteur
+          shared-key: ${{ inputs.systeme == 'windows' && 'windows' || 'moteur' }}
           save-if: false
 
       - name: Essai du moteur, répété
-        if: inputs.partie == 'moteur'
+        if: inputs.partie == 'moteur' && inputs.mode != 'suite'
         run: |
           manifeste=src-tauri/Cargo.toml
           # Compiler une fois, puis vérifier que l'essai existe, sous ce nom exact.
@@ -126,6 +152,49 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "$echecs échecs sur $FOIS"
           if [ "$echecs" -gt 0 ]; then exit 1; fi
+
+      # Sans -q : le nom de chaque essai tombé est dans le journal. Un passage dont le programme
+      # s'arrête sans rendre de nom (panique hors d'un essai, blocage) compte aussi.
+      - name: Suite du moteur, répétée
+        if: inputs.partie == 'moteur' && inputs.mode == 'suite'
+        run: |
+          manifeste=src-tauri/Cargo.toml
+          cargo test --manifest-path "$manifeste" --locked --lib --no-run
+          read -r -a filtre <<< "$ESSAI"
+          nombre=$(cargo test --manifest-path "$manifeste" --locked --lib -- ${filtre[@]+"${filtre[@]}"} --list 2>/dev/null | grep -c ': test' || true)
+          if [ "$nombre" = 0 ]; then echo "::error::Aucun essai du moteur pour ce filtre : $ESSAI"; exit 1; fi
+          mkdir -p echecs
+          echecs=0
+          for i in $(seq 1 "$FOIS"); do
+            debut=$SECONDS; issue=bon
+            if ! cargo test --manifest-path "$manifeste" --locked --lib -- ${filtre[@]+"${filtre[@]}"} > passage.log 2>&1; then
+              echecs=$((echecs + 1)); issue=échec
+              cp passage.log "echecs/passage-$i.log"
+              noms=$(tr -d '\r' < passage.log | sed -nE 's/^test (.*) \.\.\. FAILED$/\1/p' | sort -u)
+              printf '%s\n' "${noms:-(aucun nom : arrêt du programme)}" | tee -a tombes.txt
+            fi
+            echo "passage $i : $issue, $((SECONDS - debut)) s"
+          done
+          {
+            echo "## Suite répétée : ${ESSAI:-entière}"
+            echo
+            echo "**$echecs échecs sur $FOIS** ($nombre essais par passage, moteur, $RUNNER_OS, commit ${GITHUB_SHA:0:8})."
+            if [ "$echecs" -gt 0 ]; then
+              echo
+              echo "| Essai tombé | Passages |"
+              echo "|---|---|"
+              sort tombes.txt | uniq -c | sort -rn | sed -E 's/^ *([0-9]+) (.*)$/| `\2` | \1 |/'
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$echecs" -gt 0 ]; then exit 1; fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && inputs.mode == 'suite' }}
+        with:
+          name: passages-rates
+          path: echecs
+          if-no-files-found: ignore
+          retention-days: 14
 
       # --- Navigateurs ---
 
