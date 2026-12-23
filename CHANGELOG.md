@@ -13,6 +13,15 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.26 — 23 décembre 2026
+
+- Au téléphone aussi, si Alpaga se ferme plusieurs fois de suite à l'ouverture, il propose la mise à jour avant de charger vos conversations. <!-- #1204 -->
+- Dans la version terminal, si votre réglage « Ignorer les mentions @room » n'a pas pu être gardé en changeant le niveau de notification d'un canal, Alpaga vous le dit. <!-- #1213 -->
+- Dans la version terminal, un résultat de recherche ou une mention ouvre le canal sur le message trouvé, même ancien ; Ctrl+D ramène aux derniers messages. <!-- #1217 -->
+- Dans la version terminal, « a » sur un message permet d'y répondre en le citant. <!-- #1218 -->
+- Sur Mac, les boutons de la fenêtre sont alignés avec le reste de la barre du haut. <!-- #1221 -->
+- Sur Mac, ⌃⌘F passe en plein écran et en sort, comme dans les autres apps. <!-- #1222 -->
+
 ## 0.4.25 — 23 décembre 2026
 
 - **Ouverture.** Si Alpaga se ferme plusieurs fois de suite à l’ouverture, il attend votre choix avant de charger vos conversations, et propose de se mettre à jour. Vos messages ne sont pas perdus.
