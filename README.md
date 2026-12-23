@@ -78,7 +78,7 @@ Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation pa
 - **Réunion Visio du canal et signets.** Ce sont des messages épinglés, au format Matrix : le lien est envoyé dans le canal, puis épinglé. Le dernier lien Visio épinglé devient le bouton « Rejoindre la réunion Visio » de l’en-tête ; les autres liens épinglés, des signets sous l’en-tête. Tchap web les montre dans ses messages épinglés. Comme dans Tchap, seuls les administrateurs du canal épinglent ; les autres membres peuvent partager le lien dans la conversation.
 - **Appels de groupe.** Quand un appel de groupe est en cours dans un de vos canaux, Alpaga l’affiche, sur ordinateur, dans la liste et en haut du canal, et propose de le rejoindre dans Tchap web. Il ne passe pas lui-même les appels.
 - **Liens Tchap.** Un lien vers un canal dont on est membre, ou vers une personne, s’ouvre dans Alpaga ; sinon dans Tchap web. Dans un document ou un courriel, ces liens ouvrent Tchap web : seuls ceux cliqués dans Alpaga ouvrent Alpaga.
-- **Pas encore.** Créer une salle Visio depuis Alpaga demande l’API de Visio, réservée aux applications enregistrées auprès de la DINUM. En attendant, la fenêtre « Réunion Visio du canal » ouvre Visio pour créer la salle, puis on y colle son lien.
+- **Nouvelle salle.** « Lancer une réunion Visio » ou `/visio` pose dans la conversation le lien d’une nouvelle salle. La salle se crée quand une personne connectée par ProConnect suit le lien ; qui a ce lien peut y entrer.
 
 ## Identité visuelle
 
