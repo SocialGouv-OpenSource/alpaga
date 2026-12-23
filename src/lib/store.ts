@@ -3483,7 +3483,8 @@ export async function answerTeamInvite(id: string, accept: boolean): Promise<str
 export async function declineInvite(roomId: string) {
   try {
     await backend.leave(roomId);
-    setState({ channelId: null });
+    // La liste a pu arriver avant la réponse, et un autre canal s’ouvrir : il reste ouvert.
+    if (state.channelId === roomId) setState({ channelId: null });
   } catch (e) {
     notify(errorText(e));
   }

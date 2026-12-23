@@ -30,7 +30,7 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, leaveChannel, openChannel } = await import("./store");
+const { declineInvite, enterDemo, getState, leaveChannel, openChannel } = await import("./store");
 
 const channel = (id: string, name: string, over: Partial<Channel> = {}): Channel =>
   ({ id, name, teamIds: [], kind: "team", unreadThreads: [], aliases: [], order: 0, section: null, ...over }) as Channel;
@@ -78,6 +78,13 @@ describe("canal ouvert sorti de la liste", () => {
     expect(getState().toast).toBeNull();
     list([channel(OPEN, "ancien-projet"), channel(OTHER, "annonces")]);
     expect(await leaveChannel(OPEN)).toBeNull();
+    expect(getState().toast).toBeNull();
+    expect(getState().channelId).toBe(OTHER);
+  });
+
+  it("refuser une invitation ne ferme pas le canal ouvert entre-temps (#1153)", async () => {
+    list([channel(OPEN, "nouveau-projet", { invited: true }), channel(OTHER, "annonces")]);
+    await declineInvite(OPEN);
     expect(getState().toast).toBeNull();
     expect(getState().channelId).toBe(OTHER);
   });

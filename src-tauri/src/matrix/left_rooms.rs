@@ -21,7 +21,7 @@ use matrix_sdk::{
 };
 use matrix_sdk_ui::{room_list_service::State, sync_service::SyncService};
 
-use super::MatrixService;
+use super::{Active, MatrixService};
 
 /// Attente de la réponse du serveur, pour un essai.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -42,7 +42,7 @@ impl MatrixService {
                 checked = false;
             } else if !checked {
                 checked = true;
-                if let Err(error) = self.check_left_rooms(&client, &sync).await {
+                if let Err(error) = self.check_left_rooms(&client).await {
                     tracing::warn!("salons rejoints, d'après le serveur : {error:#}");
                 }
             }
@@ -54,7 +54,7 @@ impl MatrixService {
     }
 
     /// Rend le nombre de salons en trop, pour lesquels on s'est abonné.
-    async fn check_left_rooms(&self, client: &Client, sync: &SyncService) -> Result<usize> {
+    async fn check_left_rooms(&self, client: &Client) -> Result<usize> {
         // Relevés avant la demande : un salon rejoint pendant celle-ci n'est pas « en trop ».
         let believed = client.joined_rooms();
         let config = client.request_config().retry_limit(3);
@@ -68,7 +68,6 @@ impl MatrixService {
         if gone.is_empty() {
             return Ok(0);
         }
-        let ids: Vec<&RoomId> = gone.iter().map(|room| room.room_id()).collect();
         // Au lancement, la session n'est rangée qu'après le départ des tâches.
         let ready = async {
             while self.active.lock().await.is_none() {
@@ -76,30 +75,50 @@ impl MatrixService {
             }
         };
         tokio::time::timeout(SESSION_PATIENCE, ready).await.context("session jamais prête")?;
-        for _ in 0..TRIES {
-            {
-                // Sous le verrou de l'ouverture des canaux, dont l'abonnement est gardé.
-                let active = self.active.lock().await;
-                let active = active.as_ref().context("session fermée")?;
-                let open: Vec<OwnedRoomId> =
-                    active.timelines.values().map(|handle| handle.timeline.room().room_id().to_owned()).collect();
-                let wanted: Vec<&RoomId> = ids.iter().copied().chain(open.iter().map(|id| &**id)).collect();
-                sync.room_list_service().set_room_subscriptions(&wanted).await;
-            }
-            let all_left = async {
-                while gone.iter().any(|room| room.state() == RoomState::Joined) {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
-            };
-            if tokio::time::timeout(PATIENCE, all_left).await.is_ok() {
-                break;
-            }
-        }
-        sync.room_list_service().remove_room_subscriptions(&ids);
+        self.ask_about(&gone, TRIES, PATIENCE).await?;
         let left = gone.iter().filter(|room| room.state() != RoomState::Joined).count();
         tracing::info!("canaux quittés ailleurs : {left} retirés de la liste sur {}", gone.len());
         Ok(gone.len())
     }
+
+    /// Fait dire au serveur où l'on en est dans ces salons, en s'y abonnant un
+    /// moment : la base se corrige si l'on n'y est plus. `patience` : l'attente
+    /// de la réponse, pour un essai.
+    pub(super) async fn ask_about(&self, rooms: &[Room], tries: usize, patience: Duration) -> Result<()> {
+        let ids: Vec<&RoomId> = rooms.iter().map(|room| room.room_id()).collect();
+        let before: Vec<RoomState> = rooms.iter().map(|room| room.state()).collect();
+        let sync = self.active.lock().await.as_ref().context("session fermée")?.sync.clone();
+        for _ in 0..tries {
+            {
+                // Sous le verrou de l'ouverture des canaux, dont l'abonnement est gardé.
+                let active = self.active.lock().await;
+                let active = active.as_ref().context("session fermée")?;
+                let open = open_rooms(active);
+                let wanted: Vec<&RoomId> = ids.iter().copied().chain(open.iter().map(|id| &**id)).collect();
+                sync.room_list_service().set_room_subscriptions(&wanted).await;
+            }
+            let all_left = async {
+                while rooms.iter().zip(&before).any(|(room, before)| room.state() == *before) {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            };
+            if tokio::time::timeout(patience, all_left).await.is_ok() {
+                break;
+            }
+        }
+        // Un canal ouvert, peut-être pendant l'attente, garde son abonnement. Sous le
+        // même verrou : sinon, une ouverture pourrait s'abonner juste avant ce retrait.
+        let active = self.active.lock().await;
+        let open = active.as_ref().map(open_rooms).unwrap_or_default();
+        let closed: Vec<&RoomId> = ids.into_iter().filter(|id| !open.iter().any(|open| open == id)).collect();
+        sync.room_list_service().remove_room_subscriptions(&closed);
+        Ok(())
+    }
+}
+
+/// Les salons des canaux ouverts.
+fn open_rooms(active: &Active) -> Vec<OwnedRoomId> {
+    active.timelines.values().map(|handle| handle.timeline.room().room_id().to_owned()).collect()
 }
 
 /// Les salons que la base croit rejoints et que le serveur ne donne plus.
@@ -213,6 +232,54 @@ mod tests {
         assert_eq!(asked(&server, "/leave").await, 0, "rien n'est quitté d'ici");
     }
 
+    /// Le quitter alors que l'on n'y est plus : le serveur refuse, et l'app lui
+    /// redemande où l'on en est au lieu de montrer une erreur.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn quitter_un_canal_ou_l_on_n_est_plus() {
+        let server = server(json!([ROOM])).await;
+        let (bench, _) = relaunched(&server).await;
+        Mock::given(method("POST"))
+            .and(path(format!("/_matrix/client/v3/rooms/{ROOM}/leave")))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "" })))
+            .expect(1)
+            .mount(server.server.server())
+            .await;
+        let client = bench.service.client().await.unwrap();
+        assert_eq!(client.get_room(ROOM.try_into().unwrap()).unwrap().state(), RoomState::Joined);
+        bench.service.leave(ROOM.to_owned()).await.unwrap();
+        assert_eq!(client.get_room(ROOM.try_into().unwrap()).unwrap().state(), RoomState::Left);
+    }
+
+    /// Le serveur refuse le départ du canal ouvert, et l'on y est toujours :
+    /// l'erreur se voit, et le canal reste suivi.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn un_depart_refuse_laisse_le_canal_ouvert_suivi() {
+        let server = server(json!([ROOM])).await;
+        let bench = session_with_room(&server.server).await;
+        bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+        Mock::given(method("POST"))
+            .and(path(format!("/_matrix/client/v3/rooms/{ROOM}/leave")))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "" })))
+            .mount(server.server.server())
+            .await;
+        bench.service.leave(ROOM.to_owned()).await.unwrap_err();
+        // Les demandes de la liste des salons ; le chiffrement a les siennes, sans abonnement.
+        let rooms_asked = async || -> Vec<Value> {
+            let requests = server.server.server().received_requests().await.unwrap();
+            let syncs = requests.iter().filter(|request| request.url.path() == SLIDING_SYNC);
+            let bodies = syncs.map(|request| serde_json::from_slice::<Value>(&request.body).unwrap());
+            bodies.filter(|body| body["conn_id"] == "room-list").collect()
+        };
+        let before = rooms_asked().await.len();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while rooms_asked().await.len() < before + 3 {
+            assert!(Instant::now() < deadline, "la synchronisation s'est arrêtée");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let body = rooms_asked().await.pop().unwrap();
+        assert!(body["room_subscriptions"].get(ROOM).is_some(), "le canal ouvert n'est plus suivi : {body}");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn un_canal_toujours_rejoint_reste_dans_la_liste() {
         let server = server(json!([ROOM])).await;
@@ -224,8 +291,7 @@ mod tests {
         }
         // La même vérification, refaite ici : aucun salon en trop, donc aucun abonnement.
         let client = bench.service.client().await.unwrap();
-        let sync = bench.service.active.lock().await.as_ref().unwrap().sync.clone();
-        assert_eq!(bench.service.check_left_rooms(&client, &sync).await.unwrap(), 0, "abonné sans raison");
+        assert_eq!(bench.service.check_left_rooms(&client).await.unwrap(), 0, "abonné sans raison");
         assert_eq!(client.get_room(ROOM.try_into().unwrap()).unwrap().state(), RoomState::Joined);
         assert!(listed(&bench), "le canal toujours rejoint a disparu");
     }

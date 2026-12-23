@@ -210,7 +210,16 @@ fn nom(quoi: &str) -> String {
 
 /// Un canal chiffré de bob, où il invite alice.
 async fn invitation_de_bob(bob: &Client, alice: &str) -> Room {
+    suite_de_bob(bob, alice, None).await
+}
+
+/// Le même, nouvelle version de `ancien`.
+async fn suite_de_bob(bob: &Client, alice: &str, ancien: Option<&str>) -> Room {
     let mut demande = NouveauSalon::new();
+    if let Some(ancien) = ancien {
+        let creation = json!({ "predecessor": { "room_id": ancien, "event_id": "$fin" } });
+        demande.creation_content = Some(Raw::new(&creation).unwrap().cast_unchecked());
+    }
     demande.name = Some(nom("Projet"));
     demande.invite = vec![alice.try_into().unwrap()];
     let chiffrement =
@@ -475,9 +484,10 @@ async fn reel_quitter_un_canal() {
     tui.touche(KeyCode::Esc);
     assert!(tui.appli.depart.is_none());
 
-    // Celui de bob, sur invitation : elle part.
+    // Celui de bob, sur invitation, nouvelle version du précédent : elle part de
+    // celui-là seulement (#1153).
     let alice = identifiant(&tui);
-    let salon = invitation_de_bob(&bob, &alice).await;
+    let salon = suite_de_bob(&bob, &alice, Some(&sien)).await;
     let id = salon.room_id().to_string();
     tui.attendre("invitation", |a| canal(a, &id).is_some_and(|c| c.invited)).await;
     tui.aller_sur(AUTRES, &id);
