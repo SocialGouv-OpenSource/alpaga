@@ -1,10 +1,14 @@
 //! Le contrat d'une intégration : ce qu'un onglet reçoit de la coque, et ce
 //! qu'il lui doit.
 //!
-//! Une intégration est une page web d'un autre éditeur, posée dans un onglet de
-//! la fenêtre. Elle ne reçoit que ce que sa déclaration dit. Une déclaration
-//! vide ([`Integration::new`]) n'a droit à rien : aucun fichier, aucune
+//! Une intégration est une page web posée dans un onglet de la fenêtre. Son code
+//! est celui d'un autre éditeur, sauf si sa déclaration dit que c'est le nôtre
+//! ([`Integration::own_code`]). Elle ne reçoit que ce que sa déclaration dit. Une
+//! déclaration vide ([`Integration::new`]) n'a droit à rien : aucun fichier, aucune
 //! permission, aucun réseau, aucun message vers le moteur, aucune donnée gardée.
+//!
+//! Une page d'un autre éditeur sans droit au micro n'ouvre pas d'onglet : sur Mac, il
+//! lui reste un détour pour faire poser la question du système ([`Permission`]).
 
 use std::time::Duration;
 
@@ -45,6 +49,26 @@ impl Form {
 }
 
 /// Ce que la page peut demander au système. Rien d'autre n'existe encore.
+///
+/// Ce qui n'est pas déclaré est toujours refusé par le filtre de la vue. Mais sur Mac, le
+/// système pose sa question (« Alpaga souhaite accéder au micro ») avant que ce filtre soit
+/// consulté. Répondre « Refuser » priverait aussi le chat de ses messages vocaux.
+///
+/// Sur Mac, une page sans droit au micro n'a donc pas de quoi le demander : `micro.js` le lui
+/// retire, dans la page et dans ses cadres, dès qu'elle les regarde par `contentWindow` ou
+/// `contentDocument`.
+///
+/// **Il reste un détour** : un cadre neuf, atteint par son rang (`window[0]`) avant d'avoir
+/// rien chargé. Il dure si la politique de contenu bloque l'adresse du cadre. La question du
+/// système peut alors paraître ; le filtre refuse ensuite, et la page n'a jamais le son. Ce
+/// détour est accepté pour du code à nous, pas pour celui d'un autre éditeur : voir
+/// [`Integration::own_code`]. Un essai le tient : `e2e/coque/micro.spec.ts`.
+///
+/// Cette règle ne regarde que le micro. Elle suffit tant que l'app Mac n'a de texte
+/// d'explication que pour lui (`NSMicrophoneUsageDescription`, dans `Info.plist`) : sans celui
+/// de la caméra, WebKit la refuse sans poser de question. Le jour où l'app Mac déclare la
+/// caméra, la même règle doit valoir pour elle. Sinon, un autre éditeur qui n'a que le micro
+/// pourrait, par ce détour, faire poser la question de la caméra.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permission {
     Microphone,
@@ -142,6 +166,10 @@ pub struct Empty {
 pub struct Integration {
     /// Clé de l'intégration : « notes ».
     pub key: &'static str,
+    /// Nous écrivons le code de sa page. Faux par défaut : c'est celui d'un autre éditeur, et
+    /// sans droit au micro elle n'ouvre alors pas d'onglet, quel que soit le système. Une page
+    /// qui charge du code d'un tiers n'est pas à nous. La raison : [`Permission`].
+    pub own_code: bool,
 
     // ---------------------------------------------------- ce qu'elle reçoit
     /// Son schéma propre, d'où vient son origine ([`Form`]), servie à sa seule vue.
@@ -198,6 +226,7 @@ impl Integration {
     pub const fn new(key: &'static str, scheme: &'static str) -> Self {
         Self {
             key,
+            own_code: false,
             scheme,
             folder: None,
             embedded: &[],
@@ -270,6 +299,7 @@ impl Integration {
         check(self.generated.iter().all(|file| path(file)), "fichier écrit par le moteur mal nommé");
         check(self.messages.iter().all(|genre| word(genre)), "genre de message mal formé");
         check(!self.messages.contains(&SHELL_GENRE), "genre de message réservé à la coque");
+        check(self.own_code || self.allows(Permission::Microphone), "code d'un autre éditeur, sans droit au micro");
         check(self.single, "plusieurs exemplaires\u{a0}: pas encore");
         check(
             self.busy_closing

@@ -109,6 +109,7 @@ mod tests {
 
     const SERVED: Integration = {
         let mut integration = Integration::new("essai", "alpaga-essai");
+        integration.own_code = true;
         integration.title = "Essai";
         integration.empty.phrase = "Rien d'ouvert.";
         integration.setting.title = "Essai";
@@ -270,6 +271,7 @@ mod tests {
     fn sans_dossier_rien_n_est_servi() {
         const BARE: Integration = {
             let mut integration = Integration::new("nue", "alpaga-nue");
+            integration.own_code = true;
             integration.title = "Nue";
             integration.empty.phrase = "Rien.";
             integration.setting.title = "Nue";
