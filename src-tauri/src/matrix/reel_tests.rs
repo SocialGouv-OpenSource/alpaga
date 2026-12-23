@@ -190,11 +190,18 @@ async fn reel_invitation_a_une_equipe_acceptee_puis_refusee() {
         salons["teams"].as_array().is_some_and(|equipes| equipes.iter().any(|equipe| equipe["id"] == id))
     };
 
-    // Une équipe avec un canal ouvert à ses membres.
+    // Une équipe avec un canal ouvert à ses membres : le serveur ne montre pas
+    // un canal privé à qui n'y est pas invité.
     let acceptee = equipe_de_bob(&bob, &alice).await;
     let id = acceptee.room_id().to_string();
     let mut demande = NewRoom::new();
     demande.name = Some("Canal de l'équipe".to_owned());
+    let ouvert = json!({
+        "type": "m.room.join_rules",
+        "state_key": "",
+        "content": { "join_rule": "restricted", "allow": [{ "type": "m.room_membership", "room_id": id }] },
+    });
+    demande.initial_state = vec![Raw::new(&ouvert).unwrap().cast_unchecked()];
     let canal = bob.create_room(demande).await.expect("canal créé par bob");
     acceptee
         .send_state_event_raw("m.space.child", canal.room_id().as_str(), json!({ "via": ["localhost"] }))
