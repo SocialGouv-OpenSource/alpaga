@@ -38,7 +38,7 @@ Pour un bug, partez de ce que la personne voit :
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element |
 | `texte.rs` | Caractères invisibles, une seule liste pour le moteur et la page |
 | `app_menu.rs` | Mac : la barre des menus |
-| `app_group.rs`, `appearance.rs`, `backup.rs`, `refresh.rs`, `share.rs` | iPhone seulement |
+| `app_group.rs`, `appearance.rs`, `backup.rs`, `incoming.rs`, `refresh.rs`, `share.rs` | iPhone seulement |
 | `moteur.rs` | Le moteur sans Tauri, pour la version terminal (`tui/`) |
 
 Dans `matrix/`, un module par domaine :
@@ -100,7 +100,7 @@ Une erreur à ces endroits déconnecte les agents, perd des données ou expose d
 | Mise à jour automatique | `updates.rs`, `tauri.conf.json` (clé publique, adresses), `outils/preparer-mise-a-jour.sh`, `build.yml`, `version.yml` | Une mise à jour cassée ne se répare pas par une mise à jour : il faut que chaque agent réinstalle |
 | Droits de la page | `tauri.conf.json` (CSP), `src-tauri/capabilities/` | La page n’a le droit d’appeler que le moteur ; l’élargir ouvre l’app à ce qu’un message peut contenir |
 | Contenu reçu | `lib/markdown.tsx`, `matrix/antivirus.rs`, `matrix/previews.rs`, `media.rs` | Ce contenu vient d’autres comptes, peut-être malveillants |
-| Partage reçu d’une autre app | `IncomingShares.kt` (Android), `mobile/incoming.ts` | N’importe quelle app peut y envoyer une adresse, un nom, une taille ou un type mensongers ; seul le système de contenus lit l’adresse, et jamais chez Alpaga |
+| Partage reçu d’une autre app | `IncomingShares.kt` (Android), `gen/apple/ShareExtension/` et `incoming.rs` (iPhone), `mobile/incoming.ts` | N’importe quelle app peut y envoyer une adresse, un nom, une taille ou un type mensongers ; Android ne lit l’adresse que par le système de contenus, l’iPhone n’ouvre qu’un fichier ordinaire, et jamais un fichier d’Alpaga |
 
 Une PR qui touche une de ces zones le dit dans sa description, et se fait relire avant fusion.
 
@@ -132,7 +132,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Messages, fils, lecture | `messages_tests.rs`, `threads_tests.rs`, `receipts_tests.rs`, `state_messages_tests.rs`, et les essais de `history.rs` | `rows.test.ts`, `readmarker.test.ts`, `store.threads.test.ts` | `bureau/parcours.spec.ts`, `bureau/repere-nouveaux.spec.ts`, `bureau/date-collee.spec.ts`, `bureau/actions-message.spec.ts`, `bureau/transferer.spec.ts`, `bureau/sondages.spec.ts`, `bureau/enregistres.spec.ts`, `bureau/fils-affiches.spec.ts`, `telephone/actions-message.spec.ts`, `telephone/onglets.spec.ts`, `commun/historique.spec.ts` |
 | Envoi, zone de saisie | `messages_tests.rs`, `drafts_tests.rs` | `commands.test.ts`, `store.commands.test.ts`, `mentions.test.ts`, `drafts.test.ts` | `bureau/commandes.spec.ts`, `bureau/commandes-effets.spec.ts`, `bureau/mise-en-forme.spec.ts`, `bureau/mentionner.spec.ts`, `bureau/qui-ecrit.spec.ts`, `bureau/apercu-lien.spec.ts`, `commun/brouillons.spec.ts`, `commun/emoji.spec.ts`, `commun/emoji-chargement.spec.ts` |
 | Pièces jointes | `files_tests.rs`, et les essais de `antivirus.rs`, `photos.rs`, `videos.rs` | `attachments.test.ts`, `store-uploads.test.ts` | `commun/pieces-jointes.spec.ts`, `commun/fichiers-refuses.spec.ts`, `telephone/envoyer.spec.ts` |
-| Partage reçu d’une autre app (Android) | | `incoming.test.ts` | `telephone/partage-recu.spec.ts` ; la copie d’Android (`IncomingShares.kt`) se vérifie à la recette |
+| Partage reçu d’une autre app | `incoming.rs` (iPhone) | `incoming.test.ts`, `incoming-iphone.test.ts` | `telephone/partage-recu.spec.ts` ; la copie faite par le téléphone (`IncomingShares.kt`, `ShareExtension/`) se vérifie à la recette |
 | Message vocal | essais de `capture.rs` et `uploads.rs` | `VoiceRecorder.test.ts` | `bureau/message-vocal.spec.ts` |
 | Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |

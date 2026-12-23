@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getState, setState } from "../lib/store";
 import { formatMib } from "../lib/uploads";
-import { checkIncoming, dropIncoming, readManifest, sharedName, sharedText, sharedType, shareTitle, usable } from "./incoming";
+import { checkIncoming, readManifest, sharedName, sharedText, sharedType, shareTitle, usable } from "./incoming";
 
 describe("nom d’un fichier reçu", () => {
   it("un nom ordinaire reste tel quel, accents et espaces compris", () => {
@@ -83,11 +83,15 @@ describe("un partage perdu, et un plus ancien qui attend", () => {
   };
   let answers: object[] = [];
   let dropped: string[] = [];
+  /** Un partage à part pour chaque essai : la page retient celui qui attend. */
+  let id = "";
+  let count = 0;
 
   beforeEach(() => {
     vi.useFakeTimers();
     answers = [];
     dropped = [];
+    id = `ancien-${++count}`;
     vi.stubGlobal("window", {
       setTimeout: globalThis.setTimeout,
       clearTimeout: globalThis.clearTimeout,
@@ -99,28 +103,27 @@ describe("un partage perdu, et un plus ancien qui attend", () => {
     setState({ toast: null });
   });
   afterEach(() => {
-    dropIncoming({ id: "ancien", text: "", files: [], notes: [] });
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
-  it.each(["interrupted", "failed"] as const)("%s : le message reste, même si l’ancien en avait remplacé un autre", (kind) => {
-    answers = [{ [kind]: true }, { id: "ancien", text: "a", at: Date.now(), replaced: true }];
-    checkIncoming();
+  it.each(["interrupted", "failed"] as const)("%s : le message reste, même si l’ancien en avait remplacé un autre", async (kind) => {
+    answers = [{ [kind]: true }, { id, text: "a", at: Date.now(), replaced: true }];
+    await checkIncoming();
     expect(getState().toast).toBe(LOST[kind]);
     expect(dropped).toEqual([]);
   });
 
-  it.each(["interrupted", "failed"] as const)("%s : si l’ancien a plus d’une heure, un seul message dit les deux", (kind) => {
-    answers = [{ [kind]: true }, { id: "ancien", text: "a", at: Date.now() - 61 * 60_000 }];
-    checkIncoming();
+  it.each(["interrupted", "failed"] as const)("%s : si l’ancien a plus d’une heure, un seul message dit les deux", async (kind) => {
+    answers = [{ [kind]: true }, { id, text: "a", at: Date.now() - 61 * 60_000 }];
+    await checkIncoming();
     expect(getState().toast).toBe(`${LOST[kind]} Un autre, reçu il y a plus d’une heure, a été effacé.`);
-    expect(dropped).toEqual(["ancien"]);
+    expect(dropped).toEqual([id]);
   });
 
-  it("sans perte, le remplacement se dit toujours", () => {
-    answers = [{ id: "ancien", text: "a", at: Date.now(), replaced: true }];
-    checkIncoming();
+  it("sans perte, le remplacement se dit toujours", async () => {
+    answers = [{ id, text: "a", at: Date.now(), replaced: true }];
+    await checkIncoming();
     expect(getState().toast).toMatch(/^Ce partage remplace le précédent/);
   });
 });

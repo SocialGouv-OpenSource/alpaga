@@ -15,6 +15,9 @@ mod capture;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
+// Ailleurs, seulement pour ses essais.
+#[cfg(any(target_os = "ios", test))]
+mod incoming;
 #[cfg(desktop)]
 mod logs;
 mod matrix;
@@ -397,6 +400,60 @@ async fn media_share(app: AppHandle, service: Service<'_>, event_id: String) -> 
         let _ = (app, service, event_id);
         Err("feuille de partage réservée à l'iPhone".into())
     }
+}
+
+/// iPhone : dossier où l'extension de partage range ce qu'une autre app envoie
+/// (#962).
+#[cfg(target_os = "ios")]
+fn incoming_dir() -> Option<std::path::PathBuf> {
+    app_group::container().map(|group| group.join("recu"))
+}
+
+/// iPhone : le partage reçu d'une autre app, décrit en JSON ; vide si aucun
+/// n'attend (`incoming.rs`). Android passe par son pont avec `MainActivity`.
+#[tauri::command(async)]
+fn share_pending() -> String {
+    #[cfg(target_os = "ios")]
+    return incoming_dir().map(|dir| incoming::pending(&dir)).unwrap_or_default();
+    #[cfg(not(target_os = "ios"))]
+    String::new()
+}
+
+/// Un morceau d'un de ses fichiers ; vide à la fin.
+#[tauri::command(async)]
+fn share_read(id: String, index: usize, offset: u64) -> Result<tauri::ipc::Response, String> {
+    #[cfg(target_os = "ios")]
+    let bytes = incoming_dir().and_then(|dir| incoming::read(&dir, &id, index, offset));
+    #[cfg(not(target_os = "ios"))]
+    let bytes: Option<Vec<u8>> = {
+        let _ = (id, index, offset);
+        None
+    };
+    bytes.map(tauri::ipc::Response::new).ok_or_else(|| "fichier partagé absent".into())
+}
+
+/// Il est dans une zone de saisie, ou abandonné : sa copie est effacée.
+#[tauri::command(async)]
+fn share_drop(id: String) {
+    #[cfg(target_os = "ios")]
+    if let Some(dir) = incoming_dir() {
+        incoming::discard(&dir, &id);
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = id;
+}
+
+/// Plus gros fichier que le serveur accepte : au-delà, l'extension ne copie pas.
+#[tauri::command(async)]
+fn share_limit(bytes: u64) {
+    #[cfg(target_os = "ios")]
+    if let Some(dir) = incoming_dir()
+        && let Err(e) = incoming::set_limit(&dir, bytes)
+    {
+        tracing::warn!("limite des fichiers partagés pas rangée : {e}");
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = bytes;
 }
 
 #[tauri::command]
@@ -1005,6 +1062,10 @@ pub fn run() {
             media_share,
             media_reveal,
             media_upload_limit,
+            share_pending,
+            share_read,
+            share_drop,
+            share_limit,
             media_send,
             mark_read,
             set_marked_unread,
