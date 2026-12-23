@@ -122,6 +122,7 @@ import type {
   RoomSettings,
   Team,
 } from "../lib/types";
+import { CasesOnglets } from "../coque/CasesOnglets";
 import { ImageViewer } from "./Attachments";
 import { AvatarCropper } from "./AvatarCropper";
 import {
@@ -1361,6 +1362,7 @@ export function AppearanceDialog() {
             </span>
           </label>
           {!IS_MOBILE && <LaunchAtLogin />}
+          {!IS_MOBILE && isTauri() && <CasesOnglets />}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-primary" onClick={closeModal}>
               Terminé
