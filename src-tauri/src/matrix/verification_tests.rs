@@ -1,0 +1,167 @@
+//! Vérification par emojis : à qui part la demande (#1138). Le SDK choisit parmi
+//! les appareils qu'il connaît déjà : sans liste à jour, un appareil ajouté depuis
+//! ne reçoit rien, et l'agent attend une réponse qui ne peut pas venir. Le parcours
+//! entier, avec un vrai deuxième appareil, est dans `reel_tests.rs`.
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+use matrix_sdk::{
+    Client,
+    reqwest::{self, StatusCode},
+    ruma::{UserId, owned_device_id},
+    test_utils::{
+        mocks::MatrixMockServer,
+        wiremock::{
+            Mock, Request, ResponseTemplate,
+            matchers::{header, method, path_regex},
+        },
+    },
+};
+use serde_json::{Value, json};
+
+use super::session_tests::{Bench, quiet_sliding_sync, user_id};
+
+/// L'autre appareil du compte.
+const OTHER: &str = "ANCIEN";
+
+/// Un faux serveur qui tient les clés de chiffrement des appareils, et l'autre
+/// appareil du compte. Il a les clés de signature du compte, et s'est signé
+/// avec, seulement si `signed`.
+async fn server_with_other_device(signed: bool) -> (MatrixMockServer, Client) {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    // L'appareil d'Alpaga, que le faux serveur ne connaît pas : ses clés sont
+    // acceptées sans être gardées. Elles ne comptent pas ici.
+    Mock::given(method("POST"))
+        .and(path_regex("/keys/upload"))
+        .and(header("authorization", "Bearer 1234"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "one_time_key_counts": {} })))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    server.mock_crypto_endpoints_preset().await;
+    server.mock_room_keys_version().none().mount().await;
+    quiet_sliding_sync(&server).await;
+    Mock::given(method("PUT"))
+        .and(path_regex("/sendToDevice/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server.server())
+        .await;
+
+    let me = UserId::parse(user_id()).unwrap();
+    let other = server.client_builder_for_crypto_end_to_end(&me, &owned_device_id!("ANCIEN")).build().await;
+    server.mock_sync().ok_and_run(&other, |_| {}).await;
+    if signed {
+        other.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
+    }
+    (server, other)
+}
+
+/// Ce que le serveur répond sur les appareils du compte.
+async fn device_list(server: &MatrixMockServer) -> Value {
+    let response = reqwest::Client::new()
+        .post(format!("{}/_matrix/client/v3/keys/query", server.uri()))
+        .body(json!({ "device_keys": { user_id(): [] } }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    serde_json::from_str(&response.text().await.unwrap()).unwrap()
+}
+
+/// Répond `body` à toute question sur les appareils, à la place du faux serveur,
+/// tant que `active` est vrai. (Pas de `mount_as_scoped` : wiremock 0.6.5 retire
+/// la mauvaise réponse quand elles ont des priorités différentes.)
+fn answer_devices(body: &Value, active: Arc<AtomicBool>) -> Mock {
+    Mock::given(method("POST"))
+        .and(path_regex("/keys/query"))
+        .and(move |_: &Request| active.load(Ordering::Relaxed))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .with_priority(1)
+}
+
+/// La session d'Alpaga, ouverte contre ce serveur.
+async fn open_session(server: &MatrixMockServer) -> Bench {
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base");
+    bench.add_store("base");
+    bench.service.clone().restore().await;
+    bench
+}
+
+/// Les appareils à qui une demande de vérification est partie, envoi par envoi.
+async fn recipients(server: &MatrixMockServer) -> Vec<Vec<String>> {
+    server
+        .server()
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path().contains("/sendToDevice/m.key.verification.request/"))
+        .map(|request| {
+            let body: Value = request.body_json().unwrap();
+            body["messages"][user_id()].as_object().map(|devices| devices.keys().cloned().collect()).unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Un téléphone vient d'être ajouté au compte, et vérifié par l'autre appareil.
+/// Alpaga n'a encore que la liste d'avant : la demande parvient quand même au
+/// téléphone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn demande_a_un_appareil_ajoute_depuis() {
+    let (server, other) = server_with_other_device(true).await;
+    let me = UserId::parse(user_id()).unwrap();
+    let late = device_list(&server).await;
+    let _phone = server.set_up_new_device_for_encryption(&other, &owned_device_id!("TELEPHONE"), vec![]).await;
+    let phone = other.encryption().get_device(&me, "TELEPHONE".into()).await.unwrap().expect("téléphone connu");
+    phone.verify().await.expect("téléphone vérifié par l'autre appareil");
+
+    let stale = Arc::new(AtomicBool::new(true));
+    answer_devices(&late, stale.clone()).mount(server.server()).await;
+    let bench = open_session(&server).await;
+    let encryption = bench.service.client().await.unwrap().encryption();
+    assert!(encryption.request_user_identity(&me).await.unwrap().is_some(), "l'identité du compte est connue");
+    assert!(encryption.get_device(&me, OTHER.into()).await.unwrap().is_some(), "l'autre appareil est connu");
+    assert!(encryption.get_device(&me, "TELEPHONE".into()).await.unwrap().is_none(), "la liste n'est pas en retard");
+    stale.store(false, Ordering::Relaxed);
+
+    bench.service.clone().verification_start().await.expect("demande envoyée");
+    let mut sent = recipients(&server).await;
+    sent.iter_mut().for_each(|devices| devices.sort());
+    assert_eq!(sent, [[OTHER, "TELEPHONE"]], "la demande n'est pas partie aux deux appareils");
+}
+
+/// Aucun appareil ne peut recevoir la demande : le seul autre n'est pas vérifié.
+/// Alpaga le dit, avec l'autre moyen de vérifier, et n'envoie rien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aucun_appareil_verifie() {
+    let (server, _other) = server_with_other_device(true).await;
+    let mut unsigned = device_list(&server).await;
+    // Sans la signature du compte : ne reste que celle de l'appareil lui-même.
+    let signatures = unsigned["device_keys"][user_id()][OTHER]["signatures"][user_id()].as_object_mut().unwrap();
+    signatures.retain(|key, _| key == &format!("ed25519:{OTHER}"));
+    assert_eq!(signatures.len(), 1);
+    answer_devices(&unsigned, Arc::new(AtomicBool::new(true))).mount(server.server()).await;
+
+    let bench = open_session(&server).await;
+    let error = bench.service.clone().verification_start().await.expect_err("demande envoyée à personne");
+    let message = format!("{error:#}");
+    assert!(message.contains("Aucun autre appareil vérifié") && message.contains("clé de récupération"), "{message}");
+    assert!(recipients(&server).await.is_empty(), "une demande est partie");
+    // L'interface le reçoit aussi comme une étape : la TUI n'a que ce chemin.
+    assert_eq!(bench.emitted("verification"), [json!({ "stage": "cancelled", "reason": message })]);
+}
+
+/// Le compte n'a jamais eu de clés de signature : l'explication reste la sienne.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compte_sans_cles_de_signature() {
+    let (server, _other) = server_with_other_device(false).await;
+    let bench = open_session(&server).await;
+    let error = bench.service.clone().verification_start().await.expect_err("demande envoyée sans identité");
+    assert!(format!("{error:#}").contains("pas encore de clés de chiffrement"), "{error:#}");
+    assert!(recipients(&server).await.is_empty(), "une demande est partie");
+}
