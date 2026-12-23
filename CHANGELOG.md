@@ -15,9 +15,11 @@ de description à la version publiée.
 
 ## 0.4.21 — 23 décembre 2026
 
-- Un canal quitté depuis Tchap ou un autre appareil ne reste plus dans la liste après une longue absence. Si le canal ouvert disparaît, Alpaga dit pourquoi. <!-- #1099 -->
-- Dans la version terminal, tapez « @ » et choisissez une personne du canal pour la mentionner : elle est maintenant prévenue. <!-- #1121 -->
-- Dans la version terminal, « x » permet de quitter le canal choisi dans la liste, après une confirmation qui dit comment y revenir. <!-- #1122 -->
+- **Partager vers Alpaga.** Sur Android, envoyez une photo, un fichier ou un lien depuis une autre app : choisissez Alpaga, puis le canal. Rien ne part avant que vous n’appuyiez sur « Envoyer ».
+- **Canaux.** Un canal quitté depuis Tchap ou un autre appareil ne reste plus dans la liste après une longue absence. Si le canal ouvert disparaît, Alpaga dit pourquoi. Dans « Quitter le canal », les boutons ne bougent plus quand un avertissement s’affiche.
+- **Équipes.** Sur le téléphone aussi, une invitation à une équipe s’affiche sous « Invitations » : touchez-la pour rejoindre l’équipe ou refuser.
+- **Recherche.** Sous Windows, la petite fenêtre de suggestions ne s’ouvre plus sous le champ, et les mots que vous tapez ne sont plus gardés par Windows.
+- **Version terminal.** Tapez « @ » et choisissez une personne du canal pour la mentionner : elle est maintenant prévenue. « x » permet de quitter un canal, après une confirmation.
 
 ## 0.4.20 — 23 décembre 2026
 
