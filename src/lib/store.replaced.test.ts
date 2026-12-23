@@ -103,6 +103,13 @@ describe("canal remplacé par une nouvelle version", () => {
     expect(getState().channelId).toBe(OLD);
   });
 
+  it("la bannière d’un message de l’ancien canal l’ouvre, lui", async () => {
+    upgraded();
+    await openChannel(OTHER, true);
+    events!.openRoom(OLD);
+    expect(getState().channelId).toBe(OLD);
+  });
+
   it("la suite quittée, l’ancien canal reprend sa place", async () => {
     upgraded();
     list([old, channel(OTHER, "annonces")]);

@@ -52,7 +52,7 @@ Dans `matrix/`, un module par domaine :
 | `room_rows.rs`, `access_rules.rs` | Liste des salons sans tout recalculer ; règles d’accès Tchap (étiquette EXT) |
 | `leaving.rs` | Quitter un canal ou une équipe, refuser une invitation : ce seul salon, jamais ses anciennes versions. `clippy.toml` refuse `Room::leave` du SDK |
 | `left_rooms.rs` | Canaux quittés ailleurs : à chaque reprise de la synchronisation, les salons rejoints d’après la base sont comparés à ceux du serveur |
-| `replaced.rs` | Canaux remplacés par une nouvelle version : sortis de la liste quand la suite est rejointe, et donnés à part (`replaced`) |
+| `replaced.rs` | Canaux remplacés par une nouvelle version : sortis de la liste quand la suite est rejointe et dans les mêmes équipes, et donnés à part (`replaced`) |
 | `compose.rs`, `edits.rs`, `uploads.rs` | Contenu des messages envoyés ; modifier et supprimer ; fichiers joints |
 | `history.rs` | Historique des modifications d’un message, lu sur le serveur |
 | `photos.rs`, `videos.rs` | Photos et vidéos envoyées sans leur position ni leurs métadonnées |

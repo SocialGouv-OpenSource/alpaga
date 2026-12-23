@@ -128,6 +128,9 @@ describe("filtres tapés, comme dans Mattermost (#670)", () => {
   it("de:, dans:, avant:, après: et le: filtrent, seuls ou avec du texte", () => {
     expect(ids({ text: "de:lea" })).toEqual(["5"]);
     expect(ids({ text: "dans:!b:exemple.fr" })).toEqual(["5"]);
+    // Le nom d’un canal remplacé (#1139) trouve aussi ses messages d’avant.
+    const replaced = { ...state, replaced: [{ id: "!b:exemple.fr", name: "projet" }] } as unknown as State;
+    expect(searchHits(replaced, { ...NO_FILTERS, text: "dans:projet" }, NOW).map((h) => h.m.id)).toEqual(["5"]);
     const day = (offset: number) => {
       const d = new Date(NOW + offset * DAY);
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

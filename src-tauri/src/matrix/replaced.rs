@@ -10,11 +10,15 @@
 //! événement de création, nomme l'ancien. Un salon peut en désigner un autre sans
 //! rapport ; il ne masque alors rien.
 //!
+//! Il faut aussi que la suite soit dans toutes les équipes de l'ancien. Le serveur ne
+//! l'y met pas en remplaçant le canal : c'est à un administrateur, ou à son client, de
+//! le faire. Sans cela, le canal disparaîtrait de son équipe.
+//!
 //! Le filtre du SDK (`deduplicate_versions`) ne convient pas : il masque aussi
 //! l'ancien quand la nouvelle version a été quittée. L'agent n'aurait plus aucun
 //! des deux.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use matrix_sdk::{
     Client, RoomState,
@@ -73,8 +77,8 @@ fn lead(
     last_joined.map(Lead::Joined).or(last.map(Lead::Away))
 }
 
-/// Sort de `channels` les canaux dont la suite est dans la liste, et les rend, sans
-/// non-lu. Les autres canaux remplacés y restent, avec leur suite.
+/// Sort de `channels` les canaux dont la suite est dans la liste, et dans les mêmes
+/// équipes, et les rend, sans non-lu. Les autres canaux remplacés y restent, avec leur suite.
 pub(super) fn set_aside(client: &Client, channels: &mut Vec<Channel>) -> Vec<Channel> {
     let room = |id: &str| <&RoomId>::try_from(id).ok().and_then(|id| client.get_room(id));
     let successor = |id: &str| {
@@ -89,9 +93,12 @@ pub(super) fn set_aside(client: &Client, channels: &mut Vec<Channel>) -> Vec<Cha
         Some((next.to_string(), predecessor))
     };
     // Rejointe et déjà dans la liste : masquer l'ancien avant laisserait un trou.
-    let listed: HashSet<String> =
-        channels.iter().filter(|channel| !channel.invited).map(|channel| channel.id.clone()).collect();
-    let joined = |id: &str| listed.contains(id) && room(id).is_some_and(|room| room.state() == RoomState::Joined);
+    let teams: HashMap<String, Vec<String>> = channels
+        .iter()
+        .filter(|channel| !channel.invited)
+        .map(|channel| (channel.id.clone(), channel.team_ids.clone()))
+        .collect();
+    let joined = |id: &str| teams.contains_key(id) && room(id).is_some_and(|room| room.state() == RoomState::Joined);
     let mut replaced = Vec::new();
     channels.retain_mut(|channel| {
         if channel.invited {
@@ -100,6 +107,10 @@ pub(super) fn set_aside(client: &Client, channels: &mut Vec<Channel>) -> Vec<Cha
         match lead(&channel.id, successor, joined) {
             None => true,
             Some(Lead::Away(next)) => {
+                channel.replaced_by = Some(next);
+                true
+            }
+            Some(Lead::Joined(next)) if !channel.team_ids.iter().all(|team| teams[&next].contains(team)) => {
                 channel.replaced_by = Some(next);
                 true
             }
@@ -147,9 +158,10 @@ mod tests {
 
     use super::*;
     use crate::matrix::{
-        rooms_tests::{joined as joined_room, state},
+        rooms_tests::{joined as joined_room, open_session, state, sync},
         session_tests::{Bench, quiet_sliding_sync, user_id},
     };
+    use crate::model::RoomsUpdate;
 
     /// `links` : qui remplace qui ; `joined` : les versions rejointes.
     fn lead_of(id: &str, links: &[(&str, &str)], joined: &[&str]) -> Option<Lead> {
@@ -221,6 +233,59 @@ mod tests {
         room
     }
 
+    /// Attend que la liste envoyée à l'interface soit celle-là : chaque canal et sa suite.
+    async fn listed(
+        bench: &Bench,
+        channels: &[(&str, Option<&str>)],
+        replaced: &[(&str, Option<&str>)],
+    ) -> RoomsUpdate {
+        let ids = |rooms: &[Channel]| {
+            let mut ids: Vec<_> = rooms.iter().map(|c| (c.id.clone(), c.replaced_by.clone())).collect();
+            ids.sort();
+            ids
+        };
+        let expected = |rooms: &[(&str, Option<&str>)]| {
+            let mut ids: Vec<_> = rooms.iter().map(|(id, by)| ((*id).to_owned(), by.map(str::to_owned))).collect();
+            ids.sort();
+            ids
+        };
+        bench
+            .until_emitted(|| {
+                let update = bench.service.rooms_snapshot();
+                let seen = (ids(&update.channels), ids(&update.replaced));
+                if seen == (expected(channels), expected(replaced)) { Ok(update) } else { Err(format!("{seen:?}")) }
+            })
+            .await
+    }
+
+    /// Un canal d'équipe reste dans la liste, avec de quoi aller à sa suite, tant que
+    /// celle-ci n'est pas dans l'équipe elle aussi.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn un_canal_d_equipe_attend_que_sa_suite_y_soit() {
+        const OLD: &str = "!ancien:localhost";
+        const NEW: &str = "!nouveau:localhost";
+        const TEAM: &str = "!equipe:localhost";
+        let server = MatrixMockServer::new().await;
+        let bench = open_session(&server).await;
+        let child = |id: &str, ts: u64| {
+            state("m.space.child", id, &user_id(), &format!("$enfant-{ts}"), ts, json!({ "via": ["localhost"] }))
+        };
+        let mut team = room("equipe", None, None);
+        let events = team["state"]["events"].as_array_mut().unwrap();
+        events[0]["content"]["type"] = json!("m.space");
+        events.push(child(OLD, 5));
+        let rooms = json!({ TEAM: team, OLD: room("projet", None, Some(NEW)), NEW: room("projet", Some(OLD), None) });
+        sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": rooms } })).await;
+        let update = listed(&bench, &[(OLD, Some(NEW)), (NEW, None)], &[]).await;
+        let old = update.channels.iter().find(|channel| channel.id == OLD).unwrap();
+        assert_eq!(old.team_ids, [TEAM], "l'ancien canal n'est pas dans l'équipe : l'essai ne prouve rien");
+        assert_eq!(old.mentions, 1, "ses mentions ne comptent plus");
+
+        let added = json!({ TEAM: { "timeline": { "events": [child(NEW, 6)], "limited": false } } });
+        sync(&bench, &server, json!({ "next_batch": "s2", "rooms": { "join": added } })).await;
+        listed(&bench, &[(NEW, None)], &[(OLD, Some(NEW))]).await;
+    }
+
     /// La liste après chaque synchronisation : la nouvelle version rejointe, l'ancien
     /// canal en sort avec ses non-lus ; quittée, il y revient.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -245,25 +310,8 @@ mod tests {
                 .await;
             client.sync_once(SyncSettings::default()).await.unwrap();
         };
-        // Attend que la liste envoyée à l'interface soit celle-là.
         let listed = async |channels: &[(&str, Option<&str>)], replaced: &[(&str, Option<&str>)]| {
-            let ids = |rooms: &[Channel]| {
-                let mut ids: Vec<_> = rooms.iter().map(|c| (c.id.clone(), c.replaced_by.clone())).collect();
-                ids.sort();
-                ids
-            };
-            let expected = |rooms: &[(&str, Option<&str>)]| {
-                let mut ids: Vec<_> = rooms.iter().map(|(id, by)| ((*id).to_owned(), by.map(str::to_owned))).collect();
-                ids.sort();
-                ids
-            };
-            bench
-                .until_emitted(|| {
-                    let update = bench.service.rooms_snapshot();
-                    let seen = (ids(&update.channels), ids(&update.replaced));
-                    if seen == (expected(channels), expected(replaced)) { Ok(update) } else { Err(format!("{seen:?}")) }
-                })
-                .await
+            listed(&bench, channels, replaced).await
         };
 
         sync("s1", json!({ "join": { OLD: room("projet", None, Some(NEW)) } })).await;

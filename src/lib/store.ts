@@ -1648,7 +1648,8 @@ function openFromNotification(roomId: string) {
     void openReminder(due);
     return;
   }
-  if (channelById(state, roomId)) void openChannel(roomId, true);
+  // Le canal du message annoncé, même remplacé par une nouvelle version (#1139).
+  if (channelById(state, roomId)) void openChannel(roomId, true, true);
   // L’invitation à une équipe n’est pas une conversation : sa réponse s’ouvre (#1080).
   else if (state.teamInvites.some((t) => t.id === roomId)) openModal("team-invite", roomId);
   else pendingOpen = roomId;

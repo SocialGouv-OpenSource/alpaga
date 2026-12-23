@@ -162,7 +162,8 @@ function Result({
 }: ResultProps) {
   const channel = useStore((s) => channelById(s, roomId));
   const team = useStore((s) => (channel ? teamLabel(s, channel) : ""));
-  const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true)));
+  // Le canal du message lui-même, même remplacé par une nouvelle version (#1139).
+  const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true, true)));
   // Toujours dans une liste (RGAA 9.3) : recherche, mentions, enregistrés.
   return (
     <div role="listitem" style={{ position: "relative" }}>

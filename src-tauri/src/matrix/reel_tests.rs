@@ -37,7 +37,7 @@ use matrix_sdk::{
     config::SyncSettings,
     encryption::verification::{Verification, VerificationRequestState},
     ruma::{
-        EventId, OwnedEventId, OwnedTransactionId, RoomVersionId,
+        EventId, OwnedEventId, OwnedTransactionId, RoomId, RoomVersionId,
         api::client::{
             membership::joined_rooms,
             room::{
@@ -506,8 +506,8 @@ fn place(bench: &Bench, id: &str) -> String {
 
 /// Un canal remplacé par une nouvelle version (#1139), par la vraie demande
 /// `/upgrade` : la nouvelle version rejointe, pas rejointe, puis quittée, app
-/// ouverte et app relancée. Deux salons malveillants, l'un qui se dit remplacé
-/// par un canal vivant, l'autre qui dit en remplacer un, ne masquent rien.
+/// ouverte et app relancée. Deux salons qui se disent liés à tort à un
+/// canal, l'un remplacé par lui, l'autre qui le remplace, ne masquent rien.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
 async fn reel_canal_remplace_par_une_nouvelle_version() {
@@ -570,13 +570,13 @@ async fn reel_canal_remplace_par_une_nouvelle_version() {
     let ferme_alice = canal(&telephone, "App fermée, par alice", None).await;
     let ferme_bob = canal(&bob, "App fermée, par bob", None).await;
     let vivant = canal(&bob, "Vivant", None).await;
-    let menteur = canal(&bob, "Se dit remplacé", None).await;
-    let usurpateur = canal(&bob, "Dit remplacer", Some(vivant.room_id().as_str())).await;
-    for salon in [&par_bob, &ferme_bob, &vivant, &menteur, &usurpateur] {
+    let se_dit_remplace = canal(&bob, "Se dit remplacé", None).await;
+    let dit_remplacer = canal(&bob, "Dit remplacer", Some(vivant.room_id().as_str())).await;
+    for salon in [&par_bob, &ferme_bob, &vivant, &se_dit_remplace, &dit_remplacer] {
         telephone.join_room_by_id(salon.room_id()).await.expect("alice entre");
     }
-    let [par_alice_id, par_bob_id, ferme_alice_id, ferme_bob_id, vivant_id, menteur_id, usurpateur_id] =
-        [&par_alice, &par_bob, &ferme_alice, &ferme_bob, &vivant, &menteur, &usurpateur]
+    let [par_alice_id, par_bob_id, ferme_alice_id, ferme_bob_id, vivant_id, se_dit_remplace_id, dit_remplacer_id] =
+        [&par_alice, &par_bob, &ferme_alice, &ferme_bob, &vivant, &se_dit_remplace, &dit_remplacer]
             .map(|salon| salon.room_id().to_string());
     let liste = || "listé".to_owned();
     en_place(
@@ -589,23 +589,23 @@ async fn reel_canal_remplace_par_une_nouvelle_version() {
             ("app fermée, par alice", &ferme_alice_id, liste()),
             ("app fermée, par bob", &ferme_bob_id, liste()),
             ("vivant", &vivant_id, liste()),
-            ("menteur", &menteur_id, liste()),
-            ("usurpateur", &usurpateur_id, liste()),
+            ("se dit remplacé", &se_dit_remplace_id, liste()),
+            ("dit remplacer", &dit_remplacer_id, liste()),
         ],
     )
     .await;
 
     // App ouverte.
-    let mensonge = json!({ "body": "Remplacé", "replacement_room": vivant_id });
-    menteur.send_state_event_raw("m.room.tombstone", "", mensonge).await.expect("salon qui se dit remplacé");
+    let annonce = json!({ "body": "Remplacé", "replacement_room": vivant_id });
+    se_dit_remplace.send_state_event_raw("m.room.tombstone", "", annonce).await.expect("salon qui se dit remplacé");
     let suite_alice = remplacer(&telephone, &par_alice).await;
     let suite_bob = remplacer(&bob, &par_bob).await;
-    let mut malveillants = vec![
+    let mut sans_lien = vec![
         ("vivant", vivant_id.as_str(), liste()),
-        ("menteur", menteur_id.as_str(), liste()),
-        ("usurpateur", usurpateur_id.as_str(), liste()),
+        ("se dit remplacé", se_dit_remplace_id.as_str(), liste()),
+        ("dit remplacer", dit_remplacer_id.as_str(), liste()),
     ];
-    let mut attendu = malveillants.clone();
+    let mut attendu = sans_lien.clone();
     attendu.extend([
         ("par alice", par_alice_id.as_str(), format!("remplacé par {suite_alice}")),
         ("suite d'alice", suite_alice.as_str(), liste()),
@@ -614,11 +614,14 @@ async fn reel_canal_remplace_par_une_nouvelle_version() {
     ]);
     en_place(&bench, &telephone, "app ouverte", &attendu).await;
     let moteur = bench.service.client().await.unwrap();
-    assert!(moteur.get_room(menteur.room_id()).unwrap().is_tombstoned(), "le mensonge n'est pas arrivé");
+    assert!(
+        moteur.get_room(se_dit_remplace.room_id()).unwrap().is_tombstoned(),
+        "le salon n'est pas annoncé comme remplacé"
+    );
 
     // « Aller au nouveau canal », puis le quitter : l'ancien laisse sa place, et la reprend.
     bench.service.join(suite_bob.clone(), Vec::new()).await.expect("nouvelle version rejointe");
-    attendu.truncate(malveillants.len() + 2);
+    attendu.truncate(sans_lien.len() + 2);
     let mut rejoint = attendu.clone();
     rejoint.push(("par bob", &par_bob_id, format!("remplacé par {suite_bob}")));
     rejoint.push(("suite de bob", &suite_bob, liste()));
@@ -652,11 +655,59 @@ async fn reel_canal_remplace_par_une_nouvelle_version() {
 
     // Les anciens canaux n'ont jamais été quittés : le serveur le dit.
     let rejoints = telephone.send(joined_rooms::v3::Request::new()).await.expect("salons rejoints").joined_rooms;
-    malveillants.retain(|(_, id, _)| !rejoints.iter().any(|salon| salon == id));
-    assert!(malveillants.is_empty(), "canaux quittés : {malveillants:?}");
+    sans_lien.retain(|(_, id, _)| !rejoints.iter().any(|salon| salon == id));
+    assert!(sans_lien.is_empty(), "canaux quittés : {sans_lien:?}");
     for salon in [&par_alice, &par_bob, &ferme_alice, &ferme_bob] {
         assert!(rejoints.iter().any(|id| id == salon.room_id()), "ancien canal quitté par Alpaga");
     }
+}
+
+/// Un canal d'équipe remplacé (#1139) : le serveur ne range pas la nouvelle version dans
+/// l'équipe. L'ancien reste donc dans la liste, jusqu'à ce qu'on l'y range.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_canal_d_equipe_remplace() {
+    let serveur = serveur();
+    let bench = alpaga(&serveur).await;
+    let alice = bench.service.client().await.unwrap();
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Équipe {}", random_hex(4).unwrap()));
+    demande.creation_content = Some(Raw::new(&json!({ "type": "m.space" })).unwrap().cast_unchecked());
+    let equipe = alice.create_room(demande).await.expect("équipe créée");
+    let equipe_id = equipe.room_id().to_string();
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Projet {}", random_hex(4).unwrap()));
+    let ancien = alice.create_room(demande).await.expect("canal créé").room_id().to_owned();
+    let ranger = async |canal: &RoomId| {
+        let lien = json!({ "via": ["localhost"] });
+        equipe.send_state_event_raw("m.space.child", canal.as_str(), lien).await.expect("canal rangé dans l'équipe");
+    };
+    let dans_l_equipe = |liste: &Value, id: &RoomId| {
+        let equipes = channel(liste, id.as_str()).map(|canal| canal["teamIds"].clone());
+        equipes.is_some_and(|equipes| equipes.as_array().unwrap().iter().any(|id| *id == equipe_id))
+    };
+    ranger(&ancien).await;
+    salons_quand(&bench, "canal dans l'équipe", |liste| dans_l_equipe(liste, &ancien)).await;
+
+    let remplacer = Remplacer::new(ancien.clone(), RoomVersionId::V11);
+    let nouveau = alice.send(remplacer).await.expect("canal remplacé").replacement_room;
+    let liste = salons_quand(&bench, "les deux canaux", |liste| {
+        channel(liste, nouveau.as_str()).is_some()
+            && channel(liste, ancien.as_str()).is_none_or(|canal| canal["replacedBy"] == nouveau.as_str())
+    })
+    .await;
+    assert!(!dans_l_equipe(&liste, &nouveau), "le serveur range la suite dans l'équipe : l'essai ne prouve rien");
+    assert!(
+        dans_l_equipe(&liste, &ancien),
+        "l'ancien canal a disparu de son équipe : {}",
+        place(&bench, ancien.as_str())
+    );
+
+    ranger(&nouveau).await;
+    let liste =
+        salons_quand(&bench, "ancien canal hors de la liste", |liste| channel(liste, ancien.as_str()).is_none()).await;
+    assert!(dans_l_equipe(&liste, &nouveau), "la nouvelle version n'est pas dans l'équipe");
+    assert_eq!(place(&bench, ancien.as_str()), format!("remplacé par {nouveau}"));
 }
 
 /// Quitter un canal ou une équipe, ou refuser une invitation, ne quitte que lui
