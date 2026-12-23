@@ -87,6 +87,8 @@ export function createTauriBackend(): Backend {
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),
     login: (homeserver) => invoke("login", { homeserver }),
+    otherServer: () => invoke<{ adresse: string } | null>("other_server"),
+    loginPassword: (address, user, password) => invoke("login_password", { address, user, password }),
     cancelLogin: () => invoke("cancel_login"),
     recover: (key) => invoke("recover", { key }),
     skipRecovery: () => invoke("skip_recovery"),

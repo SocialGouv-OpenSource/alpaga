@@ -178,12 +178,30 @@ test("balayage : au doigt ou à la souris, et à deux doigts sur le pavé tactil
   await page.mouse.move(x - 60, y, { steps: 4 });
   await page.mouse.up();
   await expect(panneau(page)).toHaveAccessibleName("Méandre");
-  // Un geste du pavé tactile : beaucoup de petits coups, puis l'élan. Un seul pas.
-  for (let i = 0; i < 12; i++) await page.mouse.wheel(30, 0);
+  // Un geste du pavé tactile : beaucoup de petits coups, puis l'élan. Un seul pas, même quand la page,
+  // occupée, reçoit la fin du geste en retard. Les coups partent de la page : l'outil d'essai, lui,
+  // attend une image avant chacun, et une machine lente en ferait plusieurs gestes.
+  const geste = (retard: number) =>
+    page.evaluate(
+      async ([x, y, retard]) => {
+        const debut = performance.now();
+        for (let i = 0; i < 12; i++) {
+          if (i === 6) await new Promise((suite) => setTimeout(suite, retard));
+          const coup = new WheelEvent("wheel", { deltaX: 30, bubbles: true, cancelable: true });
+          Object.defineProperty(coup, "timeStamp", { value: debut + i });
+          document.elementFromPoint(x, y)!.dispatchEvent(coup);
+        }
+      },
+      [x, y, retard] as const,
+    );
+  await geste(0);
   await expect(panneau(page)).toHaveAccessibleName("Passerelle");
   await page.waitForTimeout(300);
+  await geste(300);
+  await expect(panneau(page)).toHaveAccessibleName("Écluse");
+  await page.waitForTimeout(300);
   await page.mouse.wheel(-90, 0);
-  await expect(panneau(page)).toHaveAccessibleName("Méandre");
+  await expect(panneau(page)).toHaveAccessibleName("Passerelle");
 });
 
 test("aux deux bouts de la page, Tab rend le focus à la barre ; pas depuis l'aide", async ({ page, suivant, precedent }) => {

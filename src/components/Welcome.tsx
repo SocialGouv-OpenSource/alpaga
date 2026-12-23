@@ -1,6 +1,6 @@
 // Écrans d'accueil : connexion, attente du navigateur, synchronisation, clé de récupération.
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { copyText } from "../lib/clipboard";
 import { useDialogFocus } from "../lib/focus";
 import { isTauri } from "../lib/links";
@@ -13,6 +13,8 @@ import {
   confirmVerification,
   enterDemo,
   login,
+  loginPassword,
+  otherServer,
   recover,
   rejectVerification,
   setState,
@@ -78,6 +80,17 @@ export function LoadingScreen({ text = "Ouverture de votre session…" }: { text
 export function LoginScreen({ error, notice }: { error?: string | null; notice?: string | null }) {
   const [server, setServer] = useState(() => localStorage.getItem(SERVER_KEY) ?? DEFAULT_SERVER);
   const desktop = isTauri();
+  // Hors Tchap (#1179) : l’adresse à proposer, si le fichier du poste le permet. Un agent n’en voit rien.
+  const [other, setOther] = useState<string | null>(null);
+  const [elsewhere, setElsewhere] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void otherServer().then((allowed) => alive && setOther(allowed ? allowed.adresse : null));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (elsewhere && other !== null) return <OtherServerScreen address={other} onBack={() => setElsewhere(false)} />;
   return (
     <Card>
       <h1>Connexion</h1>
@@ -126,6 +139,109 @@ export function LoginScreen({ error, notice }: { error?: string | null; notice?:
           Mode démo
         </button>
       </div>
+      {other !== null && (
+        <div className="welcome-alt">
+          <span>Votre compte n’est pas sur Tchap ?</span>
+          <button type="button" className="btn-link" onClick={() => setElsewhere(true)}>
+            Autre serveur
+          </button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * Connexion à un serveur Matrix hors Tchap, par identifiant et mot de passe (#1179). Le mot de
+ * passe ne vit que dans ce champ : il est vidé à chaque envoi, et rien d’ici n’est gardé.
+ */
+function OtherServerScreen({ address, onBack }: { address: string; onBack: () => void }) {
+  const [server, setServer] = useState(address);
+  const [user, setUser] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const secret = useRef<HTMLInputElement>(null);
+  const ready = !!server.trim() && !!user.trim() && !!password && !busy;
+  return (
+    <Card>
+      <h1>Autre serveur</h1>
+      <p>Connectez-vous à un serveur Matrix qui n’est pas Tchap, avec le compte que vous y avez.</p>
+      <form
+        className="welcome-form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!ready) return;
+          setBusy(true);
+          setError(null);
+          const sent = password;
+          setPassword("");
+          const failure = await loginPassword(server, user, sent);
+          setBusy(false);
+          setError(failure);
+          if (failure) secret.current?.focus();
+        }}
+      >
+        <div>
+          <label htmlFor="other-server" className="label">
+            Adresse du serveur
+          </label>
+          <input
+            id="other-server"
+            className="field"
+            type="text"
+            inputMode="url"
+            required
+            autoFocus={!address}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="https://matrix.exemple.fr"
+            value={server}
+            onChange={(e) => setServer(e.target.value)}
+          />
+        </div>
+        <div>
+          <label htmlFor="other-user" className="label">
+            Identifiant
+          </label>
+          <input
+            id="other-user"
+            className="field"
+            type="text"
+            required
+            autoFocus={!!address}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={user}
+            onChange={(e) => setUser(e.target.value)}
+          />
+        </div>
+        <div>
+          <label htmlFor="other-password" className="label">
+            Mot de passe
+          </label>
+          <input
+            ref={secret}
+            id="other-password"
+            className="field"
+            type="password"
+            required
+            autoComplete="off"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <p className="field-hint">N’utilisez pas ici le mot de passe de votre compte Tchap.</p>
+        </div>
+        <ErrorBox text={error} />
+        <button type="submit" className="btn btn-primary" disabled={!ready}>
+          {busy ? "Connexion…" : "Se connecter"}
+        </button>
+        <button type="button" className="btn btn-secondary" disabled={busy} onClick={onBack}>
+          Retour
+        </button>
+      </form>
     </Card>
   );
 }

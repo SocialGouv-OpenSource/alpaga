@@ -400,6 +400,58 @@ fn positions_oubliees() {
     assert!(status.success(), "positions de synchronisation de {nom}");
 }
 
+/// Un serveur Matrix ordinaire, hors Tchap (#1179) : la connexion de l'app par
+/// identifiant et mot de passe, lire et écrire dans un salon non chiffré, puis
+/// la relance de l'app, qui retrouve sa session. Un mauvais mot de passe d'abord.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_autre_serveur_par_mot_de_passe() {
+    const DE_BOB: &str = "Bonjour depuis un serveur ordinaire";
+    const D_ALICE: &str = "Bien reçu, hors Tchap";
+    let serveur = serveur();
+    let mut bench = Bench::new();
+    let connexion = |bench: &Bench, mot_de_passe: &str| {
+        let (adresse, compte) = (serveur.adresse.clone(), serveur.alice.clone());
+        bench.service.clone().login_password(adresse, compte, mot_de_passe.to_owned())
+    };
+    let refus = connexion(&bench, "mauvais").await.unwrap_err().to_string();
+    assert_eq!(refus, "Identifiant ou mot de passe refusé par le serveur.");
+    connexion(&bench, &serveur.mot_de_passe).await.expect("connexion d'alice");
+    let alice = bench.service.client().await.unwrap();
+    let bob = bob(&serveur).await;
+
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Ordinaire {}", random_hex(4).unwrap()));
+    demande.invite = vec![alice.user_id().unwrap().to_owned()];
+    let salon = bob.create_room(demande).await.expect("salon créé par bob");
+    let id = salon.room_id().to_string();
+    salons_quand(&bench, "invitation reçue", |salons| channel(salons, &id).is_some_and(|c| c["invited"] == true)).await;
+    alice.join_room_by_id(salon.room_id()).await.expect("alice rejoint le salon");
+    salon.send(RoomMessageEventContent::text_plain(DE_BOB)).await.expect("message de bob");
+    salons_quand(&bench, "message compté", |salons| {
+        channel(salons, &id).is_some_and(|c| c["unreadCount"].as_u64() >= Some(1))
+    })
+    .await;
+    bench.service.clone().timeline_open(id.clone(), None).await.expect("salon ouvert");
+    message_affiche(&bench, &id, DE_BOB).await;
+    bench
+        .service
+        .clone()
+        .send_message(id.clone(), None, D_ALICE.to_owned(), None, Vec::new(), None)
+        .await
+        .expect("message d'alice");
+    message_affiche(&bench, &id, D_ALICE).await;
+    let membres = bench.service.members(id.clone()).await.expect("membres");
+    assert!(membres.can_invite && !membres.can_open_to_externals);
+
+    drop(alice);
+    bench.close_app().await;
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+    salons_quand(&bench, "salon retrouvé à la relance", |salons| channel(salons, &id).is_some()).await;
+    bench.service.clone().logout().await.expect("déconnexion");
+}
+
 /// Un canal quitté depuis un autre appareil sort de la liste (#1095) : app
 /// ouverte, app fermée au moment du départ, et app fermée assez longtemps pour
 /// que le serveur ait oublié où elle en était. Dans ce dernier cas, il ne
@@ -447,6 +499,7 @@ async fn reel_canal_quitte_depuis_un_autre_appareil() {
         session: client.matrix_auth().session().expect("session après la connexion"),
         passphrase: passphrase.clone(),
         store_id,
+        other_server: false,
     });
     bench.service.clone().start(client, dir, passphrase).await.expect("démarrage du moteur");
     let telephone = Client::builder().homeserver_url(&serveur.adresse).build().await.unwrap();
@@ -516,6 +569,7 @@ async fn reel_invitation_refusee_app_fermee() {
         session: client.matrix_auth().session().expect("session après la connexion"),
         passphrase: passphrase.clone(),
         store_id,
+        other_server: false,
     });
     let alice = client.user_id().unwrap().to_owned();
     bench.service.clone().start(client, dir, passphrase).await.expect("démarrage du moteur");
@@ -622,6 +676,7 @@ async fn reel_canal_remplace_par_une_nouvelle_version() {
         session: client.matrix_auth().session().expect("session après la connexion"),
         passphrase: passphrase.clone(),
         store_id,
+        other_server: false,
     });
     bench.service.clone().start(client, dir, passphrase).await.expect("démarrage du moteur");
     let telephone = Client::builder().homeserver_url(&serveur.adresse).build().await.unwrap();
@@ -1324,6 +1379,7 @@ async fn profil_precedent_ecrit() {
         session: client.matrix_auth().session().expect("session après la connexion"),
         passphrase: passphrase.clone(),
         store_id,
+        other_server: false,
     };
     service.clone().start(client, dir, passphrase).await.expect("démarrage du moteur");
 

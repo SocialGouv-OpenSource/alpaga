@@ -22,8 +22,10 @@ use crate::{
 };
 
 pub fn dessiner(frame: &mut Frame, appli: &Appli) {
+    // Un avis se lit en entier : il prend les lignes qu'il lui faut, trois au plus.
+    let bas = appli.avis.as_ref().map_or(1, |a| repliees(&Line::from(a.as_str()), frame.area().width).min(3));
     let [titre, corps, aide] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
+        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(bas)]).areas(frame.area());
     let mut entete = vec![Span::raw("Alpaga · Tchap dans le terminal").bold()];
     entete.extend(crate::gardes::entete(appli));
     if appli.silence {
@@ -88,6 +90,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                     "Entrée ou Tab : insérer   ↑ ↓ : choisir   Échap : fermer la liste"
                 }
                 _ if appli.edition.is_some() => "Entrée : enregistrer la modification   Échap : annuler",
+                _ if appli.cite().is_some() => "Entrée : envoyer la réponse   Échap : ne plus citer ce message",
                 _ if appli.en_main().is_some() => &aide_message,
                 Zone::Canal => {
                     "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
@@ -104,7 +107,11 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         (None, Some(info)) => Line::from(info.clone().green()),
         (None, None) => Line::from(touches.dim()),
     };
-    frame.render_widget(derniere, aide);
+    if appli.avis.is_some() {
+        frame.render_widget(Paragraph::new(derniere).wrap(Wrap { trim: false }), aide);
+    } else {
+        frame.render_widget(derniere, aide);
+    }
 
     if let Some(etape) = &appli.verification {
         fenetre_verification(frame, etape);
@@ -714,7 +721,7 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     }
     let interieur = bloc.inner(zone);
     frame.render_widget(bloc, zone);
-    let bandeau = appli.bandeau(vue);
+    let bandeau = appli.bandeau_autour(vue).or_else(|| appli.bandeau(vue));
     let place = bandeau.as_ref().map_or(0, |l| repliees(l, interieur.width));
     let [annonce, haut, bas] =
         Layout::vertical([Constraint::Length(place), Constraint::Min(1), Constraint::Length(2)]).areas(interieur);
@@ -755,11 +762,13 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     frame.render_widget(Paragraph::new(Text::from(visibles)), haut);
 
     let consigne = if actif && appli.edition.is_some() {
-        "Modifier le message"
+        "Modifier le message".to_owned()
+    } else if let Some(cite) = appli.cite().filter(|_| actif) {
+        format!("Répondre à {} : {}", cite.nom, cite.extrait)
     } else if vue.thread_root.is_some() {
-        "Répondre dans le fil"
+        "Répondre dans le fil".to_owned()
     } else {
-        "Message"
+        "Message".to_owned()
     };
     let mut saisie = Block::default().borders(Borders::TOP).title(format!(" {consigne} "));
     if let Some(qui) = appli.qui_ecrit(&vue.room_id).filter(|_| vue.thread_root.is_none()) {
@@ -805,6 +814,9 @@ fn aide_du_message(appli: &Appli) -> String {
     let mut touches = Vec::new();
     if appli.zone == Zone::Canal {
         touches.push("Entrée : son fil");
+    }
+    if message.gardable() {
+        touches.push("a : répondre");
     }
     if message.votable() {
         touches.push("v : voter");

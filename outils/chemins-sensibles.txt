@@ -27,6 +27,8 @@
 [Connexion et SSO]
 src-tauri/src/matrix/sso.rs
 src-tauri/src/matrix/host.rs
+src-tauri/src/matrix/other_server.rs
+src-tauri/src/autre_serveur.rs
 src-tauri/src/matrix/http.rs
 src-tauri/src/navigation.rs
 src/lib/servers.ts

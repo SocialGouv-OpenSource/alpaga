@@ -46,6 +46,8 @@ export type SessionState =
       avatar: string | null;
       verified: boolean;
       keysMissing?: boolean;
+      /** Un serveur Matrix hors Tchap (#1179) : ce qui est propre à Tchap se cache. */
+      otherServer?: boolean;
     };
 
 export interface Team {
@@ -714,6 +716,10 @@ export interface Backend {
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;
+  /** Hors Tchap (#1179) : l’adresse à proposer, ou `null` si le poste ne le permet pas (le cas de tous les agents). */
+  otherServer(): Promise<{ adresse: string } | null>;
+  /** Connexion à un serveur hors Tchap. L’erreur rendue est une phrase à montrer. */
+  loginPassword(address: string, user: string, password: string): Promise<void>;
   cancelLogin(): Promise<void>;
   recover(key: string): Promise<void>;
   skipRecovery(): Promise<void>;
@@ -904,8 +910,11 @@ export interface Backend {
   setSectionOrder(order: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
-  /** Règle les notifications d’un canal (`null` : réglage par défaut du compte). */
-  setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<void>;
+  /**
+   * Règle les notifications d’un canal (`null` : réglage par défaut du compte). Faux : le
+   * niveau est enregistré, mais @room, qui était ignoré, ne l’est peut-être plus (#1194).
+   */
+  setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<boolean>;
   /** Ignore @room dans un canal, ou non (#500). Refusé pour un canal en sourdine. */
   setRoomMentionIgnored(roomId: string, ignored: boolean): Promise<void>;
   /**

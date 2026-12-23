@@ -988,6 +988,8 @@ export function createDemoBackend(): Backend {
     sessionState: async () => session,
     roomsSnapshot: async () => snapshot(),
     login: async () => {},
+    otherServer: async () => null,
+    loginPassword: async () => {},
     cancelLogin: async () => {},
     // Comme le moteur : une clé refusée ramène à l’écran de vérification, avec son erreur.
     recover: async (key) => {
@@ -1633,6 +1635,7 @@ export function createDemoBackend(): Backend {
       // Comme le moteur : le réglage de @room ne survit pas à une sourdine.
       if (mode === "mute") c.ignoreRoomMention = false;
       later(emitRooms);
+      return true;
     },
     setRoomMentionIgnored: async (roomId, ignored) => {
       await pause(300);

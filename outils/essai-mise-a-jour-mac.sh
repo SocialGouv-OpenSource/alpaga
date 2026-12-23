@@ -97,12 +97,16 @@ journal="$SORTIE/precedente.log"
 open -n --env RUST_LOG=info --stdout "$journal" --stderr "$journal" "$APP" || echec "open a refusé la version précédente"
 attendre_fenetre "La $avant" "$binaire" ""
 ancien=$PID
-# Les données de l'agent : un témoin dans chaque dossier que l'app a créé.
-temoins=0
+# Les données de l'agent : un témoin dans chaque dossier que l'app a créé. La nouvelle version peut
+# en créer d'autres (0.4.24) : seuls les témoins posés ici sont vérifiés après la mise à jour.
+temoins=()
 for d in "${DONNEES[@]}"; do
-  [ -d "$d" ] && echo "avant la mise à jour" > "$d/temoin-mise-a-jour.txt" && temoins=$((temoins + 1))
+  [ -d "$d" ] || continue
+  echo "avant la mise à jour" > "$d/temoin-mise-a-jour.txt" || echec "témoin impossible à poser dans $d"
+  temoins+=("$d/temoin-mise-a-jour.txt")
+  echo "Témoin posé dans $d"
 done
-[ "$temoins" -gt 0 ] || echec "l'app n'a créé aucun dossier de données : rien à vérifier après la mise à jour"
+[ "${#temoins[@]}" -gt 0 ] || echec "l'app n'a créé aucun dossier de données : rien à vérifier après la mise à jour"
 
 echo "=== Mise à jour, pendant que la $avant tourne : $CANDIDAT"
 extrait=$(mktemp -d)
@@ -126,10 +130,11 @@ journal="$SORTIE/nouvelle.log"
 open -n -g --env RUST_LOG=info --stdout "$journal" --stderr "$journal" "$APP" || echec "open a refusé la $apres : l'agent reste sans Alpaga"
 attendre_fenetre "La $apres" "$binaire" "$ancien"
 screencapture -x "$SORTIE/nouvelle.png" || true
-for d in "${DONNEES[@]}"; do
-  [ ! -d "$d" ] || [ -f "$d/temoin-mise-a-jour.txt" ] || echec "donnée de l'agent perdue dans $d"
+for temoin in "${temoins[@]}"; do
+  [ -f "$temoin" ] || echec "donnée de l'agent perdue : $temoin"
+  echo "Témoin gardé dans $(dirname "$temoin")"
 done
-echo "Données gardées : $temoins dossier(s)."
+echo "Données gardées : ${#temoins[@]} dossier(s)."
 fermer "$PID"
 
 # Le mode d'essai de l'app (#836) : la version qui tourne vraiment, et l'interface affichée.
