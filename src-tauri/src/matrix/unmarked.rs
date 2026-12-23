@@ -15,9 +15,10 @@ use super::{html_body, strip_reply_fallback};
 /// Au-delà, le Markdown n'est pas lu : l'extrait n'en montre que le début.
 const UNMARKED_CHARS: usize = 2_000;
 
-/// Balises lues au plus, ouvrantes et fermantes : un extrait de 200 caractères
-/// n'en demande jamais autant. Au-delà, le texte brut du message sert.
-const MAX_TAGS: usize = 2_000;
+/// Début du HTML lu, en octets et en balises (ouvrantes et fermantes) : un
+/// extrait de 200 caractères n'en demande pas plus.
+const MAX_HTML: usize = 8_000;
+const MAX_TAGS: usize = 400;
 
 /// Tient la place de « < » pendant la lecture du Markdown : « <nom> » passerait
 /// sinon pour une balise, et disparaîtrait. Unicode réserve ce caractère à
@@ -34,29 +35,31 @@ pub(crate) fn unmarked(msgtype: &MessageType) -> String {
         _ => None,
     };
     let body: String = strip_reply_fallback(msgtype.body()).chars().take(UNMARKED_CHARS).collect();
-    let text = match formatted.and_then(html_body) {
-        Some(html) => text_of(&html),
-        None => FormattedBody::markdown(body.replace('<', &LESS_THAN.to_string()))
+    let Some(html) = formatted.and_then(html_body) else {
+        let text = FormattedBody::markdown(body.replace('<', &LESS_THAN.to_string()))
             .map(|html| text_of(&html.body).replace(LESS_THAN, "<"))
-            .unwrap_or_default(),
+            .unwrap_or_default();
+        return if text.trim().is_empty() { body } else { text };
     };
-    if text.trim().is_empty() { body } else { text }
+    let text = text_of(&html);
+    // Rien à montrer du HTML : le texte brut sert, sauf s'il dévoilait un
+    // passage masqué par son auteur, ou qui n'a pas été lu.
+    let hides = start_of(&html).len() < html.len() || html.to_ascii_lowercase().contains("data-mx-spoiler");
+    if text.trim().is_empty() && !hides { body } else { text }
 }
 
-/// Le texte d'un HTML reçu, vide s'il a trop de balises. Un message fait de
-/// balises imbriquées par milliers déborderait la pile, ce qui fermerait
-/// l'app. Deux limites, car une notification part du message brut, que le SDK
-/// n'a pas filtré :
-///
-/// - `MAX_TAGS` avant la lecture : l'arbre se libère lui-même niveau par
-///   niveau, filtré ou non ;
-/// - 100 niveaux, la limite de Matrix, avant `push_text`, qui s'appelle à
-///   chaque niveau.
+/// Le début du HTML, coupé avant une balise ou un caractère entier.
+fn start_of(html: &str) -> &str {
+    let html = &html[..html.floor_char_boundary(MAX_HTML)];
+    html.match_indices('<').nth(MAX_TAGS).map_or(html, |(end, _)| &html[..end])
+}
+
+/// Le texte du début d'un HTML reçu. Il vient d'un autre compte, et une
+/// notification part du message brut, que le SDK n'a pas filtré : la lecture
+/// est bornée, puis les éléments au-delà de la profondeur permise par Matrix
+/// sont retirés.
 fn text_of(html: &str) -> String {
-    if html.matches('<').count() > MAX_TAGS {
-        return String::new();
-    }
-    let html = Html::parse(html);
+    let html = Html::parse(start_of(html));
     html.sanitize_with(&SanitizerConfig::compat());
     let mut text = String::new();
     push_text(html.children(), None, &mut text);
@@ -150,23 +153,25 @@ mod tests {
         assert_eq!(html("Bonjour", "<p></p>"), "Bonjour");
     }
 
-    /// Un message fait de milliers de balises imbriquées ne ferme pas l'app,
-    /// même sur un fil à petite pile (512 Kio, contre 2 Mio d'ordinaire).
+    /// Seul le début d'un HTML est lu, en octets comme en balises.
     #[test]
-    fn balises_trop_imbriquees() {
-        let read = || {
-            let nested = |tag: &str, levels: usize| format!("début {}fond", tag.repeat(levels));
-            assert_eq!(html("x", &nested("<b>", 50)), "début fond");
-            // Au-delà de 100 niveaux : ignoré.
-            assert_eq!(html("x", &nested("<b>", 150)), "début");
-            // Au-delà de `MAX_TAGS` : le texte brut. 21 000 : un message de 64 Kio.
-            for (tag, levels) in [("<b>", 21_000), ("<ul><li>", 8_000), ("<div>", 13_000)] {
-                assert_eq!(html("texte brut", &nested(tag, levels)), "texte brut", "{tag}");
-            }
-            // En Markdown aussi.
-            let quotes = format!("{}fond", "> ".repeat(900));
-            assert_eq!(shown(TextMessageEventContent::plain(quotes.clone())), quotes);
-        };
-        std::thread::Builder::new().stack_size(512 << 10).spawn(read).unwrap().join().unwrap();
+    fn html_lu_au_debut_seulement() {
+        assert_eq!(html("x", &format!("début{}fin", "<br>".repeat(MAX_TAGS - 1))), "début fin");
+        assert_eq!(html("x", &format!("début{}fin", "<br>".repeat(MAX_TAGS + 1))), "début");
+        // Coupé avant un caractère entier, jamais au milieu.
+        let long = html("x", &format!("a{}fin", "é".repeat(MAX_HTML)));
+        assert_eq!(long.len(), MAX_HTML - 1);
+        assert!(long.ends_with('é'));
+    }
+
+    /// Un passage masqué par son auteur ne ressort pas par le texte brut quand
+    /// le HTML n'a rien donné : pas lu jusque-là, ou retiré par le filtre.
+    #[test]
+    fn texte_masque_jamais_devoile() {
+        let spoiler = "<span data-mx-spoiler>1234</span>";
+        assert_eq!(html("1234", &format!("{}{spoiler}", "<br>".repeat(MAX_TAGS + 1))), "");
+        assert_eq!(html("1234", &format!("{}{spoiler}", " ".repeat(MAX_HTML))), "");
+        assert_eq!(html("1234", &format!("{}{}", "<b>".repeat(150), spoiler.to_uppercase())), "");
+        assert_eq!(html("1234", &format!("Le code : {}{spoiler}", "<br>".repeat(MAX_TAGS))), "Le code :");
     }
 }
