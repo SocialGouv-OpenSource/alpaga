@@ -9,6 +9,8 @@ on:
   pull_request:
     paths:
       - outils/verifier-signatures*
+      - outils/assembler-latest-json*
+      - outils/verifier-latest-json.sh
       - .github/workflows/essais-publication.yml
   workflow_dispatch:
 
@@ -40,12 +42,16 @@ jobs:
       - name: Signatures, cas fabriqués
         run: outils/verifier-signatures.essai.sh
 
-      - name: Signatures, dernière version publiée
+      - name: latest.json, cas fabriqués
+        run: outils/assembler-latest-json.essai.sh
+
+      - name: Signatures et latest.json, dernière version publiée
         run: |
           { read -r derniere; read -r precedente; } < <(gh release list -R "$DEPOT" --exclude-drafts --exclude-pre-releases --limit 2 --json tagName -q '.[].tagName')
           echo "$derniere, avec la clé publique de $precedente"
           gh release download "$derniere" -R "$DEPOT" -D version \
-            -p '*.app.tar.gz*' -p '*-setup.exe*' -p '*.msi*' -p '*.AppImage*'
+            -p '*.app.tar.gz*' -p '*-setup.exe*' -p '*.msi*' -p '*.AppImage*' -p latest.json
           gh api -H "Accept: application/vnd.github.raw+json" \
             "repos/$DEPOT/contents/src-tauri/tauri.conf.json?ref=$precedente" > precedente.json
           outils/verifier-signatures.sh version precedente.json
+          outils/verifier-latest-json.sh "$derniere" "https://github.com/$DEPOT/releases/download/$derniere" version
