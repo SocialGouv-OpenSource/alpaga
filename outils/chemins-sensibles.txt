@@ -64,6 +64,9 @@ src-tauri/Cargo.lock @ ^(rusqlite|libsqlite3-sys)
 
 [Mise à jour automatique et droits de la page]
 src-tauri/src/updates.rs
+src-tauri/src/capture.rs
+src-tauri/Entitlements.plist
+src-tauri/Info.plist
 src-tauri/capabilities/*
 src-tauri/tauri.conf.json ~ csp|pubkey|endpoints|latest\.json|updater|installMode|capabilit|dangerous|assetProtocol|schemes|identifier
 src-tauri/tauri.ios.conf.json ! "(version|bundleVersion)":
@@ -72,7 +75,10 @@ src-tauri/Cargo.toml ~ updater
 src-tauri/Cargo.lock @ ^(tauri-plugin-updater|minisign-verify)
 outils/preparer-mise-a-jour.sh
 outils/assembler-latest-json.sh
+outils/verifier-signatures.sh
+outils/verifier-latest-json.sh
 .github/workflows/version.yml
 .github/workflows/publier.yml
 outils/preparer-version.sh
+.github/workflows/tui-version.yml ~ gh release|contents: write
 .github/workflows/build.yml ~ sign|secrets\.|latest\.json|gh release|prerelease|notar

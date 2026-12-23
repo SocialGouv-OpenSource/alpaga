@@ -29,6 +29,7 @@ mod refresh;
 mod sections;
 #[cfg(target_os = "ios")]
 mod share;
+mod sound;
 mod storage;
 mod texte;
 mod toast;
@@ -150,10 +151,38 @@ async fn timeline_close(service: Service<'_>, room_id: String, thread_root: Opti
     Ok(())
 }
 
+/// Message vocal (#964) : l'agent vient de cliquer sur le micro ; la prochaine
+/// demande de micro de la page passe, une fois (`capture.rs`).
+#[tauri::command]
+fn allow_microphone_once(app: AppHandle) {
+    capture::allow_microphone_once();
+    #[cfg(target_os = "macos")]
+    capture::watch(&app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/// Message vocal (#964) : l'enregistrement est fini, envoyé ou jeté. Le micro est
+/// refusé, et le moteur arrête aussitôt une capture restée ouverte (`capture.rs`).
+#[tauri::command]
+fn microphone_done(app: AppHandle) {
+    capture::microphone_done();
+    #[cfg(target_os = "macos")]
+    capture::release(&app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 /// Canal ouvert sur un message (#614) : résultat de recherche, lien ou citation.
 #[tauri::command]
 async fn timeline_focus(service: Service<'_>, room_id: String, event_id: String) -> Result<(), String> {
     service.inner().clone().timeline_focus(room_id, event_id).await.map_err(fail)
+}
+
+/// Aller à une date (#968) : le premier événement du salon à partir de `ts` (ms).
+#[tauri::command]
+async fn event_at(service: Service<'_>, room_id: String, ts: u64) -> Result<String, String> {
+    service.event_at(room_id, ts).await.map_err(fail)
 }
 
 /// Canal ouvert sur un message (#614) : la suite, vers le dernier message.
@@ -575,9 +604,48 @@ async fn typing(service: Service<'_>, room_id: String, typing: bool) -> Result<(
     service.typing(room_id, typing).await.map_err(fail)
 }
 
+/// Les réglages des notifications, avec le son choisi pour les bannières (#993).
 #[tauri::command]
-fn notification_prefs(alerts: Notifications<'_>) -> NotificationPrefs {
-    alerts.prefs()
+fn notification_prefs(alerts: Notifications<'_>) -> notifications::PrefsView {
+    alerts.prefs_view()
+}
+
+/// Les octets du son choisi pour les bannières, que la page joue (#993).
+#[tauri::command]
+async fn notification_sound(alerts: Notifications<'_>) -> Result<tauri::ipc::Response, String> {
+    alerts.custom_sound().map(tauri::ipc::Response::new).map_err(fail)
+}
+
+/// Retient le son choisi pour les bannières (#993). Ses octets arrivent tels
+/// quels dans le corps de la requête ; son nom et son type, en JSON, dans
+/// l'en-tête `alpaga-sound` (la page y échappe tout caractère non ASCII).
+#[tauri::command]
+async fn set_notification_sound(
+    alerts: Notifications<'_>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<notifications::PrefsView, String> {
+    #[derive(serde::Deserialize)]
+    struct Described {
+        name: String,
+        #[serde(rename = "type")]
+        mime: String,
+    }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("octets du son absents".into());
+    };
+    let described: Described = request
+        .headers()
+        .get("alpaga-sound")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| serde_json::from_str(value).ok())
+        .ok_or("nom et type du son absents")?;
+    alerts.set_custom_sound(&described.name, &described.mime, bytes).map_err(fail)
+}
+
+/// Revient au son d'Alpaga pour les bannières (#993).
+#[tauri::command]
+async fn reset_notification_sound(alerts: Notifications<'_>) -> Result<notifications::PrefsView, String> {
+    alerts.reset_custom_sound().map_err(fail)
 }
 
 #[tauri::command]
@@ -693,6 +761,28 @@ pub(crate) fn show_main(app: &AppHandle) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+}
+
+/// Range la fenêtre sans quitter : Alpaga continue de prévenir des nouveaux
+/// messages (bouton de fermeture, clic sur l'icône de la zone de notification).
+fn hide_main(app: &AppHandle) {
+    #[cfg(desktop)]
+    window_state::save(app);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    app.state::<Arc<Alerts>>().closed_to_background();
+    advance_read_markers(app);
+}
+
+/// Clic sur l'icône près de l'horloge (Windows) ou dans la zone de
+/// notification (Linux) : ouvre la fenêtre, ou la range si elle est à l'écran.
+#[cfg(all(desktop, not(target_os = "macos")))]
+pub(crate) fn toggle_main(app: &AppHandle) {
+    let on_screen = app
+        .get_webview_window("main")
+        .is_some_and(|window| window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false));
+    if on_screen { hide_main(app) } else { show_main(app) }
 }
 
 /// Android : reqwest vérifie les certificats avec `rustls-platform-verifier`,
@@ -854,11 +944,7 @@ pub fn run() {
                 && window.label() == "main"
             {
                 api.prevent_close();
-                #[cfg(desktop)]
-                window_state::save(window.app_handle());
-                let _ = window.hide();
-                window.state::<Arc<Alerts>>().closed_to_background();
-                advance_read_markers(window.app_handle());
+                hide_main(window.app_handle());
             }
             // Téléphone : en arrière-plan (Android onPause, iOS), le canal
             // ouvert est lu jusqu'ici (#390).
@@ -894,6 +980,9 @@ pub fn run() {
             timeline_close,
             timeline_paginate,
             timeline_focus,
+            event_at,
+            allow_microphone_once,
+            microphone_done,
             timeline_paginate_forward,
             send_message,
             send_emote,
@@ -951,6 +1040,9 @@ pub fn run() {
             set_red_list,
             notification_prefs,
             set_notification_prefs,
+            notification_sound,
+            set_notification_sound,
+            reset_notification_sound,
             do_not_disturb,
             set_do_not_disturb,
             test_notification,
@@ -959,6 +1051,7 @@ pub fn run() {
             navigation::open_link,
             updates::update_check,
             updates::update_install,
+            updates::update_mode,
             autostart::autostart_enabled,
             autostart::set_autostart,
             matrix::threads::threads_participated,
@@ -968,6 +1061,7 @@ pub fn run() {
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
+            matrix::history::message_versions,
             matrix::search::search_messages,
             matrix::search::search_index_state,
             matrix::mentions::mentions_list,

@@ -32,6 +32,11 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Images et fichiers reçus, montrés après l’analyse de l’antivirus de Tchap ; un fichier refusé n’est jamais téléchargé | ✅ |
 | Sélecteur d’emoji dans la zone de saisie, comme dans Mattermost : recherche en français (« cœur », « pouce ») ou par code (`:+1:`), catégories, récents, nom et code en aperçu ; au clavier, flèches, Entrée et Échap ; liste chargée à la première ouverture | ✅ |
 | Nouveau message : chercher une personne dans l’annuaire Tchap (« Aller à… », ou « Nouveau message » dans le menu du crayon et le « + » de Messages directs) ; comme dans Element, la conversation à deux qui existe déjà s’ouvre, sinon elle n’est créée qu’au premier message | ✅ |
+| Messages épinglés : leur liste dans le panneau de droite (menu du canal ou punaise de l’en-tête), un clic mène au message | ✅ |
+| Commandes « / » de Mattermost dans la zone de saisie, avec suggestions (`/me`, `/msg`, `/join`, `/leave`, `/mute`, `/invite`, `/header`, `/dnd`, `/shrug`) | ✅ |
+| Blocs de code : bouton « Copier », avec la langue du bloc | ✅ |
+| Messages très longs repliés, avec « Afficher plus » | ✅ |
+| Messages d’un à trois emojis seulement : affichés en grand ; couleur de peau au choix dans le sélecteur d’emoji | ✅ |
 | Fils de discussion : lecture et réponse | ✅ |
 | Vue « Fils de discussion » : « Mes fils », ceux où l’on a participé dans tous les salons, nouvelles réponses en tête ; ou « Tous les fils » | ✅ |
 | Parcourir les canaux d’une équipe et les rejoindre | ✅ |
@@ -44,15 +49,23 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Notifications système, sur ordinateur (Mac, Windows et Linux) et sur téléphone : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal. Sur le téléphone, aussi en arrière-plan, sans passerelle de push ([docs/push.md](docs/push.md)) | ✅ |
 | Notifications réglables par canal (par défaut, tous les messages, mentions et mots-clés, aucune : sourdine), d’un clic dans le menu du canal ou dans la fenêtre « Notifications de #canal », qui explique chaque niveau et permet d’ignorer les mentions de tout le canal (@room) ; rangées dans les règles du compte comme avec Tchap web : un canal coupé n’a plus de pastille | ✅ |
 | Fenêtre fermée, Alpaga reste ouvert : pastille sur l’icône (Dock, barre des tâches, lanceur Linux selon le bureau) et icône dans la barre des menus (Mac), près de l’horloge (Windows) ou dans la zone de notification (Linux, avec un point quand un message attend) | ✅ |
+| Mots-clés de notification : la liste se règle dans « Notifications » ; un message qui en contient un prévient comme une mention, aussi dans Tchap | ✅ |
+| Signaler un message à la modération de Tchap (menu « Plus d’actions » ; appui long au téléphone), avec un motif au choix | ✅ |
+| Ignorer une personne, comme dans Tchap : ses messages et ses invitations sont masqués ; « Mon compte », « Personnes ignorées » permet d’y revenir | ✅ |
 | Mon compte : photo de profil recadrée avant l’envoi, liste rouge de l’annuaire, page de compte Tchap (mot de passe, appareils connectés), signature mail à copier ; le nom, tiré de l’adresse e-mail, ne se change pas sur Tchap | ✅ |
 | Thème clair, sombre ou celui du système (menu du compte, Apparence) ; sur Mac, barre de titre aux couleurs de l’application | ✅ |
+| Densité des messages au choix sur ordinateur, standard ou compacte, une ligne par message (Apparence) | ✅ |
+| Barre latérale : le tri de chaque section, par nom ou par activité récente | ✅ |
+| Ouvrir Alpaga à l’ouverture de session, au choix (Apparence, décoché par défaut) : l’app reste dans la barre des menus, fenêtre cachée, et prévient des nouveaux messages | ✅ |
 | Raccourcis d’emoji transformés pendant la saisie : `:)` devient 🙂, de même `:(` `;)` `:D` `:P` `8)` `<3` et `:'(` ; jamais dans du code ni au milieu d’un mot ; Retour arrière juste après garde le texte tapé ; réglage dans Apparence | ✅ |
 | Codes d’emoji comme dans Mattermost : `:pou` propose 👍 et les autres, choisis aux flèches et à Entrée ou au doigt ; `:+1:` tapé en entier devient 👍 ; jamais dans du code, une heure ni une adresse | ✅ |
-| La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio du canal et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
+| La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio en un clic depuis un canal (« Lancer une visio » ou `/visio`) et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
 | Liens Tchap (`tchap.gouv.fr`, `matrix.to`) vers un canal ou une personne : ouverts dans Alpaga, aussi collés dans « Aller à… » ; « Copier le lien du canal » | ✅ |
 | Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android par l’APK joint aux versions |
 | Envoi d’images et de fichiers, jusqu’à 20 Mio : trombone, glisser-déposer ou image collée ; photos envoyées sans leur position ni leurs autres métadonnées | ✅ |
-| Image reçue ouverte en grand et copiée ; pièce jointe enregistrée dans Téléchargements, après le feu vert de l’antivirus | ✅ |
+| Image reçue ouverte en grand, zoomée (les flèches du clavier la déplacent) et copiée ; pièce jointe enregistrée dans Téléchargements, après le feu vert de l’antivirus | ✅ |
+| Messages vocaux et vidéos reçus lus dans la conversation, après le feu vert de l’antivirus : rien n’est téléchargé avant le clic sur « Écouter » ou « Regarder », ni écrit en clair sur le disque | ✅ |
+| Position partagée depuis Tchap ou Element : carte avec les coordonnées et la précision, lien vers OpenStreetMap ; aucune tuile chargée, rien ne part vers un service tiers à l’affichage | ✅ |
 | Index de recherche complet, salons chiffrés compris | 🔜 |
 
 Un **mode démo** (bouton sur l’écran de connexion) montre l’interface avec des données fictives, sans réseau.
@@ -89,15 +102,11 @@ Les nouveautés de chaque version sont décrites dans les [notes de version](CHA
 
 Pour les agents, le [guide d’Alpaga](docs/guide.md) explique l’installation, la connexion et l’usage au quotidien.
 
-Les installateurs ne portent pas encore de signature reconnue par macOS ou Windows : au premier lancement, le système demande une confirmation.
+Depuis la 0.4.18, l’app Mac est signée et notarisée par Apple. L’installateur Windows ne porte pas encore de signature reconnue : au premier lancement, Windows demande une confirmation.
 
-**Mac** (Apple Silicon ou Intel, macOS 11 ou plus) : télécharger `Alpaga-macOS.dmg`, l’ouvrir et glisser Alpaga dans Applications.
+**Mac** (Apple Silicon ou Intel, macOS 11 ou plus) : télécharger `Alpaga-macOS.dmg`, l’ouvrir, glisser Alpaga dans Applications, puis lancer Alpaga.
 
-1. Lancer Alpaga : macOS refuse de l’ouvrir. Fermer le message, sans placer l’app dans la corbeille.
-2. Ouvrir Réglages Système > Confidentialité et sécurité (avant macOS 13 : Préférences Système > Sécurité et confidentialité > Général). En bas, sous « Sécurité », cliquer sur « Ouvrir quand même » en face d’Alpaga. Ce bouton s’affiche pendant environ une heure après la tentative d’ouverture.
-3. Confirmer si macOS le redemande, puis saisir le mot de passe d’ouverture de session et cliquer sur OK.
-
-Les lancements suivants se font normalement. Une nouvelle version demande les mêmes étapes puis, à son premier lancement, l’accès au trousseau pour reprendre la session Tchap : saisir le mot de passe d’ouverture de session et choisir « Toujours autoriser ».
+En venant d’une version antérieure à la 0.4.18, macOS peut redemander au premier lancement l’accès au trousseau, pour reprendre la session Tchap : saisir le mot de passe d’ouverture de session et choisir « Toujours autoriser ».
 
 **Windows** (10 ou 11, 64 bits) : télécharger `Alpaga-Windows-x64-setup.exe`, qui installe Alpaga pour la session, sans droits d’administrateur (`Alpaga-Windows-x64.msi` l’installe pour tout le poste et demande ces droits). Si le navigateur signale un fichier peu téléchargé, le conserver depuis la liste des téléchargements.
 
@@ -122,7 +131,7 @@ Une nouvelle version s’installe de la même façon, par-dessus la précédente
 
 ### Les mises à jour
 
-L’app de bureau propose elle-même ses nouvelles versions : au lancement, puis toutes les 6 heures, elle interroge GitHub et affiche un bandeau « Installer et redémarrer ». Rien ne s’installe sans ce clic. Cela vaut pour le Mac, pour Windows (l’installateur `.exe` met à jour sans droits d’administrateur ; le `.msi` se met à jour par lui-même) et pour l’AppImage. Le `.deb` se met à jour par le système, le téléphone par son installation habituelle, et une version construite pour le développement ne cherche rien.
+L’app de bureau propose elle-même ses nouvelles versions : au lancement, puis toutes les 6 heures, elle interroge GitHub et affiche un bandeau « Installer et redémarrer ». Rien ne s’installe sans ce clic. Cela vaut pour le Mac, pour Windows (l’installateur `.exe` met à jour sans droits d’administrateur ; le `.msi` se met à jour par lui-même) et pour l’AppImage. Le `.deb` ne se met pas à jour seul : chaque version se télécharge sur le site et s’installe par-dessus la précédente, et « À propos d’Alpaga » le dit. Le téléphone se met à jour par son installation habituelle, et une version construite pour le développement ne cherche rien.
 
 L’app ne vérifie que les versions dont la signature correspond à la clé publique de `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Elle suit la dernière version publiée (« Latest »). Chaque version publiée est stable : il n’y a plus de canal de test, et plus de réglage « Recevoir les versions de test ». Les versions jusqu’à la 0.4.4 n’ont pas ce moteur : elles s’installent à la main une dernière fois.
 
@@ -410,11 +419,11 @@ Le workflow `.github/workflows/build.yml` construit le `.msi` et le `.exe` (NSIS
 
 Sur un tag, le job `macos` signe l’app Mac avec le certificat « Developer ID Application » de l’équipe 76GBKHVK25, puis Apple notarise l’app et le `.dmg`. macOS les ouvre alors sans avertissement, et le trousseau reconnaît chaque nouvelle version : il ne redemande plus l’accès à la session. Il faut pour cela les secrets `APPLE_CERTIFICATE` et `APPLE_CERTIFICATE_PASSWORD`, et la clé d’API App Store Connect de l’iPhone pour la notarisation (voir « Une fois pour toutes : les secrets de signature »). Le nom de l’identité de signature contient celui du titulaire du compte Apple : il est lu dans le certificat pendant le build, et masqué dans les journaux, qui sont publics.
 
-Sur demande, ou sans ce certificat, l’app Mac est signée « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`) : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper affiche alors un avertissement, comme Windows SmartScreen pour l’installateur Windows, qui n’est pas signé (voir « Installer une version de test »). Pour Windows, il faudra un certificat de signature de code.
+Sur demande, ou sans ce certificat, l’app Mac est signée « ad hoc » (`APPLE_SIGNING_IDENTITY="-"`) : sans cette signature, un Mac Apple Silicon la dirait « endommagée » une fois téléchargée, sans proposer de l’ouvrir quand même. Au premier lancement, macOS Gatekeeper refuse alors de l’ouvrir : Réglages Système > Confidentialité et sécurité > « Ouvrir quand même ». L’installateur Windows n’est pas signé non plus, d’où l’avertissement de SmartScreen (voir « Installer une version de test ») : il faudra un certificat de signature de code.
 
 ## Publier une version
 
-Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` lance la construction pour toutes les plateformes, et le workflow « Version » (`.github/workflows/version.yml`) le pose seul : dès qu’un commit de `main` change le numéro dans `package.json` et `src-tauri/tauri.conf.json` (les deux doivent s’accorder, sinon il échoue), il pose le tag sur ce commit et lance `build.yml` dessus. Si les jobs de Windows, de Mac et de Linux réussissent, le job `publication` publie la version, **stable et marquée « Latest »**, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Elle joint aussi `latest.json` et les fichiers `.sig` des archives de mise à jour (Mac, Windows, AppImage), que lit la mise à jour automatique (voir « Les mises à jour »). Si un de ces fichiers manque, la version part sans `latest.json`, avec un avertissement : elle n’est jamais bloquée par eux, mais les installations ne la reçoivent pas toutes seules. Seul l’utilisateur désigne « Latest ». Rien ne se construit sur un Mac.
+Les installateurs sont publiés dans les [versions de ce dépôt](https://github.com/SocialGouv-OpenSource/alpaga/releases). Celles jusqu’à la 0.2.0 sont restées dans le dépôt `alpaga-website`. Un tag `vX.Y.Z` lance la construction pour toutes les plateformes, et le workflow « Version » (`.github/workflows/version.yml`) le pose seul : dès qu’un commit de `main` change le numéro dans `package.json` et `src-tauri/tauri.conf.json` (les deux doivent s’accorder, sinon il échoue), il pose le tag sur ce commit et lance `build.yml` dessus. Si les jobs de Windows, de Mac et de Linux réussissent, le job `publication` publie la version, **stable et marquée « Latest »**, avec `Alpaga-macOS.dmg`, `Alpaga-Windows-x64-setup.exe`, `Alpaga-Windows-x64.msi`, `Alpaga-Linux-x64.deb` et `Alpaga-Linux-x64.AppImage`, ainsi que `Alpaga-Android.apk` si le job `android` a réussi. Elle joint aussi `latest.json` et les fichiers `.sig` des archives de mise à jour (Mac, Windows, AppImage), que lit la mise à jour automatique (voir « Les mises à jour »). Si un de ces fichiers manque, la version part sans `latest.json`, avec un avertissement : elle n’est jamais bloquée par eux, mais les installations ne la reçoivent pas toutes seules. Rien ne se construit sur un Mac.
 
 ### Le droit de publier
 
@@ -432,7 +441,7 @@ Les jobs `macos`, `ios` et `android` de `build.yml` signent les versions avec de
 | `IOS_CERTIFICATE_PASSWORD` | mot de passe de ce `.p12` | choisi à l’export |
 | `IOS_MOBILE_PROVISION` | profil « App Store Connect » de `fr.gouv.social.alpaga`, lié à ce certificat, en base64 | developer.apple.com > Profiles > « + » |
 | `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_PRIVATE_KEY` | Key ID, Issuer ID et fichier `.p8` d’une clé d’API App Store Connect, accès « Developer » : envoi sur TestFlight, notarisation de l’app Mac | App Store Connect > Utilisateurs et accès > Intégrations > « + » (rôle Admin ; le `.p8` ne se télécharge qu’une fois) |
-| `APPLE_CERTIFICATE` | certificat « Developer ID Application » de l’équipe 76GBKHVK25, seul, avec sa clé privée : `.p12`, en base64 | Xcode > Réglages > Comptes > Gérer les certificats > « + » > « Developer ID Application » : seul le titulaire du compte (Account Holder) peut le créer. Puis Trousseaux d’accès > Mes certificats > Exporter ce seul certificat |
+| `APPLE_CERTIFICATE` | certificat « Developer ID Application » de l’équipe 76GBKHVK25, seul, avec sa clé privée : `.p12`, en base64 | developer.apple.com > Certificates > « + » > « Developer ID Application », à partir d’une demande de certificat (Trousseaux d’accès > Assistant de certification) ; c’est ainsi que le certificat actuel a été fait, Xcode refusant de le créer. Seul le titulaire du compte (Account Holder) peut le créer. Puis Trousseaux d’accès > Mes certificats > Exporter ce seul certificat |
 | `APPLE_CERTIFICATE_PASSWORD` | mot de passe de ce `.p12` | choisi à l’export |
 | `ANDROID_KEYSTORE` | la clé Android (voir « Android : version de test signée »), en base64 | `~/.alpaga/signature-android.p12` |
 | `ANDROID_KEYSTORE_PASSWORD` | son mot de passe | le trousseau de macOS (« Alpaga Android ») |
@@ -453,7 +462,7 @@ base64 -i ~/.alpaga/signature-android.p12 | gh secret set ANDROID_KEYSTORE --env
 security find-generic-password -s "Alpaga Android" -a signature -w | gh secret set ANDROID_KEYSTORE_PASSWORD --env versions -R SocialGouv-OpenSource/alpaga
 ```
 
-Le certificat « Apple Distribution » et le profil durent un an, le certificat Developer ID cinq ans. Il faut les refaire à l’échéance, ou quand l’app gagne une capacité, par exemple les notifications push. Sans ces secrets, les jobs `ios` et `android` d’un tag échouent avec un message qui le dit. Le job `macos`, lui, continue avec un avertissement : l’app est signée ad hoc sans le certificat Developer ID, et n’est pas notarisée sans la clé d’API. La publication de Windows et de Mac ne dépend d’aucun de ces secrets. Aujourd’hui, seuls les deux secrets Android sont posés : l’app Mac est signée ad hoc, sans notarisation, et le build de TestFlight part du Mac (voir [TestFlight](#testflight)).
+Le certificat « Apple Distribution » et le profil durent un an, l’actuel certificat Developer ID jusqu’au 22 janvier 2028. Il faut les refaire à l’échéance, ou quand l’app gagne une capacité, par exemple les notifications push. Sans ces secrets, les jobs `ios` et `android` d’un tag échouent avec un message qui le dit. Le job `macos`, lui, continue avec un avertissement : l’app est signée ad hoc sans le certificat Developer ID, et n’est pas notarisée sans la clé d’API. La publication de Windows et de Mac ne dépend d’aucun de ces secrets. Aujourd’hui, les secrets Android et les cinq secrets Apple du Mac sont posés. Manquent les trois `IOS_*` : le build de TestFlight part encore du Mac (voir [TestFlight](#testflight)).
 
 ### À chaque version
 

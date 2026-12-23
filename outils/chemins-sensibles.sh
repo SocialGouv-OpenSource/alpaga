@@ -3,9 +3,13 @@
 # données gardées sur l'appareil, mise à jour automatique. La liste et ses règles sont dans
 # `outils/chemins-sensibles.txt`.
 #
-#   outils/chemins-sensibles.sh                    depuis le dernier tag vX.Y.Z jusqu'à HEAD
+#   outils/chemins-sensibles.sh                    depuis la dernière version jusqu'à HEAD
 #   outils/chemins-sensibles.sh v0.4.11 v0.4.12    entre deux états (tags, branches, commits)
 #   outils/chemins-sensibles.sh --verifier         chaque règle désigne encore un fichier
+#   outils/chemins-sensibles.sh --dernier-tag      le tag de la dernière version
+#
+# La dernière version est le plus grand tag vX.Y.Z par numéro, pas le plus proche dans
+# l'histoire : un tag posé par publier.yml est hors de main, et `git describe` ne le voit pas.
 #
 # Les formes des règles (fichier entier, lignes changées, fonctions Rust changées, paquets d'un
 # Cargo.lock) sont décrites en tête de la liste.
@@ -18,6 +22,18 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 LISTE=${LISTE:-outils/chemins-sensibles.txt}
+
+# Le plus grand tag de version par numéro (v1.0.10 après v1.0.9), où qu'il soit posé.
+dernier_tag() {
+  git for-each-ref --count=1 --sort=-v:refname --format='%(refname:short)' 'refs/tags/v[0-9]*'
+}
+
+if [ "${1:-}" = --dernier-tag ]; then
+  tag=$(dernier_tag)
+  [ -n "$tag" ] || { echo "Aucun tag de version (vX.Y.Z) dans ce dépôt." >&2; exit 2; }
+  echo "$tag"
+  exit 0
+fi
 
 # Appelle `$1 famille chemin forme motif` pour chaque règle de la liste.
 regles() {
@@ -112,8 +128,9 @@ ATTRIBUTS=$(mktemp)
 trap 'rm -f "$ATTRIBUTS"' EXIT
 echo '*.rs diff=rust' > "$ATTRIBUTS"
 
-DEPUIS=${1:-$(git describe --tags --abbrev=0 --match 'v[0-9]*')}
+DEPUIS=${1:-$(dernier_tag)}
 JUSQUA=${2:-HEAD}
+[ -n "$DEPUIS" ] || { echo "Aucun tag de version (vX.Y.Z) : donner l'état de départ." >&2; exit 2; }
 git rev-parse --verify --quiet "$DEPUIS^{commit}" > /dev/null || { echo "État inconnu : $DEPUIS" >&2; exit 2; }
 git rev-parse --verify --quiet "$JUSQUA^{commit}" > /dev/null || { echo "État inconnu : $JUSQUA" >&2; exit 2; }
 

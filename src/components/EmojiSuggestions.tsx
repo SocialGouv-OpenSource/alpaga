@@ -2,7 +2,7 @@
 // la même liste que celle des mentions, au-dessus de la zone de saisie.
 
 import { useEffect, useMemo, useState } from "react";
-import { COMMON_EMOJI, loadEmoji, recentEmoji, searchEmoji, type Emoji } from "../lib/emoji";
+import { COMMON_EMOJI, emojiTone, loadEmoji, recentEmoji, searchEmoji, toned, type Emoji } from "../lib/emoji";
 import { mentionOptionId, SuggestionHint } from "./Mentions";
 
 /** Assez pour trouver, assez peu pour que la liste tienne au-dessus du clavier. */
@@ -48,6 +48,7 @@ export function EmojiSuggestions({
   onHover: (index: number) => void;
   onChoose: (emoji: Emoji) => void;
 }) {
+  const tone = emojiTone();
   return (
     <div
       className="mention-list emoji-suggest"
@@ -71,7 +72,7 @@ export function EmojiSuggestions({
           onClick={() => onChoose(emoji)}
         >
           <span className="emoji-suggest-char" aria-hidden="true">
-            {emoji.unicode}
+            {toned(emoji, tone)}
           </span>
           <span className="mention-name">{emoji.label}</span>
           {emoji.codes[0] && <span className="mention-id">:{emoji.codes[0]}:</span>}

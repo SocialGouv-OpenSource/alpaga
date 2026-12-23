@@ -6,10 +6,12 @@ import { captionOf } from "../lib/attachments";
 import { jumboEmoji } from "../lib/emoji";
 import {
   formatCoordinates,
+  formatUncertainty,
   formatDay,
   formatRelative,
   frenchList,
   mapLink,
+  nameColor,
   needsIsolation,
   plural,
   stripBidiControls,
@@ -22,7 +24,9 @@ import {
   askReminder,
   askForward,
   askReport,
+  askVersions,
   canReport,
+  canSeeVersions,
   canForward,
   canDelete,
   canEdit,
@@ -31,6 +35,7 @@ import {
   copyMessageText,
   goToMessage,
   markUnreadFrom,
+  openModal,
   savedKey,
   setPinned,
   setState,
@@ -54,6 +59,7 @@ import {
   IconArrowDown,
   IconBookmark,
   IconClock,
+  IconHistory,
   IconCopy,
   IconFile,
   IconForward,
@@ -182,6 +188,69 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
   }
 }
 
+/** Textes qui peuvent se replier (#789) : ni sondage, ni image, ni fichier. */
+const FOLDABLE = new Set<Message["kind"]>(["text", "notice", "emote", "other"]);
+/** Hauteur d'un message replié : une vingtaine de lignes (#789). */
+const FOLD_HEIGHT = 420;
+
+/**
+ * Message très long (#789) : replié au-delà d'une vingtaine de lignes, comme dans Mattermost,
+ * avec « Afficher plus » et « Afficher moins ». Il ne se replie que s'il dépasse nettement,
+ * et se déplie quand le focus arrive sur un lien caché, ou quand « Aller au message » y mène
+ * (`showMessage`, dans le store).
+ */
+function Foldable({ id, children }: { id: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const [long, setLong] = useState(false);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const el = content.current;
+    if (!el) return;
+    const measure = () => setLong(el.offsetHeight > FOLD_HEIGHT * 1.25);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const folded = long && !open;
+  return (
+    <>
+      <div
+        ref={box}
+        id={`${id}-fold`}
+        className={folded ? "msg-fold folded" : "msg-fold"}
+        style={folded ? { maxHeight: FOLD_HEIGHT } : undefined}
+        onFocus={(e) => {
+          // Un lien sous le pli prend le focus : le message se déplie (RGAA 10.2).
+          const shown = box.current?.getBoundingClientRect();
+          if (folded && shown && e.target.getBoundingClientRect().bottom > shown.bottom) setOpen(true);
+        }}
+      >
+        <div ref={content}>{children}</div>
+      </div>
+      {long && (
+        <button
+          ref={more}
+          type="button"
+          className="btn-link msg-more"
+          aria-expanded={open}
+          aria-controls={`${id}-fold`}
+          onClick={() => {
+            setOpen(!open);
+            // Replié de nouveau : le bouton reste en vue, sous le pli.
+            if (open) requestAnimationFrame(() => more.current?.scrollIntoView({ block: "nearest" }));
+          }}
+        >
+          {open ? "Afficher moins" : "Afficher plus"}
+        </button>
+      )}
+    </>
+  );
+}
+
 /**
  * Position partagée depuis Tchap ou Element (#782) : ses coordonnées, et un lien vers
  * OpenStreetMap. Aucune carte n’est chargée à l’affichage : rien ne part vers un service
@@ -189,7 +258,7 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
  */
 function LocationCard({ location: { latitude, longitude, uncertainty } }: { location: SharedLocation }) {
   const coordinates = formatCoordinates(latitude, longitude);
-  const precision = uncertainty ? ` · à ${Math.round(uncertainty).toLocaleString("fr-FR")}{N}m près` : "";
+  const precision = formatUncertainty(uncertainty);
   return (
     <div className="attachment">
       <span className="attachment-type" aria-hidden="true">
@@ -199,7 +268,7 @@ function LocationCard({ location: { latitude, longitude, uncertainty } }: { loca
         <span className="attachment-name">Position partagée</span>
         <span className="attachment-meta">
           {coordinates}
-          {precision}
+          {precision && ` · ${precision}`}
         </span>
       </span>
       <button
@@ -286,6 +355,24 @@ function Readers({ m }: { m: Message }) {
 const MSG_MENU_WIDTH = 220;
 
 /** Bouton « ⋯ » de la barre d’actions et son menu : modifier, copier le texte ou le lien, supprimer. */
+/**
+ * « (modifié) » ouvre l’historique des modifications (#965), comme dans Element. Tant que la
+ * modification n’est pas partie, il n’y a rien à relire : un simple texte.
+ */
+function EditedMark({ roomId, m }: { roomId: string; m: Message }) {
+  if (!canSeeVersions(m)) return <span className="msg-time">(modifié)</span>;
+  return (
+    <button
+      type="button"
+      className="msg-time msg-edited"
+      title="Voir l’historique des modifications"
+      onClick={() => askVersions(roomId, m)}
+    >
+      (modifié)
+    </button>
+  );
+}
+
 function MessageMenu({
   m,
   roomId,
@@ -393,6 +480,12 @@ function MessageMenu({
               Me le rappeler…
             </button>
           )}
+          {canSeeVersions(m) && (
+            <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askVersions(roomId, m))}>
+              <IconHistory />
+              Historique des modifications
+            </button>
+          )}
           {unreadable && (
             <button
               type="button"
@@ -461,8 +554,13 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   const author = usePersonCard({ userId: m.sender, name: m.senderName, avatar: m.senderAvatar });
   /** Sélecteur d’emoji ouvert pour réagir (#299) : la barre reste visible, comme pour le menu. */
   const [picking, setPicking] = useState(false);
+  // Densité compacte (#793) : l’heure dans la marge à la place de l’avatar, le nom sur la
+  // ligne du texte.
+  const compact = useStore((s) => s.compact);
+  const nameColors = useStore((s) => s.nameColors);
   const classes = [
     "msg",
+    compact && "compact",
     grouped && "grouped",
     m.highlighted && "highlight",
     m.sendState === "sending" && "pending",
@@ -510,7 +608,11 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   // d'écran y annonce l'auteur, l'heure et le texte.
   const id = useId();
   const keyboard = !IS_MOBILE;
-  const label = grouped ? `${id}-who ${id}-when ${id}-text` : `${id}-meta ${id}-text`;
+  const label = grouped
+    ? `${id}-who ${id}-when ${id}-text`
+    : compact
+      ? `${id}-meta ${id}-when ${id}-text`
+      : `${id}-meta ${id}-text`;
   return (
     <div
       className={classes}
@@ -527,8 +629,8 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         void markUnreadFrom(roomId, m);
       }}
     >
-      <div className="msg-gutter" style={{ width: avatarSize }}>
-        {grouped ? (
+      <div className="msg-gutter" style={compact ? undefined : { width: avatarSize }}>
+        {grouped || compact ? (
           <MessageTime id={`${id}-when`} ts={m.ts} />
         ) : (
           // Doublon du nom pour la souris : hors du clavier et des lecteurs d’écran.
@@ -546,11 +648,17 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         )}
         {!grouped && (
           <div className="msg-meta" id={`${id}-meta`}>
-            <button type="button" ref={author.nameRef} className="msg-name person-name" {...author.trigger}>
+            <button
+              type="button"
+              ref={author.nameRef}
+              className="msg-name person-name"
+              style={nameColors ? { color: nameColor(m.sender) } : undefined}
+              {...author.trigger}
+            >
               {m.senderName}
             </button>
-            <MessageTime className="msg-time" ts={m.ts} />
-            {m.edited && <span className="msg-time">(modifié)</span>}
+            {!compact && <MessageTime className="msg-time" ts={m.ts} />}
+            {m.edited && <EditedMark roomId={roomId} m={m} />}
             {pinned && (
               <span className="msg-flag">
                 <IconPin size={12} />
@@ -580,7 +688,13 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         ) : (
           <div id={`${id}-text`}>
             {m.replyTo && <ReplyQuote reply={m.replyTo} roomId={roomId} threadRoot={threadRoot} />}
-            <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+            {FOLDABLE.has(m.kind) ? (
+              <Foldable id={id}>
+                <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+              </Foldable>
+            ) : (
+              <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+            )}
           </div>
         )}
         {/* Pendant l’envoi, la couleur atténuée (.pending) suffit : une ligne qui
@@ -692,14 +806,25 @@ function NewMessagesLine() {
 }
 
 export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread, newFrom }: ListProps) {
+  const jumps = !threadRoot && !IS_MOBILE;
   // Une liste par jour, après son séparateur (RGAA 9.3) : un lecteur d'écran annonce
   // le nombre de messages du jour, et passe de l'un à l'autre.
   return (
     <>
       {byDay(buildRows(items, after)).map(({ key, day, rows }) => (
-        <Fragment key={key}>
+        // Un bloc par jour : son séparateur reste collé en haut de la liste le temps de ses
+        // messages, puis le jour suivant le pousse (#954).
+        <div key={key} className="day-group">
           {day && (
-            <div className="day" role="separator">
+            // Dans un canal, au bureau, un clic sur le jour mène au choix d’une date (#968), comme
+            // dans Element. Il reste un séparateur (RGAA 9.3, #954) : à la souris seulement, comme
+            // les contrôles des messages non choisis (#133) ; au clavier, /date fait de même.
+            <div
+              className={`day${jumps ? " day-jump" : ""}`}
+              role="separator"
+              title={jumps ? "Aller à une date" : undefined}
+              onClick={jumps ? () => openModal("go-to-date", roomId) : undefined}
+            >
               <span>{formatDay(day.ts)}</span>
             </div>
           )}
@@ -729,7 +854,7 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
               })}
             </div>
           )}
-        </Fragment>
+        </div>
       ))}
     </>
   );

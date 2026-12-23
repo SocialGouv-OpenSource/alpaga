@@ -12,7 +12,7 @@ use ratatui::{
 
 use crate::{
     canaux::Canal,
-    etat::{Appli, Recherche, Session, Verification, Vue, Zone},
+    etat::{Aller, Appli, Direct, ListeFils, ListeMentions, Recherche, Resultat, Session, Verification, Vue, Zone},
     messages, sas,
     serveurs::SERVEURS,
 };
@@ -56,11 +56,22 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         Session::Ready { user_id, display_name, verified, .. } => {
             pret(frame, corps, appli, user_id, display_name, *verified);
             match appli.zone {
+                _ if appli.fils.is_some() => "Entrée : ouvrir le fil   ↑ ↓ : choisir   Échap : fermer les fils",
+                _ if appli.mentions.is_some() => {
+                    "Entrée : ouvrir le message   ↑ ↓ : choisir   Échap : fermer les mentions"
+                }
                 _ if appli.recherche.is_some() => {
                     "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
                 }
                 Zone::Liste => {
-                    "↑ ↓ : canal   Entrée : ouvrir   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
+                    "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   n : message direct   m : mentions   f : fils   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
+                }
+                // Un message choisi : ses réactions rapides (#929).
+                Zone::Canal if appli.brouillon.is_empty() && appli.message_choisi().is_some() => {
+                    "1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅ : réagir   Entrée : son fil   ↑ ↓ : choisir   Échap : ne plus choisir"
+                }
+                Zone::Fil if appli.brouillon.is_empty() && appli.message_choisi().is_some() => {
+                    "1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅ : réagir   ↑ ↓ : choisir   Échap : ne plus choisir"
                 }
                 Zone::Canal => {
                     "Entrée : envoyer   ↑ ↓ : choisir un message, puis Entrée : son fil   PgPréc : plus anciens   Échap : retour   Ctrl+Q : quitter"
@@ -75,6 +86,10 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
 
     if let Some(etape) = &appli.verification {
         fenetre_verification(frame, etape);
+    } else if let (Some(aller), Session::Ready { .. }) = (&appli.aller, &appli.session) {
+        fenetre_aller(frame, appli, aller);
+    } else if let (Some(direct), Session::Ready { .. }) = (&appli.direct, &appli.session) {
+        fenetre_direct(frame, direct);
     } else if appli.saisir_cle && matches!(appli.session, Session::Ready { .. }) {
         let lignes = vec![
             Line::from("Tapez ou collez votre clé de récupération, puis appuyez sur Entrée."),
@@ -142,6 +157,85 @@ fn repliees(ligne: &Line, largeur: u16) -> u16 {
         }
     }
     u16::try_from(lignes).unwrap_or(u16::MAX)
+}
+
+/// « Aller à » (Ctrl+K, #950) : le nom tapé, puis dix canaux au plus autour
+/// du choisi, avec leur équipe.
+fn fenetre_aller(frame: &mut Frame, appli: &Appli, aller: &Aller) {
+    let mut lignes =
+        vec![Line::from(vec![Span::raw("› "), Span::raw(aller.texte.clone()), Span::raw("▏")]), Line::from("")];
+    let destinations = appli.destinations();
+    if destinations.is_empty() {
+        lignes.push(Line::from("Aucun canal ne porte ce nom.".dim()));
+    }
+    let debut = aller.choisi.saturating_sub(9);
+    for (i, canal) in destinations.iter().enumerate().skip(debut).take(10) {
+        let ou = if canal.direct() {
+            "message direct".to_owned()
+        } else {
+            canal
+                .team_ids
+                .first()
+                .and_then(|id| appli.salons.teams.iter().find(|e| &e.id == id))
+                .map_or_else(|| "autres canaux".to_owned(), |e| e.name.clone())
+        };
+        let nom = Span::raw(format!("{} {}", if i == aller.choisi { "›" } else { " " }, canal.name));
+        let nom = if canal.non_lu() { nom.bold() } else { nom };
+        let mut ligne = Line::from(vec![nom, Span::raw(format!("  {ou}")).dim()]);
+        if i == aller.choisi {
+            ligne = ligne.reversed();
+        }
+        lignes.push(ligne);
+    }
+    let consigne = Line::from(groupes(&["Entrée : ouvrir", "↑ ↓ : choisir", "Échap : fermer"]).dim());
+    fenetre(frame, "Aller à un canal", lignes, consigne);
+}
+
+/// Une nouvelle conversation directe (#934) : la personne cherchée, puis le
+/// premier message s'il n'y a pas encore de conversation avec elle.
+fn fenetre_direct(frame: &mut Frame, direct: &Direct) {
+    let mut lignes = Vec::new();
+    let consigne = if let Some(personne) = &direct.a {
+        lignes.push(Line::from(vec![Span::raw("À : "), Span::raw(personne.name.clone()).bold()]));
+        lignes.push(Line::from("Aucune conversation avec cette personne : votre premier message la crée.".dim()));
+        lignes.push(Line::from(""));
+        lignes.push(Line::from(vec![Span::raw("› "), Span::raw(direct.message.clone()), Span::raw("▏")]));
+        if direct.en_cours {
+            lignes.push(Line::from("Envoi…".dim()));
+        }
+        groupes(&["Entrée : envoyer", "Échap : choisir une autre personne"])
+    } else {
+        lignes.push(Line::from(vec![Span::raw("› "), Span::raw(direct.texte.clone()), Span::raw("▏")]));
+        lignes.push(Line::from(""));
+        let etat = if direct.en_cours {
+            Some("Recherche…")
+        } else if direct.cherche.is_none() {
+            Some("Tapez le nom ou l’adresse e-mail de la personne, puis Entrée.")
+        } else if direct.personnes.is_empty() {
+            Some("Personne trouvée. Essayez l’adresse e-mail.")
+        } else {
+            None
+        };
+        if let Some(etat) = etat {
+            lignes.push(Line::from(etat.dim()));
+        }
+        let debut = direct.choisi.saturating_sub(9);
+        for (i, personne) in direct.personnes.iter().enumerate().skip(debut).take(10) {
+            let choisie = i == direct.choisi;
+            let mut spans = vec![Span::raw(format!("{} {}", if choisie { "›" } else { " " }, personne.name))];
+            if personne.external {
+                spans.push(Span::raw("  externe").dim());
+            }
+            let ligne = Line::from(spans);
+            lignes.push(if choisie { ligne.reversed() } else { ligne });
+        }
+        groupes(&["Entrée : chercher, puis ouvrir", "↑ ↓ : choisir", "Échap : fermer"])
+    };
+    if let Some(erreur) = &direct.erreur {
+        lignes.push(Line::from(""));
+        lignes.push(Line::from(erreur.clone().red()));
+    }
+    fenetre(frame, "Nouvelle conversation directe", lignes, Line::from(consigne.dim()));
 }
 
 /// La vérification de cette session depuis un autre appareil.
@@ -239,7 +333,7 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
 
     let mut elements = Vec::new();
     let mut choisi = None;
-    for section in appli.equipe.as_deref().map(|id| appli.salons.sections(id)).unwrap_or_default() {
+    for section in appli.equipe.as_deref().map(|id| appli.sections(id)).unwrap_or_default() {
         elements.push(ListItem::new(Line::from(section.titre.to_uppercase().dim())));
         for canal in section.canaux {
             if appli.canal.as_deref() == Some(canal.id.as_str()) {
@@ -259,6 +353,14 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
         recherche(frame, droite, appli, r);
         return;
     }
+    if let Some(liste) = &appli.fils {
+        fils(frame, droite, appli, liste);
+        return;
+    }
+    if let Some(liste) = &appli.mentions {
+        mentions(frame, droite, appli, liste);
+        return;
+    }
     match (&appli.canal_ouvert, &appli.fil_ouvert) {
         (Some(canal), Some(fil)) => {
             let [gauche, droite] =
@@ -273,6 +375,62 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
 
 /// La recherche dans tout l'historique : le champ, puis les messages trouvés,
 /// les plus récents d'abord, avec leur canal.
+/// Le nom d'un canal, d'après la liste des salons.
+fn nom_du_canal(appli: &Appli, room_id: &str) -> String {
+    appli
+        .salons
+        .channels
+        .iter()
+        .find(|c| c.id == room_id)
+        .map(|c| c.name.clone())
+        .unwrap_or_else(|| "Canal inconnu".to_owned())
+}
+
+/// La vue « Fils » (#930) : les fils où l'on participe, non lus d'abord.
+fn fils(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeFils) {
+    if liste.fils.is_empty() {
+        let etat = if !liste.recue || liste.en_cours {
+            "Recherche des fils où vous participez…"
+        } else {
+            "Aucun fil : vous n’avez répondu dans aucun fil, et aucun de vos messages n’en a."
+        };
+        frame.render_widget(
+            Paragraph::new(Line::from(etat.dim())).wrap(Wrap { trim: false }).block(cadre("Fils")),
+            zone,
+        );
+        return;
+    }
+    let largeur = usize::from(zone.width.saturating_sub(6)).max(10);
+    let maintenant = Local::now();
+    let elements: Vec<ListItem> = liste
+        .fils
+        .iter()
+        .map(|f| {
+            let n = f.root.thread.as_ref().map_or(0, |t| t.count);
+            let reponses = format!("{n} réponse{}", if n > 1 { "s" } else { "" });
+            let marque = if f.unread { Span::raw("● ").bold() } else { Span::raw("  ") };
+            let canal = Span::raw(nom_du_canal(appli, &f.room_id));
+            let extrait: String =
+                f.root.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(largeur).collect();
+            ListItem::new(vec![
+                Line::from(vec![
+                    marque,
+                    if f.unread { canal.bold() } else { canal },
+                    Span::raw(format!("  {}  {reponses}", messages::heure(f.root.ts, maintenant))).dim(),
+                ]),
+                Line::from(vec![Span::raw(format!("  {} : ", f.root.sender_name)).dim(), Span::raw(extrait)]),
+            ])
+        })
+        .collect();
+    let titre = if liste.en_cours { "Fils (recherche en cours…)" } else { "Fils" };
+    let liste_w = List::new(elements)
+        .block(cadre(titre))
+        .highlight_symbol("› ")
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+    let mut choix = ListState::default().with_selected(Some(liste.choisi));
+    frame.render_stateful_widget(liste_w, zone, &mut choix);
+}
+
 fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
     let [champ, liste] = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(zone);
     let saisie = Line::from(vec![Span::raw(r.texte.clone()), Span::raw("▏")]);
@@ -298,19 +456,19 @@ fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
         return;
     }
 
-    let largeur = usize::from(liste.width.saturating_sub(6)).max(10);
+    let titre = format!("{} résultat{}", r.resultats.len(), if r.resultats.len() > 1 { "s" } else { "" });
+    liste_de_messages(frame, liste, appli, &r.resultats, r.choisi, &titre);
+}
+
+/// Des messages d'un peu partout (résultats, mentions) : l'heure, l'auteur, le
+/// canal, et le début du texte.
+fn liste_de_messages(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &[Resultat], choisi: usize, titre: &str) {
+    let largeur = usize::from(zone.width.saturating_sub(6)).max(10);
     let maintenant = Local::now();
-    let elements: Vec<ListItem> = r
-        .resultats
+    let elements: Vec<ListItem> = liste
         .iter()
         .map(|m| {
-            let canal = appli
-                .salons
-                .channels
-                .iter()
-                .find(|c| c.id == m.room_id)
-                .map(|c| c.name.clone())
-                .unwrap_or_else(|| "Canal inconnu".to_owned());
+            let canal = nom_du_canal(appli, &m.room_id);
             let lieu = if m.thread_root.is_some() { format!("{canal} · fil") } else { canal };
             let extrait: String =
                 m.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(largeur).collect();
@@ -325,13 +483,33 @@ fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
             ])
         })
         .collect();
-    let titre = format!("{} résultat{}", r.resultats.len(), if r.resultats.len() > 1 { "s" } else { "" });
     let liste_w = List::new(elements)
-        .block(cadre(&titre))
+        .block(cadre(titre))
         .highlight_symbol("› ")
         .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
-    let mut choix = ListState::default().with_selected(Some(r.choisi));
-    frame.render_stateful_widget(liste_w, liste, &mut choix);
+    let mut choix = ListState::default().with_selected(Some(choisi));
+    frame.render_stateful_widget(liste_w, zone, &mut choix);
+}
+
+/// La vue « Mentions » (#931) : les messages qui vous mentionnent, les plus
+/// récents d'abord.
+fn mentions(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeMentions) {
+    let etat = if liste.erreur {
+        Some("Les mentions n’ont pas pu être lues.")
+    } else if !liste.recue {
+        Some("Lecture des mentions…")
+    } else if liste.mentions.is_empty() {
+        Some("Aucune mention. Les messages qui vous mentionnent s’afficheront ici.")
+    } else {
+        None
+    };
+    match etat {
+        Some(etat) => frame.render_widget(
+            Paragraph::new(Line::from(etat.dim())).wrap(Wrap { trim: false }).block(cadre("Mentions")),
+            zone,
+        ),
+        None => liste_de_messages(frame, zone, appli, &liste.mentions, liste.choisi, "Mentions"),
+    }
 }
 
 /// Aucun canal ouvert : qui est connecté, et le canal choisi.

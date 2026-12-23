@@ -1,10 +1,23 @@
 const PALETTE = ["#7A4FD6", "#1F7A5C", "#B4501F", "#2B5CD6", "#A3326B", "#3D6B8C", "#6B5B1F", "#0E7490"];
 
-/** Couleur stable dérivée d'un identifiant. */
-export function colorFor(id: string): string {
+/** Rang stable dérivé d'un identifiant, dans la palette des avatars. */
+function paletteIndex(id: string): number {
   let hash = 0;
   for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) | 0;
-  return PALETTE[Math.abs(hash) % PALETTE.length];
+  return Math.abs(hash) % PALETTE.length;
+}
+
+/** Couleur stable dérivée d'un identifiant. */
+export function colorFor(id: string): string {
+  return PALETTE[paletteIndex(id)];
+}
+
+/**
+ * Couleur du nom d'un auteur (#1008) : la variable CSS de la même teinte que son avatar,
+ * ajustée par thème pour 4,5:1 au moins sur les fonds des messages (styles.css).
+ */
+export function nameColor(id: string): string {
+  return `var(--name-${paletteIndex(id)})`;
 }
 
 const SMALL_WORDS = new Set(["de", "du", "des", "la", "le", "les", "l", "d", "et", "à", "au", "aux", "en", "pour"]);
@@ -177,6 +190,15 @@ export function formatCoordinates(latitude: number, longitude: number): string {
   const degrees = (value: number, positive: string, negative: string) =>
     `${Math.abs(value).toLocaleString("fr-FR", { maximumFractionDigits: 5 })}° ${value < 0 ? negative : positive}`;
   return `${degrees(latitude, "N", "S")}, ${degrees(longitude, "E", "O")}`;
+}
+
+/**
+ * Précision d’une position partagée (#881), en mètres : « à 30 m près », l’espace insécable
+ * avant l’unité. Rien si l’envoyeur ne l’a pas donnée.
+ */
+export function formatUncertainty(meters: number | null): string | null {
+  if (!meters || meters < 0) return null;
+  return `à ${Math.max(1, Math.round(meters)).toLocaleString("fr-FR")}\u00a0m près`;
 }
 
 /** Adresse de la position sur OpenStreetMap (#782), ouverte seulement au clic. */

@@ -1,0 +1,124 @@
+/* Contraste élevé de Windows (#955) : les couleurs forcées remplacent les nôtres, effacent
+   les fonds et les ombres (box-shadow). Tout repère qui ne tenait qu’à un fond ou une
+   ombre doit passer par une couleur du système : Highlight pour ce qui est choisi ou
+   ouvert, CanvasText pour un trait. Ces couleurs-là sont gardées, et suivent le thème
+   de contraste choisi par la personne (RGAA 3.3, 10.7).
+   Dernière feuille de la cascade : elle l’emporte à spécificité égale. Le focus
+   (:focus-visible, un contour) n’est jamais recouvert : les contours d’ici l’évitent. */
+@media (forced-colors: active) {
+  /* Canal ouvert : le filet à gauche et le nom, à la couleur du choix. */
+  .srow.active {
+    color: Highlight;
+  }
+  .srow.active::before {
+    width: 4px;
+    background: Highlight;
+  }
+  /* Équipe ouverte : l’anneau était une ombre. */
+  .rail-team[aria-pressed="true"]:not(:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  /* Pastilles : les mentions pleines, les autres non-lus cerclés. Le rouge et le gris
+     ne se distinguent plus : la forme le dit à leur place. */
+  .badge {
+    forced-color-adjust: none;
+    background: CanvasText;
+    color: Canvas;
+  }
+  .badge.neutral,
+  .srow:hover .badge.neutral,
+  .srow.active .badge.neutral {
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  .rail-badge {
+    border-color: Canvas;
+  }
+  /* Points de non-lu : un fond, qui disparaissait. */
+  .srow-dot,
+  .rail-dot {
+    background: CanvasText;
+  }
+
+  /* Avatar et image d’équipe chargés : les initiales, dessous, ne doivent pas reparaître
+     par-dessus l’image (le système pose un fond sous chaque texte). L’image garde ses couleurs. */
+  :is(.avatar, .rail-team, .room-image):has(> .avatar-img.ready) {
+    forced-color-adjust: none;
+    color: transparent;
+  }
+
+  /* Conversation : traits des repères (jour, « Nouveaux messages »). */
+  .day::before,
+  .day::after {
+    background: GrayText;
+  }
+  .new-line::before {
+    background: CanvasText;
+  }
+  /* Message qui vous mentionne, message en cours de modification : un filet à gauche. */
+  .msg.highlight,
+  .msg.editing {
+    border-inline-start: 4px solid Highlight;
+    padding-inline-start: 16px;
+  }
+  /* Mentions dans le texte : la pastille garde sa forme ; la vôtre et @room, pleines. */
+  .md .pill {
+    border: 1px solid;
+  }
+  .md .pill.me,
+  .md .pill.everyone {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  /* Texte masqué : la couleur transparente était remplacée, le texte se lisait avant le
+     clic. Un pavé de la couleur du texte, comme hors contraste élevé. */
+  .spoiler:not(.shown) .spoiler-text {
+    forced-color-adjust: none;
+    background: CanvasText;
+    color: transparent;
+  }
+
+  /* Option active d’une liste (mentions, commandes, emojis, « Aller à… ») : le focus
+     reste dans le champ, l’option n’a jamais le contour du focus. */
+  .mention-option[aria-selected="true"],
+  .switch-item[aria-selected="true"],
+  .emoji-cell[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  /* Boutons enfoncés et choix cochés : leur fond ou leur ombre disparaissaient. */
+  .segmented button[aria-pressed="true"]:not(:focus-visible),
+  .acts .quick-reaction[aria-pressed="true"]:not(:focus-visible),
+  .emoji-tone[aria-pressed="true"]:not(:focus-visible),
+  .emoji-toggle[aria-expanded="true"]:not(:focus-visible),
+  button.head-members.on:not(:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .acts .icon-btn.on {
+    color: Highlight;
+  }
+  .choice.on,
+  .theme-option.on,
+  .reaction.mine,
+  .filter-chip.on,
+  .poll-answer.on,
+  .card.fresh {
+    border-color: Highlight;
+  }
+  .reaction.mine:not(:focus-visible),
+  .filter-chip.on:not(:focus-visible) {
+    outline: 1px solid Highlight;
+  }
+  .welcome-tour-dots span {
+    background: GrayText;
+  }
+  .welcome-tour-dots span.on {
+    background: Highlight;
+  }
+}

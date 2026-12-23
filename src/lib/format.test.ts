@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   doNotDisturbEnd,
   formatCoordinates,
+  formatUncertainty,
   formatFullDate,
   formatTime,
   hasVisibleText,
@@ -100,6 +101,21 @@ describe("position partagée (#782)", () => {
   it("coordonnées à la française, hémisphères compris", () => {
     expect(formatCoordinates(48.8584, 2.2945)).toBe("48,8584° N, 2,2945° E");
     expect(formatCoordinates(-33.856812345, -70.5)).toBe("33,85681° S, 70,5° O");
+  });
+
+  it("précision en mètres, avec une espace insécable avant l'unité (#881)", () => {
+    expect(formatUncertainty(30)).toBe("à 30\u00a0m près");
+    expect(formatUncertainty(29.6)).toBe("à 30\u00a0m près");
+    // Le séparateur des milliers du français : une espace fine insécable.
+    expect(formatUncertainty(1500)).toBe("à 1\u202f500\u00a0m près");
+    expect(formatUncertainty(0.2)).toBe("à 1\u00a0m près");
+    // Ni accolade ni lettre en trop, comme le « {N} » d'avant.
+    expect(formatUncertainty(30)).not.toMatch(/[{}N]/);
+  });
+
+  it("pas de précision quand l'envoyeur n'en donne pas", () => {
+    expect(formatUncertainty(null)).toBeNull();
+    expect(formatUncertainty(0)).toBeNull();
   });
 
   it("un lien vers OpenStreetMap, sur le point partagé", () => {

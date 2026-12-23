@@ -76,19 +76,26 @@ jobs:
           if [ "$avant" = "$apres" ]; then
             echo "Le numéro de version ne change pas ($apres) : rien à signaler."
             echo "version=non" >> "$GITHUB_OUTPUT"
+          elif git rev-parse --verify --quiet "refs/tags/v$apres" > /dev/null; then
+            # La PR qui remet main au numéro d'une version déjà publiée (publier.yml, puis
+            # preparer-version.sh --rattraper) : le tag existe, elle ne publie rien.
+            echo "La version $apres a déjà son tag : cette PR ne publie rien, rien à signaler."
+            echo "version=non" >> "$GITHUB_OUTPUT"
           else
             echo "PR de version : $avant -> $apres"
             echo "version=oui" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Chemins sensibles changés depuis le dernier tag
+      # La dernière version : le plus grand tag par numéro. Un tag posé par publier.yml est
+      # hors de main, et `git describe` ne le verrait pas.
+      - name: Chemins sensibles changés depuis la dernière version
         if: steps.version.outputs.version == 'oui'
         run: |
           if [ ! -x outils/chemins-sensibles.sh ]; then
             echo "Le script n'est pas encore dans main : rien à signaler."
             exit 0
           fi
-          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$BASE")
+          tag=$(outils/chemins-sensibles.sh --dernier-tag)
           {
             echo "<!-- chemins-sensibles -->"
             echo "### Chemins sensibles"

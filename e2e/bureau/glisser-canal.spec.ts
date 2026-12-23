@@ -15,6 +15,9 @@ test("un canal glissé sur une section y est rangé ; une section qui ne le pren
   depart,
   browserName,
 }) => {
+  // Le runner du Mac de l'utilisateur (checks.yml, « navigateurs-mac ») : son compte n'a pas de
+  // session graphique, et WebKit n'y finit pas le geste. « glisser-mac » le joue chez GitHub.
+  test.skip(!!process.env.ALPAGA_SANS_SESSION, "pas de session graphique sur ce runner : joué par « Glisser-déposer sur macOS »");
   await ouvrirDemo(page, depart);
   await immobile(page);
   await expect(section(page, "Canaux").getByRole("button", { name: /^café(,|$)/ })).toBeVisible();

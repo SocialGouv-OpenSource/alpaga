@@ -21,6 +21,8 @@
 #   précédent (#367), et à la demande, branches comprises (« Run workflow »). « Navigateurs sur
 #   macOS » tourne dans la file de fusion, si l'entrée touche l'interface (#725), et à la demande. L'après-midi, GitHub manque de Mac
 #   arm64 : tous deux tournent donc sur un Mac Intel, un autre réservoir (#367, #417).
+# - Les jobs Mac (« Code du Mac », « Navigateurs sur macOS ») vont sur le Mac de l'utilisateur
+#   quand il est libre (« choix-mac », outils/mac-local.sh), sinon chez GitHub.
 # - « Code du Mac (clippy) » (#647) : le code propre au Mac. Pas sur les PR (les 5 places Mac) :
 #   dans la file de fusion, si l'entrée touche le moteur, sur main et à la demande. Il compte
 #   dans la synthèse « npm run verifier » : une erreur arrête la fusion dans la file.
@@ -188,6 +190,62 @@ jobs:
       - name: clippy pour l'iPhone, avertissements refusés
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --all-targets --locked -- -D warnings
 
+  # Le Mac de l'utilisateur ou ceux de GitHub, pour les jobs Mac (outils/mac-local.sh). Son Mac
+  # écrit toutes les 2 min dans la variable MAC_LOCAL l'heure et ses machines libres ; s'il l'a
+  # fait il y a moins de 5 min et qu'une machine est libre, les jobs Mac y vont, sinon chez
+  # GitHub (Mac Intel, #367). Seulement là où la garde du Mac les laisse passer : file de fusion,
+  # et main (poussée, nuit, à la demande). Jamais une PR : son code ne tourne pas sur ce Mac.
+  # Aucun secret : la variable se lit dans le contexte `vars`.
+  choix-mac:
+    name: Mac de l'utilisateur ou de GitHub
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    outputs:
+      machine: ${{ steps.choix.outputs.machine }}
+    steps:
+      - name: Choisir
+        id: choix
+        env:
+          MAC_LOCAL: ${{ vars.MAC_LOCAL }}
+          EVENEMENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          machine='"macos-26-intel"'
+          case "$EVENEMENT:$REF" in
+            merge_group:refs/heads/gh-readonly-queue/main/* | push:refs/heads/main | schedule:refs/heads/main | workflow_dispatch:refs/heads/main) admis=oui ;;
+            *) admis=non ;;
+          esac
+          # MAC_LOCAL : « <heure> <machines libres> <raison> » (outils/mac-local.sh).
+          read -r heure libres raison <<< "${MAC_LOCAL:-0 0}"
+          [[ "$heure" =~ ^[0-9]+$ ]] || heure=0
+          [[ "$libres" =~ ^[0-9]+$ ]] || libres=0
+          age=$(( $(date +%s) - heure ))
+          # La raison du choix, dans le résumé du lancement ; un avertissement si le Mac de
+          # l'utilisateur devait servir mais ne le peut pas (sinon rien ne le signale).
+          niveau=notice
+          if [ "$admis" != oui ]; then
+            pourquoi="$EVENEMENT sur $REF n'est pas admis sur le Mac de l'utilisateur"
+          elif [ -z "$MAC_LOCAL" ]; then
+            niveau=warning; pourquoi="pas de signal MAC_LOCAL (outils/mac-local.sh n'est pas installé)"
+          elif [ "$age" -lt 0 ] || [ "$age" -ge 300 ]; then
+            niveau=warning; pourquoi="signal du Mac périmé (il y a ${age} s) : le Mac dort ou son agent ne tourne pas"
+          elif [ "$libres" -lt 1 ]; then
+            case "$raison" in
+              occupé|pause) ;;
+              *) niveau=warning ;;
+            esac
+            pourquoi="aucune machine libre sur le Mac de l'utilisateur (${raison:-raison non donnée})"
+          else
+            machine='["self-hosted","alpaga-mac"]'
+            pourquoi="${libres} machine(s) libre(s), signal il y a ${age} s"
+          fi
+          if [ "$machine" = '"macos-26-intel"' ]; then lieu="Mac de GitHub"; else lieu="Mac de l'utilisateur"; fi
+          echo "::$niveau title=Choix du Mac::$lieu : $pourquoi"
+          echo "**Choix du Mac : $lieu.** $pourquoi (MAC_LOCAL « ${MAC_LOCAL:-absent} »)." >> "$GITHUB_STEP_SUMMARY"
+          echo "machine=$machine" >> "$GITHUB_OUTPUT"
+
   # Le code réservé au Mac (`cfg(target_os = "macos")` : le menu, les réglages du bureau Mac) ne
   # se compile ni sous Linux, ni sous Windows, ni pour l'iPhone : clippy le vérifie ici, sur un
   # runner macOS (#647). Pas sur les PR, pour ne pas prendre les 5 places Mac de l'organisation
@@ -197,14 +255,15 @@ jobs:
   # « Code de l'iPhone »), pour la même raison (#367).
   mac:
     name: Code du Mac (clippy)
-    needs: changements
+    needs: [changements, choix-mac]
     if: >-
       ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
       (github.event_name == 'merge_group' && needs.changements.outputs.moteur != 'false')) }}
     concurrency:
       group: ${{ github.workflow }}-mac-${{ github.event_name == 'push' && github.ref || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
-    runs-on: macos-26-intel
+    # Le Mac de l'utilisateur s'il est libre, sinon celui de GitHub (« choix-mac »).
+    runs-on: ${{ fromJSON(needs.choix-mac.outputs.machine || '"macos-26-intel"') }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 45
@@ -221,11 +280,18 @@ jobs:
           toolchain: stable
           components: clippy
 
-      # Seul un lancement sur main enregistre le cache ; les autres le relisent.
+      # Seul un lancement sur main enregistre le cache ; les autres le relisent. Sur le Mac de
+      # l'utilisateur, pas de cache de GitHub : un dossier de compilation qui reste d'un job à
+      # l'autre, hors du dossier de travail, que la garde vide après chaque job.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Dossier de compilation du Mac de l'utilisateur
+        if: runner.environment == 'self-hosted'
+        run: echo "CARGO_TARGET_DIR=/Users/$(id -un)/cibles/clippy-mac" >> "$GITHUB_ENV"
 
       # Sans la CLI de Tauri, l'app se compile en mode développement : ni npm ni le build de
       # Vite ne sont nécessaires.
@@ -527,7 +593,7 @@ jobs:
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
   verifier:
     name: npm run verifier
-    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, tui]
+    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, glisser-mac, tui]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -542,10 +608,11 @@ jobs:
           MAC: ${{ needs.mac.result }}
           WINDOWS: ${{ needs.windows.result }}
           NAVIGATEURS_MAC: ${{ needs.navigateurs-mac.result }}
+          GLISSER_MAC: ${{ needs.glisser-mac.result }}
           TUI: ${{ needs.tui.result }}
         run: |
-          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; TUI : $TUI"
-          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$TUI"; do
+          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; glisser-déposer sur macOS : $GLISSER_MAC ; TUI : $TUI"
+          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$GLISSER_MAC" "$TUI"; do
             case "$resultat" in
               success | skipped) ;;
               *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;
@@ -561,14 +628,15 @@ jobs:
   # Plus sur main : l'arbre y est celui que la file vient de valider. À la demande aussi.
   navigateurs-mac:
     name: Navigateurs sur macOS
-    needs: changements
+    needs: [changements, choix-mac]
     if: >-
       ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && needs.changements.outputs.interface != 'false')) }}
     concurrency:
       group: ${{ github.workflow }}-navigateurs-${{ github.run_id }}
       cancel-in-progress: false
-    runs-on: macos-26-intel
+    # Le Mac de l'utilisateur s'il est libre, sinon celui de GitHub (« choix-mac »).
+    runs-on: ${{ fromJSON(needs.choix-mac.outputs.machine || '"macos-26-intel"') }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 30
@@ -591,5 +659,60 @@ jobs:
       # WebKit seulement, le moteur de l'app Mac et de l'iPhone. Chromium sur macOS ne
       # correspond à aucune app (Windows : WebView2, Android : la WebView d'Android) et Linux
       # l'essaie déjà : la moitié des 10 minutes de ce job, le plus long de la file.
+      # Sur le Mac de l'utilisateur, le compte du runner n'a jamais ouvert de session graphique :
+      # WebKit n'y finit pas un glisser-déposer. Cet essai y est sauté, et joué par « glisser-mac ».
       - name: npm run test:navigateurs (WebKit)
+        env:
+          ALPAGA_SANS_SESSION: ${{ runner.environment == 'self-hosted' && '1' || '' }}
         run: npm run test:navigateurs -- --project=bureau-webkit --project=iphone-webkit
+
+  # Le glisser-déposer sous macOS, que « navigateurs-mac » saute sur le Mac de l'utilisateur :
+  # toujours sur un Mac de GitHub, à chaque arrivée sur main. La file, elle, l'a déjà joué sous
+  # WebKit Linux, et n'attend donc pas un Mac de GitHub. Il compte dans « npm run verifier ».
+  glisser-mac:
+    name: Glisser-déposer sur macOS
+    needs: changements
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && needs.changements.outputs.interface != 'false')) }}
+    runs-on: macos-26-intel
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install webkit
+      - run: npm run build
+      - run: npx playwright test e2e/bureau/glisser-canal.spec.ts --project=bureau-webkit
+
+  # Un échec sur main ne se voit plus dans la file, et version.yml ne le regarde pas : un ticket
+  # le dit, comme pour l'audit (audit.yml).
+  glisser-ticket:
+    name: Ticket du glisser-déposer
+    needs: glisser-mac
+    if: ${{ !cancelled() && needs.glisser-mac.result == 'failure' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write # ouvrir ou compléter le ticket
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPOT: ${{ github.repository }}
+      LANCEMENT: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Ouvrir ou compléter le ticket
+        run: |
+          titre="P1 — Glisser-déposer cassé sur macOS (main)"
+          existant=$(gh issue list -R "$DEPOT" --state open --search "\"$titre\" in:title" --json number,title \
+            --jq ".[] | select(.title == \"$titre\") | .number" | head -1)
+          if [ -n "$existant" ]; then
+            gh issue comment "$existant" -R "$DEPOT" --body "Encore en échec sur $GITHUB_SHA : $LANCEMENT"
+          else
+            gh issue create -R "$DEPOT" --title "$titre" --label QUALITE --body "Le job « Glisser-déposer sur macOS » échoue sur main ($GITHUB_SHA) : $LANCEMENT
+
+          La file ne joue cet essai que sous WebKit Linux quand le Mac de l'utilisateur sert le job (checks.yml, « glisser-mac »). À corriger avant la prochaine version. Ticket ouvert par checks.yml."
+          fi

@@ -22,6 +22,7 @@ import {
   loadEmoji,
   reactionShortcut,
   rememberEmoji,
+  toned,
   type Emoji,
 } from "../lib/emoji";
 import { commandOptions, commandQuery, commandText, type Command } from "../lib/commands";
@@ -54,6 +55,7 @@ import {
   IconAt,
   IconCheck,
   IconClip,
+  IconMic,
   IconPoll,
   IconClose,
   IconCode,
@@ -72,6 +74,7 @@ import { MentionMirror } from "./MentionMirror";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
 import { ComposerPreview } from "./LinkPreviews";
 import { ComposerFiles } from "./Uploads";
+import { canRecordVoice, VoiceRecorder } from "./VoiceRecorder";
 import { isolated } from "./ui";
 import { IS_MAC } from "./Navigation";
 
@@ -202,6 +205,8 @@ export function Composer({
   const mentioning = !!token;
   /** Sélecteur d’emoji ouvert. */
   const [picking, setPicking] = useState(false);
+  /** Message vocal en cours d’enregistrement (#964). */
+  const [recording, setRecording] = useState(false);
   /** Téléphone (#369) : la rangée de mise en forme, sous la barre, qu'ouvre « Aa ». */
   const [formatting, setFormatting] = useState(formatOpen);
   const formatId = `${id}-format`;
@@ -348,7 +353,7 @@ export function Composer({
     const found = emojiCodeBefore(el.value, caret, list) ?? (typed && correctedCodeBefore(el.value, caret, typed, list));
     if (!found) return false;
     rememberEmoji(found.emoji.unicode);
-    retype(el, found.start, caret, found.emoji.unicode);
+    retype(el, found.start, caret, toned(found.emoji));
     return true;
   };
 
@@ -505,7 +510,9 @@ export function Composer({
     // Le focus pendant le geste : iOS garde ainsi le clavier ouvert.
     el.focus({ preventScroll: true });
     rememberEmoji(emoji.unicode);
-    retype(el, emojiToken.start, cursor + code, emoji.unicode + space, emojiToken.start + emoji.unicode.length + 1);
+    // Dans la teinte choisie au sélecteur (#792).
+    const glyph = toned(emoji);
+    retype(el, emojiToken.start, cursor + code, glyph + space, emojiToken.start + glyph.length + 1);
   };
 
   /** La commande choisie remplace le premier mot, suivie d’une espace pour la suite. */
@@ -756,6 +763,16 @@ export function Composer({
           </Suspense>
         )}
         {canAttach && <ComposerFiles draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
+        {recording && roomId && (
+          <VoiceRecorder
+            roomId={roomId}
+            threadRoot={threadRoot}
+            onDone={() => {
+              setRecording(false);
+              ref.current?.focus();
+            }}
+          />
+        )}
         {!editing && <ComposerPreview draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
         {replying && !editing && (
           <div className="composer-context" id={`${id}-context`}>
@@ -906,8 +923,21 @@ export function Composer({
                   <IconClip />
                 </button>
               )}
-              {/* Sondage (#637) : dans le canal, au bureau ; ni dans un fil ni au téléphone pour l’instant. */}
-              {canAttach && !threadRoot && !IS_MOBILE && (
+              {/* Message vocal (#964) : au bureau, quand la fenêtre sait enregistrer. */}
+              {canAttach && canRecordVoice() && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Enregistrer un message vocal"
+                  title="Enregistrer un message vocal"
+                  disabled={recording}
+                  onClick={() => setRecording(true)}
+                >
+                  <IconMic />
+                </button>
+              )}
+              {/* Sondage (#637), au téléphone aussi (#701) : dans le canal, pas dans un fil. */}
+              {canAttach && !threadRoot && (
                 <button
                   type="button"
                   className="icon-btn"

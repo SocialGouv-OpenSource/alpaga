@@ -4,7 +4,20 @@
 // Chargé à la première ouverture seulement, comme sa liste d’emoji.
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { COMMON_EMOJI, GROUPS, loadEmoji, recentEmoji, rememberEmoji, searchEmoji, type Emoji } from "../lib/emoji";
+import {
+  COMMON_EMOJI,
+  emojiTone,
+  GROUPS,
+  loadEmoji,
+  recentEmoji,
+  rememberEmoji,
+  searchEmoji,
+  setEmojiTone,
+  TONE_HANDS,
+  TONES,
+  toned,
+  type Emoji,
+} from "../lib/emoji";
 import { plural } from "../lib/format";
 import { IS_MOBILE } from "../mobile/platform";
 import { IconSearch } from "./icons";
@@ -38,6 +51,11 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [recents] = useState(recentEmoji);
+  // Couleur de peau (#792) : retenue sur l’appareil, choisie dans une rangée de six mains.
+  const [tone, setTone] = useState(emojiTone);
+  const [tonesOpen, setTonesOpen] = useState(false);
+  const toneToggle = useRef<HTMLButtonElement>(null);
+  const tonesRow = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -115,8 +133,30 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
 
   const pick = (e: Emoji, byKeyboard: boolean) => {
     rememberEmoji(e.unicode);
-    onPick(e.unicode, byKeyboard);
+    onPick(toned(e, tone), byKeyboard);
   };
+
+  // La rangée s’ouvre : le focus va sur la teinte en cours.
+  useEffect(() => {
+    if (tonesOpen) tonesRow.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+  }, [tonesOpen]);
+
+  const chooseTone = (next: number) => {
+    setTone(next);
+    setEmojiTone(next);
+    setTonesOpen(false);
+    toneToggle.current?.focus();
+  };
+
+  /** Échap dans la rangée des teintes : elle se referme, le sélecteur reste ouvert. */
+  const onTonesKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    setTonesOpen(false);
+    toneToggle.current?.focus();
+  };
+  const toneName = (e: Emoji) => (tone > 0 && e.skins ? `${e.label}, ${TONES[tone].toLowerCase()}` : e.label);
 
   /** Échap, où que soit le focus dans le sélecteur, au téléphone aussi (#320). */
   const onEscape = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -202,7 +242,36 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onKeyDown}
         />
+        <button
+          ref={toneToggle}
+          type="button"
+          className="emoji-tone-toggle"
+          aria-label={`Couleur de peau\u00a0: ${TONES[tone].toLowerCase()}`}
+          title="Couleur de peau"
+          aria-expanded={tonesOpen}
+          aria-controls={`${id}-tones`}
+          onClick={() => setTonesOpen((open) => !open)}
+        >
+          <span aria-hidden="true">{TONE_HANDS[tone]}</span>
+        </button>
       </div>
+      {tonesOpen && (
+        <div ref={tonesRow} id={`${id}-tones`} className="emoji-tones" role="group" aria-label="Couleur de peau" onKeyDown={onTonesKey}>
+          {TONES.map((name, i) => (
+            <button
+              key={name}
+              type="button"
+              className="emoji-tone"
+              aria-label={name}
+              title={name}
+              aria-pressed={i === tone}
+              onClick={() => chooseTone(i)}
+            >
+              <span aria-hidden="true">{TONE_HANDS[i]}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="emoji-groups">
         {nav.map((g) => (
           <button
@@ -244,7 +313,7 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
                         id={optionId(i)}
                         role="option"
                         aria-selected={i === index}
-                        aria-label={e.label}
+                        aria-label={toneName(e)}
                         data-index={i}
                         className="emoji-cell"
                         onMouseEnter={() => {
@@ -254,7 +323,7 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
                         onMouseDown={(ev) => ev.preventDefault()}
                         onClick={() => pick(e, false)}
                       >
-                        {e.unicode}
+                        {toned(e, tone)}
                       </div>
                     );
                   })}
@@ -267,9 +336,9 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
       <div className="emoji-preview" aria-hidden="true">
         {current && (
           <>
-            <span className="emoji-preview-glyph">{current.unicode}</span>
+            <span className="emoji-preview-glyph">{toned(current, tone)}</span>
             <span className="emoji-preview-text">
-              <span className="emoji-preview-name">{capitalize(current.label)}</span>
+              <span className="emoji-preview-name">{capitalize(toneName(current))}</span>
               {current.codes[0] && <span className="emoji-preview-code">:{current.codes[0]}:</span>}
             </span>
           </>

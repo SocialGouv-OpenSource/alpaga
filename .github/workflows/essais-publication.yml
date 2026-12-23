@@ -1,0 +1,57 @@
+# Essais des scripts qui contrôlent une version avant sa publication (job « publication » de
+# build.yml), sur les PR qui les changent. Ils ne servent sinon qu'au moment de publier : une
+# erreur y arrêterait la version. Deux temps : des cas fabriqués, bons et mauvais, puis la
+# dernière version publiée, avec la clé publique de celle d'avant.
+# Mêmes règles que checks.yml : aucun droit par défaut, aucun secret, actions épinglées par SHA.
+name: Essais de la publication
+
+on:
+  pull_request:
+    paths:
+      - outils/verifier-signatures*
+      - outils/assembler-latest-json*
+      - outils/verifier-latest-json.sh
+      - .github/workflows/essais-publication.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: essais-publication-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  essais:
+    name: Essais de la publication
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt, et ses versions publiées
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPOT: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+
+      - name: Installer minisign
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+
+      - name: Signatures, cas fabriqués
+        run: outils/verifier-signatures.essai.sh
+
+      - name: latest.json, cas fabriqués
+        run: outils/assembler-latest-json.essai.sh
+
+      - name: Signatures et latest.json, dernière version publiée
+        run: |
+          { read -r derniere; read -r precedente; } < <(gh release list -R "$DEPOT" --exclude-drafts --exclude-pre-releases --limit 2 --json tagName -q '.[].tagName')
+          echo "$derniere, avec la clé publique de $precedente"
+          gh release download "$derniere" -R "$DEPOT" -D version \
+            -p '*.app.tar.gz*' -p '*-setup.exe*' -p '*.msi*' -p '*.AppImage*' -p latest.json
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/$DEPOT/contents/src-tauri/tauri.conf.json?ref=$precedente" > precedente.json
+          outils/verifier-signatures.sh version precedente.json
+          outils/verifier-latest-json.sh "$derniere" "https://github.com/$DEPOT/releases/download/$derniere" version

@@ -119,12 +119,14 @@ pub(crate) mod antivirus;
 #[cfg(test)]
 mod channel_events_tests;
 pub(crate) mod compose;
+mod dates;
 pub(crate) mod drafts;
 #[cfg(test)]
 mod drafts_tests;
 pub(crate) mod edits;
 #[cfg(test)]
 mod files_tests;
+pub(crate) mod history;
 mod host;
 mod http;
 mod ignored;

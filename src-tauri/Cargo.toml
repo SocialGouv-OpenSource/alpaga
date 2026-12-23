@@ -1,6 +1,6 @@
 [package]
 name = "alpaga"
-version = "0.4.15"
+version = "0.4.18"
 description = "Alpaga, client de bureau pour Tchap"
 license = "MIT"
 edition = "2024"
@@ -18,7 +18,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+# linux-ksni : l'icône de la zone de notification parle StatusNotifierItem
+# par D-Bus, qui transmet le clic gauche ; libappindicator ouvre le menu à
+# tout clic.
+tauri = { version = "2", features = ["tray-icon", "linux-ksni"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -43,6 +46,9 @@ tauri-plugin-notification = "2"
 # garde cette option hors de l'app livrée (`cargo tree -e features,no-dev`).
 [dev-dependencies]
 matrix-sdk = { version = "0.20.1", features = ["testing"] }
+# Essais de la mise à jour (#912) : l'app factice de Tauri, sans fenêtre. Une
+# option de Tauri, sans paquet nouveau, et hors de l'app livrée comme ci-dessus.
+tauri = { version = "2", features = ["test"] }
 
 # Compilations de développement et d'essai, sur le bureau et le téléphone : sans
 # informations de débogage (#348). Avec elles, sur Mac et iPhone, rustc garde les
