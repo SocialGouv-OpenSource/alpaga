@@ -25,6 +25,7 @@ use super::{
 /// Une intégration de test : un bloc-notes, sans micro ni réseau.
 const NOTES: Integration = {
     let mut integration = Integration::new("notes", "alpaga-notes");
+    integration.own_code = true;
     integration.folder = Some("notes");
     integration.messages = &["note"];
     integration.title = "Notes";
@@ -62,6 +63,7 @@ fn notes() -> Arc<dyn Behaviour> {
 /// Une intégration qui s'ouvre seule, sans contexte, et peut demander tout l'écran.
 const TABLEAU: Integration = {
     let mut integration = Integration::new("tableau", "alpaga-tableau");
+    integration.own_code = true;
     integration.title = "Tableau";
     integration.setting.title = "Tableau";
     integration.icon = Icon::Grid;
@@ -78,6 +80,7 @@ const TABLEAU: Integration = {
 /// Un onglet qui ne s'épingle pas : une seconde intégration de test.
 const MEMO: Integration = {
     let mut integration = Integration::new("memo", "alpaga-memo");
+    integration.own_code = true;
     integration.title = "Mémo";
     integration.setting.title = "Mémo";
     integration.empty.phrase = "Aucun mémo.";
@@ -131,12 +134,21 @@ fn une_declaration_vide_n_a_droit_a_rien() {
     assert!(!empty.page.wasm && !empty.page.inline_styles && !empty.page.local_data);
     assert!(!empty.allows(Permission::Microphone) && !empty.allows(Permission::Camera));
     // Ce qu'elle doit encore : un titre et un état vide. Sans eux, pas d'onglet.
-    assert_eq!(empty.faults(), ["titre absent", "état vide sans phrase", "case des réglages sans titre"]);
+    assert_eq!(
+        empty.faults(),
+        [
+            "code d'un autre éditeur, sans droit au micro",
+            "titre absent",
+            "état vide sans phrase",
+            "case des réglages sans titre"
+        ]
+    );
     assert!(Rules::new(&EMPTY, Vec::new(), None, Vec::new()).is_err());
 
     // Une fois son dû donné, elle n'a toujours droit à rien.
     const OWED: Integration = {
         let mut integration = Integration::new("vide", "alpaga-vide");
+        integration.own_code = true;
         integration.title = "Vide";
         integration.setting.title = "Vide";
         integration.empty.phrase = "Rien.";
@@ -187,6 +199,29 @@ fn ce_qu_une_declaration_doit() {
         ["action de l'état vide sans identifiant ou sans libellé"]
     );
     assert_eq!(MAX_CLOSING, std::time::Duration::from_secs(2));
+}
+
+/// Le code d'un autre éditeur n'ouvre pas d'onglet sans droit au micro : sur Mac, il lui
+/// resterait un détour pour faire poser la question du système. La caméra n'y change rien.
+#[test]
+fn le_code_d_un_tiers_sans_droit_au_micro_n_ouvre_rien() {
+    assert!(!Integration::new("vide", "alpaga-vide").own_code);
+    for (own_code, permissions, opens) in [
+        (true, &[] as &[Permission], true),
+        (true, &[Permission::Microphone], true),
+        (false, &[Permission::Microphone], true),
+        (false, &[], false),
+        (false, &[Permission::Camera], false),
+    ] {
+        let mut integration = MEMO;
+        integration.own_code = own_code;
+        integration.permissions = permissions;
+        let expected: &[&str] = if opens { &[] } else { &["code d'un autre éditeur, sans droit au micro"] };
+        assert_eq!(integration.faults(), expected, "{own_code} {permissions:?}");
+        let integration: &'static Integration = Box::leak(Box::new(integration));
+        let rules = Rules::new(integration, Vec::new(), None, Vec::new());
+        assert_eq!(rules.is_ok(), opens, "{own_code} {permissions:?}");
+    }
 }
 
 /// Deux intégrations n'ont jamais la même clé, le même schéma ni le même profil.

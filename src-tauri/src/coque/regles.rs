@@ -302,6 +302,7 @@ mod tests {
         assert!(!features.contains('*'));
         let mut bare = FICHE;
         bare.permissions = &[];
+        bare.own_code = true;
         let bare: &'static Integration = Box::leak(Box::new(bare));
         let features = Rules::new(bare, Vec::new(), None, Vec::new()).unwrap().features();
         assert!(features.starts_with("microphone=(), camera=(), ") && !features.contains("self"));
@@ -319,6 +320,7 @@ mod tests {
         ] {
             let mut integration = FICHE;
             integration.permissions = permissions;
+            integration.own_code = true;
             let integration: &'static Integration = Box::leak(Box::new(integration));
             let script = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap().capture_script();
             assert_eq!(script.is_some(), end.is_some(), "{permissions:?}");
