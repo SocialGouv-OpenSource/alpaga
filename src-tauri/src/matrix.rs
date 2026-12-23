@@ -538,6 +538,7 @@ impl MatrixService {
             .homeserver_url(homeserver)
             // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
             .http_client(http::client()?)
+            .media_fetcher(Arc::new(http::MediaDownloads))
             .sqlite_store(dir, Some(passphrase))
             .with_encryption_settings(EncryptionSettings {
                 auto_enable_cross_signing: false,
