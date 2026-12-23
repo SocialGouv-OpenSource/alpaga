@@ -13,6 +13,15 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.22 — 23 décembre 2026
+
+Cette version améliore aussi la stabilité et la sécurité : installez-la dès que possible.
+
+- **Canaux.** Quitter un canal ne vous fait plus quitter son ancienne version.
+- **Messages.** Alpaga limite la mise en forme qu’il lit dans un message reçu : un message démesuré ne le ralentit plus. L’aperçu d’un message cité s’affiche sans les marques « ** » et « _ ».
+- **Vérification par emojis.** La demande parvient aussi à un appareil ajouté juste avant, et Alpaga vous dit quand aucun de vos appareils ne peut la recevoir. « Annuler » l’arrête vraiment, y compris sur votre autre appareil.
+- **Recherche.** Sous Windows, les mots que Windows avait pu garder de vos recherches sont effacés au premier lancement. Vous restez connecté, et vos réglages ne changent pas.
+
 ## 0.4.21 — 23 décembre 2026
 
 - **Partager vers Alpaga.** Sur Android, envoyez une photo, un fichier ou un lien depuis une autre app : choisissez Alpaga, puis le canal. Rien ne part avant que vous n’appuyiez sur « Envoyer ».
