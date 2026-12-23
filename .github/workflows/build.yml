@@ -73,7 +73,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          # Pas sur un tag, ici et plus bas : un tag n'est relu par personne d'autre, et son
+          # package-lock.json (numéro de version) ne retrouve jamais le cache de main.
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -237,7 +239,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
@@ -303,7 +305,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -481,7 +483,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -622,7 +624,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -770,7 +772,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')

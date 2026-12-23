@@ -46,7 +46,7 @@ jobs:
   # Linux x86-64 sous Ubuntu 22.04, comme l'AppImage (glibc). Mac Apple Silicon : sur le Mac de
   # l'utilisateur, compilé sur place ; sinon en croisé depuis un Mac Intel de GitHub, un autre
   # réservoir que les Mac arm64, qui manquent : compter une heure (0.4.12, 0.4.19). Sans cache de
-  # Rust : celui du dépôt est plein, et aucun n'y tenait pour la TUI (#1101).
+  # Rust : rien n'en écrit pour elle, et la place manque au dépôt (10 Go en tout).
   tui:
     name: TUI (${{ matrix.nom }})
     needs: choix-mac
