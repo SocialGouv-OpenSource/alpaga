@@ -91,6 +91,12 @@ impl Message {
             && self.kind != "redacted"
     }
 
+    /// Un message qui s'enregistre ou se rappelle (#944) : parti, lisible, pas supprimé.
+    pub fn gardable(&self) -> bool {
+        let lisible = self.est_un_message() && !matches!(self.kind.as_str(), "redacted" | "utd");
+        lisible && self.event_id.is_some() && self.send_state.is_none()
+    }
+
     /// Un message dont la pièce jointe s'enregistre (#937).
     pub fn enregistrable(&self) -> bool {
         self.attachment.is_some() && self.event_id.is_some() && self.send_state.is_none()

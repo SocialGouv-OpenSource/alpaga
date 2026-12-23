@@ -25,6 +25,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
     let [titre, corps, aide] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
     let mut entete = vec![Span::raw("Alpaga · Tchap dans le terminal").bold()];
+    entete.extend(crate::gardes::entete(appli));
     if appli.silence {
         entete.push(Span::raw("   Ne pas déranger (z)").yellow());
     }
@@ -67,6 +68,13 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
             aide_message = aide_du_message(appli);
             match appli.zone {
                 _ if appli.fils.is_some() => "Entrée : ouvrir le fil   ↑ ↓ : choisir   Échap : fermer les fils",
+                _ if appli.gardes.is_some() => {
+                    if cfg!(target_os = "macos") {
+                        "Entrée : ouvrir   fn+⌫ : retirer   ↑ ↓ : choisir   Échap : fermer"
+                    } else {
+                        "Entrée : ouvrir   Suppr : retirer   ↑ ↓ : choisir   Échap : fermer"
+                    }
+                }
                 _ if appli.mentions.is_some() => {
                     "Entrée : ouvrir le message   ↑ ↓ : choisir   Échap : fermer les mentions"
                 }
@@ -118,18 +126,15 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         let lignes = vec![Line::from(invitation.nom.clone().bold()), Line::from("On vous invite dans ce canal.")];
         let consigne = groupes(&["o : rejoindre", "r : refuser", "Échap : plus tard"]).bold();
         fenetre(frame, "Invitation", lignes, Line::from(consigne));
+    } else if let Some(rappel) = &appli.rappel {
+        crate::gardes::fenetre_rappel(frame, rappel);
     } else if let Some(alertes) = &appli.alertes {
         crate::alertes::dessiner(frame, appli, alertes);
     } else if let Some(parcours) = &appli.parcours {
         fenetre_parcours(frame, parcours, appli.on_rejoint());
     } else if let Some(suppression) = &appli.suppression {
-        let extrait = suppression.corps.split_whitespace().collect::<Vec<_>>().join(" ");
-        let extrait = if extrait.chars().count() > 200 {
-            format!("{}…", extrait.chars().take(200).collect::<String>())
-        } else {
-            extrait
-        };
-        let lignes = vec![Line::from("Il disparaît pour tout le monde."), Line::from(""), Line::from(extrait.italic())];
+        let corps = extrait(&suppression.corps, 200).italic();
+        let lignes = vec![Line::from("Il disparaît pour tout le monde."), Line::from(""), Line::from(corps)];
         let consigne = groupes(&["o : supprimer", "Une autre touche : annuler"]).bold();
         fenetre(frame, "Supprimer ce message ?", lignes, Line::from(consigne));
     } else if appli.saisir_cle && matches!(appli.session, Session::Ready { .. }) {
@@ -202,7 +207,7 @@ fn repliees(ligne: &Line, largeur: u16) -> u16 {
 }
 
 /// Les touches de la liste des canaux : toutes ne tiennent pas sur la ligne d'aide.
-const TOUCHES_DE_LA_LISTE: [(&str, &str); 18] = [
+const TOUCHES_DE_LA_LISTE: [(&str, &str); 19] = [
     ("↑ ↓", "choisir un canal"),
     ("Entrée", "l’ouvrir"),
     ("Tab", "équipe suivante"),
@@ -212,6 +217,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 18] = [
     ("n", "nouveau message direct"),
     ("m", "vos mentions"),
     ("f", "vos fils"),
+    ("g", "vos rappels et messages enregistrés"),
     ("u", "marquer le canal comme non lu, ou comme lu"),
     ("+", "mettre le canal dans les favoris, ou l’en retirer"),
     ("-", "mettre le canal en basse priorité, ou l’en retirer"),
@@ -400,7 +406,7 @@ fn fenetre_verification(frame: &mut Frame, etape: &Verification) {
     fenetre(frame, "Vérification de cette session", lignes, consigne);
 }
 
-fn cadre(titre: &str) -> Block<'_> {
+pub(crate) fn cadre(titre: &str) -> Block<'_> {
     Block::default().borders(Borders::ALL).title(format!(" {titre} "))
 }
 
@@ -487,6 +493,10 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
         fils(frame, droite, appli, liste);
         return;
     }
+    if let Some(gardes) = &appli.gardes {
+        crate::gardes::dessiner(frame, droite, appli, gardes);
+        return;
+    }
     if let Some(liste) = &appli.mentions {
         mentions(frame, droite, appli, liste);
         return;
@@ -506,7 +516,7 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
 /// La recherche dans tout l'historique : le champ, puis les messages trouvés,
 /// les plus récents d'abord, avec leur canal.
 /// Le nom d'un canal, d'après la liste des salons.
-fn nom_du_canal(appli: &Appli, room_id: &str) -> String {
+pub(crate) fn nom_du_canal(appli: &Appli, room_id: &str) -> String {
     appli
         .salons
         .channels
@@ -748,6 +758,15 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     }
 }
 
+/// Le début d'un texte, sur une seule ligne.
+pub(crate) fn extrait(texte: &str, longueur: usize) -> String {
+    let texte = texte.split_whitespace().collect::<Vec<_>>().join(" ");
+    if texte.chars().count() <= longueur {
+        return texte;
+    }
+    format!("{}…", texte.chars().take(longueur.saturating_sub(1)).collect::<String>())
+}
+
 /// Les touches du message choisi : modifier et supprimer si c'est le sien
 /// (#932), les réactions rapides (#929), son fil.
 fn aide_du_message(appli: &Appli) -> String {
@@ -757,7 +776,7 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.push("Entrée : son fil");
     }
     if message.enregistrable() {
-        touches.push("s : enregistrer");
+        touches.push("s : télécharger");
     }
     if message.modifiable() {
         touches.push("e : modifier");
@@ -766,7 +785,10 @@ fn aide_du_message(appli: &Appli) -> String {
         // Le clavier d'un Mac portable n'a pas de touche Suppr.
         touches.push(if cfg!(target_os = "macos") { "fn+⌫ : supprimer" } else { "Suppr : supprimer" });
     }
-    touches.extend(["1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅ : réagir", "Échap : ne plus choisir"]);
+    if message.gardable() {
+        touches.extend(["g : enregistrer", "r : rappel"]);
+    }
+    touches.push("1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅");
     touches.join("   ")
 }
 

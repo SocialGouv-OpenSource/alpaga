@@ -20,6 +20,7 @@ use crate::{
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
     fichiers,
+    gardes::{self, Garde, Gardes, Rappel},
     hote::Evenement,
     messages::{Message, Timeline},
     serveurs::SERVEURS,
@@ -203,6 +204,12 @@ pub enum Action {
     },
     /// Refuse l'invitation à un canal (#936).
     Refuser(String),
+    /// Lit les messages enregistrés et les rappels (#944).
+    LireLesGardes,
+    Garder(Garde),
+    NePlusGarder(String),
+    Rappeler(Garde),
+    OublierLeRappel(String),
     /// Lit les mots-clés du compte (#933).
     LireLesMots,
     AjouterUnMot(String),
@@ -569,6 +576,12 @@ pub struct Appli {
     /// « Rejoindre ce canal ? », sur une invitation (#936).
     pub invitation: Option<Invitation>,
     attendu: Option<Attendu>,
+    /// Les rappels et les messages enregistrés, ouverts par « g » (#944).
+    pub gardes: Option<Gardes>,
+    /// « Me le rappeler », sur un message choisi (#944).
+    pub rappel: Option<Rappel>,
+    /// Les rappels échus, à ouvrir par Ctrl+R (#944).
+    pub echus: Vec<Garde>,
     /// La fenêtre « Notifications », ouverte par « a » (#933).
     pub alertes: Option<Alertes>,
     /// « Ne pas déranger » (#949) : une mention ne sonne pas.
@@ -578,7 +591,7 @@ pub struct Appli {
     /// L'heure de la mention la plus récente déjà vue : au départ, celle du
     /// lancement. Les mentions d'avant se lisent dans la liste, sans sonner.
     derniere_mention: u64,
-    sonner: bool,
+    pub(crate) sonner: bool,
     /// Toutes les touches de la liste sont affichées, par « ? ».
     pub aide: bool,
     /// Un refus du moteur, à la place de la ligne d'aide jusqu'à la touche suivante.
@@ -642,6 +655,9 @@ impl Appli {
             invitation: None,
             attendu: None,
             alertes: None,
+            gardes: None,
+            rappel: None,
+            echus: Vec::new(),
             silence: false,
             au_premier_plan: false,
             derniere_mention: u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default(),
@@ -763,6 +779,10 @@ impl Appli {
             self.position = serde_json::from_str(json).ok();
             return None;
         }
+        if matches!(nom, gardes::ENREGISTRES | gardes::RAPPELS | gardes::ECHU) {
+            self.gardes_recus(nom, json);
+            return None;
+        }
         if nom == MOTS {
             self.mots_recus(json);
             return None;
@@ -808,6 +828,9 @@ impl Appli {
                         self.invitation = None;
                         self.attendu = None;
                         self.alertes = None;
+                        self.gardes = None;
+                        self.rappel = None;
+                        self.echus.clear();
                         self.aide = false;
                         self.avis = None;
                         self.tenu = None;
@@ -978,6 +1001,13 @@ impl Appli {
             self.aller = Some(Aller::default());
             return None;
         }
+        // Ctrl+R, de partout : le message d'un rappel échu (#944).
+        if ouverte && ctrl && cle.code == KeyCode::Char('r') && !self.echus.is_empty() {
+            return self.ouvrir_le_rappel();
+        }
+        if ouverte && self.rappel.is_some() {
+            return self.touche_rappel(cle);
+        }
         if ouverte && self.aller.is_some() {
             return self.touche_aller(cle, ctrl);
         }
@@ -1026,6 +1056,7 @@ impl Appli {
             Session::Ready { .. } if self.direct.is_some() => self.touche_direct(cle, ctrl),
             Session::Ready { .. } if self.parcours.is_some() => self.touche_parcours(cle, ctrl),
             Session::Ready { .. } if self.alertes.is_some() => self.touche_alertes(cle, ctrl),
+            Session::Ready { .. } if self.gardes.is_some() => self.touche_gardes(cle),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
@@ -1039,6 +1070,10 @@ impl Appli {
                 }
                 KeyCode::Char('p') => self.parcourir(),
                 KeyCode::Char('a') => self.ouvrir_les_alertes(),
+                KeyCode::Char('g') => {
+                    self.gardes = Some(Gardes::default());
+                    Some(Action::LireLesGardes)
+                }
                 KeyCode::Char('z') => {
                     self.silence = !self.silence;
                     let info = if self.silence {
@@ -1223,6 +1258,19 @@ impl Appli {
         canaux.into_iter().map(|(_, c)| c).collect()
     }
 
+    /// Referme tout ce qui est ouvert par-dessus la liste et les canaux.
+    pub(crate) fn fermer_les_fenetres(&mut self) {
+        self.aller = None;
+        self.recherche = None;
+        self.fils = None;
+        self.mentions = None;
+        self.direct = None;
+        self.parcours = None;
+        self.alertes = None;
+        self.gardes = None;
+        self.jointe = None;
+    }
+
     /// « Aller à » : le nom se tape, ↑ ↓ choisissent, Entrée ouvre.
     fn touche_aller(&mut self, cle: KeyEvent, ctrl: bool) -> Option<Action> {
         let nombre = self.destinations().len();
@@ -1255,13 +1303,7 @@ impl Appli {
             KeyCode::Enter => {
                 let choisi = aller.choisi;
                 let room_id = self.destinations().get(choisi)?.id.clone();
-                self.aller = None;
-                self.recherche = None;
-                self.fils = None;
-                self.mentions = None;
-                self.direct = None;
-                self.parcours = None;
-                self.alertes = None;
+                self.fermer_les_fenetres();
                 self.ouvrir_resultat(Resultat { room_id, ..Default::default() })
             }
             _ => None,
@@ -1416,7 +1458,7 @@ impl Appli {
 
     /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil. La liste
     /// passe à une équipe qui montre ce canal.
-    fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
+    pub(crate) fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
         if !self.canaux().iter().any(|c| c.id == resultat.room_id)
             && let Some(canal) = self.salons.channels.iter().find(|c| c.id == resultat.room_id)
         {
@@ -1476,6 +1518,7 @@ impl Appli {
             && self.direct.is_none()
             && self.invitation.is_none()
             && self.alertes.is_none()
+            && self.gardes.is_none()
             && self.verification.is_none();
         if libre { self.ouvrir_resultat(Resultat { room_id, ..Default::default() }) } else { None }
     }
@@ -1699,6 +1742,12 @@ impl Appli {
                 self.info = Some("Téléchargement…".into());
                 Some(Action::Enregistrer(event_id))
             }
+            // Garder un message, ou se le faire rappeler (#944).
+            KeyCode::Char('g') if !ctrl && self.en_main().is_some_and(Message::gardable) => self.garder_le_message(),
+            KeyCode::Char('r') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
+                self.proposer_un_rappel();
+                None
+            }
             // « e » reprend son message dans la saisie, pour le modifier (#932).
             KeyCode::Char('e') if !ctrl && self.en_main().is_some_and(Message::modifiable) => {
                 let message = self.en_main()?;
@@ -1890,7 +1939,7 @@ impl Appli {
             recherche.texte.push_str(texte.trim());
             return None;
         }
-        if self.suppression.is_some() || self.position.is_some() {
+        if self.suppression.is_some() || self.position.is_some() || self.rappel.is_some() {
             return None;
         }
         if let Some(jointe) = self.jointe.as_mut() {
@@ -1977,6 +2026,33 @@ fn rendre_les_mots(retour: &UnboundedSender<Evenement>, mots: anyhow::Result<Vec
         Err(e) => {
             tracing::warn!("mots-clés : {e:#}");
             prevenir(retour, &Refus { avis: format!("Mots-clés : {e}"), ..Default::default() });
+        }
+    }
+}
+
+/// Une nouvelle à dire en bas de l'écran.
+fn informer(retour: &UnboundedSender<Evenement>, texte: &str) {
+    let _ = retour.send(Evenement { nom: INFO.to_owned(), json: texte.to_owned() });
+}
+
+/// Une liste de rappels ou de messages enregistrés, après une lecture ou un
+/// changement (#944). Rend faux, et le dit, si le moteur a refusé.
+fn rendre_les_gardes(
+    retour: &UnboundedSender<Evenement>,
+    nom: &str,
+    liste: anyhow::Result<Vec<impl Serialize>>,
+    refus: &str,
+) -> bool {
+    match liste {
+        Ok(liste) => {
+            let json = serde_json::to_string(&liste).unwrap_or_default();
+            let _ = retour.send(Evenement { nom: nom.to_owned(), json });
+            true
+        }
+        Err(e) => {
+            tracing::warn!("{refus} : {e:#}");
+            prevenir(retour, &Refus { avis: format!("{refus} : {e}"), ..Default::default() });
+            false
         }
     }
 }
@@ -2168,6 +2244,52 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                         );
                     }
                 }
+            });
+        }
+        Action::LireLesGardes => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let rappels = service.clone().reminders_list().await;
+                rendre_les_gardes(&retour, gardes::RAPPELS, rappels, "Rappels non lus");
+                let enregistres = service.saved_list().await;
+                if enregistres.is_err() {
+                    // Une liste illisible : la vue le dit.
+                    let _ = retour.send(Evenement { nom: gardes::ENREGISTRES.to_owned(), json: "null".to_owned() });
+                }
+                rendre_les_gardes(&retour, gardes::ENREGISTRES, enregistres, "Messages enregistrés non lus");
+            });
+        }
+        Action::Garder(garde) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                // `SavedMessage` du moteur.
+                let fait = async { service.saved_add(serde_json::from_value(serde_json::to_value(garde)?)?).await };
+                if rendre_les_gardes(&retour, gardes::ENREGISTRES, fait.await, "Message non enregistré") {
+                    informer(&retour, "Message enregistré : « g » depuis la liste le retrouve.");
+                }
+            });
+        }
+        Action::Rappeler(garde) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let quand = crate::messages::heure(garde.at, chrono::Local::now());
+                // `Reminder` du moteur.
+                let fait = async { service.reminder_add(serde_json::from_value(serde_json::to_value(garde)?)?).await };
+                if rendre_les_gardes(&retour, gardes::RAPPELS, fait.await, "Rappel non enregistré") {
+                    informer(&retour, &format!("Rappel : {quand}. Il sonne dans cette TUI, ouverte."));
+                }
+            });
+        }
+        Action::NePlusGarder(cle) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                rendre_les_gardes(&retour, gardes::ENREGISTRES, service.saved_remove(cle).await, "Message non retiré")
+            });
+        }
+        Action::OublierLeRappel(cle) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                rendre_les_gardes(&retour, gardes::RAPPELS, service.reminder_remove(cle).await, "Rappel non retiré")
             });
         }
         Action::LireLesMots => {
