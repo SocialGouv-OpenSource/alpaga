@@ -10,7 +10,7 @@ use serde_json::json;
 use tauri::AppHandle;
 
 use super::{
-    Behaviour, CHAT, EmptyState, Followup, OpenError, Pending, Phase, Shell, Status, commandes,
+    Behaviour, CHAT, EmptyState, Followup, MAX_WAITING, OpenError, Pending, Phase, Shell, Status, commandes,
     declaration::{Action, Closing, Empty, Icon, Integration, MAX_CLOSING, Network, Permission, SHELL_GENRE},
     epingles::Pins,
     registre::Registered,
@@ -683,6 +683,35 @@ fn l_ecoute_ne_tient_que_devant() {
     shell.finish("oreille");
     let _ = shell.stop_listening(true);
     assert!(shell.listening().is_none());
+}
+
+/// Une page qui se recharge ne perd rien de ce que le moteur lui dit : c'est gardé,
+/// puis rendu dans l'ordre, une fois. Une page refaite ne reçoit rien d'une autre.
+#[test]
+fn ce_qui_est_dit_a_une_page_qui_se_recharge_attend_son_retour() {
+    let shell = Shell::new();
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert_eq!(shell.hold("notes", "un".into()), Some("un".into()));
+    shell.reload("notes");
+    // Une seconde coupure n'efface pas ce qui attend déjà.
+    assert_eq!(shell.hold("notes", "deux".into()), None);
+    shell.reload("notes");
+    assert_eq!(shell.hold("notes", "trois".into()), None);
+    assert_eq!(shell.reloaded("notes"), ["deux", "trois"]);
+    assert!(shell.reloaded("notes").is_empty());
+    assert_eq!(shell.hold("notes", "quatre".into()), Some("quatre".into()));
+    // Bornée : une page qui ne revient pas ne fait pas grossir la liste sans fin.
+    shell.reload("notes");
+    for _ in 0..100 {
+        shell.hold("notes", "encore".into());
+    }
+    assert_eq!(shell.reloaded("notes").len(), MAX_WAITING);
+    // Fermée pendant le rechargement, puis rouverte : page neuve, rien n'attend.
+    shell.reload("notes");
+    shell.hold("notes", "perdu".into());
+    shell.finish("notes");
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert!(shell.reloaded("notes").is_empty());
 }
 
 /// Le menu de l'app : aller à l'onglet n, le chat en premier ; suivant et
