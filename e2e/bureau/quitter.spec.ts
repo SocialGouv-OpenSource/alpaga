@@ -67,6 +67,37 @@ test("« Annuler » et Échap gardent le canal (#941)", async ({ page, depart })
   await expect(page.getByRole("heading", { level: 1, name: /café/ })).toBeVisible();
 });
 
+test("l'avertissement du seul administrateur arrive sans déplacer les boutons ; « Annuler » n'attend pas la vérification (#1115)", async ({
+  page,
+  depart,
+}) => {
+  await page.clock.install();
+  await ouvrirDemo(page, depart);
+  await ouvrirCanal(page, "café");
+  // L'horloge de la page arrêtée : la vérification du rôle reste en cours tant qu'on ne l'avance pas.
+  await page.clock.pauseAt(Date.now() + 60_000);
+  let fenetre = await demanderAQuitter(page);
+  const annuler = fenetre.getByRole("button", { name: "Annuler" });
+  const quitter = fenetre.getByRole("button", { name: "Quitter le canal" });
+  await expect(quitter).toBeDisabled();
+  await expect(fenetre).not.toContainText(SEUL_ADMIN);
+  const avant = [await annuler.boundingBox(), await quitter.boundingBox()];
+
+  await page.clock.runFor(1_000);
+  await expect(fenetre).toContainText(SEUL_ADMIN);
+  await expect(quitter).toBeEnabled();
+  expect([await annuler.boundingBox(), await quitter.boundingBox()]).toEqual(avant);
+  await annuler.click();
+  await expect(fenetre).toBeHidden();
+
+  // Vérification encore en cours : « Annuler » répond déjà.
+  fenetre = await demanderAQuitter(page);
+  await expect(quitter).toBeDisabled();
+  await annuler.click();
+  await expect(fenetre).toBeHidden();
+  await expect(rangee(page, "café")).toBeVisible();
+});
+
 test("canal sur invitation : il faudra une nouvelle invitation ; simple membre, pas de conseil sur le rôle (#941)", async ({
   page,
   depart,
