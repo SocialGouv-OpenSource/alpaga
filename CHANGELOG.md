@@ -13,6 +13,10 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.25 — 23 décembre 2026
+
+- Une invitation refusée ne reste plus affichée après avoir fermé puis rouvert Alpaga. <!-- #1203 -->
+
 ## 0.4.24 — 23 décembre 2026
 
 - **Ouverture.** Si Alpaga se ferme plusieurs fois de suite à l’ouverture, il attend votre choix avant de charger vos conversations, et propose de se mettre à jour. Vos messages ne sont pas perdus.
