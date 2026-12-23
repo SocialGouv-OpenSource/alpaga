@@ -3,7 +3,7 @@
 // avait aucun essai. En démo, l'équipe ouverte a quatre canaux non lus et un message direct
 // non lu ; les fils ont leur propre compte, dans l'onglet « Fils ».
 import type { Page } from "@playwright/test";
-import { enAttente, expect, ouvrirDemo, test } from "../outils";
+import { expect, ouvrirDemo, test } from "../outils";
 
 const ecranCanaux = (page: Page) => page.getByRole("region", { name: "Canaux" });
 const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
@@ -63,10 +63,10 @@ test("« Tout marquer comme lu » : le nombre de canaux est dit, « Annuler » n
 });
 
 test("« Tout marquer comme lu » : le résultat est annoncé aux lecteurs d'écran (#985)", async ({ page, depart }) => {
-  // Aujourd'hui, le téléphone ne rend pas les annonces dites sans être montrées.
-  enAttente("#997");
   await ouvrirDemo(page, depart);
   await toutMarquer(page);
   await fenetre(page).getByRole("button", { name: "Marquer comme lus" }).tap();
   await expect(page.locator(".live-region")).toHaveText("4 canaux marqués comme lus.");
+  // Dit, pas montré : la liste le montre déjà.
+  await expect(page.locator(".toast")).toHaveCount(0);
 });
