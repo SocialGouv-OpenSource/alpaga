@@ -532,7 +532,7 @@ impl MatrixService {
         #[cfg(desktop)]
         let builder = builder
             .search_index_store(search::index_store(dir, passphrase))
-            .with_enable_automatic_back_pagination(cfg!(not(test)) && search::index_on_disk());
+            .with_enable_automatic_back_pagination(backfills(dir) && search::index_on_disk());
         builder
             .homeserver_url(homeserver)
             // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
@@ -4451,6 +4451,13 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
         _ => return None,
     };
     excerpt(text)
+}
+
+/// La remontée automatique de l'historique. Dans les essais, seulement si le
+/// dossier de la base le demande (`search_tests`).
+#[cfg(desktop)]
+fn backfills(dir: &Path) -> bool {
+    cfg!(not(test)) || dir.join("essai-remontee").exists()
 }
 
 /// Un texte sur une ligne, coupé après `EXCERPT_CHARS` caractères.
