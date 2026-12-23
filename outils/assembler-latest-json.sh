@@ -14,6 +14,15 @@ exe=Alpaga-Windows-x64-setup.exe
 msi=Alpaga-Windows-x64.msi
 img=Alpaga-Linux-x64.AppImage
 
+# Sans ce contrôle, une signature absente donnerait une signature vide, sans erreur : bash ne
+# s'arrête pas sur un échec dans les arguments d'une commande.
+for f in "$mac" "$exe" "$msi" "$img"; do
+  if [ ! -s "$dossier/$f.sig" ]; then
+    echo "::error::latest.json ne s'assemble pas : $f.sig est absent ou vide." >&2
+    exit 1
+  fi
+done
+
 jq -n \
   --arg version "${tag#v}" \
   --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
