@@ -15,11 +15,6 @@ use super::{html_body, strip_reply_fallback};
 /// Au-delà, le Markdown n'est pas lu : l'extrait n'en montre que le début.
 const UNMARKED_CHARS: usize = 2_000;
 
-/// Début du HTML lu, en octets et en balises (ouvrantes et fermantes) : un
-/// extrait de 200 caractères n'en demande pas plus.
-const MAX_HTML: usize = 8_000;
-const MAX_TAGS: usize = 400;
-
 /// Tient la place de « < » pendant la lecture du Markdown : « <nom> » passerait
 /// sinon pour une balise, et disparaîtrait. Unicode réserve ce caractère à
 /// l'usage interne des programmes : aucun message ne le porte.
@@ -43,23 +38,18 @@ pub(crate) fn unmarked(msgtype: &MessageType) -> String {
     };
     let text = text_of(&html);
     // Rien à montrer du HTML : le texte brut sert, sauf s'il dévoilait un
-    // passage masqué par son auteur, ou qui n'a pas été lu.
-    let hides = start_of(&html).len() < html.len() || html.to_ascii_lowercase().contains("data-mx-spoiler");
-    if text.trim().is_empty() && !hides { body } else { text }
+    // passage masqué par son auteur. Le HTML est cherché en entier : sa lecture
+    // a pu s'arrêter avant ce passage.
+    let hides = || html.to_ascii_lowercase().contains("data-mx-spoiler");
+    if text.trim().is_empty() && !hides() { body } else { text }
 }
 
-/// Le début du HTML, coupé avant une balise ou un caractère entier.
-fn start_of(html: &str) -> &str {
-    let html = &html[..html.floor_char_boundary(MAX_HTML)];
-    html.match_indices('<').nth(MAX_TAGS).map_or(html, |(end, _)| &html[..end])
-}
-
-/// Le texte du début d'un HTML reçu. Il vient d'un autre compte, et une
-/// notification part du message brut, que le SDK n'a pas filtré : la lecture
-/// est bornée, puis les éléments au-delà de la profondeur permise par Matrix
-/// sont retirés.
+/// Le texte d'un HTML reçu. Il vient d'un autre compte, et une notification
+/// part du message brut, que le SDK n'a pas filtré : la lecture est bornée par
+/// `src-tauri/ruma-html`, puis les éléments au-delà de la profondeur permise
+/// par Matrix sont retirés.
 fn text_of(html: &str) -> String {
-    let html = Html::parse(start_of(html));
+    let html = Html::parse(html);
     html.sanitize_with(&SanitizerConfig::compat());
     let mut text = String::new();
     push_text(html.children(), None, &mut text);
@@ -153,25 +143,15 @@ mod tests {
         assert_eq!(html("Bonjour", "<p></p>"), "Bonjour");
     }
 
-    /// Seul le début d'un HTML est lu, en octets comme en balises.
-    #[test]
-    fn html_lu_au_debut_seulement() {
-        assert_eq!(html("x", &format!("début{}fin", "<br>".repeat(MAX_TAGS - 1))), "début fin");
-        assert_eq!(html("x", &format!("début{}fin", "<br>".repeat(MAX_TAGS + 1))), "début");
-        // Coupé avant un caractère entier, jamais au milieu.
-        let long = html("x", &format!("a{}fin", "é".repeat(MAX_HTML)));
-        assert_eq!(long.len(), MAX_HTML - 1);
-        assert!(long.ends_with('é'));
-    }
-
     /// Un passage masqué par son auteur ne ressort pas par le texte brut quand
     /// le HTML n'a rien donné : pas lu jusque-là, ou retiré par le filtre.
     #[test]
     fn texte_masque_jamais_devoile() {
         let spoiler = "<span data-mx-spoiler>1234</span>";
-        assert_eq!(html("1234", &format!("{}{spoiler}", "<br>".repeat(MAX_TAGS + 1))), "");
-        assert_eq!(html("1234", &format!("{}{spoiler}", " ".repeat(MAX_HTML))), "");
+        let long = "<br>".repeat(30_000);
+        assert_eq!(html("1234", &format!("{long}{spoiler}")), "");
+        assert_eq!(html("1234", &format!("Le code : {long}{spoiler}")), "Le code :");
         assert_eq!(html("1234", &format!("{}{}", "<b>".repeat(150), spoiler.to_uppercase())), "");
-        assert_eq!(html("1234", &format!("Le code : {}{spoiler}", "<br>".repeat(MAX_TAGS))), "Le code :");
+        assert_eq!(html("1234", &format!("{}{spoiler}", "<br>".repeat(500))), "Texte masqué");
     }
 }
