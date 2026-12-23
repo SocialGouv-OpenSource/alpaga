@@ -6,6 +6,7 @@
 //! additionne. Sur le banc d'essai de `session_tests` : faux serveur Matrix,
 //! faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use std::time::{Duration, Instant};
 
 use matrix_sdk::{
@@ -157,7 +158,7 @@ fn unread_counts(rooms: &Value, id: &str) -> Option<(Value, Value)> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn banniere_seulement_si_la_regle_le_prevoit() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_rooms(&server).await;
     let text = |body: &str| json!({ "msgtype": "m.text", "body": body });
 
@@ -176,7 +177,7 @@ async fn banniere_seulement_si_la_regle_le_prevoit() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn non_lus_mentions_et_pastille() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_rooms(&server).await;
     let expected = [
         // Messages à lire dont une mention, d'après les comptes du serveur.
@@ -233,7 +234,7 @@ async fn de_la_synchronisation_a_la_banniere() {
 
     use crate::notifications::TestBanner;
 
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (bench, desk) = Bench::with_alerts();
     let bench = open_with_rooms(&server, bench).await;
     let client = bench.service.client().await.unwrap();

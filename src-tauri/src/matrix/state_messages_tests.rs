@@ -3,16 +3,14 @@
 //! U+2069), sans ses propres caractères de contrôle du sens d'écriture. Sur le
 //! banc d'essai de `session_tests` : faux serveur Matrix, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use std::time::{Duration, Instant};
 
 use matrix_sdk::{
     config::SyncSettings,
-    test_utils::{
-        mocks::MatrixMockServer,
-        wiremock::{
-            Mock, ResponseTemplate,
-            matchers::{method, path},
-        },
+    test_utils::wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path},
     },
 };
 use serde_json::{Value, json};
@@ -68,7 +66,7 @@ fn state_texts(bench: &Bench) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nom_isole_dans_les_messages_d_etat() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");

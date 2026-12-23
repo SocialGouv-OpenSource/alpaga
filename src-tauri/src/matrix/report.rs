@@ -34,6 +34,7 @@ impl MatrixService {
 
 #[cfg(test)]
 mod tests {
+    use crate::matrix::session_tests::mock_server;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::{Value, json};
 
@@ -68,7 +69,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn un_message_se_signale_a_la_moderation_avec_ou_sans_motif() {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = open_session(&server).await;
         let me = user_id();
         let events = vec![
