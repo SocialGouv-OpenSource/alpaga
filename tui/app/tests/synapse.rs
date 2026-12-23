@@ -94,9 +94,9 @@ impl Tui {
         while !pret(&self.appli) {
             let reste = limite.saturating_duration_since(Instant::now());
             let Ok(evenement) = tokio::time::timeout(reste, self.recus.recv()).await else {
-                let (avis, zone) = (&self.appli.avis, self.appli.zone);
+                let (avis, zone, parcours) = (&self.appli.avis, self.appli.zone, &self.appli.parcours);
                 panic!(
-                    "{quoi} : attente trop longue ; avis {avis:?}, zone {zone:?}, canaux {:#?}",
+                    "{quoi} : attente trop longue ; avis {avis:?}, zone {zone:?}, parcours {parcours:?}, canaux {:#?}",
                     self.appli.salons.channels
                 );
             };
@@ -444,16 +444,13 @@ async fn reel_rejoindre_un_canal_de_l_equipe() {
     tui.appli.zone = Zone::Liste;
     tui.appli.equipe = Some(equipe.clone());
     tui.touche(KeyCode::Char('p'));
-    tui.attendre("canaux de l'équipe", |a| {
-        a.parcours.as_ref().is_some_and(|p| p.canaux.as_ref().is_some_and(|c| c.len() == 2))
-    })
-    .await;
-    tui.taper("privé");
-    tui.touche(KeyCode::Enter);
-    assert!(tui.appli.avis.as_deref().is_some_and(|a| a.contains("sur invitation")));
-    for _ in 0.."privé".chars().count() {
-        tui.touche(KeyCode::Backspace);
-    }
+    // Le serveur ne montre pas à alice le canal sur invitation : elle ne peut pas y entrer.
+    let montres = |a: &Appli| -> Vec<String> {
+        let canaux = a.parcours.as_ref().and_then(|p| p.canaux.as_ref());
+        canaux.into_iter().flatten().map(|c| c.id.clone()).collect()
+    };
+    tui.attendre("canaux de l'équipe", |a| !montres(a).is_empty()).await;
+    assert_eq!(montres(&tui.appli), [ouvert.as_str()]);
     tui.taper("ouvert");
     tui.touche(KeyCode::Enter);
     let est_ouvert = |a: &Appli| a.zone == Zone::Canal && a.canal_ouvert.as_ref().is_some_and(|v| v.room_id == ouvert);
