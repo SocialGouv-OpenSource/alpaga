@@ -56,6 +56,64 @@ test.describe("structure", () => {
     }
   });
 
+  // Un onglet change de largeur quand une alerte y arrive, quand il passe devant ou derrière, et
+  // quand on l'épingle. La rangée doit suivre, sinon elle coupe le dernier onglet, et sa croix.
+  test.describe("la rangée suit la largeur de ses onglets", () => {
+    test.beforeEach(({ page }) => page.setViewportSize({ width: 1600, height: 800 }));
+
+    /** La rangée finit juste après le dernier onglet, et le centre de ses boutons montrés est à eux. */
+    const juste = (page: Page) =>
+      expect
+        .poll(() =>
+          page.evaluate(() => {
+            const rangee = document.querySelector(".coque-rangee")!.getBoundingClientRect();
+            const onglet = [...document.querySelectorAll('[role="tab"]')].pop()!.getBoundingClientRect();
+            const boutons = [...[...document.querySelectorAll(".coque-outils-de")].pop()!.querySelectorAll("button")];
+            const caches = boutons.filter((bouton) => {
+              // L'épingle d'un onglet au repos ne se montre qu'au survol.
+              if (getComputedStyle(bouton).opacity === "0") return false;
+              const b = bouton.getBoundingClientRect();
+              const dessus = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+              return b.right > rangee.right || !dessus || !bouton.contains(dessus);
+            });
+            return { reste: Math.round(rangee.right - onglet.right), caches: caches.map((b) => b.getAttribute("aria-label")) };
+          }),
+        )
+        // Le reste : la place du contour de focus.
+        .toEqual({ reste: 4, caches: [] });
+
+    test("une alerte arrive", async ({ page }) => {
+      await ouvrir(page, "alerte");
+      await expect(page.locator(".coque-alerte")).toBeVisible();
+      await juste(page);
+    });
+
+    for (const scenario of ["tableau", "cinq"] as const) {
+      test(`le dernier onglet arrive derrière le chat, passe devant, puis repasse derrière (${scenario})`, async ({ page }) => {
+        await ouvrir(page, scenario);
+        const dernier = page.locator('[role="tab"]').last();
+        await expect(dernier).toHaveAttribute("aria-selected", "false");
+        await juste(page);
+        for (const devant of [true, false, true]) {
+          await (devant ? dernier : onglet(page, "Chat")).click();
+          await expect(dernier).toHaveAttribute("aria-selected", String(devant));
+          await juste(page);
+        }
+      });
+    }
+
+    test("l'épingle est posée, puis retirée, sur un onglet derrière", async ({ page }) => {
+      await ouvrir(page, "cinq");
+      const epingle = page.getByRole("button", { name: "Épingler l’onglet Liste des tâches", exact: true });
+      await onglet(page, "Liste des tâches").hover();
+      for (const posee of [true, false]) {
+        await epingle.click();
+        await expect(epingle).toHaveAttribute("aria-pressed", String(posee));
+        await juste(page);
+      }
+    });
+  });
+
   test("l'épingle d'un onglet au repos ne se montre qu'au survol et au focus, sans rien déplacer", async ({ page }) => {
     await ouvrir(page, "cinq");
     const tab = onglet(page, "Liste des tâches");
