@@ -44,6 +44,9 @@ impl Form {
     pub const HERE: Form = if cfg!(windows) { Form::Host } else { Form::Scheme };
 }
 
+/// Le genre de la sonde (`sonde.rs`), qui dit au journal ce qu'elle a vu.
+pub const PROBE_GENRE: &str = "sonde";
+
 /// Ce que la page peut demander au système. Rien d'autre n'existe encore.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permission {

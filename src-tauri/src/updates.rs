@@ -142,7 +142,12 @@ mod desktop {
     pub struct Pending(Mutex<Option<Update>>);
 
     pub fn mode() -> Mode {
-        mode_of(cfg!(debug_assertions), cfg!(target_os = "linux"), std::env::var_os("APPIMAGE").is_some())
+        // La version d'essai non plus ne se met pas à jour : elle deviendrait une version publiée.
+        mode_of(
+            cfg!(debug_assertions) || cfg!(feature = "essai-onglets"),
+            cfg!(target_os = "linux"),
+            std::env::var_os("APPIMAGE").is_some(),
+        )
     }
 
     /// Faux dans une compilation de développement, et sous Linux hors d'une

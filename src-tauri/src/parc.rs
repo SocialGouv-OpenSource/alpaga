@@ -78,6 +78,12 @@ pub const PARC: Integration = {
         parc.listens = true;
         parc.messages = &[REFRESH, PHRASE, AGAIN, LISTEN];
     }
+    // Version d'essai : le micro est déclaré, mais rien ne sait écouter. La politique de la
+    // page le laisse donc passer, et c'est le filtre des permissions qui doit le refuser.
+    if cfg!(all(feature = "essai-onglets", not(feature = "voix"))) {
+        parc.permissions = &[Permission::Microphone];
+        parc.listens = true;
+    }
     parc.empty = Empty {
         phrase: "Le mur des produits n’est pas ouvert.",
         actions: &[Action { id: OPEN_ACTION, label: "Ouvrir le PARC" }],
@@ -454,14 +460,18 @@ mod tests {
         assert_eq!(parc.faults(), Vec::<String>::new());
         // La voix, si elle est compilée, ouvre le micro et trois genres ; rien d'autre.
         let voice = cfg!(feature = "voix");
-        assert_eq!(parc.permissions, if voice { &[Permission::Microphone][..] } else { &[] });
-        assert_eq!((parc.messages.len(), parc.listens), if voice { (4, true) } else { (1, false) });
+        let listens = voice || cfg!(feature = "essai-onglets");
+        assert_eq!(parc.permissions, if listens { &[Permission::Microphone][..] } else { &[] });
+        assert_eq!(
+            (parc.messages.len(), parc.listens),
+            if voice { (4, true) } else { (1, cfg!(feature = "essai-onglets")) }
+        );
         assert_eq!((parc.network, parc.profile, parc.folder), (Network::None, None, None));
         assert!(!parc.page.wasm && !parc.page.inline_styles && !parc.page.local_data);
         assert!(parc.reserved && parc.opens_alone && parc.pinnable && parc.single && parc.fullscreen);
         let rules = rules();
         for asked in [Asked::Microphone, Asked::Camera, Asked::Other] {
-            assert_eq!(rules.permission(asked), voice && asked == Asked::Microphone, "{asked:?}");
+            assert_eq!(rules.permission(asked), listens && asked == Asked::Microphone, "{asked:?}");
         }
         let policy = rules.csp("abc");
         assert!(policy.contains("connect-src 'self';") && policy.contains("style-src 'self';"), "{policy}");

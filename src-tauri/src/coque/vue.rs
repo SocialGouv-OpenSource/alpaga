@@ -290,5 +290,12 @@ mod native {
 
 pub use native::{build, destroy, destroy_all, eval, focus, had_focus, mute, place, set_accessible};
 
+#[cfg(all(windows, feature = "essai-onglets"))]
+pub use native::seen;
+#[cfg(all(not(windows), feature = "essai-onglets"))]
+pub fn seen(_key: &str) -> (bool, bool) {
+    (true, true)
+}
+
 /// Une vue d'onglet peut-elle exister sur cette plateforme ?
 pub const AVAILABLE: bool = cfg!(any(target_os = "macos", windows));

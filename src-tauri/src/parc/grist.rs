@@ -157,7 +157,12 @@ pub struct Keychain;
 impl Keychain {
     fn entry() -> Result<keyring::Entry, ()> {
         // Un essai qui arriverait ici écrirait dans le vrai trousseau.
-        if cfg!(test) { Err(()) } else { keyring::Entry::new("fr.gouv.social.alpaga.parc", "grist").map_err(drop) }
+        let service = if cfg!(feature = "essai-onglets") {
+            "fr.gouv.social.alpaga.essai-onglets.parc"
+        } else {
+            "fr.gouv.social.alpaga.parc"
+        };
+        if cfg!(test) { Err(()) } else { keyring::Entry::new(service, "grist").map_err(drop) }
     }
 }
 

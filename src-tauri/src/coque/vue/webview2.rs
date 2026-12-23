@@ -321,6 +321,48 @@ pub fn mute(key: &str) {
     });
 }
 
+/// Version d'essai : la vue est-elle au-dessus du chat, en son centre et près de
+/// ses coins, et va-t-elle jusqu'au coin de la fenêtre ?
+#[cfg(feature = "essai-onglets")]
+pub fn seen(key: &str) -> (bool, bool) {
+    use windows::Win32::{
+        Foundation::{POINT, RECT},
+        Graphics::Gdi::ClientToScreen,
+        UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, IsChild, WindowFromPoint},
+    };
+    with(key, |view| {
+        let hwnd = view.hwnd();
+        let (mut own, mut client, mut corner) = (RECT::default(), RECT::default(), POINT::default());
+        // SAFETY : des lectures, sur le fil principal, dans des variables d'ici.
+        unsafe {
+            let root = GetAncestor(hwnd, GA_ROOT);
+            if GetWindowRect(hwnd, &mut own).is_err() || GetClientRect(root, &mut client).is_err() {
+                return (false, false);
+            }
+            (corner.x, corner.y) = (client.right, client.bottom);
+            let _ = ClientToScreen(root, &mut corner);
+            let (middle_x, middle_y) = ((own.left + own.right) / 2, (own.top + own.bottom) / 2);
+            let points = [
+                (middle_x, middle_y),
+                (own.left + 20, own.top + 20),
+                (own.right - 20, own.top + 20),
+                (own.left + 20, own.bottom - 20),
+                (own.right - 20, own.bottom - 20),
+            ];
+            let above = points.iter().all(|&(x, y)| {
+                let there = WindowFromPoint(POINT { x, y });
+                there == hwnd || IsChild(hwnd, there).as_bool()
+            });
+            let fits = (own.right - corner.x).abs() <= 2 && (own.bottom - corner.y).abs() <= 2;
+            if !above || !fits {
+                tracing::info!("auto | mesure | vue {own:?}, coin de la fenêtre {corner:?}");
+            }
+            (above, fits)
+        }
+    })
+    .unwrap_or_default()
+}
+
 pub fn destroy(key: &str) {
     // Sortie de la table d'abord : la détruire peut faire tourner des rappels.
     let view = VIEWS.with(|views| views.borrow_mut().remove(key));

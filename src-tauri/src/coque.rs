@@ -32,6 +32,8 @@
 //! (`reglage.rs`). Ce que la coque gère seule se lit dans le journal (lignes
 //! « coque : … »).
 
+#[cfg(feature = "essai-onglets")]
+pub mod automatique;
 #[cfg(test)]
 pub(crate) mod commandes;
 pub mod declaration;
@@ -45,6 +47,7 @@ pub mod registre;
 pub mod reglage;
 pub mod regles;
 pub mod reseau;
+mod sonde;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod touches;
 mod vue;
@@ -63,7 +66,7 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 
-use declaration::{Integration, MAX_CLOSING, OPEN_ACTION, Permission, SHELL_GENRE};
+use declaration::{Integration, MAX_CLOSING, OPEN_ACTION, PROBE_GENRE, Permission, SHELL_GENRE};
 use epingles::Pins;
 use registre::Registered;
 use reglage::{SettingBox, Settings};
@@ -758,8 +761,8 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
     let key = integration.key;
     let spec = vue::Spec {
         url,
-        // La part de la coque, puis celle de l'intégration.
-        script: format!("{}\n{bridge}", include_str!("coque/page.js")),
+        // La part de la coque, la sonde de la version d'essai, puis l'intégration.
+        script: format!("{}\n{}\n{bridge}", include_str!("coque/page.js"), sonde::script()),
         rules,
         accepted: Box::new(move |app, message| {
             received(key, true);
@@ -770,6 +773,9 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
                     FULLSCREEN_OFF => {}
                     end => give_back(app, key, end),
                 }
+            } else if message.genre == PROBE_GENRE {
+                #[cfg(feature = "essai-onglets")]
+                automatique::probed(app, key, &message.contenu);
             } else {
                 behaviour.message(app, message);
             }

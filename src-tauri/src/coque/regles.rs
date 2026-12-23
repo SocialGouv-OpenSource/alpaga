@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use super::{
-    declaration::{Form, Integration, Permission, SHELL_GENRE},
+    declaration::{Form, Integration, PROBE_GENRE, Permission, SHELL_GENRE},
     reseau::{self, Host},
 };
 
@@ -150,6 +150,10 @@ impl Rules {
             };
             let contenu = *words.iter().find(|word| **word == raw.contenu)?;
             return Some(Message { genre: SHELL_GENRE, rang: 0, contenu: contenu.to_owned() });
+        }
+        // La sonde parle à la coque, pas à l'intégration.
+        if cfg!(feature = "essai-onglets") && raw.genre == PROBE_GENRE {
+            return Some(Message { genre: PROBE_GENRE, rang: 0, contenu: raw.contenu });
         }
         let genre = self.integration.messages.iter().copied().find(|declared| *declared == raw.genre)?;
         Some(Message { genre, rang: raw.rang, contenu: raw.contenu })

@@ -111,7 +111,14 @@ pub fn current(app: &AppHandle) -> Settings {
         .unwrap()
         .get_or_insert_with(|| {
             let read = path(app).and_then(|path| std::fs::read(path).ok());
-            read.map(|bytes| Settings::read(&bytes)).unwrap_or_default()
+            let mut settings = read.map(|bytes| Settings::read(&bytes)).unwrap_or_default();
+            // La version d'essai montre tout, éteint : personne n'a de fichier à éditer.
+            if cfg!(feature = "essai-onglets") {
+                for (integration, _) in super::registre::all() {
+                    settings.0.entry(integration.key.to_owned()).or_insert(false);
+                }
+            }
+            settings
         })
         .clone()
 }

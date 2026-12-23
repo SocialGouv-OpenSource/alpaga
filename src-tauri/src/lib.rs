@@ -16,6 +16,7 @@ mod capture;
 // une part de son code n'y sert pas.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 mod coque;
+mod essai;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
@@ -715,7 +716,7 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let builder = builder.zoom_hotkeys_enabled(false);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
-        if let Err(e) = window.set_title(&window_title(&title)) {
+        if let Err(e) = window.set_title(&essai::label(&window_title(&title))) {
             tracing::debug!("titre de la fenêtre inchangé : {e}");
         }
     });
@@ -725,6 +726,8 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Alpaga reste caché dans la barre des menus.
     #[cfg(desktop)]
     let builder = builder.visible(false);
+    #[cfg(feature = "essai-onglets")]
+    let builder = builder.initialization_script(essai::ERRORS);
     let _window = builder.build()?;
     #[cfg(desktop)]
     if !autostart::at_login() {
@@ -884,6 +887,8 @@ pub fn run() {
             // Essai de démarrage (#816, #817) : rien dans les dossiers de l'app, ni journal
             // ni ménage ; la sortie standard suffit.
             let probing = essai_demarrage::marker().is_some();
+            // Avant d'ouvrir le trousseau ou un dossier.
+            essai::check(&app.config().identifier)?;
             #[cfg(desktop)]
             logs::init(filter, if probing { None } else { app.path().app_log_dir().ok() });
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -922,7 +927,11 @@ pub fn run() {
             // pour une app copiée à la main ou lancée en développement.
             // Pas pendant l'essai de démarrage : il ne change rien aux réglages du système.
             #[cfg(any(windows, target_os = "linux"))]
-            if !probing && let Err(e) = app.deep_link().register_all() {
+            // La version d'essai non plus : elle prendrait les liens de l'app installée.
+            if !probing
+                && !cfg!(feature = "essai-onglets")
+                && let Err(e) = app.deep_link().register_all()
+            {
                 tracing::warn!("déclaration du lien {}:// impossible : {e}", matrix::URL_SCHEME);
             }
             let links = service.clone();
@@ -941,6 +950,8 @@ pub fn run() {
                 return Ok(());
             }
             tauri::async_runtime::spawn(service.restore());
+            #[cfg(feature = "essai-onglets")]
+            coque::automatique::start(app.handle());
             Ok(())
         })
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.
