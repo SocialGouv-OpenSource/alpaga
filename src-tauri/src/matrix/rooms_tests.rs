@@ -18,7 +18,10 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, PATIENCE, open_for, user_id};
+use super::{
+    AccessRule,
+    session_tests::{Bench, PATIENCE, open_for, user_id},
+};
 
 /// L'équipe : un espace, et le canal qu'il contient.
 const TEAM: &str = "!equipe:localhost";
@@ -789,7 +792,7 @@ async fn un_salon_sans_regle_d_acces_n_est_pas_redemande_a_la_relance() {
         assert!(Instant::now() < deadline, "absence de règle jamais gardée : {kept:?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
-    assert_eq!(kept.get(ABSENT), Some(&None), "{kept:?}");
+    assert_eq!(kept.get(ABSENT), Some(&AccessRule::Absent), "{kept:?}");
     assert!(!kept.contains_key(REFUSED), "une lecture refusée ne se garde pas : {kept:?}");
     assert!(!kept.contains_key(FIREWALL), "la page d'un pare-feu n'est pas une absence de règle : {kept:?}");
 
@@ -862,7 +865,7 @@ async fn un_salon_sans_reponse_du_serveur_est_relu_plus_tard() {
         .await;
     // Relue, elle est gardée comme les autres.
     let deadline = Instant::now() + PATIENCE;
-    while bench.service.kept_access_rules().await.get(ROOM) != Some(&Some(true)) {
+    while bench.service.kept_access_rules().await.get(ROOM) != Some(&AccessRule::External) {
         assert!(Instant::now() < deadline, "règle relue mais jamais gardée");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }

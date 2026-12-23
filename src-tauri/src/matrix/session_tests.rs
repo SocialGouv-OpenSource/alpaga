@@ -291,12 +291,12 @@ impl Bench {
         events.iter().filter(|(name, _)| name == event).map(|(_, payload)| payload.clone()).collect()
     }
 
-    /// Tout ce que le moteur a envoyé à l'interface, quel que soit le nom.
     /// Combien de fois la fenêtre de confirmation de l'adresse s'est ouverte.
     pub(super) fn confirm_windows(&self) -> usize {
         self.seen.confirm_windows.load(Ordering::Relaxed)
     }
 
+    /// Tout ce que le moteur a envoyé à l'interface, quel que soit le nom.
     pub(super) fn all_emitted(&self) -> Vec<(String, Value)> {
         self.seen.events.lock().unwrap().clone()
     }

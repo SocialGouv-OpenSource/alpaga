@@ -9,29 +9,39 @@
 //! rangée avec l'adresse pour laquelle elle a été saisie, et ne vaut que
 //! pour elle.
 //!
-//! Une adresse jamais confirmée ne sert à rien : elle attend, avec sa clé,
-//! qu'une fenêtre à part (`digest_confirm.rs`, page `confirmer-adresse.html`)
-//! la montre et que l'agent la confirme. La page principale ne peut pas
-//! confirmer : un script injecté dans la page ne redirige donc pas les
-//! messages vers son adresse.
+//! La page principale ne voit ni ne transmet jamais la clé (#1033). Une
+//! adresse jamais confirmée, ou une nouvelle clé, attend une fenêtre à part
+//! (`digest_confirm.rs`, page `confirmer-adresse.html`) : l'agent y confirme
+//! l'adresse et y saisit la clé, et seule cette fenêtre les envoie au moteur.
+//! Un script injecté dans la page principale ne redirige donc pas les
+//! messages vers son adresse, ni vers son compte chez le même service.
 //!
-//! La synthèse ne lit jamais un message direct, ni un salon ouvert aux
-//! externes, ni un salon dont la règle d'accès n'est pas encore connue
-//! ([`exclusion`]). « Tous les canaux » retient les canaux admis du moment ;
-//! un canal rejoint ensuite reste à confirmer (`pendingRooms`).
+//! La synthèse ne lit ni un message direct, ni un salon ouvert aux externes,
+//! ni un salon dont la règle d'accès n'est pas connue, ni un espace
+//! ([`exclusion`]). « Tous les canaux » retient les canaux admis au moment du
+//! choix ; un canal rejoint ensuite reste à confirmer (`pendingRooms`), et un
+//! canal quitté sort des réglages. Au moment de lire, la règle se relit sur le
+//! serveur ([`MatrixService::digest_read_exclusion`]).
 
-use matrix_sdk::{Client, RoomState};
+use std::{
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+};
+
+use matrix_sdk::{Client, Room, RoomState};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::{Arc, Context, MatrixService, Result, RoomId, local_access_rule, saved::SavedStore};
+use super::{
+    AccessRule, Arc, Context, MatrixService, Result, RoomId, local_access_rule, room_rows::RowCache, saved::SavedStore,
+};
 use crate::texte;
 
 /// Les réglages, chiffrés dans la base du compte.
 const CONFIG_KEY: &[u8] = b"alpaga.digest.config";
 /// La clé du service, avec l'adresse confirmée qu'elle sert.
 const SECRET_KEY: &[u8] = b"alpaga.digest.key";
-/// Une adresse saisie et sa clé, en attente de confirmation : jamais employées.
+/// Ce qui attend la fenêtre de confirmation : une adresse, sans clé.
 const PENDING_KEY: &[u8] = b"alpaga.digest.pending";
 /// Les synthèses écrites.
 const ENTRIES_KEY: &[u8] = b"alpaga.digest.entries";
@@ -46,7 +56,10 @@ const DIGEST_CHANGED: &str = "digest";
 /// La synthèse lance un programme à part, qui n'existe que sur le bureau.
 const AVAILABLE: bool = cfg!(desktop);
 
-const URL_CHARS: usize = 2048;
+/// Assez pour l'adresse d'un service compatible OpenAI, passerelle et
+/// locataire compris ; assez court pour que la fenêtre de confirmation la
+/// montre entière.
+const URL_CHARS: usize = 256;
 const MODEL_CHARS: usize = 200;
 const SECRET_CHARS: usize = 512;
 const BRIEF_CHARS: usize = 8000;
@@ -56,6 +69,8 @@ const ANSWER_CHARS: usize = 2000;
 const CHOICES: usize = 20;
 const CHOICE_CHARS: usize = 200;
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// Le jeton d'une adresse en attente, en octets d'aléa.
+const TOKEN_BYTES: usize = 16;
 
 /// Le service qui écrit les synthèses : une adresse compatible OpenAI.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -76,7 +91,10 @@ pub enum DigestScope {
     },
     /// Tous les canaux admis au moment du choix (`rooms`, rangés par le
     /// moteur). Un canal rejoint ensuite attend d'être ajouté, ou écarté
-    /// (`dismissed`). La page envoie `{ "kind": "all" }`, sans liste.
+    /// (`dismissed`). Au passage à « Tous », la page envoie les canaux admis
+    /// qu'elle a montrés, ou `{ "kind": "all" }` seul pour ceux admis à
+    /// l'instant ; ensuite, les listes sont celles du moteur, et la page peut
+    /// renvoyer les réglages reçus tels quels.
     All {
         #[serde(default)]
         rooms: Vec<String>,
@@ -178,25 +196,38 @@ pub struct DigestRun {
 }
 
 /// Pourquoi la synthèse ne lit pas un salon.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DigestExclusion {
     /// Le compte ne l'a pas rejoint (quitté, invité, inconnu).
     NotJoined,
-    /// Un message direct.
+    /// Un espace, pas un canal.
+    Space,
+    /// Un message direct : listé dans `m.direct`, ou sous la règle d'accès
+    /// Tchap `direct`.
     Direct,
     /// Un salon ouvert aux externes (règle d'accès Tchap `unrestricted`).
     External,
-    /// Sa règle d'accès n'est pas encore connue.
+    /// Sa règle d'accès n'est pas connue : pas encore lue, ou, au moment de
+    /// lire, pas relue sur le serveur.
     UnknownRule,
 }
 
 /// Un canal des réglages que la synthèse ne lit pas, et pourquoi.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExcludedRoom {
     pub room_id: String,
     pub reason: DigestExclusion,
+}
+
+/// Un salon rejoint (hors espaces), et ce qui empêche la synthèse de le lire :
+/// `null` si elle le peut. La page n'a pas à refaire le prédicat.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinedRoom {
+    pub room_id: String,
+    pub exclusion: Option<DigestExclusion>,
 }
 
 /// Ce que la page sait de la synthèse. La clé du service n'y est pas.
@@ -207,9 +238,12 @@ pub struct DigestState {
     pub enabled: bool,
     /// Une clé sert l'adresse des réglages, et cette adresse est confirmée.
     pub has_key: bool,
-    /// L'adresse qui attend sa confirmation dans la fenêtre à part.
+    /// L'adresse qui attend la fenêtre à part : à confirmer, ou déjà
+    /// confirmée et en attente d'une nouvelle clé.
     pub pending_address: Option<String>,
     pub config: Option<DigestConfig>,
+    /// Les salons rejoints, triés, et si la synthèse peut les lire.
+    pub joined_rooms: Vec<JoinedRoom>,
     /// Mode « Tous » : les canaux admis rejoints depuis, ni ajoutés ni écartés.
     pub pending_rooms: Vec<String>,
     /// Les canaux des réglages que la synthèse ne lit pas, à cette lecture.
@@ -220,14 +254,45 @@ pub struct DigestState {
     pub seen: u64,
 }
 
-/// L'adresse en attente, telle que la fenêtre de confirmation la montre. Sa
-/// clé n'y est pas.
+/// Ce que la fenêtre de confirmation montre. Aucune clé n'y est.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingAddress {
     pub base_url: String,
-    /// L'adresse confirmée jusqu'ici, s'il y en a une.
+    /// L'adresse confirmée jusqu'ici, s'il y en a une ; égale à `base_url`
+    /// quand seule la clé change.
     pub confirmed: Option<String>,
+    /// Propre à cet enregistrement : la décision le renvoie, et une décision
+    /// prise sur un affichage périmé est refusée.
+    pub token: String,
+}
+
+/// Ce que la synthèse a annoncé de ses canaux, et l'empreinte des salons
+/// d'où elle l'a tiré : la liste des salons recalculée, elle ne relit les
+/// réglages que si cette empreinte change, et n'annonce que si les listes
+/// changent.
+#[derive(Default)]
+pub(super) struct RoomsSeen {
+    facts: Option<u64>,
+    announced: Option<Lists>,
+}
+
+/// Les listes de canaux de l'état, telles qu'annoncées à la page.
+#[derive(Clone, PartialEq)]
+struct Lists {
+    joined: Vec<JoinedRoom>,
+    pending: Vec<String>,
+    excluded: Vec<ExcludedRoom>,
+}
+
+impl Lists {
+    fn of(state: &DigestState) -> Self {
+        Lists {
+            joined: state.joined_rooms.clone(),
+            pending: state.pending_rooms.clone(),
+            excluded: state.excluded_rooms.clone(),
+        }
+    }
 }
 
 #[cfg(not(sans_tauri))]
@@ -241,9 +306,14 @@ pub async fn digest_state(service: tauri::State<'_, Arc<MatrixService>>) -> Resu
 pub async fn digest_configure(
     service: tauri::State<'_, Arc<MatrixService>>,
     config: DigestConfig,
-    key: Option<String>,
 ) -> Result<DigestState, String> {
-    service.inner().clone().digest_configure(config, key).await.map_err(crate::fail)
+    service.inner().clone().digest_configure(config).await.map_err(crate::fail)
+}
+
+#[cfg(not(sans_tauri))]
+#[tauri::command]
+pub async fn digest_request_key(service: tauri::State<'_, Arc<MatrixService>>) -> Result<DigestState, String> {
+    service.inner().clone().digest_request_key().await.map_err(crate::fail)
 }
 
 #[cfg(not(sans_tauri))]
@@ -283,69 +353,66 @@ impl MatrixService {
         Ok(self.state_of(&client, kept).await)
     }
 
-    /// Range les réglages, et la clé si elle est donnée : la synthèse est
-    /// activée. Sans clé donnée, celle déjà rangée reste, si elle a été
-    /// saisie pour cette adresse. Une adresse jamais confirmée attend, avec
-    /// sa clé, la fenêtre de confirmation, qui s'ouvre.
-    pub async fn digest_configure(self: Arc<Self>, config: DigestConfig, key: Option<String>) -> Result<DigestState> {
+    /// Range les réglages : la synthèse est activée. La clé ne passe jamais
+    /// par ici. Une adresse autre que l'adresse confirmée attend la fenêtre de
+    /// confirmation, qui s'ouvre, et ne sert à rien d'ici là ; de retour à
+    /// l'adresse confirmée, sa clé sert de nouveau.
+    pub async fn digest_configure(self: Arc<Self>, config: DigestConfig) -> Result<DigestState> {
         let client = self.client().await?;
         let mut config = checked(AVAILABLE, config)?;
-        let key = key.as_deref().map(checked_key).transpose()?;
         if let DigestScope::Selected { rooms } = &config.scope {
-            for room in rooms {
-                let room_id = parsed_room(room)?;
-                if let Some(why) = self.digest_exclusion(&client, &room_id).await {
-                    return Err(refused(room, why));
-                }
-            }
+            self.check_admitted(&client, rooms).await?;
         }
         let store = self.saved_store().await?;
         // Lu avant toute écriture : une valeur illisible arrête la commande sans rien changer.
         let kept = kept(&store).await?;
-        if let DigestScope::All { .. } = config.scope {
-            config.scope = match kept.config.map(|kept| kept.scope) {
-                // Déjà « Tous » : les canaux retenus et écartés restent.
-                Some(scope @ DigestScope::All { .. }) => scope,
-                _ => {
-                    let rooms = self.admitted_rooms(&client).await;
-                    if rooms.is_empty() {
-                        return Err(anyhow::anyhow!(
-                            "Canaux refusés\u{a0}: aucun canal ne peut être lu. La synthèse ne lit ni les messages directs, ni les salons ouverts aux externes, ni ceux dont la règle d'accès n'est pas encore connue. Réessayez dans un instant."
-                        ));
-                    }
-                    DigestScope::All { rooms, dismissed: Vec::new() }
-                }
-            };
+        if let DigestScope::All { rooms, dismissed } = config.scope {
+            config.scope = self.all_scope(&client, rooms, dismissed, kept.config.map(|kept| kept.scope)).await?;
         }
         let url = &config.service.base_url;
         let confirmed = kept.key.as_ref().is_some_and(|stored| &stored.base_url == url);
-        let awaiting = kept.pending.as_ref().is_some_and(|pending| &pending.base_url == url);
-        match key {
-            Some(key) => {
-                let bound = StoredKey { base_url: url.clone(), key: key.to_owned() };
-                store.write_value(if confirmed { SECRET_KEY } else { PENDING_KEY }, &bound).await?;
+        let pending = match kept.pending {
+            // Déjà en attente : l'enregistrement montré reste valable.
+            Some(pending) if &pending.base_url == url => Some(pending),
+            Some(_) if confirmed => {
+                // De retour à l'adresse confirmée : l'adresse en attente ne sert plus.
+                store.remove_value(PENDING_KEY).await?;
+                None
             }
-            None if confirmed || awaiting => {}
-            None if kept.key.is_none() && kept.pending.is_none() => {
-                return Err(anyhow::anyhow!("Saisissez la clé du service."));
+            None if confirmed => None,
+            _ => {
+                let pending = Pending::new(url)?;
+                store.write_value(PENDING_KEY, &pending).await?;
+                Some(pending)
             }
-            None => {
-                return Err(anyhow::anyhow!(
-                    "Adresse du service changée\u{a0}: saisissez de nouveau la clé de ce service."
-                ));
-            }
-        }
-        // De retour à l'adresse confirmée : l'adresse en attente ne sert plus.
-        if confirmed && kept.pending.is_some() {
-            store.remove_value(PENDING_KEY).await?;
-        }
-        // L'interface reçoit l'état réel même si cette écriture échoue : la clé a pu changer.
+        };
+        // L'interface reçoit l'état réel même si cette écriture échoue : l'attente a pu changer.
         let written = store.write_value(CONFIG_KEY, &config).await;
         let state = self.changed(&client, &store).await?;
         written?;
-        if state.pending_address.as_ref() == Some(&config.service.base_url) {
+        if pending.is_some() {
             self.app.confirm_address().context("fenêtre de confirmation de l'adresse non ouverte")?;
         }
+        Ok(state)
+    }
+
+    /// Un geste de la page : la fenêtre de confirmation s'ouvre pour saisir
+    /// la clé de l'adresse des réglages, confirmée ou non. La clé ne passe
+    /// que par la fenêtre.
+    pub async fn digest_request_key(self: Arc<Self>) -> Result<DigestState> {
+        let client = self.client().await?;
+        let store = self.saved_store().await?;
+        let kept = kept(&store).await?;
+        let Some(config) = &kept.config else {
+            return Err(anyhow::anyhow!("La synthèse n'est pas activée\u{a0}: aucune clé n'est à saisir."));
+        };
+        let state = if kept.pending.as_ref().is_some_and(|pending| pending.base_url == config.service.base_url) {
+            self.state_of(&client, kept).await
+        } else {
+            store.write_value(PENDING_KEY, &Pending::new(&config.service.base_url)?).await?;
+            self.changed(&client, &store).await?
+        };
+        self.app.confirm_address().context("fenêtre de confirmation de l'adresse non ouverte")?;
         Ok(state)
     }
 
@@ -379,10 +446,7 @@ impl MatrixService {
     /// lit. Il doit être admis ; s'il était écarté, il ne l'est plus.
     pub async fn digest_room_include(self: Arc<Self>, room_id: String) -> Result<DigestState> {
         let client = self.client().await?;
-        let parsed = parsed_room(&room_id)?;
-        if let Some(why) = self.digest_exclusion(&client, &parsed).await {
-            return Err(refused(&room_id, why));
-        }
+        self.check_admitted(&client, std::slice::from_ref(&room_id)).await?;
         self.change_all_scope(&client, &room_id, |rooms, dismissed| {
             if rooms.contains(&room_id) {
                 return Ok(false);
@@ -442,83 +506,176 @@ impl MatrixService {
         self.changed(client, &store).await
     }
 
-    /// L'adresse qui attend sa confirmation, pour la fenêtre à part.
-    pub async fn digest_pending(self: Arc<Self>) -> Result<Option<PendingAddress>> {
-        let kept = kept(&self.saved_store().await?).await?;
-        Ok(kept
-            .pending
-            .map(|pending| PendingAddress { base_url: pending.base_url, confirmed: kept.key.map(|key| key.base_url) }))
+    /// Les canaux du mode « Tous » à ranger. Déjà « Tous » : ceux du moteur,
+    /// quoi que la page envoie. Au passage à « Tous » : ceux que la page a
+    /// montrés (`asked`), chacun admis, sinon ceux admis à l'instant.
+    async fn all_scope(
+        &self,
+        client: &Client,
+        asked: Vec<String>,
+        dismissed: Vec<String>,
+        kept: Option<DigestScope>,
+    ) -> Result<DigestScope> {
+        if let Some(scope @ DigestScope::All { .. }) = kept {
+            return Ok(scope);
+        }
+        if !dismissed.is_empty() {
+            return Err(anyhow::anyhow!(
+                "Canaux refusés\u{a0}: un canal ne s'écarte qu'une fois «\u{a0}Tous les canaux\u{a0}» choisi."
+            ));
+        }
+        let mut rooms = if asked.is_empty() {
+            self.joined_rooms(client)
+                .await
+                .into_iter()
+                .filter(|room| room.exclusion.is_none())
+                .map(|room| room.room_id)
+                .collect()
+        } else {
+            check_rooms(&asked)?;
+            self.check_admitted(client, &asked).await?;
+            asked
+        };
+        if rooms.is_empty() {
+            return Err(anyhow::anyhow!(
+                "Canaux refusés\u{a0}: aucun canal ne peut être lu. La synthèse ne lit ni les messages directs, ni les salons ouverts aux externes, ni ceux dont la règle d'accès n'est pas encore connue. Réessayez dans un instant."
+            ));
+        }
+        rooms.sort();
+        Ok(DigestScope::All { rooms, dismissed: Vec::new() })
     }
 
-    /// La décision de la fenêtre de confirmation sur l'adresse qu'elle a
-    /// montrée, `base_url`. Confirmée, elle et sa clé remplacent l'adresse
-    /// confirmée ; refusée, elle est oubliée. Une adresse en attente changée
-    /// entre-temps est refusée : la fenêtre doit montrer la nouvelle.
-    pub async fn digest_decide(self: Arc<Self>, base_url: String, confirm: bool) -> Result<DigestState> {
+    /// Chaque canal doit être admis, sinon le refus dit lequel et pourquoi.
+    async fn check_admitted(&self, client: &Client, rooms: &[String]) -> Result<()> {
+        for room in rooms {
+            let room_id = parsed_room(room)?;
+            if let Some(why) = self.digest_exclusion(client, &room_id).await {
+                return Err(refused(room, why));
+            }
+        }
+        Ok(())
+    }
+
+    /// Ce que la fenêtre de confirmation montre : l'adresse en attente,
+    /// l'adresse confirmée jusqu'ici, et le jeton de cet enregistrement ; rien
+    /// si rien n'attend.
+    pub async fn digest_pending(self: Arc<Self>) -> Result<Option<PendingAddress>> {
+        let kept = kept(&self.saved_store().await?).await?;
+        Ok(kept.pending.map(|pending| PendingAddress {
+            base_url: pending.base_url,
+            confirmed: kept.key.map(|key| key.base_url),
+            token: pending.token,
+        }))
+    }
+
+    /// La décision de la fenêtre de confirmation sur l'enregistrement qu'elle
+    /// a montré (`token`). Confirmée, l'adresse et la clé saisie dans la
+    /// fenêtre remplacent l'adresse confirmée et sa clé ; refusée, l'attente
+    /// est oubliée, et la clé rangée reste. Un enregistrement changé
+    /// entre-temps est refusé : la fenêtre doit montrer le nouveau.
+    pub async fn digest_decide(
+        self: Arc<Self>,
+        token: String,
+        confirm: bool,
+        key: Option<String>,
+    ) -> Result<DigestState> {
         let client = self.client().await?;
         let store = self.saved_store().await?;
         let kept = kept(&store).await?;
         let Some(pending) = kept.pending else {
             return Err(anyhow::anyhow!("Aucune adresse n'attend de confirmation."));
         };
-        if pending.base_url != base_url {
+        if pending.token != token {
             return Err(anyhow::anyhow!(
                 "L'adresse en attente a changé entre-temps\u{a0}: relisez-la avant de décider."
             ));
         }
-        if confirm {
-            store.write_value(SECRET_KEY, &pending).await?;
+        match (confirm, key.as_deref()) {
+            (true, None) => return Err(anyhow::anyhow!("Saisissez la clé du service.")),
+            (true, Some(key)) => {
+                let key = checked_key(key)?;
+                store.write_value(SECRET_KEY, &StoredKey { base_url: pending.base_url, key: key.to_owned() }).await?;
+            }
+            (false, Some(_)) => {
+                return Err(anyhow::anyhow!("Une clé ne s'envoie qu'avec la confirmation de l'adresse."));
+            }
+            (false, None) => {}
         }
         store.remove_value(PENDING_KEY).await?;
         self.changed(&client, &store).await
     }
 
     /// Pourquoi la synthèse ne lit pas ce salon, ou `None` si elle peut le
-    /// lire : [`exclusion`] avec ce que la session sait du salon. La règle
-    /// d'accès vient de la copie locale de l'état, sinon de celle gardée par
-    /// `access_rules.rs`, comme la colonne EXT de la liste.
+    /// lire, d'après ce que la session en sait : la règle d'accès de la copie
+    /// locale de l'état, sinon celle gardée par `access_rules.rs`, comme la
+    /// colonne EXT de la liste. C'est l'aperçu de l'enregistrement et de
+    /// l'état ; ces règles peuvent dater, et chaque lecture passe par
+    /// [`Self::digest_read_exclusion`].
     pub(crate) async fn digest_exclusion(&self, client: &Client, room_id: &RoomId) -> Option<DigestExclusion> {
-        let Some(room) = client.get_room(room_id).filter(|room| room.state() == RoomState::Joined) else {
-            return exclusion(false, false, None);
+        let Some(room) = joined(client, room_id) else {
+            return exclusion(RoomFacts::NOT_JOINED);
         };
-        let direct = !room.direct_targets().is_empty();
         let rule = match local_access_rule(&room).await {
             Some(rule) => Some(rule),
             None => self.access_rules.lock().unwrap().get(room_id.as_str()).copied(),
         };
-        exclusion(true, direct, rule)
+        exclusion(RoomFacts::of(&room, rule))
     }
 
-    /// Les canaux rejoints que la synthèse peut lire, triés. Un espace n'est
-    /// pas un canal.
-    async fn admitted_rooms(&self, client: &Client) -> Vec<String> {
-        let mut admitted = Vec::new();
+    /// Le prédicat de chaque lecture (#1021) : pourquoi la synthèse ne lit pas
+    /// ce salon à l'instant de le lire, ou `None`. La règle d'accès est relue
+    /// sur le serveur, et retenue ; une lecture qui échoue refuse le salon
+    /// (`UnknownRule`) : ni la copie locale ni la règle gardée ne la
+    /// remplacent, elles peuvent dater.
+    #[cfg_attr(not(test), expect(dead_code, reason = "la lecture de la synthèse (#1021) l'emploie"))]
+    pub(crate) async fn digest_read_exclusion(&self, client: &Client, room_id: &RoomId) -> Option<DigestExclusion> {
+        let Some(room) = joined(client, room_id) else {
+            return exclusion(RoomFacts::NOT_JOINED);
+        };
+        let rule = self.server_access_rule(&room).await;
+        exclusion(RoomFacts::of(&room, rule))
+    }
+
+    /// Les salons rejoints, hors espaces, triés, et ce qui empêche la synthèse
+    /// de lire chacun.
+    async fn joined_rooms(&self, client: &Client) -> Vec<JoinedRoom> {
+        let mut rooms = Vec::new();
         for room in client.joined_rooms() {
-            if !room.is_space() && self.digest_exclusion(client, room.room_id()).await.is_none() {
-                admitted.push(room.room_id().to_string());
+            if !room.is_space() {
+                let exclusion = self.digest_exclusion(client, room.room_id()).await;
+                rooms.push(JoinedRoom { room_id: room.room_id().to_string(), exclusion });
             }
         }
-        admitted.sort();
-        admitted
+        rooms.sort_by(|a, b| a.room_id.cmp(&b.room_id));
+        rooms
     }
 
     /// Ce que la page sait de la synthèse : ce que la base garde, et ce que
-    /// la session dit des canaux à cet instant.
+    /// la session dit des salons à cet instant.
     async fn state_of(&self, client: &Client, kept: Kept) -> DigestState {
-        let (mut pending_rooms, mut excluded_rooms) = (Vec::new(), Vec::new());
+        let joined_rooms = self.joined_rooms(client).await;
+        let known: HashMap<&str, Option<DigestExclusion>> =
+            joined_rooms.iter().map(|room| (room.room_id.as_str(), room.exclusion)).collect();
+        let mut pending_rooms = Vec::new();
         let rooms: &[String] = match kept.config.as_ref().map(|config| &config.scope) {
             Some(DigestScope::Selected { rooms }) => rooms,
             Some(DigestScope::All { rooms, dismissed }) => {
-                pending_rooms = self.admitted_rooms(client).await;
-                pending_rooms.retain(|room| !rooms.contains(room) && !dismissed.contains(room));
+                pending_rooms = joined_rooms
+                    .iter()
+                    .filter(|room| room.exclusion.is_none() && !rooms.contains(&room.room_id))
+                    .filter(|room| !dismissed.contains(&room.room_id))
+                    .map(|room| room.room_id.clone())
+                    .collect();
                 rooms
             }
             None => &[],
         };
+        let mut excluded_rooms = Vec::new();
         for room in rooms {
-            let reason = match RoomId::parse(room) {
-                Ok(room_id) => self.digest_exclusion(client, &room_id).await,
-                Err(_) => Some(DigestExclusion::NotJoined),
+            let reason = match (known.get(room.as_str()), RoomId::parse(room)) {
+                (Some(exclusion), _) => *exclusion,
+                (None, Ok(room_id)) => self.digest_exclusion(client, &room_id).await,
+                (None, Err(_)) => Some(DigestExclusion::NotJoined),
             };
             if let Some(reason) = reason {
                 excluded_rooms.push(ExcludedRoom { room_id: room.clone(), reason });
@@ -530,6 +687,7 @@ impl MatrixService {
             has_key: key_serves(kept.key.as_ref(), kept.config.as_ref()),
             pending_address: kept.pending.map(|pending| pending.base_url),
             config: kept.config,
+            joined_rooms,
             pending_rooms,
             excluded_rooms,
             entries: kept.entries,
@@ -543,25 +701,152 @@ impl MatrixService {
     /// est encore tenu : deux changements de suite arrivent dans l'ordre.
     async fn changed(&self, client: &Client, store: &SavedStore<'_>) -> Result<DigestState> {
         let state = self.state_of(client, kept(store).await?).await;
-        self.app.emit(DIGEST_CHANGED, &state)?;
+        self.announce(&state)?;
         Ok(state)
+    }
+
+    /// Envoie l'état à l'interface, et retient les listes de canaux annoncées.
+    /// Sous le verrou de la base, comme [`Self::changed`].
+    fn announce(&self, state: &DigestState) -> Result<()> {
+        self.app.emit(DIGEST_CHANGED, state)?;
+        self.digest_rooms.lock().unwrap().announced = Some(Lists::of(state));
+        Ok(())
+    }
+
+    /// L'empreinte de ce dont dépendent les canaux de la synthèse, d'après la
+    /// liste des salons qui vient d'être calculée (`rows`), sans lecture de la
+    /// base : salons rejoints, espaces, messages directs, règles d'accès.
+    /// `None` si elle n'a pas changé depuis la dernière fois.
+    pub(super) fn digest_room_facts(&self, client: &Client, rows: &RowCache) -> Option<u64> {
+        let mut facts: Vec<(String, bool, bool, Option<AccessRule>)> = {
+            let kept = self.access_rules.lock().unwrap();
+            client
+                .joined_rooms()
+                .iter()
+                .map(|room| {
+                    let id = room.room_id().as_str();
+                    let rule = rows.local_rule(id).or_else(|| kept.get(id).copied());
+                    (id.to_owned(), room.is_space(), !room.direct_targets().is_empty(), rule)
+                })
+                .collect()
+        };
+        facts.sort();
+        let mut hasher = DefaultHasher::new();
+        facts.hash(&mut hasher);
+        let facts = hasher.finish();
+        let mut seen = self.digest_rooms.lock().unwrap();
+        (seen.facts != Some(facts)).then(|| {
+            seen.facts = Some(facts);
+            facts
+        })
+    }
+
+    /// Chaque réponse de synchronisation traitée (salon rejoint, quitté, état
+    /// changé : règle d'accès, `m.direct`) fait recalculer la liste des
+    /// salons, et avec elle les canaux de la synthèse
+    /// ([`Self::digest_rooms_listed`]). La liste seule ne suffit pas : un
+    /// salon quitté en sort sans la faire recalculer, et un salon rejoint peut
+    /// y entrer avant que la session le dise rejoint.
+    pub(super) async fn digest_rooms_task(self: Arc<Self>, client: Client) {
+        use tokio::sync::broadcast::error::RecvError;
+        let mut updates = client.subscribe_to_all_room_updates();
+        loop {
+            match updates.recv().await {
+                Ok(updates) => {
+                    self.rooms_refresh.notify_one();
+                    // Un salon quitté sort des réglages sans attendre la liste.
+                    if !updates.left.is_empty() {
+                        self.clone().digest_rooms_listed(client.clone()).await;
+                    }
+                }
+                Err(RecvError::Lagged(_)) => {
+                    self.rooms_refresh.notify_one();
+                    self.clone().digest_rooms_listed(client.clone()).await;
+                }
+                Err(RecvError::Closed) => return,
+            }
+        }
+    }
+
+    /// La liste des salons a changé ce dont dépendent les canaux de la
+    /// synthèse ([`Self::digest_room_facts`]), ou un salon a été quitté : un
+    /// canal des réglages quitté en sort, et l'état est annoncé si ses listes
+    /// ont changé. Une erreur ne change rien, se journalise, et la prochaine
+    /// liste réessaie.
+    pub(super) async fn digest_rooms_listed(self: Arc<Self>, client: Client) {
+        if let Err(e) = self.follow_rooms(&client).await {
+            // L'empreinte est oubliée : la prochaine liste des salons réessaie.
+            self.digest_rooms.lock().unwrap().facts = None;
+            tracing::warn!("synthèse : canaux non mis à jour après la liste des salons : {e:#}");
+        }
+    }
+
+    async fn follow_rooms(&self, client: &Client) -> Result<()> {
+        let store = self.saved_store().await?;
+        let mut kept = kept(&store).await?;
+        let Some(config) = kept.config.as_mut() else { return Ok(()) };
+        // Quitté, un canal sort des réglages : rejoint de nouveau, il attend un geste.
+        let rooms = match &mut config.scope {
+            DigestScope::Selected { rooms } | DigestScope::All { rooms, .. } => rooms,
+        };
+        let before = rooms.len();
+        rooms.retain(|room| RoomId::parse(room).is_ok_and(|room_id| joined(client, &room_id).is_some()));
+        if rooms.len() != before {
+            store.write_value(CONFIG_KEY, config).await?;
+            self.changed(client, &store).await?;
+            return Ok(());
+        }
+        let state = self.state_of(client, kept).await;
+        let announced = self.digest_rooms.lock().unwrap().announced.clone();
+        if announced.as_ref() != Some(&Lists::of(&state)) {
+            self.announce(&state)?;
+        }
+        Ok(())
     }
 }
 
-/// Pourquoi la synthèse ne lit pas un salon : le compte ne l'a pas rejoint,
-/// c'est un message direct, il est ouvert aux externes, ou sa règle d'accès
-/// est inconnue. `rule` : ce qu'on sait de la règle d'accès Tchap, `None` si
-/// rien, `Some(None)` si le salon n'en a pas, `Some(Some(true))` si les
-/// externes sont admis. Le même prédicat filtre chaque lecture (#1021).
-pub fn exclusion(joined: bool, direct: bool, rule: Option<Option<bool>>) -> Option<DigestExclusion> {
-    if !joined {
+/// Le salon, s'il est rejoint.
+fn joined(client: &Client, room_id: &RoomId) -> Option<Room> {
+    client.get_room(room_id).filter(|room| room.state() == RoomState::Joined)
+}
+
+/// Ce que le prédicat sait d'un salon.
+#[derive(Clone, Copy, Debug)]
+pub struct RoomFacts {
+    /// Le compte l'a rejoint.
+    pub joined: bool,
+    pub space: bool,
+    /// Listé dans `m.direct` du compte.
+    pub direct: bool,
+    /// Sa règle d'accès Tchap, `None` si elle n'est pas connue.
+    pub rule: Option<AccessRule>,
+}
+
+impl RoomFacts {
+    const NOT_JOINED: Self = Self { joined: false, space: false, direct: false, rule: None };
+
+    fn of(room: &Room, rule: Option<AccessRule>) -> Self {
+        Self { joined: true, space: room.is_space(), direct: !room.direct_targets().is_empty(), rule }
+    }
+}
+
+/// Pourquoi la synthèse ne lit pas un salon, ou `None` si elle peut le lire :
+/// le compte ne l'a pas rejoint, c'est un espace, c'est un message direct
+/// (`m.direct` ou règle `direct`), il est ouvert aux externes, ou sa règle
+/// d'accès est inconnue. Ce qu'on sait de la règle vient de l'appelant :
+/// l'aperçu ([`MatrixService::digest_exclusion`]) ou la lecture
+/// ([`MatrixService::digest_read_exclusion`]).
+pub fn exclusion(room: RoomFacts) -> Option<DigestExclusion> {
+    if !room.joined {
         Some(DigestExclusion::NotJoined)
-    } else if direct {
+    } else if room.space {
+        Some(DigestExclusion::Space)
+    } else if room.direct || room.rule == Some(AccessRule::Direct) {
         Some(DigestExclusion::Direct)
     } else {
-        match rule {
+        match room.rule {
             None => Some(DigestExclusion::UnknownRule),
-            Some(Some(true)) => Some(DigestExclusion::External),
+            Some(AccessRule::External) => Some(DigestExclusion::External),
             Some(_) => None,
         }
     }
@@ -571,6 +856,7 @@ pub fn exclusion(joined: bool, direct: bool, rule: Option<Option<bool>>) -> Opti
 fn refused(room: &str, why: DigestExclusion) -> anyhow::Error {
     let reason = match why {
         DigestExclusion::NotJoined => "ce compte ne l'a pas rejoint.",
+        DigestExclusion::Space => "c'est un espace, pas un canal.",
         DigestExclusion::Direct => "c'est un message direct, que la synthèse ne lit jamais.",
         DigestExclusion::External => "il est ouvert aux externes, et la synthèse ne le lit pas.",
         DigestExclusion::UnknownRule => "sa règle d'accès n'est pas encore connue. Réessayez dans un instant.",
@@ -592,6 +878,21 @@ struct StoredKey {
     key: String,
 }
 
+/// Une adresse qui attend la fenêtre de confirmation, sans clé : la clé se
+/// saisit dans la fenêtre. Le jeton change à chaque nouvel enregistrement.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Pending {
+    base_url: String,
+    token: String,
+}
+
+impl Pending {
+    fn new(base_url: &str) -> Result<Self> {
+        Ok(Pending { base_url: base_url.to_owned(), token: crate::storage::random_hex(TOKEN_BYTES)? })
+    }
+}
+
 /// La clé ne vaut que pour l'adresse confirmée où elle a été saisie : une
 /// autre adresse ne la reçoit jamais, ni l'adresse en attente. Sans
 /// réglages, elle attend ceux de son adresse.
@@ -603,7 +904,7 @@ fn key_serves(key: Option<&StoredKey>, config: Option<&DigestConfig>) -> bool {
 struct Kept {
     config: Option<DigestConfig>,
     key: Option<StoredKey>,
-    pending: Option<StoredKey>,
+    pending: Option<Pending>,
     entries: Vec<DigestEntry>,
     last_run: Option<DigestRun>,
     seen: u64,
@@ -649,15 +950,9 @@ fn checked(available: bool, mut config: DigestConfig) -> Result<DigestConfig> {
     if longer(&config.brief, BRIEF_CHARS) {
         return Err(anyhow::anyhow!("Consigne refusée\u{a0}: elle dépasse {BRIEF_CHARS} caractères."));
     }
-    match &config.scope {
-        DigestScope::Selected { rooms } => check_rooms(rooms)?,
-        // La liste du mode « Tous » est celle du moteur, jamais celle de la page.
-        DigestScope::All { rooms, dismissed } if !rooms.is_empty() || !dismissed.is_empty() => {
-            return Err(anyhow::anyhow!(
-                "Canaux refusés\u{a0}: en mode «\u{a0}Tous les canaux\u{a0}», la liste des canaux est tenue par l'app, pas envoyée."
-            ));
-        }
-        DigestScope::All { .. } => {}
+    // Les canaux du mode « Tous » se vérifient avec la session (`all_scope`).
+    if let DigestScope::Selected { rooms } = &config.scope {
+        check_rooms(rooms)?;
     }
     check_schedule(&config.schedule)?;
     check_answers(&config.answers)?;

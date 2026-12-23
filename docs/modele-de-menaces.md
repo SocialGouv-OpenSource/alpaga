@@ -65,12 +65,12 @@ Deux cas sortent de ce modèle :
 
 **A5. Du code dans la page enverrait des données vers un site tiers.**
 - **Défense.** La CSP limite les connexions de la page au moteur (`connect-src ipc:`). Elle interdit les formulaires et les objets. Les images ne peuvent venir que de l’app, du moteur et du logo de Tchap.
-- **Limite : la synthèse (#1018, #1020, #1033).** La CSP ne couvre pas ce que le moteur envoie lui-même. Du code injecté dans la page peut ranger, par `digest_configure`, sa propre adresse de service avec sa propre clé. Cette adresse attend, et ne sert jamais, tant que l’agent ne l’a pas confirmée dans une fenêtre à part, que la page ne peut ni remplacer ni piloter : seule cette fenêtre a le droit d’appeler les commandes de confirmation (voir « Fenêtre de confirmation de l’adresse de la synthèse » dans [securite.md](securite.md)). Ce qui reste :
-  - l’agent confirme une adresse qu’il n’a pas saisie, sans la lire : la fenêtre le met en garde, montre le serveur en avant, et a le focus sur le refus ;
-  - le code injecté choisit les canaux envoyés à l’adresse confirmée, dans les limites du moteur : jamais un message direct, jamais un salon ouvert aux externes ;
-  - il peut remplacer la clé de l’adresse confirmée par une autre : les synthèses échouent, rien ne part ailleurs.
-  Ce que le moteur garantit aussi : la clé saisie par l’agent ne part jamais vers une autre adresse que la sienne, et ne revient jamais à la page.
-- **À relire.** `src-tauri/tauri.conf.json` ; pour la synthèse, `digest_configure`, `digest_decide`, `key_serves`, `exclusion` et `checked_url` dans `src-tauri/src/matrix/digest.rs`, `src-tauri/src/digest_confirm.rs`, `src-tauri/capabilities/digest-confirm.json`, `src/confirmer-adresse.ts`.
+- **Limite : la synthèse (#1018, #1020, #1033).** La CSP ne couvre pas ce que le moteur envoie lui-même. Du code injecté dans la page peut ranger, par `digest_configure`, sa propre adresse de service, mais aucune clé : la clé se saisit dans une fenêtre à part, où l’agent confirme aussi l’adresse. Seule cette fenêtre a le droit d’appeler les commandes de confirmation, et la page ne peut ni la remplacer, ni la déformer par les commandes de Tauri qui visent une fenêtre (zoom, thème, menus, taille) ; une adresse ou une clé que la fenêtre n’a pas confirmée ne sert jamais (voir « Fenêtre de confirmation de l’adresse de la synthèse » dans [securite.md](securite.md)). Ce qui reste :
+  - l’agent confirme une adresse qu’il n’a pas saisie, sans la lire, et y saisit sa clé : la fenêtre le met en garde, montre le serveur entier en avant et dans le bouton, dit ce qui change quand le serveur est le même, et ne répond qu’après un temps de lecture ;
+  - la page choisit le moment où la fenêtre se rouvre : le temps de lecture repart à chaque retour au premier plan ;
+  - le code injecté choisit les canaux envoyés à l’adresse confirmée, dans les limites du moteur : jamais un message direct (de `m.direct` ou sous la règle `direct`), jamais un salon ouvert aux externes, jamais un espace. Au moment de lire, la règle d’accès se relit sur le serveur (#1021 doit le faire à chaque lecture).
+  Ce que le moteur garantit aussi : la clé saisie par l’agent ne part jamais vers une autre adresse que la sienne, ne passe jamais par la page, et n’y revient jamais.
+- **À relire.** `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json` ; pour la synthèse, `digest_configure`, `digest_request_key`, `digest_decide`, `key_serves`, `exclusion`, `digest_read_exclusion` et `checked_url` dans `src-tauri/src/matrix/digest.rs`, `src-tauri/src/digest_confirm.rs`, `src-tauri/capabilities/digest-confirm.json`, `src/confirmer-adresse.ts`.
 
 ### B. Le réseau
 

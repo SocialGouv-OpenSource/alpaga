@@ -71,6 +71,8 @@ src-tauri/Info.plist
 src-tauri/capabilities/*
 src-tauri/build.rs
 src-tauri/src/digest_confirm.rs
+src-tauri/src/zoom.rs
+src-tauri/src/zoom-clavier.js
 confirmer-adresse.html
 src/confirmer-adresse.ts
 src-tauri/tauri.conf.json ~ csp|pubkey|endpoints|latest\.json|updater|installMode|capabilit|dangerous|assetProtocol|schemes|identifier

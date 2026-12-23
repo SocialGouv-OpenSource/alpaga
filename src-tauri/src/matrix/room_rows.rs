@@ -100,7 +100,7 @@ impl RoomsRefresh {
 pub(super) struct Row {
     fingerprint: u64,
     /// La règle d'accès lue dans l'état du salon, s'il la porte.
-    pub local_rule: Option<Option<bool>>,
+    pub local_rule: Option<super::AccessRule>,
     pub channel: Channel,
 }
 
@@ -119,8 +119,15 @@ impl RowCache {
         self.rows.get(room_id).filter(|row| row.fingerprint == fingerprint)
     }
 
-    pub fn keep(&mut self, room_id: String, fingerprint: u64, local_rule: Option<Option<bool>>, channel: Channel) {
+    pub fn keep(&mut self, room_id: String, fingerprint: u64, local_rule: Option<super::AccessRule>, channel: Channel) {
         self.rows.insert(room_id, Row { fingerprint, local_rule, channel });
+    }
+
+    /// La règle d'accès de la copie locale du salon, telle que le dernier
+    /// calcul l'a lue ; `None` si elle ne la porte pas, ou s'il n'est pas dans
+    /// la liste.
+    pub fn local_rule(&self, room_id: &str) -> Option<super::AccessRule> {
+        self.rows.get(room_id).and_then(|row| row.local_rule)
     }
 
     /// Oublie les salons qui ne sont plus dans la liste.

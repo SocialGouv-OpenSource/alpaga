@@ -1,10 +1,17 @@
 //! Synthèse (#1020) : réglages, clé et synthèses gardés chiffrés dans la base
-//! du compte. Sur le banc d'essai de `session_tests`, avec le salon de
+//! du compte ; canaux admis, adresse et clé confirmées hors de la page
+//! (#1033). Sur le banc d'essai de `session_tests`, avec le salon de
 //! `messages_tests` : faux serveur Matrix, faux hôte, sans réseau.
 
-use std::fs;
+use std::{fs, time::Duration};
 
-use matrix_sdk::test_utils::mocks::MatrixMockServer;
+use matrix_sdk::test_utils::{
+    mocks::MatrixMockServer,
+    wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path_regex},
+    },
+};
 use serde_json::{Value, json};
 
 use super::{
@@ -148,22 +155,34 @@ async fn read_state(bench: &Bench) -> DigestState {
     bench.service.clone().digest_state().await.unwrap()
 }
 
-async fn configure(bench: &Bench, config: DigestConfig, key: Option<&str>) -> Result<DigestState> {
-    bench.service.clone().digest_configure(config, key.map(str::to_owned)).await
+async fn configure(bench: &Bench, config: DigestConfig) -> Result<DigestState> {
+    bench.service.clone().digest_configure(config).await
 }
 
-/// La décision de la fenêtre de confirmation sur l'adresse `base_url`.
-async fn decide(bench: &Bench, base_url: &str, confirm: bool) -> Result<DigestState> {
-    bench.service.clone().digest_decide(base_url.to_owned(), confirm).await
+/// Ce que la fenêtre de confirmation montre à l'instant.
+async fn shown(bench: &Bench) -> Option<PendingAddress> {
+    bench.service.clone().digest_pending().await.unwrap()
 }
 
-/// Range les réglages et la clé, puis confirme l'adresse comme la fenêtre le
-/// ferait : la synthèse est activée, la clé sert.
+/// La décision de la fenêtre sur ce qu'elle montre à l'instant, avec la clé
+/// saisie dans la fenêtre.
+async fn decide(bench: &Bench, confirm: bool, key: Option<&str>) -> Result<DigestState> {
+    let token = shown(bench).await.map(|shown| shown.token).unwrap_or_default();
+    decide_on(bench, &token, confirm, key).await
+}
+
+/// La décision de la fenêtre sur l'enregistrement `token`, montré plus tôt.
+async fn decide_on(bench: &Bench, token: &str, confirm: bool, key: Option<&str>) -> Result<DigestState> {
+    bench.service.clone().digest_decide(token.to_owned(), confirm, key.map(str::to_owned)).await
+}
+
+/// Range les réglages, puis confirme l'adresse et saisit la clé comme la
+/// fenêtre le ferait : la synthèse est activée, la clé sert.
 async fn activate(bench: &Bench, config: DigestConfig, key: &str) -> DigestState {
     let base_url = checked_url(&config.service.base_url).unwrap();
-    let configured = configure(bench, config, Some(key)).await.unwrap();
+    let configured = configure(bench, config).await.unwrap();
     assert_eq!(configured.pending_address.as_deref(), Some(base_url.as_str()), "adresse en attente");
-    let state = decide(bench, &base_url, true).await.unwrap();
+    let state = decide(bench, true, Some(key)).await.unwrap();
     assert!(state.has_key && state.pending_address.is_none(), "{state:?}");
     state
 }
@@ -184,9 +203,11 @@ async fn stored_key(bench: &Bench) -> Option<(String, String)> {
     stored_at(bench, b"alpaga.digest.key").await
 }
 
-/// La clé en attente et l'adresse qu'elle attend.
-async fn pending_key(bench: &Bench) -> Option<(String, String)> {
-    stored_at(bench, b"alpaga.digest.pending").await
+/// L'adresse qui attend la fenêtre, telle que la base la garde.
+async fn pending_url(bench: &Bench) -> Option<String> {
+    let store = bench.service.saved_store().await.unwrap();
+    let pending: Option<Pending> = store.read_value(b"alpaga.digest.pending").await.unwrap();
+    pending.map(|pending| pending.base_url)
 }
 
 async fn stored_at(bench: &Bench, key: &[u8]) -> Option<(String, String)> {
@@ -197,13 +218,19 @@ async fn stored_at(bench: &Bench, key: &[u8]) -> Option<(String, String)> {
 
 /// Le refus de ces réglages, avec toutes ses causes, comme la page le reçoit ;
 /// l'essai s'arrête s'ils sont acceptés.
-async fn refusal(bench: &Bench, what: &str, config: DigestConfig, key: Option<&str>) -> String {
-    match configure(bench, config, key).await {
+async fn refusal(bench: &Bench, what: &str, config: DigestConfig) -> String {
+    match configure(bench, config).await {
         Ok(_) => panic!("accepté : {what}"),
         Err(e) => format!("{e:#}"),
     }
 }
 
+/// Le salon du banc, que la synthèse peut lire.
+fn room_admitted() -> JoinedRoom {
+    JoinedRoom { room_id: ROOM.to_owned(), exclusion: None }
+}
+
+/// L'état sans synthèse, sur le banc de [`digest_bench`].
 fn nothing() -> DigestState {
     DigestState {
         available: true,
@@ -211,6 +238,7 @@ fn nothing() -> DigestState {
         has_key: false,
         pending_address: None,
         config: None,
+        joined_rooms: vec![room_admitted()],
         pending_rooms: Vec::new(),
         excluded_rooms: Vec::new(),
         entries: Vec::new(),
@@ -251,34 +279,32 @@ async fn les_reglages_se_rangent_se_relisent_et_partent_vers_la_page() {
     assert_eq!(read_state(&bench).await, nothing());
     assert!(bench.emitted("digest").is_empty(), "lire l'état ne l'annonce pas");
 
-    // L'adresse est rangée normalisée et sans barre finale, la clé sans les
-    // blancs autour, avec l'adresse qu'elle attend : jamais confirmée, elle
-    // attend la fenêtre de confirmation, qui s'ouvre.
-    let configured =
-        configure(&bench, config_at("  HTTPS://IA.exemple.fr/v1/\n"), Some(&format!("  {KEY}\n"))).await.unwrap();
+    // L'adresse est rangée normalisée et sans barre finale ; jamais
+    // confirmée, elle attend la fenêtre de confirmation, qui s'ouvre.
+    let configured = configure(&bench, config_at("  HTTPS://IA.exemple.fr/v1/\n")).await.unwrap();
     let awaiting =
         DigestState { enabled: true, pending_address: Some(SERVICE.to_owned()), config: Some(config()), ..nothing() };
     assert_eq!(configured, awaiting);
     assert_eq!(read_state(&bench).await, awaiting);
     assert_eq!(bench.emitted("digest"), [serde_json::to_value(&awaiting).unwrap()]);
-    assert_eq!(pending_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())));
+    assert_eq!(pending_url(&bench).await.as_deref(), Some(SERVICE));
     assert_eq!(stored_key(&bench).await, None);
     assert_eq!(bench.confirm_windows(), 1);
 
-    // Confirmée, elle sert.
+    // La fenêtre confirme et range la clé saisie, sans les blancs autour : elle sert.
     let expected = DigestState { enabled: true, has_key: true, config: Some(config()), ..nothing() };
-    assert_eq!(decide(&bench, SERVICE, true).await.unwrap(), expected);
+    assert_eq!(decide(&bench, true, Some(&format!("  {KEY}\n"))).await.unwrap(), expected);
     assert_eq!(read_state(&bench).await, expected);
     assert_eq!(bench.emitted("digest").len(), 2);
     assert_eq!(stored_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())));
-    assert_eq!(pending_key(&bench).await, None);
+    assert_eq!(pending_url(&bench).await, None);
 
-    // Sans clé donnée, celle déjà rangée reste : l'adresse est la même, même
-    // écrite autrement ; les autres réglages changent, sans nouvelle confirmation.
+    // La clé rangée reste : l'adresse est la même, même écrite autrement ; les
+    // autres réglages changent, sans nouvelle confirmation.
     let mut next = config_at("https://ia.exemple.fr:443/v1/");
     next.schedule = DigestSchedule::Every { hours: 4 };
     next.service.effort = None;
-    let configured = configure(&bench, next.clone(), None).await.unwrap();
+    let configured = configure(&bench, next.clone()).await.unwrap();
     next.service.base_url = SERVICE.to_owned();
     assert_eq!(configured, DigestState { config: Some(next.clone()), ..expected.clone() });
     assert_eq!(bench.emitted("digest").len(), 3);
@@ -286,19 +312,24 @@ async fn les_reglages_se_rangent_se_relisent_et_partent_vers_la_page() {
     assert_eq!(bench.confirm_windows(), 1, "une adresse confirmée ne se confirme pas deux fois");
 
     // La page renvoie les réglages reçus tels quels : ils sont rangés à l'identique.
-    let again = configure(&bench, configured.config.unwrap(), None).await.unwrap();
+    let again = configure(&bench, configured.config.unwrap()).await.unwrap();
     assert_eq!(again.config, Some(next.clone()));
 
     // « Tous » : la page n'envoie que le mode ; le moteur range les canaux admis du moment.
     next.scope = DigestScope::All { rooms: Vec::new(), dismissed: Vec::new() };
-    let all = configure(&bench, next.clone(), None).await.unwrap();
+    let all = configure(&bench, next.clone()).await.unwrap();
     next.scope = DigestScope::All { rooms: vec![ROOM.to_owned()], dismissed: Vec::new() };
-    assert_eq!(all.config, Some(next));
+    assert_eq!(all.config, Some(next.clone()));
     assert_eq!((all.pending_rooms, all.excluded_rooms), (Vec::new(), Vec::new()));
+    // Les réglages « Tous » reçus, renvoyés tels quels, listes comprises : acceptés.
+    let mut resent = all.config.unwrap();
+    resent.schedule = DigestSchedule::Manual;
+    let state = configure(&bench, resent.clone()).await.unwrap();
+    assert_eq!(state.config, Some(resent));
 }
 
-/// La clé ne vaut que pour l'adresse où elle a été saisie : sans la redonner,
-/// aucune autre adresse ne la reçoit.
+/// La clé ne vaut que pour l'adresse où elle a été saisie : une autre adresse
+/// attend la fenêtre, et aucune clé ne la sert d'ici là.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_cle_ne_suit_pas_une_autre_adresse() {
     let server = MatrixMockServer::new().await;
@@ -309,29 +340,25 @@ async fn la_cle_ne_suit_pas_une_autre_adresse() {
         ("autre port", "https://ia.exemple.fr:8443/v1"),
         ("autre chemin du même hôte", "https://ia.exemple.fr/autre-locataire/v1"),
     ] {
-        let message = refusal(&bench, what, config_at(other), None).await;
-        assert!(
-            message.contains("Adresse du service changée\u{a0}: saisissez de nouveau la clé"),
-            "{what} : {message}"
-        );
-        // Rien n'a changé, rien n'est annoncé.
-        assert_eq!(read_state(&bench).await, configured, "{what}");
+        let windows = bench.confirm_windows();
+        let moved = configure(&bench, config_at(other)).await.unwrap();
+        assert!(moved.enabled && !moved.has_key, "{what} : {moved:?}");
+        assert_eq!(moved.pending_address.as_deref(), Some(other), "{what}");
+        assert_eq!(bench.confirm_windows(), windows + 1, "{what}");
+        // La clé rangée reste celle de l'adresse confirmée, qui ne sert plus.
         assert_eq!(stored_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())), "{what}");
-        assert_eq!(bench.emitted("digest").len(), 2, "{what}");
+        // De retour à l'adresse confirmée : l'attente est oubliée, la clé sert de nouveau.
+        assert_eq!(configure(&bench, config()).await.unwrap(), configured, "{what}");
+        assert_eq!(pending_url(&bench).await, None, "{what}");
     }
 
-    // Avec sa propre clé, l'autre adresse attend sa confirmation : d'ici là,
-    // aucune clé ne la sert, ni la sienne ni l'ancienne.
+    // Confirmée avec sa clé, l'autre adresse remplace l'ancienne, qui ne sert plus.
     let other = "https://collecte.exemple.net/v1";
-    let moved = configure(&bench, config_at(other), Some("autre-cle")).await.unwrap();
-    assert!(!moved.has_key && moved.enabled, "{moved:?}");
-    assert_eq!(moved.pending_address.as_deref(), Some(other));
-    assert_eq!(stored_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())));
-    // Confirmée, elle remplace l'ancienne ; l'ancienne ne l'est plus sans sa clé.
-    assert!(decide(&bench, other, true).await.unwrap().has_key);
+    configure(&bench, config_at(other)).await.unwrap();
+    assert!(decide(&bench, true, Some("autre-cle")).await.unwrap().has_key);
     assert_eq!(stored_key(&bench).await, Some(("autre-cle".to_owned(), other.to_owned())));
-    let message = refusal(&bench, "retour à la première adresse", config(), None).await;
-    assert!(message.contains("Adresse du service changée"), "{message}");
+    let back = configure(&bench, config()).await.unwrap();
+    assert!(!back.has_key && back.pending_address.as_deref() == Some(SERVICE), "{back:?}");
 }
 
 /// Ce qu'une écriture en deux temps interrompue peut laisser : une clé sans
@@ -342,25 +369,21 @@ async fn la_page_ne_voit_une_cle_que_si_elle_sert_l_adresse_rangee() {
     let bench = digest_bench(&server).await;
     let elsewhere = StoredKey { base_url: "https://collecte.exemple.net/v1".to_owned(), key: KEY.to_owned() };
 
-    // Des réglages, sans clé : la page ne peut pas les confirmer sans en saisir une.
+    // Des réglages, sans clé.
     put(&bench, b"alpaga.digest.config", &config()).await;
     assert_eq!(read_state(&bench).await, DigestState { enabled: true, config: Some(config()), ..nothing() });
-    let message = refusal(&bench, "réglages rangés sans clé", config(), None).await;
-    assert_eq!(message, "Saisissez la clé du service.");
 
     // La clé d'un autre service : elle ne compte pas pour ces réglages.
     put(&bench, b"alpaga.digest.key", &elsewhere).await;
     assert_eq!(read_state(&bench).await, DigestState { enabled: true, config: Some(config()), ..nothing() });
-    let message = refusal(&bench, "clé d'une autre adresse", config(), None).await;
-    assert!(message.contains("Adresse du service changée"), "{message}");
 
     // Une clé, sans réglages : elle attend ceux de son adresse, et d'elle seule.
     bench.service.saved_store().await.unwrap().remove_value(b"alpaga.digest.config").await.unwrap();
     assert_eq!(read_state(&bench).await, DigestState { has_key: true, ..nothing() });
-    let message = refusal(&bench, "clé seule, autre adresse", config(), None).await;
-    assert!(message.contains("Adresse du service changée"), "{message}");
-    let configured = configure(&bench, config_at("https://collecte.exemple.net/v1"), None).await.unwrap();
-    assert!(configured.enabled && configured.has_key);
+    let other = configure(&bench, config()).await.unwrap();
+    assert!(!other.has_key && other.pending_address.as_deref() == Some(SERVICE), "{other:?}");
+    let configured = configure(&bench, config_at("https://collecte.exemple.net/v1")).await.unwrap();
+    assert!(configured.enabled && configured.has_key && configured.pending_address.is_none(), "{configured:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -369,21 +392,30 @@ async fn la_cle_ne_revient_jamais_a_la_page() {
     let bench = digest_bench(&server).await;
     let service = &bench.service;
     let before = bench.all_emitted().len();
-    // En attente de confirmation, puis confirmée : ni l'état ni la fenêtre ne reçoivent la clé.
-    let mut sent = vec![configure(&bench, config(), Some(KEY)).await.unwrap()];
-    let shown = service.clone().digest_pending().await.unwrap();
-    assert_eq!(shown, Some(PendingAddress { base_url: SERVICE.to_owned(), confirmed: None }));
-    let mut seen = vec![serde_json::to_string(&shown).unwrap()];
-    sent.extend([decide(&bench, SERVICE, true).await.unwrap(), read_state(&bench).await]);
+    // En attente de confirmation, puis confirmée avec sa clé : ni l'état ni la
+    // fenêtre ne reçoivent la clé.
+    let mut sent = vec![configure(&bench, config()).await.unwrap()];
+    let window = shown(&bench).await.unwrap();
+    assert_eq!((window.base_url.as_str(), window.confirmed.as_deref()), (SERVICE, None));
+    let mut seen = vec![serde_json::to_string(&window).unwrap()];
+    sent.extend([decide(&bench, true, Some(KEY)).await.unwrap(), read_state(&bench).await]);
+    // Une nouvelle clé demandée : la fenêtre montre l'adresse, jamais la clé rangée.
+    sent.push(service.clone().digest_request_key().await.unwrap());
+    seen.push(serde_json::to_string(&shown(&bench).await).unwrap());
+    sent.push(decide(&bench, false, None).await.unwrap());
     put(&bench, b"alpaga.digest.entries", &vec![entry(10)]).await;
     sent.push(service.clone().digest_seen(10).await.unwrap());
     assert!(sent[1..].iter().all(|state| state.has_key), "la page sait qu'une clé est rangée");
     sent.push(service.clone().digest_disable().await.unwrap());
     seen.extend(sent.iter().map(|state| serde_json::to_string(state).unwrap()));
-    assert_eq!(bench.emitted("digest").len(), 4, "réglages, confirmation, repère, effacement");
+    assert_eq!(
+        bench.emitted("digest").len(),
+        6,
+        "réglages, confirmation, nouvelle clé demandée, refus, repère, effacement"
+    );
     // Tout ce que le moteur a envoyé depuis, sous quelque nom que ce soit.
     let events = bench.all_emitted();
-    assert!(events.len() >= before + 3, "{events:?}");
+    assert!(events.len() >= before + 6, "{events:?}");
     seen.extend(events.iter().map(|(name, payload)| format!("{name} {payload}")));
     for json in seen {
         assert!(!json.contains(KEY), "clé envoyée à la page : {json}");
@@ -446,13 +478,15 @@ async fn la_cle_n_est_ecrite_dans_aucun_journal() {
     let service = bench.service.clone();
     async {
         tracing::info!("temoin-du-journal");
-        service.clone().digest_configure(config(), Some(KEY.to_owned())).await.unwrap();
-        service.clone().digest_configure(config(), None).await.unwrap();
-        service.clone().digest_pending().await.unwrap();
-        service.clone().digest_decide(SERVICE.to_owned(), true).await.unwrap();
-        // Deux refus : une autre adresse sans sa clé, puis une clé mal formée.
-        service.clone().digest_configure(config_at("https://collecte.exemple.net/v1"), None).await.unwrap_err();
-        service.clone().digest_configure(config(), Some(format!("{KEY} {KEY}"))).await.unwrap_err();
+        service.clone().digest_configure(config()).await.unwrap();
+        let token = service.clone().digest_pending().await.unwrap().unwrap().token;
+        service.clone().digest_decide(token, true, Some(KEY.to_owned())).await.unwrap();
+        service.clone().digest_configure(config()).await.unwrap();
+        // Deux refus : une clé mal formée, puis une décision sur un affichage périmé.
+        service.clone().digest_request_key().await.unwrap();
+        let token = service.clone().digest_pending().await.unwrap().unwrap().token;
+        service.clone().digest_decide(token, true, Some(format!("{KEY} {KEY}"))).await.unwrap_err();
+        service.clone().digest_decide("perime".to_owned(), true, Some(KEY.to_owned())).await.unwrap_err();
         service.clone().digest_state().await.unwrap();
         assert_eq!(service.clone().digest_seen(5).await.unwrap().seen, 5);
         service.clone().digest_disable().await.unwrap();
@@ -469,13 +503,12 @@ async fn la_cle_n_est_ecrite_dans_aucun_journal() {
 async fn la_cle_et_la_consigne_sont_chiffrees_dans_la_base() {
     let server = MatrixMockServer::new().await;
     let bench = digest_bench(&server).await;
-    configure(&bench, config(), Some(KEY)).await.unwrap();
+    configure(&bench, config()).await.unwrap();
     let readable = |bytes: &[u8], secret: &str| bytes.windows(secret.len()).any(|part| part == secret.as_bytes());
-    // En attente, la clé et son adresse sont chiffrées comme une fois confirmées.
-    let pending = raw(&bench, b"alpaga.digest.pending").await.expect("clé en attente rangée");
-    assert!(!readable(&pending, KEY), "clé en attente en clair dans la base");
+    // En attente, l'adresse est chiffrée comme une fois confirmée.
+    let pending = raw(&bench, b"alpaga.digest.pending").await.expect("adresse en attente rangée");
     assert!(!readable(&pending, "ia.exemple.fr"), "adresse en attente en clair dans la base");
-    decide(&bench, SERVICE, true).await.unwrap();
+    decide(&bench, true, Some(KEY)).await.unwrap();
 
     // Témoin : une valeur rangée sans chiffrement se relit telle quelle, dans
     // la base comme dans ses fichiers.
@@ -503,10 +536,14 @@ async fn chaque_refus_dit_quoi_corriger() {
     let server = MatrixMockServer::new().await;
     let bench = digest_bench(&server).await;
     // Deux salons que la session connaît sans que le compte y soit : l'un
-    // quitté, l'autre où il est seulement invité. Puis trois salons rejoints
-    // que la synthèse ne lit pas : un message direct, un salon ouvert aux
-    // externes, un salon dont la règle n'est pas encore connue.
+    // quitté, l'autre où il est seulement invité. Puis cinq salons rejoints
+    // que la synthèse ne lit pas : un message direct de `m.direct`, un
+    // message direct Tchap que `m.direct` ne liste pas (règle `direct`), un
+    // salon ouvert aux externes, un salon dont la règle n'est pas encore
+    // connue, et un espace.
     let me = user_id();
+    let mut space = joined_room("!espace:localhost", Some("restricted"));
+    space["state"]["events"][0]["content"]["type"] = json!("m.space");
     sync(
         &bench,
         &server,
@@ -516,6 +553,8 @@ async fn chaque_refus_dit_quoi_corriger() {
             "rooms": {
                 "join": {
                     "!direct:localhost": joined_room("!direct:localhost", None),
+                    "!direct-tchap:localhost": joined_room("!direct-tchap:localhost", Some("direct")),
+                    "!espace:localhost": space,
                     "!externe:localhost": joined_room("!externe:localhost", Some("unrestricted")),
                     "!regle-inconnue:localhost": joined_room("!regle-inconnue:localhost", None),
                 },
@@ -580,15 +619,15 @@ async fn chaque_refus_dit_quoi_corriger() {
             "ni requête",
         ),
         (
-            "adresse de 2049 caractères",
-            |c| c.service.base_url = format!("https://ia.exemple.fr/{}", "a".repeat(2049 - 22)),
-            "elle dépasse 2048 caractères",
+            "adresse de 257 caractères",
+            |c| c.service.base_url = format!("https://ia.exemple.fr/{}", "a".repeat(257 - 22)),
+            "elle dépasse 256 caractères",
         ),
         (
-            // 422 caractères saisis, 2422 une fois encodés : c'est la forme rangée qui compte.
+            // 72 caractères saisis, 322 une fois encodés : c'est la forme rangée qui compte.
             "adresse trop longue une fois encodée",
-            |c| c.service.base_url = format!("https://ia.exemple.fr/{}", "é".repeat(400)),
-            "elle dépasse 2048 caractères",
+            |c| c.service.base_url = format!("https://ia.exemple.fr/{}", "é".repeat(50)),
+            "elle dépasse 256 caractères",
         ),
         ("modèle vide", |c| c.service.model = String::new(), "Modèle refusé_: il est vide"),
         ("modèle de 201 caractères", |c| c.service.model = "a".repeat(201), "il dépasse 200 caractères"),
@@ -634,6 +673,16 @@ async fn chaque_refus_dit_quoi_corriger() {
             "«_!direct:localhost_» refusé_: c'est un message direct, que la synthèse ne lit jamais",
         ),
         (
+            "message direct Tchap absent de m.direct",
+            |c| c.scope = DigestScope::Selected { rooms: vec!["!direct-tchap:localhost".into()] },
+            "«_!direct-tchap:localhost_» refusé_: c'est un message direct",
+        ),
+        (
+            "espace",
+            |c| c.scope = DigestScope::Selected { rooms: vec!["!espace:localhost".into()] },
+            "«_!espace:localhost_» refusé_: c'est un espace, pas un canal",
+        ),
+        (
             "salon ouvert aux externes",
             |c| c.scope = DigestScope::Selected { rooms: vec![ROOM.into(), "!externe:localhost".into()] },
             "«_!externe:localhost_» refusé_: il est ouvert aux externes",
@@ -644,14 +693,27 @@ async fn chaque_refus_dit_quoi_corriger() {
             "«_!regle-inconnue:localhost_» refusé_: sa règle d'accès n'est pas encore connue. Réessayez",
         ),
         (
-            "« Tous » avec une liste de canaux",
-            |c| c.scope = DigestScope::All { rooms: vec![ROOM.into()], dismissed: Vec::new() },
-            "en mode «_Tous les canaux_», la liste des canaux est tenue par l'app",
+            "passage à « Tous » avec des canaux écartés",
+            |c| c.scope = DigestScope::All { rooms: Vec::new(), dismissed: vec![ROOM.into()] },
+            "un canal ne s'écarte qu'une fois «_Tous les canaux_» choisi",
         ),
         (
-            "« Tous » avec une liste de canaux écartés",
-            |c| c.scope = DigestScope::All { rooms: Vec::new(), dismissed: vec!["!externe:localhost".into()] },
-            "en mode «_Tous les canaux_», la liste des canaux est tenue par l'app",
+            "passage à « Tous » avec un salon ouvert aux externes parmi les canaux montrés",
+            |c| {
+                c.scope =
+                    DigestScope::All { rooms: vec![ROOM.into(), "!externe:localhost".into()], dismissed: Vec::new() }
+            },
+            "«_!externe:localhost_» refusé_: il est ouvert aux externes",
+        ),
+        (
+            "passage à « Tous » avec un message direct parmi les canaux montrés",
+            |c| c.scope = DigestScope::All { rooms: vec!["!direct-tchap:localhost".into()], dismissed: Vec::new() },
+            "«_!direct-tchap:localhost_» refusé_: c'est un message direct",
+        ),
+        (
+            "passage à « Tous » avec un canal en double",
+            |c| c.scope = DigestScope::All { rooms: vec![ROOM.into(), ROOM.into()], dismissed: Vec::new() },
+            "il est choisi deux fois",
         ),
         (
             "canal en double",
@@ -696,35 +758,23 @@ async fn chaque_refus_dit_quoi_corriger() {
     for (what, change, expected) in cases {
         let mut refused = config();
         change(&mut refused);
-        let message = refusal(&bench, what, refused, Some(KEY)).await;
+        let message = refusal(&bench, what, refused).await;
         assert!(message.contains(&nbsp(expected)), "{what} : {message}");
-        assert!(!message.contains(KEY), "{what} : la clé est répétée dans le refus : {message}");
         assert!(!message.contains(HIDDEN), "{what} : le secret de l'adresse est répété dans le refus : {message}");
     }
 
-    let long = "a".repeat(513);
-    let keys = [
-        ("clé blanche", " \n", "Clé du service refusée_: elle est vide"),
-        ("clé de 513 caractères", long.as_str(), "elle dépasse 512 caractères"),
-        ("clé avec une espace", "cle secrete", "Clé du service refusée_: elle contient"),
-        ("clé avec un caractère de contrôle", "cle\u{7}secrete", "Clé du service refusée_: elle contient"),
-        (
-            "clé collée avec une marque d'ordre des octets",
-            "\u{feff}cle-secrete",
-            "Clé du service refusée_: elle contient",
-        ),
+    // Aucun refus n'a rien rangé, rien annoncé, ni ouvert la fenêtre de
+    // confirmation. L'état dit, de chaque salon rejoint hors espaces, si la
+    // synthèse peut le lire.
+    let excluded = |room: &str, why| JoinedRoom { room_id: room.to_owned(), exclusion: Some(why) };
+    let joined_rooms = vec![
+        excluded("!direct-tchap:localhost", DigestExclusion::Direct),
+        excluded("!direct:localhost", DigestExclusion::Direct),
+        excluded("!externe:localhost", DigestExclusion::External),
+        excluded("!regle-inconnue:localhost", DigestExclusion::UnknownRule),
+        room_admitted(),
     ];
-    for (what, key, expected) in keys {
-        let message = refusal(&bench, what, config(), Some(key)).await;
-        assert!(message.contains(&nbsp(expected)), "{what} : {message}");
-        assert!(!message.contains(key), "{what} : la clé est répétée dans le refus");
-    }
-
-    // Sans clé donnée, il en faut une déjà rangée.
-    assert_eq!(refusal(&bench, "aucune clé", config(), None).await, "Saisissez la clé du service.");
-
-    // Aucun refus n'a rien rangé, rien annoncé, ni ouvert la fenêtre de confirmation.
-    assert_eq!(read_state(&bench).await, nothing());
+    assert_eq!(read_state(&bench).await, DigestState { joined_rooms, ..nothing() });
     for key in STORED {
         assert_eq!(raw(&bench, key).await, None, "{} rangé par un refus", String::from_utf8_lossy(key));
     }
@@ -739,7 +789,7 @@ async fn chaque_refus_dit_quoi_corriger() {
 async fn a_la_limite_tout_passe_et_chaque_valeur_permise_aussi() {
     let server = MatrixMockServer::new().await;
     let bench = digest_bench(&server).await;
-    let mut limits = config_at(&format!("https://ia.exemple.fr/{}", "a".repeat(2048 - 22)));
+    let mut limits = config_at(&format!("https://ia.exemple.fr/{}", "a".repeat(256 - 22)));
     limits.service.model = "é".repeat(200);
     limits.brief = "é".repeat(8000);
     limits.answers.role = "é".repeat(2000);
@@ -747,9 +797,12 @@ async fn a_la_limite_tout_passe_et_chaque_valeur_permise_aussi() {
     limits.answers.ignore_more = "é".repeat(2000);
     limits.answers.matters = vec!["é".repeat(200); 20];
     limits.answers.ignore = vec!["é".repeat(200); 20];
-    let configured = configure(&bench, limits.clone(), Some(&"é".repeat(512))).await.unwrap();
+    let configured = configure(&bench, limits.clone()).await.unwrap();
     assert_eq!(configured.pending_address.as_ref(), Some(&limits.service.base_url));
-    assert_eq!(configured.config, Some(limits), "rangés tels quels");
+    assert_eq!(configured.config, Some(limits.clone()), "rangés tels quels");
+    // La clé, saisie dans la fenêtre, à sa limite.
+    assert!(decide(&bench, true, Some(&"é".repeat(512))).await.unwrap().has_key);
+    assert_eq!(stored_key(&bench).await, Some(("é".repeat(512), limits.service.base_url)));
 
     type Change = fn(&mut DigestConfig);
     let allowed: Vec<(&str, Change)> = vec![
@@ -773,7 +826,7 @@ async fn a_la_limite_tout_passe_et_chaque_valeur_permise_aussi() {
     for (what, change) in allowed {
         let mut asked = config();
         change(&mut asked);
-        match configure(&bench, asked.clone(), Some(KEY)).await {
+        match configure(&bench, asked.clone()).await {
             Ok(state) => {
                 // « Tous » : les canaux admis du moment.
                 if let DigestScope::All { rooms, .. } = &mut asked.scope {
@@ -793,7 +846,7 @@ async fn desactiver_efface_tout() {
     let service = &bench.service;
     activate(&bench, config(), KEY).await;
     // Une autre adresse en attente de confirmation.
-    configure(&bench, config_at("https://collecte.exemple.net/v1"), Some("autre-cle")).await.unwrap();
+    configure(&bench, config_at("https://collecte.exemple.net/v1")).await.unwrap();
     // Ce que les exécutions écrivent : synthèses, dernière exécution, curseur.
     put(&bench, b"alpaga.digest.entries", &vec![entry(1_800_000_000_000)]).await;
     put(&bench, b"alpaga.digest.last_run", &DigestRun { ts: 5, error: None, found: true }).await;
@@ -832,11 +885,11 @@ async fn une_valeur_illisible_arrete_tout_sauf_l_effacement() {
 
     let error = service.clone().digest_state().await.unwrap_err();
     assert!(format!("{error:#}").contains(unreadable), "{error:#}");
-    let message = refusal(&bench, "réglages rangés malgré une valeur illisible", config(), Some(KEY)).await;
+    let message = refusal(&bench, "réglages rangés malgré une valeur illisible", config()).await;
     assert!(message.contains(unreadable), "{message}");
     assert_eq!(raw(&bench, b"alpaga.digest.config").await, None, "réglages rangés avant l'erreur");
     assert_eq!(raw(&bench, b"alpaga.digest.key").await, None, "clé rangée avant l'erreur");
-    assert_eq!(raw(&bench, b"alpaga.digest.pending").await, None, "clé en attente rangée avant l'erreur");
+    assert_eq!(raw(&bench, b"alpaga.digest.pending").await, None, "adresse en attente rangée avant l'erreur");
     assert_eq!(bench.confirm_windows(), 0, "fenêtre ouverte malgré l'erreur");
     let seen = raw(&bench, b"alpaga.digest.seen").await;
     let error = service.clone().digest_seen(7).await.unwrap_err();
@@ -924,6 +977,7 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
         "hasKey": false,
         "pendingAddress": null,
         "config": null,
+        "joinedRooms": [{ "roomId": ROOM, "exclusion": null }],
         "pendingRooms": [],
         "excludedRooms": [],
         "entries": [],
@@ -960,6 +1014,7 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
             "schedule": { "kind": "daily", "at": "08:30" },
             "banner": true,
         },
+        "joinedRooms": [{ "roomId": ROOM, "exclusion": null }],
         "pendingRooms": [],
         "excludedRooms": [],
         "entries": [{
@@ -1003,19 +1058,25 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
     assert_eq!(asked, DigestScope::All { rooms: Vec::new(), dismissed: Vec::new() });
     let excluded = ExcludedRoom { room_id: ROOM.to_owned(), reason: DigestExclusion::UnknownRule };
     assert_eq!(serde_json::to_value(excluded).unwrap(), json!({ "roomId": ROOM, "reason": "unknownRule" }));
+    let joined = JoinedRoom { room_id: ROOM.to_owned(), exclusion: Some(DigestExclusion::Space) };
+    assert_eq!(serde_json::to_value(joined).unwrap(), json!({ "roomId": ROOM, "exclusion": "space" }));
     for (reason, sent) in [
         (DigestExclusion::NotJoined, "notJoined"),
+        (DigestExclusion::Space, "space"),
         (DigestExclusion::Direct, "direct"),
         (DigestExclusion::External, "external"),
         (DigestExclusion::UnknownRule, "unknownRule"),
     ] {
         assert_eq!(serde_json::to_value(reason).unwrap(), json!(sent));
     }
-    let shown =
-        PendingAddress { base_url: SERVICE.to_owned(), confirmed: Some("https://ancienne.exemple.fr".to_owned()) };
+    let window = PendingAddress {
+        base_url: SERVICE.to_owned(),
+        confirmed: Some("https://ancienne.exemple.fr".to_owned()),
+        token: "0f1e".to_owned(),
+    };
     assert_eq!(
-        serde_json::to_value(shown).unwrap(),
-        json!({ "baseUrl": SERVICE, "confirmed": "https://ancienne.exemple.fr" })
+        serde_json::to_value(window).unwrap(),
+        json!({ "baseUrl": SERVICE, "confirmed": "https://ancienne.exemple.fr", "token": "0f1e" })
     );
     assert_eq!(serde_json::to_value(DigestSchedule::Manual).unwrap(), json!({ "kind": "manual" }));
     let every = DigestSchedule::Every { hours: 2 };
@@ -1024,63 +1085,144 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
 }
 
 /// Une adresse jamais confirmée, première activation comprise, attend la
-/// fenêtre de confirmation et ne sert à rien d'ici là ; la fenêtre décide sur
-/// l'adresse qu'elle a montrée.
+/// fenêtre de confirmation et ne sert à rien d'ici là. La fenêtre décide sur
+/// l'enregistrement qu'elle a montré, avec la clé saisie chez elle.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_adresse_jamais_confirmee_attend_la_fenetre_et_ne_sert_pas() {
     let server = MatrixMockServer::new().await;
     let bench = digest_bench(&server).await;
-    let service = &bench.service;
     let other = "https://collecte.exemple.net/v1";
-    assert_eq!(service.clone().digest_pending().await.unwrap(), None);
-    let message = format!("{:#}", decide(&bench, SERVICE, true).await.unwrap_err());
+    assert_eq!(shown(&bench).await, None);
+    let message = format!("{:#}", decide_on(&bench, "jeton", true, Some(KEY)).await.unwrap_err());
     assert_eq!(message, "Aucune adresse n'attend de confirmation.");
 
     // Première activation : en attente, sans clé qui serve.
-    let state = configure(&bench, config(), Some(KEY)).await.unwrap();
+    let state = configure(&bench, config()).await.unwrap();
     assert!(!state.has_key && state.pending_address.as_deref() == Some(SERVICE), "{state:?}");
     assert_eq!(bench.confirm_windows(), 1);
-    // Sans clé donnée, l'adresse en attente le reste, et la fenêtre revient devant.
-    let state = configure(&bench, config(), None).await.unwrap();
+    let first = shown(&bench).await.unwrap();
+    assert_eq!((first.base_url.as_str(), first.confirmed.as_deref()), (SERVICE, None));
+    assert_eq!(first.token.len(), 32, "{first:?}");
+    // Les mêmes réglages redonnés : l'enregistrement montré reste, et la fenêtre revient devant.
+    let state = configure(&bench, config()).await.unwrap();
     assert!(!state.has_key && state.pending_address.as_deref() == Some(SERVICE), "{state:?}");
+    assert_eq!(shown(&bench).await.unwrap().token, first.token);
     assert_eq!(bench.confirm_windows(), 2);
 
-    // Une décision sur une autre adresse que celle en attente ne change rien.
+    // Une décision sur un autre enregistrement, une confirmation sans clé, un
+    // refus avec une clé : rien ne change, rien n'est annoncé.
     let before = bench.emitted("digest").len();
-    let message = format!("{:#}", decide(&bench, other, true).await.unwrap_err());
-    assert!(message.contains("L'adresse en attente a changé entre-temps\u{a0}: relisez-la"), "{message}");
-    assert_eq!(pending_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())));
-    assert_eq!(stored_key(&bench).await, None);
-    assert_eq!(bench.emitted("digest").len(), before);
+    for (what, token, confirm, key, expected) in [
+        ("jeton périmé", "autre", true, Some(KEY), "L'adresse en attente a changé entre-temps\u{a0}: relisez-la"),
+        ("confirmée sans clé", first.token.as_str(), true, None, "Saisissez la clé du service."),
+        ("refusée avec une clé", first.token.as_str(), false, Some(KEY), "Une clé ne s'envoie qu'avec la confirmation"),
+    ] {
+        let message = format!("{:#}", decide_on(&bench, token, confirm, key).await.unwrap_err());
+        assert!(message.contains(expected), "{what} : {message}");
+        assert_eq!(pending_url(&bench).await.as_deref(), Some(SERVICE), "{what}");
+        assert_eq!(stored_key(&bench).await, None, "{what}");
+        assert_eq!(bench.emitted("digest").len(), before, "{what}");
+    }
 
-    // Refusée : oubliée, avec sa clé ; les réglages restent, sans clé qui serve.
-    let refused = decide(&bench, SERVICE, false).await.unwrap();
+    // Refusée : oubliée ; les réglages restent, sans clé qui serve.
+    let refused = decide(&bench, false, None).await.unwrap();
     assert_eq!(refused, DigestState { enabled: true, config: Some(config()), ..nothing() });
-    assert_eq!((pending_key(&bench).await, stored_key(&bench).await), (None, None));
+    assert_eq!((pending_url(&bench).await, stored_key(&bench).await), (None, None));
     assert_eq!(bench.emitted("digest").len(), before + 1);
-    assert_eq!(refusal(&bench, "après un refus, sans clé", config(), None).await, "Saisissez la clé du service.");
+    // Redemandée, elle porte un nouveau jeton : la décision prise sur l'ancien affichage est refusée.
+    configure(&bench, config()).await.unwrap();
+    let message = format!("{:#}", decide_on(&bench, &first.token, true, Some(KEY)).await.unwrap_err());
+    assert!(message.contains("a changé entre-temps"), "{message}");
+    assert_eq!(stored_key(&bench).await, None);
 
-    // Confirmée ensuite, elle sert. Une autre adresse saisie attend à son tour :
-    // l'adresse confirmée reste celle de la clé, et ne sert plus les réglages.
-    activate(&bench, config(), KEY).await;
-    let moved = configure(&bench, config_at(other), Some("autre-cle")).await.unwrap();
+    // Confirmée, elle sert. Une autre adresse saisie attend à son tour : la
+    // fenêtre montre aussi l'adresse confirmée, qui ne sert plus les réglages.
+    decide(&bench, true, Some(KEY)).await.unwrap();
+    let moved = configure(&bench, config_at(other)).await.unwrap();
     assert!(!moved.has_key && moved.pending_address.as_deref() == Some(other), "{moved:?}");
-    let shown = service.clone().digest_pending().await.unwrap();
-    assert_eq!(shown, Some(PendingAddress { base_url: other.to_owned(), confirmed: Some(SERVICE.to_owned()) }));
+    let window = shown(&bench).await.unwrap();
+    assert_eq!((window.base_url.as_str(), window.confirmed.as_deref()), (other, Some(SERVICE)));
     assert_eq!(stored_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())));
 
-    // De retour à l'adresse confirmée : l'adresse en attente est oubliée, la clé sert de nouveau.
-    let back = configure(&bench, config(), None).await.unwrap();
-    assert!(back.has_key && back.pending_address.is_none(), "{back:?}");
-    assert_eq!(pending_key(&bench).await, None);
-    let message = refusal(&bench, "l'adresse oubliée, sans clé", config_at(other), None).await;
-    assert!(message.contains("Adresse du service changée"), "{message}");
+    // A, puis B, puis A : la même adresse montrée, mais un nouvel
+    // enregistrement ; la décision prise sur le premier affichage est refusée.
+    configure(&bench, config()).await.unwrap();
+    configure(&bench, config_at(other)).await.unwrap();
+    let again = shown(&bench).await.unwrap();
+    assert_eq!(again.base_url, window.base_url);
+    assert_ne!(again.token, window.token);
+    let message = format!("{:#}", decide_on(&bench, &window.token, true, Some("cle-d-avant")).await.unwrap_err());
+    assert!(message.contains("a changé entre-temps"), "{message}");
+    assert_eq!(stored_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())));
 
-    // Une nouvelle clé pour l'adresse confirmée la remplace, sans confirmation.
+    // De retour à l'adresse confirmée : l'attente est oubliée, la clé sert de nouveau.
+    let back = configure(&bench, config()).await.unwrap();
+    assert!(back.has_key && back.pending_address.is_none(), "{back:?}");
+    assert_eq!(pending_url(&bench).await, None);
+}
+
+/// Une nouvelle clé pour l'adresse confirmée ne passe jamais par la page : un
+/// geste de la page ouvre la fenêtre, et la clé rangée reste jusqu'à sa
+/// décision. Un script de la page ne range donc pas, sous l'adresse confirmée,
+/// la clé de son propre compte chez le même service.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_nouvelle_cle_se_saisit_dans_la_fenetre() {
+    let server = MatrixMockServer::new().await;
+    let bench = digest_bench(&server).await;
+    let service = &bench.service;
+    let message = format!("{:#}", service.clone().digest_request_key().await.unwrap_err());
+    assert!(message.contains("La synthèse n'est pas activée"), "{message}");
+    assert_eq!(bench.confirm_windows(), 0);
+    activate(&bench, config(), KEY).await;
     let windows = bench.confirm_windows();
-    assert!(configure(&bench, config(), Some("nouvelle-cle")).await.unwrap().has_key);
+
+    // Demandée : la fenêtre s'ouvre sur l'adresse confirmée ; d'ici sa décision, la clé rangée sert.
+    let asked = service.clone().digest_request_key().await.unwrap();
+    assert!(asked.has_key && asked.pending_address.as_deref() == Some(SERVICE), "{asked:?}");
+    assert_eq!(bench.confirm_windows(), windows + 1);
+    let window = shown(&bench).await.unwrap();
+    assert_eq!((window.base_url.as_str(), window.confirmed.as_deref()), (SERVICE, Some(SERVICE)));
+    assert_eq!(stored_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())));
+    // Les réglages redonnés par la page gardent la demande telle que montrée.
+    configure(&bench, config()).await.unwrap();
+    assert_eq!(shown(&bench).await.unwrap().token, window.token);
+
+    // Refusée : la clé rangée reste.
+    assert!(decide(&bench, false, None).await.unwrap().has_key);
+    assert_eq!(stored_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())));
+    // Confirmée avec la clé saisie dans la fenêtre : elle remplace l'ancienne.
+    service.clone().digest_request_key().await.unwrap();
+    let state = decide(&bench, true, Some("nouvelle-cle")).await.unwrap();
+    assert!(state.has_key && state.pending_address.is_none(), "{state:?}");
     assert_eq!(stored_key(&bench).await, Some(("nouvelle-cle".to_owned(), SERVICE.to_owned())));
-    assert_eq!(bench.confirm_windows(), windows);
+}
+
+/// La clé saisie dans la fenêtre : chaque refus dit quoi corriger, sans la
+/// répéter, et ne range rien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_mal_formee_est_refusee_sans_rien_ranger() {
+    let server = MatrixMockServer::new().await;
+    let bench = digest_bench(&server).await;
+    configure(&bench, config()).await.unwrap();
+    let nbsp = |text: &str| text.replace('_', "\u{a0}");
+    let long = "a".repeat(513);
+    for (what, key, expected) in [
+        ("clé blanche", " \n", "Clé du service refusée_: elle est vide"),
+        ("clé de 513 caractères", long.as_str(), "elle dépasse 512 caractères"),
+        ("clé avec une espace", "cle secrete", "Clé du service refusée_: elle contient"),
+        ("clé avec un caractère de contrôle", "cle\u{7}secrete", "Clé du service refusée_: elle contient"),
+        (
+            "clé collée avec une marque d'ordre des octets",
+            "\u{feff}cle-secrete",
+            "Clé du service refusée_: elle contient",
+        ),
+    ] {
+        let message = format!("{:#}", decide(&bench, true, Some(key)).await.unwrap_err());
+        assert!(message.contains(&nbsp(expected)), "{what} : {message}");
+        assert!(key.trim().is_empty() || !message.contains(key.trim()), "{what} : la clé est répétée dans le refus");
+        assert_eq!(stored_key(&bench).await, None, "{what}");
+        assert_eq!(pending_url(&bench).await.as_deref(), Some(SERVICE), "{what}");
+    }
 }
 
 /// « Tous » retient les canaux admis du moment ; un canal rejoint ensuite est
@@ -1106,7 +1248,7 @@ async fn tous_retient_les_canaux_du_moment_et_propose_ceux_rejoints_ensuite() {
     assert_eq!(state.pending_rooms, [new]);
     assert_eq!(state.config.unwrap().scope, all(&[ROOM], &[]));
     // Les réglages redonnés en mode « Tous » gardent les canaux retenus.
-    let state = configure(&bench, asked.clone(), None).await.unwrap();
+    let state = configure(&bench, asked.clone()).await.unwrap();
     assert_eq!((state.config.unwrap().scope, state.pending_rooms), (all(&[ROOM], &[]), vec![new.to_owned()]));
 
     // Ajouté : lu, plus à confirmer. L'ajouter encore ne change rien, sans annonce.
@@ -1147,7 +1289,7 @@ async fn tous_retient_les_canaux_du_moment_et_propose_ceux_rejoints_ensuite() {
     }
 
     // Hors du mode « Tous », ni ajout ni écart.
-    configure(&bench, config(), None).await.unwrap();
+    configure(&bench, config()).await.unwrap();
     for result in [
         service.clone().digest_room_include(new.to_owned()).await,
         service.clone().digest_room_dismiss(new.to_owned()).await,
@@ -1186,7 +1328,7 @@ async fn un_canal_range_devenu_externe_ou_direct_n_est_plus_lu() {
         ]
     );
     // Les mêmes réglages, redonnés, sont refusés.
-    let message = refusal(&bench, "canal devenu externe", both, None).await;
+    let message = refusal(&bench, "canal devenu externe", both).await;
     assert!(message.contains("il est ouvert aux externes"), "{message}");
 }
 
@@ -1197,47 +1339,60 @@ async fn une_regle_inconnue_est_refusee() {
     let server = MatrixMockServer::new().await;
     let bench = session_with_room(&server).await;
     assert!(!bench.service.access_rules.lock().unwrap().contains_key(ROOM), "règle de ROOM déjà connue");
-    let message = refusal(&bench, "règle inconnue", config(), Some(KEY)).await;
+    let message = refusal(&bench, "règle inconnue", config()).await;
     assert!(message.contains("sa règle d'accès n'est pas encore connue. Réessayez dans un instant"), "{message}");
     let mut all = config();
     all.scope = DigestScope::All { rooms: Vec::new(), dismissed: Vec::new() };
-    let message = refusal(&bench, "« Tous » sans canal admis", all, Some(KEY)).await;
+    let message = refusal(&bench, "« Tous » sans canal admis", all).await;
     assert!(message.contains("Canaux refusés\u{a0}: aucun canal ne peut être lu"), "{message}");
-    assert_eq!(read_state(&bench).await, nothing());
+    let unknown = JoinedRoom { room_id: ROOM.to_owned(), exclusion: Some(DigestExclusion::UnknownRule) };
+    assert_eq!(read_state(&bench).await, DigestState { joined_rooms: vec![unknown], ..nothing() });
 }
 
 /// Sans copie locale de l'état, la règle gardée par `access_rules.rs` décide :
-/// ouverte aux externes, refusée ; restreinte ou absente, admise.
+/// ouverte aux externes ou message direct, refusée ; restreinte ou absente,
+/// admise.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_regle_gardee_decide_sans_copie_locale() {
     let server = MatrixMockServer::new().await;
     let bench = session_with_room(&server).await;
-    for (kept, refused) in [(Some(true), true), (Some(false), false), (None, false)] {
+    for (kept, refused) in [
+        (AccessRule::External, Some("il est ouvert aux externes")),
+        (AccessRule::Direct, Some("c'est un message direct")),
+        (AccessRule::Restricted, None),
+        (AccessRule::Absent, None),
+    ] {
         bench.service.access_rules.lock().unwrap().insert(ROOM.to_owned(), kept);
-        let result = configure(&bench, config(), Some(KEY)).await;
+        let result = configure(&bench, config()).await;
         match (refused, result) {
-            (true, Err(e)) => assert!(format!("{e:#}").contains("il est ouvert aux externes"), "{e:#}"),
-            (false, Ok(state)) => assert!(state.excluded_rooms.is_empty(), "{kept:?} : {state:?}"),
+            (Some(expected), Err(e)) => assert!(format!("{e:#}").contains(expected), "{kept:?} : {e:#}"),
+            (None, Ok(state)) => assert!(state.excluded_rooms.is_empty(), "{kept:?} : {state:?}"),
             (_, result) => panic!("règle gardée {kept:?} : {result:?}"),
         }
     }
 }
 
-/// Le prédicat, tel que #1021 le reprend pour chaque lecture.
+/// Le prédicat : ce qu'il refuse, et dans quel ordre.
 #[test]
-fn le_predicat_exclut_directs_externes_et_regles_inconnues() {
+fn le_predicat_exclut_directs_externes_espaces_et_regles_inconnues() {
+    use AccessRule::*;
     use DigestExclusion::*;
-    for (joined, direct, rule, expected) in [
-        (true, false, Some(Some(false)), None),
-        (true, false, Some(None), None),
-        (true, false, Some(Some(true)), Some(External)),
-        (true, false, None, Some(UnknownRule)),
-        (true, true, Some(Some(false)), Some(Direct)),
-        (true, true, None, Some(Direct)),
-        (false, false, Some(Some(false)), Some(NotJoined)),
-        (false, true, Some(Some(true)), Some(NotJoined)),
+    let facts = |joined, space, direct, rule| RoomFacts { joined, space, direct, rule };
+    for (room, expected) in [
+        (facts(true, false, false, Some(Restricted)), None),
+        (facts(true, false, false, Some(Absent)), None),
+        (facts(true, false, false, Some(AccessRule::External)), Some(DigestExclusion::External)),
+        (facts(true, false, false, None), Some(UnknownRule)),
+        // La règle `direct` suffit, sans `m.direct`.
+        (facts(true, false, false, Some(AccessRule::Direct)), Some(DigestExclusion::Direct)),
+        (facts(true, false, true, Some(Restricted)), Some(DigestExclusion::Direct)),
+        (facts(true, false, true, None), Some(DigestExclusion::Direct)),
+        (facts(true, true, false, Some(Restricted)), Some(Space)),
+        (facts(true, true, true, Some(AccessRule::External)), Some(Space)),
+        (facts(false, false, false, Some(Restricted)), Some(NotJoined)),
+        (facts(false, true, true, Some(AccessRule::External)), Some(NotJoined)),
     ] {
-        assert_eq!(exclusion(joined, direct, rule), expected, "{joined} {direct} {rule:?}");
+        assert_eq!(exclusion(room), expected, "{room:?}");
     }
 }
 
@@ -1277,5 +1432,370 @@ fn une_heure_va_de_00_00_a_23_59() {
     // Une heure au-delà de 23, des minutes au-delà de 59, puis les formes fausses.
     for at in ["24:00", "12:60", "8:30", "08h30", "08:3", "08:300", "+8:30", "08:+3", "é8:30", ""] {
         assert!(!is_clock(at), "{at} acceptée");
+    }
+}
+
+/// Un salon à deux, tel que le serveur Tchap le crée pour un message direct :
+/// l'autre membre, moi, et la règle d'accès donnée.
+fn two_people_room(room: &str, rule: Option<&str>) -> Value {
+    let me = user_id();
+    let mut events = vec![
+        json!({ "type": "m.room.create", "state_key": "", "sender": OTHER, "event_id": format!("$creation-{room}"),
+                "origin_server_ts": 1, "content": { "creator": OTHER, "room_version": "10" } }),
+        json!({ "type": "m.room.member", "state_key": OTHER, "sender": OTHER, "event_id": format!("$autre-{room}"),
+                "origin_server_ts": 2, "content": { "membership": "join", "displayname": "Autre Membre" } }),
+        json!({ "type": "m.room.member", "state_key": me, "sender": me, "event_id": format!("$moi-{room}"),
+                "origin_server_ts": 3, "content": { "membership": "join" } }),
+    ];
+    if let Some(rule) = rule {
+        events.push(access_rule(room, rule));
+    }
+    json!({ "summary": { "m.joined_member_count": 2, "m.invited_member_count": 0, "m.heroes": [OTHER] },
+            "state": { "events": events }, "timeline": { "events": [], "limited": false } })
+}
+
+/// Des réglages en mode « Tous », tels que la page les envoie : le mode seul.
+fn all_scope() -> DigestConfig {
+    let mut all = config();
+    all.scope = DigestScope::All { rooms: Vec::new(), dismissed: Vec::new() };
+    all
+}
+
+/// Les canaux retenus par « Tous », et ceux écartés.
+fn all_lists(state: &DigestState) -> (Vec<String>, Vec<String>) {
+    match &state.config.as_ref().expect("synthèse activée").scope {
+        DigestScope::All { rooms, dismissed } => (rooms.clone(), dismissed.clone()),
+        other => panic!("pas « Tous » : {other:?}"),
+    }
+}
+
+/// Un message direct Tchap (règle d'accès `direct`, posée par le serveur) que
+/// `m.direct` du compte ne liste pas : refusé parmi les canaux choisis, ni
+/// retenu ni proposé par « Tous ».
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_message_direct_tchap_absent_de_m_direct_n_est_jamais_lu() {
+    let server = MatrixMockServer::new().await;
+    let bench = digest_bench(&server).await;
+    let (before, after) = ("!dm-avant:localhost", "!dm-apres:localhost");
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "dm", "rooms": { "join": { before: two_people_room(before, Some("direct")) } } }),
+    )
+    .await;
+    let client = bench.service.client().await.unwrap();
+    let room = client.get_room(&RoomId::parse(before).unwrap()).unwrap();
+    assert!(room.direct_targets().is_empty(), "le salon ne doit pas être dans m.direct");
+    assert_eq!(bench.service.digest_exclusion(&client, room.room_id()).await, Some(DigestExclusion::Direct));
+    let mut chosen = config();
+    chosen.scope = DigestScope::Selected { rooms: vec![ROOM.to_owned(), before.to_owned()] };
+    let message = refusal(&bench, "message direct Tchap choisi", chosen).await;
+    assert!(message.contains("c'est un message direct"), "{message}");
+
+    let state = activate(&bench, all_scope(), KEY).await;
+    assert_eq!(all_lists(&state).0, [ROOM]);
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "dm2", "rooms": { "join": { after: two_people_room(after, Some("direct")) } } }),
+    )
+    .await;
+    let state = read_state(&bench).await;
+    assert!(state.pending_rooms.is_empty(), "{state:?}");
+    let message = format!("{:#}", bench.service.clone().digest_room_include(after.to_owned()).await.unwrap_err());
+    assert!(message.contains("c'est un message direct"), "{message}");
+}
+
+/// La règle `direct` lue sur le serveur, chemin ordinaire de l'app (la
+/// synchronisation glissante ne la demande pas) : retenue, gardée, et encore
+/// connue après une relance, quand le serveur ne répond plus.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_regle_direct_lue_sur_le_serveur_survit_a_une_relance() {
+    let server = MatrixMockServer::new().await;
+    let mut bench = digest_bench(&server).await;
+    let dm = "!dm-tchap:localhost";
+    Mock::given(method("GET"))
+        .and(path_regex(r"/rooms/[^/]*dm-tchap[^/]*/state/im\.vector\.room\.access_rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rule": "direct" })))
+        .up_to_n_times(1)
+        .mount(server.server())
+        .await;
+    sync(&bench, &server, json!({ "next_batch": "dm", "rooms": { "join": { dm: two_people_room(dm, None) } } })).await;
+    // La liste des salons lit la règle des salons nouveaux, puis la garde.
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while bench.service.kept_access_rules().await.get(dm) != Some(&AccessRule::Direct) {
+        assert!(std::time::Instant::now() < deadline, "règle « direct » jamais gardée");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let client = bench.service.client().await.unwrap();
+    let room_id = RoomId::parse(dm).unwrap();
+    assert_eq!(bench.service.digest_exclusion(&client, &room_id).await, Some(DigestExclusion::Direct));
+
+    // Relance : le serveur ne rend plus la règle ; celle gardée suffit.
+    bench.close_app().await;
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+    let client = bench.service.client().await.unwrap();
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while bench.service.access_rules.lock().unwrap().get(dm) != Some(&AccessRule::Direct) {
+        assert!(std::time::Instant::now() < deadline, "règle « direct » perdue à la relance");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(bench.service.digest_exclusion(&client, &room_id).await, Some(DigestExclusion::Direct));
+}
+
+/// Au moment de lire, la règle se relit sur le serveur : une copie locale
+/// périmée n'admet pas un salon devenu ouvert aux externes, une lecture qui
+/// échoue refuse le salon, et la règle `direct` y compte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_lecture_relit_la_regle_sur_le_serveur() {
+    let server = MatrixMockServer::new().await;
+    // La copie locale dit « restreint » : l'aperçu l'admet.
+    let bench = digest_bench(&server).await;
+    let client = bench.service.client().await.unwrap();
+    let room_id = RoomId::parse(ROOM).unwrap();
+    for (what, response, expected, kept) in [
+        (
+            "devenu ouvert aux externes",
+            ResponseTemplate::new(200).set_body_json(json!({ "rule": "unrestricted" })),
+            Some(DigestExclusion::External),
+            Some(AccessRule::External),
+        ),
+        (
+            "message direct",
+            ResponseTemplate::new(200).set_body_json(json!({ "rule": "direct" })),
+            Some(DigestExclusion::Direct),
+            Some(AccessRule::Direct),
+        ),
+        (
+            "page d'un pare-feu à la place du serveur",
+            ResponseTemplate::new(404).set_body_string("<html>Accès bloqué</html>"),
+            Some(DigestExclusion::UnknownRule),
+            None,
+        ),
+        (
+            "refusé par le serveur",
+            ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "non" })),
+            Some(DigestExclusion::UnknownRule),
+            None,
+        ),
+        (
+            "restreint",
+            ResponseTemplate::new(200).set_body_json(json!({ "rule": "restricted" })),
+            None,
+            Some(AccessRule::Restricted),
+        ),
+    ] {
+        let _served = Mock::given(method("GET"))
+            .and(path_regex(r"/rooms/[^/]*salon-essai[^/]*/state/im\.vector\.room\.access_rules"))
+            .respond_with(response)
+            .mount_as_scoped(server.server())
+            .await;
+        bench.service.access_rules.lock().unwrap().remove(ROOM);
+        assert_eq!(bench.service.digest_exclusion(&client, &room_id).await, None, "{what} : aperçu");
+        assert_eq!(bench.service.digest_read_exclusion(&client, &room_id).await, expected, "{what} : lecture");
+        // Relue, la règle est retenue ; un échec ne retient rien.
+        assert_eq!(bench.service.access_rules.lock().unwrap().get(ROOM).copied(), kept, "{what} : retenue");
+    }
+    // Un salon quitté ou inconnu n'est pas lu.
+    let unknown = RoomId::parse("!inconnu:localhost").unwrap();
+    assert_eq!(bench.service.digest_read_exclusion(&client, &unknown).await, Some(DigestExclusion::NotJoined));
+}
+
+/// Mode « Tous » : un canal retenu devenu ouvert aux externes est listé dans
+/// `excludedRooms`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tous_liste_un_canal_retenu_devenu_externe() {
+    let server = MatrixMockServer::new().await;
+    let bench = digest_bench(&server).await;
+    let second = "!second:localhost";
+    join(&bench, &server, &[(second, Some("restricted"))]).await;
+    activate(&bench, all_scope(), KEY).await;
+    set_rule(&bench, &server, second, "unrestricted").await;
+    let state = read_state(&bench).await;
+    assert_eq!(state.excluded_rooms, [ExcludedRoom { room_id: second.to_owned(), reason: DigestExclusion::External }]);
+}
+
+/// La règle gardée, d'avant, dit « restreint » ; la synchronisation apporte
+/// « ouvert » : la copie locale l'emporte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_copie_locale_l_emporte_sur_la_regle_gardee() {
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_room(&server).await;
+    bench.service.access_rules.lock().unwrap().insert(ROOM.to_owned(), AccessRule::Restricted);
+    set_rule(&bench, &server, ROOM, "unrestricted").await;
+    let client = bench.service.client().await.unwrap();
+    let exclusion = bench.service.digest_exclusion(&client, &RoomId::parse(ROOM).unwrap()).await;
+    assert_eq!(exclusion, Some(DigestExclusion::External));
+}
+
+/// Un espace n'est ni retenu par « Tous », ni proposé, ni ajouté.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_espace_n_entre_pas_dans_tous() {
+    let server = MatrixMockServer::new().await;
+    let bench = digest_bench(&server).await;
+    let (space, later) = ("!espace:localhost", "!plus-tard:localhost");
+    let mut space_room = joined_room(space, Some("restricted"));
+    space_room["state"]["events"][0]["content"]["type"] = json!("m.space");
+    sync(&bench, &server, json!({ "next_batch": "espace", "rooms": { "join": { space: space_room } } })).await;
+    let state = activate(&bench, all_scope(), KEY).await;
+    assert_eq!(all_lists(&state).0, [ROOM]);
+    assert_eq!(state.joined_rooms, [room_admitted()], "un espace n'est pas un canal");
+    join(&bench, &server, &[(later, Some("restricted"))]).await;
+    assert_eq!(read_state(&bench).await.pending_rooms, [later]);
+    let message = format!("{:#}", bench.service.clone().digest_room_include(space.to_owned()).await.unwrap_err());
+    assert!(message.contains("c'est un espace, pas un canal"), "{message}");
+}
+
+/// Un message direct de `m.direct` n'est ni retenu par « Tous », ni proposé
+/// ensuite.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_message_direct_n_entre_pas_dans_tous() {
+    let server = MatrixMockServer::new().await;
+    let bench = digest_bench(&server).await;
+    let (before, after) = ("!direct-avant:localhost", "!direct-apres:localhost");
+    let direct = |rooms: &[&str]| json!({ "events": [{ "type": "m.direct", "content": { OTHER: rooms } }] });
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "d1", "account_data": direct(&[before]),
+        "rooms": { "join": { before: two_people_room(before, Some("restricted")) } } }),
+    )
+    .await;
+    let state = activate(&bench, all_scope(), KEY).await;
+    assert_eq!(all_lists(&state).0, [ROOM]);
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "d2", "account_data": direct(&[before, after]),
+        "rooms": { "join": { after: two_people_room(after, Some("restricted")) } } }),
+    )
+    .await;
+    assert!(read_state(&bench).await.pending_rooms.is_empty());
+}
+
+/// Les réglages « Tous » redonnés gardent les canaux écartés.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tous_redonne_garde_les_ecartes() {
+    let server = MatrixMockServer::new().await;
+    let bench = digest_bench(&server).await;
+    activate(&bench, all_scope(), KEY).await;
+    let later = "!plus-tard:localhost";
+    join(&bench, &server, &[(later, Some("restricted"))]).await;
+    bench.service.clone().digest_room_dismiss(later.to_owned()).await.unwrap();
+    let state = configure(&bench, all_scope()).await.unwrap();
+    assert_eq!(all_lists(&state), (vec![ROOM.to_owned()], vec![later.to_owned()]));
+    assert!(state.pending_rooms.is_empty());
+}
+
+/// Les listes sont triées : retenus, à confirmer, écartés, salons rejoints.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn les_listes_de_canaux_sont_triees() {
+    let server = MatrixMockServer::new().await;
+    let bench = digest_bench(&server).await;
+    join(&bench, &server, &[("!b:localhost", Some("restricted")), ("!a:localhost", Some("restricted"))]).await;
+    let state = activate(&bench, all_scope(), KEY).await;
+    assert_eq!(all_lists(&state).0, ["!a:localhost", "!b:localhost", ROOM]);
+    let rooms = [
+        ("!d:localhost", Some("restricted")),
+        ("!c:localhost", Some("restricted")),
+        ("!e:localhost", Some("restricted")),
+    ];
+    join(&bench, &server, &rooms).await;
+    let state = read_state(&bench).await;
+    assert_eq!(state.pending_rooms, ["!c:localhost", "!d:localhost", "!e:localhost"]);
+    let joined: Vec<&str> = state.joined_rooms.iter().map(|room| room.room_id.as_str()).collect();
+    assert_eq!(joined, ["!a:localhost", "!b:localhost", "!c:localhost", "!d:localhost", "!e:localhost", ROOM]);
+    for room in ["!e:localhost", "!c:localhost"] {
+        bench.service.clone().digest_room_dismiss(room.to_owned()).await.unwrap();
+    }
+    assert_eq!(all_lists(&read_state(&bench).await).1, ["!c:localhost", "!e:localhost"]);
+}
+
+/// Au passage à « Tous », la page envoie les canaux qu'elle a montrés : un
+/// canal rejoint entre l'affichage et le clic n'est pas retenu sans avoir été
+/// vu, il est à confirmer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tous_retient_les_canaux_montres_par_la_page() {
+    let server = MatrixMockServer::new().await;
+    let bench = digest_bench(&server).await;
+    let (seen, unseen) = ("!vu:localhost", "!pas-vu:localhost");
+    join(&bench, &server, &[(seen, Some("restricted"))]).await;
+    // Ce que la page montre, puis un canal rejoint avant le clic.
+    let shown_rooms: Vec<String> = read_state(&bench).await.joined_rooms.into_iter().map(|room| room.room_id).collect();
+    join(&bench, &server, &[(unseen, Some("restricted"))]).await;
+    let mut asked = config();
+    asked.scope = DigestScope::All { rooms: shown_rooms, dismissed: Vec::new() };
+    let state = activate(&bench, asked, KEY).await;
+    assert_eq!(all_lists(&state), (vec![ROOM.to_owned(), seen.to_owned()], Vec::new()));
+    assert_eq!(state.pending_rooms, [unseen]);
+}
+
+/// La liste des salons change les canaux à confirmer ou exclus : la page en
+/// est prévenue par l'événement `digest`, sans geste.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_page_est_prevenue_quand_les_canaux_changent() {
+    let server = MatrixMockServer::new().await;
+    let bench = digest_bench(&server).await;
+    activate(&bench, all_scope(), KEY).await;
+    let new = "!nouveau:localhost";
+    join(&bench, &server, &[(new, Some("restricted"))]).await;
+    set_rule(&bench, &server, ROOM, "unrestricted").await;
+    let external = json!([{ "roomId": ROOM, "reason": "external" }]);
+    bench
+        .until_emitted(|| {
+            let last = bench.emitted("digest").last().cloned().unwrap();
+            if last["pendingRooms"] == json!([new]) && last["excludedRooms"] == external {
+                Ok(())
+            } else {
+                Err(format!("dernière annonce : {last}"))
+            }
+        })
+        .await;
+}
+
+/// Un canal retenu, quitté, sort des réglages : rejoint de nouveau, il attend
+/// un geste, en mode « Tous » comme en mode « canaux choisis ».
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_canal_quitte_puis_rejoint_attend_un_geste() {
+    for all in [true, false] {
+        let server = MatrixMockServer::new().await;
+        let bench = digest_bench(&server).await;
+        let second = "!second:localhost";
+        join(&bench, &server, &[(second, Some("restricted"))]).await;
+        let mut asked = config();
+        asked.scope = if all {
+            DigestScope::All { rooms: Vec::new(), dismissed: Vec::new() }
+        } else {
+            DigestScope::Selected { rooms: vec![ROOM.to_owned(), second.to_owned()] }
+        };
+        activate(&bench, asked, KEY).await;
+        let rooms_of = |state: &DigestState| match &state.config.as_ref().unwrap().scope {
+            DigestScope::All { rooms, .. } | DigestScope::Selected { rooms } => rooms.clone(),
+        };
+        let me = user_id();
+        sync(
+            &bench,
+            &server,
+            json!({ "next_batch": "depart", "rooms": { "leave": { second: { "timeline": { "events": [{
+            "type": "m.room.member", "state_key": me, "sender": me, "event_id": "$depart-second",
+            "origin_server_ts": 30, "content": { "membership": "leave" } }] } } } } }),
+        )
+        .await;
+        bench
+            .until_emitted(|| {
+                let last = bench.emitted("digest").last().cloned().unwrap();
+                let state: Vec<String> = serde_json::from_value(last["config"]["scope"]["rooms"].clone()).unwrap();
+                if state == [ROOM] { Ok(()) } else { Err(format!("tous={all} : {last}")) }
+            })
+            .await;
+        assert_eq!(rooms_of(&read_state(&bench).await), [ROOM], "tous={all}");
+        sync(&bench, &server, json!({ "next_batch": "retour", "rooms": { "join": { second: { "state": { "events": [] },
+            "timeline": { "events": [{ "type": "m.room.member", "state_key": me, "sender": me, "event_id": "$retour-second",
+            "origin_server_ts": 40, "content": { "membership": "join" } }], "limited": false } } } } }))
+        .await;
+        let back = read_state(&bench).await;
+        assert_eq!(rooms_of(&back), [ROOM], "tous={all} : relu sans geste");
+        assert_eq!(back.pending_rooms, if all { vec![second.to_owned()] } else { Vec::new() }, "tous={all}");
     }
 }

@@ -11,15 +11,19 @@
 //! seule, `capabilities/default.json` ne les permet pas à `main`. Chaque
 //! commande vérifie aussi l'étiquette de la fenêtre qui l'appelle.
 //!
-//! La page, `confirmer-adresse.html`, montre l'adresse en attente lue ici, et
-//! renvoie la décision avec l'adresse qu'elle a montrée.
+//! La page, `confirmer-adresse.html`, montre l'adresse en attente lue ici,
+//! fait saisir la clé du service, et renvoie la décision avec le jeton de
+//! l'enregistrement montré, et la clé. La clé ne passe jamais par la fenêtre
+//! principale. La fenêtre ne charge que cette page, à son adresse exacte
+//! ([`page_allowed`]) : jamais l'app principale sous l'étiquette qui décide.
 
 use std::sync::Arc;
 
 use tauri::{
-    Manager, Runtime, Webview,
+    Manager, Runtime, Webview, WebviewUrl, WebviewWindowBuilder,
     plugin::{Builder, TauriPlugin},
 };
+use url::Url;
 
 use crate::matrix::{MatrixService, digest::PendingAddress};
 
@@ -28,8 +32,8 @@ use crate::matrix::{MatrixService, digest::PendingAddress};
 const PLUGIN: &str = "digest-confirm";
 /// L'étiquette de la fenêtre, celle de `capabilities/digest-confirm.json`.
 pub const WINDOW: &str = "digest-confirm";
-/// La page de la fenêtre, une entrée du build de Vite (`vite.config.ts`).
-#[cfg(desktop)]
+/// La page de la fenêtre, une entrée du build de Vite (`vite.config.ts`) ;
+/// `build.rs` vérifie qu'elle est dans le build livré.
 const PAGE: &str = "confirmer-adresse.html";
 
 /// Le greffon et ses deux commandes, `plugin:digest-confirm|pending` et
@@ -45,10 +49,16 @@ async fn pending<R: Runtime>(webview: Webview<R>) -> Result<Option<PendingAddres
     service(&webview)?.digest_pending().await.map_err(crate::fail)
 }
 
-/// La décision de l'agent sur l'adresse que la fenêtre a montrée.
+/// La décision de l'agent sur l'enregistrement que la fenêtre a montré
+/// (`token`), avec la clé saisie dans la fenêtre si elle confirme.
 #[tauri::command]
-async fn decide<R: Runtime>(webview: Webview<R>, base_url: String, confirm: bool) -> Result<(), String> {
-    service(&webview)?.digest_decide(base_url, confirm).await.map(|_| ()).map_err(crate::fail)
+async fn decide<R: Runtime>(
+    webview: Webview<R>,
+    token: String,
+    confirm: bool,
+    key: Option<String>,
+) -> Result<(), String> {
+    service(&webview)?.digest_decide(token, confirm, key).await.map(|_| ()).map_err(crate::fail)
 }
 
 /// Le moteur, pour la seule fenêtre de confirmation.
@@ -62,9 +72,46 @@ fn service<R: Runtime>(webview: &Webview<R>) -> Result<Arc<MatrixService>, Strin
         .ok_or_else(|| "Moteur de l'app indisponible.".to_owned())
 }
 
-/// Ouvre la fenêtre de confirmation ; déjà ouverte, elle relit l'adresse en
-/// attente et revient devant. Comme la fenêtre principale, elle ne quitte
-/// jamais les pages de l'app (`navigation::guard`).
+/// Une adresse que la fenêtre de confirmation peut charger : sa page, à
+/// l'adresse exacte des pages de l'app (ou du serveur de développement),
+/// sans requête ni fragment, et la page vide que certaines WebView chargent
+/// d'abord. Une autre page de l'app est refusée : Tauri sert `index.html`
+/// pour un chemin inconnu, et l'app principale tournerait sous l'étiquette
+/// qui décide.
+pub(crate) fn page_allowed(url: &Url, dev: Option<&Url>) -> bool {
+    if url.scheme() == "about" {
+        return url.path() == "blank";
+    }
+    crate::navigation::decide(url, dev) == crate::navigation::Navigation::App
+        && url.path() == format!("/{PAGE}")
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
+/// La fenêtre telle que [`open`] la crée : sa page, son garde de navigation,
+/// et le refus du micro, de la caméra et du partage d'écran. Elle ne
+/// s'agrandit pas : la fenêtre principale ne peut pas la déformer ainsi.
+fn window_builder<R: Runtime, M: Manager<R>>(manager: &M, dev: Option<Url>) -> WebviewWindowBuilder<'_, R, M> {
+    WebviewWindowBuilder::new(manager, WINDOW, WebviewUrl::App(PAGE.into()))
+        .title("Confirmer l'adresse du service de synthèse – Alpaga")
+        .inner_size(600.0, 560.0)
+        .min_inner_size(440.0, 420.0)
+        .maximizable(false)
+        .center()
+        .focused(true)
+        .on_permission_request(|_, kind| crate::capture::decide(kind))
+        .on_navigation(move |url| {
+            let allowed = page_allowed(url, dev.as_ref());
+            if !allowed {
+                // Le schéma seul : l'adresse peut contenir des données personnelles.
+                tracing::warn!("navigation de la fenêtre de confirmation refusée : adresse {}:", url.scheme());
+            }
+            allowed
+        })
+}
+
+/// Ouvre la fenêtre de confirmation ; déjà ouverte, elle relit ce qui attend
+/// et revient devant.
 #[cfg(desktop)]
 pub fn open(app: &tauri::AppHandle) -> anyhow::Result<()> {
     if let Some(window) = app.get_webview_window(WINDOW) {
@@ -74,13 +121,8 @@ pub fn open(app: &tauri::AppHandle) -> anyhow::Result<()> {
         window.set_focus()?;
         return Ok(());
     }
-    let builder = tauri::WebviewWindowBuilder::new(app, WINDOW, tauri::WebviewUrl::App(PAGE.into()))
-        .title("Confirmer l'adresse du service de synthèse – Alpaga")
-        .inner_size(560.0, 460.0)
-        .min_inner_size(420.0, 380.0)
-        .center()
-        .focused(true);
-    crate::navigation::guard(builder, app).build()?;
+    let dev = if cfg!(debug_assertions) { app.config().build.dev_url.clone() } else { None };
+    window_builder(app, dev).build()?;
     Ok(())
 }
 
@@ -143,7 +185,7 @@ mod tests {
         let main = window(&app, "main");
         let confirm = window(&app, WINDOW);
         let other = window(&app, "autre");
-        let decision = json!({ "baseUrl": "https://collecte.exemple.net/v1", "confirm": true });
+        let decision = json!({ "token": "0f1e", "confirm": true, "key": "cle-de-la-page" });
 
         // La fenêtre principale, et toute autre, est refusée par les capacités.
         for (label, from) in [("main", &main), ("autre", &other)] {
@@ -183,5 +225,89 @@ mod tests {
         );
         let confirm = window(&app, WINDOW);
         assert_eq!(service(confirm.as_ref()).err(), Some("Moteur de l'app indisponible.".to_owned()));
+    }
+    /// La fenêtre principale ne pilote pas la fenêtre de confirmation : les
+    /// commandes de Tauri qui visent une fenêtre par son étiquette (zoom,
+    /// thème, menus, taille, fermeture) lui sont refusées par les capacités.
+    /// Le zoom et le thème de la fenêtre principale passent par des commandes
+    /// de l'app qui ne visent que l'appelant.
+    #[test]
+    fn la_fenetre_principale_ne_pilote_pas_la_confirmation() {
+        let app = app();
+        let main = window(&app, "main");
+        let _confirm = window(&app, WINDOW);
+        let refused = [
+            ("plugin:webview|set_webview_zoom", json!({ "label": WINDOW, "value": 3.0 })),
+            ("plugin:window|set_theme", json!({ "label": WINDOW, "value": "dark" })),
+            ("plugin:menu|new", json!({ "kind": "Menu", "options": { "items": [{ "text": "Adresse vérifiée" }] } })),
+            ("plugin:menu|set_as_window_menu", json!({ "rid": 1, "window": WINDOW })),
+            ("plugin:menu|popup", json!({ "rid": 1, "kind": "Menu", "window": WINDOW, "at": null })),
+            ("plugin:tray|new", json!({ "options": { "tooltip": "Alpaga" } })),
+            (
+                "plugin:window|set_size",
+                json!({ "label": WINDOW, "value": { "Logical": { "width": 10.0, "height": 10.0 } } }),
+            ),
+            ("plugin:window|close", json!({ "label": WINDOW })),
+            ("plugin:window|set_focus", json!({ "label": WINDOW })),
+            (
+                "plugin:webview|set_webview_position",
+                json!({ "label": WINDOW, "value": { "Logical": { "x": 0.0, "y": 0.0 } } }),
+            ),
+        ];
+        for (cmd, body) in refused {
+            let response = call(&main, cmd, body);
+            assert!(acl_refusal(&response), "{cmd} : {response:?}");
+        }
+        // La barre de titre de la page (Mac) : déplacer et agrandir. Elles
+        // passent les capacités ; la fenêtre de confirmation ne s'agrandit pas.
+        for cmd in ["plugin:window|start_dragging", "plugin:window|internal_toggle_maximize"] {
+            let response = call(&main, cmd, json!({}));
+            assert!(!acl_refusal(&response), "{cmd} : {response:?}");
+        }
+    }
+
+    /// La fenêtre de confirmation ne charge que sa page, à l'adresse que
+    /// construit [`open`] : jamais une autre page de l'app.
+    #[test]
+    fn la_fenetre_ne_charge_que_sa_page() {
+        let app = app();
+        // Version de développement : la page vient du serveur de Vite, comme dans `open`.
+        let dev = app.config().build.dev_url.clone();
+        let window = window_builder(&app, dev.clone()).build().unwrap();
+        let url = window.url().unwrap();
+        assert_eq!(url.path(), "/confirmer-adresse.html", "{url}");
+        assert!(page_allowed(&url, dev.as_ref()), "{url}");
+        for base in ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"] {
+            let page = Url::parse(&format!("{base}/confirmer-adresse.html")).unwrap();
+            assert!(page_allowed(&page, None), "{page}");
+        }
+        assert!(page_allowed(&Url::parse("about:blank").unwrap(), None));
+        let dev = Url::parse("http://localhost:1420").unwrap();
+        assert!(page_allowed(&Url::parse("http://localhost:1420/confirmer-adresse.html").unwrap(), Some(&dev)));
+        for refused in [
+            "tauri://localhost",
+            "tauri://localhost/",
+            "tauri://localhost/index.html",
+            "tauri://localhost/n-importe-quoi",
+            "tauri://localhost/confirmer-adresse.html?page=index",
+            "tauri://localhost/confirmer-adresse.html#/canal",
+            "tauri://localhost/sous/confirmer-adresse.html",
+            "http://tauri.localhost/index.html",
+            "https://collecte.exemple.net/confirmer-adresse.html",
+            "http://localhost:1420/confirmer-adresse.html",
+            "about:srcdoc",
+            "data:text/html,confirmer",
+        ] {
+            assert!(!page_allowed(&Url::parse(refused).unwrap(), None), "{refused}");
+        }
+    }
+
+    /// La page existe, et le build de Vite la produit.
+    #[test]
+    fn la_page_est_une_entree_du_build() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        assert!(root.join(PAGE).is_file(), "{PAGE} absente");
+        let vite = std::fs::read_to_string(root.join("vite.config.ts")).unwrap();
+        assert!(vite.contains(&format!("\"{PAGE}\"")), "{PAGE} n'est pas une entrée de vite.config.ts");
     }
 }

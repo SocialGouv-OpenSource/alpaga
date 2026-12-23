@@ -39,6 +39,7 @@ mod typographie_tests;
 mod updates;
 #[cfg(desktop)]
 mod window_state;
+mod zoom;
 
 use std::{sync::Arc, time::Duration};
 
@@ -664,15 +665,29 @@ fn set_active_room(alerts: Notifications<'_>, room_id: Option<String>) {
     alerts.set_active_room(room_id);
 }
 
-/// iPhone : la fenêtre suit le thème choisi dans Alpaga (`None` : celui du
-/// téléphone). Android règle sa barre d'état par son pont avec `MainActivity`.
+/// La fenêtre qui appelle suit le thème choisi dans Alpaga (`None` : celui
+/// du système) : barre de titre de Windows, menus et boîtes du système ; sur
+/// Mac, toute l'application ; sur iPhone, barre d'état et clavier. Android
+/// règle sa barre d'état par son pont avec `MainActivity`. Une commande de
+/// l'app, qui ne vise que l'appelant : la capacité de la fenêtre principale
+/// n'a pas `set_theme`, qui viserait aussi une autre fenêtre (#1033).
 #[tauri::command]
-fn set_window_theme(app: AppHandle, theme: Option<tauri::Theme>) {
+fn set_window_theme(window: tauri::Window, theme: Option<tauri::Theme>) -> Result<(), String> {
     #[cfg(target_os = "ios")]
-    appearance::apply(&app, theme);
-    #[cfg(not(target_os = "ios"))]
-    let _ = (app, theme);
+    appearance::apply(window.app_handle(), theme);
+    #[cfg(desktop)]
+    window.set_theme(theme).map_err(|e| format!("thème de la fenêtre inchangé\u{a0}: {e}"))?;
+    #[cfg(target_os = "android")]
+    let _ = (window, theme);
+    Ok(())
 }
+
+/// Windows et Linux : la taille du texte au clavier (Ctrl + = − 0) et à la
+/// molette, comme le script de Tauri (`zoomHotkeysEnabled`), mais par une
+/// commande de l'app qui ne règle que la fenêtre qui l'appelle
+/// ([`zoom::window_zoom`]) (#1033).
+#[cfg(all(desktop, not(target_os = "macos")))]
+const ZOOM_KEYS: &str = include_str!("zoom-clavier.js");
 
 /// Fenêtre principale, décrite dans tauri.conf.json avec `create: false` :
 /// créée ici comme Tauri l'aurait fait, pour lui ajouter un gestionnaire. Sur
@@ -690,9 +705,9 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Jamais hors de l'app (#364).
     let builder = navigation::guard(tauri::WebviewWindowBuilder::from_config(app, config)?, app);
     // Mac : la taille du texte passe par le menu Présentation (#636), qui a les
-    // mêmes raccourcis ; les deux ensemble l'agrandiraient deux fois.
-    #[cfg(target_os = "macos")]
-    let builder = builder.zoom_hotkeys_enabled(false);
+    // mêmes raccourcis. Windows et Linux : par `ZOOM_KEYS`.
+    #[cfg(all(desktop, not(target_os = "macos")))]
+    let builder = builder.initialization_script(ZOOM_KEYS);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
         if let Err(e) = window.set_title(&window_title(&title)) {
@@ -1035,6 +1050,7 @@ pub fn run() {
             test_notification,
             set_active_room,
             set_window_theme,
+            zoom::window_zoom,
             navigation::open_link,
             updates::update_check,
             updates::update_install,
@@ -1047,6 +1063,7 @@ pub fn run() {
             matrix::drafts::draft_save,
             matrix::digest::digest_state,
             matrix::digest::digest_configure,
+            matrix::digest::digest_request_key,
             matrix::digest::digest_disable,
             matrix::digest::digest_seen,
             matrix::digest::digest_room_include,

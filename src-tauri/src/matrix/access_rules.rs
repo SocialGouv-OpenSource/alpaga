@@ -28,17 +28,57 @@ use std::{
 
 use futures_util::{StreamExt, stream};
 use matrix_sdk::{Client, Room};
+use serde::{Deserialize, Serialize};
 
 use super::{Arc, MatrixService, local_access_rule};
 use crate::model::RoomMeta;
 
-/// Les règles lues, par salon : `Some(true)` si les externes sont admis.
-type Rules = HashMap<String, Option<bool>>;
+/// La règle d'accès Tchap d'un salon (`im.vector.room.access_rules`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AccessRule {
+    /// Le salon n'en a pas, ou elle ne dit rien.
+    Absent,
+    /// Les externes n'y sont pas admis : `restricted`, ou une valeur inconnue.
+    Restricted,
+    /// Les externes y sont admis : `unrestricted`.
+    External,
+    /// Un message direct : `direct`, posé par le serveur Tchap à sa création,
+    /// que le compte le liste ou non dans `m.direct`.
+    Direct,
+}
 
-/// Les règles gardées, chiffrées, dans la base locale. « 2 » (#735) : la
-/// première forme gardait aussi les lectures en échec, comme des salons sans
-/// règle ; elle n'est plus lue.
-const RULES_KEY: &[u8] = b"alpaga.access_rules.2";
+impl AccessRule {
+    /// La règle que dit le contenu de l'événement.
+    pub(super) fn of(content: Option<&serde_json::Value>) -> Self {
+        match content.and_then(|content| content.get("rule")).and_then(|rule| rule.as_str()) {
+            None => Self::Absent,
+            Some("unrestricted") => Self::External,
+            Some("direct") => Self::Direct,
+            Some(_) => Self::Restricted,
+        }
+    }
+
+    /// Ce que la liste des salons en montre (colonne EXT) : `Some(true)` si
+    /// les externes sont admis, `None` sans règle.
+    pub fn external(self) -> Option<bool> {
+        match self {
+            Self::Absent => None,
+            Self::External => Some(true),
+            Self::Restricted | Self::Direct => Some(false),
+        }
+    }
+}
+
+/// Les règles lues, par salon.
+type Rules = HashMap<String, AccessRule>;
+
+/// Les règles gardées, chiffrées, dans la base locale. « 3 » (#1033) : la
+/// forme « 2 » ne retenait que l'admission des externes, et perdait la règle
+/// `direct` d'un message direct ; elle n'est plus lue, et les salons sont
+/// relus une fois sur le serveur. « 2 » (#735) avait remplacé une forme qui
+/// gardait aussi les lectures en échec, comme des salons sans règle.
+const RULES_KEY: &[u8] = b"alpaga.access_rules.3";
 /// Attente de la session, avant de lire les règles gardées.
 const SESSION_WAIT: Duration = Duration::from_secs(10);
 /// Avant de relire un salon resté sans réponse du serveur : ce délai, puis le
@@ -52,8 +92,8 @@ const RETRIES: u32 = 3;
 
 /// Ce que donne la lecture de la règle d'un salon sur le serveur.
 enum Read {
-    /// Lue : `None` si le salon n'a pas de règle.
-    Rule(Option<bool>),
+    /// Lue : [`AccessRule::Absent`] si le salon n'en a pas.
+    Rule(AccessRule),
     /// Refusée par le serveur Matrix (4xx) : inutile de la redemander.
     Refused,
     /// Sans réponse du serveur Matrix (réseau, 5xx, page d'un pare-feu) : à relire.
@@ -100,7 +140,7 @@ impl MatrixService {
         let recheck: Vec<Room> = client
             .joined_rooms()
             .into_iter()
-            .filter(|room| kept.get(room.room_id().as_str()).is_some_and(Option::is_some))
+            .filter(|room| kept.get(room.room_id().as_str()).is_some_and(|rule| *rule != AccessRule::Absent))
             .collect();
         // Désormais, les salons jamais lus le sont dès leur arrivée (#734).
         *self.access_asked.lock().unwrap() = Some(HashSet::new());
@@ -168,10 +208,10 @@ impl MatrixService {
                     continue;
                 }
                 match read_access_rule(&room).await {
-                    Read::Rule(external) => {
+                    Read::Rule(rule) => {
                         let room_id = room.room_id().to_string();
-                        self.access_rules.lock().unwrap().insert(room_id.clone(), external);
-                        let _ = self.app.emit("room-meta", RoomMeta { room_id, external });
+                        self.access_rules.lock().unwrap().insert(room_id.clone(), rule);
+                        let _ = self.app.emit("room-meta", RoomMeta { room_id, external: rule.external() });
                         read = true;
                     }
                     Read::Refused => {}
@@ -196,13 +236,13 @@ impl MatrixService {
         let mut changed = false;
         for room in rooms {
             if local_access_rule(&room).await.is_none()
-                && let Read::Rule(external) = read_access_rule(&room).await
+                && let Read::Rule(rule) = read_access_rule(&room).await
             {
                 let room_id = room.room_id().to_string();
-                let before = self.access_rules.lock().unwrap().insert(room_id.clone(), external);
-                if before != Some(external) {
+                let before = self.access_rules.lock().unwrap().insert(room_id.clone(), rule);
+                if before != Some(rule) {
                     changed = true;
-                    let _ = self.app.emit("room-meta", RoomMeta { room_id, external });
+                    let _ = self.app.emit("room-meta", RoomMeta { room_id, external: rule.external() });
                 }
             }
             tokio::time::sleep(RECHECK_PAUSE).await;
@@ -218,14 +258,28 @@ impl MatrixService {
     pub(super) async fn fetch_access_rule(self: Arc<Self>, room: Room) -> bool {
         let room_id = room.room_id().to_string();
         match read_access_rule(&room).await {
-            Read::Rule(external) => {
-                self.access_rules.lock().unwrap().insert(room_id.clone(), external);
-                let _ = self.app.emit("room-meta", RoomMeta { room_id, external });
+            Read::Rule(rule) => {
+                self.access_rules.lock().unwrap().insert(room_id.clone(), rule);
+                let _ = self.app.emit("room-meta", RoomMeta { room_id, external: rule.external() });
                 true
             }
             Read::Refused => true,
             Read::Unreachable => false,
         }
+    }
+
+    /// La règle du salon lue sur le serveur à l'instant, retenue comme les
+    /// autres ; `None` si la lecture échoue, refusée ou sans réponse. Ni la
+    /// copie locale ni la règle gardée ne la remplacent : elles peuvent dater.
+    #[cfg_attr(not(test), expect(dead_code, reason = "la lecture de la synthèse (#1021) l'emploie"))]
+    pub(super) async fn server_access_rule(&self, room: &Room) -> Option<AccessRule> {
+        let Read::Rule(rule) = read_access_rule(room).await else { return None };
+        let room_id = room.room_id().to_string();
+        let before = self.access_rules.lock().unwrap().insert(room_id.clone(), rule);
+        if before != Some(rule) {
+            let _ = self.app.emit("room-meta", RoomMeta { room_id, external: rule.external() });
+        }
+        Some(rule)
     }
 
     /// Les règles gardées dans la base locale ; aucune si elle est illisible.
@@ -259,9 +313,7 @@ impl MatrixService {
 /// La règle d'un salon, lue sur le serveur.
 async fn read_access_rule(room: &Room) -> Read {
     match super::access_rules_state(&room.client(), room.room_id()).await {
-        Ok(content) => {
-            Read::Rule(content.and_then(|v| v.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted")))
-        }
+        Ok(content) => Read::Rule(AccessRule::of(content.as_ref())),
         // Une erreur Matrix en 4xx : le serveur a répondu, et refuse.
         Err(e)
             if e.client_api_error_kind().is_some()
