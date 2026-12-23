@@ -127,6 +127,8 @@ mod drafts_tests;
 pub(crate) mod edits;
 #[cfg(test)]
 mod files_tests;
+#[cfg(test)]
+mod formatting_tests;
 pub(crate) mod history;
 mod host;
 mod http;

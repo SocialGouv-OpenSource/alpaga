@@ -818,6 +818,19 @@ fn desactiver_dmabuf_webkit() {
     }
 }
 
+/// Les fils du moteur sur le bureau, avec une pile de 8 Mio au lieu de 2 : une
+/// marge pour les bibliothèques. Le système n'attribue que la mémoire utilisée. Pas au téléphone, où l'adressage et le
+/// cycle de vie de l'app diffèrent. À appeler avant tout usage du moteur.
+#[cfg(desktop)]
+fn engine_threads() {
+    match tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build() {
+        // Gardé jusqu'à la fin de l'app, comme celui de Tauri.
+        Ok(runtime) => tauri::async_runtime::set(Box::leak(Box::new(runtime)).handle().clone()),
+        // Tauri crée alors le sien.
+        Err(e) => eprintln!("fils du moteur avec la pile par défaut\u{a0}: {e}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Avant d'ouvrir quoi que ce soit : la limite des fichiers ouverts (#858).
@@ -825,6 +838,8 @@ pub fn run() {
     let open_files = open_files::raise();
     #[cfg(target_os = "linux")]
     desactiver_dmabuf_webkit();
+    #[cfg(desktop)]
+    engine_threads();
     // Origine des durées du démarrage, dans le journal (#703).
     matrix::startup::launched();
     // Essai de démarrage (#816, #817) : sa durée part d'ici.

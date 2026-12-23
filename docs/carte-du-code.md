@@ -99,7 +99,7 @@ Une erreur à ces endroits déconnecte les agents, perd des données ou expose d
 | Stockage local | la base du SDK et sa phrase de passe (`matrix.rs`), `matrix/saved.rs`, `matrix/search.rs`, `matrix/drafts.rs`, `backup.rs` | Tout ce qui est écrit sur le disque est chiffré ; un changement de format doit relire l’ancien, ou l’abandonner proprement |
 | Mise à jour automatique | `updates.rs`, `tauri.conf.json` (clé publique, adresses), `outils/preparer-mise-a-jour.sh`, `build.yml`, `version.yml` | Une mise à jour cassée ne se répare pas par une mise à jour : il faut que chaque agent réinstalle |
 | Droits de la page | `tauri.conf.json` (CSP), `src-tauri/capabilities/` | La page n’a le droit d’appeler que le moteur ; l’élargir ouvre l’app à ce qu’un message peut contenir |
-| Contenu reçu | `lib/markdown.tsx`, `matrix/antivirus.rs`, `matrix/previews.rs`, `media.rs` | Ce contenu vient d’autres comptes, peut-être malveillants |
+| Contenu reçu | `src-tauri/ruma-html` (copie de la bibliothèque qui lit la mise en forme, avec des limites : voir son `COPIE.md`), `lib/markdown.tsx`, `matrix/antivirus.rs`, `matrix/previews.rs`, `media.rs` | Ce contenu vient d’autres comptes, peut-être malveillants |
 | Partage reçu d’une autre app | `IncomingShares.kt` (Android), `mobile/incoming.ts` | N’importe quelle app peut y envoyer une adresse, un nom, une taille ou un type mensongers ; seul le système de contenus lit l’adresse, et jamais chez Alpaga |
 
 Une PR qui touche une de ces zones le dit dans sa description, et se fait relire avant fusion.

@@ -50,6 +50,12 @@ matrix-sdk = { version = "0.20.1", features = ["testing"] }
 # option de Tauri, sans paquet nouveau, et hors de l'app livrée comme ci-dessus.
 tauri = { version = "2", features = ["test"] }
 
+# La mise en forme des messages reçus, lue avec des limites : une copie de
+# ruma-html, que le SDK prend aussi. Origine, changements et mise à jour :
+# ruma-html/COPIE.md. `matrix/formatting_tests.rs` échoue si elle n'est plus prise.
+[patch.crates-io]
+ruma-html = { path = "ruma-html" }
+
 # Compilations de développement et d'essai, sur le bureau et le téléphone : sans
 # informations de débogage (#348). Avec elles, sur Mac et iPhone, rustc garde les
 # fichiers objets à côté de chaque compilation, et ils s'accumulent ; la bibliothèque
