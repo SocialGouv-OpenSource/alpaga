@@ -27,10 +27,10 @@ const MOTEURS = `
             std::thread::sleep(std::time::Duration::from_secs(3));
             let app = teller.clone();
             let _ = teller.run_on_main_thread(move || {
-                unsafe fn engine(web: &AnyObject) -> i32 {
+                unsafe fn engine(web: &objc2::runtime::AnyObject) -> i32 {
                     unsafe { msg_send![web, _webProcessIdentifier] }
                 }
-                let ours = with(key, |view| unsafe { engine(&*Retained::as_ptr(&view.webview()).cast()) }).unwrap_or(0);
+                let ours = with(key, |view| unsafe { engine(&*objc2::rc::Retained::as_ptr(&view.webview()).cast()) }).unwrap_or(0);
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.with_webview(move |view| {
                         let chat = unsafe { engine(&*view.inner().cast()) };

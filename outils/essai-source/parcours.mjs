@@ -61,7 +61,7 @@ export function carnet({ ecrire = console.log } = {}) {
   const compte = { bons: 0, echecs: [], nonJoues: [] };
   const secrets = [];
   const dire = (ligne) => ecrire(secrets.reduce((reste, secret) => reste.replaceAll(secret, "<inventé>"), ligne));
-  return {
+  const rendu = {
     /** Ce texte ne sortira pas : ni au journal du lancement, ni dans les fichiers publiés. */
     taire: (secret) => secrets.push(secret),
     secrets,
@@ -74,14 +74,14 @@ export function carnet({ ecrire = console.log } = {}) {
       return !!bon;
     },
     temoin(quoi, vu) {
-      return this.voir(`TÉMOIN, ${quoi}`, vu, "l'essai");
+      return rendu.voir(`TÉMOIN, ${quoi}`, vu, "l'essai");
     },
     /** Ce que l'essai doit avoir obtenu pour que la suite prouve quelque chose. */
     condition(quoi, vu) {
-      return this.voir(`CONDITION, ${quoi}`, vu, "l'essai");
+      return rendu.voir(`CONDITION, ${quoi}`, vu, "l'essai");
     },
     casse(quoi, erreur) {
-      return this.voir(`${quoi} : ${erreur.message}`, false, "à trancher");
+      return rendu.voir(`${quoi} : ${erreur.message}`, false, "à trancher");
     },
     observer: (quoi) => dire(`OBSERVÉ : ${quoi}`),
     nonJoue(quoi, raison) {
@@ -95,6 +95,7 @@ export function carnet({ ecrire = console.log } = {}) {
       return compte.echecs.length || compte.nonJoues.length ? 1 : 0;
     },
   };
+  return rendu;
 }
 
 /** Les gestes d'une personne dans l'app, les mêmes pour les deux parcours. */
@@ -524,8 +525,9 @@ async function demanderA(poste, nom, image, { observer, dire }) {
 async function lireLaDictee(poste, { observer }) {
   const { lit } = pas(poste);
   const lue = await attendre(async () => /dictée (présente|absente), avec et sans préfixe : page (\w+)\/(\w+), rang (\w+)\/(\w+), cadre (\w+)\/(\w+)\./.exec(await lit()), 30);
-  observer(lue ? lue[0] : "dictée du navigateur : sonde muette");
-  const [, dictee, ...noms] = lue || [];
+  if (!lue) throw new Error("la sonde ne dit rien de la dictée");
+  observer(lue[0]);
+  const [, dictee, ...noms] = lue;
   return { dictee, noms };
 }
 
@@ -643,6 +645,10 @@ export async function onglet(poste, { notes = carnet() }) {
   const VIDE = "Le mur des produits n’est pas ouvert.";
   const EPINGLE = "~^Le PARC,.*épinglé$";
   const SONDE = "Demander l’écran";
+  // Sans elle, la suite accuserait la coque à tort : on s'arrête là.
+  const exiger = (quoi, vu) => {
+    if (!condition(quoi, vu)) throw new Error("la suite ne prouverait rien");
+  };
   const image = (nom) => {
     try {
       poste.photo(nom);
@@ -658,10 +664,10 @@ export async function onglet(poste, { notes = carnet() }) {
     await reglages();
     await poste.cliquer("chat", OUVRIR);
     await poserLaSonde(poste);
-    condition("la page de l'onglet est là", await attendre(() => poste.voit("onglet", SONDE), 30));
+    exiger("la page de l'onglet est là", await attendre(() => poste.voit("onglet", SONDE), 30));
     await poste.cliquer("chat", "Épingler l’onglet Le PARC");
-    condition("l'onglet est épinglé", await attendre(() => poste.voit("chat", EPINGLE), 10));
-    condition("avant l'arrêt, l'onglet n'est pas dit vide", !(await lit()).includes(VIDE));
+    exiger("l'onglet est épinglé", await attendre(() => poste.voit("chat", EPINGLE), 10));
+    exiger("avant l'arrêt, l'onglet n'est pas dit vide", !(await lit()).includes(VIDE));
     const avant = await attendre(() => poste.moteurs(), 20);
     if (!avant || avant.onglet.some((lui) => avant.chat.includes(lui))) throw new Error("les moteurs des deux pages ne se distinguent pas : rien n'est arrêté");
     observer(`moteurs : onglet ${avant.onglet.join(", ")} ; chat ${avant.chat.join(", ")}`);
@@ -670,7 +676,7 @@ export async function onglet(poste, { notes = carnet() }) {
 
     // Un onglet a parfois deux processus sous Windows : le premier arrêté, l'autre part de lui-même.
     for (const lui of avant.onglet) if (vivant(lui)) await Promise.resolve().then(() => poste.arreterUnMoteur(lui)).catch((erreur) => observer(erreur.message));
-    condition("le moteur de l'onglet est arrêté", await attendre(() => !avant.onglet.some(vivant), 10));
+    exiger("le moteur de l'onglet est arrêté", await attendre(() => !avant.onglet.some(vivant), 10));
     voir("la coque l'a vu", await attendre(() => /coque : onglet « parc » : le moteur de la page s'est arrêté/.test(propre(poste.journal())), 10));
     voir("l'onglet reste, épinglé", await attendre(() => poste.voit("chat", EPINGLE), 10));
     voir("il est vide, et propose de rouvrir", (await montre(VIDE, 10)) && (await attendre(() => poste.voit("chat", OUVRIR), 10)));
@@ -680,8 +686,9 @@ export async function onglet(poste, { notes = carnet() }) {
     voir("le chat garde sa page et son moteur", await chatIntact());
 
     await poste.cliquer("chat", OUVRIR);
+    const revenue = () => (poste.page ? poste.page("onglet", true) : poste.voit("onglet", SONDE));
+    if (!voir("l'onglet se rouvre", await attendre(revenue, 30))) throw new Error("la suite demande l'onglet rouvert");
     await poserLaSonde(poste);
-    voir("l'onglet se rouvre", await attendre(() => poste.voit("onglet", SONDE), 30));
     const apres = await attendre(async () => {
       const lus = await poste.moteurs();
       return lus && !lus.onglet.some((lui) => avant.onglet.includes(lui)) && lus;
@@ -739,7 +746,7 @@ export async function voix(poste, { notes = carnet() }) {
       const page = await poste.page("onglet");
       await page.addInitScript({ content: `${sonde}(${lent}, ${muette});` });
       await poste.cliquerPourDeVrai("onglet", "Parler");
-      if (!(await attendre(() => poste.voit("onglet", OUVERT), 20))) throw new Error("le micro inventé ne s'ouvre pas");
+      if (!(await attendre(() => poste.voit("onglet", OUVERT), 20))) throw new Error(`le micro inventé ne s'ouvre pas ; la page dit « ${propre(await page.evaluate(() => document.getElementById("etat").textContent))} »`);
 
       const coupe = Date.now();
       await poste.cliquer("chat", CHAT);
