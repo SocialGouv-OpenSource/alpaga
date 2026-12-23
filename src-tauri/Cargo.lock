@@ -5471,6 +5471,7 @@ dependencies = [
 [[package]]
 name = "ruma-common"
 version = "0.21.0"
+source = "git+https://github.com/SocialGouv-OpenSource/alpaga?rev=f251cb0faecd69f99245356b89c4c9cd24c64d9a#f251cb0faecd69f99245356b89c4c9cd24c64d9a"
 dependencies = [
  "as_variant",
  "base64 0.23.1",
@@ -5503,6 +5504,7 @@ dependencies = [
 [[package]]
 name = "ruma-events"
 version = "0.36.0"
+source = "git+https://github.com/SocialGouv-OpenSource/alpaga?rev=f251cb0faecd69f99245356b89c4c9cd24c64d9a#f251cb0faecd69f99245356b89c4c9cd24c64d9a"
 dependencies = [
  "as_variant",
  "indexmap 2.15.0",
@@ -5543,6 +5545,7 @@ dependencies = [
 [[package]]
 name = "ruma-html"
 version = "0.10.0"
+source = "git+https://github.com/SocialGouv-OpenSource/alpaga?rev=f251cb0faecd69f99245356b89c4c9cd24c64d9a#f251cb0faecd69f99245356b89c4c9cd24c64d9a"
 dependencies = [
  "as_variant",
  "html5ever 0.39.0",

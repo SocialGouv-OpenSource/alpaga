@@ -32,9 +32,10 @@ fn copie_de_ruma_common_prise() {
     let trouves: Vec<&str> =
         verrou.split("[[package]]\n").filter(|paquet| paquet.starts_with("name = \"ruma-common\"\n")).collect();
     assert_eq!(trouves.len(), 1, "une seule version de ruma-common attendue : {trouves:?}");
-    // Un paquet pris dans un dossier n'a pas de ligne « source ».
+    // Prise par git dans ce dépôt ; laissée de côté, sa source serait crates.io.
+    // `outils/copies-ruma.sh` vérifie que ce commit porte bien le dossier d'ici.
     assert!(
-        !trouves[0].contains("\nsource = "),
+        trouves[0].contains("\nsource = \"git+https://github.com/SocialGouv-OpenSource/alpaga?rev="),
         "copie laissée de côté (src-tauri/ruma-common/COPIE.md) : {}",
         trouves[0]
     );
