@@ -57,6 +57,18 @@ export const accorder = (page: Page, oui: boolean) =>
   page.evaluate((detail) => window.dispatchEvent(new CustomEvent("alpaga-plein-ecran", { detail })), oui);
 export const recus = (page: Page) => page.evaluate(() => (window as unknown as { recu: string[] }).recu.map((m) => JSON.parse(m).contenu));
 
+/** Tout ce que la page a dit au moteur, en entier. */
+export const messages = (page: Page) => page.evaluate(() => (window as unknown as { recu: string[] }).recu.map((m) => JSON.parse(m)));
+
+/** Des produits lus à la source, comme le moteur les donne (`parc.rs`, `Served`). */
+export const lus = (produits: unknown[], lecture = {}) => ({
+  titre: "Le PARC", entete: "Organisation fictive", source: "Table inventée", date: "", produits, demonstration: null,
+  lecture: { quand: Date.UTC(2026, 0, 5, 9, 30), ignorees: 0, erreur: null, ...lecture },
+});
+/** Ce que le moteur envoie à la page quand une lecture finit, bien ou mal. */
+export const rendre = (page: Page, donnees: unknown) =>
+  page.evaluate((detail) => window.dispatchEvent(new CustomEvent("alpaga-source", { detail })), donnees);
+
 /** Un grand mur : 240 produits inventés, noms longs et capitales compris. */
 export const GRAND_MUR = {
   titre: "Le PARC", entete: "Organisation fictive", source: "Inventé", date: "hier",

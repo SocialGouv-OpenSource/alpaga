@@ -25,9 +25,6 @@
 //! La demande sort par le même chemin que celles du chat : le proxy réglé dans le
 //! système, et ses certificats.
 
-// Aucune intégration ne déclare encore de source : ce chemin ne sert qu'aux essais.
-#![allow(dead_code)]
-
 #[cfg(test)]
 pub(crate) mod essais;
 
