@@ -13,6 +13,18 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.19 — 23 décembre 2026
+
+- Un message modifié le dit toujours, même quand il suit un autre message de la même personne. <!-- #1044 -->
+- Sur téléphone, après une déconnexion, Alpaga se rouvre sur la liste de vos canaux. <!-- #1046 -->
+- Avec un lecteur d'écran, un canal ou un fil qui ne se charge pas est annoncé tout de suite. <!-- #1047 -->
+- Sur téléphone, VoiceOver et TalkBack disent le résultat de vos actions, comme « Tout marquer comme lu » ou un rappel programmé. <!-- #1048 -->
+- Sur téléphone, un message supprimé ne propose plus d'actions. <!-- #1050 -->
+- Sur Mac, « Confirmer la clôture » d'un sondage s'annule dès que vous cliquez ailleurs. <!-- #1052 -->
+- Pour mettre un canal en favori ou en basse priorité, glissez-le sur la section, même quand elle est vide : elle s'affiche le temps du geste. <!-- #1055 -->
+- Sur Android, le texte suit la taille de police du téléphone sans déformer les avatars ni les onglets, et Alpaga ne se recharge plus quand vous la changez. <!-- #1059 -->
+- Sur Mac et Linux, la recherche retrouve des messages anciens qui manquaient dans certains canaux. La remise en état se fait seule, au premier lancement. <!-- #1070 -->
+
 ## 0.4.18 — 23 décembre 2026
 
 - **L’app Mac est signée et contrôlée par Apple.** Alpaga s’ouvre dès l’installation, sans passer par « Ouvrir quand même ». Après cette mise à jour, macOS peut vous redemander l’accès au trousseau : choisissez « Toujours autoriser ».
