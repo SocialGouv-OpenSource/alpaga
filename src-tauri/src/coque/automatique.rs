@@ -374,6 +374,12 @@ impl Course {
         };
         let edge = self.page_is(5, &wanted);
         self.note(what, edge);
+        let whole = "(() => { const end = (e) => e.getBoundingClientRect().right; \
+                     const row = end(document.querySelector('.coque-rangee')); \
+                     return row >= end(document.querySelector('#coque-onglet-parc')) \
+                     && row >= end(document.querySelector('.coque button[aria-label^=\"Fermer l’onglet Le PARC\"]')); })()";
+        let whole = self.page_is(5, whole);
+        self.note("l'onglet et sa croix ne sont pas coupés", whole);
         tracing::info!("auto | mesure | premier onglet à {} px du bord", page(&self.app, start));
         let told = until(60, || TOTALS.load(Ordering::Relaxed) > 0);
         self.note(
@@ -503,7 +509,9 @@ impl Course {
                 self.net("onglet épinglé", |app| super::coque_epingler(app, KEY.into(), true));
             }
         }
-        let born = page(&self.app, "performance.timeOrigin");
+        // Une marque dans la page du chat : rechargée ou relancée, elle ne l'aurait plus.
+        let mark = format!("{what} {}", self.done);
+        page(&self.app, &format!("(window.__essaiMarque = {mark:?}, true)"));
         let stopped = self.stop();
         if let Err(why) = &stopped {
             tracing::info!("auto | mesure | {why}");
@@ -518,7 +526,7 @@ impl Course {
         };
         let shown = self.page_is(5, &shown);
         self.note(&format!("{what} : l'onglet {}", if pinned { "reste, vide" } else { "se ferme" }), ended && shown);
-        let alive = !born.is_empty() && page(&self.app, "performance.timeOrigin") == born;
+        let alive = self.page_is(5, &format!("window.__essaiMarque === {mark:?}"));
         self.note(&format!("{what} : la page du chat est la même"), alive);
         self.picture(if pinned { "moteur-arrete-epingle" } else { "moteur-arrete" });
         let again = format!("{what} : l'onglet se rouvre");
