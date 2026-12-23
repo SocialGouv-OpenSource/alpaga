@@ -31,6 +31,10 @@ on:
         default: ""
   workflow_call:
     inputs:
+      plateforme:
+        description: "La seule plateforme à essayer (windows). Vide : toutes."
+        type: string
+        default: ""
       precedente:
         description: "Version installée d'abord (tag). Vide : celle d'avant la candidate."
         type: string
@@ -49,6 +53,7 @@ permissions: {}
 jobs:
   windows:
     name: Mise à jour Windows
+    if: ${{ !inputs.plateforme || inputs.plateforme == 'windows' }}
     runs-on: windows-latest
     permissions:
       contents: read # la copie du dépôt et les versions publiées
