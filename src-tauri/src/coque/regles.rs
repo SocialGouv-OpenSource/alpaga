@@ -121,12 +121,16 @@ impl Rules {
         }
     }
 
-    /// Le script qui retire à la page de quoi demander le micro ou la caméra, si sa
-    /// déclaration n'a droit ni à l'un ni à l'autre. La barrière reste `permission`.
+    /// Le script qui ne laisse à la page que le type de capture déclaré, micro ou caméra.
+    /// Rien si elle a droit aux deux. La barrière reste `permission`.
     #[cfg(any(target_os = "macos", test))]
-    pub fn no_capture(&self) -> Option<&'static str> {
-        let closed = !self.permission(Asked::Microphone) && !self.permission(Asked::Camera);
-        closed.then_some(include_str!("micro.js"))
+    pub fn capture_script(&self) -> Option<String> {
+        let (microphone, camera) = (self.permission(Asked::Microphone), self.permission(Asked::Camera));
+        (!microphone || !camera).then(|| {
+            include_str!("micro.js")
+                .replace("__MICRO__", &microphone.to_string())
+                .replace("__CAMERA__", &camera.to_string())
+        })
     }
 
     /// Le seul canal de la page vers le moteur : les genres de messages que sa
@@ -303,25 +307,22 @@ mod tests {
         assert!(features.starts_with("microphone=(), camera=(), ") && !features.contains("self"));
     }
 
-    /// Sans micro ni caméra déclarés, la page n'a pas de quoi les demander. Avec l'un des
-    /// deux, rien n'est retiré.
+    /// La page ne peut demander que ce que sa déclaration accorde : le script le sait par
+    /// ses deux derniers mots. Ce qu'il en fait : `src/coque/micro.test.ts`.
     #[test]
-    fn sans_micro_ni_camera_la_page_ne_peut_rien_demander() {
-        for (permissions, closed) in [
-            (&[] as &[Permission], true),
-            (&[Permission::Microphone], false),
-            (&[Permission::Camera], false),
-            (&[Permission::Microphone, Permission::Camera], false),
+    fn le_script_des_captures_suit_la_declaration() {
+        for (permissions, end) in [
+            (&[] as &[Permission], Some("})(false, false);")),
+            (&[Permission::Microphone], Some("})(true, false);")),
+            (&[Permission::Camera], Some("})(false, true);")),
+            (&[Permission::Microphone, Permission::Camera], None),
         ] {
             let mut integration = FICHE;
             integration.permissions = permissions;
             let integration: &'static Integration = Box::leak(Box::new(integration));
-            let rules = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap();
-            assert_eq!(
-                rules.no_capture().is_some_and(|script| script.contains("getUserMedia")),
-                closed,
-                "{permissions:?}"
-            );
+            let script = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap().capture_script();
+            assert_eq!(script.is_some(), end.is_some(), "{permissions:?}");
+            assert!(end.is_none_or(|end| script.unwrap().trim_end().ends_with(end)), "{permissions:?}");
         }
     }
 

@@ -183,7 +183,7 @@ mod native {
 
         let (url, rules) = (spec.url.clone(), spec.rules.clone());
         // Le système poserait sa question avant que notre filtre soit consulté (`micro.js`).
-        let builder = match rules.no_capture() {
+        let builder = match rules.capture_script() {
             Some(script) => WebViewBuilder::new().with_initialization_script_for_main_only(script, false),
             None => WebViewBuilder::new(),
         };
