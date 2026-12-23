@@ -81,6 +81,7 @@ outils/retirer-version.sh
 outils/version-precedente.sh
 .github/workflows/version.yml
 .github/workflows/essai-mise-a-jour.yml
+.github/workflows/bout-en-bout.yml
 outils/essai-mise-a-jour-*
 .github/workflows/tui-version.yml ~ gh release|contents: write
 .github/workflows/build.yml ~ sign|secrets\.|latest\.json|gh release|prerelease|notar
