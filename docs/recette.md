@@ -60,6 +60,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Une plateforme : annuler pendant l’attente du navigateur ramène à l’écran de connexion.
 - [ ] Vérification de la session : par comparaison d’emojis avec un autre appareil, ou avec la clé de récupération. Dans Tchap web, la liste des appareils connectés montre alors la session d’Alpaga vérifiée (#325).
 - [ ] Vérification, appareil ajouté juste avant : Alpaga étant déjà ouvert, connecter et vérifier Tchap sur un autre appareil, puis demander la vérification dans Alpaga. La demande s’affiche aussi sur cet appareil. Avec un compte sans autre appareil vérifié, Alpaga le dit aussitôt et renvoie vers la clé de récupération (#1138).
+- [ ] Vérification, « Annuler » aussitôt après « Vérifier avec un autre appareil » : l’écran revient au choix de la méthode et y reste. L’autre appareil n’affiche pas de demande, ou la retire (#1144).
 - [ ] Après une relance, la session reprend sans nouvelle connexion.
 - [ ] Une plateforme : l’écran « Vérifiez cette session » ouvert, fermer la session d’Alpaga depuis Tchap web (liste des appareils connectés). Alpaga revient à l’écran de connexion et y reste ; à la connexion suivante, la clé de récupération est de nouveau demandée (#338).
 - [ ] Linux, avec l’AppImage : la connexion ouvre la page de Tchap dans le navigateur par défaut (#501).

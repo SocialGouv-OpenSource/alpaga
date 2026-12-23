@@ -315,9 +315,20 @@ type SasChanges = Pin<Box<dyn Stream<Item = SasState> + Send>>;
 /// Vérification en cours depuis un autre appareil.
 #[derive(Default)]
 struct Verifying {
+    /// Numéro de la tentative en cours : chaque nouvel envoi et chaque abandon le
+    /// changent. Une tentative qui n'a plus le sien s'arrête, sans toucher à la
+    /// suivante (#1144).
+    attempt: u64,
     request: Option<VerificationRequest>,
     sas: Option<SasVerification>,
     task: Option<tauri::async_runtime::JoinHandle<()>>,
+}
+
+impl Verifying {
+    /// Oublie la tentative en cours ; son numéro reste, pour reconnaître la suivante.
+    fn clear(&mut self) {
+        *self = Self { attempt: self.attempt, ..Self::default() };
+    }
 }
 
 #[derive(Clone)]
@@ -1099,19 +1110,22 @@ impl MatrixService {
     /// Demande à un autre appareil déjà connecté (Tchap sur le téléphone, par
     /// exemple) de confirmer cette session, par comparaison d'emojis.
     pub async fn verification_start(self: Arc<Self>) -> Result<()> {
-        self.verification_cancel().await;
-        let request = match self.send_verification_request().await {
-            Ok(request) => request,
-            Err(e) => {
-                // Dit aussi par l'événement : la TUI ne lit que lui.
-                self.verification_failed(format!("{e:#}"));
-                return Err(e);
-            }
+        let attempt = self.end_verification().await;
+        let request = match self.clone().send_verification_request(attempt).await {
+            Ok(Some(request)) => request,
+            Ok(None) => return Ok(()),
+            // Dit aussi par l'événement : la TUI ne lit que lui.
+            Err(e) if self.verification_failed(attempt, format!("{e:#}")) => return Err(e),
+            Err(_) => return Ok(()),
         };
-        self.verification_busy.store(true, Ordering::Relaxed);
-        self.emit_verification(VerificationUpdate::Requested);
-        let task = tauri::async_runtime::spawn(self.clone().verification_flow(request));
-        self.verifying.lock().unwrap().task = Some(task);
+        // Sous le verrou : un abandon passe avant, et rien ne démarre, ou après, et il
+        // trouve le suivi à arrêter.
+        let mut verifying = self.verifying.lock().unwrap();
+        if verifying.attempt == attempt {
+            self.verification_busy.store(true, Ordering::Relaxed);
+            self.emit_verification(VerificationUpdate::Requested);
+            verifying.task = Some(tauri::async_runtime::spawn(self.clone().verification_flow(attempt, request)));
+        }
         Ok(())
     }
 
@@ -1126,7 +1140,10 @@ impl MatrixService {
     ///
     /// Reste un cas que l'envoi ne voit pas : un appareil qui ne connaît pas encore
     /// cette session écarte la demande. L'écran propose alors de la renvoyer.
-    async fn send_verification_request(&self) -> Result<VerificationRequest> {
+    ///
+    /// `None` : la tentative a été abandonnée entre-temps (#1144). Avant l'envoi, rien
+    /// ne part ; pendant, la demande est annulée sur les autres appareils.
+    async fn send_verification_request(self: Arc<Self>, attempt: u64) -> Result<Option<VerificationRequest>> {
         let client = self.client().await?;
         let user_id = client.user_id().context("non connecté")?.to_owned();
         let encryption = client.encryption();
@@ -1154,19 +1171,33 @@ impl MatrixService {
                 "Aucun autre appareil vérifié n'est connecté à votre compte\u{a0}: utilisez la clé de récupération."
             );
         }
+        if self.verifying.lock().unwrap().attempt != attempt {
+            return Ok(None);
+        }
         let request = identity
             .request_verification_with_methods(vec![VerificationMethod::SasV1])
             .await
             .context("envoi de la demande de vérification")?;
-        self.verifying.lock().unwrap().request = Some(request.clone());
-        Ok(request)
+        let kept = {
+            let mut verifying = self.verifying.lock().unwrap();
+            let current = verifying.attempt == attempt;
+            if current {
+                verifying.request = Some(request.clone());
+            }
+            current
+        };
+        if !kept {
+            let _ = request.cancel().await;
+            return Ok(None);
+        }
+        Ok(Some(request))
     }
 
     /// Suit la demande, puis la comparaison d'emojis. Les deux appareils
     /// peuvent lancer la comparaison en même temps : le protocole n'en garde
     /// qu'une (celle de l'appareil à l'identifiant le plus petit) et la demande
     /// passe alors à celle-là, qu'il faut accepter si c'est celle de l'autre.
-    async fn verification_flow(self: Arc<Self>, mut request: VerificationRequest) {
+    async fn verification_flow(self: Arc<Self>, attempt: u64, mut request: VerificationRequest) {
         enum Next {
             Request(Option<VerificationRequestState>),
             Sas(Option<SasState>),
@@ -1183,20 +1214,19 @@ impl MatrixService {
             match request_state.take() {
                 Some(VerificationRequestState::Ready { .. }) if !started => {
                     started = true;
-                    self.emit_verification(VerificationUpdate::Accepted);
+                    self.emit_step(attempt, VerificationUpdate::Accepted);
                     match request.start_sas().await {
-                        Ok(Some(ours)) => match self.follow_sas(&ours).await {
+                        Ok(Some(ours)) => match self.follow_sas(attempt, &ours).await {
                             Ok((changes, state)) => {
                                 (sas, sas_changes, sas_state) = (Some(ours), Some(changes), Some(state))
                             }
                             Err(e) => {
-                                return self
-                                    .verification_failed(format!("La comparaison n'a pas pu démarrer ({e:#})."));
+                                return self.stop_flow(attempt, format!("La comparaison n'a pas pu démarrer ({e:#})."));
                             }
                         },
                         Ok(None) => {}
                         Err(e) => {
-                            return self.verification_failed(format!("La comparaison n'a pas pu démarrer ({e})."));
+                            return self.stop_flow(attempt, format!("La comparaison n'a pas pu démarrer ({e})."));
                         }
                     }
                 }
@@ -1205,23 +1235,24 @@ impl MatrixService {
                     // les deux l'ont lancée en même temps. On la suit dans tous les
                     // cas (le SDK dit « lancée par nous » pour les deux, car c'est
                     // nous qui avons envoyé la demande).
-                    Verification::SasV1(kept) => match self.follow_sas(&kept).await {
+                    Verification::SasV1(kept) => match self.follow_sas(attempt, &kept).await {
                         Ok((changes, state)) => {
                             (sas, sas_changes, sas_state) = (Some(kept), Some(changes), Some(state))
                         }
                         Err(e) => {
-                            return self.verification_failed(format!("La comparaison n'a pas pu démarrer ({e:#})."));
+                            return self.stop_flow(attempt, format!("La comparaison n'a pas pu démarrer ({e:#})."));
                         }
                     },
                     _ => {
                         let _ = request.cancel().await;
-                        return self.verification_failed(
+                        return self.stop_flow(
+                            attempt,
                             "L'autre appareil propose un QR code\u{a0}: choisissez plutôt la comparaison d'emojis."
                                 .into(),
                         );
                     }
                 },
-                Some(VerificationRequestState::Done) => return self.verification_succeeded().await,
+                Some(VerificationRequestState::Done) => return self.verification_succeeded(attempt).await,
                 Some(VerificationRequestState::Cancelled(info)) => {
                     // Un appareil qui garde une demande précédente restée sans suite
                     // (l'app fermée pendant l'attente) annule l'ancienne et la
@@ -1234,18 +1265,22 @@ impl MatrixService {
                     if !started && !resent && automatic {
                         resent = true;
                         tracing::info!("demande annulée aussitôt par un autre appareil : nouvel envoi");
-                        match self.send_verification_request().await {
-                            Ok(fresh) => {
+                        // Dans sa propre tâche : un abandon arrête ce suivi, mais pas un
+                        // envoi commencé, qui s'annule alors de lui-même (#1144).
+                        let resend = tauri::async_runtime::spawn(self.clone().send_verification_request(attempt));
+                        match resend.await.map_err(anyhow::Error::from).flatten() {
+                            Ok(None) => return,
+                            Ok(Some(fresh)) => {
                                 request = fresh;
                                 request_changes = Box::pin(request.changes());
                                 request_state = Some(request.state());
                                 sent_at = Instant::now();
                                 continue;
                             }
-                            Err(e) => return self.verification_failed(format!("{e:#}")),
+                            Err(e) => return self.stop_flow(attempt, format!("{e:#}")),
                         }
                     }
-                    return self.verification_failed(cancel_reason(&info));
+                    return self.stop_flow(attempt, cancel_reason(&info));
                 }
                 _ => {}
             }
@@ -1261,17 +1296,17 @@ impl MatrixService {
                             description: emoji.description.to_owned(),
                         })
                         .collect();
-                    self.emit_verification(VerificationUpdate::Emojis { emojis });
+                    self.emit_step(attempt, VerificationUpdate::Emojis { emojis });
                 }
                 Some(SasState::KeysExchanged { emojis: None, .. }) => {
                     if let Some(current) = &sas {
                         let _ = current.cancel().await;
                     }
-                    return self.verification_failed("L'autre appareil ne propose pas la comparaison d'emojis.".into());
+                    return self.stop_flow(attempt, "L'autre appareil ne propose pas la comparaison d'emojis.".into());
                 }
-                Some(SasState::Confirmed) => self.emit_verification(VerificationUpdate::Confirmed),
-                Some(SasState::Done { .. }) => return self.verification_succeeded().await,
-                Some(SasState::Cancelled(info)) => return self.verification_failed(cancel_reason(&info)),
+                Some(SasState::Confirmed) => self.emit_step(attempt, VerificationUpdate::Confirmed),
+                Some(SasState::Done { .. }) => return self.verification_succeeded(attempt).await,
+                Some(SasState::Cancelled(info)) => return self.stop_flow(attempt, cancel_reason(&info)),
                 _ => {}
             }
             let next = tokio::select! {
@@ -1294,17 +1329,22 @@ impl MatrixService {
 
     /// Suit une comparaison d'emojis et l'accepte si elle attend notre accord,
     /// c'est-à-dire si l'autre appareil l'a lancée (sans effet sinon).
-    async fn follow_sas(&self, sas: &SasVerification) -> Result<(SasChanges, SasState)> {
-        self.verifying.lock().unwrap().sas = Some(sas.clone());
+    async fn follow_sas(&self, attempt: u64, sas: &SasVerification) -> Result<(SasChanges, SasState)> {
+        {
+            let mut verifying = self.verifying.lock().unwrap();
+            if verifying.attempt == attempt {
+                verifying.sas = Some(sas.clone());
+            }
+        }
         let changes: SasChanges = Box::pin(sas.changes());
         sas.accept().await?;
         Ok((changes, sas.state()))
     }
 
-    async fn verification_succeeded(&self) {
+    async fn verification_succeeded(&self, attempt: u64) {
         self.stop_asking_recovery.store(true, Ordering::Relaxed);
         self.verified_here.store(true, Ordering::Relaxed);
-        self.emit_verification(VerificationUpdate::Done);
+        self.emit_step(attempt, VerificationUpdate::Done);
         // L'autre appareil envoie aussitôt la clé de la sauvegarde des messages.
         // On l'attend un peu avant d'ouvrir les canaux : l'historique se
         // déchiffre alors dès l'ouverture.
@@ -1323,8 +1363,14 @@ impl MatrixService {
             })
             .await;
         }
-        *self.verifying.lock().unwrap() = Verifying::default();
-        self.verification_busy.store(false, Ordering::Relaxed);
+        {
+            let mut verifying = self.verifying.lock().unwrap();
+            if verifying.attempt != attempt {
+                return;
+            }
+            verifying.clear();
+            self.verification_busy.store(false, Ordering::Relaxed);
+        }
         if let Some(me) = self.me.lock().unwrap().clone() {
             self.set_state(SessionState::Ready {
                 user_id: me.user_id,
@@ -1336,11 +1382,31 @@ impl MatrixService {
         }
     }
 
-    fn verification_failed(&self, reason: String) {
+    /// Fin sur un échec, montré à l'agent. Rend `false`, sans rien faire, si la
+    /// tentative n'est plus celle en cours : elle a été abandonnée.
+    fn verification_failed(&self, attempt: u64, reason: String) -> bool {
+        let mut verifying = self.verifying.lock().unwrap();
+        if verifying.attempt != attempt {
+            return false;
+        }
         tracing::warn!("vérification interrompue : {reason}");
-        *self.verifying.lock().unwrap() = Verifying::default();
+        verifying.clear();
         self.verification_busy.store(false, Ordering::Relaxed);
         self.emit_verification(VerificationUpdate::Cancelled { reason });
+        true
+    }
+
+    /// Le même, pour un suivi qui s'arrête là.
+    fn stop_flow(&self, attempt: u64, reason: String) {
+        self.verification_failed(attempt, reason);
+    }
+
+    /// Une étape du suivi, montrée tant que sa tentative est celle en cours.
+    fn emit_step(&self, attempt: u64, update: VerificationUpdate) {
+        let verifying = self.verifying.lock().unwrap();
+        if verifying.attempt == attempt {
+            self.emit_verification(update);
+        }
     }
 
     /// « Ils correspondent ».
@@ -1357,18 +1423,30 @@ impl MatrixService {
         Ok(())
     }
 
-    /// Abandon par l'utilisateur (ou nouvelle demande).
+    /// Abandon par l'utilisateur.
     pub async fn verification_cancel(&self) {
-        let verifying = std::mem::take(&mut *self.verifying.lock().unwrap());
-        if let Some(task) = verifying.task {
+        self.end_verification().await;
+    }
+
+    /// Met fin à la tentative en cours, et rend le numéro de la suivante. Un envoi
+    /// pas encore fini le voit et s'arrête de lui-même (#1144).
+    async fn end_verification(&self) -> u64 {
+        let (ended, next) = {
+            let mut verifying = self.verifying.lock().unwrap();
+            let next = verifying.attempt + 1;
+            // Avec le numéro : l'état « en cours » est celui de la même tentative.
+            self.verification_busy.store(false, Ordering::Relaxed);
+            (std::mem::replace(&mut *verifying, Verifying { attempt: next, ..Verifying::default() }), next)
+        };
+        if let Some(task) = ended.task {
             task.abort();
         }
-        self.verification_busy.store(false, Ordering::Relaxed);
-        if let Some(sas) = verifying.sas {
+        if let Some(sas) = ended.sas {
             let _ = sas.cancel().await;
-        } else if let Some(request) = verifying.request {
+        } else if let Some(request) = ended.request {
             let _ = request.cancel().await;
         }
+        next
     }
 
     pub async fn logout(self: Arc<Self>) -> Result<()> {
