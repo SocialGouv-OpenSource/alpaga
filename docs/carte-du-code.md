@@ -134,7 +134,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
-| Notifications | `alerts_tests.rs`, `notify_tests.rs`, `room_mention_tests.rs` | | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts` |
+| Notifications | `alerts_tests.rs` (de la synchronisation à la bannière demandée au système), `notify_tests.rs`, `room_mention_tests.rs`, `reel_tests.rs` (mention chiffrée) | | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts` |
 | Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Canaux : rejoindre, créer, quitter, gérer | `rooms_tests.rs` | | `bureau/rejoindre-creer.spec.ts`, `bureau/quitter.spec.ts`, `bureau/membres.spec.ts`, `bureau/parametres-canal.spec.ts`, `bureau/fichiers-canal.spec.ts`, `bureau/signets.spec.ts`, `telephone/options-canal.spec.ts` |
 | Compte et messages directs | | | `bureau/mon-compte.spec.ts`, `bureau/deconnexion.spec.ts`, `bureau/raccourcis-clavier.spec.ts`, `bureau/nouveau-message.spec.ts`, `bureau/fiche-personne.spec.ts`, `bureau/a-propos.spec.ts`, `telephone/compte.spec.ts` |
