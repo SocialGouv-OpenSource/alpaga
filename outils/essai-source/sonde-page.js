@@ -11,6 +11,9 @@
   Object.assign(place.style, { position: "fixed", left: "40px", top: "90px", zIndex: 2147483647, padding: "20px", background: "#fff", color: "#000" });
   var dit = place.appendChild(document.createElement("p"));
   dit.textContent = "sonde prête";
+  // Regardé, pas demandé : le témoin n'a pas à faire poser une question de plus.
+  place.appendChild(document.createElement("p")).textContent =
+    "dictée " + (window.SpeechRecognition || window.webkitSpeechRecognition ? "présente" : "absente") + ".";
 
   function demander(nom, faire) {
     var bouton = place.appendChild(document.createElement("button"));
@@ -59,7 +62,7 @@
     document.body.appendChild(cadre);
     ecran(window[rang], dire);
   });
-  // Un autre chemin vers le micro, que les réglages de la coque ne regardent pas.
+  // Un autre chemin vers le micro, qui ne passe pas par `mediaDevices`.
   demander("Dicter", function (dire) {
     var Dictee = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Dictee) return dire("absent");

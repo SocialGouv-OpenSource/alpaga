@@ -529,6 +529,12 @@ export async function ecran(poste, { barrieres, notes = carnet() }) {
       }
       return { rendu, geste, neuves, filtre };
     };
+    const dictee = await attendre(async () => /dictée (présente|absente)\./.exec(await lit())?.[1], 30);
+    observer(`dictée du navigateur, dans la page : ${dictee || "sonde muette"}`);
+    if (poste.systeme === "mac") {
+      if (barrieres === "aucune") notes.temoin("sans le correctif, la page a de quoi dicter", dictee === "présente");
+      else voir("la page n'a pas de quoi dicter", dictee === "absente");
+    }
     if (barrieres === "aucune") {
       // Un seul geste : la fenêtre du système resterait devant le suivant.
       const vu = await demander("Demander l’écran");
@@ -547,8 +553,12 @@ export async function ecran(poste, { barrieres, notes = carnet() }) {
           else observer(`le cadre : ${vu.filtre ? "c'est notre filtre qui refuse" : "le moteur web refuse avant de demander à notre filtre"}`);
         } else if (poste.page) voir(`« ${nom} » : la politique refuse seule, sans le filtre`, vu.filtre === 0);
       }
-      // En dernier, et sans rien en conclure : ce chemin n'est pas celui du correctif.
-      if (poste.systeme === "mac") await demander("Dicter");
+      if (poste.systeme === "mac") {
+        const vu = await demander("Dicter");
+        voir("« Dicter » : la page a bien reçu un geste", vu.geste === "oui");
+        voir(`« Dicter » : refusé (${vu.rendu})`, vu.rendu === "absent");
+        voir("« Dicter » : aucune fenêtre du système", vu.neuves.length === 0);
+      }
     }
   } catch (erreur) {
     voir(`écran : ${erreur.message}`, false);
