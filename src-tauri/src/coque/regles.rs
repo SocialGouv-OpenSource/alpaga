@@ -159,7 +159,8 @@ impl Rules {
         Some(Message { genre, rang: raw.rang, contenu: raw.contenu })
     }
 
-    pub fn csp(&self, nonce: &str) -> String {
+    /// La politique de contenu d'une réponse. `nonce` : seulement pour `index.html`.
+    pub fn csp(&self, nonce: Option<&str>) -> String {
         reseau::csp(self.integration, &self.hosts, nonce, Form::HERE)
     }
 

@@ -52,6 +52,22 @@ pub const ERRORS: &str = r#"(function () {
   window.addEventListener("unhandledrejection", function (e) { garder("promesse refusée : " + e.reason); });
 })();"#;
 
+/// Deux fichiers de plus dans l'onglet, pour `coque::automatique` : une seconde page,
+/// servie sous un nom que `index.html` n'a pas, et le script d'un worker.
+pub const PAGE: &str = "Index.html";
+pub const WORKER: &str = "ouvrier.js";
+
+pub fn extra() -> Vec<crate::coque::regles::Generated> {
+    use crate::coque::regles::Generated;
+    if !cfg!(feature = "essai-onglets") {
+        return Vec::new();
+    }
+    let page = "<!doctype html><title>Autre page</title><p>Autre page</p><script>window.__ecrit = true;</script>";
+    let worker = "addEventListener('securitypolicyviolation', (e) => postMessage(e.effectiveDirective)); \
+                  postMessage('pret'); fetch('https://ailleurs.invalid/').catch(() => postMessage('fini'));";
+    vec![Generated { path: PAGE, body: page.into() }, Generated { path: WORKER, body: worker.into() }]
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

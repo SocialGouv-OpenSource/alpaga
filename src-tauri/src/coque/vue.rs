@@ -16,8 +16,9 @@ use super::regles::{Message, Rules};
 pub type Accepted = Box<dyn Fn(&AppHandle, Message) + Send + Sync>;
 /// Un message refusé par le canal.
 pub type Refused = Box<dyn Fn() + Send + Sync>;
-/// La page a fini d'elle-même : elle s'est fermée, ou son moteur s'est arrêté.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// La page a fini d'elle-même : son moteur s'est arrêté, ou elle s'est fermée
+/// (`window.close()`). Ce dernier cas n'est dit que par WebView2 : sur Mac, wry
+/// n'en rend pas compte, et l'onglet reste.
 pub type Gone = Box<dyn Fn(&AppHandle, &'static str) + Send + Sync>;
 
 /// Ce qu'il faut pour poser la vue d'un onglet.
@@ -55,6 +56,15 @@ mod commun {
     /// Une place dans la fenêtre, en points : `(x, y, largeur, hauteur)`.
     pub fn rect((x, y, width, height): (f64, f64, f64, f64)) -> Rect {
         Rect { position: LogicalPosition::new(x, y).into(), size: LogicalSize::new(width, height).into() }
+    }
+
+    /// Au prochain tour de la boucle, sur le fil principal, hors de tout rappel.
+    pub fn later(app: &AppHandle, then: impl FnOnce(&AppHandle) + Send + 'static) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || then(&handle));
+        });
     }
 
     /// La page peut-elle avoir ceci à l'instant ? La réponse va au journal.
@@ -140,7 +150,7 @@ mod native {
 
     use super::{
         Spec,
-        commun::{guard, permission, rect},
+        commun::{guard, later, permission, rect},
     };
     use crate::coque::{frame, regles::Asked};
 
@@ -158,7 +168,9 @@ mod native {
         objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion
     }
 
-    pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
+    pub fn build(app: &AppHandle, mut spec: Spec) -> anyhow::Result<()> {
+        let gone = std::sync::Arc::new(std::mem::replace(&mut spec.gone, Box::new(|_, _| {})));
+        let handle = app.clone();
         let (key, profile) = (spec.rules.integration.key, spec.rules.integration.profile);
         anyhow::ensure!(with(key, |_| ()).is_none(), "cet onglet a déjà sa page");
         let window = app.get_webview_window("main").context("fenêtre du chat introuvable")?;
@@ -178,6 +190,11 @@ mod native {
                     true => PermissionResponse::Allow,
                     false => PermissionResponse::Deny,
                 }
+            })
+            // WebKit laisserait la page blanche, et l'onglet « ouvert ».
+            .with_on_web_content_process_terminate_handler(move || {
+                let tell = gone.clone();
+                later(&handle, move |app| tell(app, "le moteur de la page s'est arrêté"));
             })
             .with_focused(true);
         // Ses données à part de celles du chat, si elle a un profil ; sinon, et

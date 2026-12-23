@@ -376,11 +376,58 @@ impl Course {
             |c| c.tab_is(5, "!!document.querySelector('#panneau.fiche')"),
         );
 
+        self.policy();
         // La page se ferme d'elle-même : l'onglet s'en remet, et se rouvre.
         let _ = self.app.run_on_main_thread(|| vue::eval(KEY, "window.close()"));
         self.note("window.close() : l'onglet se ferme proprement", until(10, || !SHELL.is_loaded(KEY)));
         self.open_tab("l'onglet se rouvre après window.close()");
         self.picture("fin");
+    }
+
+    /// La politique de contenu suit tout ce que la page peut charger : le script d'un
+    /// worker, et une autre page de son origine. `.invalid` n'existe pas : rien ne part.
+    fn policy(&mut self) {
+        tab(
+            &self.app,
+            "(() => { window.__dit = []; const o = new Worker('/ouvrier.js'); \
+             o.onmessage = (e) => window.__dit.push(e.data); o.onerror = () => window.__dit.push('erreur'); return true; })()",
+        );
+        let started = self.tab_is(10, "window.__dit.includes('pret')");
+        self.note("un worker démarre, dans le bac à sable de la page", started);
+        let held = self.tab_is(10, "window.__dit.includes('connect-src')");
+        self.note("le worker ne joint pas un autre serveur", held);
+        if !(started && held) {
+            tracing::info!("auto | mesure | worker : {}", tab(&self.app, "window.__dit.join()"));
+        }
+
+        let count = TOTALS.load(Ordering::Relaxed);
+        tab(&self.app, "(setTimeout(() => { location.href = '/Index.html'; }, 0), true)");
+        let other = self.tab_is(15, "location.pathname === '/Index.html' && document.title === 'Autre page'");
+        self.note("la page peut aller à /Index.html", other);
+        tab(
+            &self.app,
+            "(() => { window.__refus = []; addEventListener('securitypolicyviolation', (e) => window.__refus.push(e.effectiveDirective)); \
+             const s = document.createElement('script'); s.textContent = 'window.__passe = true;'; document.head.append(s); \
+             fetch('https://ailleurs.invalid/').catch(() => {}); return true; })()",
+        );
+        let kept = self.tab_is(
+            5,
+            "location.pathname === '/Index.html' && !window.__ecrit && !window.__passe \
+             && window.__refus.includes('script-src-elem') && window.__refus.includes('connect-src')",
+        );
+        self.note("/Index.html garde la politique de contenu", kept);
+        if !kept {
+            let seen = "[location.pathname, window.__ecrit, window.__passe, window.__refus].join(' ; ')";
+            tracing::info!("auto | mesure | /Index.html : {}", tab(&self.app, seen));
+        }
+        let probed = until(60, || TOTALS.load(Ordering::Relaxed) > count) && CLEAN.load(Ordering::Relaxed);
+        self.note("/Index.html : la sonde a fini, tout est refusé", probed);
+        let count = TOTALS.load(Ordering::Relaxed);
+        tab(&self.app, "(setTimeout(() => { location.href = '/index.html'; }, 0), true)");
+        let back = self.tab_is(15, "document.querySelectorAll('.tuile').length > 5");
+        self.note("retour au mur depuis /Index.html", back);
+        // La sonde de la page revenue finit avant que la page ne se ferme.
+        until(60, || TOTALS.load(Ordering::Relaxed) > count);
     }
 
     /// Une fiche, puis un département, au clic, et retour au mur.

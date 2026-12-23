@@ -472,11 +472,12 @@ impl Shell {
 
     /// Réserve la page d'un onglet. Un seul exemplaire : refusé si cette
     /// intégration a déjà sa page. Un onglet vide de cette intégration prend
-    /// la page à sa place ; sinon un onglet de plus arrive en bout de barre.
-    fn reserve(&self, integration: &'static Integration, behaviour: Arc<dyn Behaviour>) -> Result<(), OpenError> {
+    /// la page à sa place ; sinon un onglet de plus arrive en bout de barre. Rend
+    /// le numéro de cette page.
+    fn reserve(&self, integration: &'static Integration, behaviour: Arc<dyn Behaviour>) -> Result<u64, OpenError> {
         let mut inner = self.0.lock().unwrap();
         match inner.tabs.iter_mut().find(|tab| tab.key() == integration.key) {
-            Some(tab) if tab.loaded => return Err(OpenError::AlreadyOpen),
+            Some(tab) if tab.loaded => Err(OpenError::AlreadyOpen),
             Some(tab) => {
                 tab.loaded = true;
                 tab.page = Open::next_page();
@@ -487,10 +488,15 @@ impl Shell {
                 tab.reloading = None;
                 tab.received = 0;
                 tab.refused = 0;
+                Ok(tab.page)
             }
-            None => inner.tabs.push(Open::new(integration, behaviour, true, false)),
+            None => {
+                let tab = Open::new(integration, behaviour, true, false);
+                let page = tab.page;
+                inner.tabs.push(tab);
+                Ok(page)
+            }
         }
-        Ok(())
     }
 
     /// Met un onglet devant, ou le chat. Faux si rien ne change.
@@ -512,17 +518,21 @@ impl Shell {
         }
     }
 
-    /// Le numéro de la page chargée dans cet onglet, s'il y en a une.
-    fn page(&self, key: &str) -> Option<u64> {
-        self.0.lock().unwrap().tabs.iter().find(|tab| tab.key() == key && tab.loaded).map(|tab| tab.page)
-    }
-
     /// La page d'un onglet a fini. Épinglé, il reste à sa place, vide ; sinon
     /// il s'en va, et s'il était devant, son voisin de gauche le remplace,
     /// donc le chat en dernier recours.
     fn finish(&self, key: &str) -> Option<Finished> {
+        self.finish_if(key, |_| true)
+    }
+
+    /// Comme [`Shell::finish`], si l'onglet a toujours cette page.
+    fn finish_page(&self, key: &str, page: u64) -> Option<Finished> {
+        self.finish_if(key, |current| current == page)
+    }
+
+    fn finish_if(&self, key: &str, wanted: impl Fn(u64) -> bool) -> Option<Finished> {
         let mut inner = self.0.lock().unwrap();
-        let index = inner.tabs.iter().position(|tab| tab.key() == key && tab.loaded)?;
+        let index = inner.tabs.iter().position(|tab| tab.key() == key && tab.loaded && wanted(tab.page))?;
         let tab = &mut inner.tabs[index];
         let finished =
             Finished { behaviour: tab.behaviour.clone(), key: tab.key(), told: counts(tab.received, tab.refused) };
@@ -810,7 +820,7 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
         return Err(failed("adresse de la page hors de l'origine de l'intégration".into()));
     }
     restore(app);
-    SHELL.reserve(integration, behaviour.clone())?;
+    let page = SHELL.reserve(integration, behaviour.clone())?;
 
     let key = integration.key;
     let spec = vue::Spec {
@@ -837,7 +847,7 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
         refused: Box::new(move || received(key, false)),
         gone: Box::new(move |app, why| {
             tracing::warn!("coque : onglet «\u{a0}{key}\u{a0}»\u{a0}: {why}");
-            close(app, key);
+            close_page(app, key, page);
         }),
         top: SHELL.0.lock().unwrap().top,
     };
@@ -1058,11 +1068,7 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(delay).await;
-        // Elle a pu finir plus tôt, et l'onglet se rouvrir : ce délai n'est pas
-        // celui de la nouvelle page.
-        if SHELL.page(key) == Some(page) {
-            close(&app, key);
-        }
+        close_page(&app, key, page);
     });
 }
 
@@ -1070,7 +1076,17 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
 /// destruction attend le prochain tour de la boucle : on peut être ici dans un
 /// appel venu de la vue elle-même. Épinglé, l'onglet reste, vide.
 pub fn close(app: &AppHandle, key: &str) {
-    let Some(Finished { behaviour, key, told }) = SHELL.finish(key) else { return };
+    finished(app, SHELL.finish(key));
+}
+
+/// Comme [`close`], pour cette page et elle seule. Un délai ou un rappel de la
+/// vue peut arriver après sa fin : l'onglet, rouvert entre-temps, en a une autre.
+fn close_page(app: &AppHandle, key: &str, page: u64) {
+    finished(app, SHELL.finish_page(key, page));
+}
+
+fn finished(app: &AppHandle, finished: Option<Finished>) {
+    let Some(Finished { behaviour, key, told }) = finished else { return };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let _ = handle.run_on_main_thread(move || {

@@ -33,7 +33,7 @@ use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtW
 
 use super::{
     Gone, Spec,
-    commun::{guard, permission, rect},
+    commun::{guard, later, permission, rect},
 };
 use crate::coque::{
     frame, menu, page_ready,
@@ -70,15 +70,6 @@ thread_local! {
 
 fn with<T>(key: &str, then: impl FnOnce(&WebView) -> T) -> Option<T> {
     VIEWS.with(|views| views.borrow().get(key).map(then))
-}
-
-/// Au prochain tour de la boucle, sur le fil principal, hors de tout rappel.
-fn later(app: &AppHandle, then: impl FnOnce(&AppHandle) + Send + 'static) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || then(&handle));
-    });
 }
 
 /// Le dossier de WebView2 pour cet onglet : le sien, jamais celui du chat, ni un

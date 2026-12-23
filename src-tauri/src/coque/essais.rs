@@ -128,7 +128,7 @@ fn une_declaration_vide_n_a_droit_a_rien() {
     }
     assert!(!rules.navigation("https://exemple.org/") && !rules.new_window("alpaga-vide://localhost/"));
     assert!(!rules.download("alpaga-vide://localhost/a.zip"));
-    assert!(rules.csp("abc").contains("connect-src 'self';"));
+    assert!(rules.csp(Some("abc")).contains("connect-src 'self';"));
 }
 
 /// Ce qu'une déclaration doit, et ce qui la rend mal formée.
@@ -239,7 +239,7 @@ fn ni_reseau_ni_fichier_hors_de_la_declaration() {
     let file = Generated { path: "config.json", body: Vec::new() };
     assert!(Rules::new(&NOTES, Vec::new(), Some("/absent".into()), vec![file]).is_err());
     assert!(Rules::new(&NOTES, Vec::new(), None, Vec::new()).is_err());
-    let policy = rules().csp("abc");
+    let policy = rules().csp(Some("abc"));
     assert!(policy.contains("connect-src 'self';") && policy.contains("script-src 'self' 'nonce-abc';"));
     assert!(policy.contains("style-src 'self';") && !policy.contains("blob:") && !policy.contains("wasm"));
 }
@@ -359,21 +359,22 @@ fn un_seul_exemplaire_par_integration() {
     assert_eq!(ids(&shell), [CHAT, "studio", "notes"]);
 }
 
-/// Une page rouverte n'est plus celle qu'on fermait : le délai de fermeture de
-/// la première ne ferme pas la seconde, onglet épinglé ou non.
+/// Une page rouverte n'est plus celle qu'on fermait. Le délai de fermeture de la
+/// première, ou un rappel de sa vue arrivé en retard, ne ferme pas la seconde,
+/// onglet épinglé ou non.
 #[test]
 fn une_page_rouverte_n_est_pas_celle_qu_on_fermait() {
     for pinned in [false, true] {
         let shell = Shell::new();
-        assert_eq!(shell.page("studio"), None);
-        shell.reserve(&STUDIO, notes()).unwrap();
+        let first = shell.reserve(&STUDIO, notes()).unwrap();
         shell.pin("studio", pinned);
-        let first = shell.page("studio");
-        assert!(first.is_some() && shell.page("studio") == first);
-        assert!(shell.finish("studio").is_some());
-        assert_eq!(shell.page("studio"), None);
-        shell.reserve(&STUDIO, notes()).unwrap();
-        assert!(shell.page("studio").is_some() && shell.page("studio") != first);
+        assert!(shell.finish_page("studio", first).is_some());
+        // Déjà finie : une fois, pas deux.
+        assert!(shell.finish_page("studio", first).is_none());
+        let second = shell.reserve(&STUDIO, notes()).unwrap();
+        assert!(second != first && shell.finish_page("studio", first).is_none());
+        assert!(shell.is_loaded("studio") && shell.finish_page("studio", second).is_some());
+        assert!(!shell.is_loaded("studio"));
     }
 }
 
@@ -681,7 +682,7 @@ fn l_ecoute_ne_tient_que_devant() {
         |shell| assert!(shell.bring(CHAT)),
         |shell| assert!(shell.bring("notes")),
         |shell| shell.0.lock().unwrap().tabs[0].closing = Some(false),
-        |shell| shell.reserve(&STUDIO, notes()).unwrap(),
+        |shell| assert!(shell.reserve(&STUDIO, notes()).is_ok()),
     ];
     for cut in cutting {
         shell.0.lock().unwrap().tabs[0].closing = None;

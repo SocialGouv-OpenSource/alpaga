@@ -61,7 +61,8 @@ pub const PARC: Integration = {
         Embedded { path: "phrases.js", body: include_bytes!("parc/phrases.js") },
         Embedded { path: "capture.js", body: include_bytes!("parc/capture.js") },
     ];
-    parc.generated = &[DATA];
+    parc.generated =
+        if cfg!(feature = "essai-onglets") { &[DATA, crate::essai::PAGE, crate::essai::WORKER] } else { &[DATA] };
     parc.title = "Le PARC";
     parc.icon = Icon::Grid;
     parc.setting = Setting {
@@ -336,7 +337,7 @@ fn open(app: &AppHandle) -> Result<(), String> {
         bridge: "",
         hosts: Vec::new(),
         root: None,
-        generated: vec![Generated { path: DATA, body }],
+        generated: [vec![Generated { path: DATA, body }], crate::essai::extra()].concat(),
         behaviour: behaviour(),
     };
     match coque::open(app, opening) {
@@ -478,7 +479,7 @@ mod tests {
         for asked in [Asked::Microphone, Asked::Camera, Asked::Other] {
             assert_eq!(rules.permission(asked), listens && asked == Asked::Microphone, "{asked:?}");
         }
-        let policy = rules.csp("abc");
+        let policy = rules.csp(Some("abc"));
         assert!(policy.contains("connect-src 'self';") && policy.contains("style-src 'self';"), "{policy}");
         assert!(!policy.contains("unsafe") && !policy.contains("http") && !policy.contains("blob:"), "{policy}");
         assert!(!rules.navigation("https://exemple.org/") && !rules.navigation("alpaga-studio://localhost/"));
