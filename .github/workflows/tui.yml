@@ -112,6 +112,9 @@ jobs:
           fi
           echo "Versions alignées."
 
+      - name: Copies de ruma, les mêmes que dans l'app et que dans le dépôt
+        run: outils/copies-ruma.sh
+
       - name: Format
         run: cargo fmt --manifest-path tui/Cargo.toml --all --check
 

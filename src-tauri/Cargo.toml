@@ -53,16 +53,20 @@ tauri = { version = "2", features = ["test"] }
 # La mise en forme des messages reçus, lue avec des limites : une copie de
 # ruma-html, que le SDK prend aussi. Origine, changements et mise à jour :
 # ruma-html/COPIE.md. `matrix/formatting_tests.rs` échoue si elle n'est plus prise.
+# Les trois copies sont prises par git, à un commit fixe de ce dépôt, et non dans leur
+# dossier : cargo recompilait sinon le SDK à chaque lancement de la CI (#1177).
+# `outils/copies-ruma.sh` vérifie que ce commit porte les dossiers d'ici. Pour changer
+# une copie : ruma-common/COPIE.md.
 [patch.crates-io]
-ruma-html = { path = "ruma-html" }
+ruma-html = { git = "https://github.com/SocialGouv-OpenSource/alpaga", rev = "f251cb0faecd69f99245356b89c4c9cd24c64d9a" }
 # Appels : une durée hors limites compte comme terminée. Une copie de ruma-events,
 # avec ce seul changement (ruma-events/COPIE.md). `matrix/expired_calls_tests.rs`
 # échoue si elle n'est plus prise.
-ruma-events = { path = "ruma-events" }
+ruma-events = { git = "https://github.com/SocialGouv-OpenSource/alpaga", rev = "f251cb0faecd69f99245356b89c4c9cd24c64d9a" }
 # Notifications : un événement illisible ne déclenche rien. Une copie de ruma-common,
 # avec ce seul changement (ruma-common/COPIE.md). `matrix/unreadable_events_tests.rs`
 # échoue si elle n'est plus prise.
-ruma-common = { path = "ruma-common" }
+ruma-common = { git = "https://github.com/SocialGouv-OpenSource/alpaga", rev = "f251cb0faecd69f99245356b89c4c9cd24c64d9a" }
 
 # Compilations de développement et d'essai, sur le bureau et le téléphone : sans
 # informations de débogage (#348). Avec elles, sur Mac et iPhone, rustc garde les

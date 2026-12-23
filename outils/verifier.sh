@@ -35,6 +35,9 @@ for n in chromium webkit; do if partie "$n"; then NAVIGATEURS="${NAVIGATEURS:+$N
 etape() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 if partie moteur; then
+  # Le code compilé est celui des dossiers relus dans le dépôt (#1177).
+  etape "Moteur : copies de ruma (outils/copies-ruma.sh)"
+  outils/copies-ruma.sh
   etape "Moteur : formatage (cargo fmt --check)"
   if ! cargo fmt --manifest-path "$MANIFESTE" --check; then
     echo "Le moteur n'est pas formaté : lancer « cargo fmt --manifest-path $MANIFESTE », puis recommencer." >&2
