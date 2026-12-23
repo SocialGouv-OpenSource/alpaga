@@ -38,7 +38,8 @@ case "$APPIMAGE" in
     # Départ sans desktop-file-utils : le .deb doit l'amener (Depends), sinon xdg-mime ne voit pas
     # le lien de retour de la connexion.
     if dpkg -s desktop-file-utils >/dev/null 2>&1; then echo "ÉCHEC : desktop-file-utils est déjà là, l'essai ne prouverait rien"; exit 1; fi
-    sudo apt-get install -y --no-install-recommends "$APPIMAGE" || { echo "ÉCHEC : apt n'a pas installé le .deb"; exit 1; }
+    # Les listes sont à jour : l'étape d'avant les a lues.
+    APT_A_JOUR=1 "$(dirname "$0")/apt-installer.sh" "$APPIMAGE" || { echo "ÉCHEC : apt n'a pas installé le .deb"; exit 1; }
     dpkg -s desktop-file-utils >/dev/null 2>&1 || { echo "ÉCHEC : apt install du .deb n'a pas installé desktop-file-utils (Depends manquant)"; exit 1; }
     echo "desktop-file-utils installé par le .deb"
     paquet=$(dpkg-deb --field "$APPIMAGE" Package)
