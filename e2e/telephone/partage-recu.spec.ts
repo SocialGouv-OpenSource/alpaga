@@ -132,6 +132,8 @@ test("reçu avant la connexion, le partage attend et se voit ; il est proposé u
 
   await partager(page, { id: "a", files: [NOTE] });
   await expect(page.getByText(/compte rendu\.txt\s*attend votre connexion\./)).toBeVisible();
+  await partager(page, { id: "b", files: [NOTE, NOTE] });
+  await expect(page.getByText(/2 fichiers\s*attendent votre connexion\./)).toBeVisible();
   await expect(fenetre(page)).toHaveCount(0);
   expect(await effaces(page)).toEqual([]);
 
@@ -145,7 +147,7 @@ test("reçu avant la connexion, le partage attend et se voit ; il est proposé u
 
   await page.getByRole("button", { name: /démo/ }).tap();
   await expect(fenetre(page)).toContainText("compte rendu.txt");
-  await expect(page.getByText("attend votre connexion")).toHaveCount(0);
+  await expect(page.getByText("votre connexion")).toHaveCount(0);
 });
 
 test("fichiers refusés, rien d'utilisable, partage trop ancien : l'agent sait pourquoi (#962)", async ({ page, depart }) => {

@@ -98,7 +98,8 @@ export function IncomingShareWaiting() {
       {share && waiting && (
         <div className="m-incoming-wait">
           <p>
-            <strong>{isolated(shareTitle(share))}</strong> attend votre connexion.
+            <strong>{isolated(shareTitle(share))}</strong>{" "}
+            {share.files.length > 1 ? "attendent" : "attend"} votre connexion.
           </p>
           <button type="button" className="btn btn-sm btn-secondary" onClick={() => abandonIncoming(share)}>
             Abandonner
