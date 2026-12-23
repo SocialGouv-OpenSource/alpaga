@@ -57,7 +57,7 @@ Dans `matrix/`, un module par domaine :
 | `threads.rs`, `mentions.rs`, `reminders.rs`, `saved.rs`, `drafts.rs` | « Mes fils », mentions récentes, rappels, messages enregistrés, brouillons |
 | `search.rs` | Recherche : index local chiffré |
 | `room_mentions.rs`, `pushers.rs` | Ignorer @room dans un canal ; diagnostic du push |
-| `startup.rs` | Mesures du démarrage et de la mémoire, dans le journal |
+| `startup.rs`, `memory.rs` | Mesures du démarrage et de la mémoire (moteur et page), dans le journal |
 
 ### L’interface (`src/`)
 

@@ -21,6 +21,12 @@ cargo test --manifest-path src-tauri/Cargo.toml relance_avec_500_salons_mesuree 
 | `rooms_tests::liste_de_500_salons_mesuree` (#702) | Le calcul de la liste de 500 salons : le premier, un calcul entier, puis un recalcul sans changement et un recalcul après le changement d’un seul salon |
 | `rooms_tests::relance_avec_500_salons_mesuree` (#703) | La relance de l’app sur une base de 500 salons : session rouverte, tâches de fond lancées, liste envoyée à l’interface, et les requêtes au serveur des 3 premières secondes, par chemin |
 
+Les deux essais prennent 500 salons. `ALPAGA_SALONS` en choisit un autre nombre, pour comparer des tailles :
+
+```bash
+ALPAGA_SALONS=1000 cargo test --manifest-path src-tauri/Cargo.toml relance_avec_500_salons_mesuree -- --nocapture
+```
+
 Les essais tournent sur le faux serveur, dans un moteur compilé sans optimisation, sur une machine de la CI partagée : seuls les écarts entre deux lancements comptent, pas les valeurs absolues. Les plafonds des essais sont larges : ils n’attrapent que les dérives grossières.
 
 ### Relevés
@@ -31,12 +37,29 @@ Les essais tournent sur le faux serveur, dans un moteur compilé sans optimisati
 | 20/12/2026 | 50686503817 | Relance avec 500 salons : session rouverte en 5 736 ms (clé de la base dérivée comprise), 10 tâches de fond, liste envoyée à l’interface à 6 415 ms. 385 requêtes au serveur dans les 3 premières secondes, dont 365 lectures de la règle d’accès d’un salon |
 | 20/12/2026 | 50681586416 | Liste de 500 salons : calcul entier 205 ms ; après #702, 5 ms sans changement et 6 ms pour un salon changé |
 
+### Selon le nombre de salons
+
+Relevé du 23/12/2026, sur un Mac, moteur compilé avec les optimisations, faux serveur, médiane de trois passages.
+
+| Salons | Session rouverte | Liste envoyée à l’interface | Premier calcul de la liste | Recalcul, un salon changé |
+|---|---|---|---|---|
+| 125 | 131 ms | 397 ms | 2 ms | moins de 1 ms |
+| 300 | 115 ms | 379 ms | 14 ms | moins de 1 ms |
+| 500 | 124 ms | 397 ms | 10 ms | moins de 1 ms |
+| 1 000 | 126 ms | 406 ms | 19 ms | moins de 1 ms |
+
+Le nombre de salons, à lui seul, ne ralentit pas la relance. Ces salons sont vides, sans message ni membre : un vrai salon coûte plus cher, et ces durées sont donc un minimum.
+
+Dans cet essai, le nombre de requêtes ne dit rien de l’app : le faux serveur répond une erreur sans JSON aux lectures de la règle d’accès, que le moteur prend pour un pare-feu et redemande trois fois, à un rythme raccourci pour les essais.
+
 ## Budget
 
 Sur un Mac, avec un compte d’environ 300 salons :
 
 - la liste des salons affichée en moins de 2 s après le lancement ;
-- moins de 500 Mo en fin de journée, moteur et page ensemble.
+- moins de 500 Mo en fin de journée, pour toute l’app : le moteur et les processus de la page.
+
+La mémoire se compte comme dans la colonne « Mémoire » du Moniteur d’activité : c’est le chiffre que voit l’agent. Il est plus grand que la mémoire résidente (RSS) que donnent `ps` et d’autres outils : les deux ne se comparent pas.
 
 Ce que le lancement ne fait plus, ou plus tout de suite :
 
@@ -61,15 +84,21 @@ démarrage : liste des salons à 655 ms (312 salons, calculée en 48 ms, mémoir
 démarrage : première synchronisation à 1840 ms (mémoire du moteur 130 Mo)
 ```
 
-Ensuite, toutes les 30 min : la mémoire du moteur, le nombre de salons, et le bilan des recalculs de la liste sur la période (nombre, moyenne, maximum).
+Ensuite, toutes les 30 min : la mémoire, le nombre de salons, la taille des bases, et le bilan des recalculs de la liste sur la période (nombre, moyenne, maximum). Sur Mac, la mémoire est celle de toute l’app, comme dans le Moniteur d’activité, avec sa répartition :
 
-La mémoire notée est celle du processus du moteur. Celle de la page (la WebView) tourne dans ses propres processus : sur Mac, « Alpaga Web Content » dans le Moniteur d’activité.
+```text
+session : mémoire 420 Mo (moteur 180, page 190, graphismes 45, réseau 5), 312 salons dans la liste, bases …
+```
 
-Le journal contient les identifiants des salons et des personnes : il ne se joint jamais à un ticket du dépôt. Seules les lignes « démarrage : » et « session : » se recopient, sans rien d’autre.
+La page tourne dans les processus de WebKit : « Alpaga Web Content » dans le Moniteur d’activité est « page » ici. Les étapes du démarrage ne notent que le moteur. Sous Linux, le bilan ne compte que lui, en mémoire résidente ; sous Windows, rien n’est lu encore.
+
+Jusqu’à la 0.4.18, le journal du Mac notait la mémoire résidente du moteur seul : ces relevés ne se comparent pas aux nouveaux.
+
+Le journal contient les identifiants des salons et des personnes : il ne se joint jamais à un ticket du dépôt. Les lignes « démarrage : » et « session : » n’en contiennent pas, mais décrivent l’usage d’une personne : elles non plus ne se publient pas.
 
 ### Procédure de recette, sur Mac
 
 1. Quitter Alpaga, puis le relancer.
 2. Dans le journal, relever les lignes « démarrage : » de ce lancement.
-3. Noter la mémoire d’« Alpaga » et d’« Alpaga Web Content » dans le Moniteur d’activité : au démarrage, après 1 h, puis en fin de journée.
-4. Reporter les chiffres dans #703, avec le nombre de salons du compte.
+3. Relever les lignes « session : » : après 1 h, puis en fin de journée.
+4. Comparer au budget. Ces chiffres décrivent l’usage d’une personne : ils ne se publient ni dans un ticket, ni dans une PR. Seul le constat s’écrit dans #703 : budget tenu ou non, et le poste à réduire.
