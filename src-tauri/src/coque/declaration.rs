@@ -49,8 +49,9 @@ impl Form {
     pub const HERE: Form = if cfg!(windows) { Form::Host } else { Form::Scheme };
 }
 
-/// Ce que la page peut demander au système. Rien d'autre n'existe encore : l'écran, en
-/// particulier, ne se déclare pas, et aucune page ne peut le demander.
+/// Ce que la page peut demander au système. Rien d'autre n'existe encore. L'écran et la dictée,
+/// en particulier, ne se déclarent pas : aucune page ne peut demander l'écran, ni, sur Mac, la
+/// dictée. Sous Windows, rien ne coupe la dictée à part, et ce qu'elle y fait n'est pas vérifié.
 ///
 /// Ce qui n'est pas déclaré est toujours refusé par le filtre de la vue. Mais sur Mac, ce
 /// filtre ne suffit pas. Pour le micro, le système pose sa question (« Alpaga souhaite accéder
@@ -60,9 +61,11 @@ impl Form {
 ///
 /// Sur Mac, la page n'a donc pas de quoi demander ce qui lui est interdit :
 ///
-/// - **l'écran**, jamais ; **le micro et la caméra**, si elle n'a droit à aucun des deux. Deux
-///   réglages de WebKit les retirent, à la page et à tous ses cadres (`vue/webkit.rs`). Ils sont
-///   privés : s'il en manque un, ou s'il ne prend pas, l'onglet ne s'ouvre pas ;
+/// - **l'écran et la dictée**, jamais ; **le micro et la caméra**, si elle n'a droit à aucun des
+///   deux. Des réglages de WebKit les retirent, à la page et à tous ses cadres
+///   (`vue/webkit.rs`). Ils sont privés : s'il en manque un, ou s'il ne prend pas, l'onglet ne
+///   s'ouvre pas. Seul celui de la dictée peut manquer, sur un vieux macOS : WebKit la refuse
+///   de toute façon, tant que l'app Mac n'a pas de texte d'explication pour elle ;
 /// - **l'un des deux, si elle n'a droit qu'à l'autre** : `micro.js` le refuse dans la page.
 ///
 /// **Il reste un détour dans ce dernier cas** : un cadre neuf, atteint par son rang
