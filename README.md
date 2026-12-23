@@ -22,7 +22,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 
 | Fonction | État |
 | --- | --- |
-| Connexion Tchap : page du serveur ouverte dans le navigateur, jamais de mot de passe dans l’app | ✅ |
+| Connexion Tchap : page du serveur ouverte dans le navigateur, jamais de mot de passe dans l’app (seule exception, une option absente par défaut pour un autre serveur Matrix : voir « Sécurité ») | ✅ |
 | Session gardée dans le trousseau (macOS, iPhone), le gestionnaire d’identifiants (Windows), le trousseau du bureau par Secret Service (Linux) ou un fichier chiffré par une clé du Keystore (Android) | ✅ |
 | Vérification de la session depuis un autre appareil (comparaison d’emojis) ou avec la clé de récupération | ✅ |
 | Équipes (espaces), canaux, messages directs, invitations, favoris, basse priorité | ✅ |
@@ -144,7 +144,8 @@ Ce qu’il fait :
 
 - connexion à Tchap par le navigateur ;
 - canaux par équipe, avec les non-lus et les mentions ;
-- lecture des canaux et des fils, et envoi de messages ;
+- lecture des canaux et des fils, envoi de messages et réponse en citant ;
+- recherche et mentions, qui ouvrent le canal sur le message trouvé ;
 - clé de récupération, ou vérification par emojis.
 
 C’est un appareil à part de l’app de bureau : sa session est séparée, et sa base locale est chiffrée de la même façon.
@@ -533,7 +534,7 @@ src-tauri/src/            Moteur (Rust)
 
 ## Sécurité
 
-- **Mot de passe.** L’application ne le voit jamais : la connexion se fait sur la page du serveur Tchap, dans le navigateur. À la fin, le navigateur rouvre l’application par son lien `fr.gouv.social.alpaga://`, comme l’appli Tchap de bureau avec le sien ; un code aléatoire écarte tout lien qui ne vient pas de la connexion en cours. Le pare-feu de Tchap refuse les retours vers une adresse locale (`127.0.0.1`).
+- **Mot de passe.** Avec Tchap, Alpaga ne le voit jamais : la connexion se fait sur la page du serveur Tchap, dans le navigateur. À la fin, le navigateur rouvre l’application par son lien `fr.gouv.social.alpaga://`, comme l’appli Tchap de bureau avec le sien ; un code aléatoire écarte tout lien qui ne vient pas de la connexion en cours. Le pare-feu de Tchap refuse les retours vers une adresse locale (`127.0.0.1`). Une option, absente par défaut et activée sur ordinateur par un fichier posé sur le poste (`autre-serveur.json`), permet de se connecter à un autre serveur Matrix : dans ce cas seulement, le mot de passe est tapé dans l’app et envoyé à ce serveur, en HTTPS (sauf sur cet ordinateur). Alpaga ne le garde pas et ne l’écrit pas au journal.
 - **Données locales.** La base locale (messages, clés de chiffrement, messages enregistrés) est chiffrée. Sa phrase de passe est aléatoire et rangée dans le trousseau du système, avec le jeton de session.
 - **Déconnexion.** Elle ferme la session sur le serveur et efface la base locale, le trousseau et ce que l’interface gardait du compte (sections repliées). Restent les réglages du poste : thème, dernier serveur choisi, filtre des fils. La liste des messages enregistrés reste dans les données du compte, avec les seuls identifiants des salons et des messages : elle revient à la connexion suivante, sur cet appareil ou un autre.
 - **Liens.** Les liens web s’ouvrent dans le navigateur du système, jamais dans l’application. Seuls les liens Tchap vers un canal ou une personne restent dans Alpaga, qui ouvre la conversation.

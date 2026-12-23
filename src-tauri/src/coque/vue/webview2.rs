@@ -194,6 +194,10 @@ unsafe fn close_doors(app: &AppHandle, view: &WebView, rules: std::sync::Arc<Rul
                 })),
                 &mut token,
             )?;
+        } else {
+            tracing::warn!(
+                "coque : ce WebView2 ne dit pas les captures d'écran à l'app ; seule la politique de la page les ferme"
+            );
         }
 
         // `window.close()` : `wry` détruit la fenêtre de la vue sans rien dire. L'onglet

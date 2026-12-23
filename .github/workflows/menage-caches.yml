@@ -1,0 +1,54 @@
+# Un seul exemplaire de chaque cache de Rust de main (#1223) : quand un workflow vient d'en écrire un
+# nouveau, l'ancien est effacé (outils/menage-caches.sh). Sinon, les 10 Gio du dépôt se
+# remplissent, et GitHub supprime les caches des builds de version, les moins souvent lus.
+#
+# Après chaque lancement sur main d'un workflow qui écrit un cache, et à la demande :
+#   gh workflow run menage-caches.yml                      la liste, sans rien effacer
+#   gh workflow run menage-caches.yml -f effacer=true
+# « workflow_run » prend toujours ce fichier et le script sur main, jamais ceux d'une branche.
+name: Ménage des caches
+
+on:
+  workflow_run:
+    workflows: ["Vérifications", "TUI", "Build", "Bout en bout"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      effacer:
+        description: "Effacer vraiment. Sinon, seulement la liste."
+        type: boolean
+        default: false
+
+permissions: {}
+
+# Un ménage à la fois.
+concurrency:
+  group: menage-caches
+
+jobs:
+  menage:
+    name: Ménage des caches
+    # Sur main seulement. Une PR venue d'une copie du dépôt peut avoir une branche nommée « main » :
+    # son lancement ne compte pas.
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event != 'pull_request')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+      actions: write # effacer un cache ; ce job seulement
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+
+      - name: Effacer les anciens exemplaires
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPOT: ${{ github.repository }}
+          EFFACER: ${{ (github.event_name == 'workflow_run' || inputs.effacer) && '--effacer' || '' }}
+        run: outils/menage-caches.sh $EFFACER | tee -a "$GITHUB_STEP_SUMMARY"

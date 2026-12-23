@@ -34,7 +34,12 @@ for fichier in src-tauri/Cargo.lock tui/Cargo.lock; do
   done
 done
 
-git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q --depth 1 "$depot" "$commit" ||
+# « --depth » seulement dans la copie partielle de la CI : ailleurs, il couperait l'historique du
+# dépôt, et celui de toutes ses worktrees.
+profondeur=()
+[ "$(git rev-parse --is-shallow-repository)" = false ] || profondeur=(--depth 1)
+git cat-file -e "$commit^{commit}" 2>/dev/null ||
+  git fetch -q ${profondeur[@]+"${profondeur[@]}"} "$depot" "$commit" ||
   erreur "commit $commit introuvable dans $depot."
 for copie in $copies; do
   dossier=src-tauri/$copie
