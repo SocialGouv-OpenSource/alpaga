@@ -932,13 +932,31 @@ impl Course {
                 tab(&self.app, "[innerWidth, innerHeight, screen.width, screen.height, devicePixelRatio]")
             );
         }
+        self.desk(what);
         self.picture(picture);
+        if MAC {
+            // Le Dock se retire-t-il avec un peu de temps ?
+            pause(5000);
+            self.desk(&format!("{what}, plus tard"));
+            self.picture(&format!("{picture}-apres"));
+        }
         tab(&self.app, button);
         let back = until(8, || !self.full(window) && place(window) == before);
         self.note(&format!("retour ({what}) : même place exacte"), back);
         if !back {
             tracing::info!("auto | mesure | avant {before:?}, après {:?}", place(window));
         }
+    }
+
+    /// Sur Mac, ce qui décide du Dock en plein écran : au journal seulement.
+    fn desk(&self, when: &str) {
+        if !MAC {
+            return;
+        }
+        let (send, receive) = mpsc::channel();
+        let _ = self.app.run_on_main_thread(move || drop(send.send(vue::desk())));
+        let seen = receive.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| "sans réponse".into());
+        tracing::info!("auto | mesure | plein écran ({when}) : {seen}");
     }
 
     /// La croix et l'épingle de l'onglet sont entières dans la barre, et un clic en leur

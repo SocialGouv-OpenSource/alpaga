@@ -275,7 +275,7 @@ mod native {
     }
 
     #[cfg(feature = "essai-onglets")]
-    pub use essai::{capture, engines, seen};
+    pub use essai::{capture, desk, engines, seen};
 
     /// Version d'essai : ce que le parcours automatique demande à la vue.
     #[cfg(feature = "essai-onglets")]
@@ -345,6 +345,29 @@ mod native {
                 }
             })
             .unwrap_or_else(|| Err("aucune vue".into()))
+        }
+
+        /// Pourquoi le Dock est là, ou pas : le pointeur (depuis le bas de l'écran), l'app
+        /// active, devant ou non, et ce que le système garde du plein écran demandé. Sur le
+        /// fil principal.
+        pub fn desk() -> String {
+            // SAFETY : lectures seules d'AppKit, sur le fil principal.
+            unsafe {
+                let pointer: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+                let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+                let active: bool = msg_send![&*app, isActive];
+                let asked: usize = msg_send![&*app, presentationOptions];
+                let shown: usize = msg_send![&*app, currentSystemPresentationOptions];
+                let space: Retained<AnyObject> = msg_send![class!(NSWorkspace), sharedWorkspace];
+                let first: Option<Retained<AnyObject>> = msg_send![&*space, frontmostApplication];
+                let first: Option<i32> = first.map(|first| msg_send![&*first, processIdentifier]);
+                format!(
+                    "pointeur à {:.0}, {:.0} ; app active {active}, devant {} ; options demandées {asked:#x}, du système {shown:#x} (0x1 : Dock masqué au repos, 0x2 : Dock masqué, 0x4 : barre des menus masquée au repos)",
+                    pointer.x,
+                    pointer.y,
+                    first == i32::try_from(std::process::id()).ok(),
+                )
+            }
         }
 
         /// L'image d'une page, rendue par WebKit lui-même : ni le bureau, ni une autre
@@ -451,8 +474,14 @@ mod native {
 
 pub use native::{build, destroy, destroy_all, eval, focus, had_focus, mute, place, set_accessible};
 
+#[cfg(all(target_os = "macos", feature = "essai-onglets"))]
+pub use native::desk;
 #[cfg(all(any(target_os = "macos", windows), feature = "essai-onglets"))]
 pub use native::{capture, engines, seen};
+#[cfg(all(not(target_os = "macos"), feature = "essai-onglets"))]
+pub fn desk() -> String {
+    String::new()
+}
 #[cfg(all(not(any(target_os = "macos", windows)), feature = "essai-onglets"))]
 pub fn engines(_app: &tauri::AppHandle, _key: &str, _done: impl FnOnce(Vec<u32>, Vec<u32>) + Send + 'static) {}
 #[cfg(all(not(any(target_os = "macos", windows)), feature = "essai-onglets"))]
