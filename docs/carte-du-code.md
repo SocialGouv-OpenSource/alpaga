@@ -32,6 +32,7 @@ Pour un bug, partez de ce que la personne voit :
 | `updates.rs` | Mise à jour automatique de l’app de bureau |
 | `media.rs` | Protocole `alpaga-media://` : avatars et images servis à la page |
 | `iterion.rs`, `iterion/pin.rs` | Ordinateur : iterion, le programme des workflows d’IA, téléchargé à la demande, vérifié par son empreinte épinglée, puis lancé |
+| `iterion/desktop/workflow.rs` | Ordinateur : lancer un workflow d’iterion pour la synthèse, dans un dossier de travail effacé ensuite ; l’arrêter ; lire son issue ; demander au service la liste de ses modèles (#1021) |
 | `logs.rs`, `journal_requetes.rs` | Journal du bureau dans un fichier ; une ligne par requête en erreur |
 | `open_files.rs` | Mac et Linux : la limite des fichiers ouverts, relevée au lancement |
 | `navigation.rs`, `browser.rs` | La fenêtre ne quitte jamais l’app ; les liens s’ouvrent dans le navigateur du système |
@@ -57,7 +58,13 @@ Dans `matrix/`, un module par domaine :
 | `opengraph.rs`, `previews.rs` | Aperçus de liens : lecture de la page par l’expéditeur ; aperçus joints aux messages |
 | `threads.rs`, `mentions.rs`, `reminders.rs`, `saved.rs`, `drafts.rs` | « Mes fils », mentions récentes, rappels, messages enregistrés, brouillons |
 | `search.rs` | Recherche : index local chiffré |
-| `digest.rs` | Synthèse : réglages, clé du service et synthèses, chiffrés dans la base du compte |
+| `digest.rs` | Synthèse : réglages, clé du service et synthèses, chiffrés dans la base du compte ; les sept commandes `digest_*` |
+| `digest/run.rs` | Synthèse, une exécution (#1021) : la place (une seule à la fois), la collecte, le lancement d’iterion, le rangement, l’aperçu, la liste des modèles, la tâche du rythme, les arrêts, et les phrases d’un échec |
+| `digest/collect.rs` | Les messages récents des canaux choisis, lus sur le serveur ; les noms envoyés au modèle |
+| `digest/recipe.rs`, `digest/digest.bot` | Ce qu’iterion reçoit : la recette d’un lot, et le workflow avec son prompt |
+| `digest/output.rs` | La sortie du modèle, revalidée avant d’être rangée |
+| `digest/schedule.rs` | Quand une exécution est due ; l’heure locale du poste |
+| `digest/secret.rs`, `digest/model.rs` | La clé du service et son adresse ; les types du lot, des repères et de la synthèse validée |
 | `room_mentions.rs`, `pushers.rs` | Ignorer @room dans un canal ; diagnostic du push |
 | `startup.rs` | Mesures du démarrage et de la mémoire, dans le journal |
 
@@ -87,6 +94,7 @@ Une commande touche toujours six endroits : la méthode de `MatrixService`, la f
 | **Chiffrement et vérification** | Tout est dans le SDK. Le moteur ne fait que le piloter : `recover` (clé de récupération), `verification_*` (comparaison d’emojis, `lib/sas.ts`), `recovery_task`, `verification_task` |
 | **Notifications** | Le SDK évalue chaque événement avec les règles du compte (`register_notification_handler`, `matrix.rs`) → `notifications.rs` décide d’afficher une bannière et calcule la pastille |
 | **Mise à jour automatique** | `startUpdateChecks` (`store.ts`), par le contrat `Backend` → `update_check` (`updates.rs`) lit le `latest.json` de la dernière version → `update_install` vérifie la signature, installe et relance |
+| **Synthèse** (ordinateur, #1021) | `digest_run_now`, `digest_preview` ou la tâche du rythme (`digest_rhythm`), dans `matrix/digest/run.rs` → `digest_begin` prend la place et l’annonce → `collect` (`digest/collect.rs`) lit les messages → `recipe` (`digest/recipe.rs`) fait la recette → `workflow::launch` (`iterion/desktop/workflow.rs`) lance iterion, qui parle au service de modèles → `validated` (`digest/output.rs`) revalide la sortie → `digest_settle` range, libère la place et annonce (événement `digest`). L’interface n’appelle pas encore ces commandes |
 
 ## Les zones sensibles
 
@@ -97,11 +105,12 @@ Une erreur à ces endroits déconnecte les agents, perd des données ou expose d
 | Connexion et SSO | `matrix/sso.rs`, `matrix/host.rs`, `matrix/http.rs`, `navigation.rs`, `login` et `logout` dans `matrix.rs`, `Welcome.tsx`, `lib/servers.ts` | Un lien de retour mal vérifié donnerait une session à un tiers ; une erreur empêche tout le monde de se connecter |
 | Session et trousseau | `storage.rs`, `restore` et `session_watch_task` dans `matrix.rs`, `SessionCipher.kt` (Android) | Le jeton d’accès ne doit jamais sortir du trousseau, ni aller dans un journal ou vers la page |
 | Chiffrement et clés | `recover`, `verification_*` dans `matrix.rs`, `lib/sas.ts`, les versions de `matrix-sdk`, `vodozemac`, `ruma` dans `Cargo.lock` | Une régression rend les messages illisibles, parfois sans retour possible |
-| Stockage local | la base du SDK et sa phrase de passe (`matrix.rs`), `matrix/saved.rs`, `matrix/search.rs`, `matrix/drafts.rs`, `matrix/digest.rs` (clé d’un service tiers), `backup.rs` | Tout ce qui est écrit sur le disque est chiffré ; un changement de format doit relire l’ancien, ou l’abandonner proprement |
+| Stockage local | la base du SDK et sa phrase de passe (`matrix.rs`), `matrix/saved.rs`, `matrix/search.rs`, `matrix/drafts.rs`, `matrix/digest.rs` et `matrix/digest/secret.rs` (clé d’un service tiers), `matrix/digest/model.rs` (la dernière exécution et les repères, dans une seule valeur), `backup.rs` | Tout ce qui est écrit sur le disque est chiffré ; un changement de format doit relire l’ancien, ou l’abandonner proprement. Une exception, le temps d’un lancement : le dossier de travail d’iterion, en clair |
 | Mise à jour automatique | `updates.rs`, `tauri.conf.json` (clé publique, adresses), `outils/preparer-mise-a-jour.sh`, `build.yml`, `version.yml` | Une mise à jour cassée ne se répare pas par une mise à jour : il faut que chaque agent réinstalle |
-| Moteur d’IA téléchargé | `iterion.rs`, `iterion/pin.rs`, `outils/epingler-iterion.sh` | Alpaga lance ce programme sur le poste de l’agent : seul le binaire épinglé, à l’octet près, doit pouvoir tourner |
+| Moteur d’IA téléchargé | `iterion.rs`, `iterion/pin.rs`, `iterion/desktop/workflow.rs`, `outils/epingler-iterion.sh` | Alpaga lance ce programme sur le poste de l’agent : seul le binaire épinglé, à l’octet près, doit pouvoir tourner. Pour une synthèse, il reçoit la clé du service dans son environnement et les messages dans son dossier de travail, qui doit disparaître après chaque lancement |
+| Synthèse : ce qui sort de l’appareil (#1021) | `matrix/digest/run.rs`, `collect.rs`, `recipe.rs`, `digest.bot` et `secret.rs`, dans `matrix/digest/` | Des messages, ceux des salons chiffrés compris, partent vers un service tiers choisi par l’agent. Ni la clé du service ni un identifiant Matrix ne doivent s’y glisser, et la clé ne doit partir que vers son adresse |
 | Droits de la page | `tauri.conf.json` (CSP), `src-tauri/capabilities/` | La page n’a le droit d’appeler que le moteur ; l’élargir ouvre l’app à ce qu’un message peut contenir |
-| Contenu reçu | `lib/markdown.tsx`, `matrix/antivirus.rs`, `matrix/previews.rs`, `media.rs` | Ce contenu vient d’autres comptes, peut-être malveillants |
+| Contenu reçu | `lib/markdown.tsx`, `matrix/antivirus.rs`, `matrix/previews.rs`, `media.rs`, `matrix/digest/output.rs` (la sortie du modèle de la synthèse) | Ce contenu vient d’autres comptes, peut-être malveillants ; la sortie du modèle vient d’un service tiers qui a lu leurs messages |
 
 Une PR qui touche une de ces zones le dit dans sa description, et se fait relire avant fusion.
 
@@ -118,6 +127,8 @@ Tout se lance depuis la racine du dépôt. `npm run verifier` joue l’ensemble,
 | Tous les essais de l’interface | `npm test` |
 | Un essai de navigateur | `npm run build`, puis `npx playwright test e2e/bureau/fichier.spec.ts --project=bureau-chromium` |
 | Contre un vrai serveur Matrix | `outils/synapse-essai.sh demarrer`, puis les essais `reel_*` (voir `matrix/reel_tests.rs`) |
+| Toute la synthèse | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib matrix::digest`, puis la même avec `iterion::desktop::workflow` |
+| Sur le vrai iterion, à la main | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored vrai_iterion` : télécharge iterion (environ 160 Mo), sur Mac ou Linux |
 
 Les essais de navigateur portent sur le build (`dist/`) : après un changement de l’interface, relancez `npm run build`. Les projets sont `bureau-chromium`, `bureau-webkit`, `android-chromium` et `iphone-webkit` ; `e2e/commun/` tourne dans les quatre.
 
@@ -137,12 +148,17 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
 | Synthèse (réglages, clé, synthèses gardées) | `digest_tests.rs` | | |
+| Synthèse, une exécution : la place, le rangement, les repères, l’aperçu, la liste des modèles, les arrêts, le rythme, les phrases d’un échec (#1021) | `digest/run_tests.rs`, sur le banc d’essai et de faux iterion (Mac et Linux seulement) | | |
+| Synthèse, ce qui est lu : périmètre, genres de messages, modifications, plafonds, repères, noms sans identifiant | `digest/collect_tests.rs`, avec `/messages` simulé | | |
+| Synthèse, ce qu’iterion reçoit et ce qu’il rend : recette, variables du workflow ; validation de la sortie du modèle | `digest/recipe_tests.rs`, `digest/output_tests.rs` | | |
+| Synthèse, le rythme : échéances, heure locale | `digest/schedule_tests.rs` | | |
 | Notifications | `alerts_tests.rs`, `notify_tests.rs`, `room_mention_tests.rs` | | `bureau/notifications-canal.spec.ts` |
 | Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
 | Mise à jour automatique | les essais de `updates.rs` | `store.update.test.ts` (moteur simulé) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`, ou `?paquet-deb`) |
 | Moteur d’IA téléchargé | les essais de `iterion.rs` (hors de `matrix/`) ; `vrai_iterion_telecharge_verifie_et_repond_sans_lire_de_env` télécharge le vrai binaire (160 Mo) : à lancer à la main, avec `-- --ignored`, après chaque épinglage ; la CI ne le lance pas | | |
+| Lancement d’un workflow d’iterion : commande et environnement, dossier de travail, arrêt, lecture de l’issue, liste des modèles (#1021) | `src-tauri/src/iterion/desktop/workflow_tests.rs` (hors de `matrix/`), sur de faux iterion, des scripts `sh`. Sur le vrai binaire et un faux service : les essais `vrai_iterion_*` de `digest/vrai_iterion_tests.rs`, à lancer à la main après chaque épinglage ; la CI ne les lance pas | | |
 | Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs` | `markdown.test.ts`, `highlight.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts`, `bureau/coloration-code.spec.ts` |
 | Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |
@@ -163,6 +179,7 @@ Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
 - **Un 404 n’est pas toujours une absence.** Le pare-feu de Tchap répond aussi 404, ou 500, avec une page HTML. Seule une erreur Matrix `M_NOT_FOUND` veut dire « ça n’existe pas » ; le reste est un échec, à ne pas garder en mémoire comme un fait (#735, #830).
 - **Le code sous `cfg(not(test))` n’est pas compilé par les essais.** La remontée de l’index, la sortie de veille et quelques greffons ne se vérifient que par `cargo check`, ou par clippy dans la file de fusion.
 - **Le serveur refuse de reculer la position lue.** Un accusé de lecture ou `m.fully_read` ne revient pas en arrière. « Non lu à partir d’ici » passe donc par la marque du salon (`m.marked_unread`), et l’endroit où reprendre reste sur l’appareil (#741).
+- **Le journal ne dit jamais pourquoi iterion a échoué.** D’un échec d’iterion, le moteur ne garde que deux mots, le statut et le code : le reste de sa sortie recopie le texte d’erreur du service, que rien ne borne. La ligne du journal est la phrase affichée, « La synthèse a échoué (statut …, code …). ». Ne pas y ajouter la sortie d’iterion pour déboguer : les essais `une_execution_ne_redit_ni_la_cle_ni_le_texte_du_service` et `ni_le_journal_ni_l_issue_ne_citent_les_sorties_d_iterion` le refusent. Pour voir ce qu’iterion a dit, rejouer le cas dans un essai : `launch_keeping`, dans `iterion/desktop/workflow_tests.rs`, garde sa sortie d’erreur et son dossier de travail (#1021).
 
 **Dans l’interface**
 
@@ -181,6 +198,8 @@ Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
 - **Sur une machine saturée, un tap devient un appui long.** Le navigateur lève le doigt en retard : à partir de 450 ms, l’app ouvre la feuille de l’appui long, à raison. L’essai s’arrête alors sur « Le tap a duré … ms » (`tapBref`, `e2e/outils.ts`). L’app n’est pas en cause : relancer avec moins de processus (`--workers`), sans délai de plus (#889).
 - **Le SDK relance de lui-même les erreurs 5xx.** Un faux serveur qui répond 500 fait durer l’essai, et sa seconde réponse peut masquer ce qu’on voulait essayer. Pour simuler un échec sans relance, répondre 4xx.
 - **Un essai qui passe seul peut échouer dans la suite entière.** La machine est plus chargée, et les ordres changent. Avant de pousser un changement du moteur, lancer toute la suite, deux fois.
+- **Un essai qui lance un faux iterion vit sous `cfg(unix)`.** Un faux iterion est un script `sh` : il n’existe que sur Mac et Linux. Or la file de fusion compile tous les essais pour Windows (clippy `--all-targets`, avertissements refusés). L’essai, et toute aide ou tout import qui ne sert qu’à lui, vont sous `#[cfg(unix)]`. Un essai sans processus reste sans condition (#1021).
+- **Deux copies du dépôt ne partagent pas un dossier `target` pendant des essais.** Vu pendant #1021, avec deux worktrees qui compilaient dans le même `CARGO_TARGET_DIR` : il n’y avait qu’un exécutable d’essais, que chaque copie réécrivait. Chaque lancement recompilait, et l’exécutable a été remplacé pendant que les essais tournaient : `open_files::tests::au_dela_de_256_fichiers_apres_le_relevement`, qui relance son propre exécutable, échouait alors par « No such file or directory ». Un `cargo test` peut aussi lancer l’exécutable que l’autre copie vient d’écrire : un code de retour 0 ne vaut que si le nombre d’essais passés est celui qu’on attend.
 
 ## Avant d’ouvrir la PR
 
