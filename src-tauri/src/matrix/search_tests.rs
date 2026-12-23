@@ -3,10 +3,14 @@
 //! sans ses accents. Bureau seulement, comme l'index. Sur le banc d'essai de
 //! `session_tests` : faux serveur Matrix, faux hôte, sans réseau.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
 
 use matrix_sdk::{
     config::SyncSettings,
+    deserialized_responses::TimelineEvent,
     test_utils::{
         mocks::MatrixMockServer,
         wiremock::{
@@ -21,7 +25,7 @@ use serde_json::json;
 use super::session_tests::Bench;
 use super::{
     messages_tests::{ROOM, session_with_room},
-    search::load_page,
+    search::{MAX_LOST, load_page},
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -85,12 +89,71 @@ async fn un_resultat_que_le_serveur_ne_rend_pas_est_ecarte() {
     let id = |id: &str| matrix_sdk::ruma::OwnedEventId::try_from(id).unwrap();
 
     let page = vec![(room.clone(), id("$perdu")), (room.clone(), id("$ailleurs")), (room.clone(), id("$perdu-aussi"))];
-    let loaded = load_page(page).await;
+    let loaded = load_page(page, &AtomicUsize::new(0)).await;
     let ids: Vec<_> = loaded.iter().filter_map(|(_, event)| event.event_id()).collect();
     assert_eq!(ids, ["$ailleurs"]);
 
     // Une page dont rien ne se charge : aucun résultat, et pas d'erreur.
-    assert!(load_page(vec![(room, id("$perdu"))]).await.is_empty());
+    assert!(load_page(vec![(room, id("$perdu"))], &AtomicUsize::new(0)).await.is_empty());
+}
+
+/// Un index plein de messages que le serveur ne rend plus (salon quitté,
+/// pare-feu) ne les lui redemande pas tous (#1056) : après `MAX_LOST` échecs,
+/// plus aucune requête, et un message de l'appareil est toujours rendu.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn apres_trop_d_echecs_la_recherche_ne_lit_plus_que_l_appareil() {
+    let server = MatrixMockServer::new().await;
+    let bench = session_with_room(&server).await;
+    let client = bench.service.client().await.unwrap();
+    let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(ROOM).unwrap()).unwrap();
+    let id = |id: String| matrix_sdk::ruma::OwnedEventId::try_from(id).unwrap();
+    // Un message arrivé par la synchronisation : il est dans le cache.
+    let message = json!({
+        "type": "m.room.message", "sender": "@autre:localhost", "event_id": "$garde", "origin_server_ts": 10,
+        "content": { "msgtype": "m.text", "body": "Gardé sur l'appareil" },
+    });
+    let sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": "s2",
+            "rooms": { "join": { ROOM: { "timeline": { "events": [message], "limited": false } } } },
+        })))
+        .mount_as_scoped(server.server())
+        .await;
+    client.sync_once(SyncSettings::default()).await.unwrap();
+    drop(sync);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let known = || async {
+        let (cache, _handles) = client.event_cache()?.room(room.room_id()).await.ok()?;
+        cache.find_event(&id("$garde".into())).await.ok()?
+    };
+    while known().await.is_none() {
+        assert!(Instant::now() < deadline, "le message n'est pas entré dans le cache");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let asked = || async {
+        let requests = server.server().received_requests().await.unwrap_or_default();
+        requests.iter().filter(|request| request.url.path().contains("/event/")).count()
+    };
+    let page = |from: usize, len: usize| -> Vec<_> {
+        let gone = (from..from + len).map(|n| (room.clone(), id(format!("$parti{n}"))));
+        gone.chain([(room.clone(), id("$garde".into()))]).collect()
+    };
+    let ids = |loaded: Vec<(matrix_sdk::Room, _)>| -> Vec<String> {
+        let events = loaded.iter().filter_map(|(_, event): &(_, TimelineEvent)| event.event_id());
+        events.map(|id| id.to_string()).collect()
+    };
+    let lost = AtomicUsize::new(0);
+
+    assert_eq!(ids(load_page(page(0, MAX_LOST), &lost).await), ["$garde"]);
+    assert_eq!(lost.load(Ordering::Relaxed), MAX_LOST);
+    let before = asked().await;
+    assert!(before >= MAX_LOST, "{before} requêtes");
+
+    // La page suivante de la même recherche : plus rien n'est demandé.
+    assert_eq!(ids(load_page(page(1000, 100), &lost).await), ["$garde"]);
+    assert_eq!(asked().await, before);
 }
 
 /// La synchronisation glissante de l'app, à laquelle le faux serveur répond sans

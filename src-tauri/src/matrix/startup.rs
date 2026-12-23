@@ -16,10 +16,8 @@
 //! La taille des bases locales s'y ajoute, à l'ouverture de la base puis dans
 //! chaque bilan : le cache d'événements du SDK n'est pas suivi ailleurs.
 //!
-//! La mémoire est celle du processus du moteur (taille résidente). Celle de la
-//! WebView, qui tourne dans ses propres processus, n'y est pas : sur Mac,
-//! « Alpaga Web Content » dans le Moniteur d'activité. Sous Windows, elle n'est
-//! pas encore lue.
+//! La mémoire des étapes est celle du moteur. Dans les bilans, sur Mac, celle de
+//! la page s'y ajoute : voir `memory.rs`.
 
 use std::{
     collections::BTreeMap,
@@ -52,7 +50,7 @@ pub(super) fn step(name: &str, detail: &str) {
 
 /// « mémoire du moteur 96 Mo », ou ce qui manque.
 pub(super) fn memory_label() -> String {
-    match resident_kib() {
+    match super::memory::engine_kib() {
         Some(kib) => format!("mémoire du moteur {} Mo", kib / 1024),
         None => "mémoire du moteur non lue".into(),
     }
@@ -87,34 +85,6 @@ pub(super) fn stores_label(dir: &Path) -> String {
     }
     parts.extend(sizes.into_iter().map(|(store, len)| format!("{store} {} Mo", len / 1024 / 1024)));
     format!("bases {}", parts.join(", "))
-}
-
-/// Taille résidente du processus, en Kio. Linux : `/proc/self/status`. Mac :
-/// `ps`, présent sur tous les Mac, plutôt qu'un appel système écrit à la main.
-pub(super) fn resident_kib() -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    {
-        let status = std::fs::read_to_string("/proc/self/status").ok()?;
-        vm_rss(&status)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let output = std::process::Command::new("/bin/ps")
-            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
-            .output()
-            .ok()?;
-        String::from_utf8(output.stdout).ok()?.trim().parse().ok()
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        None
-    }
-}
-
-/// La ligne `VmRSS:   12345 kB` de `/proc/self/status`.
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
-fn vm_rss(status: &str) -> Option<u64> {
-    status.lines().find_map(|line| line.strip_prefix("VmRSS:")?.trim().strip_suffix("kB")?.trim().parse().ok())
 }
 
 /// Recalculs de la liste des salons sur une période : combien, et leur durée.
@@ -152,20 +122,6 @@ impl Rebuilds {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn la_memoire_se_lit_dans_proc() {
-        let status = "Name:\talpaga\nVmPeak:\t  300000 kB\nVmRSS:\t  123456 kB\nThreads:\t12\n";
-        assert_eq!(vm_rss(status), Some(123_456));
-        assert_eq!(vm_rss("Name:\talpaga\n"), None);
-    }
-
-    #[test]
-    fn la_memoire_du_moteur_est_lue_sur_linux_et_mac() {
-        if cfg!(any(target_os = "linux", target_os = "macos")) {
-            assert!(resident_kib().is_some_and(|kib| kib > 0));
-        }
-    }
 
     #[test]
     fn la_taille_des_bases_avec_leur_journal() {

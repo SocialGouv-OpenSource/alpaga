@@ -133,6 +133,7 @@ mod ignored;
 #[cfg(test)]
 mod key_recovery_tests;
 mod keywords;
+mod memory;
 #[cfg(test)]
 mod messages_tests;
 #[cfg(test)]
@@ -1652,7 +1653,7 @@ impl MatrixService {
             tokio::time::sleep(startup::REPORT_EVERY).await;
             let rooms = self.rooms.lock().unwrap().channels.len();
             let stores = startup::stores_label(&store_dir);
-            tracing::info!("session : {}, {rooms} salons dans la liste, {stores}", startup::memory_label());
+            tracing::info!("session : {}, {rooms} salons dans la liste, {stores}", memory::app_label());
         }
     }
 

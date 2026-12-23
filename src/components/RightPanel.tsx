@@ -230,7 +230,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
             <div className="history-status">Chargement du fil…</div>
           )}
           <div className="thread-divider">{plural(count, "réponse", "réponses")}</div>
-          {thread?.error && <p className="empty">Impossible de charger le fil : {thread.error}</p>}
+          {thread?.error && <p className="empty" role="alert">Impossible de charger le fil : {thread.error}</p>}
           <MessageRows roomId={roomId} threadRoot={rootId} items={replies} avatarSize={32} after={root?.ts} />
         </FollowScroller>
         <NewBelow count={below.count} onJump={jump} />
