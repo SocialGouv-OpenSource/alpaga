@@ -2597,10 +2597,15 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
         Action::Notifier { room_id, mode } => {
             let retour = retour.clone();
             tokio::spawn(async move {
-                if let Err(e) = service.set_notify_mode(room_id, mode).await {
-                    tracing::warn!("notifications du canal : {e:#}");
-                    prevenir(&retour, &Refus { avis: format!("Réglage non enregistré : {e}"), ..Default::default() });
-                }
+                let avis = match service.set_notify_mode(room_id, mode).await {
+                    Ok(true) => return,
+                    Ok(false) => crate::alertes::ROOM_PERDU.to_owned(),
+                    Err(e) => {
+                        tracing::warn!("notifications du canal : {e:#}");
+                        format!("Réglage non enregistré : {e}")
+                    }
+                };
+                prevenir(&retour, &Refus { avis, ..Default::default() });
             });
         }
         Action::Parcourir(equipe) => {
