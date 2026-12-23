@@ -3,7 +3,7 @@
 // aux votes visibles ; un vote part 600 ms après le dernier choix (`VOTE_DELAY`, `Polls.tsx`).
 // La création au téléphone n'existe pas encore : ces essais sont ceux du bureau (#939).
 import type { Locator, Page } from "@playwright/test";
-import { enAttente, expect, ouvrirDemo, test } from "../outils";
+import { expect, ouvrirDemo, test } from "../outils";
 
 const sondage = (page: Page, question: string) => page.getByRole("main").getByRole("group", { name: question });
 const bas = (carte: Locator) => carte.locator(".poll-foot");
@@ -117,10 +117,7 @@ test("créer un sondage aux votes cachés, y voter, puis le clore en deux clics 
 test("« Confirmer la clôture » quitté sans clic : la clôture est abandonnée, le sondage reste ouvert (#637)", async ({
   page,
   depart,
-  browserName,
 }) => {
-  // WebKit ne donne pas le focus au bouton cliqué : il ne le perd jamais, et reste armé (#984).
-  if (browserName === "webkit") enAttente("#984");
   await ouvrirDemo(page, depart);
   const fenetre = await preparer(page, "Qui apporte le café ?", ["Moi", "Pas moi"]);
   await fenetre.getByRole("button", { name: "Créer le sondage" }).click();
