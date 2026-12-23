@@ -22,8 +22,10 @@ use crate::{
 };
 
 pub fn dessiner(frame: &mut Frame, appli: &Appli) {
+    // Un avis se lit en entier : il prend les lignes qu'il lui faut, trois au plus.
+    let bas = appli.avis.as_ref().map_or(1, |a| repliees(&Line::from(a.as_str()), frame.area().width).min(3));
     let [titre, corps, aide] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
+        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(bas)]).areas(frame.area());
     let mut entete = vec![Span::raw("Alpaga · Tchap dans le terminal").bold()];
     entete.extend(crate::gardes::entete(appli));
     if appli.silence {
@@ -104,7 +106,11 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         (None, Some(info)) => Line::from(info.clone().green()),
         (None, None) => Line::from(touches.dim()),
     };
-    frame.render_widget(derniere, aide);
+    if appli.avis.is_some() {
+        frame.render_widget(Paragraph::new(derniere).wrap(Wrap { trim: false }), aide);
+    } else {
+        frame.render_widget(derniere, aide);
+    }
 
     if let Some(etape) = &appli.verification {
         fenetre_verification(frame, etape);
