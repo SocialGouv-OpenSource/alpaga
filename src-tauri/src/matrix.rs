@@ -189,6 +189,8 @@ pub(crate) mod threads;
 mod threads_tests;
 #[cfg(test)]
 mod unread_tests;
+#[cfg(test)]
+mod unreadable_events_tests;
 pub(crate) mod uploads;
 #[cfg(test)]
 mod verification_tests;

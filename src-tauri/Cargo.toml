@@ -59,6 +59,10 @@ ruma-html = { path = "ruma-html" }
 # avec ce seul changement (ruma-events/COPIE.md). `matrix/expired_calls_tests.rs`
 # échoue si elle n'est plus prise.
 ruma-events = { path = "ruma-events" }
+# Notifications : un événement illisible ne déclenche rien. Une copie de ruma-common,
+# avec ce seul changement (ruma-common/COPIE.md). `matrix/unreadable_events_tests.rs`
+# échoue si elle n'est plus prise.
+ruma-common = { path = "ruma-common" }
 
 # Compilations de développement et d'essai, sur le bureau et le téléphone : sans
 # informations de débogage (#348). Avec elles, sur Mac et iPhone, rustc garde les

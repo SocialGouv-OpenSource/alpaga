@@ -10,6 +10,8 @@ resolver = "3"
 ruma-html = { path = "../src-tauri/ruma-html" }
 # Et celle de ruma-events, pour la durée des appels (src-tauri/ruma-events/COPIE.md).
 ruma-events = { path = "../src-tauri/ruma-events" }
+# Et celle de ruma-common, pour les notifications (src-tauri/ruma-common/COPIE.md).
+ruma-common = { path = "../src-tauri/ruma-common" }
 
 # Comme l'app (`src-tauri/Cargo.toml`, #348) : sans informations de débogage.
 [profile.dev]
