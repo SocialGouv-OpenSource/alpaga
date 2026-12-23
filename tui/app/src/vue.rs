@@ -730,35 +730,7 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     }
 
     let largeur = usize::from(haut.width.saturating_sub(1));
-    let maintenant = chrono::Local::now();
-    let mut lignes: Vec<Line<'static>> = vec![if vue.timeline.at_start {
-        Line::from("Début de la conversation".dim())
-    } else {
-        Line::from("PgPréc : messages plus anciens".dim())
-    }];
-    let marque = vue.timeline.read_marker.as_deref();
-    let mut debut_du_choisi = None;
-    for message in &vue.timeline.items {
-        if vue.thread_root.is_none()
-            && marque.is_some()
-            && (marque == Some(message.id.as_str()) || marque == message.event_id.as_deref())
-        {
-            lignes.push(Line::from("── Nouveaux messages ──".red()));
-        }
-        let mut les_siennes = messages::lignes(message, largeur, maintenant, vue.thread_root.is_some());
-        if vue.choisi.as_deref() == Some(message.id.as_str()) {
-            debut_du_choisi = Some(lignes.len());
-            if let Some(premiere) = les_siennes.first_mut() {
-                *premiere = premiere.clone().reversed();
-            }
-        }
-        lignes.extend(les_siennes);
-    }
-    // Le bas de la conversation, sauf si le message choisi est plus haut.
-    let hauteur = usize::from(haut.height);
-    let en_bas = lignes.len().saturating_sub(hauteur);
-    let depart = debut_du_choisi.map_or(en_bas, |debut| debut.min(en_bas));
-    let visibles: Vec<Line<'static>> = lignes.into_iter().skip(depart).take(hauteur).collect();
+    let visibles = crate::page::lignes_visibles(vue, largeur, usize::from(haut.height));
     frame.render_widget(Paragraph::new(Text::from(visibles)), haut);
 
     let consigne = if actif && appli.edition.is_some() {
