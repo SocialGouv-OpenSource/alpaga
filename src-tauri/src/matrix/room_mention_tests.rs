@@ -9,6 +9,11 @@
 //! lui. Sur le banc d'essai de `session_tests` : faux serveur Matrix, faux
 //! hôte, sans réseau.
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
     ruma::{
@@ -21,7 +26,7 @@ use matrix_sdk::{
     test_utils::{
         mocks::{MatrixMockServer, PushRuleIdSpec},
         wiremock::{
-            Mock, MockGuard, ResponseTemplate,
+            Mock, Request, ResponseTemplate,
             matchers::{method, path_regex},
         },
     },
@@ -141,14 +146,25 @@ async fn rule_requests(server: &MatrixMockServer, from: usize) -> Vec<(String, S
         .collect()
 }
 
-/// Les règles d'un @room ignoré ne passent plus, tant que le garde vit.
-async fn refuse_room_mention_rules(server: &MatrixMockServer) -> MockGuard {
+/// Les règles d'un @room ignoré, refusées tant que l'interrupteur rendu est levé.
+/// Pas de `mount_as_scoped` : avec une priorité, wiremock retire un autre faux que
+/// celui-là à la fin.
+async fn refusable_room_mention_rules(server: &MatrixMockServer) -> Arc<AtomicBool> {
+    let refused = Arc::new(AtomicBool::new(false));
+    let answer = {
+        let refused = refused.clone();
+        move |_: &Request| match refused.load(Ordering::SeqCst) {
+            true => ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "Refusé." })),
+            false => ResponseTemplate::new(200).set_body_json(json!({})),
+        }
+    };
     Mock::given(method("PUT"))
         .and(path_regex(r"/pushrules/global/override/fr\.gouv\.social\.alpaga\."))
-        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "Refusé." })))
+        .respond_with(answer)
         .with_priority(1)
-        .mount_as_scoped(server.server())
-        .await
+        .mount(server.server())
+        .await;
+    refused
 }
 
 fn ignored_in(rooms: &Value, id: &str) -> (Value, Value) {
@@ -277,15 +293,16 @@ async fn un_reglage_perdu_au_changement_de_niveau_se_dit() {
     let server = mock_server().await;
     let bench = session(&server).await;
     // Rien à garder : rien à dire, même si ces règles ne passent pas.
-    let refused = refuse_room_mention_rules(&server).await;
+    let refused = refusable_room_mention_rules(&server).await;
+    refused.store(true, Ordering::SeqCst);
     assert!(bench.service.set_notify_mode(CHANNEL.into(), Some(NotifyMode::Mentions)).await.unwrap());
-    drop(refused);
+    refused.store(false, Ordering::SeqCst);
     bench.service.set_room_mention_ignored(CHANNEL.into(), true).await.unwrap();
     rooms_when(&bench, "@room ignoré", |rooms| ignored_in(rooms, CHANNEL).0 == json!(true)).await;
 
-    let refused = refuse_room_mention_rules(&server).await;
+    refused.store(true, Ordering::SeqCst);
     assert!(!bench.service.set_notify_mode(CHANNEL.into(), Some(NotifyMode::All)).await.unwrap());
-    drop(refused);
+    refused.store(false, Ordering::SeqCst);
     let rooms = rooms_when(&bench, "tous les messages", |rooms| ignored_in(rooms, CHANNEL).1 == json!("all")).await;
     assert_eq!(ignored_in(&rooms, CHANNEL), (json!(false), json!("all")));
 
