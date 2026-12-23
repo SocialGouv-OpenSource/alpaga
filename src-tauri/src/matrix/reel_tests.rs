@@ -496,7 +496,6 @@ async fn reel_canal_quitte_depuis_un_autre_appareil() {
 /// une invitation refusée puis oubliée ailleurs : Synapse n'en dit plus rien.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
-#[allow(clippy::disallowed_methods)] // Le refus vient ici d'un autre client, pas d'Alpaga.
 async fn reel_invitation_refusee_app_fermee() {
     async fn inviter(bob: &Client, alice: &matrix_sdk::ruma::UserId, nom: &str) -> Room {
         let mut demande = NewRoom::new();
