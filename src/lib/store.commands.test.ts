@@ -149,7 +149,7 @@ describe("commandes « / » (#742)", () => {
     await type("/visio");
     expect(names()).toEqual(["sendMessage"]);
     expect(calls[0].slice(1, 3)).toEqual([ROOM, null]);
-    expect(calls[0][3]).toMatch(/^Visio\u00a0: rejoignez la salle https:\/\/visio\.numerique\.gouv\.fr\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
+    expect(calls[0][3]).toMatch(/^Réunion Visio\u00a0: rejoignez la salle https:\/\/visio\.numerique\.gouv\.fr\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
     expect(getState().drafts[ROOM]).toBe("");
     // Une autre salle à chaque fois.
     await type("/visio");

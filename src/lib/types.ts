@@ -97,6 +97,11 @@ export interface Channel {
    * téléphone. Ne survit pas à une sourdine. Absent : non.
    */
   ignoreRoomMention?: boolean;
+  /**
+   * Personnes dans l’appel de groupe en cours dans ce salon, lancé depuis Tchap web (#1160).
+   * Absent ou 0 : pas d’appel.
+   */
+  callParticipants?: number;
   invited: boolean;
   order: number;
   /** Section personnelle où le canal est rangé. */

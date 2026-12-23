@@ -117,6 +117,8 @@ mod access_rules;
 mod alerts_tests;
 pub(crate) mod antivirus;
 #[cfg(test)]
+mod calls_tests;
+#[cfg(test)]
 mod channel_events_tests;
 pub(crate) mod compose;
 mod dates;
@@ -2116,6 +2118,7 @@ impl MatrixService {
                 low_priority: room.is_low_priority(),
                 notify,
                 ignore_room_mention,
+                call_participants: room_rows::call_participants(room),
                 invited: room.state() == RoomState::Invited,
                 order: order as u32,
                 aliases: room

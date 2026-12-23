@@ -4110,7 +4110,7 @@ export function VisioDialog() {
   const mayPin = !loaded || canPin;
   const url = visioUrl(input);
   const room = visio?.suite?.room ?? null;
-  const title = direct ? "Visio de la conversation" : "Visio du canal";
+  const title = direct ? "Réunion Visio de la conversation" : "Réunion Visio du canal";
 
   const finish = (failure: string | null) => {
     setBusy(false);
@@ -4168,7 +4168,7 @@ export function VisioDialog() {
           {!room && (
             <div className="link-card">
               <div className="link-card-text">
-                <div className="link-card-title">Lancer une visio maintenant</div>
+                <div className="link-card-title">Lancer une réunion Visio maintenant</div>
                 <div className="link-card-sub">
                   Alpaga pose dans {where} le lien d’une nouvelle salle Visio. Qui a ce lien peut y entrer.
                 </div>
@@ -4180,19 +4180,19 @@ export function VisioDialog() {
                 disabled={busy}
                 onClick={() => void launch()}
               >
-                Lancer une visio
+                Lancer une réunion Visio
               </button>
             </div>
           )}
           {!mayPin ? (
-            <PinRightsNote where={where} what="une visio" />
+            <PinRightsNote where={where} what="une réunion Visio" />
           ) : room ? (
             <p style={{ margin: 0 }}>Pour changer de salle, collez le lien d’une autre.</p>
           ) : (
             <p style={{ margin: 0 }}>
-              Ou associez une salle à {where} : un bouton « Rejoindre la visio » apparaîtra en haut, pour tous ses
-              membres. Le lien est aussi envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages
-              épinglés.
+              Ou associez une salle à {where} : un bouton « Rejoindre la réunion Visio » apparaîtra en haut, pour
+              tous ses membres. Le lien est aussi envoyé dans la conversation et épinglé : Tchap l’affiche dans ses
+              messages épinglés.
             </p>
           )}
           <div>
@@ -4231,7 +4231,7 @@ export function VisioDialog() {
               Annuler
             </button>
             <button type="submit" className="btn btn-primary" disabled={!url || busy}>
-              {busy ? "Envoi…" : !mayPin ? "Partager le lien" : room ? "Changer de salle" : "Épingler la visio"}
+              {busy ? "Envoi…" : !mayPin ? "Partager le lien" : room ? "Changer de salle" : "Épingler la réunion Visio"}
             </button>
           </div>
         </form>

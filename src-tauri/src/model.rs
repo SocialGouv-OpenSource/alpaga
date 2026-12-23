@@ -156,6 +156,9 @@ pub struct Channel {
     /// @room ne vaut plus une mention dans ce canal (#500) : rangé dans les
     /// règles de notification du compte, comme le niveau.
     pub ignore_room_mention: bool,
+    /// Personnes dans l'appel de groupe en cours dans ce salon, lancé depuis
+    /// Tchap web (#1160). 0 : pas d'appel.
+    pub call_participants: u64,
     pub invited: bool,
     /// Rang dans l'ordre d'activité récente calculé par le SDK.
     pub order: u32,

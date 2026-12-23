@@ -4173,10 +4173,10 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
 export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
   const url = newVisioUrl();
   try {
-    await backend.sendMessage(roomId, threadRoot, `Visio : rejoignez la salle ${url}`);
+    await backend.sendMessage(roomId, threadRoot, `Réunion Visio : rejoignez la salle ${url}`);
     return null;
   } catch (e) {
-    return `Lien de visio non envoyé : ${errorText(e)}`;
+    return `Lien de la réunion Visio non envoyé : ${errorText(e)}`;
   }
 }
 

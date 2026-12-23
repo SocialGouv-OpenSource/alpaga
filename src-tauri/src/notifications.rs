@@ -1725,6 +1725,7 @@ mod tests {
             low_priority: false,
             notify,
             ignore_room_mention: false,
+            call_participants: 0,
             invited: false,
             order: 0,
             section: None,
