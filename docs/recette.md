@@ -58,6 +58,8 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Connexion
 
 - [ ] La connexion ouvre la page de Tchap dans le navigateur, puis revient dans l’app.
+- [ ] Bureau : l’écran de connexion ne propose que les serveurs Tchap, sans « Autre serveur » (#1179).
+- [ ] Bureau, une plateforme, avec un serveur Matrix de test hors Tchap (#1179) : `{"actif": true}` dans le fichier `autre-serveur.json` du dossier de configuration de l’app fait apparaître « Autre serveur ». Un mauvais mot de passe est refusé avec une phrase claire. Le bon ouvre la session : lire et écrire dans un salon, recevoir une notification, relancer l’app. Une pièce jointe reçue dit qu’elle ne se télécharge pas ici. Le mot de passe n’est pas dans le journal.
 - [ ] Une plateforme : annuler pendant l’attente du navigateur ramène à l’écran de connexion.
 - [ ] Vérification de la session : par comparaison d’emojis avec un autre appareil, ou avec la clé de récupération. Dans Tchap web, la liste des appareils connectés montre alors la session d’Alpaga vérifiée (#325).
 - [ ] Vérification, appareil ajouté juste avant : Alpaga étant déjà ouvert, connecter et vérifier Tchap sur un autre appareil, puis demander la vérification dans Alpaga. La demande s’affiche aussi sur cet appareil. Avec un compte sans autre appareil vérifié, Alpaga le dit aussitôt et renvoie vers la clé de récupération (#1138).

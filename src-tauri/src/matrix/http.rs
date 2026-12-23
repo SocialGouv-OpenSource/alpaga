@@ -60,6 +60,20 @@ pub(super) fn client() -> Result<reqwest::Client> {
     builder.build().context("client HTTP")
 }
 
+/// Le même, pour un serveur hors Tchap (#1179) : aucune redirection vers une
+/// adresse sans HTTPS, qui emporterait le mot de passe ou le jeton en clair.
+#[cfg_attr(sans_tauri, allow(dead_code))]
+pub(super) fn other_client() -> Result<reqwest::Client> {
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 || !super::other_server::secure(attempt.url()) {
+            attempt.error("redirection refusée")
+        } else {
+            attempt.follow()
+        }
+    });
+    builder(PING_INTERVAL, PING_TIMEOUT).redirect(redirects).build().context("client HTTP")
+}
+
 /// Les réglages de matrix-sdk 0.20 (`HttpSettings::make_client`) : son nom,
 /// TLS 1.2 au moins, le délai par défaut, et les certificats du système ;
 /// sans proxy ni certificat ajouté. Plus les pings.

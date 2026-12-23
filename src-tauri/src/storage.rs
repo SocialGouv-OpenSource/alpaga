@@ -31,6 +31,10 @@ pub struct StoredSession {
     pub passphrase: String,
     /// Dossier de la base locale, sous `stores/`.
     pub store_id: String,
+    /// Session sur un serveur Matrix hors Tchap (#1179). Absent d'une session
+    /// rangée avant ce champ : elle est sur Tchap.
+    #[serde(default)]
+    pub other_server: bool,
 }
 
 /// Linux sans trousseau (#540) : pas de service Secret Service sur le bus de

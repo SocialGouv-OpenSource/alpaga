@@ -2786,6 +2786,7 @@ mod tests {
                 avatar: None,
                 verified: true,
                 keys_missing: false,
+                other_server: false,
             }),
             Session::Ready {
                 user_id: "@agent:serveur".into(),
