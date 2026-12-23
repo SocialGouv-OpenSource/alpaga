@@ -78,6 +78,7 @@ outils/assembler-latest-json.sh
 outils/verifier-signatures.sh
 outils/verifier-latest-json.sh
 outils/retirer-version.sh
+.github/workflows/retirer-version.yml
 outils/version-precedente.sh
 outils/apt-installer.sh
 .github/workflows/version.yml
