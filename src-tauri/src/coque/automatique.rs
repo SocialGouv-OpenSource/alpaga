@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use super::{SHELL, poste, vue};
 
@@ -269,9 +269,12 @@ impl Course {
 
     fn settings(&self) -> bool {
         if MAC {
-            // Le choix « Réglages… » du menu : sur Mac, ⌘, passe par lui, pas par la page.
-            let _ = self.app.emit("menu", "settings");
-            return self.page_is(10, &format!("!!({BOX})"));
+            // Sur Mac, ⌘, passe par le menu du système, que la démo n'écoute pas : par le menu
+            // du profil, comme une personne.
+            let ask = "(() => { \
+                       const e = [...document.querySelectorAll('.menu [role=\"menuitem\"]')].find((b) => b.textContent.trim() === 'Apparence'); \
+                       (e || document.querySelector('.rail-me'))?.click(); return !!e; })()";
+            return self.page_is(10, ask) && self.page_is(10, &format!("!!({BOX})"));
         }
         let ask = "(document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true })), true)";
         page(&self.app, ask);
