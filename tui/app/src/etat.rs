@@ -23,6 +23,7 @@ use crate::{
     gardes::{self, Garde, Gardes, Rappel},
     hote::Evenement,
     membres::{self, Membres},
+    mentionner::{Mentionnables, Proposition},
     messages::{Message, Timeline},
     saisie::Signal,
     serveurs::SERVEURS,
@@ -172,6 +173,8 @@ pub enum Action {
         room_id: String,
         thread_root: Option<String>,
         texte: String,
+        /// Les personnes que le texte mentionne (#1118).
+        citees: Vec<Citee>,
     },
     /// Ajoute ou retire sa réaction sur un message (#929).
     Reagir {
@@ -287,6 +290,10 @@ pub struct Edition {
     /// Le texte de départ : inchangé, rien ne part.
     pub origine: String,
     pub citees: Vec<Citee>,
+    /// Une mention choisie depuis (#1118) : à enregistrer même si le texte est
+    /// le même, celui d'un message parti sans mention.
+    #[serde(default)]
+    pub mention_ajoutee: bool,
 }
 
 /// Un fichier à envoyer (#937).
@@ -383,6 +390,8 @@ pub struct Brouillon {
     pub room_id: String,
     pub thread_root: Option<String>,
     pub texte: String,
+    /// Les personnes que le texte mentionne (#1118).
+    pub citees: Vec<Citee>,
 }
 
 /// Une zone de saisie : un canal, ou un de ses fils.
@@ -582,9 +591,14 @@ pub struct Appli {
     pub tenu: Option<Tenu>,
     /// Le message en cours d'écriture.
     pub brouillon: String,
+    /// Les personnes que le message en cours mentionne (#1118).
+    pub citees: Vec<Citee>,
+    /// La mention qui se tape, et les membres du canal (#1118).
+    pub proposition: Option<Proposition>,
+    pub(crate) mentionnables: Option<Mentionnables>,
     /// Les brouillons des autres zones de saisie, tels que le moteur les garde
     /// (#940) ; vide pour un brouillon effacé.
-    brouillons: HashMap<Lieu, String>,
+    brouillons: HashMap<Lieu, Brouillon>,
     /// La saisie modifie ce message au lieu d'en écrire un nouveau (#932).
     pub edition: Option<Edition>,
     /// « Supprimer ce message ? » est affiché (#932).
@@ -681,6 +695,9 @@ impl Appli {
             tenu: None,
             fil_ouvert: None,
             brouillon: String::new(),
+            citees: Vec::new(),
+            proposition: None,
+            mentionnables: None,
             brouillons: HashMap::new(),
             edition: None,
             suppression: None,
@@ -875,6 +892,7 @@ impl Appli {
                         self.fil_ouvert = None;
                         self.vider_la_saisie();
                         self.brouillons.clear();
+                        self.mentionnables = None;
                         self.suppression = None;
                         self.jointe = None;
                         self.position = None;
@@ -958,6 +976,7 @@ impl Appli {
     fn suivre_la_saisie(&mut self, geste: impl FnOnce(&mut Self) -> Option<Action>) -> Option<Action> {
         let avant = self.lieu();
         let texte_avant = self.brouillon.clone();
+        let edition_avant = self.edition.is_some();
         let en_cours = self.brouillon_en_cours();
         let action = geste(self);
         let apres = self.lieu();
@@ -969,15 +988,18 @@ impl Appli {
             en_cours
         };
         if let Some(b) = &garder {
-            self.brouillons.insert((b.room_id.clone(), b.thread_root.clone()), b.texte.clone());
+            self.brouillons.insert((b.room_id.clone(), b.thread_root.clone()), b.clone());
         }
         let reste_ici = avant == apres;
-        let signal = self.signaler_la_saisie(reste_ici && self.brouillon != texte_avant, reste_ici);
-        if !reste_ici && let Some(texte) = apres.and_then(|lieu| self.brouillons.get(&lieu)) {
-            self.brouillon = texte.clone();
+        let change = self.brouillon != texte_avant;
+        let signal = self.signaler_la_saisie(reste_ici && change, reste_ici);
+        let membres = self.suivre_la_mention(change, reste_ici && edition_avant == self.edition.is_some());
+        if !reste_ici && let Some(b) = apres.and_then(|lieu| self.brouillons.get(&lieu)) {
+            self.brouillon = b.texte.clone();
+            self.citees = b.citees.clone();
         }
         let mut suite: Vec<Action> =
-            garder.map(Action::GarderBrouillon).into_iter().chain(action).chain(signal).collect();
+            garder.map(Action::GarderBrouillon).into_iter().chain(action).chain(signal).chain(membres).collect();
         if suite.len() > 1 { Some(Action::Suite(suite)) } else { suite.pop() }
     }
 
@@ -1007,23 +1029,26 @@ impl Appli {
             None if self.brouillon.trim().is_empty() => String::new(),
             None => self.brouillon.clone(),
         };
-        let garde = self.brouillons.get(&(room_id.clone(), thread_root.clone())).map_or("", String::as_str);
-        (texte != garde).then_some(Brouillon { room_id, thread_root, texte })
+        let citees = citations::presentes(&texte, &self.citees);
+        let garde = self.brouillons.get(&(room_id.clone(), thread_root.clone()));
+        let inchange = garde.map_or(texte.is_empty(), |g| g.texte == texte && g.citees == citees);
+        (!inchange).then_some(Brouillon { room_id, thread_root, texte, citees })
     }
 
     /// Le brouillon du canal qu'on vient d'ouvrir, gardé par un lancement
     /// précédent. Un texte déjà en cours d'écriture l'emporte.
     fn brouillon_garde(&mut self, json: &str) {
         let Ok(b) = serde_json::from_str::<Brouillon>(json) else { return };
-        let lieu = (b.room_id, b.thread_root);
+        let lieu = (b.room_id.clone(), b.thread_root.clone());
         let ici = self.lieu().as_ref() == Some(&lieu);
         if self.brouillons.contains_key(&lieu) || (ici && (!self.brouillon.is_empty() || self.edition.is_some())) {
             return;
         }
         if ici {
             self.brouillon = b.texte.clone();
+            self.citees = b.citees.clone();
         }
-        self.brouillons.insert(lieu, b.texte);
+        self.brouillons.insert(lieu, b);
     }
 
     fn appliquer(&mut self, cle: KeyEvent) -> Option<Action> {
@@ -1773,6 +1798,10 @@ impl Appli {
             let vue = self.vue_active()?;
             (vue.room_id.clone(), vue.thread_root.clone())
         };
+        // La liste des mentions, si elle est affichée, prend ses touches (#1118).
+        if self.touche_mention(cle) {
+            return None;
+        }
         match cle.code {
             KeyCode::Esc => {
                 if self.edition.is_some() {
@@ -1799,11 +1828,15 @@ impl Appli {
                 }
                 if let Some(edition) = self.edition.take() {
                     self.brouillon.clear();
-                    return (texte != edition.origine.trim()).then_some(Action::Modifier { edition, texte });
+                    let change = edition.mention_ajoutee || texte != edition.origine.trim();
+                    return change.then_some(Action::Modifier { edition, texte });
                 }
                 if !texte.is_empty() {
                     let action = match sondages::commande(&texte) {
-                        Commande::Texte(texte) => Action::Envoyer { room_id, thread_root, texte },
+                        Commande::Texte(texte) => {
+                            let citees = citations::presentes(&texte, &self.citees);
+                            Action::Envoyer { room_id, thread_root, texte, citees }
+                        }
                         Commande::Emote(texte) => Action::EnvoyerUneAction { room_id, thread_root, texte },
                         // Rien ne part, et le texte reste.
                         Commande::Refusee(avis) => {
@@ -1811,7 +1844,7 @@ impl Appli {
                             return None;
                         }
                     };
-                    self.brouillon.clear();
+                    self.vider_la_saisie();
                     return Some(action);
                 }
                 if dans_un_fil {
@@ -1849,6 +1882,7 @@ impl Appli {
             // Échap garde le brouillon (#940) : Ctrl+U l'efface.
             KeyCode::Char('u') if ctrl => {
                 self.brouillon.clear();
+                self.citees.clear();
                 None
             }
             // Sur le message choisi, saisie vide : 1 à 6 basculent les réactions rapides.
@@ -1896,7 +1930,8 @@ impl Appli {
                 let event_id = message.event_id.clone()?;
                 let (origine, citees) = citations::reprendre(&message.body, message.html.as_deref());
                 self.brouillon = origine.clone();
-                self.edition = Some(Edition { room_id, thread_root, event_id, origine, citees });
+                self.edition =
+                    Some(Edition { room_id, thread_root, event_id, origine, citees, mention_ajoutee: false });
                 None
             }
             KeyCode::Delete if self.en_main().is_some_and(Message::supprimable) => {
@@ -1956,6 +1991,7 @@ impl Appli {
 
     fn vider_la_saisie(&mut self) {
         self.brouillon.clear();
+        self.citees.clear();
         self.edition = None;
     }
 
@@ -2135,10 +2171,11 @@ impl Appli {
 /// Range un brouillon dans la base locale de la TUI, chiffrée (#940). Attendu à
 /// la fermeture, où une tâche à part n'aurait pas le temps de finir.
 pub async fn garder_brouillon(service: Arc<MatrixService>, brouillon: Brouillon) {
-    let Brouillon { room_id, thread_root, texte } = brouillon;
+    let Brouillon { room_id, thread_root, texte, citees } = brouillon;
     let garde = async {
         // `Draft` du moteur ; un texte vide l'efface.
-        let brouillon = serde_json::from_value(serde_json::json!({ "text": texte, "html": null }))?;
+        let brouillon =
+            serde_json::from_value(serde_json::json!({ "text": texte, "html": citations::en_html(&texte, &citees) }))?;
         service.draft_save(room_id, thread_root, Some(brouillon)).await
     };
     if let Err(e) = garde.await {
@@ -2357,8 +2394,9 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 // Le brouillon d'abord : l'ouverture peut attendre le réseau.
                 match service.clone().draft_load(room_id.clone(), thread_root.clone()).await {
                     Ok(Some(garde)) => {
+                        let (texte, citees) = citations::reprendre(&garde.text, garde.html.as_deref());
                         let brouillon =
-                            Brouillon { room_id: room_id.clone(), thread_root: thread_root.clone(), texte: garde.text };
+                            Brouillon { room_id: room_id.clone(), thread_root: thread_root.clone(), texte, citees };
                         let json = serde_json::to_string(&brouillon).unwrap_or_default();
                         let _ = retour.send(Evenement { nom: BROUILLON.to_owned(), json });
                     }
@@ -2457,8 +2495,11 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 if let Err(e) = &membres {
                     tracing::warn!("membres : {e:#}");
                 }
+                let tout_le_canal = membres.as_ref().is_ok_and(|m| m.can_mention_room);
                 let membres = membres.ok().map(|m| m.members);
-                let json = serde_json::json!({ "roomId": room_id, "members": membres }).to_string();
+                let json =
+                    serde_json::json!({ "roomId": room_id, "members": membres, "canMentionRoom": tout_le_canal })
+                        .to_string();
                 let _ = retour.send(Evenement { nom: membres::MEMBRES.to_owned(), json });
             });
         }
@@ -2606,9 +2647,11 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 }
             });
         }
-        Action::Envoyer { room_id, thread_root, texte } => {
+        Action::Envoyer { room_id, thread_root, texte, citees } => {
             tokio::spawn(async move {
-                if let Err(e) = service.send_message(room_id, thread_root, texte, None, Vec::new(), None).await {
+                let (markdown, mentions) = citations::rendre(&texte, &citees);
+                let mentions = mentions.and_then(|m| serde_json::from_value(m).ok());
+                if let Err(e) = service.send_message(room_id, thread_root, markdown, mentions, Vec::new(), None).await {
                     tracing::warn!("envoi : {e:#}");
                 }
             });
@@ -3026,7 +3069,7 @@ mod tests {
         appli.touche(touche(KeyCode::Down));
         appli.touche(touche(KeyCode::Down));
         assert_eq!(appli.aller.as_ref().unwrap().choisi, 1, "pas au-delà du dernier");
-        let garde = Brouillon { room_id: "!a".into(), thread_root: None, texte: "brouillon".into() };
+        let garde = Brouillon { room_id: "!a".into(), thread_root: None, texte: "brouillon".into(), citees: vec![] };
         assert_eq!(
             appli.touche(touche(KeyCode::Enter)),
             Some(Action::Suite(vec![
@@ -3169,7 +3212,12 @@ mod tests {
         assert!(!appli.quitter);
         assert_eq!(
             appli.touche(touche(KeyCode::Enter)),
-            Some(Action::Envoyer { room_id: "!s".into(), thread_root: Some("$m2".into()), texte: "quoi ?".into() })
+            Some(Action::Envoyer {
+                room_id: "!s".into(),
+                thread_root: Some("$m2".into()),
+                texte: "quoi ?".into(),
+                citees: vec![]
+            })
         );
         assert!(appli.brouillon.is_empty());
 
@@ -3216,7 +3264,7 @@ mod tests {
         appli.recevoir("timeline", timeline);
         assert_eq!(appli.touche(touche(KeyCode::Char('a'))), Some(ecrit(true)));
         assert_eq!(appli.touche(touche(KeyCode::Char('b'))), None, "pas à chaque lettre");
-        let envoi = Action::Envoyer { room_id: "!s".into(), thread_root: None, texte: "ab".into() };
+        let envoi = Action::Envoyer { room_id: "!s".into(), thread_root: None, texte: "ab".into(), citees: vec![] };
         assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::Suite(vec![envoi, ecrit(false)])));
         // Un collage aussi ; Échap quitte le canal, et la pause y met fin.
         assert_eq!(appli.coller("collé"), Some(ecrit(true)));
@@ -3567,6 +3615,7 @@ mod tests {
             room_id: room_id.into(),
             thread_root: thread_root.map(Into::into),
             texte: texte.into(),
+            citees: vec![],
         };
         let fermer = |thread_root: Option<&str>| Action::Fermer {
             room_id: "!a".into(),
@@ -3606,7 +3655,12 @@ mod tests {
             appli.touche(touche(KeyCode::Enter)),
             Some(Action::Suite(vec![
                 Action::GarderBrouillon(brouillon("!a", None, "")),
-                Action::Envoyer { room_id: "!a".into(), thread_root: None, texte: "dans le canal".into() }
+                Action::Envoyer {
+                    room_id: "!a".into(),
+                    thread_root: None,
+                    texte: "dans le canal".into(),
+                    citees: vec![]
+                }
             ]))
         );
         // Une lecture tardive de la base ne le fait pas revenir.

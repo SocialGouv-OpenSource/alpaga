@@ -5,7 +5,7 @@
 Ce qu'il fait :
 - connexion à Tchap par le navigateur ;
 - liste des canaux par équipe, avec les non-lus et les mentions ;
-- lecture d'un canal et de ses fils, et envoi de messages ;
+- lecture d'un canal et de ses fils, envoi de messages, avec des mentions ;
 - clé de récupération, ou vérification par emojis depuis un autre appareil.
 
 ## L'installer
@@ -70,7 +70,9 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Touche | Effet |
 |---|---|
 | Entrée | envoyer le message, ou répondre dans le fil |
-| `/me` puis un texte | envoyer une action, « Camille arrive » |
+| `@` puis un nom | mentionner quelqu'un : ↑ ↓ choisit, Entrée ou Tab insère, Échap ferme la liste ; la personne citée s'affiche en couleur et sera prévenue |
+| `@room` | prévenir tout le canal ; proposé si vous en avez le droit |
+| `/me` puis un texte | envoyer une action, « Camille arrive » ; elle ne prévient personne |
 | ↑ ↓ | choisir un message |
 | PgPréc | messages plus anciens |
 | Ctrl+F | joindre un fichier : son chemin se tape (Tab complète), se colle ou se glisse |

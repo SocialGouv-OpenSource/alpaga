@@ -1,9 +1,11 @@
-//! Les personnes citées d'un message qu'on modifie (#932).
+//! Les personnes citées d'un message : écrit (#1118), ou modifié (#932).
 //!
 //! Dans la saisie, une mention est « @Prénom Nom ». Le message d'origine, lui,
 //! la porte en lien `matrix.to` dans son HTML : sans ces liens, modifier une
 //! faute de frappe retirerait les mentions. Comme le bureau
 //! (`src/lib/mentions.ts`, `editableMentions` et `withMentions`).
+
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -93,54 +95,131 @@ fn decoder(texte: &str) -> String {
     String::from_utf8_lossy(&sortie).into_owned()
 }
 
+/// Le texte hors du code, entre accents graves ou en bloc : une mention n'y est
+/// que du texte.
+fn hors_du_code(texte: &str) -> Vec<Range<usize>> {
+    let mut parties = Vec::new();
+    let (mut debut, mut ici) = (0, 0);
+    while let Some(ouvre) = texte[ici..].find('`').map(|i| ici + i) {
+        let suite = &texte[ouvre..];
+        let longueur = if let Some(bloc) = suite.strip_prefix("```") {
+            bloc.find("```").map_or(suite.len(), |i| i + 6)
+        } else {
+            match suite[1..].find(['`', '\n']) {
+                Some(i) if suite[1 + i..].starts_with('`') => i + 2,
+                // Un accent grave seul n'ouvre pas de code.
+                _ => {
+                    ici = ouvre + 1;
+                    continue;
+                }
+            }
+        };
+        parties.push(debut..ouvre);
+        ici = ouvre + longueur;
+        debut = ici;
+    }
+    parties.push(debut..texte.len());
+    parties
+}
+
+/// Les mentions du texte, dans l'ordre : leur place, et la personne ; aucune
+/// pour `@room`. Une mention est un mot entier, hors du code.
+fn reperer<'a>(texte: &str, citees: &'a [Citee]) -> Vec<(Range<usize>, Option<&'a Citee>)> {
+    // Le nom le plus long d'abord : « @Camille Martin » avant « @Camille ». Du
+    // même nom, la dernière choisie.
+    let mut par_longueur: Vec<&Citee> = citees.iter().rev().collect();
+    par_longueur.sort_by_key(|c| std::cmp::Reverse(c.label.len()));
+    let mut trouvees = Vec::new();
+    for partie in hors_du_code(texte) {
+        let mut ici = partie.start;
+        while let Some(debut) = texte[ici..partie.end].find('@').map(|i| ici + i) {
+            ici = debut + 1;
+            if texte[partie.start..debut].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '@')) {
+                continue;
+            }
+            let reste = &texte[debut..partie.end];
+            let entier = |longueur: usize| {
+                !reste[longueur..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-'))
+            };
+            let citee = par_longueur.iter().find(|c| reste.starts_with(&c.label) && entier(c.label.len()));
+            let tous = || reste.get(..5).is_some_and(|m| m.eq_ignore_ascii_case("@room")) && entier(5);
+            let longueur = match citee {
+                Some(c) => c.label.len(),
+                None if tous() => 5,
+                None => continue,
+            };
+            ici = debut + longueur;
+            trouvees.push((debut..ici, citee.copied()));
+        }
+    }
+    trouvees
+}
+
+/// La place des personnes citées, que la saisie montre en couleur.
+pub fn places(texte: &str, citees: &[Citee]) -> Vec<Range<usize>> {
+    reperer(texte, citees).into_iter().filter(|(_, citee)| citee.is_some()).map(|(place, _)| place).collect()
+}
+
+/// Les personnes encore citées dans ce texte.
+pub fn presentes(texte: &str, citees: &[Citee]) -> Vec<Citee> {
+    let mut presentes: Vec<Citee> = Vec::new();
+    for citee in reperer(texte, citees).into_iter().filter_map(|(_, citee)| citee) {
+        if !presentes.contains(citee) {
+            presentes.push(citee.clone());
+        }
+    }
+    presentes
+}
+
 /// Ce que le moteur attend à l'envoi : le Markdown, où chaque personne encore
-/// citée est un lien, et ses mentions (`OutgoingMentions`), absentes si plus
-/// personne n'est cité. Le code entre accents graves n'est pas touché.
+/// citée est un lien, et ses mentions (`OutgoingMentions`), absentes si
+/// personne n'est cité. `@room` prévient tout le canal : le serveur vérifie
+/// que l'auteur en a le droit.
 pub fn rendre(texte: &str, citees: &[Citee]) -> (String, Option<serde_json::Value>) {
-    // Le nom le plus long d'abord : « @Camille Martin » avant « @Camille ».
-    let mut citees: Vec<&Citee> = citees.iter().collect();
-    citees.sort_by_key(|c| std::cmp::Reverse(c.label.len()));
     let mut markdown = String::with_capacity(texte.len());
     let mut presentes: Vec<&str> = Vec::new();
-    let mut dans_du_code = false;
-    let mut avant: Option<char> = None;
-    let mut reste = texte;
-    while let Some(c) = reste.chars().next() {
-        if c == '`' {
-            dans_du_code = !dans_du_code;
-        }
-        let libre = c == '@' && !dans_du_code && !avant.is_some_and(char::is_alphanumeric);
-        let citee = citees.iter().find(|p| {
-            libre
-                && reste
-                    .strip_prefix(p.label.as_str())
-                    .is_some_and(|suite| !suite.starts_with(|c: char| c.is_alphanumeric()))
-        });
-        if let Some(p) = citee {
-            markdown.push_str(&format!("[{}](<{LIEN}{}>)", echapper(&p.label[1..]), p.user_id.replace('/', "%2F")));
-            if !presentes.contains(&p.user_id.as_str()) {
-                presentes.push(&p.user_id);
-            }
-            avant = p.label.chars().last();
-            reste = &reste[p.label.len()..];
-        } else {
-            markdown.push(c);
-            avant = Some(c);
-            reste = &reste[c.len_utf8()..];
+    let mut tous = false;
+    let mut fait = 0;
+    for (place, citee) in reperer(texte, citees) {
+        let Some(p) = citee else {
+            tous = true;
+            continue;
+        };
+        markdown.push_str(&texte[fait..place.start]);
+        markdown.push_str(&format!("[{}](<{LIEN}{}>)", echapper(&p.label[1..]), p.user_id.replace('/', "%2F")));
+        fait = place.end;
+        if !presentes.contains(&p.user_id.as_str()) {
+            presentes.push(&p.user_id);
         }
     }
-    if presentes.is_empty() {
-        return (texte.to_owned(), None);
+    markdown.push_str(&texte[fait..]);
+    if presentes.is_empty() && !tous {
+        return (markdown, None);
     }
-    let mentions = serde_json::json!({ "plain": texte, "userIds": presentes, "room": false });
+    let mentions = serde_json::json!({ "plain": texte, "userIds": presentes, "room": tous });
     (markdown, Some(mentions))
+}
+
+/// Le brouillon en HTML, comme le bureau le garde (`draftHtml`) : chaque
+/// personne citée y est un lien, que [`reprendre`] relit. Rien sans mention.
+pub fn en_html(texte: &str, citees: &[Citee]) -> Option<String> {
+    let neutre = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let mut html = String::new();
+    let mut fait = 0;
+    for (place, citee) in reperer(texte, citees) {
+        let Some(p) = citee else { continue };
+        html.push_str(&neutre(&texte[fait..place.start]));
+        html.push_str(&format!("<a href=\"{}\">{}</a>", neutre(&format!("{LIEN}{}", p.user_id)), neutre(&p.label)));
+        fait = place.end;
+    }
+    (fait > 0).then(|| html + neutre(&texte[fait..]).as_str())
 }
 
 /// Un nom dans le texte d'un lien Markdown.
 fn echapper(nom: &str) -> String {
     let mut sortie = String::with_capacity(nom.len());
     for c in nom.chars() {
-        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>') {
+        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '~' | '|' | '#' | '!' | '&') {
             sortie.push('\\');
         }
         sortie.push(c);
@@ -186,5 +265,30 @@ mod tests {
         assert_eq!(mentions["plain"], "@Camille Martin et @Camille, `@Camille` x@Camille @Camillette");
         // Plus personne de cité : un texte ordinaire.
         assert_eq!(rendre("Bonjour", &citees), ("Bonjour".into(), None));
+        // Un nom plus long n'est pas le sien ; un accent grave seul n'est pas du code.
+        assert_eq!(rendre("@Camille-Rose", &citees).1, None);
+        assert_eq!(rendre("l`@Camille\n```\n@Camille\n```", &citees).1.unwrap()["userIds"][0], "@camille:serveur");
+        assert_eq!(rendre("```\n@Camille", &citees).1, None);
+        // Deux personnes du même nom : la dernière choisie.
+        let homonymes = [citee("@Alix", "@un:serveur"), citee("@Alix", "@deux:serveur")];
+        assert_eq!(rendre("@Alix", &homonymes).1.unwrap()["userIds"], serde_json::json!(["@deux:serveur"]));
+        // Tout le canal, sans lien ; pas dans du code ni dans un autre mot.
+        let (markdown, mentions) = rendre("@room et @Camille", &citees);
+        assert_eq!(markdown, "@room et [Camille](<https://matrix.to/#/@camille:serveur>)");
+        assert_eq!(mentions.unwrap()["room"], true);
+        assert_eq!(rendre("`@room` @roomba a@room", &[]).1, None);
+    }
+
+    /// Un brouillon et ses mentions reviennent de la base tels quels.
+    #[test]
+    fn mentions_d_un_brouillon() {
+        let citees = [citee("@Camille D'Arc & co", "@camille:serveur")];
+        let texte = "Voir <ici> @Camille D'Arc & co, puis @room";
+        let html = en_html(texte, &citees).unwrap();
+        assert_eq!(reprendre(texte, Some(&html)), (texte.to_owned(), citees.to_vec()));
+        assert_eq!(en_html("Voir @room", &citees), None);
+        assert_eq!(presentes("rien", &citees), []);
+        let places = places(texte, &citees);
+        assert_eq!(places.iter().map(|p| &texte[p.clone()]).collect::<Vec<_>>(), ["@Camille D'Arc & co"]);
     }
 }
