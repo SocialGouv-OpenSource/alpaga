@@ -1504,7 +1504,8 @@ async function bind() {
     pins: (update: PinsUpdate) =>
       setState((s) => ({ pins: { ...s.pins, [update.roomId]: { items: update.items, canPin: update.canPin } } })),
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
-    verification: (update) => setState({ verification: update }),
+    // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
+    verification: (update) => state.verification && setState({ verification: update }),
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,

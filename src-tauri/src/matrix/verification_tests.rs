@@ -3,9 +3,12 @@
 //! ne reçoit rien, et l'agent attend une réponse qui ne peut pas venir. Le parcours
 //! entier, avec un vrai deuxième appareil, est dans `reel_tests.rs`.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
 use matrix_sdk::{
@@ -22,7 +25,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, quiet_sliding_sync, user_id};
+use super::session_tests::{Bench, PATIENCE, quiet_sliding_sync, user_id};
 
 /// L'autre appareil du compte.
 const OTHER: &str = "ANCIEN";
@@ -164,4 +167,109 @@ async fn compte_sans_cles_de_signature() {
     let error = bench.service.clone().verification_start().await.expect_err("demande envoyée sans identité");
     assert!(format!("{error:#}").contains("pas encore de clés de chiffrement"), "{error:#}");
     assert!(recipients(&server).await.is_empty(), "une demande est partie");
+}
+
+/// Une réponse qui tarde : le temps d'annuler, ou de cliquer une seconde fois.
+const SLOW: Duration = Duration::from_secs(1);
+
+/// Le serveur tarde à répondre à `path`.
+async fn slow_down(server: &MatrixMockServer, path: &str, body: &Value) {
+    Mock::given(path_regex(path))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body).set_delay(SLOW))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+}
+
+/// Les messages de vérification partis vers les autres appareils, dans l'ordre :
+/// `request`, `cancel`…
+async fn sent(server: &MatrixMockServer) -> Vec<String> {
+    let requests = server.server().received_requests().await.unwrap();
+    let kind = |path: &str| Some(path.split_once("/sendToDevice/m.key.verification.")?.1.split('/').next()?.to_owned());
+    requests.iter().filter_map(|request| kind(request.url.path())).collect()
+}
+
+/// Attend la première tentative : elle lit alors les appareils, ce que le serveur fait
+/// durer. (Compter les `/keys/query` ne suffirait pas : le SDK en envoie de lui-même.)
+async fn until_started(bench: &Bench) {
+    tokio::time::timeout(PATIENCE, async {
+        while bench.service.verifying.lock().unwrap().attempt == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("la vérification n'a pas commencé");
+}
+
+/// Attend que la demande soit arrivée au serveur, sans attendre qu'il y réponde.
+async fn until_sent(server: &MatrixMockServer) {
+    tokio::time::timeout(PATIENCE, async {
+        while sent(server).await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("la demande n'est jamais partie");
+}
+
+/// Les étapes montrées à l'agent.
+fn stages(bench: &Bench) -> Vec<String> {
+    bench.emitted("verification").iter().map(|update| update["stage"].as_str().unwrap().to_owned()).collect()
+}
+
+/// « Annuler » pendant la lecture des appareils (#1144) : aucune demande ne part,
+/// et l'écran d'attente ne revient pas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn annuler_avant_l_envoi() {
+    let (server, _other) = server_with_other_device(true).await;
+    let devices = device_list(&server).await;
+    let bench = open_session(&server).await;
+    slow_down(&server, "/keys/query", &devices).await;
+
+    let starting = tokio::spawn(bench.service.clone().verification_start());
+    until_started(&bench).await;
+    bench.service.verification_cancel().await;
+    starting.await.unwrap().expect("une annulation n'est pas une erreur");
+
+    assert!(sent(&server).await.is_empty(), "la demande est partie quand même : {:?}", sent(&server).await);
+    assert!(stages(&bench).is_empty(), "l'écran d'attente revient : {:?}", stages(&bench));
+}
+
+/// « Annuler » pendant que la demande part : elle est annulée sur l'autre appareil,
+/// et l'écran d'attente ne revient pas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn annuler_pendant_l_envoi() {
+    let (server, _other) = server_with_other_device(true).await;
+    let bench = open_session(&server).await;
+    slow_down(&server, "/sendToDevice/m.key.verification.request/", &json!({})).await;
+
+    let starting = tokio::spawn(bench.service.clone().verification_start());
+    until_sent(&server).await;
+    bench.service.verification_cancel().await;
+    starting.await.unwrap().expect("une annulation n'est pas une erreur");
+
+    assert_eq!(sent(&server).await, ["request", "cancel"], "l'autre appareil attend encore");
+    assert!(stages(&bench).is_empty(), "l'écran d'attente revient : {:?}", stages(&bench));
+}
+
+/// Double clic sur « Renvoyer la demande » : une seule demande reste, avec un seul
+/// suivi.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn double_envoi() {
+    let (server, _other) = server_with_other_device(true).await;
+    let devices = device_list(&server).await;
+    let bench = open_session(&server).await;
+    slow_down(&server, "/keys/query", &devices).await;
+
+    let first = tokio::spawn(bench.service.clone().verification_start());
+    until_started(&bench).await;
+    let second = tokio::spawn(bench.service.clone().verification_start());
+    first.await.unwrap().expect("premier clic");
+    second.await.unwrap().expect("second clic");
+
+    assert_eq!(sent(&server).await, ["request"], "deux demandes sont parties");
+    assert_eq!(stages(&bench), ["requested"], "deux suivis sont lancés");
+    // La demande gardée est bien suivie : « Annuler » l'annule sur l'autre appareil.
+    bench.service.verification_cancel().await;
+    assert_eq!(sent(&server).await, ["request", "cancel"]);
 }
